@@ -172,7 +172,7 @@ def build_parser():
     flow.add_argument("--pr", help="Número ou URL do PR")
     flow.add_argument("--repo-dir", default=os.getcwd(), help="Checkout usado para branch, remoto e gh")
     flow.add_argument("--size-da-issue", action="store_true", help="Copia o Size da issue no Project para a tarefa")
-    flow.add_argument("--criar", action="store_true", help="Sem tarefa para a issue, cria a partir do GitHub")
+    flow.add_argument("--criar", action="store_true", help="Garante a tarefa da issue. Sem fase, cria no Backlog sem ativar")
     mirror = sub.add_parser("espelhar", help="Publica papel e size das tarefas no GitHub Project da issue")
     mirror.add_argument("--simular", action="store_true", help="Mostra o que mudaria, sem gravar no Project")
     hours = sub.add_parser("horas", help="Corrige horas capturadas: mover janelas de um dia entre tarefas")
@@ -375,6 +375,8 @@ def run(args):
             return issueflow.advance(store, cfg, ref, "integrado", args.registro, "#%s" % args.pr,
                                      relatorio=report) or dict(id=None, ref=ref)
         ref = args.ref or issueflow.ref_from_branch(args.repo_dir)
+        if ref and args.criar and not args.fase:
+            return issueflow.register_issue(store, cfg, ref)
         if ref and args.size_da_issue:
             return issueflow.sync_size(store, cfg, ref)
         if not ref or not args.fase:
