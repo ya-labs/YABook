@@ -71,7 +71,8 @@ leia em lotes filtrados. `full` não amplia escopo nem permissões.
    ou preparação da branch.
 8. Se mais de uma issue for plausível, peça a escolha.
 9. Sem issue adequada e com demanda delimitada, crie-a conforme o contrato:
-   título, corpo, labels oficiais e Size no Project. Informe a criação,
+   título, corpo, labels oficiais, responsável e Size no Project; confirme
+   os campos e a tarefa conforme `artefatos/contratos.md`. Informe a criação,
    sem exigir `do issue` separado.
 10. Reutilize issue existente; ambiguidade material exige esclarecimento.
 Ajuste pontual autorizado por `bypass` ou elegível em `auto` pode dispensar issue.

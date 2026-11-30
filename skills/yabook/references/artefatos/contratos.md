@@ -69,6 +69,9 @@ aplica os campos do corpo da issue à descrição atual do card.
 
 ## Validação antes de ações `do`
 
+Issue ou pacote: aplique a conferência de responsável, Project e tarefa de
+`github/issues-projects.md` antes de declarar a criação concluída.
+
 | Ação | Campos e formato obrigatórios |
 | --- | --- |
 | `do issue` | título objetivo; corpo com `Resumo rápido`, `Escopo`, `Critérios de aceite` e `Informações para IA`; labels do catálogo confirmado; `Size` de `1` a `5` no Project. |
