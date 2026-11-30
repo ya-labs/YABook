@@ -979,7 +979,10 @@ function taskMaterials(detail, editable) {
           h("span", {}, item.nome + " · será excluído ao salvar"), undo(item));
       }
       const marks = [edit?.nome ? "renomeado" : null, edit?.file ? "conteúdo novo" : null].filter(Boolean);
+      const changed = Date.parse(item.alterado_em);
       return h("div", { class: "material-anexo" },
+        Number.isFinite(changed) ? h("time", { class: "sub", datetime: item.alterado_em },
+          "Última alteração: " + CHANGE_FULL.format(changed)) : null,
         h("div", { class: "material-arquivo" },
           h("span", {}, shownName(item), item.local ? " · só nesta máquina" : "", marks.length ? ` · ${marks.join(" e ")} no rascunho` : ""),
           viewButton(item),

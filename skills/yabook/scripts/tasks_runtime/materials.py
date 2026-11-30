@@ -4,7 +4,9 @@ import binascii
 import hashlib
 import json
 import re
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 
 from .precommit_hook import find_terms
@@ -16,6 +18,8 @@ MAX_ATTACHMENTS = 30
 EXTENSIONS = frozenset(".pdf .docx .xlsx .pptx .odt .ods .txt .md .csv .json .log .png .jpg .jpeg .gif .webp".split())
 TEXT_EXTENSIONS = frozenset((".txt", ".md", ".csv", ".json", ".log"))
 ID = re.compile(r"[0-9a-f]{64}")
+ATTACHMENT_FIELDS = {"id", "nome", "local", "tamanho"}
+SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 
 
 def _integer(value, lower, upper):
@@ -82,7 +86,7 @@ def validate(data):
         raise ValueError("Lista de anexos inválida ou acima do limite")
     seen.clear()
     for item in attachments:
-        if not isinstance(item, dict) or set(item) != {"id", "nome", "local", "tamanho"}:
+        if not isinstance(item, dict) or set(item) - {"alterado_em"} != ATTACHMENT_FIELDS:
             raise ValueError("Metadados do anexo inválidos")
         key = item["id"]
         if not isinstance(key, str) or not ID.fullmatch(key) or key in seen:
@@ -90,7 +94,19 @@ def validate(data):
         if type(item["local"]) is not bool or not _integer(item["tamanho"], 1, MAX_FILE):
             raise ValueError("Tamanho ou armazenamento do anexo inválido")
         _name(item["nome"])
+        if "alterado_em" in item:
+            attachment_stamp(item["alterado_em"])
         seen.add(key)
+
+
+def attachment_stamp(value):
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.utcoffset() is not None:
+            return stamp.astimezone(SAO_PAULO).isoformat(timespec="seconds")
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError("Data de alteração do anexo inválida: informe data, hora e fuso ISO")
 
 
 def blob_path(store, cfg, identifier, item):
@@ -203,7 +219,12 @@ def prepare(store, cfg, task, operations, uploads):
         key = _attachment_id(name, local, raw)
         if key in items:
             raise ValueError("Já existe um anexo igual nesta tarefa: " + name)
-        item = dict(id=key, nome=name, local=local, tamanho=len(raw))
+        if old is not None and key == old["id"]:
+            items[key] = old
+            blobs.pop(blob_path(store, cfg, current["id"], old))
+            continue
+        item = dict(id=key, nome=name, local=local, tamanho=len(raw),
+                    alterado_em=datetime.now(SAO_PAULO).isoformat(timespec="seconds"))
         path = blob_path(store, cfg, current["id"], item)
         items[key] = item
         if old is not None:
