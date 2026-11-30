@@ -75,7 +75,7 @@ aplica os campos do corpo da issue à descrição atual do card.
 | `do issue package` | título objetivo; corpo estável com `Resumo rápido` e `Informações para IA`, sem lista de demandas; labels oficiais e `Size` de `1` a `5`. `do issue` após prévia de pacote usa este contrato. |
 | `do branch` | uma issue inequívoca; nome no formato `numero-descricao-curta`; número igual ao da issue; sem tipo, `#`, acentos ou espaços. |
 | `do commit` | assunto `tipo: descrição curta`, com tipo aceito e descrição não vazia; corpo separado por linha em branco, obrigatório para pacotes e ajustes via `bypass`. |
-| `do pr` | título objetivo; corpo com objetivo, entrega, vínculo `Closes #numero` e `Informações para IA`; número vinculado à issue confirmada. |
+| `do pr` | título objetivo, sem prefixo de tipo; corpo com objetivo, entrega, vínculo `Closes #numero` e `Informações para IA`; número vinculado à issue confirmada. Aplique também ao atualizar um PR. |
 
 ## Cenários de contrato
 
@@ -84,7 +84,7 @@ aplica os campos do corpo da issue à descrição atual do card.
 | Issue | título, corpo, labels canônicas e `Size` no Project; corpo contém o bloco de IA. | `Size` em label ou título, label não confirmada, campo obrigatório ausente ou bloco de IA ausente. |
 | Branch | `92-reforcar-contratos` para a issue `#92`. | número diferente da issue, `docs/92-contratos`, `#92 contratos` ou nome com acentos/espaços. |
 | Commit | assunto válido, com corpo documentado quando aplicável. | assunto sem tipo ou descrição; corpo obrigatório ausente ou conteúdo não confirmado. |
-| PR | título e corpo com vínculo confirmado e bloco de IA factual. | `Closes` ausente ou divergente, contexto de IA ausente, listagem de arquivos como contexto ou decisão/vínculo inventado. |
+| PR | `Acompanhar perguntas por destinatário`, com vínculo confirmado e bloco de IA factual no corpo. | título com prefixo de tipo, como `feat:`, `fix:` ou `feat(tasks):`; `Closes` ausente ou divergente, contexto de IA ausente, listagem de arquivos como contexto ou decisão/vínculo inventado. |
 
 Pacotes usam `issue-package.md`: valide propósito geral e descrição estável,
 sem exigir `Escopo`, critérios por demanda, limites ou encerramento preenchidos.

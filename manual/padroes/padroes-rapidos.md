@@ -195,7 +195,10 @@ esse caminho sem afirmar uso de `bypass` quando ele não foi invocado.
 
 ## Padrão de PR
 
-Use título objetivo, sem prefixo de tipo.
+Use título objetivo e sem prefixo de tipo, como
+`Acompanhar perguntas por destinatário`. Valide o título antes de criar ou
+atualizar o PR. Prefixos de commit como `feat:`, `fix:` e `feat(tasks):`
+invalidam o título.
 
 No corpo, vincule a issue:
 

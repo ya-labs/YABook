@@ -2,8 +2,11 @@
 
 Use ao criar, atualizar, revisar ou integrar PR e release.
 
-PR usa título objetivo, corpo baseado no artefato aprovado e vínculo
-`Closes #numero`.
+Use um título objetivo e sem prefixo de tipo, corpo baseado no artefato
+aprovado e vínculo `Closes #numero`. Valide o
+[contrato do PR](../artefatos/contratos.md#validação-antes-de-ações-do) antes
+de criar ou atualizar, inclusive em modo auto. Com `gh pr create` ou
+`gh pr edit`, passe o título validado em `--title` ao definir o campo.
 
 ## Merge de pacote
 
@@ -37,7 +40,8 @@ Gere o histórico com:
 git log --reverse --format='- %s (%h)' branch-alvo..branch-do-pr
 ```
 
-Ao usar `gh pr merge --squash`, prefira `--body-file`.
+Ao usar `gh pr merge --squash`, passe o assunto do commit em `--subject`
+e prefira `--body-file` para o corpo.
 
 ## Branches de integração
 

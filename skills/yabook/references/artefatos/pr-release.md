@@ -4,7 +4,9 @@ Consulte [contratos.md](contratos.md) antes de gerar, criar ou validar o PR.
 
 ## Pull Request
 
-Título objetivo, sem prefixo de tipo.
+Escreva um título sem prefixo de tipo, direto pela entrega, por exemplo,
+`Acompanhar perguntas por destinatário`. Ao preparar, criar ou atualizar
+o PR, valide o título pelo [contrato canônico](contratos.md#cenários-de-contrato).
 Antes da prévia, confira em `recent` o aprendizado da entrega inteira e registre só
 o que faltar, por `memory.md` com `learning.trigger: pr`. Se o PR muda contrato
 (regra, comando, fluxo), rode `contract-review --repo <raiz> --base <base>` e
@@ -62,5 +64,5 @@ atualizar, validar ou integrar, carregue `github/pr-release.md`,
 Em `do pr`, valide título, corpo, vínculo com a issue e contexto de IA antes de
 criar ou atualizar o Pull Request.
 
-No squash merge, use `tipo: descrição (#PR)` e inclua no corpo o histórico da
-branch contra a base.
+No squash merge, defina o assunto do commit como `tipo: descrição (#PR)`.
+Inclua no corpo do commit o histórico da branch contra a base.
