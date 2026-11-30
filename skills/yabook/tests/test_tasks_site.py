@@ -110,6 +110,34 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertEqual(self.evaluate("tasks.map(task => cardCode(task, tasks, \"demanda\"))", tasks),
                          ["320100", "320200", "320300", "320200", None, None])
 
+    def test_archive_action_requires_reason_and_keeps_it_only_in_draft(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            render = closePanel = announce = persistDraft = () => {};
+            app.estado.colunas = [{id: "andamento", papel: "ativo"}, {id: "arquivado", papel: "arquivado"}];
+            app.estado.tarefas = tasks;
+            app.rascunho = emptyDraft();
+            app.editando = true;
+            const details = archiveAction(tasks[0]);
+            const form = details.children[1];
+            const [reasonLabel, confirm] = form.children;
+            const input = reasonLabel.children[1];
+            const disabled = confirm.attrs.disabled;
+            input.value = "   ";
+            input.attrs.oninput({target: input});
+            form.attrs.onsubmit({preventDefault() {}});
+            const empty = confirm.disabled && draftCount() === 0;
+            input.value = "Escopo retirado";
+            input.attrs.oninput({target: input});
+            form.attrs.onsubmit({preventDefault() {}});
+            const staged = app.rascunho.tarefas[0];
+            const moved = effectiveState().tarefas[0].papel;
+            app.rascunho = emptyDraft();
+            [disabled, empty, staged.arquivar, moved, effectiveState().tarefas[0].papel, archiveAction(tasks[1])]
+        """, [dict(id=0, titulo="Ativa", coluna="andamento", papel="ativo"),
+              dict(id=1, titulo="Arquivada", coluna="arquivado", papel="arquivado")])
+        self.assertEqual(result, [True, True, "Escopo retirado", "arquivado", "ativo", None])
+
     def test_project_badge_displays_only_codes_not_already_visible(self):
         tasks = [
             self.task("epico", projeto="5723", codigo="5723", issue=["org/Sales-Mobile#255"]),

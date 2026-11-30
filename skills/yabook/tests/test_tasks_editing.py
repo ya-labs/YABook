@@ -66,6 +66,39 @@ class EditingTest(unittest.TestCase):
         editing.save(self.store, self.cfg, body)
         self.assertEqual(self.store.get(a)["data"]["dependencias"], [b])
 
+    def test_archive_saves_reason_and_changes_without_removing_data(self):
+        identifier = "tarefa-revisar-layout"
+        tasks = Tasks(self.store, self.cfg)
+        tasks.edit(identifier, append="Parte entregue")
+        tasks.log(identifier, 1, "Atividade registrada")
+        tasks.update_materials(identifier, uploads=[dict(nome="notas.txt", local=False, base64="dGVzdGU=")])
+        version = self.rev(identifier)
+        for fields, message in [
+            (dict(arquivar=" "), "motivo"),
+            (dict(campos=dict(coluna="arquivado")), "motivo"),
+            (dict(arquivar="ClienteSecreto"), "confidencial"),
+        ]:
+            with self.assertRaisesRegex(ValueError, message):
+                editing.save(self.store, self.cfg, dict(tarefas=[dict(id=identifier, revision=version, **fields)]))
+            self.assertEqual(self.rev(identifier), version)
+        change = dict(id=identifier, revision=version, arquivar="Escopo retirado",
+                      campos=dict(titulo="Layout original"), registro="Decisão registrada")
+        result = editing.save(self.store, self.cfg, dict(tarefas=[change]))
+        data = self.store.get(identifier)
+        self.assertEqual((data["data"]["coluna"], data["data"]["titulo"]), ("arquivado", "Layout original"))
+        self.assertEqual(len(data["data"]["anexos"]), 1)
+        self.assertEqual(sheet.recorded_hours_by_task(self.root)[identifier]["informado"], 1)
+        for text in ("Parte entregue", "Decisão registrada", "Arquivada: Escopo retirado"):
+            self.assertIn(text, data["body"])
+        archive = next(event for event in events.read_all(self.root) if event["acao"] == "arquivar")
+        self.assertEqual((archive["motivo"], archive["origem"]), ("Escopo retirado", "quadro"))
+        self.assertIn(archive["id"], result["eventos"])
+        with self.assertRaises(Conflict):
+            editing.save(self.store, self.cfg, dict(tarefas=[change]))
+        change["revision"] = self.rev(identifier)
+        with self.assertRaisesRegex(ValueError, "já arquivada"):
+            editing.save(self.store, self.cfg, dict(tarefas=[change]))
+
     def test_sheet_does_not_accept_free_activity_entries(self):
         before = self.store.get("issue-agenda")
         body = dict(apontamentos=[dict(codigo="9001", minutos=20)], tarefas=[
