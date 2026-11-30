@@ -134,6 +134,30 @@ class TaskMaterialsTest(unittest.TestCase):
         self.assertEqual(self.attachments(), [])
         self.assertFalse((self.store.root / "anexos-tasks" / self.task).exists())
 
+    def test_attachment_timestamp_preserves_legacy_and_updates_only_on_changes(self):
+        upload = self.upload("roteiro.md", b"# Passos")
+        self.edit(anexos=[upload])
+        item, = self.attachments()
+        self.assertTrue(item["alterado_em"].endswith("-03:00"))
+        self.tasks.edit(self.task, dict(anexos=[dict(item, alterado_em="2020-01-01T12:00:00+00:00")]))
+        shown, = self.tasks.show(self.task)["data"]["anexos"]
+        self.assertEqual(shown["alterado_em"], "2020-01-01T09:00:00-03:00")
+        self.edit(anexos=[dict(acao="editar", id=item["id"], base64=upload["base64"])])
+        self.assertEqual(self.attachments()[0]["alterado_em"], "2020-01-01T12:00:00+00:00")
+        legacy = dict(item)
+        del legacy["alterado_em"]
+        self.tasks.edit(self.task, dict(anexos=[legacy]))
+        self.assertEqual(self.tasks.show(self.task)["data"]["anexos"], [legacy])
+        self.assertEqual(materials.read_attachment(self.store, self.cfg, self.task, item["id"])[0], legacy)
+        with self.assertRaisesRegex(ValueError, "Data de alteração"):
+            materials.validate(dict(anexos=[dict(legacy, alterado_em="2026-11-30T12:00:00")]))
+        self.edit(anexos=[dict(acao="editar", id=item["id"], nome="Final.md")])
+        renamed, = self.attachments()
+        self.assertTrue(renamed["alterado_em"].endswith("-03:00"))
+        self.tasks.edit(self.task, dict(anexos=[dict(renamed, alterado_em="2020-01-01T12:00:00-03:00")]))
+        self.edit(anexos=[dict(acao="editar", id=renamed["id"], base64=base64.b64encode(b"novo").decode())])
+        self.assertNotEqual(self.attachments()[0]["alterado_em"], "2020-01-01T12:00:00-03:00")
+
     def test_invalid_edit_changes_nothing(self):
         self.edit(anexos=[self.upload("roteiro.md", b"# Passos"), self.upload("Lista.csv", b"x", local=True)])
         shared, local = self.attachments()

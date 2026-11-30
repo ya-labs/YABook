@@ -162,6 +162,13 @@ class Tasks:
     def show(self, identifier):
         task = self.store.get(identifier)
         result = dict(task, complemento=self.complement(identifier))
+        if "anexos" in task["data"]:
+            from .materials import attachment_stamp
+            attachments = [
+                dict(item, alterado_em=attachment_stamp(item["alterado_em"])) if "alterado_em" in item else item
+                for item in task["data"]["anexos"]
+            ]
+            result["data"] = dict(task["data"], anexos=attachments)
         if result["complemento"] is None:
             result.pop("complemento")
         return result
