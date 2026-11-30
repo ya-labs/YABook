@@ -53,7 +53,8 @@ def build_parser():
     search.add_argument("--limit", type=int, default=20)
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
-    sub.add_parser("review", help="Perguntas abertas, prazos, tarefas sem prazo e paradas")
+    review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
+    review.add_argument("--sobre", help="Mostra as perguntas abertas ligadas à tarefa e à sua hierarquia")
     add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
                          formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help())
     add.add_argument("--tipo", required=True)
@@ -127,6 +128,9 @@ def build_parser():
     ask = sub.add_parser("ask", help="Registra pergunta pendente do agente")
     ask.add_argument("pergunta")
     ask.add_argument("--sobre")
+    for command in (ask, edit):
+        command.add_argument("--destinatario", help="Você (padrão) ou nome de quem deve responder")
+        command.add_argument("--enviada-em", help="Data em que a pessoa enviou a pergunta")
     answer = sub.add_parser("answer")
     answer.add_argument("id")
     answer.add_argument("resposta")
@@ -251,7 +255,12 @@ def run(args):
         return tasks.recent(args.limit)
     if args.command == "review":
         from tasks_runtime import events
-        return dict(tasks.review(), eventos_pendentes=events.pending(store.root))
+        from tasks_runtime.commands import group_questions
+        review = tasks.review()
+        if args.sobre:
+            questions = tasks.focused_questions(args.sobre, review["perguntas"])
+            return dict(perguntas=questions, perguntas_por_destinatario=group_questions(questions))
+        return dict(review, eventos_pendentes=events.pending(store.root))
     if args.command == "add":
         values = fields(args)
         if args.depende_de:
@@ -274,6 +283,9 @@ def run(args):
                 [ref for ref in current.get("dependencias", []) if ref not in args.remover_dependencia] + args.depende_de))
         for key in ("titulo", "tipo"):
             if getattr(args, key):
+                changes[key] = getattr(args, key)
+        for key in ("destinatario", "enviada_em"):
+            if getattr(args, key) is not None:
                 changes[key] = getattr(args, key)
         return tasks.edit(args.id, changes, args.unset, args.append, args.revision)
     if args.command == "anotacao":
@@ -335,7 +347,8 @@ def run(args):
             return dict(sem_tarefa=True)
         return tasks.start(args.id, state)
     if args.command == "ask":
-        return tasks.ask(args.pergunta, args.sobre)
+        options = {"recipient": args.destinatario} if args.destinatario is not None else {}
+        return tasks.ask(args.pergunta, args.sobre, sent=args.enviada_em, **options)
     if args.command == "answer":
         return tasks.answer(args.id, args.resposta, next_step=args.proximo_passo)
     if args.command == "log":

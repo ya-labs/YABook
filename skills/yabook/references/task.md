@@ -31,7 +31,7 @@ validação; com ajustes, vá à coluna Ajustes), `tipo` (`demanda`,
 `projeto`, `especificacao`, `issue`, `tarefa`, `pergunta`), `titulo`, `coluna`
 e, quando houver, `relatorio_conclusao` (Markdown), `ordem`, `projeto`, `demanda`, `issue` (`dono/repo#n`),
 `prazo` (`AAAA-MM-DD`), `proximo_passo`, `aguardando` (de quem ou do quê; a
-gravação mantém `aguardando_desde`), `sobre`, `resposta` e `refs`
+gravação mantém `aguardando_desde`), `sobre`, `destinatario`, `enviada_em`, `resposta` e `refs`
 (`confidencial:`, `yabook:` ou `github:`). `config.yml` guarda rótulos e a
 ficha; `quadro.yml`, colunas com papel `entrada`, `pronto`, `ativo`,
 `validacao`, `concluido` ou `arquivado`.
@@ -133,6 +133,21 @@ inclui o vínculo quando o card ainda estiver sem relatório. O conteúdo segue
 as mesmas regras de confidencialidade da descrição. Em tarefas concluídas
 com informação insuficiente, deixe o relatório pendente de preenchimento.
 
+## Perguntas pendentes
+
+Registre com `task ask` quando a resposta for necessária para avançar, validar
+ou encerrar trabalho, inclusive repasses combinados. Vincule a tarefa em
+`--sobre`. O destinatário padrão é Você. Para terceiros, use o nome ou a função
+que identifica a pessoa responsável por responder. A pessoa usuária cuida do
+envio. Registre a data quando ela confirmar o envio com
+`task edit <pergunta> --enviada-em <data>`. Envio e resposta são eventos
+distintos. Use `task answer` quando receber a resposta e mantenha a pergunta
+aberta até então.
+
+`task review` agrupa perguntas por destinatário e conta os dias desde o envio
+informado ou desde a criação. Use `task review --sobre <tarefa>` para as
+perguntas da tarefa, dos seus ancestrais e dos seus descendentes.
+
 ## Comandos
 
 O agente interpreta o texto livre e chama o serviço com campos estruturados.
@@ -151,7 +166,8 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task baixar-anexo <id> <chave>` | `baixar-anexo <id> <chave> --output <arquivo-novo>` |
 | `task forget <id>` | `forget <id> [--motivo]`: arquiva sem apagar. No site, use Arquivar no card em modo Editar, informe o motivo e salve o rascunho. |
 | `task start <id>` | `start`: define a tarefa ativa e leva `entrada`/`pronto` ao papel `ativo`; `start --sem-tarefa` segue a sessão sem tarefa |
-| `task ask <pergunta>` | `ask [--sobre <id>]`; resposta dada na conversa: `answer <id> <resposta> [--proximo-passo <ação>]` |
+| `task ask <pergunta>` | `ask [--sobre <id>] [--destinatario <nome>] [--enviada-em <data>]` |
+| `task answer <id> <resposta>` | `answer <id> <resposta> [--proximo-passo <ação>]` |
 | `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; ver Captura da conversa |
 | `task retroativo` | `retroativo --sessao <id-do-aviso>` mostra as janelas. Após `do task retroativo`, use `--apply --approval-hash <hash-da-previa>` |
 | `task log <id> <horas> [obs]` | `log [--data]`: duração manual sem horário |

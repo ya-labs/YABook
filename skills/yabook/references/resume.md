@@ -15,7 +15,11 @@ contexto já disponível na conversa.
 Não resolva workspace nem consulte repositório, arquivos, Git, GitHub, memória,
 outros chats ou o histórico completo da conversa por prevenção. Quando o pedido
 depender de uma dessas fontes, indique a rota apropriada em vez de ampliar
-`resume`.
+`resume`. Se o recorte trata de uma tarefa ou épico do YABook Tasks já
+identificado, inclua em **Pendências** as perguntas abertas desse trabalho, com
+destinatário e data de envio quando disponível. Use as perguntas já disponíveis
+na conversa ou faça uma consulta dirigida a `task review --sobre <id>`, que é
+somente leitura. Mantenha o recorte temático da conversa.
 
 ## Recorte
 

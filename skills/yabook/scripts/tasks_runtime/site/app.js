@@ -565,8 +565,16 @@ function taskDocument(text) {
       h("div", { class: "registro-texto" }, markdown(entry.text)))))), ...markdown(next ? after.slice(next.index) : "")];
 }
 
+function questionRecipient(task) {
+  return task.destinatario || "Você";
+}
+
+function questionStatus(task) {
+  return task.resposta ? "Respondida" : "Aguardando " + questionRecipient(task);
+}
+
 function stateLabel(task) {
-  if (task.tipo === "pergunta") return h("span", { class: "estado-grande aberto" }, icon("pergunta"), task.resposta ? "Respondida" : "Pergunta");
+  if (task.tipo === "pergunta") return h("span", { class: "estado-grande aberto" }, icon("pergunta"), questionStatus(task));
   if (task.papel === "concluido") return h("span", { class: "estado-grande fechado" }, icon("fechado"), "Concluída");
   if (task.papel === "arquivado") return h("span", { class: "estado-grande arquivado" }, icon("arquivado"), "Arquivada");
   return h("span", { class: "estado-grande aberto", title: "Situação da tarefa; a etapa do fluxo aparece em Status" }, icon("aberto"), "Situação: aberta");
@@ -1194,6 +1202,8 @@ async function openTask(id, detail = null) {
           sideSection("Campos",
             field("Status", h("span", { class: "selo neutro forte" }, h("span", { class: `status papel-${roleOf(data.coluna)}` }), columnName(data.coluna))),
             field("Tipo", label(data.tipo)),
+            field("Destinatário", data.tipo === "pergunta" ? questionRecipient(data) : null),
+            field("Enviada em", data.tipo === "pergunta" && data.enviada_em ? fullDate(data.enviada_em) : null),
             field("Máquina", data.maquina),
             field("Nível", data.nivel ? LEVEL[data.nivel][0] : null),
             field("Código", task.codigo),
@@ -1209,7 +1219,8 @@ async function openTask(id, detail = null) {
             (() => {  // perguntas abertas desta tarefa, com acesso direto
               const asked = (effectiveState().tarefas || []).filter((t) => t.tipo === "pergunta" && t.sobre === data.id && !t.resposta);
               return asked.length ? [h("span", { class: "vazio" }, "Perguntas abertas"),
-                asked.map((q) => h("div", { class: "relacao" }, icon("pergunta"), goTo(q)))] : null;
+                asked.map((q) => h("div", { class: "relacao" }, icon("pergunta"), goTo(q),
+                  h("span", { class: "vazio" }, questionStatus(q))))] : null;
             })()),
           !SNAPSHOT && task.tipo !== "pergunta" ? taskMaterials(detail, editing) : null)));
     panel.setAttribute("aria-busy", "false");
@@ -1686,6 +1697,8 @@ const VIEWS = {
       const questionCard = (task, answered) => h("li", { class: "pergunta-card" + (answered ? " respondida" : "") },
         h("div", { class: "pergunta-topo" }, icon(answered ? "check" : "pergunta", answered ? "estado-aberto" : "estado-pergunta"),
           h("h3", {}, task.titulo), answered ? h("span", { class: "indicador-respondida" }, "Respondida") : null),
+        h("p", { class: "vazio" }, answered ? "Destinatário: " + questionRecipient(task) : questionStatus(task),
+          task.enviada_em ? " · Enviada em " + fullDate(task.enviada_em) : null),
         answered ? about(task) : null,  // abertas já ficam agrupadas sob a tarefa
         answered ? h("details", { class: "pergunta-resposta" }, h("summary", {}, icon("seta"), h("span", { class: "resposta-resumo" }, task.resposta)), h("p", {}, task.resposta))
           : h("details", { class: "passo" }, h("summary", {}, "Como responder"),
@@ -1700,7 +1713,7 @@ const VIEWS = {
       }, {});
       const taskTitle = (id) => (estado.tarefas.find((x) => x.id === id) || {}).titulo;
       return h("section", {},
-        h("h2", {}, "Aguardando você", h("span", { class: "contador" }, open.length)),
+        h("h2", {}, "Aguardando resposta", h("span", { class: "contador" }, open.length)),
         open.length ? Object.entries(byTask).map(([id, items]) => h("section", { class: "perguntas-grupo" },
           h("h3", { class: "perguntas-grupo-titulo" }, id && taskTitle(id)
             ? h("button", { class: "link", type: "button", onclick: () => openTask(id) }, icon("camadas"), taskTitle(id)) : "Sem tarefa relacionada",
