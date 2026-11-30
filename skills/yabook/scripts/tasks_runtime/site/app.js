@@ -285,7 +285,7 @@ function card(task, options = {}) {
   const tasks = effectiveState().tarefas;
   const parent = task.pai ? tasks.find((t) => t.id === task.pai) : null;
   const issue = issueRef(task);
-  const demand = cardDemand(task, tasks);
+  const demand = cardCode(task, tasks, "demanda");
   const deadline = CLOSED.includes(task.papel) ? null : task.prazo;
   const remaining = deadline ? daysUntil(deadline) : null;
   return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
@@ -327,15 +327,27 @@ function fullDate(day) {
   return FULL_DATE.format(new Date(day + "T12:00:00Z"));
 }
 
-function cardDemand(task, tasks) {
+function cardCode(task, tasks, kind) {
   const seen = new Set();
   let current = task;
   while (current && !seen.has(current.id)) {
-    if (current.demanda) return current.demanda;
+    if (current[kind]) return current[kind];
     seen.add(current.id);
     current = current.pai ? tasks.find((item) => item.id === current.pai) : null;
   }
   return null;
+}
+
+function codeBadge(kind, code, task, tasks) {
+  const owner = sheetTask({ tipo: kind, codigo: code, tarefas: [task.id] }, tasks);
+  const title = `${kind === "projeto" ? "Projeto" : "Demanda"} ${code}`;
+  const content = [icon("etiqueta"), h("span", { class: "card-pai-numero" }, String(code))];
+  const cls = `card-${kind}`;
+  return owner && owner.id !== task.id
+    ? h("button", { class: cls, type: "button", title: `${title} · Abrir ${owner.titulo}`,
+      "aria-label": `${title} · Abrir ${owner.titulo}`,
+      onclick: (e) => { e.stopPropagation(); openTask(owner.id); }, onkeydown: (e) => e.stopPropagation() }, content)
+    : h("span", { class: cls, role: "img", title, "aria-label": title }, content);
 }
 
 // A demanda tem rótulo próprio. O rodapé reserva a chave para issue, projeto ou @n.
@@ -402,24 +414,20 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
       title: `Aguardando: ${task.aguardando} (desde ${fmtDate(task.aguardando_desde || app.estado.hoje)})` },
       icon("ficha"), h("span", {}, `Aguardando${days ? ` · ${days}d` : ""}`)));
   }
+  let parentCode = null;
   if (parent && !options.semPai) {
     const code = parent.codigo || parent.projeto || parent.demanda;
-    const parentCode = String(code) === String(demand) ? null : code;
+    parentCode = String(code) === String(demand) ? null : code;
     const parentLabel = [parent.numero ? `@${parent.numero}` : null, parentCode].filter(Boolean).join(" · ") || parent.titulo;
     selos.push(h("button", { class: "card-pai", type: "button", title: "Abrir " + parent.titulo,
       onclick: (e) => { e.stopPropagation(); openTask(parent.id); }, onkeydown: (e) => e.stopPropagation() },
       icon(parent.nivel === "epico" ? "epicos" : "relacoes"),
       h("span", { class: "card-pai-numero" }, parentLabel)));
   }
-  if (demand) {
-    const owner = sheetTask({ tipo: "demanda", codigo: demand, tarefas: [task.id] }, tasks);
-    const title = `Demanda ${demand}`;
-    const content = [icon("etiqueta"), h("span", { class: "card-pai-numero" }, String(demand))];
-    selos.push(owner && owner.id !== task.id
-      ? h("button", { class: "card-demanda", type: "button", title: `${title} · Abrir ${owner.titulo}`,
-        "aria-label": `${title} · Abrir ${owner.titulo}`,
-        onclick: (e) => { e.stopPropagation(); openTask(owner.id); }, onkeydown: (e) => e.stopPropagation() }, content)
-      : h("span", { class: "card-demanda", role: "img", title, "aria-label": title }, content));
+  if (demand) selos.push(codeBadge("demanda", demand, task, tasks));
+  const project = cardCode(task, tasks, "projeto");
+  if (project && String(parentCode) !== String(project) && (issueRef(task) || String(task.codigo) !== String(project))) {
+    selos.push(codeBadge("projeto", project, task, tasks));
   }
   const pending = pendingDependencies(task, tasks);
   if (pending.length) {
@@ -2363,7 +2371,7 @@ function openFromLink() {
 
 function shortcutIconLegend() {
   const cards = [
-    ["usuario", "Pessoal"], ["escala", "Tamanho"], ["etiqueta", "Código da demanda"],
+    ["usuario", "Pessoal"], ["escala", "Tamanho"], ["etiqueta", "Código da demanda ou do projeto"],
     ["clipe", "Anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
     [LEVEL.historia[2], "História, descrição ou anotação"], [LEVEL.tarefa[2], "Tarefa"],
     ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],

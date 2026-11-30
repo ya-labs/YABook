@@ -44,7 +44,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             const missing = Object.entries(ICONS)
               .filter(([, drawing]) => !drawn.some(svg => svg.includes(drawing)))
               .map(([name]) => name);
-            [missing, ["Pessoal", "Tamanho", "Anexos", "Links", "Épico", "Código da demanda"]
+            [missing, ["Pessoal", "Tamanho", "Anexos", "Links", "Épico", "Código da demanda ou do projeto"]
               .every(label => nodes.includes(label))]
         """, [])
         self.assertEqual(result, [[], True])
@@ -107,8 +107,29 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             self.task("apenas-projeto", projeto="5723"),
             self.task("ciclo", pai="ciclo"),
         ]
-        self.assertEqual(self.evaluate("tasks.map(task => cardDemand(task, tasks))", tasks),
+        self.assertEqual(self.evaluate("tasks.map(task => cardCode(task, tasks, \"demanda\"))", tasks),
                          ["320100", "320200", "320300", "320200", None, None])
+
+    def test_project_badge_displays_only_codes_not_already_visible(self):
+        tasks = [
+            self.task("epico", projeto="5723", codigo="5723", issue=["org/Sales-Mobile#255"]),
+            self.task("sem-issue", projeto="5723", codigo="5723"),
+            self.task("sem-codigo", issue=["org/Sales-Mobile#256"]),
+            self.task("pai", pai="epico", demanda="320100", codigo="320100"),
+            self.task("herdada", pai="pai", codigo="320100", issue=["org/Sales-Mobile#257"]),
+            self.task("repetido", pai="epico", codigo="5723", issue=["org/Sales-Mobile#258"]),
+        ]
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            tasks.map(task => {
+              const parent = tasks.find(t => t.id === task.pai);
+              const badges = cardMeta(task, parent, {}, cardCode(task, tasks, "demanda"), tasks)?.children.flat(Infinity)
+                .filter(item => item.attrs.class === "card-selos").flatMap(item => item.children.flat(Infinity)) || [];
+              return badges.filter(n => n.attrs.class === "card-projeto").map(n => [n.tag, n.attrs.title]);
+            })
+        """, tasks)
+        self.assertEqual(result, [[["span", "Projeto 5723"]], [], [], [],
+                                  [["button", "Projeto 5723 · Abrir epico"]], []])
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),
