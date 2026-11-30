@@ -130,6 +130,7 @@ def build_parser():
     answer = sub.add_parser("answer")
     answer.add_argument("id")
     answer.add_argument("resposta")
+    answer.add_argument("--proximo-passo", help="Atualiza a próxima ação confirmada da tarefa vinculada")
     log = sub.add_parser("log", help="Lança horas manuais")
     log.add_argument("id")
     log.add_argument("horas", nargs="?")
@@ -336,7 +337,7 @@ def run(args):
     if args.command == "ask":
         return tasks.ask(args.pergunta, args.sobre)
     if args.command == "answer":
-        return tasks.answer(args.id, args.resposta)
+        return tasks.answer(args.id, args.resposta, next_step=args.proximo_passo)
     if args.command == "log":
         return tasks.log(args.id, args.horas, args.observacao or args.obs, args.data, inicio=args.inicio, fim=args.fim)
     if args.command == "sync":

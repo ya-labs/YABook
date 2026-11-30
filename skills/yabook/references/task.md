@@ -151,7 +151,7 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task baixar-anexo <id> <chave>` | `baixar-anexo <id> <chave> --output <arquivo-novo>` |
 | `task forget <id>` | `forget <id> [--motivo]`: arquiva sem apagar |
 | `task start <id>` | `start`: define a tarefa ativa e leva `entrada`/`pronto` ao papel `ativo`; `start --sem-tarefa` segue a sessão sem tarefa |
-| `task ask <pergunta>` | `ask [--sobre <id>]`; resposta dada na conversa: o agente grava `answer <id> <resposta>` |
+| `task ask <pergunta>` | `ask [--sobre <id>]`; resposta dada na conversa: `answer <id> <resposta> [--proximo-passo <ação>]` |
 | `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; ver Captura da conversa |
 | `task retroativo` | `retroativo --sessao <id-do-aviso>` mostra as janelas. Após `do task retroativo`, use `--apply --approval-hash <hash-da-previa>` |
 | `task log <id> <horas> [obs]` | `log [--data]`: duração manual sem horário |
@@ -168,6 +168,11 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task analyze` | `analyze --id <evento> --resultado <texto>` |
 | `do task policy automatic\|manual` | `policy <modo>` |
 
+- Ao registrar uma decisão ou entrega, releia **Próximo passo**. Se o registro
+  resolver a ação pendente, grave a próxima ação confirmada junto com o registro
+  (`edit --append ... --proximo-passo ...`) ou a resposta (`answer --proximo-passo ...`).
+  Preserve perguntas abertas e ações que continuam válidas. Se a ação não mudou,
+  mantenha o campo. Releia a tarefa após gravar para conferir.
 - `--prazo`: `AAAA-MM-DD`, `DD/MM[/AAAA]`, `hoje`, `amanhã`, `+Nd` ou dia da
   semana. Prazo citado na conversa vai para a tarefa.
 - `automatic`: grave direto e informe; nunca peça `do` ou confirmação para manter
