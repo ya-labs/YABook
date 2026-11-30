@@ -65,7 +65,11 @@ def build_parser():
     edit.add_argument("--unset", action="append", default=[], help="Remove o campo")
     edit.add_argument("--append", help="Acrescenta linha ao registro da tarefa")
     edit.add_argument("--revision", help="Revisão lida; recusa se a tarefa mudou")
+    edit.add_argument("--remover-dependencia", action="append", default=[], metavar="TAREFA",
+                      help="Remove uma dependência por id ou @n, repetível. --unset dependencias remove todas.")
     for command in (add, edit):
+        command.add_argument("--depende-de", action="append", default=[], metavar="TAREFA",
+                             help="Acrescenta dependência por id ou @n, repetível")
         command.add_argument("--coluna")
         command.add_argument("--prazo", help="AAAA-MM-DD, DD/MM, hoje, amanhã, +Nd ou dia da semana")
         command.add_argument("--projeto", help="Código de projeto da empresa (ex.: 6549); tira a tarefa do trabalho pessoal. "
@@ -230,6 +234,9 @@ def run(args):
     for key in ("id", "sobre", "pai"):  # `@n` vira o id da tarefa antes de qualquer serviço
         if isinstance(getattr(args, key, None), str):
             setattr(args, key, store.resolve(getattr(args, key)))
+    for key in ("depende_de", "remover_dependencia"):
+        if hasattr(args, key):
+            setattr(args, key, [store.resolve(ref) for ref in getattr(args, key)])
     if args.command == "numerar":
         return dict(numeradas=store.number_all(args.corrigir))
     state = store.root / "local" / "ativa.json"
@@ -246,6 +253,8 @@ def run(args):
         return dict(tasks.review(), eventos_pendentes=events.pending(store.root))
     if args.command == "add":
         values = fields(args)
+        if args.depende_de:
+            values["dependencias"] = list(dict.fromkeys(args.depende_de))
         if args.tipo != "pergunta":
             validate_task_details(values, required=True)
         added = tasks.add(args.tipo, args.titulo, body=args.body, **values)
@@ -253,8 +262,15 @@ def run(args):
         warning = tree.mixed_code_warning(store.get(added["id"])["data"])
         return dict(added, aviso=warning) if warning else added
     if args.command == "edit":
-        current = store.get(args.id)["data"]
+        task = store.get(args.id)
+        current = task["data"]
         changes = fields(args, current)
+        if args.depende_de or args.remover_dependencia:
+            if "dependencias" in args.unset:
+                raise ValueError("Use --unset dependencias sozinho para apagar todas as dependências")
+            args.revision = args.revision or task["revision"]
+            changes["dependencias"] = list(dict.fromkeys(
+                [ref for ref in current.get("dependencias", []) if ref not in args.remover_dependencia] + args.depende_de))
         for key in ("titulo", "tipo"):
             if getattr(args, key):
                 changes[key] = getattr(args, key)

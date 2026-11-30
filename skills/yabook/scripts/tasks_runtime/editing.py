@@ -16,13 +16,13 @@ import subprocess
 from http import HTTPStatus
 from pathlib import Path
 
-from . import events, fmt, materials, sheet
+from . import dependencies, events, fmt, materials, sheet
 from .commands import Tasks, _append_log, parse_date
 from .precommit_hook import find_terms
 from .store import NIVEIS, Conflict, atomic_write, validate_quadro
 
 EDITABLE = ("titulo", "coluna", "ordem", "prazo", "proximo_passo", "projeto", "demanda", "issue", "nivel", "pai", "pessoal", "ficha",
-            "aguardando", "descricao", "relatorio_conclusao", "size", "links")
+            "aguardando", "descricao", "relatorio_conclusao", "size", "links", "dependencias")
 TEXT_FIELDS = ("titulo", "descricao", "relatorio_conclusao", "proximo_passo", "ficha", "aguardando", "projeto", "demanda", "issue", "links")
 COMMIT_MESSAGE = "chore: salva alterações do quadro"
 
@@ -63,6 +63,7 @@ def save(store, cfg, body):
     with store.lock():
         plan = _validate(store, cfg, tasks, changes, columns, complements)
         tasks.merge_confirmed = True  # a validação acima já conferiu o PR de cada conclusão
+        tasks.dependencies_confirmed = True
         by_day = {}
         machine = store.config().get("ficha", {}).get("maquina") if corrections else None
         for item in corrections:
@@ -212,7 +213,21 @@ def _validate(store, cfg, tasks, changes, columns, complements):
         task = store.get(entry["id"])
         plan_complements.append(dict(id=entry["id"], texto=str(entry["texto"]).strip(), titulo=task["data"]["titulo"]))
     _simulate_tree(store, plan_tasks)
+    _simulate_dependencies(store, plan_tasks)
     return dict(tarefas=plan_tasks, colunas=renames, complementos=plan_complements)
+
+
+def _simulate_dependencies(store, plan_tasks):
+    edits = [item for item in plan_tasks if "dependencias" in item["campos"] or "dependencias" in item["unset"]]
+    if not edits:
+        return
+    index = {task["data"]["id"]: task["data"] for task in store.list()}
+    before = {item["id"]: index[item["id"]].get("dependencias", []) for item in edits}
+    for item in edits:
+        index[item["id"]]["dependencias"] = [] if "dependencias" in item["unset"] else item["campos"]["dependencias"]
+    for item in edits:
+        identifier = item["id"]
+        dependencies.validate(index, index[identifier], before[identifier])
 
 
 def _simulate_tree(store, plan_tasks):

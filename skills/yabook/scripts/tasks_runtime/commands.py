@@ -9,7 +9,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from . import events, remote, tree
+from . import dependencies, events, remote, tree
 from .description import MODEL_COMMANDS, description_issues
 from .precommit_hook import find_terms
 from .store import Conflict, TIPOS, atomic_write, now
@@ -83,6 +83,7 @@ class Tasks:
             from .merge_check import can_conclude as merge_checker
         self.merge_checker = merge_checker
         self.merge_confirmed = False
+        self.dependencies_confirmed = False
 
     def _event(self, acao, **fields):
         """Ação do agente entra analisada; a do quadro fica pendente até `analyze`."""
@@ -105,7 +106,7 @@ class Tasks:
     def brief(self, task, index=None):
         data = task["data"]
         keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "projeto", "demanda", "issue", "size", "rodada", "prazo", "proximo_passo", "ficha",
-                "aguardando", "aguardando_desde")
+                "aguardando", "aguardando_desde", "dependencias")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
         if data.get("tipo") != "pergunta":
@@ -169,6 +170,12 @@ class Tasks:
                 for item in task["data"]["anexos"]
             ]
             result["data"] = dict(task["data"], anexos=attachments)
+        data = task["data"]
+        if data["tipo"] != "pergunta":
+            index, roles = tree.index_of(self.store.list()), self.roles()
+            result["dependencias"] = [dependencies.describe(ref, index, roles) for ref in data.get("dependencias", [])]
+            result["bloqueia"] = [dependencies.describe(item["id"], index, roles) for item in index.values()
+                                  if data["id"] in item.get("dependencias", [])]
         if result["complemento"] is None:
             result.pop("complemento")
         return result
@@ -199,7 +206,7 @@ class Tasks:
         tasks, roles, day = tasks or self.store.list(), self.roles(), today()
         index = tree.index_of(tasks)
         result = dict(perguntas=[], atrasadas=[], proximas=[], sem_prazo=[], paradas=[], aguardando=[],
-                      sem_size=[], sem_descricao=[])
+                      sem_size=[], sem_descricao=[], dependencias_pendentes=[])
         for task in tasks:
             data, role = task["data"], roles.get(task["data"].get("coluna"))
             if data.get("tipo") == "pergunta":
@@ -208,6 +215,10 @@ class Tasks:
                 continue
             if role in CLOSED:
                 continue
+            if role == "ativo" and data.get("dependencias"):
+                pending = [item for ref in data["dependencias"] if (item := dependencies.describe(ref, index, roles)).get("papel") != "concluido"]
+                if pending:
+                    result["dependencias_pendentes"].append(dict(self.brief(task, index), dependencias=pending))
             if not data.get("size"):
                 result["sem_size"].append(self.brief(task, index))
             if not (data.get("descricao") or "").strip():
@@ -245,7 +256,10 @@ class Tasks:
         data.setdefault("maquina", events._machine(self.cfg.get("machine")))
         if prazo:
             data["prazo"] = parse_date(prazo)
-        revision = self.store.save(data, body)
+        with self.store.lock():
+            if data.get("dependencias"):
+                dependencies.validate(tree.index_of(self.store.list()), data)
+            revision = self.store.save(data, body)
         self._event("criar", tarefa=identifier, tipo=tipo, coluna=column)
         return dict(id=identifier, revision=revision, coluna=column)
 
@@ -294,6 +308,8 @@ class Tasks:
                 data["ordem"] = self.next_order(changes["coluna"])
             for key in unset:
                 data.pop(key, None)
+            if "dependencias" in (changes or {}) and not self.dependencies_confirmed:
+                dependencies.validate(tree.index_of(self.store.list()), data, task["data"].get("dependencias", []))
             body = task["body"]
             if append:
                 self._check_text(append)

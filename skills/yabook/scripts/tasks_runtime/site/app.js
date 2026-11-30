@@ -347,6 +347,34 @@ function cardKey(task, ref, demand) {
     number ? h("span", { class: "card-numero" }, number) : null];
 }
 
+function dependencyLabel(task) {
+  return task?.numero ? `@${task.numero}` : task?.titulo;
+}
+
+function pendingDependencies(task, tasks) {
+  if (!task.dependencias?.length) return [];
+  const index = new Map(tasks.map(t => [t.id, t]));
+  return (task.dependencias || []).map(id => index.get(id) || { id, titulo: id })
+    .filter(target => target.papel !== "concluido");
+}
+
+function dependencyRows(task, tasks, goTo) {
+  const index = new Map(tasks.map(t => [t.id, t]));
+  const render = id => {
+    const target = index.get(id);
+    return h("div", { class: "relacao" }, icon("relacoes"),
+      target && target.papel !== "arquivado"
+        ? goTo(target, [target.numero ? `@${target.numero}` : null, target.titulo].filter(Boolean).join(" · "))
+        : h("span", { class: "vazio" }, (dependencyLabel(target) || id) + " · indisponível"));
+  };
+  const refs = task.dependencias || [];
+  const dependents = tasks.filter(t => (t.dependencias || []).includes(task.id));
+  return [
+    refs.length ? [h("span", { class: "vazio" }, "Dependências"), refs.map(render)] : null,
+    dependents.length ? [h("span", { class: "vazio" }, "Bloqueia"), dependents.map(t => render(t.id))] : null,
+  ];
+}
+
 function cardMeta(task, parent, options, demand = null, tasks = []) {
   const lines = [], selos = [], avisos = [];
   if (task.size) selos.push(sizeNumber(task, true));
@@ -392,6 +420,17 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
         "aria-label": `${title} · Abrir ${owner.titulo}`,
         onclick: (e) => { e.stopPropagation(); openTask(owner.id); }, onkeydown: (e) => e.stopPropagation() }, content)
       : h("span", { class: "card-demanda", role: "img", title, "aria-label": title }, content));
+  }
+  const pending = pendingDependencies(task, tasks);
+  if (pending.length) {
+    const target = pending[0];
+    const title = "Depende de " + pending.map(dependencyLabel).join(", ");
+    const content = [icon("relacoes"),
+      h("span", { class: "card-pai-numero" }, pending.length === 1 ? "Depende de " + dependencyLabel(target) : "Depende de " + pending.length)];
+    selos.push(pending.length === 1 && target.papel && target.papel !== "arquivado"
+      ? h("button", { class: "card-dependencia", type: "button", title,
+        onclick: (e) => { e.stopPropagation(); openTask(target.id); }, onkeydown: (e) => e.stopPropagation() }, content)
+      : h("span", { class: "card-dependencia", title }, content));
   }
   if (selos.length) lines.push(h("div", { class: "card-selos" }, selos));
   if (avisos.length) lines.push(h("div", { class: "card-selos" }, avisos));
@@ -1154,6 +1193,7 @@ async function openTask(id, detail = null) {
             field("Concluída", task.papel === "concluido" && data.atualizada ? fmtDate(data.atualizada) : null),
             field("Pessoal", task.pessoal ? (("pessoal_marcado" in task) ? "sim (marcado)" : "sim (calculado)") : (("pessoal_marcado" in task) ? "não (marcado)" : null))),
           sideSection("Relacionamentos",
+            dependencyRows(data, effectiveState().tarefas, goTo),
             parent ? [h("span", { class: "vazio" }, "Faz parte de"), h("div", { class: "relacao" }, stateIcon(parent), goTo(parent),
               epic && data.nivel !== "epico" ? h("span", { class: "contador" }, `${epic.concluidas} / ${epic.historias}`) : null)] : null,
             (data.issue || []).length ? [h("span", { class: "vazio" }, "Issues"), (data.issue || []).map((i) => h("div", { class: "relacao" }, icon("aberto", "estado-aberto"), i))] : null,
@@ -2644,6 +2684,10 @@ function editForm(task, originalReport) {
     compare("demanda", values.demanda.trim(), original.demanda);
     compare("nivel", values.nivel, original.nivel);
     compare("pai", values.pai, original.pai);
+    const refs = new FormData(e.target).getAll("dependencias");
+    if (JSON.stringify([...refs].sort()) !== JSON.stringify([...(original.dependencias || [])].sort())) {
+      campos.dependencias = refs.length ? refs : null;
+    }
     const draftLinks = app.rascunho.tarefas[id]?.campos.links;
     if (draftLinks !== undefined) campos.links = draftLinks;
     const issues = values.issue.split(",").map((i) => i.trim()).filter(Boolean);
@@ -2690,6 +2734,15 @@ function editForm(task, originalReport) {
         parents.map((p) => h("option", { value: p.id, selected: p.id === task.pai }, `${p.nivel === "epico" ? "Épico" : "História"}: ${p.titulo}`)))),
       field("pessoal", "Pessoal", h("select", { name: "pessoal" }, [["auto", "Automático"], ["sim", "Sim"], ["nao", "Não"]]
         .map(([v, n]) => h("option", { value: v, selected: marked === v }, n))))),
+    field("dependencias", "Dependências (selecione com Ctrl ou ⌘ para múltiplas tarefas)", h("select",
+      { name: "dependencias", multiple: true, size: 5 },
+      [...new Set([...(task.dependencias || []), ...effectiveState().tarefas
+        .filter(t => t.id !== id && t.tipo !== "pergunta" && t.papel !== "arquivado").map(t => t.id)])].map(ref => {
+        const target = effectiveState().tarefas.find(t => t.id === ref);
+        const caption = target ? [target.numero ? `@${target.numero}` : null, target.titulo].filter(Boolean).join(" · ") : ref;
+        return h("option", { value: ref, selected: (task.dependencias || []).includes(ref) },
+          caption + (!target || target.papel === "arquivado" ? " · indisponível" : ""));
+      }))),
     field("registro", "Acrescentar ao registro", h("textarea", { name: "registro", rows: 2 }, (app.rascunho.tarefas[id] || {}).registro || "")),
     h("div", { class: "filtros" }, h("button", { class: "botao primario", type: "submit" }, "Aplicar ao rascunho")));
   return form;

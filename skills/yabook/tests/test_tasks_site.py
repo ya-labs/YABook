@@ -83,6 +83,21 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
     def deadlines(self, *tasks):
         return self.evaluate("deadlineTasks(tasks).map(t => t.id)", tasks)
 
+    def test_dependency_label_and_relationships_follow_board_state(self):
+        tasks = [self.task("entrada", numero=155), self.task("espera", dependencias=["entrada"])]
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            const texts = () => JSON.stringify(cardMeta(tasks[1], null, {}, null, tasks));
+            const before = texts().includes("Depende de @155");
+            const rows = JSON.stringify(dependencyRows(tasks[0], tasks, (task) => task.id));
+            tasks[0].papel = "concluido";
+            const after = texts();
+            tasks[0].papel = "arquivado";
+            const archived = JSON.stringify(dependencyRows(tasks[1], tasks, (task) => task.id));
+            [before, rows.includes("Bloqueia") && rows.includes("espera"), after, archived.includes("indisponível")]
+        """, tasks)
+        self.assertEqual(result, [True, True, "null", True])
+
     def test_card_demand_prefers_own_then_nearest_parent(self):
         tasks = [
             self.task("avo", demanda="320100"),
