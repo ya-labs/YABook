@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
+import yabook_tasks
+from tasks_runtime.description import description_issues, description_model
 from tasks_runtime import capture, issueflow
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
@@ -104,6 +106,62 @@ class IssueFlowTest(unittest.TestCase):
             self.assertEqual(self.data()["revision"], revision)
             run.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(state="OPEN", headRefName="12-agenda")), "")
             self.assertIsNone(issueflow.merged_pr(self.repo, 30))
+
+    def test_hook_creates_one_backlog_task_without_changing_focus_then_branch_advances_it(self):
+        self.tasks.edit("issue-agenda", dict(nivel="epico"))
+        self.tasks.start("issue-agenda", self.root / "local" / "ativa.json")
+        with patch.object(hook, "spawn_background") as spawn:
+            session = self.run_hook("gh issue create --title Nova", "https://github.com/org/app/issues/13\n")
+        worker = spawn.call_args.args[0]
+        self.assertEqual(worker[-2:], ["--tasks-created", "org/app#13"])
+        parent = dict(data=dict(repository=dict(issue=dict(parent=dict(number=12)))))
+        info = dict(title="Nova história", body=description_model())
+        with patch.object(issueflow, "_gh_json", side_effect=[info, parent]), patch.object(issueflow, "issue_size", return_value=3):
+            self.assertEqual(hook.main(worker[-2:]), 0)
+        task = issueflow.find(self.store, "org/app#13")["data"]
+        self.assertEqual((task["coluna"], task["pai"], task["nivel"], task["size"]),
+                         ("backlog", "issue-agenda", "historia", 3))
+        self.assertEqual(description_issues(task["descricao"]), [])
+        self.assertEqual(capture.active(self.store, session), "issue-agenda")
+        with patch.object(issueflow, "_gh_json") as query, patch.object(issueflow, "issue_size", return_value=3):
+            hook.main(worker[-2:])
+            query.assert_not_called()
+        self.assertEqual(len(self.store.list()), 2)
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "13-nova"], check=True)
+        with patch.object(hook, "spawn_background"):
+            self.run_hook("git switch -c 13-nova")
+        self.assertEqual(issueflow.find(self.store, "org/app#13")["data"]["id"], task["id"])
+        self.assertEqual(self.store.get(task["id"])["data"]["coluna"], "andamento")
+        self.assertEqual(capture.active(self.store, session), task["id"])
+
+    def test_cli_creates_without_phase_and_fills_late_project_metadata(self):
+        self.tasks.edit("issue-agenda", dict(nivel="epico"))
+        args = yabook_tasks.build_parser().parse_args([
+            "--config", str(hook.config_path()), "issue", "--criar", "--ref", "org/app#14",
+        ])
+        info = dict(title="Preparar entrega", body="Detalhe original da issue")
+        with patch.object(issueflow, "_gh_json", side_effect=[info, None]), patch.object(issueflow, "issue_size", return_value=None):
+            first = yabook_tasks.run(args)
+        self.assertEqual(first["coluna"], "backlog")
+        self.assertFalse((self.root / "local" / "ativa.json").exists())
+        data = self.store.get(first["id"])["data"]
+        self.assertEqual(description_issues(data["descricao"]), [])
+        self.assertIn("Detalhe original da issue", data["descricao"])
+        parent = dict(data=dict(repository=dict(issue=dict(parent=dict(number=12)))))
+        with patch.object(issueflow, "_gh_json", return_value=parent), patch.object(issueflow, "issue_size", return_value=2):
+            second = yabook_tasks.run(args)
+        self.assertEqual((second["id"], second["criada"], second["size"]), (first["id"], None, 2))
+        self.assertEqual(self.store.get(first["id"])["data"]["pai"], "issue-agenda")
+
+    def test_create_worker_logs_network_failure_without_failing_turn(self):
+        with patch.object(issueflow, "_gh_json", return_value=None), patch.object(hook, "record_stats") as stats:
+            self.assertEqual(hook.main(["--tasks-created", "org/app#17"]), 0)
+        self.assertEqual(stats.call_args.args[0], "tasks.issue.create")
+        self.assertEqual(stats.call_args.kwargs["result"], "erro")
+        self.assertIsNone(issueflow.find(self.store, "org/app#17"))
+        with patch.object(hook, "spawn_background") as spawn:
+            self.run_hook("gh issue create --title Inválida", "Nenhuma issue criada")
+            spawn.assert_not_called()
 
     def test_confidential_report_is_not_copied_and_task_still_concludes(self):
         self.store.terms = ["TermoReservado"]

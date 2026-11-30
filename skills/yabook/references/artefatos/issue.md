@@ -71,3 +71,7 @@ artefato final da issue.
 
 Para criar ou validar, confira Project, campos e itens equivalentes reais. A
 criação com `do issue` valida o contrato antes de manter seu fluxo operacional.
+Ao criar via `gh issue create`, o hook cadastra a tarefa da issue no Backlog
+sem ativá-la. Se a criação não passou pelo hook, rode
+`task issue --criar --ref dono/repo#n` após preencher o Project. O Size disponível
+é copiado, e preparar a branch avança a mesma tarefa.

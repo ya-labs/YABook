@@ -97,13 +97,33 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
     return result
 
 
-def issue_description(body):
+def issue_description(body, title=None):
     """Corpo de issue YABook no contrato da descrição da tarefa (bloco de IA vira seção)."""
     text = (body or "").replace("\r\n", "\n").strip()
     text = re.sub(r"^- (Tarefa|Entrega esperada|Limite|Objetivo|Entrega): ", r"- **\1** — ", text, flags=re.M)
     text = re.sub(r"<details>\s*<summary>Informações para IA</summary>\s*", "## Informações para IA\n\n", text)
     text = text.replace("</details>", "")
-    return re.sub(r"^- \*\*(.+?):\*\* ", r"- **\1** — ", text, flags=re.M).strip()
+    text = re.sub(r"^- \*\*(.+?):\*\* ", r"- **\1** — ", text, flags=re.M).strip()
+    for alias, field in (("Objetivo", "Tarefa"), ("Entrega", "Entrega esperada")):
+        text = re.sub(r"^- \*\*" + alias + r"\*\*(?: *[—–:] *)?", f"- **{field}** — ", text, flags=re.M)
+    if title is None:
+        return text
+    from .description import AI_FIELDS, description_issues
+
+    if not description_issues(text):
+        return text
+    original = "\n".join("> " + line for line in text.splitlines()) or "Corpo da issue ainda vazio."
+    context = (
+        "Consulte o texto da issue reproduzido nas Observações.",
+        "Confirme os limites ainda ausentes na issue antes de implementar.",
+        "Use a issue vinculada como fonte das atualizações de escopo.",
+        "Use os critérios da issue quando forem definidos.",
+        "Complemente os pontos ainda não registrados na issue.",
+    )
+    ai = "\n".join(f"- **{label}** — {value}" for (label, _), value in zip(AI_FIELDS, context))
+    return (f"## Resumo rápido\n\n- **Tarefa** — {title}\n"
+            "- **Entrega esperada** — A entrega descrita na issue vinculada.\n\n"
+            f"## Observações\n\n{original}\n\n## Informações para IA\n\n{ai}")
 
 
 def _gh_json(args, timeout=6):
@@ -119,26 +139,52 @@ def _gh_json(args, timeout=6):
         return None
 
 
-def create_from_issue(store, cfg, ref):
-    """Cria a tarefa de uma issue sem tarefa, abaixo da tarefa do épico quando a issue é subissue.
+def issue_parent(store, owner, name, number):
+    query = ("query($o:String!,$n:String!,$i:Int!){repository(owner:$o,name:$n){issue(number:$i){parent{number}}}}")
+    parent = _gh_json(["api", "graphql", "-f", "query=" + query, "-f", "o=" + owner, "-f", "n=" + name, "-F", "i=" + number])
+    parent_number = (((parent or {}).get("data") or {}).get("repository") or {}).get("issue") or {}
+    parent_number = (parent_number.get("parent") or {}).get("number")
+    return find(store, "%s/%s#%s" % (owner, name, parent_number)) if parent_number else None
 
-    Sem `projeto`: o vínculo é a issue; projeto é código da empresa e tiraria a tarefa do trabalho pessoal."""
-    match = re.match(r"^([^/#]+)/([^/#]+)#(\d+)$", ref or "")
+
+def create_from_issue(store, cfg, ref):
+    """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue."""
+    match = re.fullmatch(r"([^/#]+)/([^/#]+)#(\d+)", ref or "")
     if not match or find(store, ref):
         return None
     owner, name, number = match.groups()
     info = _gh_json(["issue", "view", number, "-R", "%s/%s" % (owner, name), "--json", "title,body"])
     if not info or not info.get("title"):
         return None
-    query = ("query($o:String!,$n:String!,$i:Int!){repository(owner:$o,name:$n){issue(number:$i){parent{number}}}}")
-    parent = _gh_json(["api", "graphql", "-f", "query=" + query, "-f", "o=" + owner, "-f", "n=" + name, "-F", "i=" + number])
-    parent_number = (((parent or {}).get("data") or {}).get("repository") or {}).get("issue") or {}
-    parent_number = (parent_number.get("parent") or {}).get("number")
-    epic = find(store, "%s/%s#%s" % (owner, name, parent_number)) if parent_number else None
-    fields = dict(issue=[ref], descricao=issue_description(info.get("body")))
-    if epic:
-        fields.update(nivel="historia", pai=epic["data"]["id"])
-    return Tasks(store, cfg).add("issue", info["title"], **fields)["id"]
+    parent = issue_parent(store, owner, name, number)
+    fields = dict(issue=[ref], descricao=issue_description(info.get("body"), info["title"]))
+    if parent:
+        parent_data = parent["data"]
+        fields.update(pai=parent_data["id"])
+    with store.lock():
+        if find(store, ref):
+            return None
+        return Tasks(store, cfg).add("issue", info["title"], **fields)["id"]
+
+
+def register_issue(store, cfg, ref):
+    """Garante o card e tenta complementar metadados que chegam depois da criação."""
+    created = create_from_issue(store, cfg, ref)
+    task = find(store, ref)
+    if task is None:
+        raise ValueError("O GitHub não retornou a issue " + ref)
+    data = task["data"]
+    if not created and data["tipo"] == "issue" and not any(data.get(key) for key in ("pai", "nivel")):
+        owner, name, number = re.fullmatch(r"([^/#]+)/([^/#]+)#(\d+)", ref).groups()
+        parent = issue_parent(store, owner, name, number)
+        if parent:
+            tasks = Tasks(store, cfg)
+            tasks.edit(data["id"], dict(pai=parent["data"]["id"]), expected_revision=task["revision"])
+            current = store.get(data["id"])["data"]
+            if tasks.roles().get(current["coluna"]) == "ativo":
+                tasks._start_ancestors(current)
+    result = sync_size(store, cfg, ref)
+    return dict(result, criada=created, coluna=store.get(data["id"])["data"]["coluna"])
 
 
 def _report_from_pr(info):

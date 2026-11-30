@@ -700,6 +700,9 @@ def tasks_capture(name, *args):
 
 
 GIT_BRANCH = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout)\b")
+ISSUE_CREATE = re.compile(r"\bgh\s+issue\s+create\b")
+ISSUE_URL = re.compile(r"^\s*https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)\s*$",
+                       re.MULTILINE)
 PR_CREATE = re.compile(r"\bgh\s+pr\s+create\b")
 PR_MERGE = re.compile(r"\bgh\s+pr\s+merge\s+(?:\S*/pull/)?(\d+)")
 
@@ -708,10 +711,23 @@ def spawn_background(args):
     subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def tasks_issue_created(ref):
+    """Executa a consulta fora do turno e registra o resultado do worker."""
+    started = time.monotonic()
+    try:
+        from tasks_runtime import capture, issueflow
+        store, tasks_cfg = capture.open_store(config())
+        if store is not None:
+            issueflow.register_issue(store, tasks_cfg, ref)
+            record_stats("tasks.issue.create", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))
+    except Exception as error:
+        record_stats("tasks.issue.create", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+
+
 def tasks_issue_flow(event, session):
     """Branch da issue, PR aberto e PR integrado avançam a tarefa da issue sem depender do agente."""
     command = shell_command(event)
-    if not (GIT_BRANCH.search(command) or PR_CREATE.search(command) or PR_MERGE.search(command)):
+    if not any(pattern.search(command) for pattern in (GIT_BRANCH, ISSUE_CREATE, PR_CREATE, PR_MERGE)):
         return
     started = time.monotonic()
     notice = ""
@@ -727,6 +743,11 @@ def tasks_issue_flow(event, session):
         moved = re.search(r"\bcd\s+([^\s;&|]+)\s*&&", command)
         if moved and Path(os.path.expanduser(moved.group(1))).is_dir():
             cwd = os.path.expanduser(moved.group(1))
+        if ISSUE_CREATE.search(command):
+            response = event.get("tool_response")
+            output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
+            for repo, number in dict.fromkeys(ISSUE_URL.findall(str(output or ""))):
+                spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", f"{repo}#{number}"])
         merge = PR_MERGE.search(command)
         if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede
             script = Path(__file__).with_name("yabook_tasks.py")
@@ -752,10 +773,8 @@ def tasks_issue_flow(event, session):
                 if created:
                     notice = ("YABook Tasks: tarefa %s criada a partir da issue %s e ativa na sessão. %s"
                               % (created, ref, notice)).strip()
-                if result and not store.get(result["id"])["data"].get("size_manual"):  # Size do Project sem esperar a rede
-                    script = Path(__file__).with_name("yabook_tasks.py")
-                    spawn_background([sys.executable, str(script), "--config", str(config_path()), "issue", "--ref", ref,
-                                      "--size-da-issue"])
+                if result:  # completa Size e parentesco sem esperar a rede
+                    spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref])
         record_stats("tasks.issue", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))
     except Exception as error:
         record_stats("tasks.issue", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
@@ -1110,7 +1129,11 @@ def main(argv=None, stream=None):
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--format", choices=["native", "generic"], default="native")
+        parser.add_argument("--tasks-created", help=argparse.SUPPRESS)
         args = parser.parse_args(argv)
+        if args.tasks_created:
+            tasks_issue_created(args.tasks_created)
+            return 0
         event = normalize_event(json.load(stream or sys.stdin), args.format)
         print(json.dumps(event_response(run(event), args.format), ensure_ascii=False))
         return 0

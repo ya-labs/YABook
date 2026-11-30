@@ -159,6 +159,7 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task horas mover` | `horas mover --data --de --para [--janelas]`: janelas do dia para outra tarefa |
 | `task board` | `board --serve [--port]`: site em `127.0.0.1` (porta `tasks.port` ou 8765), com modo Editar; `--output <arquivo>`: cópia estática |
 | `task issue` | `issue --fase inicio\|revisao\|integrado [--ref] [--registro] [--pr]`: tarefa da issue; o hook aplica na branch (e copia o `Size` por `--size-da-issue`), no PR e no merge |
+| `task issue --criar --ref dono/repo#n` | Cria a tarefa no Backlog, sem ativar. Se já existe, apenas completa Size e parentesco disponíveis. |
 | `task espelhar` | `espelhar [--simular]`: Status/Size no Project da issue, só avança (`tasks.espelho.status`) |
 | `task estimativa` | `estimativa`: horas das concluídas por `size`, com as fora da faixa |
 | `task sync` | `sync`: commit local, pull com rebase e push; conflito aborta sem descartar |
