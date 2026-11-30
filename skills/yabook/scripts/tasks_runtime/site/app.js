@@ -1088,7 +1088,7 @@ async function draftChanges(draft, files) {
       : { acao: "editar", id: key, ...(edit.nome ? { nome: edit.nome } : {}), ...(edit.file ? { base64: await fileBase64(edit.file) } : {}) }));
     const anexos = edits.concat(await Promise.all((pending?.items || []).map(async x =>
       ({ nome: x.nome, local: x.local, base64: await fileBase64(x.file) }))));
-    return { id, revision, campos: entry.campos, unset: entry.unset || [], registro: entry.registro,
+    return { id, revision, campos: entry.campos, unset: entry.unset || [], registro: entry.registro, arquivar: entry.arquivar,
       anotacoes: entry.anotacoes || [], anexos };
   }));
 }
@@ -1188,7 +1188,8 @@ async function openTask(id, detail = null) {
             h("div", { class: "comentario-corpo markdown" }, text ? markdown(text) : h("p", { class: "vazio" }, "Referência indisponível: arquivo não encontrado na base confidencial ou acesso fora da base.")))),
           detail.confidencial === "bloqueado" && !Object.keys(detail.referencias || {}).length
             ? h("p", { class: "vazio" }, "Complemento confidencial só na máquina que possui a base.") : null,
-          editing ? h("div", { class: "comentario" }, h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao))) : null),
+          editing ? h("div", { class: "comentario" },
+            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao), archiveAction(data))) : null),
         h("aside", { class: "painel-lateral" },
           sideSection("Campos",
             field("Status", h("span", { class: "selo neutro forte" }, h("span", { class: `status papel-${roleOf(data.coluna)}` }), columnName(data.coluna))),
@@ -2046,6 +2047,7 @@ const FIELD_LABELS = { proximo_passo: "próximo passo", descricao: "descrição"
   nivel: "nível", issue: "issue", demanda: "demanda", projeto: "projeto", pessoal: "pessoal", ordem: "ordem", resposta: "resposta" };
 
 function eventDetail(e, titles) {
+  if (e.acao === "arquivar") return e.motivo || "";
   if (e.acao === "analise") return `${(e.eventos || []).length} ação(ões): ${e.resultado || ""}`;
   if (e.de && e.para) return `${columnName(e.de)} → ${columnName(e.para)}`;
   if (e.campos) return "Campos alterados: " + e.campos.map((c) => FIELD_LABELS[c] || c).join(", ");
@@ -2540,6 +2542,7 @@ function effectiveState() {
     const merged = { ...t, ...entry.campos, editado: true };
     for (const key of entry.unset || []) delete merged[key];
     for (const [key, value] of Object.entries(entry.campos)) if (value === null) delete merged[key];
+    if (entry.arquivar) merged.coluna = estado.colunas.find(c => c.papel === "arquivado").id;
     merged.papel = roles[merged.coluna];
     return merged;
   });
@@ -2587,7 +2590,15 @@ function dropCard(event, columnId, cards) {
   const id = event.dataTransfer.getData("text/plain");
   clearDrop();
   app.dragId = null;
-  if (!id || !effectiveState().tarefas.some((t) => t.id === id && t.tipo !== "pergunta")) return;
+  const state = effectiveState();
+  const moving = state.tarefas.find(t => t.id === id && t.tipo !== "pergunta");
+  if (!moving) return;
+  if (app.rascunho.tarefas[id]?.arquivar) return;
+  if (roleOf(columnId) === "arquivado" && moving.papel !== "arquivado") {
+    openTask(id);
+    announce("Use Arquivar no card e informe o motivo.");
+    return;
+  }
   const target = event.currentTarget;
   const others = cards.filter((t) => t.id !== id);
   let position = others.length;
@@ -2596,8 +2607,6 @@ function dropCard(event, columnId, cards) {
     if (position === others.length && event.clientY < box.top + box.height / 2) position = index;
   });
   const ordered = [...others.slice(0, position), { id }, ...others.slice(position)];
-  const state = effectiveState();
-  const moving = state.tarefas.find((t) => t.id === id);
   if (pref("quadro.ordem", "recentes") !== "manual") {
     if (moving.coluna === columnId) {
       if (!ordered.every((t, i) => t.id === cards[i]?.id)) announce("Para reordenar na coluna, selecione Ordem manual.");
@@ -2667,6 +2676,28 @@ function renameColumn(column) {
   input.select();
 }
 
+function archiveAction(task) {
+  const reason = app.rascunho.tarefas[task.id]?.arquivar;
+  if (reason) return h("p", { class: "aviso" }, "Arquivamento no rascunho. Use Salvar para gravar.");
+  if (roleOf(task.coluna) === "arquivado" || !effectiveState().colunas.some(c => c.papel === "arquivado")) return null;
+  const confirm = h("button", { type: "submit", class: "botao", disabled: true }, "Arquivar no rascunho");
+  const input = h("textarea", { rows: 3, name: "motivo", required: true, oninput: (e) => {
+    confirm.disabled = !e.target.value.trim();
+  } });
+  return h("details", { class: "material-editar" },
+    h("summary", {}, icon("arquivado"), "Arquivar"),
+    h("form", { class: "formulario", onsubmit: (e) => {
+      e.preventDefault();
+      const reason = input.value.trim();
+      if (!reason || !app.editando || app.salvando) return;
+      draftTask(task.id, {}, { arquivar: reason });
+      closePanel();
+      render();
+      announce("Arquivamento no rascunho. Use Salvar para gravar.");
+    } },
+    h("label", { class: "campo" }, h("span", {}, "Motivo"), input), confirm));
+}
+
 function editForm(task, originalReport) {
   const id = task.id;
   const original = app.estado.tarefas.find((t) => t.id === id);
@@ -2706,11 +2737,12 @@ function editForm(task, originalReport) {
     const entry = app.rascunho.tarefas[id];
     const registro = values.registro.trim();
     const anotacoes = entry?.anotacoes || [];
-    if (!Object.keys(campos).length && !registro && !anotacoes.length) {
+    const arquivar = entry?.arquivar;
+    if (!Object.keys(campos).length && !registro && !anotacoes.length && !arquivar) {
       if (entry) { delete app.rascunho.tarefas[id]; persistDraft(); }
     } else {
       const keep = entry && entry.campos.ordem !== undefined && !("coluna" in campos && campos.coluna !== entry.campos.coluna) ? { ordem: entry.campos.ordem } : {};
-      app.rascunho.tarefas[id] = { revision: entry?.revision || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}) };
+      app.rascunho.tarefas[id] = { revision: entry?.revision || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}), ...(arquivar ? { arquivar } : {}) };
       persistDraft();
     }
     closePanel();
@@ -2723,7 +2755,10 @@ function editForm(task, originalReport) {
     field("descricao", "Descrição (objetivo e escopo em Markdown)", h("textarea", { name: "descricao", rows: 5 }, task.descricao || "")),
     field("relatorio_conclusao", "Relatório de conclusão", h("textarea", { name: "relatorio_conclusao", rows: 6,
       placeholder: "O que foi entregue, como foi feito e o que foi validado." }, task.relatorio_conclusao || "")),
-    field("coluna", "Coluna", h("select", { name: "coluna" }, effectiveState().colunas.map((c) => h("option", { value: c.id, selected: c.id === task.coluna }, c.nome)))),
+    field("coluna", "Coluna", h("select", { name: "coluna" },
+      effectiveState().colunas.filter(c => c.papel !== "arquivado" || c.id === original.coluna)
+        .map(c => h("option", { value: c.id, selected: c.id === (app.rascunho.tarefas[id]?.arquivar
+          ? app.rascunho.tarefas[id]?.campos.coluna || original.coluna : task.coluna) }, c.nome)))),
     h("div", { class: "campos-linha" },
       field("prazo", "Prazo", h("input", { name: "prazo", type: "date", value: task.prazo || "" })),
       field("size", "Tamanho (entrega com agentes)", h("select", { name: "size" }, h("option", { value: "" }, "Sem tamanho"),
@@ -2877,13 +2912,13 @@ async function saveDraft() {
   if (response.status === 409) {
     announce("Conflito ao salvar. Revise as tarefas alteradas em outro lugar.");
     const lost = (result.conflitos || []).map((id) => [id, d.tarefas[id]]);
-    const materials = lost.some(([id, e]) => e?.anotacoes?.length || e?.campos?.links !== undefined || app.anexosRascunho[id]);
+    const materials = lost.some(([id, e]) => e?.anotacoes?.length || e?.campos?.links !== undefined || e?.arquivar || app.anexosRascunho[id]);
     if (materials) {
       app.pendente = false;
       await refresh();
       return showPanel(h("h2", {}, "Tarefa alterada em outro lugar"),
         h("p", { class: "aviso erro" }, result.error),
-        h("p", {}, "O rascunho foi mantido. Confira os materiais no card antes de descartar e refazer sobre a versão atual."));
+        h("p", {}, "O rascunho foi mantido. Confira as alterações no card antes de descartar e refazer sobre a versão atual."));
     }
     for (const [id] of lost) delete d.tarefas[id];
     persistDraft();
@@ -2900,7 +2935,7 @@ async function saveDraft() {
       h("p", { class: "aviso erro" }, result.error + ". Nada foi gravado."),
       h("ul", { class: "perguntas" }, (result.termos || []).map((hit) => h("li", {},
         h("strong", {}, `${hit.id} · ${hit.campo}: `), hit.termos.join(", "), h("div", { class: "passo" }, hit.texto),
-        result.base_confidencial && !["titulo", "coluna", "links"].includes(hit.campo)
+        result.base_confidencial && !["titulo", "coluna", "links", "arquivar"].includes(hit.campo)
           ? h("button", { class: "botao", type: "button", onclick: () => moveToComplement(hit) }, "Mover para o complemento confidencial")
           : h("div", { class: "passo" }, "Reescreva este texto sem o termo.")))));
   }

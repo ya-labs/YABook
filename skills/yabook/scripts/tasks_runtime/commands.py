@@ -364,9 +364,14 @@ class Tasks:
     def move(self, identifier, papel, note=None):
         return self.edit(identifier, dict(coluna=self.first_column(papel)), append=note)
 
-    def forget(self, identifier, reason=None):
+    def forget(self, identifier, reason=None, *, changes=None, unset=(), append=None, expected_revision=None):
         """Arquiva sem apagar o arquivo nem o histórico."""
-        return self.move(identifier, "arquivado", note=("Arquivada: " + reason) if reason else "Arquivada.")
+        note = "Arquivada: " + reason if reason else "Arquivada."
+        fields = dict(changes or {}, coluna=self.first_column("arquivado"))
+        with self.store.lock():
+            result = self.edit(identifier, fields, unset, "\n".join(filter(None, (append, note))), expected_revision)
+            self._event("arquivar", tarefa=result["id"], motivo=reason)
+        return result
 
     def start(self, identifier, state_path):
         task = self.store.get(identifier)

@@ -149,7 +149,7 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task anexar <id> <arquivo>` | `anexar <id> <arquivo> --local\|--compartilhado [--nome ...] [--revision ...]` |
 | `task editar-anexo <id> <chave>` | `editar-anexo <id> <chave> --revision ... --nome ...\|--arquivo ...\|--excluir` |
 | `task baixar-anexo <id> <chave>` | `baixar-anexo <id> <chave> --output <arquivo-novo>` |
-| `task forget <id>` | `forget <id> [--motivo]`: arquiva sem apagar |
+| `task forget <id>` | `forget <id> [--motivo]`: arquiva sem apagar. No site, use Arquivar no card em modo Editar, informe o motivo e salve o rascunho. |
 | `task start <id>` | `start`: define a tarefa ativa e leva `entrada`/`pronto` ao papel `ativo`; `start --sem-tarefa` segue a sessão sem tarefa |
 | `task ask <pergunta>` | `ask [--sobre <id>]`; resposta dada na conversa: `answer <id> <resposta> [--proximo-passo <ação>]` |
 | `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; ver Captura da conversa |

@@ -6,7 +6,7 @@ com eventos de origem `quadro` (pendentes de análise), faz um commit no
 repositório de dados e devolve um resumo em Markdown para a pessoa copiar.
 
 Corpo de POST /api/salvar:
-  tarefas: [{id, revision, campos?, unset?, registro?, anotacoes?, anexos?}]
+  tarefas: [{id, revision, campos?, unset?, registro?, arquivar?, anotacoes?, anexos?}]
   colunas: [{id, nome}]
   complementos: [{id, texto}]   # texto que vai para a base confidencial local
 """
@@ -80,12 +80,16 @@ def save(store, cfg, body):
         for item in plan["tarefas"]:
             materials.write_blobs(item["blobs"])
             before = store.get(item["id"])["data"]
-            result = tasks.edit(item["id"], item["campos"], item["unset"], item.get("registro"), item["revision"])
+            if item["arquivar"]:
+                result = tasks.forget(item["id"], item["arquivar"], changes=item["campos"], unset=item["unset"],
+                                      append=item["registro"], expected_revision=item["revision"])
+            else:
+                result = tasks.edit(item["id"], item["campos"], item["unset"], item["registro"], item["revision"])
             materials.drop_blobs(item["blobs"])
             applied.append(dict(acao="tarefa", id=item["id"], titulo=item["campos"].get("titulo", before["titulo"]),
                                 de=before.get("coluna"), para=result["coluna"],
                                 campos=sorted(set(item["campos"]) | set(item["unset"]) - {"coluna", "ordem"}),
-                                registro=bool(item.get("registro"))))
+                                registro=bool(item["registro"] or item["arquivar"])))
         if plan["colunas"]:
             quadro = fmt.loads((store.root / "quadro.yml").read_text(encoding="utf-8"))
             for column in quadro["colunas"]:
@@ -174,6 +178,22 @@ def _validate(store, cfg, tasks, changes, columns, complements):
             found = find_terms(note, store.terms)
             if found:
                 hits.append(dict(id=identifier, campo="registro", termos=found, texto=note))
+        reason = change.get("arquivar")
+        current_role = known_columns[current["data"]["coluna"]]["papel"]
+        if reason is not None:
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("%s: informe o motivo do arquivamento" % identifier)
+            reason = reason.strip()
+            if current_role == "arquivado":
+                raise ValueError("%s: tarefa já arquivada" % identifier)
+            found = find_terms(reason, store.terms)
+            if found:
+                hits.append(dict(id=identifier, campo="arquivar", termos=found, texto=reason))
+            fields["coluna"] = tasks.first_column("arquivado")
+            fields.pop("ordem", None)
+            unset = [key for key in unset if key not in ("coluna", "ordem")]
+        elif current_role != "arquivado" and known_columns.get(fields.get("coluna"), {}).get("papel") == "arquivado":
+            raise ValueError("%s: informe o motivo do arquivamento" % identifier)
         # Confere a integração dos itens com código antes de gravar o salvamento.
         target = fields.get("coluna")
         level = fields.get("nivel", current["data"].get("nivel"))
@@ -188,7 +208,7 @@ def _validate(store, cfg, tasks, changes, columns, complements):
                                      % (identifier, ref))
         material_fields, blobs = materials.prepare(store, cfg, current, change.get("anotacoes", []), change.get("anexos", []))
         plan_tasks.append(dict(id=identifier, revision=current["revision"], campos=dict(fields, **material_fields),
-                               unset=sorted(set(unset)), registro=note or None, blobs=blobs))
+                               unset=sorted(set(unset)), registro=note or None, arquivar=reason, blobs=blobs))
     if conflicts:
         error = Conflict("Tarefas mudaram depois da leitura; a tela será recarregada: " + ", ".join(conflicts))
         error.ids = conflicts
