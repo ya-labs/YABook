@@ -12,6 +12,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from .file_lock import file_lock
 
 COLLECTIONS = ("records", "entities", "groups", "episodes")
 SCHEMA_VERSION = 2
@@ -152,25 +153,21 @@ class Vault:
 
     @contextlib.contextmanager
     def lock(self):
-        import fcntl
         with self._mutex:
             if self._lock_depth:
                 yield
                 return
             self.local.mkdir(parents=True, exist_ok=True)
-            with (self.local / "lock").open("a") as stream:
-                fcntl.flock(stream, fcntl.LOCK_EX)
+            with (self.local / "lock").open("a") as stream, file_lock(stream):
                 self._lock_depth += 1
                 try:
                     yield
                 finally:
                     self._lock_depth -= 1
-                    fcntl.flock(stream, fcntl.LOCK_UN)
 
     def snapshot(self, read_only=False):
         if read_only:
             # Leitura compartilha a trava existente, sem criar diretório/arquivo.
-            import fcntl
             lock = self.local / "lock"
             try:
                 stream = lock.open("r")
@@ -187,8 +184,7 @@ class Vault:
                 if (self.local / "transaction.json").exists():
                     raise ValueError("Transação interrompida; recuperar antes de consultar")
                 return data
-            with stream:
-                fcntl.flock(stream, fcntl.LOCK_SH)
+            with stream, file_lock(stream, shared=True):
                 if (self.local / "transaction.json").exists():
                     raise ValueError("Transação interrompida; recuperar antes de consultar")
                 return self._snapshot()
