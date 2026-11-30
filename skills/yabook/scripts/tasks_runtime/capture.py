@@ -26,7 +26,8 @@ PUSH_INTERVAL = 30 * 60
 MAX_EVENTS = 10
 REASK_AFTER = 8
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
-         "Conclusão: task edit --append e próximo passo. Use task ask/answer, prazo, --aguardando fora de QA "
+         "Decisão, resposta ou entrega: atualize --proximo-passo se a ação mudou. "
+         "Use task ask/answer, prazo, --aguardando fora de QA "
          "(remova no retorno), fase e --size da issue. Informação nova confirmada: atualize descrição, anotação ou anexo. "
          "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. " + SESSION_RULE)
 SIGNAL = re.compile(r"#\d+|\b(prazo|entrega|amanha|segunda|terca|quarta|quinta|sexta|\d{1,2}/\d{1,2}"
@@ -262,8 +263,8 @@ def session_start(cfg, session, source="startup"):
     waiting = events.pending(store.root, months=2)
     if waiting:
         shown = waiting[:MAX_EVENTS]
-        lines.append("Ações do quadro não analisadas: " + "; ".join(_event_line(e) for e in shown)
-                     + (" (+%d)" % (len(waiting) - len(shown)) if len(waiting) > len(shown) else "")
+        extra = "(+%d) " % (len(waiting) - len(shown)) if len(waiting) > len(shown) else ""
+        lines.append("Ações do quadro não analisadas: " + extra + "; ".join(_event_line(e) for e in shown)
                      + ". Analise no fim da resposta se não tiver relação com o pedido e registre com task analyze.")
     if review["sem_size"]:
         lines.append("Sem size (estime e grave com task edit --size): " + "; ".join(_label(t) for t in review["sem_size"][:8])
@@ -432,11 +433,12 @@ def _prompt(store, tasks_cfg, session, when, text):
         if state.get("lembrete") != start:
             state["lembrete"], changed = start, True
             lines.append("YABook Tasks: a mensagem cita prazo, código, escopo, decisão ou entrega; ao responder, atualize a tarefa "
-                         "correspondente (descrição, anotação, anexo ou registro) conforme a política.")
+                         "correspondente conforme a política e revise o próximo passo se a ação mudou.")
     answered = answer_candidates(store, text)
     if answered:
         lines.append("YABook Tasks: a mensagem pode responder pergunta aberta: " + "; ".join(answered)
-                     + ". Se responder, grave com task answer <id> <resposta> sem pedir comando.")
+                     + ". Se responder, grave com task answer <id> <resposta>. "
+                     "Use --proximo-passo quando a resposta definir uma nova ação na tarefa vinculada.")
     seen = set(state.get("avisados", []))
     fresh = [e for e in events.pending(store.root, months=1) if e["id"] not in seen]
     if fresh:

@@ -388,11 +388,21 @@ class Tasks:
         fields = dict(sobre=about) if about else {}
         return self.add("pergunta", question, **fields)
 
-    def answer(self, identifier, text):
-        task = self.store.get(identifier)
-        if task["data"].get("tipo") != "pergunta":
-            raise ValueError("Somente perguntas recebem resposta")
-        return self.edit(identifier, dict(resposta=text))
+    def answer(self, identifier, text, *, next_step=None):
+        with self.store.lock():
+            question = self.store.get(identifier)
+            if question["data"].get("tipo") != "pergunta":
+                raise ValueError("Somente perguntas recebem resposta")
+            if next_step is not None:
+                if not next_step.strip():
+                    raise ValueError("Informe a próxima ação confirmada")
+                about = question["data"].get("sobre")
+                if not about:
+                    raise ValueError("A pergunta não está vinculada a uma tarefa para atualizar o próximo passo")
+                self._check_text(text, next_step)
+                task = self.store.get(about)
+                self.edit(about, dict(proximo_passo=next_step.strip()), expected_revision=task["revision"])
+            return self.edit(question["data"]["id"], dict(resposta=text), expected_revision=question["revision"])
 
     def log(self, identifier, hours=None, note=None, day=None, machine=None, *, inicio=None, fim=None):
         from .sheet import manual_time

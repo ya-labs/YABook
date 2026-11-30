@@ -102,6 +102,18 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in summary["ativas"]], ["demanda-1"])
         self.assertEqual(summary["colunas"]["concluido"]["total"], 1)
 
+    def test_answer_updates_confirmed_next_step_and_preserves_other_questions(self):
+        task = self.tasks.add("tarefa", "Preparar fonte", numero=59,
+                              proximo_passo="Reservar o fonte")["id"]
+        solved = self.tasks.ask("A reserva do fonte foi confirmada?", about=task)["id"]
+        other = self.tasks.ask("Qual janela a Infra vai usar?", about=task)["id"]
+        self.tasks.answer(solved, "Reserva confirmada. Fonte alterado, compilado e testado.",
+                          next_step="Preparar a distribuição")
+        self.assertEqual(self.tasks.show("@59")["data"]["proximo_passo"], "Preparar a distribuição")
+        self.assertEqual([q["id"] for q in self.tasks.review()["perguntas"]], [other])
+        self.tasks.answer(other, "Janela da Infra confirmada.")
+        self.assertEqual(self.tasks.show(task)["data"]["proximo_passo"], "Preparar a distribuição")
+
     def test_stale_tasks_are_reported(self):
         with patch("tasks_runtime.store.now", lambda: BASE.isoformat() + "T10:00:00-03:00"):
             self.tasks.add("tarefa", "Parada", coluna="andamento")
