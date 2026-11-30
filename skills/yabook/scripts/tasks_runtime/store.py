@@ -18,7 +18,7 @@ PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "projeto", "demanda", "issue", "size", "size_manual", "rodada", "pessoal",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "sobre", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -340,7 +340,13 @@ class TaskStore:
         for key in ("projeto", "demanda", "pai", "descricao", "relatorio_conclusao", "proximo_passo", "ficha", "aguardando", "sobre", "resposta", "criada", "atualizada"):
             if key in data and not isinstance(data[key], str):
                 raise ValueError("`%s` precisa ser texto" % key)
-        for key in ("prazo", "aguardando_desde"):
+        if "destinatario" in data or "enviada_em" in data:
+            if data["tipo"] != "pergunta":
+                raise ValueError("Destinatário e data de envio só se aplicam a perguntas")
+            recipient = data.get("destinatario", "Você")
+            if not isinstance(recipient, str) or not recipient.strip() or len(recipient) > 160 or any(ord(ch) < 32 for ch in recipient):
+                raise ValueError("Destinatário da pergunta inválido")
+        for key in ("prazo", "aguardando_desde", "enviada_em"):
             if key in data:
                 if not isinstance(data[key], str) or not _DATE.fullmatch(data[key]):
                     raise ValueError("`%s` precisa estar em AAAA-MM-DD" % key)

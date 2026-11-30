@@ -110,6 +110,11 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertEqual(self.evaluate("tasks.map(task => cardCode(task, tasks, \"demanda\"))", tasks),
                          ["320100", "320200", "320300", "320200", None, None])
 
+    def test_question_status_names_the_recipient_until_answered(self):
+        self.assertEqual(self.evaluate("tasks.map(questionStatus)", [
+            {}, {"destinatario": "Infra"}, {"destinatario": "Infra", "resposta": "Confirmada"},
+        ]), ["Aguardando Você", "Aguardando Infra", "Respondida"])
+
     def test_archive_action_requires_reason_and_keeps_it_only_in_draft(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });

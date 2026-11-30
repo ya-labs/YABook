@@ -256,6 +256,31 @@ class CliAndSyncTest(unittest.TestCase):
         self.assertEqual(code, 0, result)
         self.assertEqual(tasks.show(child)["dependencias"], [])
 
+    def test_cli_question_recipient_sent_date_review_and_answer(self):
+        root = self.base / "dados-perguntas"
+        scaffold(root)
+        tasks = Tasks(TaskStore(root))
+        epic = tasks.add("projeto", "Épico", projeto="1001", nivel="epico")["id"]
+        story = tasks.add("tarefa", "História", pai=epic)["id"]
+        legacy = tasks.add("pergunta", "Pergunta antiga", sobre=story)["id"]
+        status, question = self.cli(root, "ask", "Confirmar janela", "--sobre", story, "--destinatario", "Infra")
+        self.assertEqual(status, 0, question)
+        question_id = question["id"]
+        self.assertEqual(self.cli(root, "edit", question_id, "--enviada-em", "2026-11-08")[0], 0)
+        shown = self.cli(root, "show", question_id)[1]["data"]
+        self.assertEqual((shown["destinatario"], shown["enviada_em"]), ("Infra", "2026-11-08"))
+        tasks.ask("Pergunta em outra tarefa", about=tasks.add("tarefa", "Outra")["id"], recipient="QA")
+        with patch.object(commands, "today", return_value=BASE):
+            status, review = self.cli(root, "review", "--sobre", epic)
+        groups = {group["destinatario"]: group["perguntas"] for group in review["perguntas_por_destinatario"]}
+        self.assertEqual(set(groups), {"Infra", "Você"})
+        self.assertEqual((groups["Infra"][0]["id"], groups["Infra"][0]["dias"]), (question_id, 3))
+        self.assertEqual(groups["Você"][0]["id"], legacy)
+        self.assertEqual(self.cli(root, "answer", question_id, " ")[0], 1)
+        self.assertEqual(len(self.cli(root, "review", "--sobre", epic)[1]["perguntas"]), 2)
+        self.assertEqual(self.cli(root, "answer", question_id, "Janela confirmada")[0], 0)
+        self.assertEqual([q["id"] for q in self.cli(root, "review", "--sobre", epic)[1]["perguntas"]], [legacy])
+
     def test_policy_requires_configuration(self):
         config = self.base / "vazio.json"
         out = io.StringIO()

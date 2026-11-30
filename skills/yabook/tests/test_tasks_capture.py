@@ -94,6 +94,22 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(capture.prompt_focus(self.store, "teste issue #10"), (None, True))
         self.assertEqual(capture.prompt_focus(self.store, "teste org/repo#10"), ("demanda-1001", False))
 
+    def test_session_start_lists_open_third_party_questions_for_epic_or_active_task(self):
+        epic = self.tasks.add("projeto", "Projeto", projeto="7654", nivel="epico", coluna="andamento")["id"]
+        story = self.tasks.add("tarefa", "História", pai=epic)["id"]
+        own = self.tasks.ask("Janela da Infra?", about=story, recipient="Infra", sent="hoje")["id"]
+        self.tasks.ask("Questão alheia", recipient="Comercial")
+        self.tasks.start(epic, self.root / "local" / "ativa.json")
+        self.tasks.start(story, self.root / "local" / "ativa.json")
+        for focus in (epic, story):
+            capture.set_active(self.store, "s1", focus, self.cfg["tasks"])
+            text = capture.session_start(self.cfg, "s1")
+            self.assertIn("Perguntas abertas deste trabalho", text)
+            self.assertIn("Janela da Infra? (aguardando Infra, 0d)", text)
+            self.assertNotIn("Questão alheia", text)
+        self.tasks.answer(own, "Confirmada")
+        self.assertNotIn("Janela da Infra?", capture.session_start(self.cfg, "s1"))
+
     def test_session_start_lists_suggestion_questions_deadlines_and_events(self):
         self.tasks.add("demanda", "Ajustar limite", demanda="1001", coluna="andamento", prazo="hoje")
         self.tasks.ask("Qual coluna usar?")

@@ -26,8 +26,8 @@ PUSH_INTERVAL = 30 * 60
 MAX_EVENTS = 10
 REASK_AFTER = 8
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
-         "Decisão, resposta ou entrega: atualize --proximo-passo se a ação mudou. "
-         "Use task ask/answer, prazo, --aguardando fora de QA "
+         "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
+         "Registre perguntas e repasses pendentes em task ask com destinatário. Use task answer no retorno, prazo e --aguardando fora de QA "
          "(remova no retorno), fase e --size da issue. Informação nova confirmada: atualize descrição, anotação ou anexo. "
          "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. " + SESSION_RULE)
 SIGNAL = re.compile(r"#\d+|\b(prazo|entrega|amanha|segunda|terca|quarta|quinta|sexta|\d{1,2}/\d{1,2}"
@@ -236,8 +236,9 @@ def session_start(cfg, session, source="startup"):
     if store is None:
         return ""
     pulled = _pull(store)
-    from .commands import Tasks
-    review = Tasks(store, tasks_cfg).review()
+    from .commands import DEFAULT_RECIPIENT, Tasks
+    tasks = Tasks(store, tasks_cfg)
+    review = tasks.review()
     lines = ["YABook Tasks:"]
     current = suggest(store, session)
     if current:
@@ -245,15 +246,22 @@ def session_start(cfg, session, source="startup"):
                      "rode task start com a escolhida." % _label(current))
     else:
         lines.append("Sem tarefa ativa; pergunte uma vez se a sessão pertence a alguma tarefa (task start ou task add).")
-    lines.append(RULES)
     index = {t["data"]["id"]: t["data"] for t in store.list()}
+    focused = tasks.focused_questions(current["id"], review["perguntas"], index) if current and current["id"] in index else []
+    if focused:
+        questions = sorted(focused, key=lambda q: -q["dias"])[:3]
+        lines.append("Perguntas abertas deste trabalho: " + "; ".join(
+            f"{_label(q)[:108]} (aguardando {q['destinatario']}, {q['dias']}d)" for q in questions
+        ))
+    lines.append(RULES)
     roles = {c["id"]: c["papel"] for c in store.columns()}
     if current and current.get("nivel") == "epico" and any(
             d.get("pai") == current["id"] and roles.get(d.get("coluna")) not in ("concluido", "arquivado") for d in index.values()):
         lines.append("A tarefa ativa é um épico com histórias abertas: pergunte em qual história a pessoa vai trabalhar e rode "
                      "task start nela, para as horas irem ao chamado certo.")
-    if review["perguntas"]:
-        lines.append("Perguntas abertas para a pessoa: " + "; ".join(_label(t) for t in review["perguntas"][:5]))
+    personal = [q for q in review["perguntas"] if q["destinatario"] == DEFAULT_RECIPIENT and q not in focused]
+    if personal:
+        lines.append("Perguntas abertas para a pessoa: " + "; ".join(_label(q) for q in personal[:5]))
     due = review["atrasadas"] + review["proximas"]
     if due:
         lines.append("Prazos: " + "; ".join("%s (%s)" % (_label(t), t["prazo"]) for t in due[:5]))

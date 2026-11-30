@@ -11,12 +11,14 @@ from pathlib import Path
 
 from . import dependencies, events, remote, tree
 from .description import MODEL_COMMANDS, description_issues
+from .materials import SAO_PAULO
 from .precommit_hook import find_terms
 from .store import Conflict, TIPOS, atomic_write, now
 
 WEEKDAYS = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
 CLOSED = ("concluido", "arquivado")
 OPEN_WORK = ("pronto", "ativo", "validacao")
+DEFAULT_RECIPIENT = "Você"
 
 
 def validate_task_details(fields, *, required=False, location=""):
@@ -35,6 +37,21 @@ def validate_task_details(fields, *, required=False, location=""):
             errors.append(prefix + "size: informe um inteiro de 1 a 5")
     if errors:
         raise ValueError(". ".join(errors))
+
+
+def question_recipient(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Informe o destinatário da pergunta")
+    return DEFAULT_RECIPIENT if _plain(value) in ("pessoa", "voce") else value.strip()
+
+
+def group_questions(questions):
+    groups = {}
+    for question in sorted(questions, key=lambda item: -item["dias"]):
+        recipient = question["destinatario"]
+        group = groups.setdefault(recipient.casefold(), dict(destinatario=recipient, perguntas=[]))
+        group["perguntas"].append(question)
+    return [groups[key] for key in sorted(groups)]
 
 
 def _plain(text):
@@ -109,7 +126,12 @@ class Tasks:
                 "aguardando", "aguardando_desde", "dependencias")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
-        if data.get("tipo") != "pergunta":
+        if data.get("tipo") == "pergunta":
+            result["destinatario"] = data.get("destinatario") or DEFAULT_RECIPIENT
+            for key in ("sobre", "enviada_em"):
+                if data.get(key):
+                    result[key] = data[key]
+        else:
             index = index if index is not None else {data["id"]: data}
             result["codigo"] = tree.code(data, index)
             if tree.personal(data, index):
@@ -171,7 +193,9 @@ class Tasks:
             ]
             result["data"] = dict(task["data"], anexos=attachments)
         data = task["data"]
-        if data["tipo"] != "pergunta":
+        if data["tipo"] == "pergunta":
+            result["data"] = dict(data, destinatario=data.get("destinatario") or DEFAULT_RECIPIENT)
+        else:
             index, roles = tree.index_of(self.store.list()), self.roles()
             result["dependencias"] = [dependencies.describe(ref, index, roles) for ref in data.get("dependencias", [])]
             result["bloqueia"] = [dependencies.describe(item["id"], index, roles) for item in index.values()
@@ -211,7 +235,11 @@ class Tasks:
             data, role = task["data"], roles.get(task["data"].get("coluna"))
             if data.get("tipo") == "pergunta":
                 if not data.get("resposta") and role not in CLOSED:
-                    result["perguntas"].append(self.brief(task, index))
+                    sent = data.get("enviada_em")
+                    created = data.get("criada")
+                    start = (datetime.date.fromisoformat(sent) if sent else
+                             datetime.datetime.fromisoformat(created).astimezone(SAO_PAULO).date() if created else day)
+                    result["perguntas"].append(dict(self.brief(task, index), dias=max(0, (day - start).days)))
                 continue
             if role in CLOSED:
                 continue
@@ -242,7 +270,18 @@ class Tasks:
         for key in ("atrasadas", "proximas"):
             result[key].sort(key=lambda t: t["prazo"])
         result["aguardando"].sort(key=lambda t: -t["dias"])
+        result["perguntas_por_destinatario"] = group_questions(result["perguntas"])
         return result
+
+    def focused_questions(self, identifier, questions, index=None):
+        index = index if index is not None else tree.index_of(self.store.list())
+        identifier = self.store.resolve(identifier)
+        if identifier not in index:
+            raise KeyError("Tarefa inexistente: " + identifier)
+        focus = {item["id"] for item in tree.chain(index[identifier], index)}
+        return [q for q in questions if q.get("sobre") in focus or any(
+            item["id"] == identifier for item in tree.chain(index.get(q.get("sobre")), index)
+        )]
 
     # Escrita ----------------------------------------------------------------
     def add(self, tipo, titulo, coluna=None, prazo=None, body="", **fields):
@@ -274,7 +313,11 @@ class Tasks:
             for key, value in (changes or {}).items():
                 if key in ("id", "criada", "atualizada"):
                     raise ValueError("Campo não editável: " + key)
-                data[key] = parse_date(value) if key == "prazo" and value else value
+                if key == "destinatario":
+                    value = question_recipient(value)
+                elif key in ("prazo", "enviada_em") and value:
+                    value = parse_date(value)
+                data[key] = value
             if "size" in (changes or {}) and self.origem == "quadro":
                 data["size_manual"] = True  # tamanho escolhido pela pessoa prevalece sobre a estimativa
             if "size" in unset:
@@ -387,13 +430,17 @@ class Tasks:
         self._event("iniciar", tarefa=identifier)
         return dict(id=identifier, movida_para=moved)
 
-    def ask(self, question, about=None):
+    def ask(self, question, about=None, *, recipient=DEFAULT_RECIPIENT, sent=None):
+        fields = dict(destinatario=question_recipient(recipient))
         if about:
-            self.store.get(about)
-        fields = dict(sobre=about) if about else {}
+            fields["sobre"] = self.store.get(about)["data"]["id"]
+        if sent:
+            fields["enviada_em"] = parse_date(sent)
         return self.add("pergunta", question, **fields)
 
     def answer(self, identifier, text, *, next_step=None):
+        if not text.strip():
+            raise ValueError("Informe a resposta antes de encerrar a pergunta")
         with self.store.lock():
             question = self.store.get(identifier)
             if question["data"].get("tipo") != "pergunta":
