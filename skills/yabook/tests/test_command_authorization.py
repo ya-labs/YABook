@@ -123,7 +123,7 @@ class CommandAuthorizationTest(unittest.TestCase):
         self.vault.snapshot()  # cria a trava antes da consulta
         with patch("fcntl.flock", wraps=fcntl.flock) as flock:
             self.assertEqual(self.vault.snapshot(read_only=True)["metadata"]["owner"], "test")
-            self.assertEqual(flock.call_args.args[1], fcntl.LOCK_SH)
+            self.assertEqual([call.args[1] for call in flock.call_args_list], [fcntl.LOCK_SH, fcntl.LOCK_UN])
         hook.write_json(self.memory / ".yabook-local/transaction.json", {})
         with self.assertRaisesRegex(ValueError, "Transação interrompida"):
             self.vault.snapshot(read_only=True)

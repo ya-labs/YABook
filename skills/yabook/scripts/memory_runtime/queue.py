@@ -39,13 +39,10 @@ def enqueue(root, payload, actor, config_path, workspace):
 
 @contextlib.contextmanager
 def _locked(directory):
-    import fcntl
+    from .file_lock import file_lock
     with open(directory / ".lock", "a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        try:
+        with file_lock(stream):
             yield
-        finally:
-            fcntl.flock(stream, fcntl.LOCK_UN)
 
 
 def apply_queue(config_path):
