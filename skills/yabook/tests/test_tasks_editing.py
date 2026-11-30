@@ -52,6 +52,20 @@ class EditingTest(unittest.TestCase):
     def log(self):
         return subprocess.run(["git", "-C", str(self.root), "log", "--format=%s"], capture_output=True, text=True).stdout.splitlines()
 
+    def test_dependencies_batch_rejects_cycles_before_writing(self):
+        a, b = "issue-agenda", "tarefa-revisar-layout"
+        rev_a, rev_b = self.rev(a), self.rev(b)
+        body = dict(tarefas=[
+            dict(id=a, revision=rev_a, campos=dict(dependencias=[b])),
+            dict(id=b, revision=rev_b, campos=dict(dependencias=[a])),
+        ])
+        with self.assertRaisesRegex(ValueError, "ciclo"):
+            editing.save(self.store, self.cfg, body)
+        self.assertEqual((self.rev(a), self.rev(b)), (rev_a, rev_b))
+        body["tarefas"].pop()
+        editing.save(self.store, self.cfg, body)
+        self.assertEqual(self.store.get(a)["data"]["dependencias"], [b])
+
     def test_sheet_does_not_accept_free_activity_entries(self):
         before = self.store.get("issue-agenda")
         body = dict(apontamentos=[dict(codigo="9001", minutos=20)], tarefas=[

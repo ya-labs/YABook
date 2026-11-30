@@ -18,7 +18,7 @@ PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "projeto", "demanda", "issue", "size", "size_manual", "rodada", "pessoal",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "sobre", "resposta", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "sobre", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -351,6 +351,12 @@ class TaskStore:
         for item in data.get("issue", []):
             if not isinstance(item, str) or not _ISSUE.fullmatch(item):
                 raise ValueError("Issue inválida, use dono/repositório#numero: %r" % (item,))
+        if "dependencias" in data:
+            refs = data["dependencias"]
+            if not isinstance(refs, list) or any(not isinstance(ref, str) or not _ID.fullmatch(ref) for ref in refs):
+                raise ValueError("Dependências precisam ser uma lista de ids de tarefas")
+            if len(set(refs)) != len(refs):
+                raise ValueError("Dependência repetida")
         for item in data.get("refs", []):
             if not isinstance(item, str) or item.split(":", 1)[0] not in REF_PREFIXES or ":" not in item:
                 raise ValueError("Referência inválida, use %s:<alvo>: %r" % ("|".join(REF_PREFIXES), item))

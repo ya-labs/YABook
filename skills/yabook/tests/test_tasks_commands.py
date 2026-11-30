@@ -218,6 +218,32 @@ class CliAndSyncTest(unittest.TestCase):
         self.assertEqual(self.cli(self.work, "review")[1]["eventos_pendentes"], [])
         self.assertEqual(self.cli(self.work, "validate")[1]["ok"], True)
 
+    def test_cli_dependencies_resolve_numbers_and_review_pending(self):
+        root = self.base / "dados-dependencias"
+        scaffold(root)
+        tasks = Tasks(TaskStore(root))
+        base = tasks.add("tarefa", "Base")["id"]
+        child = tasks.add("tarefa", "Dependente", coluna="andamento")["id"]
+        base_number = tasks.show(base)["data"]["numero"]
+        code, added = self.cli(root, "edit", child, "--depende-de", f"@{base_number}")
+        self.assertEqual(code, 0, added)
+        self.assertEqual(tasks.show(child)["dependencias"][0]["id"], base)
+        self.assertEqual(tasks.show(base)["bloqueia"][0]["id"], child)
+        self.assertEqual(tasks.review()["dependencias_pendentes"][0]["id"], child)
+        for ref, message in [("inexistente", "inexistente"), (base, "si mesma"), (child, "ciclo")]:
+            code, result = self.cli(root, "edit", base, "--depende-de", ref)
+            self.assertEqual(code, 1, result)
+            self.assertIn(message, result["error"])
+        tasks.move(base, "concluido")
+        self.assertEqual(tasks.review()["dependencias_pendentes"], [])
+        tasks.forget(base)
+        self.assertTrue(tasks.show(child)["dependencias"][0]["indisponivel"])
+        tasks.store.path(base).unlink()
+        self.assertTrue(tasks.show(child)["dependencias"][0]["indisponivel"])
+        code, result = self.cli(root, "edit", child, "--remover-dependencia", base)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(tasks.show(child)["dependencias"], [])
+
     def test_policy_requires_configuration(self):
         config = self.base / "vazio.json"
         out = io.StringIO()

@@ -41,6 +41,12 @@ assume o nível abaixo do pai e `tipo` indica a origem. `pessoal` é calculado (
 demanda ou projeto na cadeia), gravado só quando a pessoa marca; `--unset pessoal`
 volta ao cálculo. Iniciativa pessoal exibe a issue como código.
 
+Dependência de trabalho: registre `task edit @n --depende-de @outra` quando
+uma tarefa depende de outra do quadro. Use a opção repetida para adicionar mais
+de uma, `--remover-dependencia @outra` para retirar uma ou `--unset dependencias`
+para limpar. `task show` exibe os dois sentidos e `task review` lista trabalho
+em andamento com dependências pendentes. Use `aguardando` para espera externa.
+
 - Grave só pela biblioteca do runtime (recusa revisão diferente da lida).
 - Campos versionados usam texto técnico e genérico; cliente, base, ambiente e
   acessos vão ao complemento confidencial, só como `refs`.
