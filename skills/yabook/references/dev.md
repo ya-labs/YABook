@@ -19,20 +19,19 @@ Operações remotas dependem do pedido. As travas abaixo valem fora de `auto`.
 
 ### `$yabook dev quick`
 
-Use para tarefa pequena, clara e de baixo risco. É uma rota `C3`.
+Tarefa pequena, clara e de baixo risco; rota `C3`.
 
 - use issue, brief ou conversa como fonte principal;
 - abra inicialmente no máximo 3 arquivos diretamente relacionados;
 - não consulte GitHub quando issue e branch já estiverem confirmadas;
-- não leia documentação geral nem revise arquitetura;
-- execute validação focal;
+- dispense documentação geral e revisão de arquitetura;
+- valide o escopo;
 - pare diante de ambiguidade material;
 - informe o motivo antes de ampliar.
 
 ### `$yabook dev`
 
-Fluxo balanceado `C3`: inspecione, implemente, valide e apresente `Como testar`
-com o relatório técnico obrigatório.
+Fluxo `C3`: inspecione, implemente, valide e entregue `Como testar` e relatório.
 
 ### `$yabook dev step`
 
@@ -41,7 +40,7 @@ etapa atual. É uma rota `C3`.
 
 - execute apenas a etapa marcada como atual;
 - se não houver etapa atual inequívoca, pare e peça definição;
-- não avance para etapas seguintes sem confirmação;
+- não avance sem confirmação;
 - execute conforme o contexto do checklist, definido em `steps.md`;
 - em `desenvolvimento`, validação, preparação, commit e PR não viram etapa
   própria; exija issue e branch compatíveis;
@@ -61,17 +60,18 @@ leia em lotes filtrados. `full` não amplia escopo nem permissões.
 
 ## Descoberta da demanda
 
-1. Reutilize workspace, branch, issue, brief e regras locais ainda válidos.
-2. Se o workspace não estiver resolvido, aplique `workspace.md` e valide o remote.
-3. Faça uma única inspeção inicial conforme `git/checkpoint.md`.
-4. Identifique a issue pela conversa, branch ou referência explícita.
-5. Prefira o brief válido; releia a fonte longa somente diante de lacuna.
+1. Reuse workspace, branch, issue, brief e regras locais válidos.
+2. Sem workspace resolvido, aplique `workspace.md` e valide o remote.
+3. Inspecione uma vez conforme `git/checkpoint.md`.
+4. Identifique a issue pela conversa, branch ou referência.
+5. Prefira brief válido; releia a fonte longa diante de lacuna.
 6. Confirme a demanda; em pacote, use o pedido/documento atual, sem atualizar a issue.
 7. Consulte GitHub somente quando faltar informação da issue, vínculo, status
    ou preparação da branch.
 8. Se mais de uma issue for plausível, peça a escolha.
 9. Sem issue adequada e com demanda delimitada, crie-a conforme o contrato:
-   título, corpo, labels oficiais e Size no Project. Informe a criação,
+   título, corpo, labels oficiais, responsável e Size no Project; confirme
+   os campos e a tarefa conforme `artefatos/contratos.md`. Informe a criação,
    sem exigir `do issue` separado.
 10. Reutilize issue existente; ambiguidade material exige esclarecimento.
 Ajuste pontual autorizado por `bypass` ou elegível em `auto` pode dispensar issue.
@@ -86,7 +86,7 @@ Quando workspace, issue, branch e demanda já estiverem inequívocos:
 - leia somente instruções e arquivos diretamente relacionados à mudança;
 - use buscas direcionadas antes de abrir documentos;
 - edite em uma rodada e valide em outra, salvo falha ou descoberta relevante;
-- justifique qualquer ampliação além desse caminho.
+- justifique ampliações.
 
 ## Preparação automática
 

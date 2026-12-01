@@ -17,6 +17,13 @@ Ajustes pontuais via `bypass` ou
 `issue` propõe o artefato; `do issue` cria o conteúdo aprovado. Use título
 objetivo, labels oficiais úteis à organização e `Size` no Project.
 
+Na criação individual ou pacote, responsável padrão é a pessoa que envia as
+mensagens, com identidade GitHub confirmada; preserve escolha explícita. Conta
+autenticada não prova identidade. Na dúvida, não suponha e informe a pendência.
+Após criar, confirme responsável, Project, status e Size. Com Tasks configurado,
+confirme a tarefa pela issue e crie-a se ausente, sem duplicar. Falhas e campos
+não confirmados são pendências explícitas, não conclusão integral.
+
 Labels oficiais:
 
 - tipo: `bug`, `feature`, `docs`, `refactor`;
