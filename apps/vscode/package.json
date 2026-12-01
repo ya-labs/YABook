@@ -21,6 +21,10 @@
   ],
   "contributes": {
     "commands": [
+      { "command": "yabook.memoria.buscar", "title": "Buscar memórias", "category": "YABook", "icon": "$(search)" },
+      { "command": "yabook.memoria.revisao", "title": "Ver propostas de memória", "category": "YABook" },
+      { "command": "yabook.memoria.historico", "title": "Ver histórico de memória", "category": "YABook" },
+      { "command": "yabook.memoria.estado", "title": "Ver estado local da memória", "category": "YABook" },
       {
         "command": "yabook.sync.executar",
         "title": "Sincronizar todos os componentes",
@@ -256,6 +260,7 @@
     "views": {
       "yabook": [
         { "id": "yabook.sincronizacao", "name": "Sincronização" },
+        { "id": "yabook.memoria", "name": "Memória" },
         {
           "id": "yabook.tarefa",
           "name": "Tarefa ativa"

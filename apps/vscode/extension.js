@@ -8,6 +8,7 @@ const yabook = require('./lib/yabook');
 const tasksLib = require('./lib/tasks');
 const syncLib = require('./lib/sync');
 const { SyncTree } = require('./lib/sync-tree');
+const { createMemoryService, MemoryTree } = require('./lib/memory-view');
 const extensionUpdater = require('./lib/extension-host-updater');
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -448,6 +449,19 @@ async function pickSession() {
 
 function activate(context) {
   const syncTree = new SyncTree(vscode, () => syncController ? syncController.snapshot() : {}, context.globalState);
+  const memoryTree = new MemoryTree(vscode);
+  const memory = createMemoryService({ python: settings().get('python') || 'python3',
+    scriptsDir: yabook.findSyncScripts(settings().get('syncScriptsDir')), root: yabook.memoryRoot(configFile()) });
+  const showMemory = async (title, action) => {
+    try {
+      const value = await action();
+      if (value === undefined) return;
+      const document = await vscode.workspace.openTextDocument({ language: 'json', content: JSON.stringify(value, null, 2) });
+      await vscode.window.showTextDocument(document, { preview: true });
+    } catch (error) {
+      vscode.window.showErrorMessage(`YABook: ${title}: ${error.message}`);
+    }
+  };
   const syncStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   syncStatus.command = 'yabook.sync.executar';
   syncStatus.text = '$(sync) YABook';
@@ -514,6 +528,23 @@ function activate(context) {
     await syncInitial;
   };
   context.subscriptions.push(syncStatus, syncTree.changed,
+    memoryTree.changed, vscode.window.registerTreeDataProvider('yabook.memoria', memoryTree),
+    vscode.commands.registerCommand('yabook.memoria.buscar', async () => {
+      const query = await vscode.window.showInputBox({ prompt: 'Buscar na memória' });
+      if (query?.trim()) await showMemory('busca', () => memory.cli('search', query.trim()));
+    }),
+    vscode.commands.registerCommand('yabook.memoria.revisao', () => showMemory('revisão', async () => {
+      const findings = await memory.cli('review');
+      if (!findings.length) return findings;
+      const picked = await vscode.window.showQuickPick(findings.map((item) => ({
+        label: `${item.kind}: ${item.id || (item.ids || []).join(', ')}`, description: (item.reasons || []).join('; '), item,
+      })), { placeHolder: 'Selecione uma pendência' });
+      if (!picked) return undefined;
+      if (picked.item.kind === 'pending_proposal') return memory.cli('pending', picked.item.id);
+      return picked.item;
+    })),
+    vscode.commands.registerCommand('yabook.memoria.historico', () => showMemory('histórico', () => memory.cli('recent', '--limit', '25'))),
+    vscode.commands.registerCommand('yabook.memoria.estado', () => showMemory('estado local', () => memory.localState())),
     vscode.window.registerTreeDataProvider('yabook.sincronizacao', syncTree),
     vscode.commands.registerCommand('yabook.sync.executar', () => runSync()),
     vscode.commands.registerCommand('yabook.sync.componente', (item) => runSync([typeof item === 'string' ? item : item.component])),
