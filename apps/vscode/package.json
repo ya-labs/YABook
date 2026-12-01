@@ -23,9 +23,21 @@
     "commands": [
       {
         "command": "yabook.sync.executar",
-        "title": "Sincronizar memória e Tasks",
+        "title": "Sincronizar todos os componentes",
         "category": "YABook",
         "icon": "$(sync)"
+      },
+      {
+        "command": "yabook.sync.componente",
+        "title": "Sincronizar componente",
+        "category": "YABook",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "yabook.sync.configurar",
+        "title": "Configurar sincronização automática",
+        "category": "YABook",
+        "icon": "$(gear)"
       },
       {
         "command": "yabook.diff.abrirRodada",
@@ -142,6 +154,7 @@
     ],
     "menus": {
       "commandPalette": [
+        { "command": "yabook.sync.componente", "when": "false" },
         {
           "command": "yabook.diff.abrirSessao",
           "when": "false"
@@ -164,6 +177,8 @@
         }
       ],
       "view/title": [
+        { "command": "yabook.sync.executar", "when": "view == yabook.sincronizacao", "group": "navigation@1" },
+        { "command": "yabook.sync.configurar", "when": "view == yabook.sincronizacao", "group": "navigation@2" },
         {
           "command": "yabook.diff.abrirRodada",
           "when": "view == yabook.sessoes",
@@ -211,6 +226,7 @@
         }
       ],
       "view/item/context": [
+        { "command": "yabook.sync.componente", "when": "view == yabook.sincronizacao && viewItem == sync-component", "group": "inline" },
         {
           "command": "yabook.diff.abrirSessao",
           "when": "view == yabook.sessoes && viewItem == sessao",
@@ -239,6 +255,7 @@
     },
     "views": {
       "yabook": [
+        { "id": "yabook.sincronizacao", "name": "Sincronização" },
         {
           "id": "yabook.tarefa",
           "name": "Tarefa ativa"

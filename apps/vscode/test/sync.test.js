@@ -83,3 +83,19 @@ test('componente rápido não espera outro componente lento', async () => {
   finish({ status: 'sincronizada' });
   await all;
 });
+
+test('componente solicitado durante outra sincronização é executado depois', async () => {
+  let finish;
+  const calls = [];
+  const sync = createCoordinator({
+    memoria: () => { calls.push('memoria'); return new Promise((resolve) => { finish = resolve; }); },
+    tasks: async () => { calls.push('tasks'); return { status: 'sincronizada' }; },
+  });
+  const first = sync.sync(['memoria']);
+  const second = sync.sync(['tasks']);
+  await Promise.resolve();
+  finish({ status: 'sincronizada' });
+  await first;
+  await second;
+  assert.deepEqual(calls, ['memoria', 'tasks']);
+});
