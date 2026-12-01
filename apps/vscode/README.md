@@ -112,12 +112,14 @@ mostra a tag, o título e o corpo sem publicar.
 ## Configuração
 
 - `yabook.syncAutomatico`: autoriza nesta máquina a sincronização inicial e
-  periódica de memória e tarefas; desativada até ser habilitada. A rotina de
-  tarefas pode criar commits, integrar e publicar alterações.
+  periódica de memória, tarefas, plugin e extensão; desativada até ser habilitada.
+  A rotina pode publicar alterações e instalar atualizações de código.
 - `yabook.syncIntervaloMinutos`: intervalo em minutos enquanto o VS Code estiver
   aberto; padrão de 15 minutos. Recarregue a janela após alterar.
 - `yabook.syncScriptsDir`: scripts confiáveis para sincronização; vazio usa a
   instalação gerenciada. A sincronização não usa caminhos de sessões de diff.
+- `yabook.syncVSCodeProfile`: confirme `padrao` somente se estiver usando o perfil
+  padrão do VS Code. Outros perfis não são atualizados automaticamente.
 - `yabook.diffsDir`: pasta das sessões; vazio usa `YABOOK_DIFFS` ou
   `~/.config/yabook/diffs`;
 - `yabook.scriptsDir`, `yabook.python`, `yabook.tasksPort` e
@@ -129,6 +131,13 @@ ou continuar offline; a rotina periódica continua tentando. O ícone na barra d
 status apresenta o resultado por componente. Propostas e conflitos não são
 aprovados automaticamente. A proteção dos atalhos não bloqueia acesso direto ao
 quadro ou à CLI.
+
+O plugin é atualizado a partir de um commit da `main` oficial, sem usar o
+checkout local. O VSIX vem de release estável com SHA-256; antes de substituir a
+extensão, o instalador confere compatibilidade e preserva uma cópia recuperável
+que corresponde à instalação atual. Se não puder confirmar esses requisitos,
+informa a pendência. Após atualizar, recarregue o VS Code e abra nova sessão do
+agente para carregar os componentes novos.
 
 ## Desenvolvimento
 

@@ -35,6 +35,17 @@ test('serviços usam CLI existente, UTF-8 e reportam pendências', async () => {
   assert.ok(calls[1][1].includes('/config'));
 });
 
+test('atualização do plugin sinaliza reinício e pendências', async () => {
+  let output = { components: { codex: { status: 'updated', restart_required: true } } };
+  const execute = async () => ({ stdout: JSON.stringify(output) });
+  const services = createServices({ python: 'python', scriptsDir: '/scripts', memoryRoot: '/memory', configFile: '/config', updatePlugin: true, execute });
+  const updated = await services.plugin();
+  assert.equal(updated.status, 'sincronizada');
+  assert.equal(updated.restartRequired, true);
+  output = { components: { claude: { status: 'updated', registration: 'pending: indisponível' } } };
+  assert.equal((await services.plugin()).status, 'revisao');
+});
+
 test('memória com arquivos locais pendentes não é considerada sincronizada', async () => {
   const execute = async (program) => program === 'git' ? { stdout: ' M records/R1.json\n' } :
     { stdout: JSON.stringify({ own: { status: 'up_to_date', ahead: 0 }, curation: { candidates: [] } }) };

@@ -1,0 +1,129 @@
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import yabook_remote_update as update
+import plugin_sync
+
+
+def make_archive(path, entries):
+    with tarfile.open(path, 'w:gz') as tar:
+        for name, data, link in entries:
+            info = tarfile.TarInfo(name)
+            if link:
+                info.type = tarfile.SYMTYPE
+                info.linkname = link
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+
+
+class RemoteUpdateTest(unittest.TestCase):
+    def test_apply_uses_immutable_revision_and_records_verified_installation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            listing = {'installed': [{'pluginId': 'yabook@yabook-local', 'installed': True,
+                                      'enabled': True, 'version': '0.7.8'}]}
+            with patch.dict(os.environ, {'CODEX_HOME': str(home / '.codex')}), \
+                 patch.object(update, 'gh', return_value=subprocess.CompletedProcess([], 0, b'a' * 40)), \
+                 patch.object(update.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(listing))), \
+                 patch.object(update, 'download_archive') as download, \
+                 patch.object(update, 'extract_package'), \
+                 patch.object(update, 'sync_plugin', return_value={'status': 'updated'}) as sync, \
+                 patch.object(update, 'package_digest', return_value='digest'), \
+                 patch.object(update, 'read_json', return_value={'version': '0.7.8'}), \
+                 patch.object(update, 'write_json') as write:
+                result = update.update(home, apply=True)
+            self.assertEqual(result['revision'], 'a' * 40)
+            self.assertEqual(download.call_args.args[0], 'a' * 40)
+            self.assertTrue(sync.call_args.kwargs['apply'])
+            self.assertEqual(write.call_args.args[1], {'revision': 'a' * 40, 'digest': 'digest'})
+
+    def test_cached_revision_skips_download_only_after_installed_digest_matches(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            marker = home / '.local/share/yabook/plugin-sync-state.json'
+            marker.parent.mkdir(parents=True)
+            marker.write_text(json.dumps({'revision': 'a' * 40, 'digest': 'expected'}), encoding='utf-8')
+            listing = {'installed': [{'pluginId': 'yabook@yabook-local', 'installed': True,
+                                      'enabled': True, 'version': '0.7.8'}]}
+            with patch.dict(os.environ, {'CODEX_HOME': str(home / '.codex')}), \
+                 patch.object(update, 'gh', return_value=subprocess.CompletedProcess([], 0, b'a' * 40)), \
+                 patch.object(update.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(listing))), \
+                 patch.object(update, 'package_digest', return_value='expected'), \
+                 patch.object(update, 'download_archive') as download:
+                result = update.update(home, apply=True)
+            self.assertTrue(result['components']['codex']['cached'])
+            download.assert_not_called()
+
+    def test_changed_installation_does_not_trust_cached_revision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            marker = home / '.local/share/yabook/plugin-sync-state.json'
+            marker.parent.mkdir(parents=True)
+            marker.write_text(json.dumps({'revision': 'a' * 40, 'digest': 'previous'}), encoding='utf-8')
+            listing = {'installed': [{'pluginId': 'yabook@yabook-local', 'installed': True,
+                                      'enabled': True, 'version': '0.7.8'}]}
+            with patch.dict(os.environ, {'CODEX_HOME': str(home / '.codex')}), \
+                 patch.object(update, 'gh', return_value=subprocess.CompletedProcess([], 0, b'a' * 40)), \
+                 patch.object(update.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(listing))), \
+                 patch.object(update, 'package_digest', return_value='changed'), \
+                 patch.object(update, 'download_archive', side_effect=ValueError('download necessário')):
+                with self.assertRaisesRegex(ValueError, 'download necessário'):
+                    update.update(home, apply=True)
+
+    def test_manual_and_automatic_apply_use_shared_lock_without_affecting_preview(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            lock = home / '.local/share/yabook/locks/plugin-update.lock'
+            with patch.object(plugin_sync, 'sync_codex', return_value={'status': 'synchronized'}) as sync:
+                plugin_sync.sync_plugin(home / 'source', home / 'installed', home, adapter='codex')
+                self.assertFalse(lock.exists())
+                plugin_sync.sync_plugin(home / 'source', home / 'installed', home, apply=True, adapter='codex')
+                self.assertTrue(lock.is_file())
+                self.assertEqual(sync.call_count, 2)
+
+    def test_extracts_only_plugin_and_preserves_forbidden_manifest_for_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = root / 'archive.tar.gz'
+            make_archive(archive, [('repo/.codex-plugin/plugin.json', b'{}', None),
+                                   ('repo/plugin.json', b'{}', None),
+                                   ('repo/skills/yabook/SKILL.md', b'content', None),
+                                   ('repo/skills/yabook/tests/test.py', b'ignore', None),
+                                   ('repo/unrelated.txt', b'ignore', None)])
+            destination = root / 'package'
+            destination.mkdir()
+            with patch.object(update, 'validate_package') as validate:
+                update.extract_package(archive, destination)
+            validate.assert_called_once_with(destination.resolve())
+            self.assertEqual((destination / 'skills/yabook/SKILL.md').read_bytes(), b'content')
+            self.assertTrue((destination / 'plugin.json').is_file())
+            self.assertFalse((destination / 'unrelated.txt').exists())
+            self.assertFalse((destination / 'skills/yabook/tests').exists())
+
+    def test_rejects_traversal_and_symlinks(self):
+        for entry in [('repo/skills/yabook/../../escape', b'bad', None),
+                      ('repo/skills/yabook/link', b'', '../../outside')]:
+            with self.subTest(entry=entry), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                archive = root / 'archive.tar.gz'
+                make_archive(archive, [entry])
+                destination = root / 'package'
+                destination.mkdir()
+                with self.assertRaises(ValueError):
+                    update.extract_package(archive, destination)
+                self.assertFalse((root / 'escape').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

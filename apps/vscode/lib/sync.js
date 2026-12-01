@@ -31,13 +31,13 @@ function memoryStatus(result) {
   return 'sincronizada';
 }
 
-function createServices({ python, scriptsDir, memoryRoot, configFile, execute = runFile }) {
+function createServices({ python, scriptsDir, memoryRoot, configFile, updatePlugin = false, updateExtension, execute = runFile }) {
   async function run(script, args) {
     const { stdout } = await execute(python, ['-X', 'utf8', path.join(scriptsDir, script), ...args],
-      { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+      { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true });
     return JSON.parse(stdout);
   }
-  return {
+  const services = {
     memoria: async () => {
       if (!memoryRoot) throw new Error('Memória não configurada');
       const result = await run('yabook_memory.py', ['--root', memoryRoot, 'sync']);
@@ -58,6 +58,19 @@ function createServices({ python, scriptsDir, memoryRoot, configFile, execute = 
       return { status: 'sincronizada', detail: result };
     },
   };
+  if (updatePlugin) services.plugin = async () => {
+    const detail = await run('yabook_remote_update.py', ['--apply']);
+    const reports = Object.values(detail.components || {});
+    const valid = reports.length > 0 && reports.every((item) => ['updated', 'synchronized'].includes(item.status) &&
+      !String(item.registration || '').startsWith('pending'));
+    return { status: valid ? 'sincronizada' : 'revisao', detail,
+      restartRequired: reports.some((item) => item.restart_required) };
+  };
+  if (updateExtension) services.extensao = async () => {
+    const detail = await updateExtension();
+    return { status: detail.status === 'atualizada' ? 'sincronizada' : 'revisao', detail };
+  };
+  return services;
 }
 
 // O serviço de cada componente continua responsável por conflitos e publicação.
