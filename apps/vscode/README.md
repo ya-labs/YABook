@@ -116,6 +116,8 @@ mostra a tag, o título e o corpo sem publicar.
   tarefas pode criar commits, integrar e publicar alterações.
 - `yabook.syncIntervaloMinutos`: intervalo em minutos enquanto o VS Code estiver
   aberto; padrão de 15 minutos. Recarregue a janela após alterar.
+- `yabook.syncScriptsDir`: scripts confiáveis para sincronização; vazio usa a
+  instalação gerenciada. A sincronização não usa caminhos de sessões de diff.
 - `yabook.diffsDir`: pasta das sessões; vazio usa `YABOOK_DIFFS` ou
   `~/.config/yabook/diffs`;
 - `yabook.scriptsDir`, `yabook.python`, `yabook.tasksPort` e

@@ -28,6 +28,36 @@ function findScripts(setting, sessionsList = [], home = os.homedir()) {
   return newest ? newest.dir : null;
 }
 
+// Sincronização executa código: não usar caminhos obtidos de sessões ou workspaces.
+function findSyncScripts(setting, home = os.homedir()) {
+  if (setting) return isScripts(setting) ? path.resolve(setting) : null;
+  const pool = path.join(home, '.local', 'share', 'yabook', 'plugins');
+  try {
+    const registry = JSON.parse(fs.readFileSync(path.join(home, '.agents', 'plugins', 'marketplace.json'), 'utf8'));
+    const entry = registry.plugins.find((plugin) => plugin.name === 'yabook' && plugin.source?.source === 'local');
+    if (entry && typeof entry.source.path === 'string') {
+      const root = fs.realpathSync(path.resolve(home, entry.source.path));
+      const base = fs.realpathSync(pool);
+      const relative = path.relative(base, root);
+      if (relative && !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)) {
+        const scripts = fs.realpathSync(path.join(root, 'skills', 'yabook', 'scripts'));
+        const inside = path.relative(root, scripts);
+        if (inside && !inside.startsWith('..' + path.sep) && inside !== '..' && !path.isAbsolute(inside) && isScripts(scripts)) return scripts;
+      }
+    }
+  } catch (_) { /* Nenhuma instalação gerenciada do Codex. */ }
+  try {
+    const base = fs.realpathSync(path.join(home, '.local', 'share', 'yabook', 'claude-marketplace', 'plugins'));
+    const root = fs.realpathSync(path.join(base, 'yabook'));
+    const relative = path.relative(base, root);
+    const scripts = fs.realpathSync(path.join(root, 'skills', 'yabook', 'scripts'));
+    const inside = path.relative(root, scripts);
+    if (relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) &&
+        inside && inside !== '..' && !inside.startsWith('..' + path.sep) && !path.isAbsolute(inside) && isScripts(scripts)) return scripts;
+  } catch (_) { /* Nenhuma instalação gerenciada do Claude. */ }
+  return null;
+}
+
 function safeList(dir) {
   try {
     return fs.readdirSync(dir);
@@ -101,4 +131,4 @@ async function waitServing(port, attempts = 20, delay = 300) {
   return false;
 }
 
-module.exports = { findScripts, helpFile, parseHelp, commandKey, commandPage, tasksPort, memoryRoot, serving, waitServing };
+module.exports = { findScripts, findSyncScripts, helpFile, parseHelp, commandKey, commandPage, tasksPort, memoryRoot, serving, waitServing };

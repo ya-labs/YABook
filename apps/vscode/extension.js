@@ -443,7 +443,7 @@ function activate(context) {
   syncStatus.text = '$(sync) YABook';
   syncStatus.tooltip = 'Sincronizar memória e Tasks';
   syncStatus.show();
-  const initialScripts = yabook.findScripts(settings().get('scriptsDir'), sessions.listSessions(base()));
+  const initialScripts = yabook.findSyncScripts(settings().get('syncScriptsDir'));
   if (settings().get('syncAutomatico') && initialScripts) {
     syncController = syncLib.createCoordinator(syncLib.createServices({
       python: settings().get('python') || 'python3', scriptsDir: initialScripts,
@@ -470,7 +470,18 @@ function activate(context) {
   }
   context.subscriptions.push(syncStatus, vscode.commands.registerCommand('yabook.sync.executar', async () => {
     if (!syncController) {
-      vscode.window.showWarningMessage('YABook: sincronização automática desativada ou scripts não encontrados.');
+      if (!settings().get('syncAutomatico')) {
+        const choice = await vscode.window.showInformationMessage(
+          'Ativar sincronização automática de memória e Tasks nesta máquina? A rotina pode publicar alterações.',
+          { modal: true }, 'Ativar');
+        if (choice === 'Ativar') {
+          await settings().update('syncAutomatico', true, vscode.ConfigurationTarget.Global);
+          const reload = await vscode.window.showInformationMessage('Recarregue a janela para iniciar a sincronização.', 'Recarregar');
+          if (reload === 'Recarregar') await vscode.commands.executeCommand('workbench.action.reloadWindow');
+        }
+      } else {
+        vscode.window.showWarningMessage('YABook: configure yabook.syncScriptsDir ou instale o plugin gerenciado.');
+      }
       return;
     }
     syncInitial = syncController.sync();

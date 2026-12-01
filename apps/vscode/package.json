@@ -272,6 +272,12 @@
           "minimum": 1,
           "description": "Intervalo em minutos entre sincronizações enquanto o VS Code estiver aberto."
         },
+        "yabook.syncScriptsDir": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Pasta confiável dos scripts de sincronização. Vazia usa a instalação gerenciada do YABook."
+        },
         "yabook.diffsDir": {
           "type": "string",
           "default": "",
