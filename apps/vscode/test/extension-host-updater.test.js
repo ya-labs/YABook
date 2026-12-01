@@ -53,7 +53,24 @@ test('baixa releases verificadas, preserva backup e confirma versão instalada',
   assert.equal(fs.existsSync(path.join(home, '.local', 'share', 'yabook', 'locks', 'extension-update.lock')), false);
 });
 
-test('não instala sem confirmação do perfil do VS Code', async () => {
+test('verifica versão no perfil atual sem autorizar instalação', async (t) => {
+  const releases = [release('0.8.0'), release('0.9.0')];
+  for (const [loadedVersion, status] of [['0.9.0', 'atualizada'], ['0.8.0', 'revisao']]) {
+    await t.test(loadedVersion, async () => {
+      const run = async (exe, args) => {
+        assert.equal(exe, 'gh');
+        assert.deepEqual(args, ['api', 'repos/ya-labs/YABook/releases?per_page=100']);
+        return { stdout: JSON.stringify(releases) };
+      };
+      const result = await updateExtension({ loadedVersion, profile: '', run });
+      assert.equal(result.status, status);
+      if (status === 'atualizada') assert.equal(result.installedVersion, loadedVersion);
+      else assert.match(result.reason, /Confirme o perfil padrão/);
+    });
+  }
+});
+
+test('pede confirmação do perfil quando a versão carregada é desconhecida', async () => {
   let calls = 0;
   const result = await updateExtension({ run: async () => { calls++; } });
   assert.equal(result.status, 'revisao');
