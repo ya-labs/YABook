@@ -52,7 +52,8 @@ class SyncTree {
     const items = Object.entries(LABELS).map(([component, label]) => {
       const entry = state[component] || { status: 'pendente' };
       const node = new v.TreeItem(label, v.TreeItemCollapsibleState.None);
-      node.description = STATUS[entry.status] || entry.status;
+      const reload = entry.result?.restartRequired || entry.result?.detail?.reloadRequired;
+      node.description = [STATUS[entry.status] || entry.status, entry.offline && 'offline', reload && 'recarregar'].filter(Boolean).join(' · ');
       const reason = entry.error || entry.result?.detail?.reason;
       node.tooltip = [node.description, entry.checkedAt && new Date(entry.checkedAt).toLocaleString(), reason].filter(Boolean).join('\n');
       node.iconPath = new v.ThemeIcon(ICON[entry.status] || 'question');

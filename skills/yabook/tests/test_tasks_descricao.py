@@ -116,5 +116,15 @@ class DescriptionTest(unittest.TestCase):
         self.assertEqual(self.store.get("tarefa-c")["data"]["aguardando"], "QA")
 
 
+class ModelCommandTest(unittest.TestCase):
+    def test_model_command_returns_both_templates_without_config(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = yabook_tasks.main(["--config", str(Path(tempfile.gettempdir()) / "ausente.json"), "model"])
+        self.assertEqual(code, 0)
+        models = json.loads(out.getvalue())
+        self.assertEqual(models, dict(issue=description_model(), pacote=description_model(package=True)))
+
+
 if __name__ == "__main__":
     unittest.main()

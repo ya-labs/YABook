@@ -21,3 +21,18 @@ test('painel apresenta componentes e registra apenas metadados no histórico', a
   tree.observe({ memoria: entry });
   assert.equal(tree.history.length, 1);
 });
+
+test('painel sinaliza modo offline e necessidade de recarga por componente', () => {
+  class TreeItem { constructor(label) { this.label = label; } }
+  const vscode = { EventEmitter: class { constructor() { this.event = () => {}; } fire() {} }, TreeItem, ThemeIcon: class {},
+    TreeItemCollapsibleState: { None: 0, Collapsed: 1 } };
+  const storage = { get: (_, fallback) => fallback, update: async () => {} };
+  const tree = new SyncTree(vscode, () => ({
+    extensao: { status: 'sincronizada', result: { detail: { reloadRequired: true } } },
+    tasks: { status: 'erro', offline: true },
+  }), storage);
+  const items = tree.getChildren();
+  assert.equal(items[1].description, 'Atualizado · recarregar');
+  assert.equal(items[3].description, 'Erro · offline');
+  assert.equal(items[2].description, 'Não verificado');
+});

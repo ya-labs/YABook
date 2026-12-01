@@ -9,6 +9,7 @@ const tasksLib = require('./lib/tasks');
 const syncLib = require('./lib/sync');
 const { SyncTree } = require('./lib/sync-tree');
 const { createMemoryService, MemoryTree } = require('./lib/memory-view');
+const { createTasksService, CREATE_TYPES } = require('./lib/tasks-service');
 const extensionUpdater = require('./lib/extension-host-updater');
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -16,6 +17,7 @@ const os = require('os');
 let syncController;
 let syncInitial;
 const syncOffline = {};
+let refreshSyncPanel = () => {};
 
 async function ensureInitialSync(component) {
   const result = await syncLib.guardInitial({
@@ -35,7 +37,10 @@ async function ensureInitialSync(component) {
       return { [component]: entry };
     } : null,
   });
-  syncOffline[component] = result.offline;
+  if (syncOffline[component] !== result.offline) {
+    syncOffline[component] = result.offline;
+    refreshSyncPanel();
+  }
   return result.allowed;
 }
 
@@ -123,6 +128,18 @@ async function openTaskDetails() {
   await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(file));
 }
 
+// Branch do primeiro workspace, só para exibição.
+function workspaceBranch() {
+  const [folder] = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
+  if (!folder) return null;
+  try {
+    return childProcess.execFileSync('git', ['-C', folder, 'rev-parse', '--abbrev-ref', 'HEAD'],
+      { encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+  } catch (error) {
+    return null;
+  }
+}
+
 class TaskTree {
   constructor() {
     this.changed = new vscode.EventEmitter();
@@ -159,6 +176,26 @@ class TaskTree {
       const url = tasksLib.issueUrl(ref);
       if (url) issue.command = { command: 'vscode.open', title: 'Abrir issue', arguments: [vscode.Uri.parse(url)] };
       items.push(issue);
+    }
+    for (const repo of [...new Set([].concat(data.issue || []).map(tasksLib.repoUrl).filter(Boolean))]) {
+      const item = new vscode.TreeItem(`Repositório ${repo.replace('https://github.com/', '')}`, vscode.TreeItemCollapsibleState.None);
+      item.iconPath = new vscode.ThemeIcon('repo');
+      item.command = { command: 'vscode.open', title: 'Abrir repositório', arguments: [vscode.Uri.parse(repo)] };
+      items.push(item);
+    }
+    const branch = workspaceBranch();
+    if (branch) {
+      const item = new vscode.TreeItem(`Branch atual: ${branch}`, vscode.TreeItemCollapsibleState.None);
+      item.iconPath = new vscode.ThemeIcon('git-branch');
+      item.tooltip = 'Somente leitura: a extensão nunca troca de branch automaticamente.';
+      items.push(item);
+    }
+    const hours = tasksLib.loggedHours(tasksLib.tasksRoot(configFile()), id);
+    if (hours) {
+      const item = new vscode.TreeItem(`Horas lançadas: ${hours.toLocaleString('pt-BR')} h`, vscode.TreeItemCollapsibleState.None);
+      item.iconPath = new vscode.ThemeIcon('watch');
+      item.tooltip = 'Somente leitura: horas não são lançadas automaticamente.';
+      items.push(item);
     }
     if (data.proximo_passo) {
       const next = new vscode.TreeItem(data.proximo_passo, vscode.TreeItemCollapsibleState.None);
@@ -448,10 +485,19 @@ async function pickSession() {
 }
 
 function activate(context) {
-  const syncTree = new SyncTree(vscode, () => syncController ? syncController.snapshot() : {}, context.globalState);
-  const memoryTree = new MemoryTree(vscode);
+  const syncTree = new SyncTree(vscode, () => {
+    const state = syncController ? syncController.snapshot() : {};
+    for (const component of Object.keys(syncOffline)) {
+      if (syncOffline[component]) state[component] = { ...(state[component] || { status: 'pendente' }), offline: true };
+    }
+    return state;
+  }, context.globalState);
+  refreshSyncPanel = () => syncTree.changed.fire();
   const memory = createMemoryService({ python: settings().get('python') || 'python3',
     scriptsDir: yabook.findSyncScripts(settings().get('syncScriptsDir')), root: yabook.memoryRoot(configFile()) });
+  const memoryTree = new MemoryTree(vscode, memory);
+  const taskService = createTasksService({ python: settings().get('python') || 'python3',
+    scriptsDir: yabook.findSyncScripts(settings().get('syncScriptsDir')), configFile: configFile() });
   const showMemory = async (title, action) => {
     try {
       const value = await action();
@@ -460,6 +506,20 @@ function activate(context) {
       await vscode.window.showTextDocument(document, { preview: true });
     } catch (error) {
       vscode.window.showErrorMessage(`YABook: ${title}: ${error.message}`);
+    }
+  };
+  const chooseTask = async (load) => {
+    try {
+      const tasks = await load();
+      if (!tasks.length) return vscode.window.showInformationMessage('YABook: nenhuma tarefa encontrada.');
+      const selected = await vscode.window.showQuickPick(tasks.map((item) => ({
+        label: item.titulo || item.id, description: [item.numero && `@${item.numero}`, item.coluna].filter(Boolean).join(' · '), id: item.id,
+      })), { placeHolder: 'Selecione uma tarefa' });
+      if (!selected) return;
+      const document = await vscode.workspace.openTextDocument({ language: 'markdown', content: tasksLib.markdown(await taskService.cli('show', selected.id)) });
+      await vscode.window.showTextDocument(document, { preview: true });
+    } catch (error) {
+      vscode.window.showErrorMessage(`YABook: tarefas: ${error.message}`);
     }
   };
   const syncStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
@@ -507,6 +567,7 @@ function activate(context) {
         for (const [component, entry] of Object.entries(state)) {
           if (entry.status === 'sincronizada') syncOffline[component] = false;
         }
+        refreshSyncPanel();
       });
     }, minutes * 60000);
     context.subscriptions.push({ dispose: () => clearInterval(timer) });
@@ -531,8 +592,22 @@ function activate(context) {
     memoryTree.changed, vscode.window.registerTreeDataProvider('yabook.memoria', memoryTree),
     vscode.commands.registerCommand('yabook.memoria.buscar', async () => {
       const query = await vscode.window.showInputBox({ prompt: 'Buscar na memória' });
-      if (query?.trim()) await showMemory('busca', () => memory.cli('search', query.trim()));
+      if (!query?.trim()) return;
+      await showMemory('busca', async () => {
+        const found = await memory.cli('search', query.trim());
+        const results = found.results || [];
+        if (!results.length) {
+          vscode.window.showInformationMessage('YABook: nenhuma memória encontrada.');
+          return undefined;
+        }
+        const picked = await vscode.window.showQuickPick(results.map((item) => ({
+          label: item.title || item.id, description: [item.kind, ...(item.scope || [])].filter(Boolean).join(' · '), id: item.id,
+        })), { placeHolder: `${results.length} memória(s) encontradas`, matchOnDescription: true });
+        return picked ? memory.cli('show', picked.id) : undefined;
+      });
     }),
+    vscode.commands.registerCommand('yabook.memoria.abrir', (id) => id && showMemory('registro', () => memory.cli('show', id))),
+    vscode.commands.registerCommand('yabook.memoria.atualizar', () => memoryTree.refresh()),
     vscode.commands.registerCommand('yabook.memoria.revisao', () => showMemory('revisão', async () => {
       const findings = await memory.cli('review');
       if (!findings.length) return findings;
@@ -550,6 +625,89 @@ function activate(context) {
       return { candidates: curation.candidates || [], skipped_sources: curation.skipped_sources || [] };
     })),
     vscode.commands.registerCommand('yabook.memoria.estado', () => showMemory('estado local', () => memory.localState())),
+    vscode.commands.registerCommand('yabook.tarefa.buscar', async () => {
+      const query = await vscode.window.showInputBox({ prompt: 'Buscar tarefas' });
+      if (query?.trim()) await chooseTask(async () => (await taskService.cli('search', query.trim())).tarefas || []);
+    }),
+    vscode.commands.registerCommand('yabook.tarefa.criar', async () => {
+      if (!(await ensureInitialSync('tasks'))) return;
+      try {
+        const kind = await vscode.window.showQuickPick(CREATE_TYPES, { placeHolder: 'Tipo da nova tarefa' });
+        if (!kind) return;
+        const title = await vscode.window.showInputBox({ prompt: 'Título da nova tarefa' });
+        if (!title?.trim()) return;
+        const size = await vscode.window.showQuickPick(['1', '2', '3', '4', '5'], { placeHolder: 'Size (1 a 5)' });
+        if (!size) return;
+        const models = await taskService.cli('model');
+        const modelo = kind === 'issue' && (await vscode.window.showQuickPick(['Issue', 'Issue pacote'], { placeHolder: 'Modelo da descrição' })) === 'Issue pacote'
+          ? models.pacote : models.issue;
+        // A descrição fica num documento aberto: erro de validação não perde o texto e permite nova tentativa.
+        const document = await vscode.workspace.openTextDocument({ language: 'markdown', content: modelo + '\n' });
+        await vscode.window.showTextDocument(document, { preview: false });
+        for (;;) {
+          const choice = await vscode.window.showInformationMessage(
+            `YABook: preencha a descrição de "${title.trim()}" no documento aberto e clique em Criar tarefa.`, 'Criar tarefa', 'Cancelar');
+          if (choice !== 'Criar tarefa') return;
+          if (document.isClosed) return vscode.window.showWarningMessage('YABook: documento da descrição fechado; criação cancelada.');
+          try {
+            const created = await taskService.create({ tipo: kind, titulo: title, size: Number(size), descricao: document.getText(), modelo });
+            vscode.window.showInformationMessage(`YABook: tarefa ${created.id} criada${created.aviso ? ` (${created.aviso})` : ''}.`);
+            return;
+          } catch (error) {
+            vscode.window.showErrorMessage(`YABook: criação de tarefa: ${error.message}`);
+          }
+        }
+      } catch (error) {
+        vscode.window.showErrorMessage(`YABook: criação de tarefa: ${error.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('yabook.tarefa.recentes', () => chooseTask(() => taskService.cli('recent', '--limit', '25'))),
+    vscode.commands.registerCommand('yabook.tarefa.perguntas', () => showMemory('perguntas', () => taskService.cli('review'))),
+    vscode.commands.registerCommand('yabook.tarefa.responder', async () => {
+      if (!(await ensureInitialSync('tasks'))) return;
+      try {
+        const review = await taskService.cli('review');
+        const selected = await vscode.window.showQuickPick((review.perguntas || []).map((item) => ({
+          label: item.titulo, description: item.numero ? `@${item.numero}` : item.id, id: item.id,
+        })), { placeHolder: 'Selecione uma pergunta pendente' });
+        if (!selected) return;
+        const question = await taskService.cli('show', selected.id);
+        if (!question.revision || question.data?.resposta) throw new Error('Pergunta já respondida ou revisão indisponível');
+        const answer = await vscode.window.showInputBox({ prompt: `Resposta: ${selected.label}` });
+        if (answer?.trim()) await showMemory('resposta', () => taskService.cli('answer', selected.id, answer.trim(), '--revision', question.revision));
+      } catch (error) {
+        vscode.window.showErrorMessage(`YABook: resposta: ${error.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('yabook.tarefa.proximoPasso', async () => {
+      const id = tasksLib.activeId(tasksLib.tasksRoot(configFile()));
+      if (!id) return vscode.window.showInformationMessage('YABook: nenhuma tarefa ativa.');
+      if (!(await ensureInitialSync('tasks'))) return;
+      try {
+        const task = await taskService.cli('show', id);
+        const value = await vscode.window.showInputBox({ prompt: 'Próximo passo da tarefa ativa', value: task.data?.proximo_passo || '' });
+        if (value?.trim()) await showMemory('edição de tarefa', () => taskService.edit(id, 'proximo-passo', value.trim(), task.revision));
+      } catch (error) {
+        vscode.window.showErrorMessage(`YABook: edição de tarefa: ${error.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('yabook.tarefa.status', async () => {
+      const id = tasksLib.activeId(tasksLib.tasksRoot(configFile()));
+      if (!id) return vscode.window.showInformationMessage('YABook: nenhuma tarefa ativa.');
+      if (!(await ensureInitialSync('tasks'))) return;
+      try {
+        const task = await taskService.cli('show', id);
+        const summary = await taskService.cli('summary');
+        const selected = await vscode.window.showQuickPick(Object.entries(summary.colunas || {}).map(([key, column]) => ({
+          label: column.nome, description: column.papel, id: key,
+        })), { placeHolder: 'Selecione a coluna da tarefa' });
+        if (selected && selected.id !== task.data?.coluna) {
+          await showMemory('alteração de status', () => taskService.edit(id, 'coluna', selected.id, task.revision));
+        }
+      } catch (error) {
+        vscode.window.showErrorMessage(`YABook: alteração de status: ${error.message}`);
+      }
+    }),
     vscode.window.registerTreeDataProvider('yabook.sincronizacao', syncTree),
     vscode.commands.registerCommand('yabook.sync.executar', () => runSync()),
     vscode.commands.registerCommand('yabook.sync.componente', (item) => runSync([typeof item === 'string' ? item : item.component])),

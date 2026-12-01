@@ -1,8 +1,8 @@
 # YABook para VS Code
 
 Mostra no VS Code o que o YABook registra durante o trabalho do agente. A
-extensão só lê o que os scripts Python do YABook geram; regras, hooks e memória
-continuam no plugin.
+extensão lê e altera dados somente pelas CLIs do YABook (`yabook_tasks.py` e
+`yabook_memory.py`); regras, hooks e memória continuam no plugin.
 
 ## Tarefa ativa
 
@@ -13,6 +13,31 @@ coluna, issue e próximo passo. Clicar no título abre uma aba com os detalhes
 YABook Tasks** abre o site já com o painel da tarefa. A visão se atualiza
 sozinha quando a tarefa ativa muda. Com várias conversas na mesma máquina, ela
 mostra a última tarefa iniciada em qualquer uma delas.
+
+A visão também mostra, quando disponíveis, o repositório da issue, a branch atual
+do workspace e o total de horas já lançadas. Os três são somente leitura: a
+extensão não troca de branch nem lança horas.
+
+Ações no título da visão: buscar tarefas, ver recentes, criar tarefa, editar o
+próximo passo, alterar a coluna, ver e responder perguntas pendentes. A criação
+pede tipo, título e `Size` e abre a descrição no modelo do contrato; erro de
+validação mantém o documento aberto para corrigir e tentar de novo. Edições usam
+a revisão lida e recusam a gravação se a tarefa mudou. O quadro completo continua
+em **Abrir no site do YABook Tasks**.
+
+## Memória
+
+A visão **Memória** busca registros, navega pelo índice agrupado por tipo e abre
+o registro selecionado. Também mostra propostas e pendências de revisão,
+novidades externas trazidas pela sincronização, histórico recente e o estado
+local da base (alterações sem commit e commits não publicados). A extensão não
+aprova propostas, conflitos ou exclusões.
+
+## Sincronização
+
+A visão **Sincronização** apresenta plugin, extensão, memória e Tasks com estado,
+última verificação, resultado e histórico, e permite sincronizar um componente ou
+todos. Falha de um componente não oculta os demais.
 
 ## Alterações do agente
 
@@ -129,8 +154,8 @@ Com a sincronização automática habilitada, os atalhos de memória e Tasks agu
 a sincronização inicial. Em falha ou revisão pendente, é possível tentar de novo
 ou continuar offline; a rotina periódica continua tentando. O ícone na barra de
 status apresenta o resultado por componente. Propostas e conflitos não são
-aprovados automaticamente. A proteção dos atalhos não bloqueia acesso direto ao
-quadro ou à CLI.
+aprovados automaticamente. A espera vale para os atalhos e edições oferecidos
+pela extensão; não bloqueia a CLI nem um quadro já aberto no navegador.
 
 O plugin é atualizado a partir de um commit da `main` oficial, sem usar o
 checkout local. O VSIX vem de release estável com SHA-256; antes de substituir a

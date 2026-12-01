@@ -27,27 +27,77 @@ function createMemoryService({ python, scriptsDir, root, run = execute }) {
   return { cli, localState };
 }
 
+const KIND_LABELS = { profile: 'Perfil', preference: 'Preferências', knowledge: 'Conhecimento', procedure: 'Procedimentos',
+  project: 'Projetos', topic: 'Assuntos', fonte: 'Fontes', experience: 'Experiências', evidence: 'Evidências' };
+
+// Agrupa o índice por tipo, em ordem alfabética de título dentro de cada grupo.
+function groupIndex(records) {
+  const groups = new Map();
+  for (const record of Array.isArray(records) ? records : []) {
+    const kind = record.kind || 'outros';
+    if (!groups.has(kind)) groups.set(kind, []);
+    groups.get(kind).push(record);
+  }
+  return [...groups.entries()].map(([kind, items]) => ({
+    kind, label: KIND_LABELS[kind] || kind,
+    items: items.sort((a, b) => String(a.title || a.id).localeCompare(String(b.title || b.id), 'pt-BR')),
+  })).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+}
+
 class MemoryTree {
-  constructor(vscode) {
+  constructor(vscode, service) {
     this.vscode = vscode;
+    this.service = service;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
   }
-  getTreeItem(item) { return item; }
-  getChildren() {
-    return [
+  refresh() { this.changed.fire(); }
+  getTreeItem(node) { return node.item || node; }
+  async getChildren(node) {
+    const vscode = this.vscode;
+    if (node && node.group) {
+      return node.group.items.map((record) => {
+        const item = new vscode.TreeItem(record.title || record.id);
+        item.description = (record.scope || []).join(' · ');
+        item.tooltip = record.id + (record.state ? ' (' + record.state + ')' : '');
+        item.iconPath = new vscode.ThemeIcon('note');
+        item.command = { command: 'yabook.memoria.abrir', title: 'Abrir memória', arguments: [record.id] };
+        return { item };
+      });
+    }
+    if (node && node.index) {
+      try {
+        return groupIndex(await this.service.cli('index')).map((group) => {
+          const item = new vscode.TreeItem(group.label, vscode.TreeItemCollapsibleState.Collapsed);
+          item.description = String(group.items.length);
+          item.iconPath = new vscode.ThemeIcon('symbol-folder');
+          return { item, group };
+        });
+      } catch (error) {
+        const item = new vscode.TreeItem('Índice indisponível');
+        item.description = error.message;
+        item.iconPath = new vscode.ThemeIcon('warning');
+        return [{ item }];
+      }
+    }
+    if (node) return [];
+    const actions = [
       ['Buscar memórias', 'search', 'yabook.memoria.buscar'],
       ['Propostas e novidades para revisão', 'comment-discussion', 'yabook.memoria.revisao'],
       ['Novidades externas', 'cloud-download', 'yabook.memoria.externas'],
       ['Histórico', 'history', 'yabook.memoria.historico'],
       ['Alterações locais e publicação', 'source-control', 'yabook.memoria.estado'],
     ].map(([label, icon, command]) => {
-      const item = new this.vscode.TreeItem(label);
-      item.iconPath = new this.vscode.ThemeIcon(icon);
+      const item = new vscode.TreeItem(label);
+      item.iconPath = new vscode.ThemeIcon(icon);
       item.command = { command, title: label };
       return item;
     });
+    if (!this.service) return actions;
+    const index = new vscode.TreeItem('Navegar por tipo', vscode.TreeItemCollapsibleState.Collapsed);
+    index.iconPath = new vscode.ThemeIcon('list-tree');
+    return [...actions, { item: index, index: true }];
   }
 }
 
-module.exports = { createMemoryService, MemoryTree };
+module.exports = { createMemoryService, MemoryTree, groupIndex };

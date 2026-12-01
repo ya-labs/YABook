@@ -28,6 +28,35 @@ function issueUrl(ref) {
   return match ? `https://github.com/${match[1]}/${match[2]}/issues/${match[3]}` : null;
 }
 
+function repoUrl(ref) {
+  const match = /^([^/#\s]+)\/([^/#\s]+)#\d+$/.exec(ref || '');
+  return match ? `https://github.com/${match[1]}/${match[2]}` : null;
+}
+
+// Soma as horas já lançadas pela pessoa (horas/*.jsonl); só leitura, nunca lança.
+function loggedHours(root, id) {
+  if (!root || !id) return 0;
+  let total = 0;
+  let files = [];
+  try {
+    files = fs.readdirSync(path.join(root, 'horas')).filter((name) => name.endsWith('.jsonl'));
+  } catch (error) {
+    return 0;
+  }
+  for (const name of files) {
+    let text = '';
+    try { text = fs.readFileSync(path.join(root, 'horas', name), 'utf8'); } catch (error) { continue; }
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (entry.tarefa === id && Number.isFinite(entry.horas)) total += entry.horas;
+      } catch (error) { /* linha inválida não interrompe a leitura */ }
+    }
+  }
+  return Math.round(total * 100) / 100;
+}
+
 function list(value) {
   return Array.isArray(value) ? value : value ? [value] : [];
 }
@@ -56,4 +85,4 @@ function markdown(task) {
   return parts.join('\n') + '\n';
 }
 
-module.exports = { tasksRoot, activeId, issueUrl, markdown };
+module.exports = { tasksRoot, activeId, issueUrl, repoUrl, loggedHours, markdown };

@@ -114,6 +114,14 @@ class CommandsTest(unittest.TestCase):
         self.tasks.answer(other, "Janela da Infra confirmada.")
         self.assertEqual(self.tasks.show(task)["data"]["proximo_passo"], "Preparar a distribuição")
 
+    def test_answer_rejects_stale_revision(self):
+        identifier = self.tasks.ask("Qual resposta?")["id"]
+        revision = self.tasks.show(identifier)["revision"]
+        self.tasks.edit(identifier, {"titulo": "Pergunta atualizada"})
+        with self.assertRaisesRegex(ValueError, "alterada"):
+            self.tasks.answer(identifier, "Resposta antiga", expected_revision=revision)
+        self.assertFalse(self.tasks.show(identifier)["data"].get("resposta"))
+
     def test_stale_tasks_are_reported(self):
         with patch("tasks_runtime.store.now", lambda: BASE.isoformat() + "T10:00:00-03:00"):
             self.tasks.add("tarefa", "Parada", coluna="andamento")
