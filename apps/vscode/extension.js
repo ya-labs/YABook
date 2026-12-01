@@ -6,9 +6,35 @@ const sessions = require('./lib/sessions');
 const explain = require('./lib/explain');
 const yabook = require('./lib/yabook');
 const tasksLib = require('./lib/tasks');
+const syncLib = require('./lib/sync');
 const childProcess = require('child_process');
 const fs = require('fs');
 const os = require('os');
+let syncController;
+let syncInitial;
+const syncOffline = {};
+
+async function ensureInitialSync(component) {
+  const result = await syncLib.guardInitial({
+    initial: syncInitial && (syncController ? syncController.wait(component).then((entry) => ({ [component]: entry })) :
+      syncInitial.then((state) => ({ [component]: state[component] || { status: 'erro' } }))),
+    offline: syncOffline[component],
+    decide: async () => {
+      const choice = await vscode.window.showWarningMessage(
+        'YABook: a sincronização inicial não foi concluída. Continuar offline pode usar dados desatualizados.',
+        { modal: true }, 'Continuar offline', 'Tentar novamente');
+      return choice === 'Continuar offline' ? 'offline' : choice === 'Tentar novamente' ? 'retry' : 'cancel';
+    },
+    retry: syncController ? async () => {
+      await syncInitial;
+      syncInitial = syncController.sync([component]);
+      const entry = await syncController.wait(component);
+      return { [component]: entry };
+    } : null,
+  });
+  syncOffline[component] = result.offline;
+  return result.allowed;
+}
 
 function settings() {
   return vscode.workspace.getConfiguration('yabook');
@@ -48,7 +74,8 @@ async function openServer(name, port, args, suffix = '') {
   await vscode.env.openExternal(vscode.Uri.parse(url));
 }
 
-function openMemoryMap() {
+async function openMemoryMap() {
+  if (!(await ensureInitialSync('memoria'))) return;
   const port = settings().get('memoryMapPort') || 8766;
   const root = yabook.memoryRoot(configFile());
   if (!root) {
@@ -59,7 +86,8 @@ function openMemoryMap() {
     (scripts) => [path.join(scripts, 'yabook_memory.py'), '--root', root, 'map', '--serve', '--port', String(port)]);
 }
 
-function openTasks(suffix = '') {
+async function openTasks(suffix = '') {
+  if (!(await ensureInitialSync('tasks'))) return;
   const port = settings().get('tasksPort') || yabook.tasksPort(configFile());
   return openServer('YABook Tasks', port,
     (scripts) => [path.join(scripts, 'yabook_tasks.py'), 'board', '--serve', '--port', String(port)], typeof suffix === 'string' ? suffix : '');
@@ -417,6 +445,57 @@ async function pickSession() {
 }
 
 function activate(context) {
+  const syncStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+  syncStatus.command = 'yabook.sync.executar';
+  syncStatus.text = '$(sync) YABook';
+  syncStatus.tooltip = 'Sincronizar memória e Tasks';
+  syncStatus.show();
+  const initialScripts = yabook.findSyncScripts(settings().get('syncScriptsDir'));
+  if (settings().get('syncAutomatico') && initialScripts) {
+    syncController = syncLib.createCoordinator(syncLib.createServices({
+      python: settings().get('python') || 'python3', scriptsDir: initialScripts,
+      memoryRoot: yabook.memoryRoot(configFile()), configFile: configFile(),
+    }), (state) => {
+      const entries = Object.values(state);
+      syncStatus.text = entries.some((entry) => entry.status === 'sincronizando') ? '$(sync~spin) YABook' :
+        entries.some((entry) => ['erro', 'revisao'].includes(entry.status)) ? '$(warning) YABook' : '$(check) YABook';
+      syncStatus.tooltip = Object.entries(state).map(([name, entry]) => `${name}: ${entry.status}${entry.error ? ` (${entry.error})` : ''}`).join('\n');
+    });
+    syncInitial = syncController.sync();
+    const minutes = Math.max(1, Number(settings().get('syncIntervaloMinutos')) || 15);
+    const timer = setInterval(() => {
+      syncInitial = syncController.sync();
+      syncInitial.then((state) => {
+        for (const [component, entry] of Object.entries(state)) {
+          if (entry.status === 'sincronizada') syncOffline[component] = false;
+        }
+      });
+    }, minutes * 60000);
+    context.subscriptions.push({ dispose: () => clearInterval(timer) });
+  } else if (settings().get('syncAutomatico')) {
+    syncInitial = Promise.resolve({ plugin: { status: 'erro', error: 'Scripts do YABook não encontrados' } });
+    syncStatus.text = '$(warning) YABook';
+    syncStatus.tooltip = 'Scripts do YABook não encontrados';
+  }
+  context.subscriptions.push(syncStatus, vscode.commands.registerCommand('yabook.sync.executar', async () => {
+    if (!syncController) {
+      if (!settings().get('syncAutomatico')) {
+        const choice = await vscode.window.showInformationMessage(
+          'Ativar sincronização automática de memória e Tasks nesta máquina? A rotina pode publicar alterações.',
+          { modal: true }, 'Ativar');
+        if (choice === 'Ativar') {
+          await settings().update('syncAutomatico', true, vscode.ConfigurationTarget.Global);
+          const reload = await vscode.window.showInformationMessage('Recarregue a janela para iniciar a sincronização.', 'Recarregar');
+          if (reload === 'Recarregar') await vscode.commands.executeCommand('workbench.action.reloadWindow');
+        }
+      } else {
+        vscode.window.showWarningMessage('YABook: configure yabook.syncScriptsDir ou instale o plugin gerenciado.');
+      }
+      return;
+    }
+    syncInitial = syncController.sync();
+    await syncInitial;
+  }));
   const tree = new SessionsTree();
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(base()), '**/manifest.json'));
   const refresh = () => tree.refresh();

@@ -27,6 +27,21 @@ test('findScripts segue configuração, sessão, plugin do Claude e cópia mais 
   assert.equal(yabook.findScripts('/nao/existe', [], home), claude);
 });
 
+test('sincronização usa apenas origem gerenciada ou configurada explicitamente', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yabook-sync-home-'));
+  const pool = path.join(home, '.local', 'share', 'yabook', 'plugins');
+  const managed = scripts(path.join(pool, 'hash', 'skills', 'yabook', 'scripts'));
+  const other = scripts(path.join(home, 'workspace', 'skills', 'yabook', 'scripts'));
+  assert.equal(yabook.findSyncScripts('', home), null);
+  const registry = path.join(home, '.agents', 'plugins', 'marketplace.json');
+  fs.mkdirSync(path.dirname(registry), { recursive: true });
+  fs.writeFileSync(registry, JSON.stringify({ plugins: [{ name: 'yabook', source: { source: 'local', path: './workspace' } }] }));
+  assert.equal(yabook.findSyncScripts('', home), null);
+  fs.writeFileSync(registry, JSON.stringify({ plugins: [{ name: 'yabook', source: { source: 'local', path: './.local/share/yabook/plugins/hash' } }] }));
+  assert.equal(yabook.findSyncScripts('', home), managed);
+  assert.equal(yabook.findSyncScripts(other, home), other);
+});
+
 test('parseHelp lê os grupos do índice geral', () => {
   const markdown = '# Help\n\n## Índice geral\n\n- contexto: `load`, `status`;\n- revisão: `diff`, `diff explain [arquivo]` (alterações);\n- sem comando\n\nPara tópico...\n\n- um comando: `nao`;\n\n## Outra\n- x: `nao`';
   assert.deepEqual(yabook.parseHelp(markdown), [

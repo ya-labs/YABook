@@ -1,0 +1,103 @@
+'use strict';
+
+const { execFile } = require('child_process');
+const path = require('path');
+const { promisify } = require('util');
+const runFile = promisify(execFile);
+
+function isSynchronized(state) {
+  const entries = Object.values(state);
+  return entries.length > 0 && entries.every((entry) => entry.status === 'sincronizada');
+}
+
+async function guardInitial({ initial, offline, decide, retry }) {
+  if (!initial || offline) return { allowed: true, offline };
+  let state = await initial;
+  while (!isSynchronized(state)) {
+    const choice = await decide(state);
+    if (choice === 'offline') return { allowed: true, offline: true };
+    if (choice !== 'retry' || !retry) return { allowed: false, offline: false };
+    state = await retry();
+  }
+  return { allowed: true, offline: false };
+}
+
+function memoryStatus(result) {
+  const failures = new Set(['conflict', 'pending_review', 'pending_push', 'pending_commit', 'offline', 'offline_or_invalid', 'local_only', 'error', 'failed']);
+  if ([result.status, result.own?.status, result.publication?.status].some((status) => failures.has(status))) return 'revisao';
+  if (result.own?.ahead > 0 && result.publication?.status !== 'published') return 'revisao';
+  if ((result.curation?.candidates || []).length || (result.curation?.skipped_sources || []).length) return 'revisao';
+  if ((result.sources || []).some((source) => failures.has(source.status))) return 'revisao';
+  return 'sincronizada';
+}
+
+function createServices({ python, scriptsDir, memoryRoot, configFile, execute = runFile }) {
+  async function run(script, args) {
+    const { stdout } = await execute(python, ['-X', 'utf8', path.join(scriptsDir, script), ...args],
+      { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    return JSON.parse(stdout);
+  }
+  return {
+    memoria: async () => {
+      if (!memoryRoot) throw new Error('Memória não configurada');
+      const result = await run('yabook_memory.py', ['--root', memoryRoot, 'sync']);
+      let status = memoryStatus(result);
+      if (status === 'sincronizada') {
+        const { stdout } = await execute('git', ['-C', memoryRoot, 'status', '--porcelain', '--untracked-files=normal'],
+          { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+        result.localChanges = stdout.split(/\r?\n/).filter(Boolean).length;
+        if (result.localChanges) {
+          status = 'revisao';
+          result.reason = 'Há alterações locais da memória não publicadas';
+        }
+      }
+      return { status, detail: result };
+    },
+    tasks: async () => {
+      const result = await run('yabook_tasks.py', ['--config', configFile, 'sync']);
+      return { status: 'sincronizada', detail: result };
+    },
+  };
+}
+
+// O serviço de cada componente continua responsável por conflitos e publicação.
+function createCoordinator(services, onChange = () => {}) {
+  let running;
+  let pending = {};
+  const state = Object.fromEntries(Object.keys(services).map((name) => [name, { status: 'pendente' }]));
+
+  function snapshot() {
+    return Object.fromEntries(Object.entries(state).map(([name, value]) => [name, { ...value }]));
+  }
+
+  function update(name, value) {
+    state[name] = value;
+    onChange(snapshot());
+  }
+
+  function sync(names = Object.keys(services)) {
+    if (running) return running;
+    for (const name of names) {
+      if (!Object.hasOwn(services, name)) throw new Error(`Componente desconhecido: ${name}`);
+    }
+    pending = Object.fromEntries(names.map((name) => {
+      update(name, { status: 'sincronizando' });
+      const promise = Promise.resolve().then(() => services[name]()).then(
+        (result) => update(name, { status: result.status, result }),
+        (error) => update(name, { status: 'erro', error: String(error.message || error) }),
+      ).then(() => ({ ...state[name] }));
+      return [name, promise];
+    }));
+    running = Promise.all(Object.values(pending)).then(snapshot).finally(() => { running = undefined; });
+    return running;
+  }
+
+  function wait(name) {
+    if (!Object.hasOwn(services, name)) throw new Error(`Componente desconhecido: ${name}`);
+    return pending[name] || Promise.resolve({ ...state[name] });
+  }
+
+  return { sync, snapshot, wait };
+}
+
+module.exports = { createCoordinator, createServices, memoryStatus, isSynchronized, guardInitial };

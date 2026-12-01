@@ -252,6 +252,20 @@ class SourcePublicationTest(unittest.TestCase):
         self.assertFalse((self.v.root / "sources.json").exists())
         self.assertFalse(git(self.v.root, "status", "--porcelain").stdout.strip())
 
+    @unittest.skipUnless(sys.platform == "win32", "Caminhos legados do Windows")
+    def test_publish_accepts_legacy_windows_paths(self):
+        proposal = self.v.prepare([dict(collection="records", id="R1", value=record())], A, "test")
+        applied = self.v.apply(proposal["id"], proposal["approval_hash"])
+        legacy_paths = [path.replace("/", "\\") for path in applied["paths"]]
+        result = publish(self.v, legacy_paths, "record")
+        self.assertEqual(result["status"], "published")
+        self.assertFalse(git(self.v.root, "status", "--porcelain").stdout.strip())
+
+    @unittest.skipUnless(sys.platform == "win32", "Caminhos legados do Windows")
+    def test_publish_rejects_private_windows_path(self):
+        with self.assertRaisesRegex(ValueError, "fora da proposta"):
+            publish(self.v, [".yabook-local\\private.json"], "record")
+
     def test_registry_journal_recovers_failure_before_publication(self):
         with patch("memory_runtime.sources.publish", side_effect=OSError("interrupted")):
             with self.assertRaises(OSError): source_add(self.v, self.source)
