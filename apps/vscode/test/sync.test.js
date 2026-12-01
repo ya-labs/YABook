@@ -46,6 +46,15 @@ test('atualização do plugin sinaliza reinício e pendências', async () => {
   assert.equal((await services.plugin()).status, 'revisao');
 });
 
+test('memória com arquivos locais pendentes não é considerada sincronizada', async () => {
+  const execute = async (program) => program === 'git' ? { stdout: ' M records/R1.json\n' } :
+    { stdout: JSON.stringify({ own: { status: 'up_to_date', ahead: 0 }, curation: { candidates: [] } }) };
+  const services = createServices({ python: 'python', scriptsDir: '/scripts', memoryRoot: '/memory', configFile: '/config', execute });
+  const result = await services.memoria();
+  assert.equal(result.status, 'revisao');
+  assert.equal(result.detail.localChanges, 1);
+});
+
 test('executa componentes e preserva falhas independentes', async () => {
   const calls = [];
   const sync = createCoordinator({

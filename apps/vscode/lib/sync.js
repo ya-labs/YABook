@@ -41,7 +41,17 @@ function createServices({ python, scriptsDir, memoryRoot, configFile, updatePlug
     memoria: async () => {
       if (!memoryRoot) throw new Error('Memória não configurada');
       const result = await run('yabook_memory.py', ['--root', memoryRoot, 'sync']);
-      return { status: memoryStatus(result), detail: result };
+      let status = memoryStatus(result);
+      if (status === 'sincronizada') {
+        const { stdout } = await execute('git', ['-C', memoryRoot, 'status', '--porcelain', '--untracked-files=normal'],
+          { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+        result.localChanges = stdout.split(/\r?\n/).filter(Boolean).length;
+        if (result.localChanges) {
+          status = 'revisao';
+          result.reason = 'Há alterações locais da memória não publicadas';
+        }
+      }
+      return { status, detail: result };
     },
     tasks: async () => {
       const result = await run('yabook_tasks.py', ['--config', configFile, 'sync']);
