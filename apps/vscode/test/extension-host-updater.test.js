@@ -22,8 +22,8 @@ test('baixa releases verificadas, preserva backup e confirma versão instalada',
   });
   let installed = '0.8.0';
   const calls = [];
-  const run = async (exe, args) => {
-    calls.push([exe, args]);
+  const run = async (exe, args, options) => {
+    calls.push([exe, args, options]);
     if (exe === 'gh' && args[0] === 'api') return { stdout: JSON.stringify([release('0.8.0'), release('0.9.0')]) };
     if (exe === 'gh' && args[0] === 'release') {
       const name = args[args.indexOf('-p') + 1];
@@ -48,6 +48,8 @@ test('baixa releases verificadas, preserva backup e confirma versão instalada',
   assert.equal(installed, '0.9.0');
   assert.equal(fs.readFileSync(result.backup, 'utf8'), '0.8.0');
   assert.equal(calls.filter(([, args]) => args.includes('--install-extension')).length, 1);
+  assert.equal(calls.find(([, args]) => args.includes('--install-extension'))[2].timeout, undefined);
+  assert.equal(calls.find(([exe]) => exe === 'gh')[2].timeout, 120000);
   assert.equal(fs.existsSync(path.join(home, '.local', 'share', 'yabook', 'locks', 'extension-update.lock')), false);
 });
 
