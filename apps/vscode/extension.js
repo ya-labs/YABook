@@ -547,6 +547,11 @@ function activate(context) {
       return picked.item;
     })),
     vscode.commands.registerCommand('yabook.memoria.historico', () => showMemory('histórico', () => memory.cli('recent', '--limit', '25'))),
+    vscode.commands.registerCommand('yabook.memoria.externas', () => showMemory('novidades externas', async () => {
+      const curation = syncController?.snapshot().memoria?.result?.detail?.curation;
+      if (!curation) throw new Error('Novidades ainda não verificadas nesta janela');
+      return { candidates: curation.candidates || [], skipped_sources: curation.skipped_sources || [] };
+    })),
     vscode.commands.registerCommand('yabook.memoria.estado', () => showMemory('estado local', () => memory.localState())),
     vscode.commands.registerCommand('yabook.tarefa.buscar', async () => {
       const query = await vscode.window.showInputBox({ prompt: 'Buscar tarefas' });

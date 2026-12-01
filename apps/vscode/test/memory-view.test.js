@@ -29,5 +29,5 @@ test('visão de memória apresenta ações explícitas de consulta', () => {
     TreeItem: class { constructor(label) { this.label = label; } }, ThemeIcon: class {} };
   const tree = new MemoryTree(vscode);
   assert.deepEqual(tree.getChildren().map((item) => item.command.command),
-    ['yabook.memoria.buscar', 'yabook.memoria.revisao', 'yabook.memoria.historico', 'yabook.memoria.estado']);
+    ['yabook.memoria.buscar', 'yabook.memoria.revisao', 'yabook.memoria.externas', 'yabook.memoria.historico', 'yabook.memoria.estado']);
 });

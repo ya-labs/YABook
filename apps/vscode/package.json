@@ -29,6 +29,7 @@
       { "command": "yabook.tarefa.status", "title": "Alterar status da tarefa ativa", "category": "YABook" },
       { "command": "yabook.memoria.buscar", "title": "Buscar memórias", "category": "YABook", "icon": "$(search)" },
       { "command": "yabook.memoria.revisao", "title": "Ver propostas de memória", "category": "YABook" },
+      { "command": "yabook.memoria.externas", "title": "Ver novidades externas de memória", "category": "YABook" },
       { "command": "yabook.memoria.historico", "title": "Ver histórico de memória", "category": "YABook" },
       { "command": "yabook.memoria.estado", "title": "Ver estado local da memória", "category": "YABook" },
       {
