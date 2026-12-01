@@ -232,7 +232,7 @@ def publication_intent(vault, paths, message, automatic=False):
         pending.unlink()
     receipt = dict(paths=sorted(set(paths)), message=message, commit=None, automatic=automatic)
     for path in receipt["paths"]:
-        if vault.root not in (vault.root / path).resolve().parents or path.startswith(".yabook-local/"):
+        if vault.root not in (vault.root / path).resolve().parents or Path(path).as_posix().startswith(".yabook-local/"):
             raise ValueError("Path fora da proposta")
     receipt["files"] = {p: digest((vault.root / p).read_bytes().hex()) if (vault.root / p).exists() else None for p in receipt["paths"]}
     if pending.exists():

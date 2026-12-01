@@ -261,6 +261,11 @@ class SourcePublicationTest(unittest.TestCase):
         self.assertEqual(result["status"], "published")
         self.assertFalse(git(self.v.root, "status", "--porcelain").stdout.strip())
 
+    @unittest.skipUnless(sys.platform == "win32", "Caminhos legados do Windows")
+    def test_publish_rejects_private_windows_path(self):
+        with self.assertRaisesRegex(ValueError, "fora da proposta"):
+            publish(self.v, [".yabook-local\\private.json"], "record")
+
     def test_registry_journal_recovers_failure_before_publication(self):
         with patch("memory_runtime.sources.publish", side_effect=OSError("interrupted")):
             with self.assertRaises(OSError): source_add(self.v, self.source)
