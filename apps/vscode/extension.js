@@ -443,7 +443,7 @@ class SessionsTree {
       const rounds = [...(node.session.rodadas || [])].reverse();
       const views = [{ view: 'sessao', label: 'Sessão inteira', icon: 'files' }].concat(rounds.map((r) => ({
         view: r.numero, label: `Rodada ${r.numero}`, icon: 'debug-step-over',
-        description: `${String(r.inicio || '').slice(11, 16)} · ${r.pedido || ''}`.trim(),
+        description: sessions.roundDescription(r),
       })));
       return views.map((v) => {
         const item = new vscode.TreeItem(v.label, vscode.TreeItemCollapsibleState.Collapsed);
