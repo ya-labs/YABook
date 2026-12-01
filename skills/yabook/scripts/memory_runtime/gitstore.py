@@ -232,7 +232,7 @@ def publication_intent(vault, paths, message, automatic=False):
         pending.unlink()
     receipt = dict(paths=sorted(set(paths)), message=message, commit=None, automatic=automatic)
     for path in receipt["paths"]:
-        if vault.root not in (vault.root / path).resolve().parents or path.startswith(".yabook-local/"):
+        if vault.root not in (vault.root / path).resolve().parents or Path(path).as_posix().startswith(".yabook-local/"):
             raise ValueError("Path fora da proposta")
     receipt["files"] = {p: digest((vault.root / p).read_bytes().hex()) if (vault.root / p).exists() else None for p in receipt["paths"]}
     if pending.exists():
@@ -265,7 +265,8 @@ def publish(vault, paths=None, message=None):
                 return dict(status="pending_commit", retry="publish",
                             reason="Commit indisponível neste ambiente; hooks ou publish concluem fora do sandbox")
             staged = set(git(vault.root, "diff", "--cached", "--name-only").stdout.splitlines())
-            if staged - set(receipt["paths"]): raise ValueError("Staged fora da proposta")
+            approved = {Path(p).as_posix() for p in receipt["paths"]}
+            if staged - approved: raise ValueError("Staged fora da proposta")
             if staged: git(vault.root, "commit", "-m", message)
             receipt["commit"] = git(vault.root, "rev-parse", "HEAD").stdout.strip()
             write_json(pending, receipt)
