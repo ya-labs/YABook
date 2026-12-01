@@ -11,7 +11,22 @@ const execute = promisify(execFile);
 const MAX_BYTES = 50 * 1024 * 1024;
 
 async function updateExtension({ python, editorVersion, codeExecutable, appRoot, installedPath, loadedVersion, profile, home = os.homedir(), run = execute }) {
-  if (profile !== 'padrao') return { status: 'revisao', reason: 'Confirme o perfil padrão do VS Code antes de atualizar a extensão' };
+  const options = { encoding: 'utf8', timeout: 120000, maxBuffer: MAX_BYTES, windowsHide: true };
+  const listReleases = async () => {
+    const { stdout } = await run('gh', ['api', 'repos/ya-labs/YABook/releases?per_page=100'], options);
+    const available = JSON.parse(stdout);
+    if (!Array.isArray(available)) throw new Error('Lista de releases inválida');
+    return available;
+  };
+
+  if (profile !== 'padrao') {
+    // A extensão carregada identifica a versão no perfil atual sem consultar o perfil padrão pela CLI.
+    if (release.versionParts(loadedVersion)) {
+      const plan = release.plan(loadedVersion, await listReleases());
+      if (plan.status === 'atualizada') return plan;
+    }
+    return { status: 'revisao', reason: 'Confirme o perfil padrão do VS Code antes de atualizar a extensão' };
+  }
   const lockDir = path.join(home, '.local', 'share', 'yabook', 'locks');
   const backupDir = path.join(home, '.local', 'share', 'yabook', 'backups', 'vscode');
   await fs.mkdir(lockDir, { recursive: true });
@@ -26,7 +41,6 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
   const files = new Set();
   try {
     temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'yabook-vsix-'));
-    const options = { encoding: 'utf8', timeout: 120000, maxBuffer: MAX_BYTES, windowsHide: true };
     const codeArgs = [path.join(appRoot, 'out', 'cli.js')];
     const codeOptions = { ...options, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', VSCODE_DEV: '' } };
     const code = async (...args) => {
@@ -40,9 +54,7 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
       if (matches.length !== 1) throw new Error('Versão instalada da extensão não identificada');
       return matches[0].trim().slice('yalabs.yabook@'.length);
     };
-    const { stdout } = await run('gh', ['api', 'repos/ya-labs/YABook/releases?per_page=100'], options);
-    const available = JSON.parse(stdout);
-    if (!Array.isArray(available)) throw new Error('Lista de releases inválida');
+    const available = await listReleases();
     const paths = new Map();
     const installedVersion = await installed();
     const result = await updater.update({

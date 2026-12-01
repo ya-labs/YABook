@@ -143,8 +143,9 @@ mostra a tag, o título e o corpo sem publicar.
   aberto; padrão de 15 minutos. Recarregue a janela após alterar.
 - `yabook.syncScriptsDir`: scripts confiáveis para sincronização; vazio usa a
   instalação gerenciada. A sincronização não usa caminhos de sessões de diff.
-- `yabook.syncVSCodeProfile`: confirme `padrao` somente se estiver usando o perfil
-  padrão do VS Code. Outros perfis não são atualizados automaticamente.
+- `yabook.syncVSCodeProfile`: a checagem de versão funciona no perfil atual.
+  Para autorizar a instalação automática, confirme `padrao` se estiver usando
+  o perfil padrão do VS Code.
 - `yabook.diffsDir`: pasta das sessões; vazio usa `YABOOK_DIFFS` ou
   `~/.config/yabook/diffs`;
 - `yabook.scriptsDir`, `yabook.python`, `yabook.tasksPort` e
