@@ -34,7 +34,7 @@ function memoryStatus(result) {
 function createServices({ python, scriptsDir, memoryRoot, configFile, updatePlugin = false, updateExtension, execute = runFile }) {
   async function run(script, args) {
     const { stdout } = await execute(python, ['-X', 'utf8', path.join(scriptsDir, script), ...args],
-      { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+      { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true });
     return JSON.parse(stdout);
   }
   const services = {
