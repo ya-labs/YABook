@@ -7,6 +7,7 @@ const explain = require('./lib/explain');
 const yabook = require('./lib/yabook');
 const tasksLib = require('./lib/tasks');
 const syncLib = require('./lib/sync');
+const { SyncTree } = require('./lib/sync-tree');
 const extensionUpdater = require('./lib/extension-host-updater');
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -446,13 +447,14 @@ async function pickSession() {
 }
 
 function activate(context) {
+  const syncTree = new SyncTree(vscode, () => syncController ? syncController.snapshot() : {}, context.globalState);
   const syncStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   syncStatus.command = 'yabook.sync.executar';
   syncStatus.text = '$(sync) YABook';
   syncStatus.tooltip = 'Sincronizar memória e Tasks';
   syncStatus.show();
   const initialScripts = yabook.findSyncScripts(settings().get('syncScriptsDir'));
-  if (settings().get('syncAutomatico') && initialScripts) {
+  if (initialScripts) {
     let notifiedExtension;
     let notifiedPlugin = false;
     syncController = syncLib.createCoordinator(syncLib.createServices({
@@ -463,6 +465,7 @@ function activate(context) {
         installedPath: context.extension.extensionPath, loadedVersion: context.extension.packageJSON.version,
         profile: settings().get('syncVSCodeProfile') }),
     }), (state) => {
+      syncTree.observe(state);
       const entries = Object.values(state);
       syncStatus.text = entries.some((entry) => entry.status === 'sincronizando') ? '$(sync~spin) YABook' :
         entries.some((entry) => ['erro', 'revisao'].includes(entry.status)) ? '$(warning) YABook' : '$(check) YABook';
@@ -480,6 +483,8 @@ function activate(context) {
         vscode.window.showInformationMessage('YABook: plugin atualizado. Recarregue o VS Code e abra nova sessão do agente para usar a atualização.');
       }
     });
+  }
+  if (settings().get('syncAutomatico') && syncController) {
     syncInitial = syncController.sync();
     const minutes = Math.max(1, Number(settings().get('syncIntervaloMinutos')) || 15);
     const timer = setInterval(() => {
@@ -496,8 +501,23 @@ function activate(context) {
     syncStatus.text = '$(warning) YABook';
     syncStatus.tooltip = 'Scripts do YABook não encontrados';
   }
-  context.subscriptions.push(syncStatus, vscode.commands.registerCommand('yabook.sync.executar', async () => {
+  const runSync = async (names) => {
     if (!syncController) {
+      vscode.window.showWarningMessage('YABook: configure yabook.syncScriptsDir ou instale o plugin gerenciado.');
+      return;
+    }
+    if (Object.values(syncController.snapshot()).some((entry) => entry.status === 'sincronizando')) {
+      vscode.window.showInformationMessage('YABook: já existe uma sincronização em andamento.');
+      return;
+    }
+    syncInitial = syncController.sync(names);
+    await syncInitial;
+  };
+  context.subscriptions.push(syncStatus, syncTree.changed,
+    vscode.window.registerTreeDataProvider('yabook.sincronizacao', syncTree),
+    vscode.commands.registerCommand('yabook.sync.executar', () => runSync()),
+    vscode.commands.registerCommand('yabook.sync.componente', (item) => runSync([typeof item === 'string' ? item : item.component])),
+    vscode.commands.registerCommand('yabook.sync.configurar', async () => {
       if (!settings().get('syncAutomatico')) {
         const choice = await vscode.window.showInformationMessage(
           'Ativar sincronização automática nesta máquina e confirmar o perfil padrão do VS Code? A rotina pode publicar alterações e atualizar a extensão.',
@@ -509,13 +529,11 @@ function activate(context) {
           if (reload === 'Recarregar') await vscode.commands.executeCommand('workbench.action.reloadWindow');
         }
       } else {
-        vscode.window.showWarningMessage('YABook: configure yabook.syncScriptsDir ou instale o plugin gerenciado.');
+        await settings().update('syncAutomatico', false, vscode.ConfigurationTarget.Global);
+        const reload = await vscode.window.showInformationMessage('Recarregue a janela para interromper a sincronização automática.', 'Recarregar');
+        if (reload === 'Recarregar') await vscode.commands.executeCommand('workbench.action.reloadWindow');
       }
-      return;
-    }
-    syncInitial = syncController.sync();
-    await syncInitial;
-  }));
+    }));
   const tree = new SessionsTree();
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(base()), '**/manifest.json'));
   const refresh = () => tree.refresh();

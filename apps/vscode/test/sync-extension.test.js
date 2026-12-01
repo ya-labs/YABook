@@ -12,7 +12,7 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
   let choice;
   const disposable = () => ({ dispose() {} });
   const watcher = () => ({ ...disposable(), onDidCreate: disposable, onDidChange: disposable, onDidDelete: disposable });
-  class Emitter { constructor() { this.event = () => {}; } fire() {} }
+  class Emitter { constructor() { this.event = () => {}; } fire() {} dispose() {} }
   const settings = { get: (name) => ({ syncAutomatico: true, syncIntervaloMinutos: 15, syncScriptsDir: '', python: 'python' }[name]) };
   const vscode = {
     EventEmitter: Emitter, RelativePattern: class {}, StatusBarAlignment: { Left: 1 },
@@ -30,7 +30,7 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
   Module._load = function(request, parent, ...rest) {
     if (request === 'vscode') return vscode;
     if (parent?.filename.endsWith('extension.js') && request === './lib/sync') {
-      return { ...sync, createServices: () => ({}), createCoordinator: () => ({ sync: () => pending, wait: (name) => pending.then((state) => state[name]) }) };
+      return { ...sync, createServices: () => ({}), createCoordinator: () => ({ sync: () => pending, snapshot: () => ({}), wait: (name) => pending.then((state) => state[name]) }) };
     }
     if (parent?.filename.endsWith('extension.js') && request === './lib/yabook') {
       return { findSyncScripts: () => '/trusted', memoryRoot: () => '/memory', tasksPort: () => 8765, serving: async () => true };
@@ -39,7 +39,7 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
   };
   let extension;
   try { extension = require('../extension'); } finally { Module._load = original; }
-  const context = { subscriptions: [] };
+  const context = { subscriptions: [], globalState: { get: (_, fallback) => fallback, update: async () => {} } };
   try {
     extension.activate(context);
     const open = commands.get('yabook.memoria.mapa')();

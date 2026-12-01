@@ -76,6 +76,7 @@ function createServices({ python, scriptsDir, memoryRoot, configFile, updatePlug
 // O serviço de cada componente continua responsável por conflitos e publicação.
 function createCoordinator(services, onChange = () => {}) {
   let running;
+  let runningNames = new Set();
   let pending = {};
   const state = Object.fromEntries(Object.keys(services).map((name) => [name, { status: 'pendente' }]));
 
@@ -84,15 +85,20 @@ function createCoordinator(services, onChange = () => {}) {
   }
 
   function update(name, value) {
-    state[name] = value;
+    state[name] = value.status === 'sincronizando' ? value : { ...value, checkedAt: new Date().toISOString() };
     onChange(snapshot());
   }
 
   function sync(names = Object.keys(services)) {
-    if (running) return running;
+    names = [...new Set(names)];
     for (const name of names) {
       if (!Object.hasOwn(services, name)) throw new Error(`Componente desconhecido: ${name}`);
     }
+    if (running) {
+      const missing = names.filter((name) => !runningNames.has(name));
+      return missing.length ? running.then(() => sync(missing)) : running;
+    }
+    runningNames = new Set(names);
     pending = Object.fromEntries(names.map((name) => {
       update(name, { status: 'sincronizando' });
       const promise = Promise.resolve().then(() => services[name]()).then(
@@ -101,7 +107,7 @@ function createCoordinator(services, onChange = () => {}) {
       ).then(() => ({ ...state[name] }));
       return [name, promise];
     }));
-    running = Promise.all(Object.values(pending)).then(snapshot).finally(() => { running = undefined; });
+    running = Promise.all(Object.values(pending)).then(snapshot).finally(() => { running = undefined; runningNames = new Set(); });
     return running;
   }
 
