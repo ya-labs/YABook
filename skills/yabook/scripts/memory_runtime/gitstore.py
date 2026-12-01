@@ -265,7 +265,8 @@ def publish(vault, paths=None, message=None):
                 return dict(status="pending_commit", retry="publish",
                             reason="Commit indisponível neste ambiente; hooks ou publish concluem fora do sandbox")
             staged = set(git(vault.root, "diff", "--cached", "--name-only").stdout.splitlines())
-            if staged - set(receipt["paths"]): raise ValueError("Staged fora da proposta")
+            approved = {Path(p).as_posix() for p in receipt["paths"]}
+            if staged - approved: raise ValueError("Staged fora da proposta")
             if staged: git(vault.root, "commit", "-m", message)
             receipt["commit"] = git(vault.root, "rev-parse", "HEAD").stdout.strip()
             write_json(pending, receipt)
