@@ -38,6 +38,7 @@ class MemoryTree {
     return [
       ['Buscar memórias', 'search', 'yabook.memoria.buscar'],
       ['Propostas e novidades para revisão', 'comment-discussion', 'yabook.memoria.revisao'],
+      ['Novidades externas', 'cloud-download', 'yabook.memoria.externas'],
       ['Histórico', 'history', 'yabook.memoria.historico'],
       ['Alterações locais e publicação', 'source-control', 'yabook.memoria.estado'],
     ].map(([label, icon, command]) => {
