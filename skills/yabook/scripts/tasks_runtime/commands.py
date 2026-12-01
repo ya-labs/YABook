@@ -568,15 +568,36 @@ def _append_log(body, text):
     return body.rstrip("\n") + "\n" + line + "\n"
 
 
-def sync(root, message="chore: atualiza tarefas"):
+class SyncConflict(ValueError):
+    """A integração requer revisão antes de uma nova tentativa."""
+
+
+def sync(root, message="chore: atualiza tarefas", *, repository=None):
     """Commit local, pull com rebase e push; conflito aborta sem descartar nada."""
     from .store import TaskStore
     with TaskStore(root).lock():
-        return _sync(root, message)
+        return _sync(root, message, repository=repository)
 
 
-def _sync(root, message):
+def _sync(root, message, *, repository=None):
     git = lambda *a, check=True: remote.git(root, *a, check=check)
+    if repository:
+        expected = remote.url(repository)
+        fetch_url = git("remote", "get-url", "origin", check=False).stdout.strip()
+        push_urls = git("remote", "get-url", "--push", "--all", "origin", check=False).stdout.splitlines()
+        if fetch_url != expected or push_urls != [expected]:
+            raise SyncConflict("Confira o remoto configurado do Tasks")
+        if git("rev-parse", "--abbrev-ref", "@{upstream}", check=False).stdout.strip() != "origin/main":
+            raise SyncConflict("Sincronização automática requer uma branch rastreando origin/main")
+        if git("branch", "--show-current").stdout.strip() != "main":
+            raise SyncConflict("Sincronização automática requer a branch main do Tasks")
+        if (git("ls-files", "--", "local/").stdout.strip() or
+                git("check-ignore", "-q", "local/", check=False).returncode):
+            raise SyncConflict("A pasta local do Tasks precisa estar excluída do Git")
+    for operation in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        location = Path(git("rev-parse", "--git-path", operation).stdout.strip())
+        if (Path(root) / location).exists():
+            raise SyncConflict("Há uma integração Git em andamento no Tasks")
     git("add", "-A")
     committed = None
     if git("diff", "--cached", "--name-only").stdout.strip():
@@ -587,13 +608,18 @@ def _sync(root, message):
     if upstream.returncode:
         git("push", "-u", "origin", branch)
         return dict(commit=committed, pulled=False, pushed=True)
-    pulled = git("pull", "--rebase", "-q", check=False)
+    if repository:
+        git("fetch", "-q", "origin")
+        pulled = git("rebase", "-q", "origin/main", check=False)
+    else:
+        pulled = git("pull", "--rebase", "-q", check=False)
     if pulled.returncode:
         git("rebase", "--abort", check=False)
-        raise ValueError("Conflito ao integrar o remoto; nada foi descartado. Resolva no repositório de dados: " + str(root))
+        raise SyncConflict("Conflito ao integrar o remoto; nada foi descartado. Resolva no repositório de dados: " + str(root))
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
-        git("push", "-q")
+        target = ("origin", "HEAD:refs/heads/main") if repository else ()
+        git("push", "-q", *target)
     return dict(commit=committed, pulled=True, pushed=ahead != "0")
 
 
