@@ -100,3 +100,10 @@ test('rótulo da sessão: nome do chat, senão primeira mensagem, senão projeto
   assert.equal(sessions.label(base), 'YABook · 25/11 11:28');
   assert.equal(sessions.when(base), '25/11 11:28');
 });
+
+test('a descrição de cada rodada mostra a própria data e hora', () => {
+  assert.equal(sessions.roundDescription({ inicio: '2026-12-01T16:41:00-03:00', pedido: 'Atualizar quadro' }),
+    '01/12 16:41 · Atualizar quadro');
+  assert.equal(sessions.roundDescription({ inicio: '2026-11-30T16:41:00-03:00' }), '30/11 16:41');
+  assert.equal(sessions.roundDescription({ pedido: 'Rodada antiga' }), 'Rodada antiga');
+});

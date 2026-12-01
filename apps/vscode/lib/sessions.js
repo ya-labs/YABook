@@ -107,9 +107,17 @@ function changes(session, view = 'sessao') {
 }
 
 // Data e hora da última atualização, no formato "dd/mm hh:mm".
-function when(session) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(String(session.atualizada || ''));
+function dateTime(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(String(value || ''));
   return match ? `${match[3]}/${match[2]} ${match[4]}` : '';
+}
+
+function when(session) {
+  return dateTime(session.atualizada);
+}
+
+function roundDescription(round) {
+  return [dateTime(round.inicio), (round.pedido || '').trim()].filter(Boolean).join(' · ');
 }
 
 // Nome do chat (espelha diff_runtime/store.py:session_title); sem ele, a primeira mensagem com edição.
@@ -123,4 +131,4 @@ function label(session) {
   return title(session) || `${path.basename(session.projeto)} · ${when(session)}`;
 }
 
-module.exports = { defaultBase, listSessions, forWorkspace, changes, viewItems, viewArg, label, title, when, readManifest, target };
+module.exports = { defaultBase, listSessions, forWorkspace, changes, viewItems, viewArg, label, title, when, roundDescription, readManifest, target };
