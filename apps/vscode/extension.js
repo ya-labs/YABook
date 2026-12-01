@@ -9,6 +9,7 @@ const tasksLib = require('./lib/tasks');
 const syncLib = require('./lib/sync');
 const { SyncTree } = require('./lib/sync-tree');
 const { createMemoryService, MemoryTree } = require('./lib/memory-view');
+const { createTasksService } = require('./lib/tasks-service');
 const extensionUpdater = require('./lib/extension-host-updater');
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -452,6 +453,8 @@ function activate(context) {
   const memoryTree = new MemoryTree(vscode);
   const memory = createMemoryService({ python: settings().get('python') || 'python3',
     scriptsDir: yabook.findSyncScripts(settings().get('syncScriptsDir')), root: yabook.memoryRoot(configFile()) });
+  const taskService = createTasksService({ python: settings().get('python') || 'python3',
+    scriptsDir: yabook.findSyncScripts(settings().get('syncScriptsDir')), configFile: configFile() });
   const showMemory = async (title, action) => {
     try {
       const value = await action();
@@ -545,6 +548,41 @@ function activate(context) {
     })),
     vscode.commands.registerCommand('yabook.memoria.historico', () => showMemory('histórico', () => memory.cli('recent', '--limit', '25'))),
     vscode.commands.registerCommand('yabook.memoria.estado', () => showMemory('estado local', () => memory.localState())),
+    vscode.commands.registerCommand('yabook.tarefa.buscar', async () => {
+      const query = await vscode.window.showInputBox({ prompt: 'Buscar tarefas' });
+      if (query?.trim()) await showMemory('busca de tarefas', () => taskService.cli('search', query.trim()));
+    }),
+    vscode.commands.registerCommand('yabook.tarefa.recentes', () => showMemory('tarefas recentes', () => taskService.cli('recent', '--limit', '25'))),
+    vscode.commands.registerCommand('yabook.tarefa.perguntas', () => showMemory('perguntas', () => taskService.cli('review'))),
+    vscode.commands.registerCommand('yabook.tarefa.proximoPasso', async () => {
+      const id = tasksLib.activeId(tasksLib.tasksRoot(configFile()));
+      if (!id) return vscode.window.showInformationMessage('YABook: nenhuma tarefa ativa.');
+      if (!(await ensureInitialSync('tasks'))) return;
+      try {
+        const task = await taskService.cli('show', id);
+        const value = await vscode.window.showInputBox({ prompt: 'Próximo passo da tarefa ativa', value: task.data?.proximo_passo || '' });
+        if (value?.trim()) await showMemory('edição de tarefa', () => taskService.edit(id, 'proximo-passo', value.trim(), task.revision));
+      } catch (error) {
+        vscode.window.showErrorMessage(`YABook: edição de tarefa: ${error.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('yabook.tarefa.status', async () => {
+      const id = tasksLib.activeId(tasksLib.tasksRoot(configFile()));
+      if (!id) return vscode.window.showInformationMessage('YABook: nenhuma tarefa ativa.');
+      if (!(await ensureInitialSync('tasks'))) return;
+      try {
+        const task = await taskService.cli('show', id);
+        const summary = await taskService.cli('summary');
+        const selected = await vscode.window.showQuickPick(Object.entries(summary.colunas || {}).map(([key, column]) => ({
+          label: column.nome, description: column.papel, id: key,
+        })), { placeHolder: 'Selecione a coluna da tarefa' });
+        if (selected && selected.id !== task.data?.coluna) {
+          await showMemory('alteração de status', () => taskService.edit(id, 'coluna', selected.id, task.revision));
+        }
+      } catch (error) {
+        vscode.window.showErrorMessage(`YABook: alteração de status: ${error.message}`);
+      }
+    }),
     vscode.window.registerTreeDataProvider('yabook.sincronizacao', syncTree),
     vscode.commands.registerCommand('yabook.sync.executar', () => runSync()),
     vscode.commands.registerCommand('yabook.sync.componente', (item) => runSync([typeof item === 'string' ? item : item.component])),
