@@ -89,12 +89,21 @@ def sync_plugin(source, installed, home, apply=False, adapter="auto"):
         from host_claude import owns_destination as owns_claude
         adapter = ("codex" if owns_destination(installed, home) else
                    "claude" if owns_claude(installed, home) else "directory")
-    if adapter == "codex":
-        return sync_codex(source, installed, home, apply=apply)
-    if adapter == "claude":
-        from host_claude import sync_claude
-        return sync_claude(source, installed, home, apply=apply)
-    if adapter == "directory":
-        from host_directory import sync_directory
-        return sync_directory(source, installed, apply=apply)
-    raise ValueError("Adaptador desconhecido")
+    def dispatch():
+        if adapter == "codex":
+            return sync_codex(source, installed, home, apply=apply)
+        if adapter == "claude":
+            from host_claude import sync_claude
+            return sync_claude(source, installed, home, apply=apply)
+        if adapter == "directory":
+            from host_directory import sync_directory
+            return sync_directory(source, installed, apply=apply)
+        raise ValueError("Adaptador desconhecido")
+
+    if not apply:
+        return dispatch()
+    from memory_runtime.file_lock import file_lock
+    lock = Path(home).expanduser().resolve() / '.local/share/yabook/locks/plugin-update.lock'
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open('a') as stream, file_lock(stream):
+        return dispatch()

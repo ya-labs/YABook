@@ -7,6 +7,7 @@ const explain = require('./lib/explain');
 const yabook = require('./lib/yabook');
 const tasksLib = require('./lib/tasks');
 const syncLib = require('./lib/sync');
+const extensionUpdater = require('./lib/extension-host-updater');
 const childProcess = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -452,14 +453,32 @@ function activate(context) {
   syncStatus.show();
   const initialScripts = yabook.findSyncScripts(settings().get('syncScriptsDir'));
   if (settings().get('syncAutomatico') && initialScripts) {
+    let notifiedExtension;
+    let notifiedPlugin = false;
     syncController = syncLib.createCoordinator(syncLib.createServices({
       python: settings().get('python') || 'python3', scriptsDir: initialScripts,
-      memoryRoot: yabook.memoryRoot(configFile()), configFile: configFile(),
+      memoryRoot: yabook.memoryRoot(configFile()), configFile: configFile(), updatePlugin: true,
+      updateExtension: () => extensionUpdater.updateExtension({ python: settings().get('python') || 'python3',
+        editorVersion: vscode.version, codeExecutable: process.execPath, appRoot: vscode.env.appRoot,
+        installedPath: context.extension.extensionPath, loadedVersion: context.extension.packageJSON.version,
+        profile: settings().get('syncVSCodeProfile') }),
     }), (state) => {
       const entries = Object.values(state);
       syncStatus.text = entries.some((entry) => entry.status === 'sincronizando') ? '$(sync~spin) YABook' :
         entries.some((entry) => ['erro', 'revisao'].includes(entry.status)) ? '$(warning) YABook' : '$(check) YABook';
-      syncStatus.tooltip = Object.entries(state).map(([name, entry]) => `${name}: ${entry.status}${entry.error ? ` (${entry.error})` : ''}`).join('\n');
+      syncStatus.tooltip = Object.entries(state).map(([name, entry]) => {
+        const reason = entry.error || entry.result?.detail?.reason;
+        return `${name}: ${entry.status}${reason ? ` (${reason})` : ''}`;
+      }).join('\n');
+      const updated = state.extensao?.result?.detail;
+      if (updated?.reloadRequired && updated.version !== notifiedExtension) {
+        notifiedExtension = updated.version;
+        vscode.window.showInformationMessage(`YABook: extensão ${updated.version} instalada. Recarregue a janela para ativá-la.`);
+      }
+      if (state.plugin?.result?.restartRequired && !notifiedPlugin) {
+        notifiedPlugin = true;
+        vscode.window.showInformationMessage('YABook: plugin atualizado. Recarregue o VS Code e abra nova sessão do agente para usar a atualização.');
+      }
     });
     syncInitial = syncController.sync();
     const minutes = Math.max(1, Number(settings().get('syncIntervaloMinutos')) || 15);
@@ -481,10 +500,11 @@ function activate(context) {
     if (!syncController) {
       if (!settings().get('syncAutomatico')) {
         const choice = await vscode.window.showInformationMessage(
-          'Ativar sincronização automática de memória e Tasks nesta máquina? A rotina pode publicar alterações.',
+          'Ativar sincronização automática nesta máquina e confirmar o perfil padrão do VS Code? A rotina pode publicar alterações e atualizar a extensão.',
           { modal: true }, 'Ativar');
         if (choice === 'Ativar') {
           await settings().update('syncAutomatico', true, vscode.ConfigurationTarget.Global);
+          await settings().update('syncVSCodeProfile', 'padrao', vscode.ConfigurationTarget.Global);
           const reload = await vscode.window.showInformationMessage('Recarregue a janela para iniciar a sincronização.', 'Recarregar');
           if (reload === 'Recarregar') await vscode.commands.executeCommand('workbench.action.reloadWindow');
         }

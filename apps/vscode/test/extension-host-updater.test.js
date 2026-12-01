@@ -1,0 +1,59 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { updateExtension } = require('../lib/extension-host-updater');
+
+function release(version) {
+  const bytes = Buffer.from(version);
+  return { tag_name: `vscode-v${version}`, assets: [{ name: `yabook-${version}.vsix`, state: 'uploaded', size: bytes.length,
+    digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}` }] };
+}
+
+test('baixa releases verificadas, preserva backup e confirma versão instalada', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yabook-update-test-'));
+  t.after(() => {
+    const resolved = fs.realpathSync(home);
+    assert.equal(path.dirname(resolved), fs.realpathSync(os.tmpdir()));
+    fs.rmSync(resolved, { recursive: true });
+  });
+  let installed = '0.8.0';
+  const calls = [];
+  const run = async (exe, args) => {
+    calls.push([exe, args]);
+    if (exe === 'gh' && args[0] === 'api') return { stdout: JSON.stringify([release('0.8.0'), release('0.9.0')]) };
+    if (exe === 'gh' && args[0] === 'release') {
+      const name = args[args.indexOf('-p') + 1];
+      const dir = args[args.indexOf('-D') + 1];
+      fs.writeFileSync(path.join(dir, name), name.slice(7, -5));
+      return { stdout: '' };
+    }
+    if (exe === 'python') {
+      if (args.includes('match')) return { stdout: JSON.stringify({ matches: true }) };
+      const version = fs.readFileSync(args.at(-1), 'utf8');
+      return { stdout: JSON.stringify({ publisher: 'yalabs', name: 'yabook', version, engines: { vscode: '^1.90.0' } }) };
+    }
+    if (args.includes('--list-extensions')) return { stdout: `yalabs.yabook@${installed}\n` };
+    if (args.includes('--install-extension')) {
+      installed = path.basename(args[args.indexOf('--install-extension') + 1]).slice(7, -5);
+      return { stdout: '' };
+    }
+    throw new Error('Comando inesperado');
+  };
+  const result = await updateExtension({ python: 'python', editorVersion: '1.95.0', codeExecutable: 'code', appRoot: '/app', installedPath: '/installed', profile: 'padrao', home, run });
+  assert.equal(result.version, '0.9.0');
+  assert.equal(installed, '0.9.0');
+  assert.equal(fs.readFileSync(result.backup, 'utf8'), '0.8.0');
+  assert.equal(calls.filter(([, args]) => args.includes('--install-extension')).length, 1);
+  assert.equal(fs.existsSync(path.join(home, '.local', 'share', 'yabook', 'locks', 'extension-update.lock')), false);
+});
+
+test('não instala sem confirmação do perfil do VS Code', async () => {
+  let calls = 0;
+  const result = await updateExtension({ run: async () => { calls++; } });
+  assert.equal(result.status, 'revisao');
+  assert.equal(calls, 0);
+});

@@ -278,6 +278,13 @@
           "scope": "machine",
           "description": "Pasta confiável dos scripts de sincronização. Vazia usa a instalação gerenciada do YABook."
         },
+        "yabook.syncVSCodeProfile": {
+          "type": "string",
+          "enum": ["", "padrao"],
+          "default": "",
+          "scope": "machine",
+          "description": "Confirma o perfil padrão para atualizações automáticas da extensão. Outros perfis exigem revisão."
+        },
         "yabook.diffsDir": {
           "type": "string",
           "default": "",
