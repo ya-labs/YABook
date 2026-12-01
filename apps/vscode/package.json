@@ -16,10 +16,17 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onUri"
+    "onUri",
+    "onStartupFinished"
   ],
   "contributes": {
     "commands": [
+      {
+        "command": "yabook.sync.executar",
+        "title": "Sincronizar memória e Tasks",
+        "category": "YABook",
+        "icon": "$(sync)"
+      },
       {
         "command": "yabook.diff.abrirRodada",
         "title": "Ver alterações da última rodada",
@@ -253,6 +260,18 @@
     "configuration": {
       "title": "YABook",
       "properties": {
+        "yabook.syncAutomatico": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Autoriza sincronização de memória e Tasks ao iniciar e periodicamente nesta máquina."
+        },
+        "yabook.syncIntervaloMinutos": {
+          "type": "number",
+          "default": 15,
+          "minimum": 1,
+          "description": "Intervalo em minutos entre sincronizações enquanto o VS Code estiver aberto."
+        },
         "yabook.diffsDir": {
           "type": "string",
           "default": "",

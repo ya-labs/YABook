@@ -111,10 +111,22 @@ mostra a tag, o título e o corpo sem publicar.
 
 ## Configuração
 
+- `yabook.syncAutomatico`: autoriza nesta máquina a sincronização inicial e
+  periódica de memória e tarefas; desativada até ser habilitada. A rotina de
+  tarefas pode criar commits, integrar e publicar alterações.
+- `yabook.syncIntervaloMinutos`: intervalo em minutos enquanto o VS Code estiver
+  aberto; padrão de 15 minutos. Recarregue a janela após alterar.
 - `yabook.diffsDir`: pasta das sessões; vazio usa `YABOOK_DIFFS` ou
   `~/.config/yabook/diffs`;
 - `yabook.scriptsDir`, `yabook.python`, `yabook.tasksPort` e
   `yabook.memoryMapPort`: localização do YABook e portas dos atalhos.
+
+Com a sincronização automática habilitada, os atalhos de memória e Tasks aguardam
+a sincronização inicial. Em falha ou revisão pendente, é possível tentar de novo
+ou continuar offline; a rotina periódica continua tentando. O ícone na barra de
+status apresenta o resultado por componente. Propostas e conflitos não são
+aprovados automaticamente. A proteção dos atalhos não bloqueia acesso direto ao
+quadro ou à CLI.
 
 ## Desenvolvimento
 

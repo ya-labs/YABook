@@ -56,7 +56,7 @@ test('changes ignora arquivo igual e classifica novo, removido e alterado', () =
 
 test('pasta padrão segue YABOOK_DIFFS e YABOOK_CONFIG', () => {
   assert.equal(sessions.defaultBase('', { YABOOK_DIFFS: '/x/diffs' }), '/x/diffs');
-  assert.equal(sessions.defaultBase('', { YABOOK_CONFIG: '/c/config.json' }), '/c/diffs');
+  assert.equal(sessions.defaultBase('', { YABOOK_CONFIG: '/c/config.json' }), path.join('/c', 'diffs'));
   assert.equal(sessions.defaultBase('/definida', {}), '/definida');
 });
 
