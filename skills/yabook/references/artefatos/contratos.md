@@ -1,18 +1,14 @@
 # Contratos canônicos de artefatos
 
-Use esta referência com `issue`, `branch name`, `commit message`, `pr` e seus
-subcomandos textuais. Ela define a saída reutilizável e a validação que precede
-as ações `do`.
+Contratos de saída e validação para `issue`, `branch`, `commit` e `pr`.
 
 ## Regras gerais
 
-- Retorne somente os campos definidos para o comando solicitado. Não misture
-  análise, justificativa, confiança, autorização operacional ou próximos passos
-  dentro do artefato.
+- Retorne apenas os campos definidos, sem análise, justificativa, confiança,
+  autorização ou próximos passos no artefato.
 - Preserve decisões confirmadas na conversa, na issue, no diff e nas fontes
   aplicáveis. Não invente títulos, labels, caminhos, vínculos ou decisões.
-- O diff é a fonte de verdade para arquivos alterados. Não o substitua por
-  listas em issue, PR ou contexto de IA.
+- O diff, não listas em issue, PR ou contexto de IA, é a fonte dos arquivos alterados.
 - `Size` é sempre um campo do Project; nunca label, título ou conteúdo de
   branch, commit e PR.
 - Issue e PR usam texto e bullets documentais, sem checklists ou caixas de
@@ -41,9 +37,8 @@ as ações `do`.
 
 ## Contexto obrigatório para IA
 
-Issues e PRs sempre incluem o bloco recolhido abaixo, preenchido apenas com
-fatos relevantes para a continuidade. Caminhos de arquivos só podem aparecer
-quando explicarem uma decisão, risco ou ponto relevante de continuidade.
+Issues e PRs incluem este bloco com fatos de continuidade. Caminhos só aparecem
+quando explicam decisões, riscos ou pontos relevantes.
 
 ```md
 <details>
@@ -57,10 +52,8 @@ quando explicarem uma decisão, risco ou ponto relevante de continuidade.
 </details>
 ```
 
-Não transforme esse bloco em relação de arquivos alterados, histórico
-transitório ou conteúdo que não tenha impacto na continuidade. Em issue pacote,
-preencha apenas o contexto geral estável; não copie demandas, pendências ou
-validações por entrega. Entregas ficam nos commits e no PR; validações, no PR.
+Não liste arquivos ou histórico transitório. Em pacote, use contexto estável,
+sem demandas, pendências ou validações por entrega: estas ficam nos commits e PR.
 
 ## Descrição de tarefa
 
