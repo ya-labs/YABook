@@ -75,4 +75,6 @@ Após criar, verifique responsável, Project, status e Size conforme `contratos.
 Com Tasks configurado, confirme a tarefa vinculada independentemente da ferramenta
 de criação; se ausente, rode `task issue --criar --ref dono/repo#n` após preencher
 o Project. Confira o Size copiado e reporte falhas como pendências explícitas.
+O hook de criação reconhece `gh issue create`; integrações externas podem não
+emitir evento de shell e exigem essa verificação explícita.
 Preparar a branch avança a mesma tarefa.

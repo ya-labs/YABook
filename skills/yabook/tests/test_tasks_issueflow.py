@@ -163,6 +163,35 @@ class IssueFlowTest(unittest.TestCase):
             self.run_hook("gh issue create --title Inválida", "Nenhuma issue criada")
             spawn.assert_not_called()
 
+    def test_branch_reports_failure_to_create_missing_task(self):
+        event = dict(cwd=str(self.repo), tool_input=dict(command="git switch -c 17-nova"))
+        with patch.object(issueflow, "_git", return_value="17-nova"), \
+             patch.object(issueflow, "ref_from_branch", return_value="org/app#17"), \
+             patch.object(issueflow, "create_from_issue", return_value=None):
+            self.assertIn("não foi possível criar ou avançar", hook.tasks_issue_flow(event, "s1"))
+
+    def test_branch_creates_missing_task_and_reuses_it(self):
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "17-nova"], check=True)
+        info = dict(title="Correção da memória", body=description_model())
+        with patch.object(issueflow, "_gh_json", side_effect=[info, None]), \
+             patch.object(issueflow, "issue_size", return_value=2), \
+             patch.object(hook, "spawn_background"):
+            self.run_hook("git switch -c 17-nova")
+        task = issueflow.find(self.store, "org/app#17")["data"]
+        self.assertEqual((task["titulo"], task["coluna"]),
+                         ("Correção da memória", "andamento"))
+        with patch.object(hook, "spawn_background"), patch.object(issueflow, "create_from_issue") as create:
+            self.run_hook("git switch 17-nova")
+        create.assert_not_called()
+        self.assertEqual(len(self.store.list()), 2)
+
+    def test_gh_json_requests_utf8_for_issue_text(self):
+        issue = {"title": "Correção da memória", "body": "Descrição com acentuação"}
+        response = subprocess.CompletedProcess([], 0, json.dumps(issue, ensure_ascii=False), "")
+        with patch.object(issueflow.subprocess, "run", return_value=response) as run:
+            self.assertEqual(issueflow._gh_json(["issue", "view", "17"]), issue)
+        self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
+
     def test_confidential_report_is_not_copied_and_task_still_concludes(self):
         self.store.terms = ["TermoReservado"]
         issueflow.advance(self.store, self.cfg, "org/app#12", "integrado", pr="#30", relatorio="TermoReservado")
