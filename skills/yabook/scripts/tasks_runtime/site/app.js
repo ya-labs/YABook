@@ -2372,6 +2372,14 @@ function listen() {
   if (!window.EventSource) { connection("offline", "Atualização automática indisponível neste navegador"); return; }
   const source = new EventSource("/api/stream");
   source.addEventListener("pronto", () => { connection("vivo", "Atualização automática ativa"); });
+  source.addEventListener("sync", (event) => {
+    const labels = { local: "Salvo neste PC", sincronizando: "Sincronizando",
+      sincronizado: "Sincronizado", revisao: "Sincronização requer revisão" };
+    const label = labels[event.data] || "Ao vivo";
+    const status = document.getElementById("conexao-texto");
+    status.textContent = label;
+    status.title = label;
+  });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }

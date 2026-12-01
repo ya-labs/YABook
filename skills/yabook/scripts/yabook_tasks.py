@@ -146,6 +146,7 @@ def build_parser():
     log.add_argument("--fim", help="Fim do intervalo em HH:MM")
     log.add_argument("--observacao", help="Observação para lançamento com horário")
     sub.add_parser("sync", help="Commit local, pull com rebase e push")
+    sub.add_parser("sync-background", help="Processa a fila local de sincronização do Tasks")
     clean = sub.add_parser("clean", help="Faxina: concluídas antigas e duplicatas")
     clean.add_argument("--days", type=int, default=30)
     clean.add_argument("--apply", action="store_true")
@@ -239,6 +240,11 @@ def run(args):
         return set_policy(args.config, args.mode)
     from tasks_runtime.commands import Tasks, sync, validate_task_details
     store, cfg = open_store(args.config)
+    if args.command == "sync-background":
+        from tasks_runtime.sync_worker import work
+        if cfg.get("repository") and cfg.get("sync_automatico") is not False:
+            work(store, cfg["repository"])
+        return {}
     tasks = Tasks(store, cfg)
     for key in ("id", "sobre", "pai"):  # `@n` vira o id da tarefa antes de qualquer serviço
         if isinstance(getattr(args, key, None), str):
@@ -381,7 +387,10 @@ def run(args):
         if not args.serve:
             raise ValueError("Use --serve para iniciar o site ou --output para a cópia estática")
         from tasks_runtime import editing
-        return server.serve(store, cfg, args.port, writer=editing.handle)
+        from functools import partial
+        from tasks_runtime.sync_worker import schedule
+        return server.serve(store, cfg, args.port, writer=editing.handle,
+                            schedule_sync=partial(schedule, cfg, args.config))
     if args.command == "issue":
         from tasks_runtime import issueflow
         if args.pr and not args.fase:  # PR integrado: confere no GitHub antes de concluir
@@ -439,6 +448,12 @@ def main(argv=None):
     except (ValueError, KeyError) as exc:
         print(json.dumps(dict(error=str(exc).strip("'\"")), ensure_ascii=False))
         return 1
+    writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
+              "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar"}
+    previews = {"capture", "retroativo", "clean", "dividir-issues"}
+    if args.command in writes or (args.command in previews and args.apply):
+        from tasks_runtime.sync_worker import schedule
+        schedule(machine_config(args.config), args.config)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

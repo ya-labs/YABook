@@ -14,7 +14,6 @@ import re
 import subprocess
 import unicodedata
 import sys
-import time
 from pathlib import Path
 
 from . import events
@@ -22,7 +21,6 @@ from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
 
-PUSH_INTERVAL = 30 * 60
 MAX_EVENTS = 10
 REASK_AFTER = 8
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
@@ -500,15 +498,11 @@ def stop(cfg, config_path=None, spawn=True):
                 result = _git(store.root, "commit", "-q", "-m", COMMIT_MESSAGE)
                 if not result.returncode:
                     commit = _git(store.root, "rev-parse", "--short", "HEAD").stdout.strip()
-    marker = store.root / "local" / "ultimo-push"
-    last = _read(marker, {}).get("ts", 0)
-    due = time.time() - last >= PUSH_INTERVAL and _git(store.root, "rev-list", "--count", "@{upstream}..HEAD").stdout.strip() not in ("", "0")
+    ahead = _git(store.root, "rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
+    due = bool(commit or ahead not in ("", "0"))
     if due and spawn:
-        atomic_write(marker, json.dumps(dict(ts=time.time())) + "\n")
-        script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"
-        command = [sys.executable, str(script)] + (["--config", str(config_path)] if config_path else []) + ["sync"]
-        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True, env=_GIT_ENV)
+        from .sync_worker import schedule
+        due = schedule(cfg["tasks"], config_path)
     mirrored = bool(commit and spawn and (cfg.get("tasks") or {}).get("espelho", {}) is not False)
     if mirrored:  # Status e Size no GitHub Project, sem o turno esperar a rede
         script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"

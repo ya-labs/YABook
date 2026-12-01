@@ -270,8 +270,12 @@ captura também na configuração global do host, ou ela roda duas vezes.
   hash da prévia só após `do task retroativo`. O destino continua sendo a primeira
   tarefa, mesmo se a sessão trocar de foco. As janelas vencem na virada do dia.
   Para desabilitar a captura retroativa, configure `tasks.retroativo: false`.
-- `Stop` faz commit local quando há mudança; o push vai em lote, em segundo
-  plano, a cada 30 minutos ou por `sync`.
+- A CLI e o quadro agendam sincronização em segundo plano após salvar. O hook
+  `Stop` também agenda o envio da atividade capturada. O quadro busca mudanças
+  remotas ao abrir e indica se a alteração está salva neste PC, em envio ou
+  sincronizada. Falhas de rede são repetidas com intervalo crescente. Conflitos
+  preservam os commits locais e aparecem como revisão pendente. Para manter
+  apenas sincronização manual, use `tasks.sync_automatico: false`.
 - Salvar no site grava pela mesma biblioteca, com commit e ações do quadro
   pendentes até `analyze`: analise no fim da resposta, aplique os ajustes conforme
   a política e registre em texto genérico. Ações do agente já entram analisadas.

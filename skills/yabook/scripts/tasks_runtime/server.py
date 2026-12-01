@@ -294,6 +294,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.BAD_REQUEST, str(error).strip("'\""))
         except Exception as error:  # nunca derruba a conexão sem resposta
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "%s: %s" % (type(error).__name__, error))
+        if status == HTTPStatus.OK and self.schedule_sync:
+            self.schedule_sync()
         return self._send(status, result)
 
     def _static(self, path):
@@ -306,6 +308,8 @@ class Handler(BaseHTTPRequestHandler):
             content_type += "; charset=utf-8"
         data = file.read_bytes()
         if name == "index.html":
+            if self.schedule_sync:
+                self.schedule_sync()
             data = data.replace(b"{{TOKEN}}", self.token.encode())
         extra = {"Service-Worker-Allowed": "/"} if name == "sw.js" else None
         return self._send(HTTPStatus.OK, data, content_type, extra)
@@ -315,12 +319,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+        from .sync_worker import status
         last, last_ping = self.board.fingerprint(), time.monotonic()
+        last_sync = None
         try:
             self.wfile.write(("event: pronto\ndata: %s\n\n" % last).encode())
             self.wfile.flush()
             while not getattr(self.server, "stopping", False):
                 time.sleep(getattr(self.server, "poll_seconds", POLL_SECONDS))
+                sync_status = status(self.board.store) if self.schedule_sync else None
+                if sync_status != last_sync:
+                    last_sync = sync_status
+                    self.wfile.write(("event: sync\ndata: %s\n\n" % sync_status).encode())
+                    self.wfile.flush()
                 current = self.board.fingerprint()
                 if current != last:
                     last = current
@@ -334,12 +345,13 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
-def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=None):
+def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=None, schedule_sync=None):
     """Cria o servidor sem iniciá-lo; porta 0 escolhe uma livre (testes)."""
     cfg = cfg or {}
     board = Board(store, cfg)
     handler = type("BoundHandler", (Handler,), dict(board=board, token=secrets.token_urlsafe(24),
-                                                    writer=staticmethod(writer) if writer else None))
+                                                    writer=staticmethod(writer) if writer else None,
+                                                    schedule_sync=staticmethod(schedule_sync) if schedule_sync else None))
     server = ThreadingHTTPServer(("127.0.0.1", DEFAULT_PORT if port is None else port), handler)
     server.daemon_threads = True
     server.poll_seconds = poll_seconds
@@ -347,8 +359,9 @@ def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=No
     return server
 
 
-def serve(store, cfg=None, port=None, writer=None):
-    server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT, writer=writer)
+def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
+    server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT,
+                         writer=writer, schedule_sync=schedule_sync)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print(json.dumps(dict(url=url, pid=os.getpid()), ensure_ascii=False), flush=True)
     try:
