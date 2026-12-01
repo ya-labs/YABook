@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from tasks_runtime import init as task_init
-from tasks_runtime.description import description_help
+from tasks_runtime.description import description_help, description_model
 from tasks_runtime.store import TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
@@ -41,6 +41,7 @@ def build_parser():
     apply.add_argument("--approval-hash", required=True)
     sub.add_parser("validate", help="Valida quadro, configuração e todas as tarefas")
     sub.add_parser("summary", help="Resumo: ativas, prazos, perguntas e colunas")
+    sub.add_parser("model", help="Modelos de descrição de tarefa nova, em JSON")
     show = sub.add_parser("show")
     show.add_argument("id")
     search = sub.add_parser("search")
@@ -213,6 +214,8 @@ def fields(args, existing=None):
 
 
 def run(args):
+    if args.command == "model":
+        return dict(issue=description_model(), pacote=description_model(package=True))
     if args.command == "init-plan":
         result = task_init.init_plan(args.config, args.repository, args.root, args.machine, args.confidential, args.terms)
         task_init.write_config(args.output, result)

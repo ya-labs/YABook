@@ -33,3 +33,17 @@ test('markdown traz campos, issue com link, seções e escapa barras da tabela',
   assert.doesNotMatch(page, /Relatório de conclusão/);
   assert.equal(tasks.issueUrl('sem formato'), null);
 });
+
+test('repositório da issue e horas lançadas são só leitura', () => {
+  assert.equal(tasks.repoUrl('ya-labs/YABook#368'), 'https://github.com/ya-labs/YABook');
+  assert.equal(tasks.repoUrl('sem-ref'), null);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yabook-horas-'));
+  assert.equal(tasks.loggedHours(root, 'issue-x'), 0);
+  fs.mkdirSync(path.join(root, 'horas'));
+  fs.writeFileSync(path.join(root, 'horas', '2026-11-maq.jsonl'), [
+    JSON.stringify({ tarefa: 'issue-x', horas: 1.5 }), 'quebrada', JSON.stringify({ tarefa: 'outra', horas: 3 }),
+    JSON.stringify({ tarefa: 'issue-x', horas: 0.25 }), ''].join('\n'));
+  const before = fs.readFileSync(path.join(root, 'horas', '2026-11-maq.jsonl'), 'utf8');
+  assert.equal(tasks.loggedHours(root, 'issue-x'), 1.75);
+  assert.equal(fs.readFileSync(path.join(root, 'horas', '2026-11-maq.jsonl'), 'utf8'), before);
+});

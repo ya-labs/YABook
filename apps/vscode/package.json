@@ -22,6 +22,7 @@
   "contributes": {
     "commands": [
       { "command": "yabook.tarefa.buscar", "title": "Buscar tarefas", "category": "YABook", "icon": "$(search)" },
+      { "command": "yabook.tarefa.criar", "title": "Criar tarefa", "category": "YABook", "icon": "$(add)" },
       { "command": "yabook.tarefa.recentes", "title": "Ver tarefas recentes", "category": "YABook" },
       { "command": "yabook.tarefa.perguntas", "title": "Ver perguntas pendentes", "category": "YABook" },
       { "command": "yabook.tarefa.responder", "title": "Responder pergunta pendente", "category": "YABook" },
@@ -32,6 +33,8 @@
       { "command": "yabook.memoria.externas", "title": "Ver novidades externas de memória", "category": "YABook" },
       { "command": "yabook.memoria.historico", "title": "Ver histórico de memória", "category": "YABook" },
       { "command": "yabook.memoria.estado", "title": "Ver estado local da memória", "category": "YABook" },
+      { "command": "yabook.memoria.abrir", "title": "Abrir registro de memória", "category": "YABook" },
+      { "command": "yabook.memoria.atualizar", "title": "Atualizar memória", "category": "YABook", "icon": "$(refresh)" },
       {
         "command": "yabook.sync.executar",
         "title": "Sincronizar todos os componentes",
@@ -166,6 +169,7 @@
     "menus": {
       "commandPalette": [
         { "command": "yabook.sync.componente", "when": "false" },
+        { "command": "yabook.memoria.abrir", "when": "false" },
         {
           "command": "yabook.diff.abrirSessao",
           "when": "false"
@@ -188,8 +192,11 @@
         }
       ],
       "view/title": [
+        { "command": "yabook.memoria.buscar", "when": "view == yabook.memoria", "group": "navigation@0" },
+        { "command": "yabook.memoria.atualizar", "when": "view == yabook.memoria", "group": "navigation@1" },
         { "command": "yabook.tarefa.buscar", "when": "view == yabook.tarefa", "group": "navigation@0" },
         { "command": "yabook.tarefa.proximoPasso", "when": "view == yabook.tarefa", "group": "navigation@1" },
+        { "command": "yabook.tarefa.criar", "when": "view == yabook.tarefa", "group": "2_tasks" },
         { "command": "yabook.tarefa.recentes", "when": "view == yabook.tarefa", "group": "2_tasks" },
         { "command": "yabook.tarefa.perguntas", "when": "view == yabook.tarefa", "group": "2_tasks" },
         { "command": "yabook.tarefa.responder", "when": "view == yabook.tarefa", "group": "2_tasks" },
