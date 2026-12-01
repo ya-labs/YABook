@@ -775,9 +775,13 @@ def tasks_issue_flow(event, session):
                               % (created, ref, notice)).strip()
                 if result:  # completa Size e parentesco sem esperar a rede
                     spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref])
+                else:
+                    notice = ("YABook Tasks: não foi possível criar ou avançar a tarefa de %s; "
+                              "verifique o acesso à issue e execute task issue --criar após resolver." % ref)
         record_stats("tasks.issue", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))
     except Exception as error:
         record_stats("tasks.issue", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        return "YABook Tasks: falha ao processar a issue; confira a configuração e os registros antes de continuar."
     return notice
 
 

@@ -128,7 +128,7 @@ def issue_description(body, title=None):
 
 def _gh_json(args, timeout=6):
     try:
-        result = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode:
