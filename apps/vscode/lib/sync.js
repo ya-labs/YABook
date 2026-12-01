@@ -5,6 +5,23 @@ const path = require('path');
 const { promisify } = require('util');
 const runFile = promisify(execFile);
 
+function isSynchronized(state) {
+  const entries = Object.values(state);
+  return entries.length > 0 && entries.every((entry) => entry.status === 'sincronizada');
+}
+
+async function guardInitial({ initial, offline, decide, retry }) {
+  if (!initial || offline) return { allowed: true, offline };
+  let state = await initial;
+  while (!isSynchronized(state)) {
+    const choice = await decide(state);
+    if (choice === 'offline') return { allowed: true, offline: true };
+    if (choice !== 'retry' || !retry) return { allowed: false, offline: false };
+    state = await retry();
+  }
+  return { allowed: true, offline: false };
+}
+
 function memoryStatus(result) {
   const failures = new Set(['conflict', 'pending_review', 'pending_push', 'pending_commit', 'offline', 'offline_or_invalid', 'local_only', 'error', 'failed']);
   if ([result.status, result.own?.status, result.publication?.status].some((status) => failures.has(status))) return 'revisao';
@@ -70,4 +87,4 @@ function createCoordinator(services, onChange = () => {}) {
   return { sync, snapshot };
 }
 
-module.exports = { createCoordinator, createServices, memoryStatus };
+module.exports = { createCoordinator, createServices, memoryStatus, isSynchronized, guardInitial };

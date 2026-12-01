@@ -1,7 +1,16 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createCoordinator, createServices, memoryStatus } = require('../lib/sync');
+const { createCoordinator, createServices, memoryStatus, guardInitial } = require('../lib/sync');
+
+test('bloqueia a entrada até sincronizar ou escolher explicitamente offline', async () => {
+  const initial = Promise.resolve({ memoria: { status: 'erro' }, tasks: { status: 'sincronizada' } });
+  assert.deepEqual(await guardInitial({ initial, decide: async () => 'cancel' }), { allowed: false, offline: false });
+  assert.deepEqual(await guardInitial({ initial, decide: async () => 'offline' }), { allowed: true, offline: true });
+  assert.deepEqual(await guardInitial({ initial, decide: async () => 'retry', retry: async () => ({ memoria: { status: 'sincronizada' } }) }),
+    { allowed: true, offline: false });
+  assert.deepEqual(await guardInitial({ initial, decide: async () => 'retry' }), { allowed: false, offline: false });
+});
 
 test('memória com conflitos ou curadoria não é tratada como sincronizada', () => {
   assert.equal(memoryStatus({ own: { status: 'conflict' } }), 'revisao');

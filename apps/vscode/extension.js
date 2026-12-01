@@ -15,19 +15,18 @@ let syncInitial;
 let syncOffline = false;
 
 async function ensureInitialSync() {
-  if (!syncInitial) return true;
-  const state = await syncInitial;
-  if (Object.values(state).every((entry) => entry.status === 'sincronizada')) return true;
-  if (syncOffline) return true;
-  const choice = await vscode.window.showWarningMessage(
-    'YABook: a sincronização inicial não foi concluída. Continuar offline pode usar dados desatualizados.',
-    { modal: true }, 'Continuar offline', 'Tentar novamente');
-  if (choice === 'Continuar offline') { syncOffline = true; return true; }
-  if (choice === 'Tentar novamente') {
-    syncInitial = syncController.sync();
-    return ensureInitialSync();
-  }
-  return false;
+  const result = await syncLib.guardInitial({
+    initial: syncInitial, offline: syncOffline,
+    decide: async () => {
+      const choice = await vscode.window.showWarningMessage(
+        'YABook: a sincronização inicial não foi concluída. Continuar offline pode usar dados desatualizados.',
+        { modal: true }, 'Continuar offline', 'Tentar novamente');
+      return choice === 'Continuar offline' ? 'offline' : choice === 'Tentar novamente' ? 'retry' : 'cancel';
+    },
+    retry: syncController ? () => { syncInitial = syncController.sync(); return syncInitial; } : null,
+  });
+  syncOffline = result.offline;
+  return result.allowed;
 }
 
 function settings() {
@@ -460,7 +459,7 @@ function activate(context) {
     const timer = setInterval(() => {
       syncInitial = syncController.sync();
       syncInitial.then((state) => {
-        if (Object.values(state).every((entry) => entry.status === 'sincronizada')) syncOffline = false;
+        if (syncLib.isSynchronized(state)) syncOffline = false;
       });
     }, minutes * 60000);
     context.subscriptions.push({ dispose: () => clearInterval(timer) });
