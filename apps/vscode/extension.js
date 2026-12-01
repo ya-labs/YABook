@@ -554,6 +554,22 @@ function activate(context) {
     }),
     vscode.commands.registerCommand('yabook.tarefa.recentes', () => showMemory('tarefas recentes', () => taskService.cli('recent', '--limit', '25'))),
     vscode.commands.registerCommand('yabook.tarefa.perguntas', () => showMemory('perguntas', () => taskService.cli('review'))),
+    vscode.commands.registerCommand('yabook.tarefa.responder', async () => {
+      if (!(await ensureInitialSync('tasks'))) return;
+      try {
+        const review = await taskService.cli('review');
+        const selected = await vscode.window.showQuickPick((review.perguntas || []).map((item) => ({
+          label: item.titulo, description: item.numero ? `@${item.numero}` : item.id, id: item.id,
+        })), { placeHolder: 'Selecione uma pergunta pendente' });
+        if (!selected) return;
+        const question = await taskService.cli('show', selected.id);
+        if (!question.revision || question.data?.resposta) throw new Error('Pergunta já respondida ou revisão indisponível');
+        const answer = await vscode.window.showInputBox({ prompt: `Resposta: ${selected.label}` });
+        if (answer?.trim()) await showMemory('resposta', () => taskService.cli('answer', selected.id, answer.trim(), '--revision', question.revision));
+      } catch (error) {
+        vscode.window.showErrorMessage(`YABook: resposta: ${error.message}`);
+      }
+    }),
     vscode.commands.registerCommand('yabook.tarefa.proximoPasso', async () => {
       const id = tasksLib.activeId(tasksLib.tasksRoot(configFile()));
       if (!id) return vscode.window.showInformationMessage('YABook: nenhuma tarefa ativa.');

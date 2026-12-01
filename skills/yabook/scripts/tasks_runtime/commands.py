@@ -438,11 +438,13 @@ class Tasks:
             fields["enviada_em"] = parse_date(sent)
         return self.add("pergunta", question, **fields)
 
-    def answer(self, identifier, text, *, next_step=None):
+    def answer(self, identifier, text, *, next_step=None, expected_revision=None):
         if not text.strip():
             raise ValueError("Informe a resposta antes de encerrar a pergunta")
         with self.store.lock():
             question = self.store.get(identifier)
+            if expected_revision and expected_revision != question["revision"]:
+                raise ValueError("Pergunta alterada desde a leitura; atualize antes de responder")
             if question["data"].get("tipo") != "pergunta":
                 raise ValueError("Somente perguntas recebem resposta")
             if next_step is not None:
