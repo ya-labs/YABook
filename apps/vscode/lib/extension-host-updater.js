@@ -29,7 +29,11 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
     const options = { encoding: 'utf8', timeout: 120000, maxBuffer: MAX_BYTES, windowsHide: true };
     const codeArgs = [path.join(appRoot, 'out', 'cli.js')];
     const codeOptions = { ...options, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', VSCODE_DEV: '' } };
-    const code = async (...args) => run(codeExecutable, [...codeArgs, ...args], codeOptions);
+    const code = async (...args) => {
+      const invocation = { ...codeOptions };
+      if (args.includes('--install-extension')) delete invocation.timeout;
+      return run(codeExecutable, [...codeArgs, ...args], invocation);
+    };
     const installed = async () => {
       const { stdout } = await code('--list-extensions', '--show-versions');
       const matches = stdout.split(/\r?\n/).filter((line) => /^yalabs\.yabook@/i.test(line.trim()));
