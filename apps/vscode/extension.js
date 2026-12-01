@@ -12,20 +12,27 @@ const fs = require('fs');
 const os = require('os');
 let syncController;
 let syncInitial;
-let syncOffline = false;
+const syncOffline = {};
 
-async function ensureInitialSync() {
+async function ensureInitialSync(component) {
   const result = await syncLib.guardInitial({
-    initial: syncInitial, offline: syncOffline,
+    initial: syncInitial && (syncController ? syncController.wait(component).then((entry) => ({ [component]: entry })) :
+      syncInitial.then((state) => ({ [component]: state[component] || { status: 'erro' } }))),
+    offline: syncOffline[component],
     decide: async () => {
       const choice = await vscode.window.showWarningMessage(
         'YABook: a sincronização inicial não foi concluída. Continuar offline pode usar dados desatualizados.',
         { modal: true }, 'Continuar offline', 'Tentar novamente');
       return choice === 'Continuar offline' ? 'offline' : choice === 'Tentar novamente' ? 'retry' : 'cancel';
     },
-    retry: syncController ? () => { syncInitial = syncController.sync(); return syncInitial; } : null,
+    retry: syncController ? async () => {
+      await syncInitial;
+      syncInitial = syncController.sync([component]);
+      const entry = await syncController.wait(component);
+      return { [component]: entry };
+    } : null,
   });
-  syncOffline = result.offline;
+  syncOffline[component] = result.offline;
   return result.allowed;
 }
 
@@ -68,7 +75,7 @@ async function openServer(name, port, args, suffix = '') {
 }
 
 async function openMemoryMap() {
-  if (!(await ensureInitialSync())) return;
+  if (!(await ensureInitialSync('memoria'))) return;
   const port = settings().get('memoryMapPort') || 8766;
   const root = yabook.memoryRoot(configFile());
   if (!root) {
@@ -80,7 +87,7 @@ async function openMemoryMap() {
 }
 
 async function openTasks(suffix = '') {
-  if (!(await ensureInitialSync())) return;
+  if (!(await ensureInitialSync('tasks'))) return;
   const port = settings().get('tasksPort') || yabook.tasksPort(configFile());
   return openServer('YABook Tasks', port,
     (scripts) => [path.join(scripts, 'yabook_tasks.py'), 'board', '--serve', '--port', String(port)], typeof suffix === 'string' ? suffix : '');
@@ -459,7 +466,9 @@ function activate(context) {
     const timer = setInterval(() => {
       syncInitial = syncController.sync();
       syncInitial.then((state) => {
-        if (syncLib.isSynchronized(state)) syncOffline = false;
+        for (const [component, entry] of Object.entries(state)) {
+          if (entry.status === 'sincronizada') syncOffline[component] = false;
+        }
       });
     }, minutes * 60000);
     context.subscriptions.push({ dispose: () => clearInterval(timer) });

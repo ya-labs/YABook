@@ -1,0 +1,59 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const sync = require('../lib/sync');
+
+test('atalho aguarda sincronização e exige escolha explícita para operar offline', async () => {
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  const commands = new Map();
+  const opened = [];
+  let choice;
+  const disposable = () => ({ dispose() {} });
+  const watcher = () => ({ ...disposable(), onDidCreate: disposable, onDidChange: disposable, onDidDelete: disposable });
+  class Emitter { constructor() { this.event = () => {}; } fire() {} }
+  const settings = { get: (name) => ({ syncAutomatico: true, syncIntervaloMinutos: 15, syncScriptsDir: '', python: 'python' }[name]) };
+  const vscode = {
+    EventEmitter: Emitter, RelativePattern: class {}, StatusBarAlignment: { Left: 1 },
+    Uri: { file: (p) => ({ fsPath: p }), parse: (p) => p },
+    workspace: { getConfiguration: () => settings, createFileSystemWatcher: watcher,
+      registerTextDocumentContentProvider: disposable, workspaceFolders: [] },
+    window: { createStatusBarItem: () => ({ ...disposable(), show() {} }),
+      registerTreeDataProvider: disposable, registerUriHandler: disposable,
+      showWarningMessage: async () => choice },
+    commands: { registerCommand: (name, fn) => { commands.set(name, fn); return disposable(); } },
+    comments: { createCommentController: disposable },
+    env: { openExternal: async (url) => opened.push(url) },
+  };
+  const original = Module._load;
+  Module._load = function(request, parent, ...rest) {
+    if (request === 'vscode') return vscode;
+    if (parent?.filename.endsWith('extension.js') && request === './lib/sync') {
+      return { ...sync, createServices: () => ({}), createCoordinator: () => ({ sync: () => pending, wait: (name) => pending.then((state) => state[name]) }) };
+    }
+    if (parent?.filename.endsWith('extension.js') && request === './lib/yabook') {
+      return { findSyncScripts: () => '/trusted', memoryRoot: () => '/memory', tasksPort: () => 8765, serving: async () => true };
+    }
+    return original.call(this, request, parent, ...rest);
+  };
+  let extension;
+  try { extension = require('../extension'); } finally { Module._load = original; }
+  const context = { subscriptions: [] };
+  try {
+    extension.activate(context);
+    const open = commands.get('yabook.memoria.mapa')();
+    const openTasks = commands.get('yabook.tasks.site')();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(opened.length, 0);
+    finish({ memoria: { status: 'erro' }, tasks: { status: 'sincronizada' } });
+    await open;
+    await openTasks;
+    assert.equal(opened.length, 1);
+    choice = 'Continuar offline';
+    await commands.get('yabook.memoria.mapa')();
+    assert.equal(opened.length, 2);
+  } finally {
+    for (const item of context.subscriptions) item?.dispose?.();
+  }
+});

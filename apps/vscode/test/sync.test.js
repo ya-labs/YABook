@@ -54,7 +54,21 @@ test('reutiliza execução em andamento sem sincronizações simultâneas', asyn
   const first = sync.sync();
   const second = sync.sync();
   assert.equal(first, second);
+  await Promise.resolve();
   finish({ status: 'sincronizada' });
   await first;
   assert.equal(calls, 1);
+});
+
+test('componente rápido não espera outro componente lento', async () => {
+  let finish;
+  const sync = createCoordinator({
+    memoria: () => new Promise((resolve) => { finish = resolve; }),
+    tasks: async () => ({ status: 'sincronizada' }),
+  });
+  const all = sync.sync();
+  assert.equal((await sync.wait('tasks')).status, 'sincronizada');
+  assert.equal(sync.snapshot().memoria.status, 'sincronizando');
+  finish({ status: 'sincronizada' });
+  await all;
 });
