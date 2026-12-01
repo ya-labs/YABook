@@ -465,6 +465,20 @@ function activate(context) {
       vscode.window.showErrorMessage(`YABook: ${title}: ${error.message}`);
     }
   };
+  const chooseTask = async (load) => {
+    try {
+      const tasks = await load();
+      if (!tasks.length) return vscode.window.showInformationMessage('YABook: nenhuma tarefa encontrada.');
+      const selected = await vscode.window.showQuickPick(tasks.map((item) => ({
+        label: item.titulo || item.id, description: [item.numero && `@${item.numero}`, item.coluna].filter(Boolean).join(' · '), id: item.id,
+      })), { placeHolder: 'Selecione uma tarefa' });
+      if (!selected) return;
+      const document = await vscode.workspace.openTextDocument({ language: 'markdown', content: tasksLib.markdown(await taskService.cli('show', selected.id)) });
+      await vscode.window.showTextDocument(document, { preview: true });
+    } catch (error) {
+      vscode.window.showErrorMessage(`YABook: tarefas: ${error.message}`);
+    }
+  };
   const syncStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   syncStatus.command = 'yabook.sync.executar';
   syncStatus.text = '$(sync) YABook';
@@ -555,9 +569,9 @@ function activate(context) {
     vscode.commands.registerCommand('yabook.memoria.estado', () => showMemory('estado local', () => memory.localState())),
     vscode.commands.registerCommand('yabook.tarefa.buscar', async () => {
       const query = await vscode.window.showInputBox({ prompt: 'Buscar tarefas' });
-      if (query?.trim()) await showMemory('busca de tarefas', () => taskService.cli('search', query.trim()));
+      if (query?.trim()) await chooseTask(async () => (await taskService.cli('search', query.trim())).tarefas || []);
     }),
-    vscode.commands.registerCommand('yabook.tarefa.recentes', () => showMemory('tarefas recentes', () => taskService.cli('recent', '--limit', '25'))),
+    vscode.commands.registerCommand('yabook.tarefa.recentes', () => chooseTask(() => taskService.cli('recent', '--limit', '25'))),
     vscode.commands.registerCommand('yabook.tarefa.perguntas', () => showMemory('perguntas', () => taskService.cli('review'))),
     vscode.commands.registerCommand('yabook.tarefa.responder', async () => {
       if (!(await ensureInitialSync('tasks'))) return;
