@@ -44,14 +44,52 @@ def ref_from_branch(cwd, branch=None):
     return "%s#%s" % (repo, match.group(1)) if match and repo else None
 
 
-def find(store, ref):
+_ISSUE_REF = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)")
+_ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)")
+
+
+def _issue_info(ref, cache):
+    key = ref.lower()
+    if key not in cache:
+        match = _ISSUE_REF.fullmatch(ref)
+        cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body"])
+                      if match else None)
+    return cache[key] or {}
+
+
+def _canonical_ref(info):
+    match = _ISSUE_URL.fullmatch(info.get("url") or "")
+    return "%s#%s" % match.groups() if match else None
+
+
+def find(store, ref, *, cache=None):
     wanted = ref.lower()
+    number = wanted.rpartition("#")[2]
     roles = {c["id"]: c["papel"] for c in store.columns()}
+    candidates = []
     for task in store.list():
         data = task["data"]
         if roles.get(data.get("coluna")) == "arquivado" or data.get("tipo") == "pergunta":
             continue
-        if wanted in (i.lower() for i in data.get("issue", [])):
+        for existing in data.get("issue", []):
+            if wanted == existing.lower():
+                return task
+            if existing.rpartition("#")[2] == number:
+                candidates.append((existing, task))
+
+    if not candidates:
+        return None
+    if cache is None:
+        cache = {}
+    info = _issue_info(ref, cache)
+    identity = info.get("id")
+    if not identity:
+        return None
+    canonical = _canonical_ref(info)
+    for existing, task in candidates:
+        if canonical and existing.lower() == canonical.lower():
+            return task
+        if _issue_info(existing, cache).get("id") == identity:
             return task
     return None
 
@@ -147,35 +185,40 @@ def issue_parent(store, owner, name, number):
     return find(store, "%s/%s#%s" % (owner, name, parent_number)) if parent_number else None
 
 
-def create_from_issue(store, cfg, ref):
+def create_from_issue(store, cfg, ref, *, cache=None):
     """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue."""
-    match = re.fullmatch(r"([^/#]+)/([^/#]+)#(\d+)", ref or "")
-    if not match or find(store, ref):
+    if cache is None:
+        cache = {}
+    if not _ISSUE_REF.fullmatch(ref or "") or find(store, ref, cache=cache):
         return None
-    owner, name, number = match.groups()
-    info = _gh_json(["issue", "view", number, "-R", "%s/%s" % (owner, name), "--json", "title,body"])
-    if not info or not info.get("title"):
+    info = _issue_info(ref, cache)
+    if not info.get("title"):
         return None
+    canonical = _canonical_ref(info) or ref
+    repository, number = _ISSUE_REF.fullmatch(canonical).groups()
+    owner, name = repository.split("/")
     parent = issue_parent(store, owner, name, number)
-    fields = dict(issue=[ref], descricao=issue_description(info.get("body"), info["title"]))
+    fields = dict(issue=[canonical], descricao=issue_description(info.get("body"), info["title"]))
     if parent:
         parent_data = parent["data"]
         fields.update(pai=parent_data["id"])
     with store.lock():
-        if find(store, ref):
+        if find(store, ref, cache=cache) or (canonical != ref and find(store, canonical, cache=cache)):
             return None
         return Tasks(store, cfg).add("issue", info["title"], **fields)["id"]
 
 
 def register_issue(store, cfg, ref):
     """Garante o card e tenta complementar metadados que chegam depois da criação."""
-    created = create_from_issue(store, cfg, ref)
-    task = find(store, ref)
+    cache = {}
+    created = create_from_issue(store, cfg, ref, cache=cache)
+    canonical = _canonical_ref(cache.get(ref.lower()) or {}) or ref
+    task = find(store, canonical, cache=cache)
     if task is None:
         raise ValueError("O GitHub não retornou a issue " + ref)
     data = task["data"]
     if not created and data["tipo"] == "issue" and not any(data.get(key) for key in ("pai", "nivel")):
-        owner, name, number = re.fullmatch(r"([^/#]+)/([^/#]+)#(\d+)", ref).groups()
+        owner, name, number = re.fullmatch(r"([^/#]+)/([^/#]+)#(\d+)", canonical).groups()
         parent = issue_parent(store, owner, name, number)
         if parent:
             tasks = Tasks(store, cfg)
@@ -183,7 +226,7 @@ def register_issue(store, cfg, ref):
             current = store.get(data["id"])["data"]
             if tasks.roles().get(current["coluna"]) == "ativo":
                 tasks._start_ancestors(current)
-    result = sync_size(store, cfg, ref)
+    result = sync_size(store, cfg, canonical, cache=cache)
     return dict(result, criada=created, coluna=store.get(data["id"])["data"]["coluna"])
 
 
@@ -239,9 +282,9 @@ def issue_size(ref):
     return None
 
 
-def sync_size(store, cfg, ref, size=None):
+def sync_size(store, cfg, ref, size=None, *, cache=None):
     """Copia o `Size` da issue para a tarefa; tamanho marcado pela pessoa prevalece."""
-    task = find(store, ref)
+    task = find(store, ref, cache=cache)
     if task is None:
         return dict(id=None, ref=ref, motivo="Sem tarefa para a issue")
     data = task["data"]
