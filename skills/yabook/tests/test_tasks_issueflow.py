@@ -185,6 +185,50 @@ class IssueFlowTest(unittest.TestCase):
         create.assert_not_called()
         self.assertEqual(len(self.store.list()), 2)
 
+    def test_devbridge_transfer_reuses_card_from_issue_creation_when_branch_uses_old_origin(self):
+        old = "nicolasmacardoso/cordova-devbridge"
+        current = "ya-labs/cordova-devbridge"
+        info = dict(id="issue-devbridge-35", url=f"https://github.com/{current}/issues/35",
+                    title="Corrigir splash do APK dev", body=description_model())
+
+        def github(args):
+            return info if args[0] == "issue" else None
+
+        subprocess.run(["git", "-C", str(self.repo), "remote", "set-url", "origin",
+                        f"https://github.com/{old}.git"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-qc", "35-splash"], check=True)
+        with patch.object(issueflow, "_gh_json", side_effect=github), \
+             patch.object(issueflow, "issue_size", return_value=2), \
+             patch.object(hook, "spawn_background"):
+            created = issueflow.register_issue(self.store, self.cfg, f"{current}#35")
+            self.run_hook("git switch 35-splash")
+        card = self.store.get(created["id"])["data"]
+        self.assertEqual(card["coluna"], "andamento")
+        self.assertEqual(card["issue"], [f"{current}#35"])
+        self.assertEqual(len(self.store.list()), 2)
+
+    def test_devbridge_transfer_reuses_legacy_card_from_new_issue_reference(self):
+        old = "nicolasmacardoso/cordova-devbridge"
+        current = "ya-labs/cordova-devbridge"
+        legacy = self.tasks.add("issue", "Corrigir splash", issue=[f"{old}#35"], descricao=description_model())
+        self.tasks.add("issue", "Outra issue 35", issue=["outro/repo#35"], descricao=description_model())
+
+        def github(args):
+            if args[0] != "issue":
+                return None
+            repo = args[args.index("-R") + 1]
+            target = current if repo in (old, current) else repo
+            return dict(id=f"{target}-35", url=f"https://github.com/{target}/issues/35",
+                        title="Issue", body=description_model())
+
+        with patch.object(issueflow, "_gh_json", side_effect=github), patch.object(issueflow, "issue_size", return_value=2):
+            found = issueflow.register_issue(self.store, self.cfg, f"{current}#35")
+            self.assertEqual(found["id"], legacy["id"])
+            self.assertIsNone(found["criada"])
+            different = issueflow.register_issue(self.store, self.cfg, "terceiro/repo#35")
+            self.assertEqual(different["id"], different["criada"])
+            self.assertNotEqual(different["id"], legacy["id"])
+
     def test_gh_json_requests_utf8_for_issue_text(self):
         issue = {"title": "Correção da memória", "body": "Descrição com acentuação"}
         response = subprocess.CompletedProcess([], 0, json.dumps(issue, ensure_ascii=False), "")
