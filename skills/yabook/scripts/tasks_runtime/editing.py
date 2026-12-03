@@ -35,6 +35,11 @@ class TermsFound(ValueError):
 
 def handle(board, path, body):
     """Despachante de escrita registrado no servidor."""
+    if path == "/api/calibracao/regra":
+        from .calibration import update_rule
+        if not isinstance(body, dict) or body.get("acao") not in ("desativar", "reverter"):
+            raise ValueError("Ação de calibração inválida")
+        return HTTPStatus.OK, update_rule(board.store, body["acao"], body["escopo"], body["fatores"])
     if path != "/api/salvar":
         return HTTPStatus.NOT_FOUND, dict(error="Rota de escrita desconhecida")
     try:

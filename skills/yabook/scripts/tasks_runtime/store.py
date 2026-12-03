@@ -17,7 +17,8 @@ TIPOS = ("demanda", "projeto", "especificacao", "issue", "tarefa", "pergunta")
 PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
-ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "projeto", "demanda", "issue", "size", "size_manual", "rodada", "pessoal",
+ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "projeto", "demanda", "issue", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
+         "cobertura_estimativa", "reestimativas", "rodada", "pessoal",
          "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
@@ -331,6 +332,15 @@ class TaskStore:
             raise ValueError("`pessoal` precisa ser true ou false")
         if "size" in data and (not isinstance(data["size"], int) or isinstance(data["size"], bool) or not 1 <= data["size"] <= 5):
             raise ValueError("`size` precisa ser inteiro de 1 a 5")
+        if "fatores_estimativa" in data:
+            from .calibration import FACTORS
+            factors = data["fatores_estimativa"]
+            if not isinstance(factors, list) or any(factor not in FACTORS for factor in factors):
+                raise ValueError("Fatores da estimativa inválidos")
+        if "cobertura_estimativa" in data and data["cobertura_estimativa"] not in ("completa", "parcial"):
+            raise ValueError("Cobertura da estimativa precisa ser completa ou parcial")
+        if "motivo_estimativa" in data and not isinstance(data["motivo_estimativa"], str):
+            raise ValueError("Motivo da estimativa precisa ser texto")
         if "size_manual" in data and not isinstance(data["size_manual"], bool):
             raise ValueError("`size_manual` precisa ser true ou false")
         if "rodada" in data and (not isinstance(data["rodada"], int) or isinstance(data["rodada"], bool) or data["rodada"] < 1):
@@ -422,6 +432,9 @@ class TaskStore:
             if hits:
                 raise ValueError("Texto com termo confidencial (%s); mova para o complemento confidencial"
                                  % ", ".join(hits))
+            from .calibration import record_estimate
+            record_estimate(self, data, previous, stamp)
+            text = self.render(data, body)
             atomic_write(path, text)
             return revision(text)
 

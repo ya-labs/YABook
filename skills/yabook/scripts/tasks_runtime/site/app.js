@@ -1336,14 +1336,45 @@ async function estimateSection() {
   let data;
   try { data = await api("/api/estimativa"); } catch (e) { data = null; }
   if (!data || !Array.isArray(data.por_size)) return null;  // a Ficha segue mesmo sem a comparação
+  const updateRule = async (rule, acao) => {
+    try {
+      const response = await fetch("/api/calibracao/regra", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
+        body: JSON.stringify({ acao, escopo: rule.escopo, fatores: rule.fatores }) });
+      if (!response.ok) throw new Error((await response.json()).error);
+      await refresh();
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+  const observation = data.observacao || {};
   const range = (f) => f[1] === null ? `mais de ${hours(f[0])}` : `até ${hours(f[1])}`;
   return h("section", { class: "estimativa" },
     h("h2", {}, "Estimativa × tempo registrado"),
-    h("p", { class: "vazio" }, `${data.tarefas} tarefas concluídas com size e horas. As horas contam o trabalho registrado, não a espera por validação.`),
-    h("table", {}, h("thead", {}, h("tr", {}, ["Size", "Faixa esperada", "Tarefas", "Mediana", "Menor", "Maior"].map((c, i) => h("th", { class: i > 1 ? "num" : null }, c)))),
+    h("p", { class: "vazio" }, `${data.tarefas} concluídas com Size e horas. ${data.sem_size || 0} sem Size. Esforço = captura repartida + horas informadas.`),
+    h("p", { class: "vazio" }, observation.comparadas
+      ? `Sugestões comparadas: ${observation.comparadas} · Melhoraram: ${observation.melhorou || 0} · Pioraram: ${observation.piorou || 0} · Empataram: ${observation.empatou || 0}`
+      : "Aguardando entregas com sugestão registrada e cobertura confirmada."),
+    h("table", {}, h("thead", {}, h("tr", {}, ["Size", "Faixa esperada", "Com horas", "Sem horas", "Excluídas", "Na faixa", "Abaixo", "Acima", "Mediana"].map((c, i) => h("th", { class: i > 1 ? "num" : null }, c)))),
       h("tbody", {}, data.por_size.map((g) => h("tr", {},
-        h("td", {}, sizeNumber(g)), h("td", {}, range(g.faixa)), h("td", { class: "num" }, String(g.quantidade)),
-        ...[g.mediana, g.minimo, g.maximo].map((v) => h("td", { class: "num" }, v === null ? "—" : hours(v))))))),
+        h("td", {}, sizeNumber(g)), h("td", {}, range(g.faixa)),
+        ...[g.quantidade, g.sem_horas, g.excluidas, g.dentro, g.abaixo, g.acima].map((value) => h("td", { class: "num" }, String(value ?? 0))),
+        h("td", { class: "num" }, g.mediana === null ? "—" : hours(g.mediana)))))),
+    (data.regras || []).length ? [h("h3", {}, "Regras por projeto"), ...data.regras.map((rule) => {
+      const current = [...rule.historico].reverse().find((e) => Object.hasOwn(e, "size"));
+      const delegated = [...rule.historico].reverse().find((e) => Object.hasOwn(e, "delegada"))?.delegada;
+      return h("div", {},
+        h("p", {}, `${rule.escopo} · ${rule.fatores.join(", ")} · ${current?.size ? `Size ${current.size}` : delegated ? "Aprendizado delegado" : "Em observação"}`),
+        current?.motivo ? h("p", { class: "sub" }, current.motivo) : null,
+        TOKEN && (current?.size || delegated) ? h("button", { class: "botao", type: "button", onclick: () => updateRule(rule, "desativar") }, "Desativar") : null,
+        TOKEN && rule.historico.filter((e) => Object.hasOwn(e, "size")).length >= 2
+          ? h("button", { class: "botao", type: "button", onclick: () => updateRule(rule, "reverter") }, "Restaurar regra anterior") : null);
+    })] : null,
+    ...(data.amostra || []).filter((row) => row.estimativa?.sugerido).map((row) =>
+      h("p", {}, h("button", { class: "link", type: "button", onclick: () => openTask(row.id) },
+        (row.numero ? `@${row.numero} ` : "") + row.titulo),
+      ` · Size inicial ${row.size} · Sugestão ${row.estimativa.sugerido} · Faixa pelas horas ${row.size_pelas_horas}`,
+      row.comparavel ? "" : " · Fora do aprendizado")),
     data.fora_da_faixa.length ? [h("h3", {}, "Fora da faixa"),
       h("table", {}, h("tbody", {}, data.fora_da_faixa.map((r) => h("tr", {},
         h("td", {}, h("button", { class: "link", type: "button", onclick: () => openTask(r.id) }, (r.numero ? `@${r.numero} ` : "") + r.titulo)),
@@ -1876,7 +1907,8 @@ const VIEWS = {
                         windowTargets().filter((t) => t.id !== j.tarefa)
                           .map((t) => h("option", { value: t.id, selected: target && target.id === t.id }, (t.numero ? `@${t.numero} ` : "") + t.titulo)))) : null);
                 })))) : h("p", { class: "vazio" }, "Nenhuma janela registrada neste dia."))),
-          estimate ? h("details", { class: "ficha-detalhes" }, h("summary", {}, icon("alvo"), h("span", {}, "Calibração de estimativas")),
+          estimate ? h("details", { class: "ficha-detalhes", open: new URLSearchParams(location.search).get("calibracao") === "1" },
+            h("summary", {}, icon("alvo"), h("span", {}, "Calibração de estimativas")),
             h("div", { class: "ficha-detalhes-corpo ficha-tabela-apoio" }, estimate)) : null));
     },
   },

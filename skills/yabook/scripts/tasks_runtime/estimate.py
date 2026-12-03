@@ -1,73 +1,87 @@
-"""Estimativa × tempo real: `size` das tarefas concluídas comparado às horas registradas.
-
-Horas de uma tarefa = janelas de atividade e horas manuais dela e das tarefas abaixo
-dela (a história soma as suas tarefas). Épicos ficam fora: o tamanho deles vem das
-histórias. A faixa por `size` segue a escala de entrega com agentes; as horas medem
-só o tempo de trabalho registrado, não a espera por validação externa.
-"""
-import json
+"""Calibração de estimativas com cobertura explícita e resultados comparáveis."""
 import statistics
-from pathlib import Path
+from collections import Counter, defaultdict
 
 from . import tree
-from .sheet import activity
+from .events import _machine
+from .sheet import recorded_hours_by_task
 
-# Limite superior de horas de cada size; acima de 30 h a tarefa é size 5.
 FAIXAS = {1: 1.5, 2: 4.0, 3: 10.0, 4: 30.0, 5: None}
 
 
 def size_for(hours):
-    return next((size for size, limit in FAIXAS.items() if limit is None or hours <= limit), 5)
+    return next(size for size, limit in FAIXAS.items() if limit is None or hours <= limit)
 
 
-def hours_by_task(root):
-    days = set()
-    for path in Path(root, "horas").glob("*.jsonl"):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try:
-                day = json.loads(line).get("data")
-            except ValueError:
-                continue
-            if day:
-                days.add(day)
-    total = {}
-    for day in sorted(days):
-        for task, value in activity(root, day)[0].items():
-            total[task] = total.get(task, 0) + value
-    return total
+def hours_by_task(root, excluded=()):
+    return {identifier: sum(values.values()) for identifier, values in recorded_hours_by_task(root, excluded).items()}
 
 
 def compare(store):
-    roles = {c["id"]: c["papel"] for c in store.columns()}
-    tasks = [t["data"] for t in store.list() if t["data"].get("tipo") != "pergunta"]
-    index = tree.index_of(store.list())
-    own = hours_by_task(store.root)
-    children = {}
-    for data in tasks:
-        if data.get("pai"):
-            children.setdefault(data["pai"], []).append(data["id"])
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    data = [task["data"] for task in store.list()]
+    index = {task["id"]: task for task in data}
+    excluded = {_machine(m) for m in store.config().get("calibracao", {}).get("maquinas_excluidas", ["casa"])}
+    own = hours_by_task(store.root, excluded)
+    children = defaultdict(list)
+    counts = defaultdict(Counter)
+    for task in data:
+        if task.get("pai") and task["tipo"] != "pergunta":
+            children[task["pai"]].append(task)
 
-    def total(identifier, seen=()):
-        if identifier in seen:
+    def total(task, visited):
+        identifier = task["id"]
+        if identifier in visited or _machine(task.get("maquina")) in excluded:
             return 0
-        return own.get(identifier, 0) + sum(total(c, seen + (identifier,)) for c in children.get(identifier, []))
+        return own.get(identifier, 0) + sum(total(child, visited | {identifier}) for child in children[identifier])
 
-    rows = []
-    for data in tasks:
-        if roles.get(data.get("coluna")) != "concluido" or not data.get("size") or data.get("nivel") == "epico":
+    rows, missing_size = [], 0
+    for task in data:
+        if roles.get(task["coluna"]) != "concluido" or task["tipo"] == "pergunta" or task.get("nivel") == "epico":
             continue
-        hours = round(total(data["id"]), 2)
+        initial = task.get("estimativa") or {}
+        size = initial.get("size", task.get("size"))
+        if size not in FAIXAS:
+            missing_size += 1
+            continue
+        group = counts[size]
+        group["concluidas"] += 1
+        if _machine(task.get("maquina")) in excluded:
+            group["excluidas"] += 1
+            continue
+        hours = round(total(task, set()), 2)
         if not hours:
+            group["sem_horas"] += 1
             continue
-        rows.append(dict(id=data["id"], numero=data.get("numero"), titulo=data["titulo"], codigo=tree.code(data, index),
-                         size=data["size"], horas=hours, size_pelas_horas=size_for(hours)))
+        outcome = size_for(hours)
+        group["abaixo" if outcome < size else "acima" if outcome > size else "dentro"] += 1
+        calibrated = (task.get("cobertura_estimativa") == "completa" and bool(initial.get("fatores"))
+                      and not task.get("reestimativas"))
+        group["comparaveis"] += int(calibrated)
+        rows.append(dict(id=task["id"], numero=task.get("numero"), titulo=task["titulo"],
+                         codigo=tree.code(task, index), size=size, horas=hours, size_pelas_horas=outcome,
+                         estimativa=initial, comparavel=calibrated))
     groups = []
-    for size in FAIXAS:
-        values = [r["horas"] for r in rows if r["size"] == size]
-        previous = FAIXAS.get(size - 1) or 0
-        groups.append(dict(size=size, faixa=[previous, FAIXAS[size]], quantidade=len(values),
+    for size, limit in FAIXAS.items():
+        values = [row["horas"] for row in rows if row["size"] == size]
+        stats = {key: counts[size][key] for key in
+                 ("concluidas", "excluidas", "sem_horas", "abaixo", "dentro", "acima", "comparaveis")}
+        groups.append(dict(size=size, faixa=[FAIXAS.get(size - 1) or 0, limit], quantidade=len(values),
                            mediana=round(statistics.median(values), 2) if values else None,
-                           minimo=min(values, default=None), maximo=max(values, default=None)))
-    outside = sorted((r for r in rows if r["size_pelas_horas"] != r["size"]),
-                     key=lambda r: -abs(r["size_pelas_horas"] - r["size"]))
-    return dict(por_size=groups, fora_da_faixa=outside, tarefas=len(rows))
+                           minimo=min(values, default=None), maximo=max(values, default=None), **stats))
+    outside = sorted((row for row in rows if row["size_pelas_horas"] != row["size"]),
+                     key=lambda row: -abs(row["size_pelas_horas"] - row["size"]))
+    observation = Counter()
+    for row in rows:
+        suggested = row["estimativa"].get("sugerido")
+        if not row["comparavel"] or suggested not in FAIXAS:
+            continue
+        actual = row["size_pelas_horas"]
+        initial_error, suggested_error = abs(row["size"] - actual), abs(suggested - actual)
+        observation["comparadas"] += 1
+        observation["melhorou" if suggested_error < initial_error else
+                    "piorou" if suggested_error > initial_error else "empatou"] += 1
+        observation["subestimadas_original"] += int(row["size"] < actual)
+        observation["subestimadas_sugestao"] += int(suggested < actual)
+    return dict(por_size=groups, fora_da_faixa=outside, tarefas=len(rows), amostra=rows, observacao=dict(observation),
+                sem_size=missing_size, maquinas_excluidas=sorted(excluded))

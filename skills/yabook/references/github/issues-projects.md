@@ -39,8 +39,8 @@ essa nomenclatura sem criar variações de nome.
 
 | Size | Uso |
 | --- | --- |
-| `1` | Agente conclui em menos de uma hora, uma sessão e um PR. |
-| `2` | Uma sessão longa ou duas curtas, sem dependência externa. |
+| `1` | Entrega curta com escopo claro, abordagem conhecida e validação direta na mesma sessão. |
+| `2` | Uma sessão longa ou duas curtas, com motivo concreto como investigação, integração ou revisão adicional. |
 | `3` | Cerca de um dia ou validação fora do código. |
 | `4` | Vários dias; outra equipe, QA ou retrabalho. |
 | `5` | Semana ou mais; proponha divisão. |

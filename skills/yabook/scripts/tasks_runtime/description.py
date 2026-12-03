@@ -21,7 +21,9 @@ AI_FIELDS = (
 )
 
 MODEL_COMMANDS = "Veja o modelo em add --help ou capture --help."
-SESSION_RULE = ("Ao criar tarefa com add ou capture, preencha a descrição no contrato Markdown. " + MODEL_COMMANDS)
+SESSION_RULE = ("Ao criar tarefa com add ou capture, preencha a descrição no contrato Markdown. " + MODEL_COMMANDS
+                + " Para estimar Size, consulte task calibrar sugerir por escopo e registre os fatores antes de trabalhar. "
+                "Feedback explícito de Size pode virar regra pelo fluxo de calibração; veja references/task.md.")
 _HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.+)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _FIELD = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])[ \t]+(?:\*\*([^*]+)\*\*|([^:—–]+?)\s*[:—–])[ \t]*(.*)$")
