@@ -606,6 +606,16 @@ def inspect_call(event, state, root):
         return deny("YABook: edição direta em branch protegida exige exceção limitada ou branch de issue.")
     # Git em qualquer posição do comando (ex.: cd x && git commit), não só na primeira palavra.
     spaced = command_parts(re.sub(r"(&&|\|\||;|\|)", r" \1 ", command)) or parts
+    if "issue" in spaced and "develop" in spaced:
+        from tasks_runtime.issueflow import develop_project_error
+        segment = []
+        for token in [*spaced, ";"]:
+            if token in ("&&", "||", ";", "|"):
+                if error := develop_project_error(segment, root):
+                    return deny("YABook: " + error)
+                segment.clear()
+            else:
+                segment.append(token)
     for index in [i for i, token in enumerate(spaced) if Path(token).name == "git"]:
         segment = spaced[index:]
         for separator in ("&&", "||", ";", "|"):

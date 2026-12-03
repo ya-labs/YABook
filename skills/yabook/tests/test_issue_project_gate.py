@@ -1,0 +1,50 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from tasks_runtime import issueflow
+import yabook_hook
+
+
+class IssueProjectGateTest(unittest.TestCase):
+    def test_project_and_size_are_verified_in_the_same_item(self):
+        item = {"project": {"id": "correct"}, "fieldValueByName": None}
+        other = {"project": {"id": "other"}, "fieldValueByName": {"name": "2"}}
+        cases = (
+            (None, "Não foi possível conferir"),
+            ([other], "não está no GitHub Project"),
+            ([other, item], "precisa de Size"),
+            ([dict(item, fieldValueByName={"name": "6"})], "precisa de Size"),
+            ([dict(item, fieldValueByName={"name": "1"})], None),
+        )
+        for nodes, error in cases:
+            with self.subTest(nodes=nodes), patch.object(issueflow, "issue_project_items", return_value=nodes):
+                result = issueflow.verify_project_size("ya-labs/YABook#389", "correct")
+                if error:
+                    self.assertIn(error, result)
+                else:
+                    self.assertIsNone(result)
+
+    def test_hook_blocks_branch_and_leaves_list_and_other_projects_free(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(issueflow, "verify_project_size",
+                                                                 return_value="Size ausente") as check:
+            def inspect(command):
+                return yabook_hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": command}}, {}, tmp)
+            url = "https://github.com/ya-labs/YABook/issues/389"
+            inspect(f"gh issue develop {url} --checkout")
+            check.assert_not_called()
+            cfg = Path(tmp) / ".yabook/issue-project.json"
+            cfg.parent.mkdir()
+            cfg.write_text(json.dumps({"project_id": "correct"}))
+            inspect(f"gh issue develop {url} --list")
+            check.assert_not_called()
+            output = inspect("rtk gh -R ya-labs/YABook issue develop --name 389-branch 389 --checkout")
+            self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
+            check.assert_called_once_with("ya-labs/YABook#389", "correct")
+            check.return_value = None
+            output = inspect(f"gh issue develop {url} --checkout")
+            self.assertNotEqual(output.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")

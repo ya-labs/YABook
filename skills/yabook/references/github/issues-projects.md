@@ -56,3 +56,15 @@ preenchê-lo, informe o valor para ajuste manual.
 
 Colunas recomendadas: `Backlog`, `Pendente`, `Em andamento`, `Concluído` e
 `Ideias futuras`.
+
+### Conferência automática antes da branch
+
+Para ativar a conferência no hook, versione `.yabook/issue-project.json` na
+raiz com `{"project_id":"<ID GraphQL do Project>"}`. Obtenha o ID com
+`gh project view <número> --owner <organização> --format json --jq .id`.
+
+Ao criar ou vincular uma branch com `gh issue develop`, o hook exige que a
+issue pertença ao Project configurado e que o campo `Size` desse item seja de
+1 a 5. Se a consulta falhar, o hook informa que não conseguiu verificar os dados.
+A listagem com `gh issue develop --list` continua sendo uma consulta. A criação
+da issue pode ocorrer antes, para permitir cadastrar o Project e preencher Size.
