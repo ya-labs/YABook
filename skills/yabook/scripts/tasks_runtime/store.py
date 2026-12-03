@@ -313,6 +313,9 @@ class TaskStore:
 
     def validate(self, data):
         materials.validate(data)
+        if "contexto_epico_decisao" in data and (data.get("nivel") != "epico"
+                                                 or type(data["contexto_epico_decisao"]) is not bool):
+            raise ValueError("A decisão de contexto deve ser um valor booleano em um épico")
         if "memorias" in data:
             from memory_runtime.core import ID
             identifiers = data["memorias"]

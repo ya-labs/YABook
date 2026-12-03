@@ -9,7 +9,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from . import dependencies, events, remote, tree
+from . import dependencies, epic_context, events, remote, tree
 from .description import MODEL_COMMANDS, description_issues
 from .materials import SAO_PAULO
 from .precommit_hook import find_terms
@@ -180,6 +180,8 @@ class Tasks:
                       prazos=review["atrasadas"] + review["proximas"], perguntas=review["perguntas"], colunas=columns)
         if active:
             result["tarefa_ativa"] = active
+            if context := epic_context.for_task(index.get(active.get("id"), {}), index):
+                result["contexto_epico"] = context
         return result
 
     def show(self, identifier):
@@ -270,6 +272,10 @@ class Tasks:
         for key in ("atrasadas", "proximas"):
             result[key].sort(key=lambda t: t["prazo"])
         result["aguardando"].sort(key=lambda t: -t["dias"])
+        result["contexto_epicos"] = [
+            dict(id=epic["id"], numero=epic.get("numero"), titulo=epic["titulo"], **status)
+            for epic, status in epic_context.audit(index, roles, day, epic_context.days_limit(self.cfg))
+        ]
         result["perguntas_por_destinatario"] = group_questions(result["perguntas"])
         return result
 
