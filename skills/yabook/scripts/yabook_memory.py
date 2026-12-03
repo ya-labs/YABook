@@ -156,7 +156,7 @@ def main():
     elif args.command == "map":
         scopes=[s.split("/") for s in args.scope]
         if args.serve:
-            serve(vault,args.port,scopes); return
+            serve(vault,args.port,scopes,os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))); return
         if not args.output: raise ValueError("Informe --output ou --serve")
         result=export_map(vault,args.output,scopes)
     elif args.command == "search":

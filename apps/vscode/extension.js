@@ -8,6 +8,7 @@ const yabook = require('./lib/yabook');
 const tasksLib = require('./lib/tasks');
 const syncLib = require('./lib/sync');
 const { SyncTree } = require('./lib/sync-tree');
+const { createMemoryPanel } = require('./lib/memory-panel');
 const { createMemoryService, MemoryTree } = require('./lib/memory-view');
 const { createTasksService, CREATE_TYPES } = require('./lib/tasks-service');
 const extensionUpdater = require('./lib/extension-host-updater');
@@ -141,7 +142,8 @@ function workspaceBranch() {
 }
 
 class TaskTree {
-  constructor() {
+  constructor(memory) {
+    this.memory = memory;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
   }
@@ -154,7 +156,7 @@ class TaskTree {
     return node;
   }
 
-  getChildren(node) {
+  async getChildren(node) {
     if (node) return [];
     const id = tasksLib.activeId(tasksLib.tasksRoot(configFile()));
     if (!id) {
@@ -170,6 +172,16 @@ class TaskTree {
     title.iconPath = new vscode.ThemeIcon('tasklist');
     title.command = { command: 'yabook.tarefa.detalhes', title: 'Detalhes' };
     const items = [title];
+    const links = data.memorias || [];
+    const records = links.length ? await this.memory.cli('index').catch(() => []) : [];
+    const titles = new Map(records.map((record) => [record.id, record.title]));
+    for (const memory of links) {
+      const item = new vscode.TreeItem(titles.get(memory) || memory);
+      item.iconPath = new vscode.ThemeIcon('note');
+      item.tooltip = 'Memória relacionada';
+      item.command = { command: 'yabook.memoria.abrir', title: 'Abrir memória relacionada', arguments: [memory] };
+      items.push(item);
+    }
     for (const ref of [].concat(data.issue || [])) {
       const issue = new vscode.TreeItem(ref, vscode.TreeItemCollapsibleState.None);
       issue.iconPath = new vscode.ThemeIcon('issues');
@@ -498,12 +510,15 @@ function activate(context) {
   const memoryTree = new MemoryTree(vscode, memory);
   const taskService = createTasksService({ python: settings().get('python') || 'python3',
     scriptsDir: yabook.findSyncScripts(settings().get('syncScriptsDir')), configFile: configFile() });
-  const showMemory = async (title, action) => {
+  const renderMemory = createMemoryPanel(vscode, context, (id) => openTasks('?tarefa=' + encodeURIComponent(id)));
+  const showMemory = async (title, action, includeOrigins = false) => {
     try {
       const value = await action();
       if (value === undefined) return;
-      const document = await vscode.workspace.openTextDocument({ language: 'json', content: JSON.stringify(value, null, 2) });
-      await vscode.window.showTextDocument(document, { preview: true });
+      const origins = includeOrigins && value.id
+        ? await taskService.cli('memorias', 'tarefas', value.id).catch(() => [])
+        : [];
+      renderMemory(title, value, origins);
     } catch (error) {
       vscode.window.showErrorMessage(`YABook: ${title}: ${error.message}`);
     }
@@ -604,9 +619,9 @@ function activate(context) {
           label: item.title || item.id, description: [item.kind, ...(item.scope || [])].filter(Boolean).join(' · '), id: item.id,
         })), { placeHolder: `${results.length} memória(s) encontradas`, matchOnDescription: true });
         return picked ? memory.cli('show', picked.id) : undefined;
-      });
+      }, true);
     }),
-    vscode.commands.registerCommand('yabook.memoria.abrir', (id) => id && showMemory('registro', () => memory.cli('show', id))),
+    vscode.commands.registerCommand('yabook.memoria.abrir', (id) => id && showMemory('registro', () => memory.cli('show', id), true)),
     vscode.commands.registerCommand('yabook.memoria.atualizar', () => memoryTree.refresh()),
     vscode.commands.registerCommand('yabook.memoria.revisao', () => showMemory('revisão', async () => {
       const findings = await memory.cli('review');
@@ -734,7 +749,7 @@ function activate(context) {
   const explanations = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(base()), '**/explain.json'));
   comments = vscode.comments.createCommentController('yabook.explicacoes', 'YABook: explicações');
   const help = new HelpTree();
-  const taskTree = new TaskTree();
+  const taskTree = new TaskTree(memory);
   const tasksRoot = tasksLib.tasksRoot(configFile());
   if (tasksRoot) {
     const taskWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(tasksRoot), '{local/ativa.json,tarefas/*}'));

@@ -313,6 +313,13 @@ class TaskStore:
 
     def validate(self, data):
         materials.validate(data)
+        if "memorias" in data:
+            from memory_runtime.core import ID
+            identifiers = data["memorias"]
+            if (not isinstance(identifiers, list)
+                    or any(not isinstance(item, str) or not ID.fullmatch(item) for item in identifiers)
+                    or len(identifiers) != len(set(identifiers))):
+                raise ValueError("Memórias precisam ser uma lista de IDs únicos")
         if "maquina" in data and (not isinstance(data["maquina"], str) or not re.fullmatch(r"[a-z0-9]+(?:-+[a-z0-9]+)*", data["maquina"])):
             raise ValueError("Identificador de máquina inválido")
         if not isinstance(data.get("id"), str):

@@ -39,7 +39,7 @@ def hierarchy(nodes, links):
         by_id[identifier]["tree_parent"] = parents.get(identifier)
 
 
-def map_data(vault, includes=()):
+def map_data(vault, includes=(), *, origins=None, tasks_url=None):
     entries = all_entries(vault, includes)
     # Datas vêm do histórico canônico, nunca do mtime do checkout/sync.
     dates = {}
@@ -72,7 +72,8 @@ def map_data(vault, includes=()):
         entry_dates = {key: entry[key] for key in ("created_at", "updated_at", "last_verified") if entry.get(key)}
         if namespace == "own":
             entry_dates.update(dates.get((entry["collection"], entry["id"]), {}))
-        node(identifier, entry["title"], entry["collection"], entry=entry, dates=entry_dates)
+        node(identifier, entry["title"], entry["collection"], entry=entry, dates=entry_dates,
+             tarefas=(origins or {}).get(entry["id"], []) if namespace == "own" else [])
         if parent: links.append(dict(source=parent,target=identifier,type="contains"))
         if entry.get("parent"):
             links.append(dict(source=namespace+":"+entry["parent"],target=identifier,type="contains"))
@@ -85,7 +86,10 @@ def map_data(vault, includes=()):
                               suggested=relation.get("suggested",False)))
     unique = {(e['source'],e['target'],e['type']): e for e in links if e['source'] in seen and e['target'] in seen}
     hierarchy(nodes, list(unique.values()))
-    return dict(schema_version=1,revision=digest(vault.snapshot()),nodes=nodes,links=list(unique.values()))
+    result = dict(schema_version=1, revision=digest(vault.snapshot()), nodes=nodes, links=list(unique.values()))
+    if tasks_url:
+        result.update(tasks_url=tasks_url, vinculos_revision=digest(origins or {}))
+    return result
 
 
 def html(data):
@@ -112,7 +116,22 @@ def query_map(vault, query, includes=()):
     return dict(result, query=query, revision=digest(vault.snapshot()), manual=True)
 
 
-def serve(vault, port=8765, includes=()):
+def serve(vault, port=8765, includes=(), tasks_config=None):
+    def current_map():
+        from tasks_runtime.init import read_config
+        from tasks_runtime.memory_links import origins
+        from tasks_runtime.server import DEFAULT_PORT
+        from tasks_runtime.store import TaskStore
+        try:
+            cfg = read_config(tasks_config).get("tasks", {}) if tasks_config else {}
+            tasks_port = int(cfg.get("port", DEFAULT_PORT))
+            if cfg.get("root") and 0 < tasks_port < 65536:
+                return map_data(vault, includes, origins=origins(TaskStore(cfg["root"])),
+                                tasks_url=f"http://127.0.0.1:{tasks_port}/")
+        except (OSError, ValueError):
+            pass
+        return map_data(vault, includes)
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.headers.get("Origin") not in (None,f"http://127.0.0.1:{port}"):
@@ -127,7 +146,7 @@ def serve(vault, port=8765, includes=()):
                         self.send_error(400, "Consulta vazia ou muito longa");return
                     payload = json.dumps(query_map(vault, query, includes), ensure_ascii=False).encode()
                 else:
-                    data=map_data(vault,includes)
+                    data=current_map()
                     payload=(json.dumps(data,ensure_ascii=False) if parsed.path=="/api/map" else html(data)).encode()
             except (ValueError,OSError,KeyError):
                 self.send_error(503,"Memória indisponível");return

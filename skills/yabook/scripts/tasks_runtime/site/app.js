@@ -1108,6 +1108,58 @@ function taskTextSection(id, title, iconName, text, empty) {
     text?.trim() ? h("div", { class: "markdown" }, markdown(text)) : h("p", { class: "vazio" }, empty));
 }
 
+function taskMemories(detail) {
+  const records = detail.memorias || [];
+  const status = h("p", { role: "status", class: "vazio" });
+  async function write(action, id) {
+    status.textContent = "Salvando vínculo…";
+    try {
+      const response = await fetch("/api/memorias", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
+        body: JSON.stringify({ acao: action, tarefa: detail.data.id, memoria: id, revision: detail.revision }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Não foi possível salvar o vínculo.");
+      await openTask(detail.data.id);
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  }
+  const picker = h("div", {});
+  const add = h("button", { type: "button", class: "botao", onclick: async () => {
+    add.disabled = true;
+    try {
+      const response = await fetch("/api/memorias", { headers: { "X-YABook-Token": TOKEN } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Memória indisponível.");
+      const linked = new Set(records.map((item) => item.id));
+      const choices = result.filter((item) => !linked.has(item.id))
+        .sort((a, b) => a.titulo.localeCompare(b.titulo, "pt-BR"));
+      if (!choices.length) {
+        status.textContent = "Nenhuma outra memória disponível.";
+        return;
+      }
+      const select = h("select", { "aria-label": "Memória para vincular" },
+        choices.map((item) => h("option", { value: item.id }, item.titulo)));
+      picker.replaceChildren(select, h("button", { type: "button", class: "botao",
+        onclick: () => write("vincular", select.value) }, "Salvar vínculo"));
+      status.textContent = "";
+      select.focus();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      add.disabled = false;
+    }
+  } }, "Vincular memória");
+  return sideSection("Memórias relacionadas",
+    records.length ? records.map((item) => h("div", { class: "relacao" },
+      item.disponivel ? h("a", { href: "/memoria?id=" + encodeURIComponent(item.id) }, item.titulo)
+        : h("span", {}, item.titulo + " · indisponível"),
+      h("button", { type: "button", class: "botao", "aria-label": "Desvincular " + item.titulo,
+        onclick: () => write("desvincular", item.id) }, "Desvincular")))
+      : h("p", { class: "vazio" }, "Nenhuma memória vinculada."),
+    add, picker, status);
+}
+
 async function openTask(id, detail = null) {
   const panel = document.getElementById("painel");
   const request = beginPanel();
@@ -1222,6 +1274,7 @@ async function openTask(id, detail = null) {
                 asked.map((q) => h("div", { class: "relacao" }, icon("pergunta"), goTo(q),
                   h("span", { class: "vazio" }, questionStatus(q))))] : null;
             })()),
+          !SNAPSHOT && !editing && task.tipo !== "pergunta" ? taskMemories(detail) : null,
           !SNAPSHOT && task.tipo !== "pergunta" ? taskMaterials(detail, editing) : null)));
     panel.setAttribute("aria-busy", "false");
     focusPanel();

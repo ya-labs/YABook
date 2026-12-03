@@ -141,6 +141,13 @@ class Board:
                 path = self._ref_path(ref.split(":", 1)[1])
                 refs[ref] = path.read_text(encoding="utf-8", errors="replace")[:MAX_REF_BYTES] if path else None
         result["referencias"] = refs
+        from .memory_links import entries, related
+        if task["data"].get("memorias"):
+            try:
+                records = entries(self.cfg["memory_root"]) if self.cfg.get("memory_root") else {}
+            except (OSError, ValueError):
+                records = {}
+            result["memorias"] = related(task["data"], records)
         children = [t for t in self.store.list() if t["data"].get("pai") == identifier]
         result["filhos"] = [self.tasks.brief(t, index) for t in children]
         if task["data"].get("tipo") != "pergunta":
@@ -243,6 +250,26 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
+            if url.path in ("/memoria", "/api/map", "/api/query", "/api/memorias"):
+                from memory_runtime.core import Vault
+                from memory_runtime.map import html, map_data, query_map
+                from .memory_links import entries, origins
+                root = self.board.cfg.get("memory_root")
+                if not root:
+                    return self._error(HTTPStatus.NOT_FOUND, "Memória não configurada")
+                if url.path == "/api/memorias":
+                    if not self._valid_token():
+                        return self._error(HTTPStatus.FORBIDDEN, "Token da página inválido")
+                    return self._send(HTTPStatus.OK, [dict(id=item["id"], titulo=item["title"])
+                                                     for item in entries(root).values()])
+                vault = Vault(root)
+                if url.path == "/api/query":
+                    return self._send(HTTPStatus.OK, query_map(vault, query.get("q", "")))
+                data = map_data(vault, origins=origins(self.board.store), tasks_url="/")
+                if url.path == "/api/map":
+                    return self._send(HTTPStatus.OK, data)
+                return self._send(HTTPStatus.OK, html(data).encode("utf-8"), "text/html; charset=utf-8",
+                                  extra={"Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"})
             if url.path == "/api/anexo":
                 if not self._valid_token():
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
