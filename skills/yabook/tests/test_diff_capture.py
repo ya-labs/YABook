@@ -104,7 +104,7 @@ class DiffCaptureTest(unittest.TestCase):
 
     def test_old_backups_and_other_commands_are_ignored(self):
         old = self.root / "backup" / "y.p.bak-20200101-000000-velho"
-        old.parent.mkdir(); old.write_text("velho\n"); os.utime(old, (time.time() - 3600,) * 2)
+        old.parent.mkdir(); old.write_text("velho\n")
         self.tool("PreToolUse", "Bash", command="ls backup")
         self.tool("PostToolUse", "Bash", command="ls backup")
         self.tool("PreToolUse", "Bash", command="python3 edita.py y.p --tag t")
@@ -178,9 +178,15 @@ class DiffCaptureTest(unittest.TestCase):
         self.prompt("primeira")
         self.tool("PreToolUse", "Edit", file_path=str(source)); source.write_text("v2\n")
         self.prompt("segunda via edita")
+        scratch = self.root / "claude-1001/s/demo/scratchpad/spec.txt"
+        scratch.parent.mkdir(parents=True)
+        with patch.object(hook.diff_capture.tempfile, "gettempdir", return_value=str(self.root)):
+            self.tool("PreToolUse", "Write", file_path=str(scratch))
+        scratch.write_text("arquivo temporário")
         command = "python3 edita.py x.p --tag t"
         self.tool("PreToolUse", "Bash", command=command)
         backup = self.root / "backup" / "x.p.bak-20261125-101500-t"; backup.parent.mkdir(); backup.write_text("v2\n")
+        os.utime(backup, (time.time() - 3600,) * 2)
         source.write_text("v3\n")
         self.tool("PostToolUse", "Bash", command=command)
         folder, data = self.session()

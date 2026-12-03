@@ -464,7 +464,7 @@ def capture_diff(event, state, root, stage):
                 diff_capture.before_edit(cfg, root, event, edit_targets(event.get("tool_input", {}), root),
                                          state.get("diff_round"))
         elif stage == "before":
-            diff_capture.before_command(cfg, shell_command(event), state)
+            diff_capture.before_command(cfg, root, shell_command(event), state)
             diff_capture.before_shell(cfg, root, shell_command(event), state)
         else:  # backup do comando de edição primeiro; o retrato do Git cobre o que sobrar
             diff_capture.after_command(cfg, root, event, state)

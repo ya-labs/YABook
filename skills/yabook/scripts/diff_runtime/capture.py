@@ -1,8 +1,7 @@
 """Captura pelo hook: cópia antes de `Edit`/`Write`/`apply_patch` e backup de comandos de edição.
 
 Edições por comando (ex.: script que preserva encoding) não informam o alvo de forma confiável.
-Para elas o hook marca o início no `PreToolUse` e, no `PostToolUse`, procura os backups que o
-próprio comando gravou depois dessa marca. O backup traz a versão anterior, então não há cópia extra.
+Para elas o hook compara os metadados dos backups no `PreToolUse` e no `PostToolUse`. O backup traz a versão anterior, então não há cópia extra.
 
 Em repositório Git, qualquer comando de shell também é comparado: o hook tira um retrato do worktree
 antes e depois (árvore gravada por um índice temporário, sem tocar no índice real nem no stash) e
@@ -145,6 +144,17 @@ def new_round(prompt, titles=None):
                 titulo=titles.get("custom") or titles.get("ai"))
 
 
+def is_scratchpad(path):
+    for base in {Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}:
+        try:
+            relative = path.resolve().relative_to(base).as_posix()
+        except ValueError:
+            continue
+        if re.fullmatch(r"claude-\d+/s/[^/]+/scratchpad/.+", relative):
+            return True
+    return False
+
+
 def before_edit(cfg, root, event, targets, round_info=None):
     """Guarda a versão de cada alvo antes da primeira edição na sessão e na rodada."""
     if not targets or not store.settings(cfg)["enabled"]:
@@ -153,7 +163,7 @@ def before_edit(cfg, root, event, targets, round_info=None):
     recorded = 0
     for target in targets:
         target = Path(target)
-        if target.is_dir():
+        if target.is_dir() or is_scratchpad(target):
             continue
         source = target if target.exists() else None
         recorded += current.record(target, source)
@@ -166,45 +176,50 @@ def edit_command(cfg, command):
     return options["enabled"] and any(pattern in command for pattern in options["commands"])
 
 
-def before_command(cfg, command, state):
+def before_command(cfg, root, command, state):
     if command and edit_command(cfg, command):
-        state[STARTED] = time.time()
+        state[STARTED] = {str(path): fingerprint
+                          for _, path, fingerprint in backup_files(root, store.settings(cfg)["backups"])}
         return True
     return False
 
 
-def backups_since(root, rules, started):
-    """Backups gravados desde `started`: (arquivo original, backup) por regra configurada."""
-    found = []
+def backup_files(root, rules):
     for rule in rules:
         folder = Path(rule.get("dir", "backup")).expanduser()
         folder = folder if folder.is_absolute() else Path(root) / folder
         origin = Path(rule.get("origin")).expanduser() if rule.get("origin") else folder.parent
         pattern = re.compile(rule.get("pattern") or store.BACKUP_PATTERN)
-        if not folder.is_dir():
-            continue
         for current, _, files in os.walk(folder):
             for name in files:
-                path = Path(current) / name
                 match = pattern.search(name)
-                if not match or path.stat().st_mtime < started - 1:
+                if not match:
+                    continue
+                path = Path(current) / name
+                try:
+                    stat = path.stat()
+                except FileNotFoundError:
                     continue
                 rel = path.relative_to(folder).as_posix()[: -len(match.group(0))]
-                found.append((origin / rel, path))
-    return sorted(found, key=lambda pair: pair[1].stat().st_mtime)
+                yield origin / rel, path, [stat.st_ctime_ns, stat.st_mtime_ns, stat.st_ino, stat.st_size]
 
 
 def after_command(cfg, root, event, state):
     """Registra o backup mais antigo de cada arquivo alterado pelo comando de edição, na sessão e na rodada."""
-    started = state.pop(STARTED, None)
-    if started is None:
+    previous = state.pop(STARTED, None)
+    if not isinstance(previous, dict):
         return 0
-    pairs = backups_since(root, store.settings(cfg)["backups"], started)
+    pairs = sorted(
+        ((original, path, fingerprint[0])
+         for original, path, fingerprint in backup_files(root, store.settings(cfg)["backups"])
+         if previous.get(str(path)) != fingerprint),
+        key=lambda item: (item[2], item[1]),
+    )
     if not pairs:
         return 0
     current, _ = session(cfg, root, event, state.get("diff_round"))
     recorded = 0
-    for original, backup in pairs:
+    for original, backup, _ in pairs:
         recorded += current.record(original, backup, origin="backup")
         current.record_round(state.get("diff_round"), original, backup, origin="backup")
     return recorded
