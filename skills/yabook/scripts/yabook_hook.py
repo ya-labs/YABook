@@ -536,6 +536,12 @@ def cli_service(arguments):
     return ""
 
 
+def calibrar_write(parts):
+    return cli_service(parts) == "calibrar" and any(
+        action in parts for action in ("definir", "delegar", "desativar", "reverter")
+    )
+
+
 def preview_write(name, parts, command):
     """Mutações conhecidas: complementa a skill, sem interpretar shell arbitrário."""
     if name in ("apply_patch", "Edit", "Write", "MultiEdit", "NotebookEdit"):
@@ -550,7 +556,7 @@ def preview_write(name, parts, command):
     if tasks:
         if cli_service(tasks) in TASK_MAINTENANCE:
             return False  # manter tarefas é rotina do método; não depende de `do`
-        return bool(cli_service(tasks) in TASK_WRITES or
+        return bool(cli_service(tasks) in TASK_WRITES or calibrar_write(tasks) or
                     cli_service(tasks) and set(tasks) & {"--apply", "--confirm", "--serve", "--output"})
     if svn_mutation(parts):
         return True
@@ -709,6 +715,22 @@ PR_MERGE = re.compile(r"\bgh\s+pr\s+merge\s+(?:\S*/pull/)?(\d+)")
 
 def spawn_background(args):
     subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+TASK_WORK_COMMAND = re.compile(
+    r"(?:^|[;&|]\s*)\s*(?:PYTHONDONTWRITEBYTECODE=1\s+)?"
+    r"(?:pytest\b|python3?\s+-m\s+(?:unittest|pytest|compileall)\b|"
+    r"npm\s+(?:test\b|run\s+(?:[\w:-]*test[\w:-]*|build)\b)|"
+    r"node\s+--(?:test|check)\b|(?:make|cargo|go|dotnet)\s+(?:test|build)\b)"
+)
+
+
+def tasks_work(event, session, command):
+    tool = event.get("tool_name", "")
+    if tool in ("apply_patch", "Edit", "Write", "MultiEdit") or (
+            command and not TASK_START.search(command) and
+            (TASK_WORK_COMMAND.search(command) or diff_capture.edit_command(config(), command))):
+        tasks_capture("work", session)
 
 
 def tasks_issue_created(ref):
@@ -1075,6 +1097,8 @@ def run(event):
             if head and head != state.pop("pre_commit_head", None):
                 state["committed"] = True
             write_json(path, state)
+        if not state.get("read_only"):
+            tasks_work(event, path.stem, command)
         activated = tasks_started(event, path.stem)
         if "tasks_marks" in state:
             bound = tasks_bind(command, state, path.stem)
@@ -1093,6 +1117,7 @@ def run(event):
             return {}
         apply_learning_queue()
         publish_automatic(config())
+        tasks_capture("end_turn", path.stem)
         tasks_capture("stop", config_path())
     if event_name == "Stop" and state.get("edited") and not event.get("stop_hook_active"):
         cfg = config()

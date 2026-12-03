@@ -1,0 +1,184 @@
+"""Sugestões observadas e regras versionadas na base privada do Tasks."""
+import hashlib
+import json
+import re
+import statistics
+
+from .estimate import compare, size_for
+from .precommit_hook import find_terms
+
+FACTORS = ("escopo-claro", "validacao-direta", "investigacao", "integracao", "qa", "dependencia-externa")
+MIN_SAMPLE = 5
+_SCOPE = re.compile(r"(?:[a-z0-9_.-]+/[a-z0-9_.-]+|projeto:[0-9]+)")
+
+
+def scope_for(task):
+    refs = task.get("issue", [])
+    return refs[0].split("#")[0].lower() if refs else ("projeto:" + task["projeto"] if task.get("projeto") else "")
+
+
+def key(scope, factors):
+    if not isinstance(scope, str) or not isinstance(factors, (list, tuple)) or any(
+            not isinstance(factor, str) for factor in factors):
+        raise ValueError("Informe um escopo e uma lista de fatores válidos")
+    scope = scope.lower()
+    factors = sorted(set(factors))
+    if not _SCOPE.fullmatch(scope) or not factors or set(factors) - set(FACTORS):
+        raise ValueError("Informe o repositório dono/nome ou projeto:código e fatores válidos")
+    return scope, factors
+
+
+def _path(store, scope, factors):
+    identifier = hashlib.sha256(json.dumps([scope, factors]).encode()).hexdigest()[:20]
+    return store.root / "calibracao" / (identifier + ".json")
+
+
+def _read(path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def _write(path, rule, change):
+    from .store import atomic_write, now
+    event = dict(change, em=now())
+    rule.setdefault("historico", []).append(event)
+    atomic_write(path, json.dumps(rule, ensure_ascii=False, indent=2) + "\n")
+    return rule
+
+
+def _current(rule):
+    return next((event for event in reversed(rule.get("historico", [])) if "size" in event), {})
+
+
+def _delegated(rule):
+    return next((event["delegada"] for event in reversed(rule.get("historico", [])) if "delegada" in event), False)
+
+
+def rules(store):
+    return [_read(path) for path in sorted((store.root / "calibracao").glob("*.json"))]
+
+
+def _matching(rows, scope, factors):
+    return [row for row in rows if row["comparavel"] and row["estimativa"].get("escopo") == scope
+            and row["estimativa"]["fatores"] == factors]
+
+
+def _score(rows, candidate):
+    tested = [r for r in rows if r["estimativa"].get("sugerido") == candidate]
+    errors = lambda r: (abs(r["size"] - r["size_pelas_horas"]), abs(candidate - r["size_pelas_horas"]))
+    wins = sum(errors(r)[0] > errors(r)[1] for r in tested)
+    losses = sum(errors(r)[0] < errors(r)[1] for r in tested)
+    under = sum(candidate < r["size_pelas_horas"] for r in tested)
+    previous_under = sum(r["size"] < r["size_pelas_horas"] for r in tested)
+    return dict(testadas=len(tested), melhorou=wins, piorou=losses, subestimadas=under,
+                subestimadas_original=previous_under)
+
+
+def _has_gain(score):
+    return (score["testadas"] >= MIN_SAMPLE and score["melhorou"] > score["piorou"]
+            and score["subestimadas"] <= score["subestimadas_original"])
+
+
+def suggest(store, scope, factors, *, activate=False, exclude=None, rows=None):
+    scope, factors = key(scope, factors)
+    source = compare(store)["amostra"] if rows is None else rows
+    sample = _matching([row for row in source if row["id"] != exclude], scope, factors)
+    path = _path(store, scope, factors)
+    rule = _read(path) or dict(escopo=scope, fatores=factors)
+    current = _current(rule)
+    result = dict(escopo=scope, fatores=factors, amostra=len(sample), evidencias=[r["id"] for r in sample],
+                  modo="observacao", em_uso=current.get("size"), sugerido=None)
+    if len(sample) >= MIN_SAMPLE:
+        median = statistics.median(r["horas"] for r in sample)
+        candidate = size_for(median)
+        shadow = [row for row in sample if row["estimativa"].get("modo") == "observacao"]
+        result.update(sugerido=candidate, mediana=round(median, 2), avaliacao=_score(sample, candidate),
+                      avaliacao_observacao=_score(shadow, candidate))
+    candidate = result["sugerido"]
+    if activate and _delegated(rule) and current.get("origem") != "feedback":
+        if current.get("size") and not _has_gain(_score(sample, current["size"])):
+            previous = current.get("anterior")
+            rule = _write(path, rule, dict(size=previous, origem="retorno",
+                                         motivo="A regra perdeu respaldo nos resultados comparáveis."))
+        elif candidate and candidate != current.get("size") and _has_gain(result["avaliacao_observacao"]):
+            rule = _write(path, rule, dict(size=candidate, origem="aprendizado", anterior=current.get("size"),
+                                         avaliacao=result["avaliacao_observacao"], evidencias=result["evidencias"]))
+        current = _current(rule)
+    result["em_uso"] = current.get("size")
+    result["motivo"] = current.get("motivo") or (
+        "Resultados comparáveis melhoraram a previsão." if current.get("origem") == "aprendizado" else
+        "Mediana de entregas comparáveis." if candidate else "Amostra insuficiente para sugerir outro Size.")
+    if result["em_uso"]:
+        result["modo"] = "regra"
+    return result
+
+
+def update_rule(store, action, scope, factors, *, size=None, reason=None):
+    scope, factors = key(scope, factors)
+    if reason and find_terms(reason, store.terms):
+        raise ValueError("Use uma justificativa genérica sem termos confidenciais")
+    path = _path(store, scope, factors)
+    with store.lock():
+        rule = _read(path) or dict(escopo=scope, fatores=factors)
+        if action == "definir":
+            if type(size) is not int or not 1 <= size <= 5 or not (reason or "").strip():
+                raise ValueError("Informe Size 1–5 e uma justificativa para o feedback")
+            return _write(path, rule, dict(size=size, origem="feedback", motivo=reason.strip()))
+        if action == "delegar":
+            return _write(path, rule, dict(delegada=True))
+        if action == "desativar":
+            return _write(path, rule, dict(size=None, origem="usuario", delegada=False, motivo="Regra desativada"))
+        if action != "reverter":
+            raise ValueError("Ação de regra inválida")
+        versions = [event for event in rule.get("historico", []) if "size" in event]
+        if len(versions) < 2:
+            raise ValueError("Não há regra anterior para restaurar")
+        previous = versions[-2]
+        return _write(path, rule, dict(size=previous["size"], origem="feedback", delegada=False,
+                                      motivo="Versão anterior restaurada"))
+
+
+def proposal(store):
+    """Rascunho de contrato montado com sugestões comprovadas em dois escopos."""
+    rows = compare(store)["amostra"]
+    scopes = {(row["estimativa"]["escopo"], tuple(row["estimativa"]["fatores"])) for row in rows
+              if row["comparavel"] and row["estimativa"].get("escopo")}
+    groups = {}
+    for scope, factors in sorted(scopes):
+        result = suggest(store, scope, factors, rows=rows)
+        if result.get("avaliacao_observacao") and _has_gain(result["avaliacao_observacao"]):
+            groups.setdefault((factors, result["sugerido"]), []).append(result)
+    proposals = []
+    for (factors, size), evidence in groups.items():
+        if len(evidence) >= 2:
+            proposals.append(dict(fatores=factors, size=size, evidencias=evidence,
+                                  texto=f"Sugerir Size {size} quando os fatores forem: {', '.join(factors)}."))
+    return proposals
+
+
+def record_estimate(store, task, previous, stamp):
+    """Congela a estimativa antes da execução e conserva reestimativas separadas."""
+    size = task.get("size")
+    if task["tipo"] == "pergunta" or not size:
+        return
+    initial = previous.get("estimativa")
+    factors = sorted(set(task.get("fatores_estimativa", [])))
+    scope = scope_for(task)
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    before_work = roles.get(task["coluna"]) in ("entrada", "pronto")
+    if initial:
+        task["estimativa"] = initial
+    if not initial and not previous.get("size"):
+        task["estimativa"] = dict(size=size, em=stamp, motivo=task.get("motivo_estimativa", ""))
+    if (not previous or before_work) and factors and _SCOPE.fullmatch(scope) and not (initial or {}).get("fatores") and task.get("estimativa"):
+        result = suggest(store, scope, factors, activate=True, exclude=task["id"])
+        baseline = dict(task["estimativa"], escopo=scope, fatores=factors, em=stamp,
+                        motivo=task.get("motivo_estimativa", ""), sugestao_motivo=result["motivo"])
+        suggestion = result["em_uso"] or result["sugerido"]
+        if suggestion is not None:
+            baseline.update(sugerido=suggestion, evidencias=result["evidencias"], modo=result["modo"])
+        task["estimativa"] = baseline
+    if previous.get("size") not in (None, size):
+        revisions = list(task.get("reestimativas", []))
+        if revisions == previous.get("reestimativas", []):
+            revisions.append(dict(size=size, em=stamp, motivo=task.get("motivo_estimativa") or "Size alterado"))
+        task["reestimativas"] = revisions

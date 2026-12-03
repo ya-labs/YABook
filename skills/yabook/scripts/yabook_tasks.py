@@ -189,6 +189,19 @@ def build_parser():
     hours.add_argument("--para", required=True, help="Tarefa de destino (id ou @n)")
     hours.add_argument("--janelas", help="Inícios separados por vírgula (ex.: 09:00,09:15); padrão: todas do dia")
     sub.add_parser("estimativa", help="Size das tarefas concluídas comparado às horas registradas")
+    calibrar = sub.add_parser("calibrar", help="Consultar sugestões, aprender por escopo e propor mudança de contrato")
+    calibrar.add_argument("acao", choices=["sugerir", "regras", "definir", "delegar", "desativar", "reverter", "propor-contrato"])
+    calibrar.add_argument("--escopo", help="dono/repositório ou projeto:código")
+    from tasks_runtime.calibration import FACTORS
+    calibrar.add_argument("--fator", action="append", choices=FACTORS, default=[])
+    calibrar.add_argument("--size", type=int)
+    calibrar.add_argument("--motivo")
+    for command in (add, edit):
+        command.add_argument("--fator-size", action="append", choices=FACTORS)
+        command.add_argument("--motivo-size")
+    edit.add_argument("--cobertura-size", choices=["completa", "parcial"])
+    edit.add_argument("--reestimar", help="Motivo para reestimar quando o escopo mudou")
+
     split = sub.add_parser("dividir-issues", help="Tarefa com várias issues vira mãe de uma tarefa por issue")
     split.add_argument("--apply", action="store_true", help="Grava a divisão; sem a opção, só mostra a prévia")
     number = sub.add_parser("numerar", help="Numera (@n) as tarefas sem número pela ordem de criação")
@@ -271,8 +284,23 @@ def run(args):
             questions = tasks.focused_questions(args.sobre, review["perguntas"])
             return dict(perguntas=questions, perguntas_por_destinatario=group_questions(questions))
         return dict(review, eventos_pendentes=events.pending(store.root))
+    if args.command == "calibrar":
+        from tasks_runtime import calibration
+        if args.acao == "regras":
+            return dict(regras=calibration.rules(store))
+        if args.acao == "propor-contrato":
+            return dict(propostas=calibration.proposal(store))
+        if not args.escopo:
+            raise ValueError("Informe --escopo e --fator")
+        if args.acao == "sugerir":
+            return calibration.suggest(store, args.escopo, args.fator)
+        return calibration.update_rule(store, args.acao, args.escopo, args.fator, size=args.size, reason=args.motivo)
     if args.command == "add":
         values = fields(args)
+        if args.fator_size:
+            values["fatores_estimativa"] = args.fator_size
+        if args.motivo_size:
+            values["motivo_estimativa"] = args.motivo_size
         if args.depende_de:
             values["dependencias"] = list(dict.fromkeys(args.depende_de))
         if args.tipo != "pergunta":
@@ -285,6 +313,16 @@ def run(args):
         task = store.get(args.id)
         current = task["data"]
         changes = fields(args, current)
+        for arg, field in (("fator_size", "fatores_estimativa"), ("motivo_size", "motivo_estimativa"),
+                           ("cobertura_size", "cobertura_estimativa")):
+            if getattr(args, arg) is not None:
+                changes[field] = getattr(args, arg)
+        if args.reestimar is not None:
+            if not args.reestimar.strip() or not (changes.get("size") or current.get("size")):
+                raise ValueError("Informe um motivo e um Size para a reestimativa")
+            changes["reestimativas"] = [*current.get("reestimativas", []),
+                                        dict(size=changes.get("size") or current.get("size"), motivo=args.reestimar, em=now())]
+            args.revision = args.revision or task["revision"]
         if args.depende_de or args.remover_dependencia:
             if "dependencias" in args.unset:
                 raise ValueError("Use --unset dependencias sozinho para apagar todas as dependências")
@@ -451,7 +489,8 @@ def main(argv=None):
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
               "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar"}
     previews = {"capture", "retroativo", "clean", "dividir-issues"}
-    if args.command in writes or (args.command in previews and args.apply):
+    rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
+    if args.command in writes or rules_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)
     print(json.dumps(result, ensure_ascii=False, indent=2))

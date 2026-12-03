@@ -410,17 +410,19 @@ def _prompt(store, tasks_cfg, session, when, text):
         elif blocked:
             lines.append("YABook Tasks: pedido com referência ambígua, ausente ou encerrada; "
                          "não foi capturada janela. Resolva a tarefa e rode task start antes de trabalhar.")
+    eligible = bool((text or "").strip() and not admin and not blocked and not state.get("sem_tarefa"))
+    state["turno_trabalho"] = when.isoformat() if eligible else ""
     if current and store.exists(current):
         task = store.get(current)["data"]
         roles = {c["id"]: c["papel"] for c in store.columns()}
         if roles.get(task.get("coluna")) in ("concluido", "arquivado"):
             current = None
-        elif not blocked and not admin:
+        elif not blocked and not admin and tasks_cfg.get("capturar_horas") is not False:
             mark(store, tasks_cfg.get("machine"), current, when)
     else:
         current = None
-    changed = False
-    if not chosen and (text or "").strip() and not admin and tasks_cfg.get("retroativo", True):
+    changed = True
+    if not chosen and (text or "").strip() and not admin and tasks_cfg.get("retroativo", True) and tasks_cfg.get("capturar_horas") is not False:
         day, start = window(when)
         durations = dict(_pending_today(state, when))
         durations[start] = WINDOW_MINUTES
@@ -454,6 +456,39 @@ def _prompt(store, tasks_cfg, session, when, text):
     if changed:
         _write_session(path, state)
     return "\n".join(lines)
+
+
+def work(cfg, session, when=None):
+    """Registra edição ou teste do turno na tarefa que estava ativa durante a ação."""
+    store, tasks_cfg = open_store(cfg)
+    if not store or tasks_cfg.get("capturar_horas") is False:
+        return False
+    when = when or datetime.datetime.now().astimezone()
+    with store.lock():
+        state = _read(_session_file(store, session), {})
+        target = state.get("ativa")
+        started = state.get("turno_trabalho")
+        if not started or not target or state.get("sem_tarefa") or not store.exists(target):
+            return False
+        elapsed = (when - datetime.datetime.fromisoformat(started)).total_seconds()
+        if not 0 <= elapsed < 4 * 3600:
+            return False
+        data = store.get(target)["data"]
+        closed = {c["id"] for c in store.columns() if c["papel"] in ("arquivado", "concluido")}
+        if data["coluna"] in closed or data["tipo"] == "pergunta":
+            return False
+        return mark(store, tasks_cfg.get("machine"), target, when)
+
+
+def end_turn(cfg, session):
+    store, _ = open_store(cfg)
+    if store:
+        with store.lock():
+            path = _session_file(store, session)
+            state = _read(path, {})
+            if "turno_trabalho" in state:
+                del state["turno_trabalho"]
+                _write_session(path, state)
 
 
 def window(when, minutes=WINDOW_MINUTES):

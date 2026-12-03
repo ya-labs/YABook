@@ -229,14 +229,16 @@ def activity_totals(windows, manual, intervals):
     return captured, informed, accumulated, timed
 
 
-def recorded_hours_by_task(root):
+def recorded_hours_by_task(root, excluded=()):
     """Soma a captura repartida e o tempo informado de cada tarefa ao longo dos dias."""
     days = {}
+    excluded = {_machine(machine) for machine in excluded}
     for path in sorted(Path(root, "horas").glob("*.jsonl")):
+        included = _machine(path.stem[8:]) not in excluded
         for entry in _hour_entries(path):
             day = entry.get("data")
             if isinstance(day, str) and path.name.startswith(day[:7] + "-"):
-                days.setdefault(day, []).append((entry, True))
+                days.setdefault(day, []).append((entry, included))
 
     totals = {}
     for entries in days.values():

@@ -259,8 +259,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/semana":
                 return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
             if url.path == "/api/estimativa":
-                from . import estimate
-                return self._send(HTTPStatus.OK, estimate.compare(self.board.store))
+                from . import calibration, estimate
+                result = estimate.compare(self.board.store)
+                result["regras"] = calibration.rules(self.board.store)
+                return self._send(HTTPStatus.OK, result)
             if url.path == "/api/historico":
                 return self._send(HTTPStatus.OK, self.board.history(int(query.get("limite", 200))))
             if url.path == "/api/stream":

@@ -759,6 +759,7 @@ function activate(context) {
     vscode.commands.registerCommand('yabook.ajuda.atualizar', () => commandsTree.refresh()),
     vscode.commands.registerCommand('yabook.memoria.mapa', openMemoryMap),
     vscode.commands.registerCommand('yabook.tasks.site', openTasks),
+    vscode.commands.registerCommand('yabook.tasks.calibracao', () => openTasks('?calibracao=1#ficha')),
     comments,
     explanations,
     explanations.onDidCreate(refresh),
