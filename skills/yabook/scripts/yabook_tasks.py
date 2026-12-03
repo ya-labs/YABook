@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from tasks_runtime import init as task_init
+from tasks_runtime import epic_context, init as task_init
 from tasks_runtime.description import description_help, description_model
 from tasks_runtime.store import TaskStore, atomic_write, now
 
@@ -62,10 +62,10 @@ def build_parser():
     review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
     review.add_argument("--sobre", help="Mostra as perguntas abertas ligadas à tarefa e à sua hierarquia")
     add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
-                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help())
+                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + epic_context.GUIDANCE)
     add.add_argument("--tipo", required=True)
     add.add_argument("--titulo", required=True)
-    edit = sub.add_parser("edit")
+    edit = sub.add_parser("edit", epilog=epic_context.GUIDANCE)
     edit.add_argument("id")
     edit.add_argument("--titulo")
     edit.add_argument("--tipo")
@@ -75,6 +75,8 @@ def build_parser():
     edit.add_argument("--remover-dependencia", action="append", default=[], metavar="TAREFA",
                       help="Remove uma dependência por id ou @n, repetível. --unset dependencias remove todas.")
     for command in (add, edit):
+        command.add_argument("--contexto-epico-decisao", action="store_true", default=None,
+                             help="Indica que o épico já tem uma decisão de negócio registrada")
         command.add_argument("--depende-de", action="append", default=[], metavar="TAREFA",
                              help="Acrescenta dependência por id ou @n, repetível")
         command.add_argument("--coluna")
@@ -105,7 +107,8 @@ def build_parser():
     annotations.add_argument("--titulo")
     annotations.add_argument("--texto")
     annotations.add_argument("--revision", help="Revisão lida com task show")
-    attach = sub.add_parser("anexar", help="Anexa arquivo de até 1 MB à tarefa")
+    attach = sub.add_parser("anexar", help="Anexa arquivo de até 1 MB à tarefa",
+                            epilog=epic_context.GUIDANCE)
     attach.add_argument("id")
     attach.add_argument("arquivo")
     attach.add_argument("--nome", help="Nome apresentado no card")
@@ -216,7 +219,7 @@ def build_parser():
     return parser
 
 
-FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "ficha", "aguardando", "descricao", "relatorio_conclusao", "size")
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "ficha", "aguardando", "descricao", "relatorio_conclusao", "size", "contexto_epico_decisao")
 
 
 def fields(args, existing=None):
@@ -292,7 +295,13 @@ def run(args):
         review = tasks.review()
         if args.sobre:
             questions = tasks.focused_questions(args.sobre, review["perguntas"])
-            return dict(perguntas=questions, perguntas_por_destinatario=group_questions(questions))
+            index = {task["data"]["id"]: task["data"] for task in store.list()}
+            target = store.resolve(args.sobre)
+            context = epic_context.for_task(index.get(target, {}), index)
+            result = dict(perguntas=questions, perguntas_por_destinatario=group_questions(questions))
+            if context:
+                result["contexto_epico"] = context
+            return result
         return dict(review, eventos_pendentes=events.pending(store.root))
     if args.command == "calibrar":
         from tasks_runtime import calibration

@@ -19,7 +19,10 @@ depender de uma dessas fontes, indique a rota apropriada em vez de ampliar
 identificado, inclua em **Pendências** as perguntas abertas desse trabalho, com
 destinatário e data de envio quando disponível. Use as perguntas já disponíveis
 na conversa ou faça uma consulta dirigida a `task review --sobre <id>`, que é
-somente leitura. Mantenha o recorte temático da conversa.
+somente leitura. Se a resposta trouxer `contexto_epico`, indique no repasse o
+épico e o nome do anexo, com a indicação de armazenamento local quando aplicável.
+Use o mesmo metadado se vier no `task summary`. O repasse aponta onde consultar
+o contexto sem incluir o conteúdo do anexo. Mantenha o recorte temático da conversa.
 
 ## Recorte
 
