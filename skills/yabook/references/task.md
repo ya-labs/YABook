@@ -367,3 +367,16 @@ captura também na configuração global do host, ou ela roda duas vezes.
   sem datas nem números; só há cópia da observação não vazia. Preencha `ficha` ao
   criar histórias. A semana soma as sugestões diárias; confirmações antigas não
   entram nos cálculos.
+
+### Memórias relacionadas
+
+No card aberto no quadro, use **Vincular memória** para selecionar um registro
+da base local. A edição do vínculo é salva na hora e usa a revisão do card.
+O mapa mostra **Tarefas de origem** em cada memória vinculada. Na extensão,
+abra a memória pela **Tarefa ativa** e volte ao card pelo painel de leitura.
+
+O vínculo persiste só no card, pelo ID canônico da memória própria. Uma memória
+ausente na máquina aparece como indisponível no quadro e pode ser desvinculada.
+Para automação, use `memorias tarefas ID_DA_MEMORIA` para consultar os cards ou
+`memorias vincular @N --memoria ID --revision REVISAO` para registrar o vínculo.
+`memorias desvincular` recebe os mesmos argumentos.

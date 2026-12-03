@@ -21,7 +21,7 @@ def machine_config(config_path):
 
 
 def open_store(config_path):
-    cfg = machine_config(config_path)
+    cfg = dict(machine_config(config_path), memory_root=task_init.read_config(config_path).get("memory_root"))
     return TaskStore(cfg["root"], cfg.get("terms")), cfg
 
 
@@ -42,6 +42,11 @@ def build_parser():
     sub.add_parser("validate", help="Valida quadro, configuração e todas as tarefas")
     sub.add_parser("summary", help="Resumo: ativas, prazos, perguntas e colunas")
     sub.add_parser("model", help="Modelos de descrição de tarefa nova, em JSON")
+    links = sub.add_parser("memorias", help="Consultar ou editar vínculos de memória")
+    links.add_argument("acao", choices=("tarefas", "vincular", "desvincular"))
+    links.add_argument("id")
+    links.add_argument("--memoria")
+    links.add_argument("--revision")
     show = sub.add_parser("show")
     show.add_argument("id")
     search = sub.add_parser("search")
@@ -270,6 +275,11 @@ def run(args):
     state = store.root / "local" / "ativa.json"
     if args.command == "summary":
         return tasks.summary(json.loads(state.read_text(encoding="utf-8")) if state.exists() else None)
+    if args.command == "memorias":
+        from tasks_runtime import memory_links
+        if args.acao == "tarefas":
+            return memory_links.origins(store).get(args.id, [])
+        return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
     if args.command == "show":
         return tasks.show(args.id)
     if args.command == "search":
@@ -490,7 +500,8 @@ def main(argv=None):
               "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar"}
     previews = {"capture", "retroativo", "clean", "dividir-issues"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
-    if args.command in writes or rules_write or (args.command in previews and args.apply):
+    links_write = args.command == "memorias" and args.acao != "tarefas"
+    if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)
     print(json.dumps(result, ensure_ascii=False, indent=2))

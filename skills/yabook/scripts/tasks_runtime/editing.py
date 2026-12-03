@@ -35,6 +35,13 @@ class TermsFound(ValueError):
 
 def handle(board, path, body):
     """Despachante de escrita registrado no servidor."""
+    if path == "/api/memorias":
+        from .memory_links import update
+        try:
+            return HTTPStatus.OK, update(board.store, board.cfg.get("memory_root"), body["tarefa"],
+                                         body["memoria"], body["acao"], body["revision"])
+        except Conflict as error:
+            return HTTPStatus.CONFLICT, dict(error=str(error))
     if path == "/api/calibracao/regra":
         from .calibration import update_rule
         if not isinstance(body, dict) or body.get("acao") not in ("desativar", "reverter"):

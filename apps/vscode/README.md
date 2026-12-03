@@ -168,3 +168,8 @@ agente para carregar os componentes novos.
 ## Desenvolvimento
 
 JavaScript sem dependências nem build. Testes da lógica: `npm run vscode:test`.
+
+A visão **Memória** abre os resultados em um painel de leitura, incluindo
+conteúdo, detalhes do registro e **Tarefas de origem** quando houver vínculo.
+Em **Tarefa ativa**, clique em uma memória relacionada para abrir o mesmo
+registro. Use **Vincular memória** no card do quadro para manter os vínculos.

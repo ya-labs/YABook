@@ -66,6 +66,43 @@ class ServerTest(unittest.TestCase):
         status, _, payload = self.request("GET", path)
         return status, json.loads(payload)
 
+    def test_memory_links_round_trip_and_reject_stale_revision(self):
+        from memory_runtime.core import Vault
+        from tasks_runtime import editing
+        vault = Vault(self.base / "memoria")
+        vault.bootstrap("demo")
+        record = dict(id="M1", title="Memória de teste", scope=["Org"], content="Contexto",
+                      state="hypothesis", application="Consulta")
+        proposal = vault.prepare([dict(collection="records", id="M1", value=record)],
+                                 dict(verdict="add", reason="Teste", utility="Consulta",
+                                      application="Verificação", evidence_status="Hipótese"), "test")
+        vault.apply(proposal["id"], proposal["approval_hash"])
+        handler = self.server.RequestHandlerClass
+        handler.board.cfg["memory_root"] = str(vault.root)
+        handler.writer = staticmethod(editing.handle)
+        headers = {"X-YABook-Token": handler.token}
+        task = "issue-agenda-script"
+        path = "/api/tarefa/" + task
+        revision = self.get_json(path)[1]["revision"]
+        body = dict(tarefa=task, memoria="M1", acao="vincular", revision=revision)
+        self.assertEqual(self.get_json("/api/memorias")[0], 403)
+        self.assertEqual(self.request("GET", "/api/memorias", headers=headers)[0], 200)
+        self.assertEqual(self.request("POST", "/api/memorias", body, headers)[0], 200)
+        self.assertEqual(self.request("POST", "/api/memorias", body, headers)[0], 409)
+        detail = self.get_json(path)[1]
+        self.assertEqual(detail["memorias"], [dict(id="M1", titulo="Memória de teste", disponivel=True)])
+        status, data = self.get_json("/api/map")
+        self.assertEqual(status, 200)
+        memory = next(node for node in data["nodes"] if node["id"] == "own:M1")
+        self.assertEqual([item["id"] for item in memory["tarefas"]], [task])
+        self.assertEqual(self.request("GET", "/memoria?id=M1")[0], 200)
+        body.update(acao="desvincular", revision=detail["revision"])
+        self.assertEqual(self.request("POST", "/api/memorias", body, headers)[0], 200)
+        updated = self.get_json("/api/map")[1]
+        self.assertNotEqual(data["vinculos_revision"], updated["vinculos_revision"])
+        memory = next(node for node in updated["nodes"] if node["id"] == "own:M1")
+        self.assertFalse(memory["tarefas"])
+
     def test_state_has_tree_codes_and_confidential_flags(self):
         status, state = self.get_json("/api/estado")
         self.assertEqual(status, 200)

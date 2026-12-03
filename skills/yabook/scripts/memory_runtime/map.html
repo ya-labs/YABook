@@ -53,6 +53,10 @@ function detail(n){
  for(const value of [labels[e.kind||e.collection]||e.kind||e.collection,e.state?stateLabels[e.state]||e.state:null,e.source==='own'?'Memória própria':e.source?'Fonte externa: '+e.source:null])if(value){const badge=element('span',value,panel);badge.className='badge'}
  if(e.summary_stale)element('p','Resumo desatualizado: consulte os membros e suas revisões.',panel);
  for(const [label,key]of [['Resumo','summary'],['Conhecimento','content'],['Aplicação','application'],['Condições e limites','conditions'],['Quando consultar','triggers'],['Objetivo','objective'],['Contexto da tarefa','context'],['Ações','actions'],['Resultado','outcome'],['Validações','validation'],['Aprendizados','learnings'],['Palavras-chave','keywords'],['Nomes alternativos','aliases']])detailSection(panel,label,e[key],key);
+ if(data.tasks_url&&n.tarefas?.length){
+  const section=element('div',undefined,panel);section.className='detail-section';element('h3','Tarefas de origem',section);
+  for(const task of n.tarefas){const row=element('p',undefined,section);const link=element('a',(task.numero?'@'+task.numero+' · ':'')+task.titulo,row);link.href=data.tasks_url+'?tarefa='+encodeURIComponent(task.id)}
+ }
  detailSection(panel,'Evidências',e.evidence,'evidence','Fontes que sustentam esta memória. Um relato de sessão não significa que o comportamento foi testado novamente.');
  for(const [key,label]of [['created_at','Criação na base'],['updated_at','Atualização na base'],['last_verified','Última verificação']])detailSection(panel,label,n.dates?.[key],key);
  const meta=element('details',undefined,panel);meta.className='detail-meta';element('summary','Rastreabilidade e origem',meta);
@@ -194,6 +198,8 @@ $('consult-form').onsubmit=async event=>{
 if(location.protocol==='file:'){$('consult-query').disabled=true;$('consult-submit').disabled=true;$('consult-status').textContent='A consulta está disponível no servidor local de memory map. Este HTML exportado permite explorar apenas o snapshot.'}
 
 populate();render();
-if(location.protocol!=='file:')setInterval(async()=>{try{const response=await fetch('/api/map',{cache:'no-store'});if(!response.ok)throw Error();const latest=await response.json();if(latest.revision!==data.revision){data=latest;populate();render()}}catch{$('status').textContent='Atualização indisponível; mostrando a última leitura.'}},15000);
+const requested = new URLSearchParams(location.search).get('id');
+if(requested)select('own:'+requested);
+if(location.protocol!=='file:')setInterval(async()=>{try{const response=await fetch('/api/map',{cache:'no-store'});if(!response.ok)throw Error();const latest=await response.json();if(latest.revision!==data.revision||latest.vinculos_revision!==data.vinculos_revision){data=latest;populate();render()}}catch{$('status').textContent='Atualização indisponível; mostrando a última leitura.'}},15000);
 
 </script></body></html>
