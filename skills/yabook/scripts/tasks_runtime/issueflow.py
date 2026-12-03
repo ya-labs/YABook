@@ -258,28 +258,92 @@ def merged_pr(cwd, number):
 
 
 _SIZE_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){
-projectItems(first:10){nodes{fieldValueByName(name:"Size"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}"""
+projectItems(first:100){nodes{project{id} fieldValueByName(name:"Size"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}"""
 
 
-def issue_size(ref):
-    """`Size` da issue no Project (1 a 5), consultando o GitHub; None se ausente."""
-    match = re.fullmatch(r"([^/]+)/([^#]+)#(\d+)", ref or "")
+def issue_project_items(ref, *, timeout=20):
+    match = _ISSUE_REF.fullmatch(ref or "")
     if not match:
         return None
     try:
-        result = subprocess.run(["gh", "api", "graphql", "-f", "query=" + _SIZE_QUERY, "-f", "o=" + match.group(1),
-                                 "-f", "r=" + match.group(2), "-F", "n=" + match.group(3)],
-                                capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.TimeoutExpired):
+        owner, repo = match[1].split("/")
+        result = subprocess.run(["gh", "api", "graphql", "-f", "query=" + _SIZE_QUERY, "-f", "o=" + owner,
+                                 "-f", "r=" + repo, "-F", "n=" + match[2]],
+                                capture_output=True, text=True, timeout=timeout)
+        if result.returncode:
+            return None
+        response = json.loads(result.stdout)
+        issue = ((response.get("data") or {}).get("repository") or {}).get("issue")
+        if issue and not response.get("errors"):
+            return (issue.get("projectItems") or {}).get("nodes")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
-    if result.returncode:
-        return None
-    nodes = (((json.loads(result.stdout).get("data") or {}).get("repository") or {}).get("issue") or {}).get("projectItems", {}).get("nodes", [])
-    for node in nodes:
-        name = str((node.get("fieldValueByName") or {}).get("name") or "").strip()
-        if name in ("1", "2", "3", "4", "5"):
-            return int(name)
+
+
+def item_size(node):
+    name = str((node.get("fieldValueByName") or {}).get("name") or "").strip()
+    return int(name) if name in ("1", "2", "3", "4", "5") else None
+
+
+def issue_size(ref):
+    """Size da issue no Project, quando disponível para o espelhamento."""
+    return next((size for node in (issue_project_items(ref) or []) if (size := item_size(node))), None)
+
+
+def verify_project_size(ref, project_id):
+    nodes = issue_project_items(ref, timeout=5)
+    if nodes is None:
+        return f"Não foi possível conferir Project e Size de {ref}. Verifique o acesso ao GitHub e tente novamente."
+    items = [node for node in nodes if (node.get("project") or {}).get("id") == project_id]
+    if not items:
+        return f"{ref} não está no GitHub Project configurado. Vincule a issue e preencha Size de 1 a 5."
+    if not any(item_size(item) for item in items):
+        return f"{ref} está no GitHub Project configurado, mas precisa de Size de 1 a 5."
     return None
+
+
+def develop_project_error(command, root):
+    """Valida a criação de branch apenas nos repositórios com Project configurado."""
+    try:
+        gh = next(index for index, part in enumerate(command) if Path(part).name in ("gh", "gh.exe"))
+        issue = command.index("issue", gh + 1)
+    except (StopIteration, ValueError):
+        return None
+    if command[issue:issue + 2] != ["issue", "develop"]:
+        return None
+    args = command[issue + 2:]
+    if any(flag in args for flag in ("--list", "-l", "--help", "-h")):
+        return None
+    settings = Path(root) / ".yabook" / "issue-project.json"
+    if not settings.is_file():
+        return None
+    try:
+        project_id = json.loads(settings.read_text(encoding="utf-8"))["project_id"]
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        return "Configuração inválida em .yabook/issue-project.json. Informe project_id."
+    repository = None
+    identifier = None
+    flags = iter(command[gh + 1:issue] + args)
+    for part in flags:
+        if part in ("--repo", "-R"):
+            repository = next(flags, None)
+        elif part.startswith(("--repo=", "-R=")):
+            repository = part.split("=", 1)[1]
+        elif part in ("--base", "-b", "--name", "-n", "--branch-repo"):
+            next(flags, None)
+        elif identifier is None and not part.startswith("-"):
+            identifier = part
+    match = _ISSUE_URL.fullmatch(identifier or "")
+    if match:
+        ref = "%s#%s" % match.groups()
+    else:
+        repository = repository or repo_of(root)
+        ref = f"{repository}#{identifier}" if repository else ""
+    if not _ISSUE_REF.fullmatch(ref):
+        return "Informe um número de issue e um repositório GitHub, ou a URL da issue."
+    return verify_project_size(ref, project_id)
 
 
 def sync_size(store, cfg, ref, size=None, *, cache=None):
