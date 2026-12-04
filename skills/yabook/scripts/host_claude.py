@@ -79,6 +79,9 @@ def sync_claude(source, installed, home, apply=False, runner=run_claude):
     fresh = not installed.exists()
     report = sync_directory(source, installed, apply=True)
     report.update(adapter="claude", adopted=adopted)
+    if report["status"] == "blocked":
+        report["restart_required"] = False
+        return report
     # Registro no Claude Code pelos comandos oficiais; sem o executável, vale na próxima sessão.
     try:
         if created or fresh:

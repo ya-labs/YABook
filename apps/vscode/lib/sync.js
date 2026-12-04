@@ -63,6 +63,8 @@ function createServices({ python, scriptsDir, memoryRoot, configFile, updatePlug
     const reports = Object.values(detail.components || {});
     const valid = reports.length > 0 && reports.every((item) => ['updated', 'synchronized'].includes(item.status) &&
       !String(item.registration || '').startsWith('pending'));
+    const reasons = reports.map((item) => item.reason).filter(Boolean);
+    if (reasons.length) detail.reason = [...new Set(reasons)].join('\n');
     return { status: valid ? 'sincronizada' : 'revisao', detail,
       restartRequired: reports.some((item) => item.restart_required) };
   };
