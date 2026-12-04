@@ -7,6 +7,8 @@ from memory_runtime.core import read_json, write_json
 from plugin_sync import compare, validate_package
 
 MARKER = ".yabook-install.json"
+IN_USE = ("Pasta do plugin em uso por outro processo. Feche o que foi iniciado a partir dela, "
+          "como o quadro do Tasks (task board --serve), e sincronize de novo.")
 
 
 def sync_directory(source, installed, apply=False):
@@ -38,7 +40,11 @@ def sync_directory(source, installed, apply=False):
             raise ValueError("Origem mudou durante a preparação")
         write_json(candidate / MARKER, dict(manager="yabook-directory-v1"))
         if installed.exists():
-            installed.rename(backup)
+            try:
+                installed.rename(backup)
+            except PermissionError:
+                # No Windows, processo aberto a partir da pasta impede a troca; nada foi alterado.
+                return dict(status="blocked", path=str(installed), adapter="directory", reason=IN_USE)
             moved = True
         candidate.rename(installed)
         replaced = True

@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from host_claude import marketplace_root, sync_claude
@@ -46,6 +47,25 @@ class ClaudeAdapterTest(unittest.TestCase):
         self.calls.clear()
         result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
         self.assertEqual((result["status"], self.calls), ("synchronized", []))
+
+    def test_installation_in_use_reports_blocked_and_keeps_package(self):
+        sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        old = (self.installed / "assets/yabook-icon.png").read_bytes()
+        (self.source / "assets/yabook-icon.png").write_bytes(b"novo")
+        self.calls.clear()
+        original = Path.rename
+
+        def in_use(path, destination):
+            if path == self.installed:
+                raise PermissionError(13, "Acesso negado")
+            return original(path, destination)
+
+        with patch.object(Path, "rename", in_use):
+            result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        self.assertEqual((result["status"], result["restart_required"], self.calls), ("blocked", False, []))
+        self.assertIn("task board --serve", result["reason"])
+        self.assertEqual((self.installed / "assets/yabook-icon.png").read_bytes(), old)
+        self.assertEqual([p.name for p in self.installed.parent.iterdir()], ["yabook"])
 
     def test_missing_claude_still_updates_package(self):
         def missing(arguments): raise FileNotFoundError("Claude Code não encontrado")

@@ -44,6 +44,11 @@ test('atualização do plugin sinaliza reinício e pendências', async () => {
   assert.equal(updated.restartRequired, true);
   output = { components: { claude: { status: 'updated', registration: 'pending: indisponível' } } };
   assert.equal((await services.plugin()).status, 'revisao');
+  output = { components: { codex: { status: 'synchronized' }, claude: { status: 'blocked', reason: 'Pasta do plugin em uso' } } };
+  const blocked = await services.plugin();
+  assert.equal(blocked.status, 'revisao');
+  assert.equal(blocked.detail.reason, 'Pasta do plugin em uso');
+  assert.equal(blocked.restartRequired, false);
 });
 
 test('memória com arquivos locais pendentes não é considerada sincronizada', async () => {
