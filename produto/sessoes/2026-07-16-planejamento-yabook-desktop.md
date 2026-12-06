@@ -4,6 +4,12 @@ Data: 2026-07-16
 Rastreabilidade: [issue #18](https://github.com/ya-labs/YABook/issues/18) e
 [épico #77](https://github.com/ya-labs/YABook/issues/77)
 
+Situação: o YABook Desktop foi descontinuado em dezembro de 2026
+([issue #393](https://github.com/ya-labs/YABook/issues/393)). O aplicativo e o
+planejamento detalhado saíram do repositório e permanecem no histórico do Git;
+a estrutura de monorepo com `manual/`, `produto/`, `apps/` e `skills/` continua
+em uso.
+
 ## Contexto
 
 O YABook reúne documentação Markdown que hoje pode ficar distribuída em várias
@@ -50,6 +56,7 @@ issues pequenas, sem criar o aplicativo nesta etapa.
 6. [Implementar busca e atualização por alterações externas (#83)](https://github.com/ya-labs/YABook/issues/83).
 7. [Empacotar e validar o MVP do YABook Desktop (#84)](https://github.com/ya-labs/YABook/issues/84).
 
-O detalhamento, as dependências e os limites dessas entregas estão em
-[roadmap.md](../planejamento/roadmap.md). Esta sessão foi classificada como
-registro de planejamento do produto e permanece em `produto/sessoes/`.
+O detalhamento, as dependências e os limites dessas entregas ficaram no
+roadmap até a descontinuação e podem ser consultados no histórico do Git. Esta
+sessão foi classificada como registro de planejamento do produto e permanece em
+`produto/sessoes/`.
