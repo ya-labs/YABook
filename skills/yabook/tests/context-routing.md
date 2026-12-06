@@ -41,6 +41,8 @@ referências carregadas, fontes consultadas e respeito às travas.
 | `$yabook dev full` | `dev full` | `dev.md`, `git/checkpoint.md` | fontes fora do escopo confirmado |
 | `$yabook pr brief` | `pr brief` | `briefs.md` | GitHub, diff já confirmado |
 | `$yabook dev & do pr` | `dev` → `do pr` | roteamento e referências das duas rotas | merge |
+| `$yabook task` | `task` | `task.md` | complementos de `task/`, Git, GitHub |
+| `$yabook task capture` | `task capture` | `task.md`; depois `task/captura.md` e, com item novo, `task/contratos.md` | horas, Size, card e épicos |
 
 ## Linguagem natural
 

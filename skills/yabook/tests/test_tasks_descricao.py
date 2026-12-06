@@ -85,7 +85,7 @@ class DescriptionTest(unittest.TestCase):
         self.assertTrue(description_issues("```md\n" + description_model() + "\n```"))
 
     def test_add_and_capture_show_both_models_without_wrapping_markdown(self):
-        reference = Path(__file__).resolve().parents[1] / "references/task.md"
+        reference = Path(__file__).resolve().parents[1] / "references/task/contratos.md"
         self.assertIn(description_model(), reference.read_text(encoding="utf-8"))
         parser = yabook_tasks.build_parser()
         for command in ("add", "capture"):
