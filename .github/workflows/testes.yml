@@ -1,0 +1,54 @@
+name: Testes
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # 3.10 é o mínimo do guia de instalação; 3.x acompanha a versão atual.
+        python: ["3.10", "3.x"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      # A extensão roda no Node embutido do VS Code 1.90+, que é o 20.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: Identidade Git para os repositórios temporários dos testes
+        run: |
+          git config --global user.name "YABook CI"
+          git config --global user.email "ci@yabook.invalid"
+
+      - name: Orçamento de contexto
+        working-directory: skills/yabook
+        run: python tests/check_context_budget.py --verbose
+
+      - name: Suíte da skill
+        working-directory: skills/yabook/tests
+        run: python -m unittest discover -s .
+
+      - name: Testes da extensão do VS Code
+        run: npm run vscode:test

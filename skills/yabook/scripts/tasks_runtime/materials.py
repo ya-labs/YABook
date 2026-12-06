@@ -4,9 +4,9 @@ import binascii
 import hashlib
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from urllib.parse import urlsplit
 
 from .precommit_hook import find_terms
@@ -19,7 +19,11 @@ EXTENSIONS = frozenset(".pdf .docx .xlsx .pptx .odt .ods .txt .md .csv .json .lo
 TEXT_EXTENSIONS = frozenset((".txt", ".md", ".csv", ".json", ".log"))
 ID = re.compile(r"[0-9a-f]{64}")
 ATTACHMENT_FIELDS = {"id", "nome", "local", "tamanho"}
-SAO_PAULO = ZoneInfo("America/Sao_Paulo")
+try:
+    SAO_PAULO = ZoneInfo("America/Sao_Paulo")
+except ZoneInfoNotFoundError:
+    # Windows sem o pacote tzdata não tem base de fusos; o Brasil não tem horário de verão desde 2019.
+    SAO_PAULO = timezone(timedelta(hours=-3), "America/Sao_Paulo")
 
 
 def _integer(value, lower, upper):

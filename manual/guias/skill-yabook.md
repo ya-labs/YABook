@@ -688,3 +688,20 @@ Comando de validação:
 ```bash
 quick_validate.py skills/yabook
 ```
+
+### Verificações automáticas
+
+O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR e push para
+`main`, em Linux e Windows, com Python 3.10 e a versão atual. Ele reprova o PR
+quando falha o orçamento de contexto, a suíte da skill ou os testes da extensão.
+Para rodar as mesmas verificações localmente, a partir da raiz do repositório:
+
+```bash
+cd skills/yabook && python tests/check_context_budget.py --verbose
+cd skills/yabook/tests && python -m unittest discover -s .
+npm run vscode:test
+```
+
+A suíte cria repositórios Git temporários e precisa de `user.name` e
+`user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows
+sem o pacote `tzdata`, o fuso de São Paulo cai para -03:00 fixo.
