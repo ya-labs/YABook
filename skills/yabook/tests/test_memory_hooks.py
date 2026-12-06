@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -224,10 +225,10 @@ class HooksTest(unittest.TestCase):
                                  ("recover", "recover"), ("source add marco", "source-add")):
             hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook do memory " + command))
             result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-                tool_input={"command": "python3 yabook_memory.py --root " + self.tmp.name + " " + service}))
+                tool_input={"command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " " + service}))
             self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
         result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-            tool_input={"command": "python3 yabook_memory.py --root " + self.tmp.name + " sync"}))
+            tool_input={"command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " sync"}))
         self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")  # outro objetivo
         result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
             tool_input={"command": "python3 yabook_memory.py --root /outra/base sync"}))
@@ -279,7 +280,7 @@ class HooksTest(unittest.TestCase):
         hook.write_json(plan, {"root": self.tmp.name})
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook do memory init"))
         result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={
-            "command": "python3 yabook_memory.py --root " + self.tmp.name + " init-apply --plan " + str(plan)}))
+            "command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " init-apply --plan " + shlex.quote(str(plan))}))
         self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
 
     def test_memory_guard_expands_home(self):
@@ -292,7 +293,7 @@ class HooksTest(unittest.TestCase):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         def inspect(command):
             return hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command}))
-        ok = inspect("python3 yabook_memory.py --root " + self.tmp.name + " learn-triggers --id R --phrase x --actor a")
+        ok = inspect("python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " learn-triggers --id R --phrase x --actor a")
         self.assertNotIn("permissionDecision", ok.get("hookSpecificOutput", {}))
         other = inspect("python3 yabook_memory.py --root /outra learn-triggers --id R --phrase x --actor a")
         self.assertEqual(other["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -301,7 +302,7 @@ class HooksTest(unittest.TestCase):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic"}})
         def inspect(command):
             return hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-                                 tool_input={"command": "python3 yabook_memory.py --root " + self.tmp.name + " " + command}))
+                                 tool_input={"command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " " + command}))
         self.assertNotIn("permissionDecision", inspect("learn --input data.json --actor demo").get("hookSpecificOutput", {}))
         self.assertEqual(inspect("apply P-example --approval-hash hash")["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertEqual(inspect("learning-policy --mode automatic")["hookSpecificOutput"]["permissionDecision"], "deny")

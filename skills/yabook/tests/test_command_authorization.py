@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -37,7 +38,8 @@ class CommandAuthorizationTest(unittest.TestCase):
         return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
 
     def memory_call(self, service):
-        return f"python3 -B yabook_memory.py --root {self.memory} {service}"
+        # O hook lê o comando como o Bash: caminho do Windows sem aspas perderia as barras invertidas.
+        return f"python3 -B yabook_memory.py --root {shlex.quote(str(self.memory))} {service}"
 
     def test_preview_overrides_auto_and_discards_old_grant(self):
         old = self.state("$yabook mode auto & do memory clean")
@@ -118,12 +120,22 @@ class CommandAuthorizationTest(unittest.TestCase):
             self.assertTrue(self.denied(state, command), command)
         self.assertFalse(self.denied(self.state("pode fazer o merge da outra"), "git merge other"))
 
+    def test_windows_interpreter_still_hits_memory_guard(self):
+        root = shlex.quote(str(self.memory))
+        for python in ("python.exe", "PYTHON3.EXE", "C:/Python315/python.exe"):
+            self.assertTrue(self.denied({}, f"{python} yabook_memory.py --root {root} publish"), python)
+
     def test_read_only_snapshot_uses_existing_shared_lock(self):
-        import fcntl
+        from memory_runtime import core
         self.vault.snapshot()  # cria a trava antes da consulta
-        with patch("fcntl.flock", wraps=fcntl.flock) as flock:
+        with patch.object(core, "file_lock", wraps=core.file_lock) as lock:
             self.assertEqual(self.vault.snapshot(read_only=True)["metadata"]["owner"], "test")
-            self.assertEqual([call.args[1] for call in flock.call_args_list], [fcntl.LOCK_SH, fcntl.LOCK_UN])
+            self.assertEqual([call.kwargs.get("shared") for call in lock.call_args_list], [True])
+        if os.name != "nt":  # msvcrt não tem trava compartilhada; no POSIX, confere o flock real
+            import fcntl
+            with patch("fcntl.flock", wraps=fcntl.flock) as flock:
+                self.vault.snapshot(read_only=True)
+                self.assertEqual([call.args[1] for call in flock.call_args_list], [fcntl.LOCK_SH, fcntl.LOCK_UN])
         hook.write_json(self.memory / ".yabook-local/transaction.json", {})
         with self.assertRaisesRegex(ValueError, "Transação interrompida"):
             self.vault.snapshot(read_only=True)

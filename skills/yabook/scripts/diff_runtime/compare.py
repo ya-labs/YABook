@@ -51,5 +51,6 @@ def unified(change, context=3):
 def patch(folder, data, output=None):
     """Grava o `.patch` da sessão (UTF-8) e devolve o caminho."""
     target = Path(output) if output else Path(folder) / "alteracoes.patch"
-    target.write_text("".join(unified(change) for change in changes(folder, data)), encoding="utf-8")
+    # newline="": grava as linhas como vieram; no Windows o modo texto duplicaria o CR de arquivos CRLF.
+    target.write_text("".join(unified(change) for change in changes(folder, data)), encoding="utf-8", newline="")
     return target

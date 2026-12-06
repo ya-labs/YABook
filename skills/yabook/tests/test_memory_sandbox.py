@@ -1,3 +1,6 @@
+import contextlib
+import errno
+import json
 import os
 import sys
 import tempfile
@@ -10,6 +13,32 @@ from memory_runtime.core import Vault, write_json
 from memory_runtime.learning import learn
 from memory_runtime.sandbox import codex_blocks, read_codex_sandbox
 import yabook_hook as hook
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    tomllib = None
+
+
+@contextlib.contextmanager
+def read_only(vault):
+    """Base somente leitura como no sandbox: chmod no POSIX; no Windows, chmod não protege diretório."""
+    if os.name != "nt":
+        vault.local.chmod(0o555)
+        try:
+            yield
+        finally:
+            vault.local.chmod(0o755)
+        return
+    original = Vault.prepare
+
+    def prepare(self, *args, dry_run=False, **kwargs):
+        if not dry_run:
+            raise PermissionError(errno.EACCES, "somente leitura", str(self.local))
+        return original(self, *args, dry_run=dry_run, **kwargs)
+
+    with patch.object(Vault, "prepare", prepare):
+        yield
 
 
 class SandboxTest(unittest.TestCase):
@@ -28,7 +57,11 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(settings, dict(default_permissions=False, writable_roots=["/data/memory", "~/outro"]))
         self.assertIsNone(codex_blocks("/data/memory/sub", settings))
         blocked = codex_blocks("/data/outra-base", settings)
-        self.assertIn('writable_roots = ["/data/outra-base"]', blocked["suggestion"])
+        expected = str(Path("/data/outra-base").resolve())  # no Windows ganha unidade e barra invertida
+        self.assertIn("writable_roots = [" + json.dumps(expected) + "]", blocked["suggestion"])
+        if tomllib:  # a sugestão precisa ser TOML válido para colar no config.toml
+            parsed = tomllib.loads(blocked["suggestion"])
+            self.assertEqual(parsed["sandbox_workspace_write"]["writable_roots"], [expected])
         self.toml.write_text('default_permissions = "dev"\n[permissions.dev]\nextends = ":workspace"\n')
         self.assertIn("perfil", codex_blocks("/data/memory", read_codex_sandbox(self.toml))["suggestion"])
         self.assertIsNone(read_codex_sandbox(self.root / "ausente.toml"))
@@ -36,10 +69,10 @@ class SandboxTest(unittest.TestCase):
     def test_learn_queues_and_hook_applies_outside_sandbox(self):
         from memory_runtime.queue import apply_queue, pending_notices
         vault, config, payload = self.read_only_setup()
-        result = learn(vault, payload, "test", config, self.root)
+        with read_only(vault):
+            result = learn(vault, payload, "test", config, self.root)
         self.assertEqual((result["status"], result["changed"]), ("queued", False))
         self.assertEqual(vault.snapshot()["records"], {})
-        vault.local.chmod(0o755)
         applied = apply_queue(config)
         self.assertEqual([r["status"] for r in applied], ["memory_updated"])
         self.assertIn("R", vault.snapshot()["records"])
@@ -49,7 +82,6 @@ class SandboxTest(unittest.TestCase):
     def test_queue_rejects_other_base_and_tampering(self):
         from memory_runtime.queue import apply_queue, enqueue, pending_notices
         vault, config, payload = self.read_only_setup()
-        vault.local.chmod(0o755)
         other = enqueue(self.root / "outra", payload, "test", config, self.root)
         tampered = enqueue(vault.root, payload, "test", config, self.root)
         text = tampered.read_text().replace('"test"', '"intruso"', 1); tampered.write_text(text)
@@ -63,10 +95,9 @@ class SandboxTest(unittest.TestCase):
         from memory_runtime.queue import apply_queue, enqueue, pending_notices
         vault, config, payload = self.read_only_setup()
         payload["changes"][0]["value"]["evidence"] = ["texto livre"]
-        with self.assertRaisesRegex(ValueError, "type e level"):
+        with read_only(vault), self.assertRaisesRegex(ValueError, "type e level"):
             learn(vault, payload, "test", config, self.root)
         self.assertFalse(list((self.root / "queue").glob("*.json")) if (self.root / "queue").exists() else [])
-        vault.local.chmod(0o755)
         enqueue(self.root / "outra", payload, "test", config, "/projeto/a")
         enqueue(self.root / "outra", payload, "test", config, "/projeto/b")
         apply_queue(config)
@@ -80,8 +111,6 @@ class SandboxTest(unittest.TestCase):
         write_json(config, {"memory_root": str(vault.root), "projects": {str(self.root): ["Demo"]},
                             "learning": {"mode": "automatic"}})
         vault.local.mkdir(exist_ok=True)
-        vault.local.chmod(0o555)
-        self.addCleanup(vault.local.chmod, 0o755)
         payload = {"learning": {"source": "development", "conflicts": []},
                    "assessment": dict(verdict="add", reason="r", utility="u", application="a", evidence_status="e"),
                    "changes": [dict(collection="records", id="R", value=dict(
@@ -95,18 +124,17 @@ class SandboxTest(unittest.TestCase):
         write_json(config, {"memory_root": str(vault.root), "projects": {str(self.root): ["Demo"]},
                             "learning": {"mode": "automatic"}})
         vault.local.mkdir(exist_ok=True)
-        vault.local.chmod(0o555)
-        self.addCleanup(vault.local.chmod, 0o755)
         payload = {"learning": {"source": "development", "conflicts": []},
                    "assessment": dict(verdict="add", reason="r", utility="u", application="a", evidence_status="e"),
                    "changes": [dict(collection="records", id="R", value=dict(
                        title="T", kind="knowledge", scope=["Demo"], content="c", application="a", state="confirmed",
                        evidence=[dict(type="code", ref="x", level="static")], triggers=["dado não aparece"]))]}
         (self.root / "queue").write_text("")  # fila indisponível, como no modo somente leitura
-        with patch("memory_runtime.sandbox.read_codex_sandbox", return_value={"default_permissions": False, "writable_roots": []}):
+        with read_only(vault), patch("memory_runtime.sandbox.read_codex_sandbox",
+                                     return_value={"default_permissions": False, "writable_roots": []}):
             result = learn(vault, payload, "test", config, self.root)
         self.assertEqual((result["status"], result["changed"]), ("sandbox_read_only", False))
-        self.assertIn(str(vault.root), result["hint"]["suggestion"])
+        self.assertIn(json.dumps(str(vault.root))[1:-1], result["hint"]["suggestion"])  # escapado como no TOML
         self.assertEqual(vault.snapshot()["records"], {})
 
     def test_session_start_warns_only_when_codex_blocks_memory(self):

@@ -163,7 +163,9 @@ class CommandsTest(unittest.TestCase):
     def test_clean_reports_duplicates_and_archives_old(self):
         self.tasks.add("tarefa", "Revisar fluxo", coluna="concluido")
         self.tasks.add("tarefa", "Revisar  Fluxo", id="tarefa-revisar-fluxo-b")
-        with patch.object(commands, "today", lambda: BASE + datetime.timedelta(days=40)):
+        # A gravação usa o relógio real: data fixa deixava de ser "antiga" com o passar dos dias.
+        updated = datetime.datetime.fromisoformat(self.tasks.store.get("tarefa-revisar-fluxo")["data"]["atualizada"]).date()
+        with patch.object(commands, "today", lambda: updated + datetime.timedelta(days=40)):
             preview = self.tasks.clean()
             self.assertEqual(preview["concluidas_antigas"], ["tarefa-revisar-fluxo"])
             self.assertEqual(preview["arquivadas"], [])

@@ -3,6 +3,7 @@ import datetime
 import io
 import json
 import os
+import shlex
 import statistics
 import subprocess
 import sys
@@ -314,8 +315,10 @@ class HookCaptureTest(unittest.TestCase):
         batch = self.base / "lote.json"
         batch.write_text(json.dumps(dict(itens=[new_item("demanda", "Ajuste", demanda="1001", chave="d")], ativa="d")))
         script = str(Path(hook.__file__).with_name("yabook_tasks.py"))
-        command = "python3 %s --config %s capture --input %s --apply" % (script, hook.config_path(), batch)
-        completed = subprocess.run(command.split(), check=True, capture_output=True, text=True)
+        # Caminhos citados: o hook lê o comando como o Bash, e a barra invertida do Windows é escape.
+        command = "python3 %s --config %s capture --input %s --apply" % tuple(
+            shlex.quote(str(path)) for path in (script, hook.config_path(), batch))
+        completed = subprocess.run(shlex.split(command), check=True, capture_output=True, text=True)
         # Uma ação simultânea pode mudar a ativa global antes do hook da captura.
         store = TaskStore(self.root)
         other = Tasks(store).add("tarefa", "Outra")
