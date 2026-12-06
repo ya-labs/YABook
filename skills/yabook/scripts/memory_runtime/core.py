@@ -59,6 +59,23 @@ def write_json(path, value):
             os.unlink(temporary)
 
 
+def same_path(value):
+    """Chave comparável: expande ~ e nomes curtos do Windows e ignora barras e caixa onde o sistema ignora."""
+    try:
+        return os.path.normcase(str(Path(value).expanduser().resolve()))
+    except (OSError, RuntimeError, ValueError):
+        return os.path.normcase(str(value))
+
+
+def project_scope(cfg, workspace):
+    """Escopo configurado para o workspace, mesmo que a chave grafe o caminho de outro jeito."""
+    projects = cfg.get("projects", {})
+    if workspace in projects:
+        return projects[workspace]
+    target = same_path(workspace)
+    return next((scope for key, scope in projects.items() if same_path(key) == target), None)
+
+
 def scoped(scope, includes=(), excludes=()):
     """Prefixos são componentes, nunca substring ou prefixo de nome."""
     def matches(prefix):

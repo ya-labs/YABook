@@ -33,6 +33,14 @@ class HooksTest(unittest.TestCase):
         result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command":"rtk git push --force"}))
         self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_admin_grant_matches_memory_root_written_another_way(self):
+        # A autorização guarda o caminho expandido, como o --root comparado no PreToolUse.
+        hook.write_json(hook.config_path(), {"memory_root": os.path.join(self.tmp.name, "outra", "..")})
+        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook do memory sync"))
+        result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
+            tool_input={"command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " sync"}))
+        self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
+
     def test_stats_record_host_result_and_failure_reason(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         stats = Path(self.tmp.name) / "hook-stats.jsonl"

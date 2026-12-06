@@ -139,7 +139,8 @@ class ServerTest(unittest.TestCase):
 
     def test_reference_base_prefix_and_path_boundaries(self):
         board = server.Board(self.store, self.cfg)
-        expected = self.confidential / "paginas" / "cliente.md"
+        # _ref_path devolve o caminho resolvido; no runner Windows o TEMP vem com nome curto (RUNNER~1).
+        expected = (self.confidential / "paginas" / "cliente.md").resolve()
         self.assertEqual(board._ref_path("confidencial/paginas/cliente.md"), expected)
         self.assertEqual(board._ref_path("confidencial/paginas/cliente"), expected)
         self.assertEqual(board._ref_path("paginas/cliente"), expected)

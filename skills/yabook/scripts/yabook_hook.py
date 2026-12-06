@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from diff_runtime import capture as diff_capture
-from memory_runtime.core import Vault, digest, read_json, write_json
+from memory_runtime.core import Vault, digest, project_scope, read_json, write_json
 
 METHOD = """YABook ativo. Aplique o método YA LABS no projeto conforme AGENTS.md local.
 Antes de editar confira branch, worktree, staged/unstaged e último commit.
@@ -273,9 +273,11 @@ def prompt_grant(text, state, root):
             if operation.startswith("source add ") or operation == "source add":
                 kind = "memory_source"
             if kind:
-                state["grant"] = {"kind": kind, "root": cfg.get("memory_root"), "request": command}
+                # Mesma forma de caminho da checagem do PreToolUse, que compara o --root expandido.
+                root_path = str(Path(cfg["memory_root"]).expanduser().resolve()) if cfg.get("memory_root") else None
+                state["grant"] = {"kind": kind, "root": root_path, "request": command}
             elif cfg.get("memory_root"):
-                state["grant"] = {"kind": "memory", "root": str(Path(cfg["memory_root"]).resolve()),
+                state["grant"] = {"kind": "memory", "root": str(Path(cfg["memory_root"]).expanduser().resolve()),
                                   "request": command, "proposal": None}
                 words = operation.split()
                 # Só ID de proposta (ou nenhuma operação) vincula proposta; "clean", "review" e texto livre
@@ -1008,7 +1010,7 @@ def run(event):
         if cfg.get("memory_root"):
             try:
                 vault = Vault(cfg["memory_root"])
-                scope = cfg.get("projects", {}).get(root, [])
+                scope = project_scope(cfg, root) or []
                 from memory_runtime.sources import all_entries, refresh
                 reports = []
                 if cfg.get("refresh_on_start", False):
@@ -1051,7 +1053,7 @@ def run(event):
         if cfg.get("memory_root") and event.get("prompt", "").strip() and needs_memory(event["prompt"]):
             try:
                 from memory_runtime.retrieval import delivered_levels, retrieve
-                scope = cfg.get("projects", {}).get(root, [])
+                scope = project_scope(cfg, root) or []
                 vault = Vault(cfg["memory_root"])
                 result = retrieve(vault, event["prompt"], [["Pessoa"]] + ([scope] if scope else []), budget=3500, excerpt=300,
                                   delivered=state.get("delivered", {}), other=2)

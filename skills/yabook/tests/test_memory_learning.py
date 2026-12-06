@@ -32,6 +32,11 @@ class LearningTest(unittest.TestCase):
     def run_learning(self, payload=None):
         return learn(self.vault, payload or self.payload, "test-agent", self.cfg, self.root)
 
+    def test_project_key_written_another_way_keeps_automatic_learning(self):
+        # Nome curto do Windows, barras ou ".." na chave não podem tirar o workspace do projeto.
+        write_json(self.cfg, dict(self.config, projects={str(self.root / "outra" / ".."): ["Demo"]}))
+        self.assertEqual(self.run_learning()["status"], "memory_updated")
+
     def test_confirmed_learning_history_views_and_idempotence(self):
         result = self.run_learning()
         self.assertEqual(result["status"], "memory_updated")
