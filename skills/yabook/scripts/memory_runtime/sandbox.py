@@ -1,5 +1,6 @@
 """Diagnóstico do sandbox do Codex para gravar a memória; sugere, nunca altera a configuração."""
 import errno
+import json
 import os
 import re
 from pathlib import Path
@@ -35,7 +36,8 @@ def hint(root, settings=None):
         change = ("Declare " + root + " como raiz gravável no perfil de `default_permissions` em "
                   + str(codex_config_path()) + " (perfis não usam sandbox_workspace_write).")
     else:
-        change = '[sandbox_workspace_write]\nwritable_roots = ["' + root + '"]'
+        # json.dumps gera string TOML válida também para caminhos do Windows (barra invertida escapada).
+        change = "[sandbox_workspace_write]\nwritable_roots = [" + json.dumps(root, ensure_ascii=False) + "]"
     return dict(reason="O sandbox do agente monta a memória como somente leitura; a base não foi alterada.",
                 config=str(codex_config_path()), suggestion=change,
                 note="Sugira à pessoa; não edite config.toml sem autorização. .git e rede seguem protegidos: hooks publicam.")

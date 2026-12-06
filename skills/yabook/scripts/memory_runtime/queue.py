@@ -1,23 +1,35 @@
 """Fila de aprendizado: o sandbox do agente enfileira; o hook, fora dele, aplica pela mesma validação."""
 import contextlib
+import getpass
 import json
 import os
 import stat
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .core import digest
 
+POSIX = hasattr(os, "getuid")
+
 
 def queue_dir():
-    # /tmp fixo: o TMPDIR do sandbox pode diferir do ambiente do hook.
-    return Path(os.environ.get("YABOOK_QUEUE", "/tmp/yabook-queue-%d" % os.getuid()))
+    if "YABOOK_QUEUE" in os.environ:
+        return Path(os.environ["YABOOK_QUEUE"])
+    if POSIX:
+        # /tmp fixo: o TMPDIR do sandbox pode diferir do ambiente do hook.
+        return Path("/tmp/yabook-queue-%d" % os.getuid())
+    # Windows não tem /tmp nem uid; o TEMP do perfil já é restrito ao usuário pela ACL.
+    return Path(tempfile.gettempdir()) / ("yabook-queue-" + getpass.getuser())
 
 
 def _private(path):
     """Fila compartilha /tmp: só diretório/arquivo próprio, sem link e sem acesso de terceiros."""
     info = os.lstat(path)
-    if stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    if stat.S_ISLNK(info.st_mode):
+        raise ValueError("Fila de aprendizado com dono ou permissão inválidos: " + str(path))
+    # No Windows os bits de modo não refletem a ACL e não há uid; vale o isolamento do TEMP do perfil.
+    if POSIX and (info.st_uid != os.getuid() or info.st_mode & 0o077):
         raise ValueError("Fila de aprendizado com dono ou permissão inválidos: " + str(path))
 
 

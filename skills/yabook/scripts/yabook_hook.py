@@ -501,7 +501,8 @@ TASK_WRITES = {"add", "edit", "forget", "start", "ask", "answer", "log", "sync",
 def service_call(parts, filename):
     """Só um script invocado por Python, não um nome citado em rg/cat ou num argumento."""
     for index, token in enumerate(parts[:-1]):
-        if not re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", Path(token).name):
+        # No Windows o interpretador aparece como python.exe (por exemplo, sys.executable).
+        if not re.fullmatch(r"python(?:\d+(?:\.\d+)*)?(?:\.exe)?", Path(token).name, re.I):
             continue
         # Não interprete argumentos de rg/cat como execução de Python.
         start = max((i + 1 for i, p in enumerate(parts[:index]) if p in ("&&", "||", ";", "|")), default=0)

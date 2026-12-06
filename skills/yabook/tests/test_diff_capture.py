@@ -144,6 +144,7 @@ class DiffCaptureTest(unittest.TestCase):
             yabook_diff.main(["patch"])
         patch_file = Path(out.getvalue().strip())
         self.assertIn("-um\n+dois\n", patch_file.read_text(encoding="utf-8"))
+        self.assertNotIn(b"\r\r\n", patch_file.read_bytes())  # fonte CRLF não ganha CR duplicado
 
     def prompt(self, text):
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=text))
@@ -192,7 +193,8 @@ class DiffCaptureTest(unittest.TestCase):
         folder, data = self.session()
         self.assertEqual(data["rodadas"][1]["arquivos"][0]["origem"], "backup")
         self.assertEqual(self.view(), ("rodada-2", {"x.p": (1, 1)}))
-        self.assertIn("-v2\n+v3", compare.unified(compare.changes(folder, data, "ultima")[0]))
+        # write_text usa o fim de linha da plataforma, e o diff preserva o do arquivo.
+        self.assertIn("-v2" + os.linesep + "+v3", compare.unified(compare.changes(folder, data, "ultima")[0]))
 
     def test_cli_open_uses_extension_or_falls_back_to_code_diff(self):
         source = self.root / "a.txt"; source.write_text("um\n")

@@ -323,8 +323,9 @@ class HookIntegrationTest(unittest.TestCase):
         self.assertIn("YABook Tasks:", self.context(start))
         self.assertIn("tarefa-implementar", self.context(start))
         script = str(Path(hook.__file__).with_name("yabook_tasks.py"))
-        command = "python3 %s --config %s start tarefa-implementar" % (script, hook.config_path())
-        completed = subprocess.run(command.split(), check=True, capture_output=True, text=True)
+        # Caminhos citados: o hook lê o comando como o Bash, e a barra invertida do Windows é escape.
+        command = "python3 %s --config %s start tarefa-implementar" % (shlex.quote(script), shlex.quote(str(hook.config_path())))
+        completed = subprocess.run(shlex.split(command), check=True, capture_output=True, text=True)
         hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash", tool_input=dict(command=command),
                       tool_response=dict(stdout=completed.stdout)))
         session = hook.state_path(self.event).stem
