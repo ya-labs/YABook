@@ -57,7 +57,7 @@ sem demandas, pendências ou validações por entrega: estas ficam nos commits e
 
 ## Descrição de tarefa
 
-O [contrato da descrição em YABook Tasks](../task.md#contrato-da-descrição)
+O [contrato da descrição em YABook Tasks](../task/contratos.md#contrato-da-descrição)
 aplica os campos do corpo da issue à descrição atual do card.
 
 ## Validação antes de ações `do`

@@ -53,6 +53,7 @@ Arquivos principais:
 | `references/resume.md` | Repasse neutro do recorte temático atual para outro chat. |
 | `references/planejamento/` | Referências separadas para diagnóstico, entrevista, status, revisão, roadmap e persistência. |
 | `references/steps.md` | Checklist básico; replanejamento é carregado sob demanda. |
+| `references/task.md` | Núcleo do YABook Tasks; os complementos em `references/task/` são lidos por assunto. |
 | `references/session-minimo.md` | Contexto mínimo coletado pelo `$yabook load`. |
 | `references/sync.md` | Comparação e sincronização da skill instalada. |
 | `references/apk.md` | Contrato de prévia e preparação rastreável de APKs Android. |
