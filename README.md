@@ -22,8 +22,8 @@ Ele existe para reduzir improviso: pessoas e agentes de IA passam a seguir o mes
   reutilizáveis da organização.
 - [Produto YABook](produto/README.md): visão, planejamento e decisões próprias
   do ecossistema YABook.
-- [YABook Desktop](apps/desktop/README.md): aplicativo local em Tauri, React e
-  TypeScript.
+- [Extensão YABook para VS Code](apps/vscode/README.md): tarefa ativa, memória,
+  sincronização e alterações do agente no editor.
 - [YABook Skill](skills/yabook/): instruções, referências, scripts e testes da
   skill.
 - [Plugin YABook](manual/guias/instalacao-plugin-yabook.md): instalação e hooks

@@ -2,9 +2,6 @@
   "name": "yabook",
   "private": true,
   "scripts": {
-    "desktop:dev": "npm --prefix apps/desktop run tauri:dev",
-    "desktop:build": "npm --prefix apps/desktop run tauri:build",
-    "desktop:check": "npm --prefix apps/desktop run check",
     "vscode:package": "python3 apps/vscode/scripts/package.py",
     "vscode:test": "node apps/vscode/scripts/test.js",
     "vscode:release": "python3 apps/vscode/scripts/release.py"
