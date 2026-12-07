@@ -69,7 +69,7 @@ async function openServer(name, port, args, suffix = '') {
     if (!scripts) return;
     let terminal = vscode.window.terminals.find((t) => t.name === name);
     if (terminal) terminal.dispose();
-    terminal = vscode.window.createTerminal({ name, cwd: scripts, shellPath: settings().get('python') || 'python3', shellArgs: args(scripts) });
+    terminal = vscode.window.createTerminal(yabook.serverTerminal(name, settings().get('python') || 'python3', args(scripts)));
     const ready = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `YABook: iniciando ${name}…` },
       () => yabook.waitServing(port)

@@ -93,3 +93,21 @@ test('temas declarados existem e estão em dia com o gerador', () => {
   const check = require('child_process').spawnSync('python3', [path.join(root, 'scripts', 'themes.py'), '--check'], { encoding: 'utf8' });
   assert.equal(check.status, 0, check.stdout);
 });
+
+test('terminal dos servidores roda fora da pasta do plugin, que o sync precisa trocar', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yabook-home-'));
+  const plugin = path.join(home, '.local/share/yabook/claude-marketplace/plugins/yabook');
+  const dir = scripts(path.join(plugin, 'skills/yabook/scripts'));
+  const args = [path.join(dir, 'yabook_tasks.py'), 'board', '--serve'];
+  const options = yabook.serverTerminal('YABook Tasks', 'python', args, home);
+  assert.deepEqual(options, { name: 'YABook Tasks', cwd: home, shellPath: 'python', shellArgs: args });
+  assert.ok(path.relative(plugin, options.cwd).startsWith('..'));
+  // Com um processo vivo nesse cwd, a pasta ainda pode ser trocada; no Windows, cwd dentro dela impediria.
+  const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { cwd: options.cwd });
+  try {
+    await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject));
+    fs.renameSync(plugin, `${plugin}-novo`);
+  } finally {
+    child.kill();
+  }
+});

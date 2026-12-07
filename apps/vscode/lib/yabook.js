@@ -123,6 +123,12 @@ function serving(port, host = '127.0.0.1', timeout = 600) {
   });
 }
 
+// Terminal dos servidores locais (quadro do Tasks, mapa de memória). O diretório de trabalho fica fora
+// do plugin: no Windows, um processo com cwd dentro da pasta impede o sync de trocá-la.
+function serverTerminal(name, python, shellArgs, home = os.homedir()) {
+  return { name, cwd: home, shellPath: python, shellArgs };
+}
+
 async function waitServing(port, attempts = 20, delay = 300) {
   for (let i = 0; i < attempts; i += 1) {
     if (await serving(port)) return true;
@@ -131,4 +137,5 @@ async function waitServing(port, attempts = 20, delay = 300) {
   return false;
 }
 
-module.exports = { findScripts, findSyncScripts, helpFile, parseHelp, commandKey, commandPage, tasksPort, memoryRoot, serving, waitServing };
+module.exports = { findScripts, findSyncScripts, helpFile, parseHelp, commandKey, commandPage, tasksPort, memoryRoot, serving, waitServing,
+  serverTerminal };
