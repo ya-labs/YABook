@@ -4,13 +4,10 @@
 
 Desenvolver até a validação, incluindo os pré-requisitos operacionais.
 
-`dev` é executivo, exceção explícita às prévias sem `do`: cria a issue necessária,
-prepara sua branch e implementa até a validação. Termina antes de commit, PR e
-merge, salvo autorização encadeada; não é gate exclusivo para editar.
-Para a calibração, registre fatores e motivo do Size antes de iniciar ou trocar
-para a branch. Ao fechar, confira as horas do trabalho e informe a cobertura
-em `task issue --fase integrado --cobertura-size` quando houver evidência.
-Consulte [Size](task/size.md).
+`dev` cria a issue, prepara a branch e implementa até validar. Commit, PR e
+merge dependem de autorização, inclusive quando encadeados.
+
+Registre fatores no início e cobertura no fechamento ([Size](task/size.md)).
 
 Com YABook Tasks, rode `task start` ao mudar para outra demanda identificada (geral
 fica no épico); branch, PR e merge avançam a tarefa pelo hook, e sem PR use
