@@ -55,7 +55,7 @@ test('baixa releases verificadas, preserva backup e confirma versão instalada',
 
 test('verifica versão no perfil atual sem autorizar instalação', async (t) => {
   const releases = [release('0.8.0'), release('0.9.0')];
-  for (const [loadedVersion, status] of [['0.9.0', 'atualizada'], ['0.8.0', 'revisao']]) {
+  for (const [loadedVersion, status] of [['0.9.0', 'atualizada'], ['0.10.0', 'versao_local_mais_recente'], ['0.8.0', 'revisao']]) {
     await t.test(loadedVersion, async () => {
       const run = async (exe, args) => {
         assert.equal(exe, 'gh');
@@ -64,7 +64,7 @@ test('verifica versão no perfil atual sem autorizar instalação', async (t) =>
       };
       const result = await updateExtension({ loadedVersion, profile: '', run });
       assert.equal(result.status, status);
-      if (status === 'atualizada') assert.equal(result.installedVersion, loadedVersion);
+      if (status !== 'revisao') assert.equal(result.installedVersion, loadedVersion);
       else assert.match(result.reason, /Confirme o perfil padrão/);
     });
   }

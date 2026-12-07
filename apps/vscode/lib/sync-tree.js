@@ -1,8 +1,8 @@
 'use strict';
 
 const LABELS = { plugin: 'Plugin YABook', extensao: 'Extensão VS Code', memoria: 'Memória', tasks: 'Tasks' };
-const STATUS = { pendente: 'Não verificado', sincronizando: 'Sincronizando', sincronizada: 'Atualizado', revisao: 'Revisão pendente', erro: 'Erro' };
-const ICON = { pendente: 'circle-outline', sincronizando: 'sync~spin', sincronizada: 'pass', revisao: 'warning', erro: 'error' };
+const STATUS = { pendente: 'Não verificado', sincronizando: 'Sincronizando', sincronizada: 'Atualizado', versao_local_mais_recente: 'Versão local mais recente', revisao: 'Revisão pendente', erro: 'Erro' };
+const ICON = { pendente: 'circle-outline', sincronizando: 'sync~spin', sincronizada: 'pass', versao_local_mais_recente: 'pass', revisao: 'warning', erro: 'error' };
 const KEY = 'yabook.syncHistory';
 
 class SyncTree {
