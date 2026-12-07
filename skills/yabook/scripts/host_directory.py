@@ -4,9 +4,10 @@ import tempfile
 from pathlib import Path
 
 from memory_runtime.core import read_json, write_json
-from plugin_sync import compare, validate_package
+from plugin_sync import compare, prune, validate_package
 
 MARKER = ".yabook-install.json"
+STAGING = ".yabook-sync-"  # preparo e backup de cada sync, ao lado da instalação
 IN_USE = ("Pasta do plugin em uso por outro processo. Feche o que foi iniciado a partir dela, "
           "como o quadro do Tasks (task board --serve), e sincronize de novo.")
 
@@ -30,7 +31,7 @@ def sync_directory(source, installed, apply=False):
     from yabook_plugin import build
     installed.parent.mkdir(parents=True, exist_ok=True)
     # Mesmo filesystem para renomeação e recuperação; não use /tmp aqui.
-    staging = Path(tempfile.mkdtemp(prefix=".yabook-sync-", dir=installed.parent))
+    staging = Path(tempfile.mkdtemp(prefix=STAGING, dir=installed.parent))
     candidate, backup = staging / "candidate", staging / "previous"
     moved = False
     replaced = False
@@ -61,5 +62,9 @@ def sync_directory(source, installed, apply=False):
     finally:
         # Se a recuperação falhar, preserve o backup para recuperação manual.
         if not backup.exists(): shutil.rmtree(staging)
-    return dict(status="updated", path=str(installed), adapter="directory",
-                previous=str(backup) if moved else None, restart_required=True)
+    report = dict(status="updated", path=str(installed), adapter="directory",
+                  previous=str(backup) if moved else None, restart_required=True)
+    if moved:
+        # Mantém só o backup deste sync; os de syncs anteriores não servem mais à recuperação.
+        report.update(prune(installed.parent, {staging.name}, lambda name: name.startswith(STAGING)))
+    return report

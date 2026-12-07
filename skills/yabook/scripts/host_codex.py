@@ -1,10 +1,11 @@
 """Adaptador Codex: comandos e caminhos específicos isolados do núcleo portátil."""
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from memory_runtime.core import read_json, write_json
-from plugin_sync import compare, validate_package
+from plugin_sync import compare, prune, validate_package
 
 def run_host(arguments):
     subprocess.run(["rtk", "proxy", "codex", "plugin", *arguments, "--json"], check=True,
@@ -78,8 +79,12 @@ def sync_codex(source, installed, home, apply=False, runner=run_host):
                 raise RuntimeError("Atualização falhou e recuperação pelo host falhou; origem anterior preservada") from rollback_error
         raise RuntimeError("Atualização falhou; origem anterior restaurada" if old_entry else
                            "Instalação falhou; registro anterior restaurado") from error
-    return dict(status="updated", package=str(candidate), fingerprint=expected,
-                restart_required=True, comparison=final)
+    report = dict(status="updated", package=str(candidate), fingerprint=expected,
+                  restart_required=True, comparison=final)
+    # Mantém o pacote ativo e o anterior imediato, usado na recuperação; os demais saem.
+    keep = {candidate.name} | ({old_root.name} if old_root else set())
+    report.update(prune(candidate.parent, keep, lambda name: re.fullmatch(r"[0-9a-f]{16}", name)))
+    return report
 
 
 def restore_registry(registry, previous, old_entry):
