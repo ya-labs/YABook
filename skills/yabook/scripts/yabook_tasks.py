@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from tasks_runtime import epic_context, init as task_init
-from tasks_runtime.description import description_help, description_model
+from tasks_runtime.description import TITLE_RULE, description_help, description_model
 from tasks_runtime.store import TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
@@ -64,10 +64,10 @@ def build_parser():
     add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
                          formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + epic_context.GUIDANCE)
     add.add_argument("--tipo", required=True)
-    add.add_argument("--titulo", required=True)
+    add.add_argument("--titulo", required=True, help=TITLE_RULE)
     edit = sub.add_parser("edit", epilog=epic_context.GUIDANCE)
     edit.add_argument("id")
-    edit.add_argument("--titulo")
+    edit.add_argument("--titulo", help=TITLE_RULE)
     edit.add_argument("--tipo")
     edit.add_argument("--unset", action="append", default=[], help="Remove o campo")
     edit.add_argument("--append", help="Acrescenta linha ao registro da tarefa")
