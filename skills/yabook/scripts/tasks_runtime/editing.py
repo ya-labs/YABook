@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import dependencies, events, fmt, materials, sheet
 from .commands import Tasks, _append_log, parse_date
+from .description import validate_title
 from .precommit_hook import find_terms
 from .store import NIVEIS, Conflict, atomic_write, validate_quadro
 
@@ -158,6 +159,10 @@ def _validate(store, cfg, tasks, changes, columns, complements):
             raise ValueError("%s: campos não removíveis" % identifier)
         if "titulo" in unset:
             raise ValueError("%s: título obrigatório" % identifier)
+        proposed = dict(current["data"], **fields)
+        for key in unset:
+            proposed.pop(key, None)
+        validate_title(store.normalize(proposed), current["data"], location=identifier)
         if "coluna" in fields and fields["coluna"] not in known_columns:
             raise ValueError("%s: coluna inexistente %s" % (identifier, fields["coluna"]))
         if "ordem" in fields:

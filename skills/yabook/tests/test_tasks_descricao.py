@@ -42,6 +42,26 @@ class DescriptionTest(unittest.TestCase):
         editing.save(self.store, dict(machine="trabalho"), dict(tarefas=[dict(id=identifier, revision=revision, campos=dict(descricao="Nova"))]))
         self.assertEqual(self.store.get(identifier)["data"]["descricao"], "Nova")
 
+    def test_title_refuses_duplicate_demand_but_allows_other_numbers(self):
+        with self.assertRaisesRegex(ValueError, "titulo: .*somente em demanda"):
+            self.tasks.add("demanda", "123456 - Transferir carteira", demanda="123456")
+        task = self.tasks.add("demanda", "Transferir carteira na versão 2", demanda="123456")
+        with self.assertRaisesRegex(ValueError, "titulo:"):
+            self.tasks.edit(task["id"], {"titulo": "Transferir carteira (123456)"})
+        revision = self.store.get(task["id"])["revision"]
+        with self.assertRaisesRegex(ValueError, "titulo:"):
+            editing.save(self.store, {}, dict(tarefas=[
+                dict(id=task["id"], revision=revision, campos={"titulo": "Chamado #123456"})]))
+
+    def test_existing_titles_can_receive_unrelated_edits(self):
+        task = self.tasks.add("demanda", "Transferir carteira", demanda="123456")
+        path = self.store.path(task["id"])
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "titulo: Transferir carteira", "titulo: 123456 - Transferir carteira"), encoding="utf-8")
+        self.assertTrue(self.store.get(task["id"])["data"]["titulo"].startswith("123456"))
+        self.tasks.edit(task["id"], {"proximo_passo": "Validar regras"})
+        self.assertEqual(self.store.get(task["id"])["data"]["proximo_passo"], "Validar regras")
+
     def test_cli_add_refuses_missing_fields(self):
         config = Path(self.tmp.name) / "cfg.json"
         config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")

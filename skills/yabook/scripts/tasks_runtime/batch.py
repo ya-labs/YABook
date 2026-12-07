@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import events, tree
 from .commands import Tasks, _append_log, _plain, parse_date, validate_task_details
+from .description import validate_title
 from .precommit_hook import find_terms
 from .sheet import manual_time
 from .store import PAPEIS, TIPOS, Conflict, atomic_write, check_tree, infer_level, now
@@ -161,6 +162,8 @@ class Capture:
         if task is None and not _text(fields.get("titulo")):
             raise ValueError(where + ": item novo sem título")
         validate_task_details(fields, required=task is None, location=where)
+        previous = task["data"] if task else {}
+        validate_title(dict(previous, **fields), previous, location=where)
         if task:
             identifier = task["data"]["id"]
             if identifier in matched:

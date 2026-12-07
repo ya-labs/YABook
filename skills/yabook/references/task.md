@@ -81,6 +81,14 @@ distintos: mantenha a pergunta aberta até `task answer`.
 `task review` agrupa perguntas por destinatário e conta os dias desde o envio ou
 a criação; `task review --sobre <tarefa>` inclui ancestrais e descendentes.
 
+### Título e código da demanda
+
+Escreva um título que descreva o trabalho. Informe o número do chamado no
+campo `demanda` para que o quadro exiba o rótulo. A regra vale para criação,
+captura e alterações de título ou demanda. Exemplo: título “Transferir carteira
+de clientes sem compra”, campo `demanda: 123456`. Outros números que descrevem
+o trabalho, como versões, podem aparecer no título.
+
 ## Comandos
 
 O agente interpreta o texto livre e chama o serviço com campos estruturados.

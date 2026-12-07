@@ -426,6 +426,8 @@ class TaskStore:
                 index[data["id"]] = data
                 infer_level(data, index)
                 check_tree(index, [data["id"]] + [i for i, d in index.items() if d.get("pai") == data["id"]])
+            from .description import validate_title
+            validate_title(data, previous)
             self.validate(data)
             text = self.render(data, body)
             def values(value):
