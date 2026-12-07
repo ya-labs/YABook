@@ -17,23 +17,41 @@ def hours_by_task(root, excluded=()):
     return {identifier: sum(values.values()) for identifier, values in recorded_hours_by_task(root, excluded).items()}
 
 
+def excluded_machines(store):
+    return {_machine(m) for m in store.config().get("calibracao", {}).get("maquinas_excluidas", ["casa"])}
+
+
+def task_hours(task, own, children, excluded, visited):
+    identifier = task["id"]
+    if identifier in visited or _machine(task.get("maquina")) in excluded:
+        return 0
+    return own.get(identifier, 0) + sum(
+        task_hours(child, own, children, excluded, visited | {identifier}) for child in children.get(identifier, []))
+
+
+def children_by_parent(data):
+    children = defaultdict(list)
+    for task in data:
+        if task.get("pai") and task["tipo"] != "pergunta":
+            children[task["pai"]].append(task)
+    return children
+
+
+def comparable_hours(store, identifier):
+    excluded = excluded_machines(store)
+    data = [item["data"] for item in store.list()]
+    task = next(item for item in data if item["id"] == identifier)
+    return task_hours(task, hours_by_task(store.root, excluded), children_by_parent(data), excluded, set())
+
+
 def compare(store):
     roles = {column["id"]: column["papel"] for column in store.columns()}
     data = [task["data"] for task in store.list()]
     index = {task["id"]: task for task in data}
-    excluded = {_machine(m) for m in store.config().get("calibracao", {}).get("maquinas_excluidas", ["casa"])}
+    excluded = excluded_machines(store)
     own = hours_by_task(store.root, excluded)
-    children = defaultdict(list)
+    children = children_by_parent(data)
     counts = defaultdict(Counter)
-    for task in data:
-        if task.get("pai") and task["tipo"] != "pergunta":
-            children[task["pai"]].append(task)
-
-    def total(task, visited):
-        identifier = task["id"]
-        if identifier in visited or _machine(task.get("maquina")) in excluded:
-            return 0
-        return own.get(identifier, 0) + sum(total(child, visited | {identifier}) for child in children[identifier])
 
     rows, missing_size = [], 0
     for task in data:
@@ -49,7 +67,7 @@ def compare(store):
         if _machine(task.get("maquina")) in excluded:
             group["excluidas"] += 1
             continue
-        hours = round(total(task, set()), 2)
+        hours = round(task_hours(task, own, children, excluded, set()), 2)
         if not hours:
             group["sem_horas"] += 1
             continue

@@ -94,7 +94,7 @@ def find(store, ref, *, cache=None):
     return None
 
 
-def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=None, relatorio=None):
+def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=None, relatorio=None, *, factors=None, reason=None, coverage=None):
     """Aplica a fase à tarefa da issue; devolve None quando não há tarefa para a referência."""
     if fase not in PHASES:
         raise ValueError("Fase inválida: %s; use %s" % (fase, ", ".join(PHASES)))
@@ -105,12 +105,19 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
     roles = tasks.roles()
     data, role = task["data"], roles.get(task["data"].get("coluna"))
     target = _TARGET[fase]
-    changes, unset = {}, []
+    from .calibration import start_fields, start_notice
+    changes, unset = start_fields(factors, reason), []
+    if changes and (fase != "inicio" or role not in ("entrada", "pronto")):
+        raise ValueError("Registre os fatores na fase início, antes de começar a tarefa")
+    if coverage and fase != "integrado":
+        raise ValueError("Informe cobertura no fechamento da tarefa")
     if _RANK.get(role, 0) < _RANK[target] and role != "arquivado":
         changes["coluna"] = tasks.first_column(target)
     if fase == "revisao" and changes:
         changes["proximo_passo"] = "Revisar e integrar o PR" if pr else "Revisar a implementação e abrir o PR"
     if fase == "integrado":
+        if coverage:
+            changes["cobertura_estimativa"] = coverage
         if role != "concluido":
             unset = [k for k in ("proximo_passo", "aguardando") if k in data]
         if relatorio and not (data.get("relatorio_conclusao") or "").strip() and not find_terms(relatorio, store.terms):
@@ -123,8 +130,12 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
     result = dict(id=data["id"], fase=fase, coluna=changes.get("coluna", data["coluna"]), movida=bool(changes.get("coluna")))
     if changes or unset or note:
         tasks.merge_confirmed = fase == "integrado"  # o merge já foi conferido no GitHub
-        tasks.edit(data["id"], changes, unset, note, task["revision"])
+        updated = tasks.edit(data["id"], changes, unset, note, task["revision"])
+        if warning := updated.get("aviso_cobertura"):
+            result["aviso_cobertura"] = warning
     if fase == "inicio":
+        if notice := start_notice(store.get(data["id"])["data"]):
+            result["aviso_estimativa"] = notice
         atomic_write(store.root / "local" / "ativa.json",
                      json.dumps(dict(id=data["id"], desde=now(), origem="issue"), ensure_ascii=False) + "\n")
         if session:

@@ -155,6 +155,31 @@ def proposal(store):
     return proposals
 
 
+def start_fields(factors, reason):
+    if not factors and reason is None:
+        return {}
+    if not factors or not (reason or "").strip():
+        raise ValueError("Informe os fatores e o motivo do Size antes de iniciar")
+    return dict(fatores_estimativa=factors, motivo_estimativa=reason.strip())
+
+
+def coverage_review(store, task):
+    from .estimate import comparable_hours
+    if task.get("tipo") == "pergunta" or task.get("nivel") == "epico":
+        return None
+    if task.get("cobertura_estimativa") == "parcial":
+        return None
+    if comparable_hours(store, task["id"]) <= 0:
+        return "Sem horas elegíveis registradas para confirmar a cobertura."
+    if not task.get("cobertura_estimativa"):
+        return "Há horas registradas, mas falta conferir se cobrem o trabalho."
+
+
+def start_notice(task):
+    if task.get("size") and not (task.get("estimativa") or {}).get("fatores"):
+        return "Faltam fatores na estimativa inicial. Registre-os no Backlog ou no comando de início, antes da execução."
+
+
 def record_estimate(store, task, previous, stamp):
     """Congela a estimativa antes da execução e conserva reestimativas separadas."""
     size = task.get("size")
@@ -164,10 +189,10 @@ def record_estimate(store, task, previous, stamp):
     factors = sorted(set(task.get("fatores_estimativa", [])))
     scope = scope_for(task)
     roles = {column["id"]: column["papel"] for column in store.columns()}
-    before_work = roles.get(task["coluna"]) in ("entrada", "pronto")
+    before_work = roles.get(previous.get("coluna", task["coluna"])) in ("entrada", "pronto")
     if initial:
         task["estimativa"] = initial
-    if not initial and not previous.get("size"):
+    if not initial and (not previous.get("size") or (before_work and factors)):
         task["estimativa"] = dict(size=size, em=stamp, motivo=task.get("motivo_estimativa", ""))
     if (not previous or before_work) and factors and _SCOPE.fullmatch(scope) and not (initial or {}).get("fatores") and task.get("estimativa"):
         result = suggest(store, scope, factors, activate=True, exclude=task["id"])
