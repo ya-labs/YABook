@@ -279,6 +279,7 @@ for (const task of tasks) {
   const badges = find(card, "card-selos")[0];
   result[task.id] = {
     demanda: badges ? find(badges, "card-demanda").map(n => [n.tag, n.textContent, n["aria-label"]]) : [],
+    projeto: badges ? find(badges, "card-projeto").map(n => [n.tag, n.textContent, n["aria-label"]]) : [],
     pai: badges ? find(badges, "card-pai").map(n => n.textContent) : [],
     chave: find(card, "card-chave")[0].textContent,
   };
@@ -297,13 +298,14 @@ process.stdout.write(JSON.stringify(result));
         result = subprocess.run(["node", "-e", script, str(SITE), json.dumps(tasks)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
-        self.assertEqual(actual["chamado"], dict(demanda=[["span", "322628", "Demanda 322628"]], pai=["@3 · 5723"], chave="@5"))
-        self.assertEqual(actual["issue"], dict(demanda=[["button", "322628", "Demanda 322628 · Abrir Chamado"]], pai=["@5"], chave="repo#7"))
+        self.assertEqual(actual["chamado"], dict(projeto=[], demanda=[["span", "322628", "Demanda 322628"]], pai=["@3 · 5723"], chave="@5"))
+        self.assertEqual(actual["issue"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Demanda 322628 · Abrir Chamado"]], pai=["@5"], chave="repo#7"))
         self.assertEqual(actual["propria"]["demanda"], [["span", "1001", "Demanda 1001"]])
         self.assertEqual(actual["solta"]["demanda"], [["button", "322628", "Demanda 322628 · Abrir Chamado"]])
-        self.assertEqual(actual["neta"], dict(demanda=[["button", "322628", "Demanda 322628 · Abrir Chamado"]], pai=["@5"], chave="@4"))
+        self.assertEqual(actual["neta"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Demanda 322628 · Abrir Chamado"]], pai=["@5"], chave="@4"))
         self.assertEqual(actual["projeto"]["demanda"], [])
-        self.assertIn("5723", actual["projeto"]["chave"])
+        self.assertEqual(actual["projeto"]["projeto"], [["span", "5723", "Projeto 5723"]])
+        self.assertEqual(actual["projeto"]["chave"], "@3")
 
     def test_attachment_preview_kinds_csv_and_text_decoding(self):
         script = r'''

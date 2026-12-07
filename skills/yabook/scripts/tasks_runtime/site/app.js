@@ -350,9 +350,11 @@ function codeBadge(kind, code, task, tasks) {
     : h("span", { class: cls, role: "img", title, "aria-label": title }, content);
 }
 
-// A demanda tem rótulo próprio. O rodapé reserva a chave para issue, projeto ou @n.
+// O rodapé omite os códigos já exibidos nos rótulos.
 function cardKey(task, ref, demand) {
-  const code = ref ? ref.full.split("/").pop() : (String(task.codigo) === String(demand) ? null : task.codigo);
+  const inBadge = [demand, task.nivel === "epico" ? task.projeto : null]
+    .some(code => code && String(task.codigo) === String(code));
+  const code = ref ? ref.full.split("/").pop() : (inBadge ? null : task.codigo);
   const number = task.numero ? `@${task.numero}` : null;
   if (!code) return h("span", { class: "card-codigo" }, number || label(task.tipo));
   return [h("span", { class: "card-codigo", title: ref?.full || null }, code),
@@ -426,7 +428,9 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   }
   if (demand) selos.push(codeBadge("demanda", demand, task, tasks));
   const project = cardCode(task, tasks, "projeto");
-  if (project && String(parentCode) !== String(project) && (issueRef(task) || String(task.codigo) !== String(project))) {
+  const ownEpicProject = task.nivel === "epico" && task.projeto;
+  if (project && (ownEpicProject || (String(parentCode) !== String(project)
+    && (issueRef(task) || String(task.codigo) !== String(project))))) {
     selos.push(codeBadge("projeto", project, task, tasks));
   }
   const pending = pendingDependencies(task, tasks);
