@@ -15,6 +15,11 @@ from pathlib import Path, PurePosixPath
 from plugin_sync import package_files, sync_plugin, validate_package
 from memory_runtime.core import read_json, write_json
 
+DOWNLOAD_TIMEOUT = 120
+TRANSIENT_ERROR = re.compile(
+    r"\b(?:HTTP(?:/\d(?:\.\d)?)?\s+(?:408|429|5\d\d)|timeout|timed out|TLS handshake timeout|"
+    r"connection (?:reset|refused|aborted)|temporary failure|unexpected EOF|no such host|"
+    r"network is unreachable|broken pipe)\b", re.IGNORECASE)
 MAX_ARCHIVE = 80 * 1024 * 1024
 MAX_EXPANDED = 160 * 1024 * 1024
 ROOTS = ('.codex-plugin', '.claude-plugin', 'hooks', 'assets', 'skills/yabook', 'plugin.json')
@@ -74,36 +79,73 @@ def gh(*args, **kwargs):
                           timeout=120, stderr=subprocess.PIPE, **kwargs)
 
 
-def download_archive(revision, output):
-    command = ['gh', 'api', '--hostname', 'github.com', 'repos/ya-labs/YABook/tarball/' + revision]
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    def stop():
+class DownloadError(ValueError):
+    def __init__(self, message, *, transient=False):
+        super().__init__(message)
+        self.transient = transient
+
+
+def download_attempt(command, output):
+    with tempfile.TemporaryFile() as stderr:
+        env = dict(os.environ)
+        env.pop('GH_DEBUG', None)
         try:
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=stderr, env=env)
+        except OSError as error:
+            raise DownloadError(f'Não foi possível executar o GitHub CLI: {error.strerror}') from error
+        expired = threading.Event()
+
+        def stop():
+            if process.poll() is None:
+                expired.set()
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+
+        timer = threading.Timer(DOWNLOAD_TIMEOUT, stop)
+        timer.daemon = True
+        timer.start()
+        try:
+            total = 0
+            while chunk := process.stdout.read(1024 * 1024):
+                total += len(chunk)
+                if total > MAX_ARCHIVE:
+                    raise DownloadError('Arquivo remoto excede o limite')
+                output.write(chunk)
+            code = process.wait()
+            if expired.is_set():
+                raise DownloadError(f'Download do pacote remoto excedeu {DOWNLOAD_TIMEOUT:g} segundos', transient=True)
+            if code:
+                stderr.seek(0)
+                detail = stderr.read(4096).decode('utf-8', errors='replace')
+                detail = re.sub(r'https?://[^\s"<>]+', '[URL]', detail)
+                detail = re.sub(r'\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+', '[credencial]', detail)
+                detail = ' '.join(detail.split())[:500]
+                reason = detail or f'GitHub CLI saiu com código {code}'
+                raise DownloadError(f'Não foi possível baixar o pacote remoto: {reason}',
+                                    transient=bool(TRANSIENT_ERROR.search(detail)))
+        finally:
+            timer.cancel()
             if process.poll() is None:
                 process.kill()
-        except ProcessLookupError:
-            pass
-    timer = threading.Timer(120, stop)
-    timer.daemon = True
-    timer.start()
+                process.wait()
+            process.stdout.close()
+
+
+def download_archive(revision, output):
+    command = ['gh', 'api', '--hostname', 'github.com', 'repos/ya-labs/YABook/tarball/' + revision]
     try:
-        total = 0
-        while True:
-            chunk = process.stdout.read(1024 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_ARCHIVE:
-                raise ValueError('Arquivo remoto excede o limite')
-            output.write(chunk)
-        if process.wait() != 0:
-            raise ValueError('Não foi possível baixar o pacote remoto')
-    finally:
-        timer.cancel()
-        if process.poll() is None:
-            process.kill()
-            process.wait()
-        process.stdout.close()
+        download_attempt(command, output)
+    except DownloadError as error:
+        if not error.transient:
+            raise
+        output.seek(0)
+        output.truncate()
+        try:
+            download_attempt(command, output)
+        except DownloadError as retry_error:
+            raise DownloadError(f'{retry_error} (2 tentativas)') from None
 
 
 def update(home=None, apply=False):
@@ -160,4 +202,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(update(apply=args.apply), ensure_ascii=False))
+    try:
+        print(json.dumps(update(apply=args.apply), ensure_ascii=False))
+    except DownloadError as error:
+        parser.exit(1, f'{error}\n')
