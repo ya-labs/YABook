@@ -22,14 +22,17 @@ são `investigacao`, `integracao`, `qa` e `dependencia-externa`. Considere o
 escopo entregue na tarefa, inclusive sua validação. Uma única mensagem ou
 quantidade grande de testes, por si sós, não mudam o Size.
 
-- Em `task add` ou `task edit` no Backlog, registre `--fator-size` (repetível)
-  e `--motivo-size`. O card guarda o Size inicial, a sugestão e a evidência
-  disponível antes do trabalho. Se existir regra ativa no escopo, ofereça o
-  Size da regra como padrão e preserve a escolha explícita da pessoa.
+- Registre `--fator-size` (repetível) e `--motivo-size` em `task add`,
+  `task edit` no Backlog, `task start` ou `task issue --fase inicio`.
+  Para issues, preencha antes de trocar para a branch quando o hook for iniciar
+  a tarefa automaticamente. Preserve a estimativa inicial e a escolha explícita da pessoa.
 - Quando o escopo mudar, use `task edit @n --size N --reestimar "motivo"`.
-  Após concluir, indique `--cobertura-size completa` só quando o apontamento
-  sustentar a avaliação. Caso contrário, use `parcial` ou deixe sem confirmação.
-  O painel separa esses casos do aprendizado.
+- Ao concluir, confira se as horas capturadas e informadas cobrem o trabalho.
+  Use `task issue --fase integrado --cobertura-size completa` ou `parcial`
+  para registrar a conferência na mesma operação. Para uma tarefa sem issue,
+  informe `--cobertura-size` ao editar. Cobertura completa exige horas elegíveis
+  e confirmação explícita. Quando faltarem horas ou confirmação na conclusão de
+  uma tarefa com Size, o histórico aponta o motivo e a cobertura fica sem confirmação.
 - Após cinco resultados comparáveis, a mediana sugere um Size em observação.
   A amostra é específica ao conjunto de fatores e ao escopo. Para ativação
   automática, a pessoa delega aquele recorte com `task calibrar delegar`.

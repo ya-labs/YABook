@@ -7,7 +7,7 @@ const runFile = promisify(execFile);
 
 function isSynchronized(state) {
   const entries = Object.values(state);
-  return entries.length > 0 && entries.every((entry) => entry.status === 'sincronizada');
+  return entries.length > 0 && entries.every((entry) => ['sincronizada', 'versao_local_mais_recente'].includes(entry.status));
 }
 
 async function guardInitial({ initial, offline, decide, retry }) {
@@ -70,7 +70,8 @@ function createServices({ python, scriptsDir, memoryRoot, configFile, updatePlug
   };
   if (updateExtension) services.extensao = async () => {
     const detail = await updateExtension();
-    return { status: detail.status === 'atualizada' ? 'sincronizada' : 'revisao', detail };
+    const status = { atualizada: 'sincronizada', versao_local_mais_recente: 'versao_local_mais_recente' };
+    return { status: status[detail.status] || 'revisao', detail };
   };
   return services;
 }

@@ -21,9 +21,24 @@ AI_FIELDS = (
 )
 
 MODEL_COMMANDS = "Veja o modelo em add --help ou capture --help."
-SESSION_RULE = ("Ao criar tarefa com add ou capture, preencha a descrição no contrato Markdown. " + MODEL_COMMANDS
+TITLE_RULE = "Descreva o trabalho no título. Informe o código do chamado somente em demanda."
+SESSION_RULE = (f"{TITLE_RULE} Ao criar tarefa com add ou capture, preencha a descrição no contrato Markdown. "
+                + MODEL_COMMANDS
                 + " Para estimar Size, consulte task calibrar sugerir por escopo e registre os fatores antes de trabalhar. "
                 "Feedback explícito de Size pode virar regra pelo fluxo de calibração; veja references/task.md.")
+
+
+def validate_title(data, previous=None, *, location=""):
+    previous = previous or {}
+    title = data.get("titulo")
+    demand = str(data.get("demanda") or "")
+    if title == previous.get("titulo") and data.get("demanda") == previous.get("demanda"):
+        return
+    if isinstance(title, str) and demand.isdecimal() and re.search(r"(?<!\w)" + re.escape(demand) + r"(?!\w)", title):
+        prefix = location + "." if location else ""
+        raise ValueError(prefix + "titulo: " + TITLE_RULE)
+
+
 _HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.+)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _FIELD = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])[ \t]+(?:\*\*([^*]+)\*\*|([^:—–]+?)\s*[:—–])[ \t]*(.*)$")

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import calibration, capture, estimate, sheet
+from tasks_runtime import calibration, capture, estimate, issueflow, sheet
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -27,6 +27,33 @@ class EstimateTest(unittest.TestCase):
                  for i in range(count)]
         with (self.root / "horas" / "2026-11-trabalho.jsonl").open("a", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
+
+    def test_start_records_factors_and_closing_requires_coverage_evidence(self):
+        task = self.tasks.add("tarefa", "Entrega", projeto="123", size=2)["id"]
+        self.tasks.start(task, self.root / "local" / "ativa.json",
+                         factors=["integracao"], reason="Validar o fluxo completo")
+        self.assertEqual(self.store.get(task)["data"]["estimativa"]["fatores"], ["integracao"])
+        self.tasks.edit(task, dict(coluna="concluido", cobertura_estimativa="completa"))
+        closed = self.store.get(task)
+        self.assertNotIn("cobertura_estimativa", closed["data"])
+        self.assertIn("Sem horas elegíveis", closed["body"])
+        self.windows(task, 4)
+        self.tasks.edit(task, dict(cobertura_estimativa="completa"))
+        self.assertTrue(estimate.compare(self.store)["amostra"][0]["comparavel"])
+
+    def test_issue_flow_records_factors_and_does_not_assume_coverage(self):
+        ref = "org/repo#41"
+        task = self.tasks.add("issue", "Entrega da issue", issue=[ref], size=1)["id"]
+        issueflow.advance(self.store, self.tasks.cfg, ref, "inicio",
+                          factors=["escopo-claro"], reason="Correção localizada")
+        self.assertEqual(self.store.get(task)["data"]["estimativa"]["fatores"], ["escopo-claro"])
+        self.windows(task, 2)
+        issueflow.advance(self.store, self.tasks.cfg, ref, "integrado")
+        closed = self.store.get(task)
+        self.assertNotIn("cobertura_estimativa", closed["data"])
+        self.assertIn("falta conferir", closed["body"])
+        issueflow.advance(self.store, self.tasks.cfg, ref, "integrado", coverage="parcial")
+        self.assertEqual(self.store.get(task)["data"]["cobertura_estimativa"], "parcial")
 
     def test_groups_concluded_tasks_and_points_outliers(self):
         self.tasks.add("tarefa", "Rápida", coluna="concluido", size=1)

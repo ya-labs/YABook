@@ -804,7 +804,7 @@ def tasks_issue_flow(event, session):
                     created = issueflow.create_from_issue(store, tasks_cfg, ref)
                     if created:
                         result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
-                notice = (result or {}).get("aviso_retroativo", "")
+                notice = " ".join((result or {}).get(key, "") for key in ("aviso_retroativo", "aviso_estimativa")).strip()
                 if created:
                     notice = ("YABook Tasks: tarefa %s criada a partir da issue %s e ativa na sessão. %s"
                               % (created, ref, notice)).strip()

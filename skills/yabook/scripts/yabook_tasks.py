@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from tasks_runtime import epic_context, init as task_init
-from tasks_runtime.description import description_help, description_model
+from tasks_runtime.description import TITLE_RULE, description_help, description_model
 from tasks_runtime.store import TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
@@ -64,10 +64,10 @@ def build_parser():
     add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
                          formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + epic_context.GUIDANCE)
     add.add_argument("--tipo", required=True)
-    add.add_argument("--titulo", required=True)
+    add.add_argument("--titulo", required=True, help=TITLE_RULE)
     edit = sub.add_parser("edit", epilog=epic_context.GUIDANCE)
     edit.add_argument("id")
-    edit.add_argument("--titulo")
+    edit.add_argument("--titulo", help=TITLE_RULE)
     edit.add_argument("--tipo")
     edit.add_argument("--unset", action="append", default=[], help="Remove o campo")
     edit.add_argument("--append", help="Acrescenta linha ao registro da tarefa")
@@ -204,10 +204,11 @@ def build_parser():
     calibrar.add_argument("--fator", action="append", choices=FACTORS, default=[])
     calibrar.add_argument("--size", type=int)
     calibrar.add_argument("--motivo")
-    for command in (add, edit):
+    for command in (add, edit, start, flow):
         command.add_argument("--fator-size", action="append", choices=FACTORS)
         command.add_argument("--motivo-size")
-    edit.add_argument("--cobertura-size", choices=["completa", "parcial"])
+    for command in (edit, flow):
+        command.add_argument("--cobertura-size", choices=["completa", "parcial"])
     edit.add_argument("--reestimar", help="Motivo para reestimar quando o escopo mudou")
 
     split = sub.add_parser("dividir-issues", help="Tarefa com várias issues vira mãe de uma tarefa por issue")
@@ -409,10 +410,12 @@ def run(args):
     if args.command == "start":
         if args.sem_tarefa == bool(args.id):
             raise ValueError("Informe a tarefa ou --sem-tarefa")
+        if args.sem_tarefa and (args.fator_size or args.motivo_size is not None):
+            raise ValueError("Informe uma tarefa para registrar fatores do Size")
         if args.sem_tarefa:  # o hook liga a decisão à sessão ao ver este marcador mudar
             atomic_write(store.root / "local" / "sem-tarefa.json", json.dumps(dict(desde=now()), ensure_ascii=False) + "\n")
             return dict(sem_tarefa=True)
-        return tasks.start(args.id, state)
+        return tasks.start(args.id, state, factors=args.fator_size, reason=args.motivo_size)
     if args.command == "ask":
         options = {"recipient": args.destinatario} if args.destinatario is not None else {}
         return tasks.ask(args.pergunta, args.sobre, sent=args.enviada_em, **options)
@@ -450,13 +453,18 @@ def run(args):
                             schedule_sync=partial(schedule, cfg, args.config))
     if args.command == "issue":
         from tasks_runtime import issueflow
+        if (args.fator_size or args.motivo_size is not None) and args.fase != "inicio":
+            raise ValueError("Informe fatores do Size na fase início")
+        if args.cobertura_size and (args.fase != "integrado" and not (args.pr and not args.fase)
+                                    or args.size_da_issue or (args.criar and not args.fase)):
+            raise ValueError("Informe a cobertura no fechamento da tarefa")
         if args.pr and not args.fase:  # PR integrado: confere no GitHub antes de concluir
             merged = issueflow.merged_pr(args.repo_dir, args.pr)
             if not merged:
                 return dict(id=None, motivo="PR não integrado ou sem issue na branch")
             ref, report = merged
             return issueflow.advance(store, cfg, ref, "integrado", args.registro, "#%s" % args.pr,
-                                     relatorio=report) or dict(id=None, ref=ref)
+                                     relatorio=report, coverage=args.cobertura_size) or dict(id=None, ref=ref)
         ref = args.ref or issueflow.ref_from_branch(args.repo_dir)
         if ref and args.criar and not args.fase:
             return issueflow.register_issue(store, cfg, ref)
@@ -465,7 +473,8 @@ def run(args):
         if not ref or not args.fase:
             raise ValueError("Informe --fase e --ref (ou rode na branch n-descricao de um repositório do GitHub)")
         created = issueflow.create_from_issue(store, cfg, ref) if args.criar else None
-        result = issueflow.advance(store, cfg, ref, args.fase, args.registro, args.pr) or dict(id=None, ref=ref, motivo="Sem tarefa para a issue")
+        result = issueflow.advance(store, cfg, ref, args.fase, args.registro, args.pr, factors=args.fator_size,
+                                   reason=args.motivo_size, coverage=args.cobertura_size) or dict(id=None, ref=ref, motivo="Sem tarefa para a issue")
         return dict(result, criada=created) if created else result
     if args.command == "espelhar":
         from tasks_runtime import mirror
