@@ -32,7 +32,7 @@ class RemoteUpdateTest(unittest.TestCase):
         popen = subprocess.Popen
         scripts = iter([
             "import sys; print('partial'); sys.stderr.write('connection reset by peer'); sys.exit(1)",
-            "print('complete')",
+            "import sys; sys.stdout.buffer.write(b'complete\\n')",
         ])
 
         def launch(command, **kwargs):
