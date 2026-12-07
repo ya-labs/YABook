@@ -28,6 +28,44 @@ def make_archive(path, entries):
 
 
 class RemoteUpdateTest(unittest.TestCase):
+    def test_retries_network_error_with_clean_output(self):
+        popen = subprocess.Popen
+        scripts = iter([
+            "import sys; print('partial'); sys.stderr.write('connection reset by peer'); sys.exit(1)",
+            "import sys; sys.stdout.buffer.write(b'complete\\n')",
+        ])
+
+        def launch(command, **kwargs):
+            return popen([sys.executable, '-c', next(scripts)], **kwargs)
+
+        output = io.BytesIO()
+        with patch.object(update.subprocess, 'Popen', side_effect=launch) as process:
+            update.download_archive('a' * 40, output)
+        self.assertEqual(process.call_count, 2)
+        self.assertEqual(output.getvalue(), b'complete\n')
+
+    def test_reports_permanent_error_without_retry_and_hides_url(self):
+        popen = subprocess.Popen
+        def launch(command, **kwargs):
+            return popen([sys.executable, '-c',
+                          "import sys; sys.exit('HTTP 403 for https://example.com/?secret=value')"], **kwargs)
+
+        with patch.object(update.subprocess, 'Popen', side_effect=launch) as process:
+            with self.assertRaisesRegex(update.DownloadError, r'HTTP 403 for \[URL\]'):
+                update.download_archive('a' * 40, io.BytesIO())
+        self.assertEqual(process.call_count, 1)
+
+    def test_reports_timeout_and_stops_after_second_attempt(self):
+        popen = subprocess.Popen
+        def launch(command, **kwargs):
+            return popen([sys.executable, '-c', 'import time; time.sleep(10)'], **kwargs)
+
+        with patch.object(update, 'DOWNLOAD_TIMEOUT', 0.1), \
+             patch.object(update.subprocess, 'Popen', side_effect=launch) as process:
+            with self.assertRaisesRegex(update.DownloadError, r'excedeu 0.1 segundos .*2 tentativas'):
+                update.download_archive('a' * 40, io.BytesIO())
+        self.assertEqual(process.call_count, 2)
+
     def test_apply_uses_immutable_revision_and_records_verified_installation(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
