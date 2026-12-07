@@ -360,6 +360,16 @@ class Tasks:
             if "dependencias" in (changes or {}) and not self.dependencies_confirmed:
                 dependencies.validate(tree.index_of(self.store.list()), data, task["data"].get("dependencias", []))
             body = task["body"]
+            closing = roles.get(data["coluna"]) == "concluido" and roles.get(task["data"]["coluna"]) != "concluido"
+            confirming = (changes or {}).get("cobertura_estimativa") == "completa"
+            warning = None
+            if (closing and data.get("size")) or confirming:
+                from .calibration import coverage_review
+                if warning := coverage_review(self.store, data):
+                    if data.get("cobertura_estimativa") == "completa":
+                        data.pop("cobertura_estimativa")
+                    if ("— " + warning) not in body:
+                        body = _append_log(body, warning)
             if append:
                 self._check_text(append)
                 body = _append_log(body, append)
@@ -378,7 +388,10 @@ class Tasks:
             started = roles.get(data.get("coluna")) == "ativo" and roles.get(before) != "ativo"
         if started and data.get("pai"):
             self._start_ancestors(data)
-        return dict(id=identifier, revision=revision, coluna=data["coluna"])
+        result = dict(id=identifier, revision=revision, coluna=data["coluna"])
+        if warning:
+            result["aviso_cobertura"] = warning
+        return result
 
     def _start_ancestors(self, data):
         """Item que entra em andamento leva a história e o épico acima, se ainda não começaram.
@@ -422,19 +435,27 @@ class Tasks:
             self._event("arquivar", tarefa=result["id"], motivo=reason)
         return result
 
-    def start(self, identifier, state_path):
+    def start(self, identifier, state_path, *, factors=None, reason=None):
+        from .calibration import start_fields, start_notice
+        fields = start_fields(factors, reason)
         task = self.store.get(identifier)
         if task["data"].get("tipo") == "pergunta":
             raise ValueError("Pergunta não pode ser tarefa ativa")
         role = self.roles().get(task["data"].get("coluna"))
         moved = None
         if role in ("entrada", "pronto"):
-            moved = self.move(identifier, "ativo")["coluna"]
+            moved = self.edit(task["data"]["id"], dict(fields, coluna=self.first_column("ativo")),
+                              expected_revision=task["revision"])["coluna"]
+        elif fields:
+            raise ValueError("Registre os fatores antes de iniciar a tarefa")
         elif role in CLOSED:
             raise ValueError("Tarefa fechada não pode ser ativa; reabra movendo de coluna")
         atomic_write(state_path, json.dumps(dict(id=identifier, desde=now()), ensure_ascii=False) + "\n")
         self._event("iniciar", tarefa=identifier)
-        return dict(id=identifier, movida_para=moved)
+        result = dict(id=identifier, movida_para=moved)
+        if notice := start_notice(self.store.get(identifier)["data"]):
+            result["aviso_estimativa"] = notice
+        return result
 
     def ask(self, question, about=None, *, recipient=DEFAULT_RECIPIENT, sent=None):
         fields = dict(destinatario=question_recipient(recipient))
