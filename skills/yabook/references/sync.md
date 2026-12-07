@@ -52,6 +52,9 @@ somente a entrada YABook do marketplace pessoal e executa os comandos oficiais
 pacote completo. Não edite o cache diretamente. Preserve pacote anterior para
 recuperação; em falha, restaure a entrada e reinstale a origem anterior, verificando
 o resultado. Se a recuperação falhar, reporte explicitamente a pendência.
+Após sucesso, mantenha só o pacote ativo e o anterior imediato (no Claude, o
+backup `.yabook-sync-*` do último sync); os mais antigos saem, e os que não
+puderem ser apagados aparecem em `prune_failed` sem desfazer o sync.
 
 Preserve outros plugins, memória nativa, repositório de memórias e configurações
 do YABook. Plugin desativado ou instalação externa não gerenciada exige resolver

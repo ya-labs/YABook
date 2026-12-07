@@ -48,6 +48,26 @@ class ClaudeAdapterTest(unittest.TestCase):
         result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
         self.assertEqual((result["status"], self.calls), ("synchronized", []))
 
+    def backups(self):
+        return sorted(p for p in self.installed.parent.iterdir() if p.name.startswith(".yabook-sync-"))
+
+    def test_repeated_syncs_keep_only_latest_backup(self):
+        sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        icon = self.source / "assets/yabook-icon.png"
+        for content in (b"segundo", b"terceiro"):
+            icon.write_bytes(content)
+            result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        self.assertEqual(len(result["pruned"]), 1)
+        self.assertEqual(self.backups(), [Path(result["previous"]).parent])
+        self.assertEqual((Path(result["previous"]) / "assets/yabook-icon.png").read_bytes(), b"segundo")
+
+    def test_noop_sync_keeps_existing_backups(self):
+        sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        leftover = self.installed.parent / ".yabook-sync-antigo"
+        (leftover / "previous").mkdir(parents=True)
+        result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        self.assertEqual((result["status"], self.backups()), ("synchronized", [leftover]))
+
     def test_installation_in_use_reports_blocked_and_keeps_package(self):
         sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
         old = (self.installed / "assets/yabook-icon.png").read_bytes()

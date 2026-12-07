@@ -1,6 +1,7 @@
 """Comparação do pacote e atualização pelo host, com recuperação da instalação."""
 import json
 import re
+import shutil
 from pathlib import Path
 
 # Manifesto legado do Codex: o formato Agent Plugins (plugin.json na raiz com $schema)
@@ -73,6 +74,24 @@ def compare(source, installed, previous=False):
     return dict(status="outdated" if wanted != actual else "synchronized",
                 changed=sorted(k for k in wanted.keys() & actual.keys() if wanted[k] != actual[k]),
                 missing=sorted(wanted.keys() - actual.keys()), extra=sorted(actual.keys() - wanted.keys()))
+
+
+def prune(parent, keep, managed):
+    """Remove cópias antigas criadas pelo sync, exceto as de `keep`.
+
+    Só roda depois de um sync validado; falha ao apagar (pasta em uso no Windows)
+    não desfaz o sync e fica no relatório para a próxima tentativa.
+    """
+    pruned, failed = [], []
+    for path in sorted(Path(parent).iterdir()):
+        if path.name in keep or path.is_symlink() or not path.is_dir() or not managed(path.name):
+            continue
+        try:
+            shutil.rmtree(path)
+            pruned.append(path.name)
+        except OSError:
+            failed.append(path.name)
+    return dict(pruned=pruned, prune_failed=failed)
 
 
 

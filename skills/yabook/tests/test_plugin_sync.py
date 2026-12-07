@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from memory_runtime.core import read_json, write_json
@@ -86,7 +87,38 @@ class PluginSyncTest(unittest.TestCase):
         sync_codex(self.source, self.installed, self.home, True, self.host)
         self.assertEqual(calls, self.calls)
 
+    def old_package(self, name="0123456789abcdef"):
+        package = self.old.parent / name
+        shutil.copytree(self.old, package)
+        return package
+
+    def test_update_keeps_only_active_and_previous_packages(self):
+        older, foreign = self.old_package(), self.old.parent / "outra-pasta"
+        foreign.mkdir()
+        self.change()
+        result = sync_codex(self.source, self.installed, self.home, True, self.host)
+        active = Path(result["package"])
+        self.assertEqual((result["pruned"], result["prune_failed"]), ([older.name], []))
+        self.assertEqual(sorted(p.name for p in self.old.parent.iterdir()),
+                         sorted([active.name, self.old.name, foreign.name]))
+
+    def test_package_in_use_stays_and_is_reported(self):
+        older = self.old_package()
+        self.change()
+        original = shutil.rmtree
+
+        def in_use(path, *args, **kwargs):
+            if Path(path) == older:
+                raise PermissionError(13, "Acesso negado")
+            return original(path, *args, **kwargs)
+
+        with patch("plugin_sync.shutil.rmtree", in_use):
+            result = sync_codex(self.source, self.installed, self.home, True, self.host)
+        self.assertEqual((result["status"], result["pruned"], result["prune_failed"]), ("updated", [], [older.name]))
+        self.assertTrue(older.exists())
+
     def test_failed_install_restores_old_package_and_registry(self):
+        older = self.old_package()
         self.change()
         failed = False
 
@@ -102,6 +134,7 @@ class PluginSyncTest(unittest.TestCase):
         self.assertEqual(compare(self.old, self.installed)["status"], "synchronized")
         entry = next(p for p in read_json(self.registry)["plugins"] if p["name"] == "yabook")
         self.assertEqual((self.home / entry["source"]["path"]).resolve(), self.old)
+        self.assertTrue(older.exists())
 
     def test_incomplete_source_cannot_touch_installation(self):
         (self.source / "hooks/hooks.json").unlink()
