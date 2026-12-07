@@ -23,7 +23,7 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
     // A extensão carregada identifica a versão no perfil atual sem consultar o perfil padrão pela CLI.
     if (release.versionParts(loadedVersion)) {
       const plan = release.plan(loadedVersion, await listReleases());
-      if (plan.status === 'atualizada') return plan;
+      if (['atualizada', 'versao_local_mais_recente'].includes(plan.status)) return plan;
     }
     return { status: 'revisao', reason: 'Confirme o perfil padrão do VS Code antes de atualizar a extensão' };
   }

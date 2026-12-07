@@ -580,7 +580,7 @@ function activate(context) {
       syncInitial = syncController.sync();
       syncInitial.then((state) => {
         for (const [component, entry] of Object.entries(state)) {
-          if (entry.status === 'sincronizada') syncOffline[component] = false;
+          if (syncLib.isSynchronized({ [component]: entry })) syncOffline[component] = false;
         }
         refreshSyncPanel();
       });
