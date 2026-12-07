@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from host_claude import marketplace_root, sync_claude
+from host_claude import find_claude, marketplace_root, sync_claude
 from host_directory import MARKER
 from memory_runtime.core import read_json
 from plugin_sync import sync_plugin
@@ -81,6 +81,50 @@ class ClaudeAdapterTest(unittest.TestCase):
         manifest.write_text('{"name": "outro"}', encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "outro instalador"):
             sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+
+
+class FindClaudeTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.addCleanup(patch.stopall)
+        patch("host_claude.shutil.which", return_value=None).start()
+
+    def extension(self, folder, name):
+        binary = self.home / ".vscode/extensions" / folder / "resources/native-binary" / name
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"")
+        return binary
+
+    def found(self, name):
+        with patch("host_claude.EXTENSION_BINARY", name):
+            result = find_claude(self.home)
+        return Path(result) if result else None
+
+    def test_path_wins_over_extension(self):
+        self.extension("anthropic.claude-code-2.1.337-win32-x64", "claude.exe")
+        with patch("host_claude.shutil.which", return_value="C:/bin/claude.exe"):
+            self.assertEqual(find_claude(self.home), "C:/bin/claude.exe")
+
+    def test_windows_extension_brings_exe(self):
+        expected = self.extension("anthropic.claude-code-2.1.337-win32-x64", "claude.exe")
+        self.assertEqual(self.found("claude.exe"), expected)
+
+    def test_unix_extension_brings_binary_without_suffix(self):
+        expected = self.extension("anthropic.claude-code-2.1.337-linux-x64", "claude")
+        self.assertEqual(self.found("claude"), expected)
+        self.assertIsNone(self.found("claude.exe"))
+
+    def test_newest_extension_compares_versions_as_numbers(self):
+        self.extension("anthropic.claude-code-2.1.99-win32-x64", "claude.exe")
+        newest = self.extension("anthropic.claude-code-2.1.337-win32-x64", "claude.exe")
+        self.assertEqual(self.found("claude.exe"), newest)
+
+    def test_without_path_or_extension_finds_nothing(self):
+        self.assertIsNone(self.found("claude.exe"))
+        self.extension("anthropic.claude-code-2.1.337-win32-x64", "outro.exe")
+        self.assertIsNone(self.found("claude.exe"))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 """Adaptador Claude Code: marketplace local gerenciado e comandos oficiais `claude plugin`."""
 import glob
 import json
+import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,6 +12,8 @@ from plugin_sync import compare, validate_package
 
 MARKETPLACE = "yabook-local"
 SELECTOR = "yabook@" + MARKETPLACE
+# A extensão do VS Code traz claude.exe no Windows e claude nos demais sistemas.
+EXTENSION_BINARY = "claude.exe" if os.name == "nt" else "claude"
 
 
 def marketplace_root(home):
@@ -20,13 +24,20 @@ def owns_destination(installed, home):
     return Path(installed).expanduser().resolve() == marketplace_root(home) / "plugins/yabook"
 
 
-def find_claude():
+def extension_version(path):
+    """Versão numérica da pasta da extensão: 2.1.337 vem depois de 2.1.99."""
+    match = re.search(r"anthropic\.claude-code-(\d+(?:\.\d+)*)", Path(path).as_posix())
+    return tuple(int(part) for part in match.group(1).split(".")) if match else ()
+
+
+def find_claude(home=None):
     """Executável no PATH ou o binário da extensão do VS Code (versão mais recente)."""
     found = shutil.which("claude")
     if found:
         return found
-    candidates = sorted(glob.glob(str(Path.home() / ".vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude")))
-    return candidates[-1] if candidates else None
+    pattern = Path(home or Path.home()).expanduser() / ".vscode/extensions/anthropic.claude-code-*/resources/native-binary"
+    candidates = [path for path in glob.glob(str(pattern / EXTENSION_BINARY)) if Path(path).is_file()]
+    return max(candidates, key=extension_version) if candidates else None
 
 
 def run_claude(arguments):
