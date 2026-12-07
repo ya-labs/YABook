@@ -82,10 +82,10 @@ class BatchTest(unittest.TestCase):
         work = self.store.get("demanda-1001")
         self.assertEqual(work["data"]["descricao"], description_model())
         self.assertIn("Publicado e validado", work["body"])
-        self.assertIn("Base de homologação X", (self.confidential / "tarefas" / "demanda-1002.md").read_text())
+        self.assertIn("Base de homologação X", (self.confidential / "tarefas" / "demanda-1002.md").read_text(encoding="utf-8"))
         self.assertNotIn("homologação X", self.store.get("demanda-1002")["body"])
-        self.assertEqual(json.loads((self.root / "local" / "ativa.json").read_text())["id"], "demanda-1002")
-        hours = [json.loads(l) for l in (self.root / "horas" / "2026-11-trabalho.jsonl").read_text().splitlines()]
+        self.assertEqual(json.loads((self.root / "local" / "ativa.json").read_text(encoding="utf-8"))["id"], "demanda-1002")
+        hours = [json.loads(l) for l in (self.root / "horas" / "2026-11-trabalho.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual((hours[0]["tarefa"], hours[0]["horas"], hours[0]["data"]), ("demanda-1002", 3.0, "2026-11-10"))
         captured = [e for e in events.read_all(self.root) if e["acao"] == "capturar"]
         self.assertEqual(len(captured), 1)
@@ -98,7 +98,7 @@ class BatchTest(unittest.TestCase):
         plan = self.capture.plan(batch)
         self.assertEqual(plan["horas"][0]["horas"], 80 / 60)
         self.capture.apply(batch, plan["approval_hash"])
-        line = (self.root / "horas" / "2026-11-trabalho.jsonl").read_text().splitlines()[0]
+        line = (self.root / "horas" / "2026-11-trabalho.jsonl").read_text(encoding="utf-8").splitlines()[0]
         entry = json.loads(line)
         self.assertEqual((entry["inicio"], entry["fim"], entry["horas"]), ("10:40", "12:00", 80 / 60))
 
@@ -111,7 +111,7 @@ class BatchTest(unittest.TestCase):
         self.capture.apply(conversation())
         self.assertEqual(self.ids(), before)
         self.assertEqual(self.store.get("demanda-1001")["body"].count("Publicado e validado"), 1)
-        self.assertEqual((self.confidential / "tarefas" / "demanda-1002.md").read_text().count("homologação X"), 1)
+        self.assertEqual((self.confidential / "tarefas" / "demanda-1002.md").read_text(encoding="utf-8").count("homologação X"), 1)
 
     def test_matches_existing_tasks_by_issue_code_and_title(self):
         tasks = Tasks(self.store, self.cfg)
@@ -186,13 +186,13 @@ class CaptureCliTest(unittest.TestCase):
         scaffold(self.root)
         self.config = self.base / "cfg.json"
         self.batch = self.base / "lote.json"
-        self.batch.write_text(json.dumps(dict(itens=[new_item("tarefa", "Nova", chave="n")], ativa="n")))
+        self.batch.write_text(json.dumps(dict(itens=[new_item("tarefa", "Nova", chave="n")], ativa="n")), encoding="utf-8")
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def cli(self, policy, *argv):
-        self.config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho", policy=policy))))
+        self.config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho", policy=policy))), encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = yabook_tasks.main(["--config", str(self.config), *argv])
@@ -214,7 +214,7 @@ class CaptureCliTest(unittest.TestCase):
 
     def test_out_of_contract_new_item_refuses_preview_and_apply(self):
         self.batch.write_text(json.dumps(dict(itens=[new_item("tarefa", "Válida"),
-                                                     new_item("tarefa", "Livre", descricao="Um parágrafo.")])))
+                                                     new_item("tarefa", "Livre", descricao="Um parágrafo.")])), encoding="utf-8")
 
         for flags in ((), ("--apply",)):
             with self.subTest(flags=flags):
@@ -228,7 +228,7 @@ class CaptureCliTest(unittest.TestCase):
 
     def test_existing_task_still_accepts_capture_of_other_fields(self):
         task = Tasks(TaskStore(self.root)).add("tarefa", "Antiga", descricao="Descrição antiga.")["id"]
-        self.batch.write_text(json.dumps(dict(itens=[dict(tipo="tarefa", id=task, registro="Atualizada")])))
+        self.batch.write_text(json.dumps(dict(itens=[dict(tipo="tarefa", id=task, registro="Atualizada")])), encoding="utf-8")
 
         code, result = self.cli("automatic", "capture", "--input", str(self.batch), "--apply")
         self.assertEqual((code, result["atualizadas"]), (0, [task]))
@@ -236,7 +236,7 @@ class CaptureCliTest(unittest.TestCase):
 
     def test_incomplete_new_item_rejects_the_batch_in_preview_and_apply(self):
         incomplete = dict(tipo="tarefa", titulo="Nova", registro="Corrigir o filtro de vendas")
-        self.batch.write_text(json.dumps(dict(itens=[new_item("tarefa", "Válida"), incomplete])))
+        self.batch.write_text(json.dumps(dict(itens=[new_item("tarefa", "Válida"), incomplete])), encoding="utf-8")
         for flags in ((), ("--apply",)):
             with self.subTest(flags=flags):
                 code, result = self.cli("automatic", "capture", "--input", str(self.batch), *flags)
@@ -313,12 +313,12 @@ class HookCaptureTest(unittest.TestCase):
 
     def test_capture_apply_binds_active_task_and_prompt_reaches_signal(self):
         batch = self.base / "lote.json"
-        batch.write_text(json.dumps(dict(itens=[new_item("demanda", "Ajuste", demanda="1001", chave="d")], ativa="d")))
+        batch.write_text(json.dumps(dict(itens=[new_item("demanda", "Ajuste", demanda="1001", chave="d")], ativa="d")), encoding="utf-8")
         script = str(Path(hook.__file__).with_name("yabook_tasks.py"))
         # Caminhos citados: o hook lê o comando como o Bash, e a barra invertida do Windows é escape.
         command = "python3 %s --config %s capture --input %s --apply" % tuple(
             shlex.quote(str(path)) for path in (script, hook.config_path(), batch))
-        completed = subprocess.run(shlex.split(command), check=True, capture_output=True, text=True)
+        completed = subprocess.run(shlex.split(command), check=True, capture_output=True, text=True, encoding="utf-8")
         # Uma ação simultânea pode mudar a ativa global antes do hook da captura.
         store = TaskStore(self.root)
         other = Tasks(store).add("tarefa", "Outra")

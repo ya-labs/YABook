@@ -57,7 +57,7 @@ class OwnTypeCodeTest(unittest.TestCase):
         self.assertEqual(len(plan["avisos"]), 1)
         self.assertIn("projeto 1002", plan["avisos"][0])
         config = Path(self.tmp.name) / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = yabook_tasks.main(["--config", str(config), "add", "--tipo", "demanda", "--titulo", "X",

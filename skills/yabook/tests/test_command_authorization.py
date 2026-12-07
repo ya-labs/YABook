@@ -161,7 +161,7 @@ class CommandAuthorizationTest(unittest.TestCase):
         self.assertFalse(self.denied(state, "gh issue create --title x"))
         self.assertFalse(self.denied(state, "git switch -c 184-ajuste"))
         self.assertFalse(self.denied(state, name="Edit", args={"file_path": "x.py"}))
-        reference = (Path(__file__).resolve().parents[1] / "references/dev.md").read_text()
+        reference = (Path(__file__).resolve().parents[1] / "references/dev.md").read_text(encoding="utf-8")
         for text in ("crie-a", "sem exigir `do issue`", "sem pedir `do branch`", "Reutilize issue existente"):
             self.assertIn(text, reference)
         self.assertIn("criar commit", reference)
@@ -180,12 +180,12 @@ class CommandAuthorizationTest(unittest.TestCase):
         cli = Path(__file__).resolve().parents[1] / "scripts/yabook_memory.py"
         before = {p.relative_to(self.memory): p.read_bytes() for p in self.memory.rglob("*") if p.is_file()}
         call = [sys.executable, "-B", str(cli), "--root", str(self.memory), "clean-check"]
-        result = subprocess.run(call, text=True, capture_output=True)
+        result = subprocess.run(call, text=True, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         json.loads(result.stdout)
         after = {p.relative_to(self.memory): p.read_bytes() for p in self.memory.rglob("*") if p.is_file()}
         self.assertEqual(before, after)
-        result = subprocess.run(call + ["--save-before"], text=True, capture_output=True)
+        result = subprocess.run(call + ["--save-before"], text=True, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.memory / ".yabook-local/clean-check.json").is_file())
 

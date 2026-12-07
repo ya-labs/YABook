@@ -75,9 +75,9 @@ class InitTest(unittest.TestCase):
         self.assertEqual(cfg["machine"], "trabalho")
         self.assertEqual(cfg["terms"], str(terms.resolve()))
         self.assertTrue(is_data_repo(root))
-        hooks = subprocess.run(["git", "-C", str(root), "config", "core.hooksPath"], capture_output=True, text=True)
+        hooks = subprocess.run(["git", "-C", str(root), "config", "core.hooksPath"], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(hooks.stdout.strip(), ".githooks")
-        tracked = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True).stdout
+        tracked = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True, encoding="utf-8").stdout
         self.assertNotIn("local/", tracked)
         self.assertIn(".githooks/pre-commit", tracked)
 

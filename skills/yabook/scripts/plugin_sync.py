@@ -105,5 +105,5 @@ def sync_plugin(source, installed, home, apply=False, adapter="auto"):
     from memory_runtime.file_lock import file_lock
     lock = Path(home).expanduser().resolve() / '.local/share/yabook/locks/plugin-update.lock'
     lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open('a') as stream, file_lock(stream):
+    with lock.open('a', encoding="utf-8") as stream, file_lock(stream):
         return dispatch()

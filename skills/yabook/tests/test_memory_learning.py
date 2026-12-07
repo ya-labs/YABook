@@ -183,7 +183,7 @@ class LearningTest(unittest.TestCase):
         self.assertEqual(result["publication"]["status"], "published")
         self.assertEqual(git(self.vault.root, "rev-list", "--count", "HEAD").stdout.strip(), "2")
         self.assertFalse(git(self.vault.root, "status", "--porcelain").stdout.strip())
-        (self.vault.root / "unrelated.txt").write_text("preservar")
+        (self.vault.root / "unrelated.txt").write_text("preservar", encoding="utf-8")
         self.payload["changes"][0]["value"]["content"] = "Novo complemento"
         with self.assertRaisesRegex(ValueError, "Alterações independentes"):
             self.run_learning()
@@ -199,7 +199,7 @@ class LearningTest(unittest.TestCase):
         git(self.root, "init", "--bare", str(remote))
         git(self.vault.root, "remote", "add", "origin", str(remote))
         lock = self.vault.root / ".git/index.lock"
-        lock.write_text("")  # .git protegido como no sandbox do agente
+        lock.write_text("", encoding="utf-8")  # .git protegido como no sandbox do agente
         first = self.run_learning()
         self.assertEqual((first["status"], first["publication"]["status"]), ("memory_updated", "pending_commit"))
         payload = copy.deepcopy(self.payload)

@@ -29,12 +29,12 @@ class MemoryFileLockTest(unittest.TestCase):
             env = dict(os.environ, PYTHONPATH=str(SCRIPTS))
             process = None
             try:
-                with path.open("a") as stream:
+                with path.open("a", encoding="utf-8") as stream:
                     with self.assertRaisesRegex(RuntimeError, "release"):
                         with file_lock(stream):
                             process = subprocess.Popen([sys.executable, "-c", script, str(path)],
                                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                                       text=True, env=env)
+                                                       text=True, env=env, encoding="utf-8")
                             time.sleep(0.4)
                             self.assertIsNone(process.poll())
                             raise RuntimeError("release")

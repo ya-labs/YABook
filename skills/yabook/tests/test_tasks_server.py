@@ -207,7 +207,7 @@ class ServerTest(unittest.TestCase):
 
     def test_cli_board_output(self):
         config = self.base / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = yabook_tasks.main(["--config", str(config), "board", "--output", str(self.base / "copia.html")])

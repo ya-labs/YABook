@@ -47,12 +47,12 @@ class HooksTest(unittest.TestCase):
         with patch("memory_runtime.retrieval.retrieve", side_effect=ValueError("Transação interrompida")):
             hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="checklist do supervisor não chega"))
         hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "git push --force"}))
-        rows = [json.loads(line) for line in stats.read_text().splitlines()]
+        rows = [json.loads(line) for line in stats.read_text(encoding="utf-8").splitlines()]
         failure = next(r for r in rows if r["event"] == "UserPromptSubmit")
         self.assertEqual((failure["result"], failure["error"]), ("erro", "ValueError: Transação interrompida"))
         self.assertIn(failure["host"], ("claude", "codex", "unknown"))
         self.assertEqual(next(r for r in rows if r["event"] == "PreToolUse")["result"], "deny")
-        self.assertNotIn("supervisor", stats.read_text())  # o texto do prompt não vai para o log
+        self.assertNotIn("supervisor", stats.read_text(encoding="utf-8"))  # o texto do prompt não vai para o log
 
     def test_auto_releases_every_hook_lock(self):
         def denied(command):
@@ -171,7 +171,7 @@ class HooksTest(unittest.TestCase):
             hook.run(dict(self.event, hook_event_name="SessionStart", source="compact"))
             self.assertIn("additionalContext", hook.run(event)["hookSpecificOutput"])
         self.git.start()
-        stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text().splitlines()
+        stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertTrue(any('"PreToolUse"' in line for line in stats))
 
     def test_short_continuation_skips_memory_lookup(self):

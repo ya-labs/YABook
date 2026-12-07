@@ -5,7 +5,7 @@ import subprocess
 
 def run(*args, check=True, timeout=60, cwd=None):
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd, encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Tempo esgotado em " + args[0] + "; verificar rede e repetir") from exc
     if check and result.returncode:

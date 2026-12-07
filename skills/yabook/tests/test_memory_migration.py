@@ -20,7 +20,7 @@ class MigrationTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.source = self.root / "native"
         self.source.mkdir()
-        (self.source / "MEMORY.md").write_text("linha 1\nlinha 2\nlinha 3\nlinha 4\nlinha 5\n")
+        (self.source / "MEMORY.md").write_text("linha 1\nlinha 2\nlinha 3\nlinha 4\nlinha 5\n", encoding="utf-8")
         self.state = self.root / "checkpoint.json"
         start("any-agent", self.source, self.state, 2)
 
@@ -32,7 +32,7 @@ class MigrationTest(unittest.TestCase):
     def test_reads_every_line_and_resumes_without_repeating_review(self):
         state = read_json(self.state)
         text = "".join(block(state, b["id"])["text"] for b in state["blocks"])
-        self.assertEqual(text, (self.source / "MEMORY.md").read_text())
+        self.assertEqual(text, (self.source / "MEMORY.md").read_text(encoding="utf-8"))
         self.review(state["blocks"][0]["id"])
         report = start("any-agent", self.source, self.state, 2)
         self.assertEqual(report["counts"]["discarded"], 1)
@@ -41,12 +41,12 @@ class MigrationTest(unittest.TestCase):
 
     def test_source_changes_invalidate_only_changed_files(self):
         second = self.source / "other.md"
-        second.write_text("outra memória")
+        second.write_text("outra memória", encoding="utf-8")
         start("any-agent", self.source, self.state, 2)
         state = read_json(self.state)
         for b in state["blocks"]:
             self.review(b["id"])
-        (self.source / "MEMORY.md").write_text("alterada")
+        (self.source / "MEMORY.md").write_text("alterada", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Origem mudou"):
             coverage(read_json(self.state))
         report = start("any-agent", self.source, self.state, 2)
@@ -54,7 +54,7 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(report["counts"]["unreviewed"], 1)
 
     def test_secret_is_never_returned_and_requires_exclusion(self):
-        (self.source / "secret.md").write_text("sk-" + "x" * 30)
+        (self.source / "secret.md").write_text("sk-" + "x" * 30, encoding="utf-8")
         start("any-agent", self.source, self.state, 2)
         state = read_json(self.state)
         secret = next(b for b in state["blocks"] if b["status"] == "sensitive")
@@ -90,7 +90,7 @@ class MigrationTest(unittest.TestCase):
     def test_state_cannot_pollute_origin_and_large_files_are_not_skipped(self):
         with self.assertRaises(ValueError):
             start("any-agent", self.source, self.source / "progress.json")
-        (self.source / "large.md").write_text("x" * 1_000_001)
+        (self.source / "large.md").write_text("x" * 1_000_001, encoding="utf-8")
         report = start("any-agent", self.source, self.state, 2)
         state = read_json(self.state)
         large = next(b for b in state["blocks"] if b["path"].endswith("large.md"))

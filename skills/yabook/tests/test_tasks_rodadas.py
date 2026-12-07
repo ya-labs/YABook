@@ -18,7 +18,7 @@ class RoundTest(unittest.TestCase):
         self.root = Path(self.tmp.name) / "dados"
         scaffold(self.root)
         quadro = self.root / "quadro.yml"
-        quadro.write_text(quadro.read_text().replace("  - {id: testes, nome: Testes, papel: validacao}\n", COLUMNS))
+        quadro.write_text(quadro.read_text(encoding="utf-8").replace("  - {id: testes, nome: Testes, papel: validacao}\n", COLUMNS), encoding="utf-8")
         self.store = TaskStore(self.root)
         self.tasks = Tasks(self.store, dict(machine="trabalho"), merge_checker=lambda ref: True)
         self.tasks.add("tarefa", "Chamado", coluna="andamento")

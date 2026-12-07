@@ -259,6 +259,6 @@ class TimezoneFallbackTest(unittest.TestCase):
             "print(SAO_PAULO.utcoffset(None).total_seconds(), ZONE.utcoffset(None).total_seconds())\n"
         )
         scripts = Path(__file__).resolve().parents[1] / "scripts"
-        result = subprocess.run([sys.executable, "-c", code, str(scripts)], capture_output=True, text=True)
+        result = subprocess.run([sys.executable, "-c", code, str(scripts)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.split(), ["-10800.0", "-10800.0"])

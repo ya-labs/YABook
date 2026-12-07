@@ -49,7 +49,7 @@ def config():
 
 
 def git(cwd, *args):
-    result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=8)
+    result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=8, encoding="utf-8", errors="replace")
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -1186,4 +1186,6 @@ def main(argv=None, stream=None):
 
 
 if __name__ == "__main__":
+    from stdio_utf8 import utf8_stdio
+    utf8_stdio()
     sys.exit(main())

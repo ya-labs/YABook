@@ -35,7 +35,7 @@ class IntegrationTest(unittest.TestCase):
     def test_changed_approved_file_cannot_be_committed_on_retry(self):
         with tempfile.TemporaryDirectory() as d:
             v,p,_,_=self.fixture(d);v.apply(p["id"],p["approval_hash"])
-            path=v.path("records","R1");entry=json.loads(path.read_text());entry["content"]="Alterado";write_json(path,entry)
+            path=v.path("records","R1");entry=json.loads(path.read_text(encoding="utf-8"));entry["content"]="Alterado";write_json(path,entry)
             with self.assertRaises(ValueError):publish(v)
             self.assertFalse(git(v.root,"diff","--cached","--name-only").stdout.strip())
 
@@ -53,7 +53,7 @@ class IntegrationTest(unittest.TestCase):
                 if args==("remote","get-url","origin"):
                     return subprocess.CompletedProcess(args,0,"https://github.com/demo/YABook-memory-demo.git\n","")
                 return actual_git(root,*args,**kwargs)
-            with patch("memory_runtime.gitstore.run",side_effect=lambda *args,**kwargs: remote_run(*args,**kwargs) if args[0]=="gh" else subprocess.run(args,capture_output=True,text=True)),patch("memory_runtime.gitstore.git",side_effect=mapped_git):
+            with patch("memory_runtime.gitstore.run",side_effect=lambda *args,**kwargs: remote_run(*args,**kwargs) if args[0]=="gh" else subprocess.run(args,capture_output=True,text=True, encoding="utf-8")),patch("memory_runtime.gitstore.git",side_effect=mapped_git):
                 result=init_apply(plan,plan["approval_hash"],curated,Path(d)/"config.json")
             self.assertEqual(result["status"],"unchanged")
             self.assertEqual(next(v.entries())["revision"],1)

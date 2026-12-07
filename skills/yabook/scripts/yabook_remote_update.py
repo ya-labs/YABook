@@ -155,6 +155,8 @@ def update(home=None, apply=False):
 
 
 if __name__ == '__main__':
+    from stdio_utf8 import utf8_stdio
+    utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()

@@ -13,7 +13,7 @@ DECISIONS = {"migrated", "consolidated", "kept", "discarded", "pending"}
 def state_lock(path):
     path = Path(path).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with Path(str(path) + ".lock").open("a") as stream, file_lock(stream):
+    with Path(str(path) + ".lock").open("a", encoding="utf-8") as stream, file_lock(stream):
         yield
 
 

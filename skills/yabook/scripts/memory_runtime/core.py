@@ -175,7 +175,7 @@ class Vault:
                 yield
                 return
             self.local.mkdir(parents=True, exist_ok=True)
-            with (self.local / "lock").open("a") as stream, file_lock(stream):
+            with (self.local / "lock").open("a", encoding="utf-8") as stream, file_lock(stream):
                 self._lock_depth += 1
                 try:
                     yield
@@ -187,7 +187,7 @@ class Vault:
             # Leitura compartilha a trava existente, sem criar diretório/arquivo.
             lock = self.local / "lock"
             try:
-                stream = lock.open("r")
+                stream = lock.open("r", encoding="utf-8")
             except FileNotFoundError:
                 try:
                     data = self._snapshot()

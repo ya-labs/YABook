@@ -93,8 +93,8 @@ class StructureTest(unittest.TestCase):
         self.assertEqual((unrelated.read_bytes(), unrelated.stat().st_mtime_ns), before)
         self.assertNotIn("views/topics/U.md", receipt["paths"])
         self.assertIn("views/topics/T.md", receipt["paths"])
-        self.assertIn("precisa ser revisto", (self.v.root / "views/topics/T.md").read_text())
-        self.assertNotIn("Uma operação de exemplo", (self.v.root / "views/topics/T.md").read_text())
+        self.assertIn("precisa ser revisto", (self.v.root / "views/topics/T.md").read_text(encoding="utf-8"))
+        self.assertNotIn("Uma operação de exemplo", (self.v.root / "views/topics/T.md").read_text(encoding="utf-8"))
 
     def test_parent_cycles_and_cross_project_references_are_rejected(self):
         for value in (dict(self.items["P"][1], parent="T"), dict(self.items["R"][1], project_id="missing")):

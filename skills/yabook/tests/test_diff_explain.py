@@ -26,7 +26,7 @@ class DiffExplainTest(unittest.TestCase):
         self.session.record(source, source)
         # b vira B, c some (blocos adjacentes se unem); g ganha linha nova depois (bloco separado).
         source.write_bytes("\n".join(["a", "B", "d", "e", "f", "g", "ação", "h"]).encode("latin-1") + b"\n")
-        removed = self.root / "velho.txt"; removed.write_text("x\ny\n")
+        removed = self.root / "velho.txt"; removed.write_text("x\ny\n", encoding="utf-8")
         self.session.record(removed, removed); removed.unlink()
         self.data = store.read_manifest(self.session.folder)
 

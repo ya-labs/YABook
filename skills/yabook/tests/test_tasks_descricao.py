@@ -19,9 +19,9 @@ class DescriptionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "dados"
         scaffold(self.root)
-        (self.root / "quadro.yml").write_text((self.root / "quadro.yml").read_text().replace(
+        (self.root / "quadro.yml").write_text((self.root / "quadro.yml").read_text(encoding="utf-8").replace(
             "  - {id: testes, nome: Testes, papel: validacao}\n",
-            "  - {id: testes, nome: Testes, papel: validacao}\n  - {id: qa, nome: Validação QA, papel: validacao}\n"))
+            "  - {id: testes, nome: Testes, papel: validacao}\n  - {id: qa, nome: Validação QA, papel: validacao}\n"), encoding="utf-8")
         self.store = TaskStore(self.root)
         self.tasks = Tasks(self.store, dict(machine="trabalho"))
 
@@ -30,7 +30,7 @@ class DescriptionTest(unittest.TestCase):
 
     def test_description_in_cli_brief_and_site_editing(self):
         config = Path(self.tmp.name) / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
         description = description_model().replace("O que precisa ser feito.", "Bloquear pedidos por dia da semana no app.")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -44,7 +44,7 @@ class DescriptionTest(unittest.TestCase):
 
     def test_cli_add_refuses_missing_fields(self):
         config = Path(self.tmp.name) / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
         cases = [(("--size", "1"), "descricao"), (("--size", "1", "--descricao", "  "), "descricao"),
                  (("--descricao", "Escopo"), "size")]
         for flags, field in cases:
@@ -56,7 +56,7 @@ class DescriptionTest(unittest.TestCase):
 
     def test_cli_accepts_package_model_with_colons_inside_bold_fields(self):
         config = Path(self.tmp.name) / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
         description = description_model(package=True).replace("** — ", ":** ")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = yabook_tasks.main(["--config", str(config), "add", "--tipo", "issue", "--titulo", "Pacote",
@@ -66,7 +66,7 @@ class DescriptionTest(unittest.TestCase):
 
     def test_cli_refuses_free_text_identifying_missing_sections(self):
         config = Path(self.tmp.name) / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = yabook_tasks.main(["--config", str(config), "add", "--tipo", "tarefa", "--titulo", "Nova",
                                      "--descricao", "Um parágrafo sem contrato.", "--size", "1"])

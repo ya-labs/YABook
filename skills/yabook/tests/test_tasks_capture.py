@@ -44,11 +44,11 @@ class CaptureTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True, check=True)
+        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True, check=True, encoding="utf-8")
 
     def hours(self):
         path = self.root / "horas" / "2026-11-trabalho.jsonl"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
     def focus_fixture(self):
         self.tasks.add("projeto", "Geral", projeto="9001", coluna="andamento", nivel="epico")
@@ -325,16 +325,16 @@ class HookIntegrationTest(unittest.TestCase):
         script = str(Path(hook.__file__).with_name("yabook_tasks.py"))
         # Caminhos citados: o hook lê o comando como o Bash, e a barra invertida do Windows é escape.
         command = "python3 %s --config %s start tarefa-implementar" % (shlex.quote(script), shlex.quote(str(hook.config_path())))
-        completed = subprocess.run(shlex.split(command), check=True, capture_output=True, text=True)
+        completed = subprocess.run(shlex.split(command), check=True, capture_output=True, text=True, encoding="utf-8")
         hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash", tool_input=dict(command=command),
                       tool_response=dict(stdout=completed.stdout)))
         session = hook.state_path(self.event).stem
         self.assertEqual(capture.active(TaskStore(self.root), session), "tarefa-implementar")
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="continuar a implementação"))
         marks = (self.root / "horas").glob("*.jsonl")
-        self.assertTrue(any("tarefa-implementar" in p.read_text() for p in marks))
+        self.assertTrue(any("tarefa-implementar" in p.read_text(encoding="utf-8") for p in marks))
         self.assertEqual(hook.run(dict(self.event, hook_event_name="Stop")), {})
-        log = subprocess.run(["git", "-C", str(self.root), "log", "--format=%s"], capture_output=True, text=True).stdout
+        log = subprocess.run(["git", "-C", str(self.root), "log", "--format=%s"], capture_output=True, text=True, encoding="utf-8").stdout
         self.assertIn(capture.COMMIT_MESSAGE, log)
 
     def test_add_after_prompt_uses_task_from_tool_result(self):
@@ -343,7 +343,7 @@ class HookIntegrationTest(unittest.TestCase):
         argv = [sys.executable, script, "--config", str(hook.config_path()), "add", "--tipo", "demanda",
                 "--titulo", "Ajuste", "--demanda", "1234", "--descricao", description_model(), "--size", "1"]
         event = dict(self.event, hook_event_name="PostToolUse", tool_name="Bash", tool_input=dict(command=shlex.join(argv)))
-        completed = subprocess.run(argv, check=True, capture_output=True, text=True)
+        completed = subprocess.run(argv, check=True, capture_output=True, text=True, encoding="utf-8")
         response = dict(stdout=completed.stdout, exit_code=1)
         self.assertEqual(hook.run(dict(event, tool_response=response)), {})
         response = dict(stdout=completed.stdout)
@@ -355,10 +355,10 @@ class HookIntegrationTest(unittest.TestCase):
         prompt = dict(self.event, hook_event_name="UserPromptSubmit", prompt="corrigir outra tela")
         hook.run(prompt)
         rows = [json.loads(line) for path in (self.root / "horas").glob("*.jsonl")
-                for line in path.read_text().splitlines()]
+                for line in path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual({(row["tipo"], row["tarefa"]) for row in rows}, {("janela", "demanda-1234")})
         argv_after = ["5678" if arg == "1234" else arg for arg in argv]
-        completed = subprocess.run(argv_after, check=True, capture_output=True, text=True)
+        completed = subprocess.run(argv_after, check=True, capture_output=True, text=True, encoding="utf-8")
         hook.run(dict(event, tool_input=dict(command=shlex.join(argv_after)), tool_response=dict(output=completed.stdout, exit_code=0)))
         self.assertEqual(capture.active(TaskStore(self.root), session), "demanda-1234")
 
@@ -369,7 +369,7 @@ class HookIntegrationTest(unittest.TestCase):
         hook.write_json(hook.config_path(), dict(tasks=dict(root=str(self.root))))
         result = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="oi"))
         self.assertIn("Estado operacional", self.context(result))
-        stats = (self.base / "hook-stats.jsonl").read_text()
+        stats = (self.base / "hook-stats.jsonl").read_text(encoding="utf-8")
         self.assertIn('"tasks.prompt"', stats)
 
 

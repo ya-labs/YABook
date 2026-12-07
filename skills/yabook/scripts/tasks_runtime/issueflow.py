@@ -25,7 +25,7 @@ _REMOTE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 def _git(cwd, *args):
     try:
-        result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=5)
+        result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=5, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return result.stdout.strip() if not result.returncode else ""

@@ -289,7 +289,7 @@ def _write_complement(cfg, identifier, text):
 
 def _commit(root):
     def git(*args):
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=20)
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
     if git("rev-parse", "--is-inside-work-tree").returncode:
         return None, None
     git("add", "-A")

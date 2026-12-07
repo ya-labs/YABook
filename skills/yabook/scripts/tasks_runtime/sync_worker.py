@@ -83,7 +83,7 @@ def _drain(store, local, repository):
 def work(store, repository):
     local = store.root / "local"
     while True:
-        with (local / "sync-worker.lock").open("a+") as stream:
+        with (local / "sync-worker.lock").open("a+", encoding="utf-8") as stream:
             try:
                 with file_lock(stream, blocking=False):
                     done = _drain(store, local, repository)

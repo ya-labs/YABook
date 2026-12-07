@@ -50,7 +50,7 @@ class SyncCliTest(unittest.TestCase):
 
     def cli(self, *args):
         result = subprocess.run([sys.executable, str(SCRIPTS / "yabook_memory.py"),
-            "--root", str(self.vault.root), *args], capture_output=True, text=True)
+            "--root", str(self.vault.root), *args], capture_output=True, text=True, encoding="utf-8")
         return result, json.loads(result.stdout if result.returncode == 0 else result.stderr)
 
     def payload(self, plan):
