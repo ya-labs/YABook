@@ -52,7 +52,7 @@ class SandboxTest(unittest.TestCase):
 
     def test_reads_writable_roots_and_permission_profiles(self):
         self.toml.write_text('model = "x"\n[plugins."a"]\nenabled = true\n\n[sandbox_workspace_write]\n'
-                             'writable_roots = [\n  "/data/memory",\n  "~/outro",\n]\n')
+                             'writable_roots = [\n  "/data/memory",\n  "~/outro",\n]\n', encoding="utf-8")
         settings = read_codex_sandbox(self.toml)
         self.assertEqual(settings, dict(default_permissions=False, writable_roots=["/data/memory", "~/outro"]))
         self.assertIsNone(codex_blocks("/data/memory/sub", settings))
@@ -62,7 +62,7 @@ class SandboxTest(unittest.TestCase):
         if tomllib:  # a sugestão precisa ser TOML válido para colar no config.toml
             parsed = tomllib.loads(blocked["suggestion"])
             self.assertEqual(parsed["sandbox_workspace_write"]["writable_roots"], [expected])
-        self.toml.write_text('default_permissions = "dev"\n[permissions.dev]\nextends = ":workspace"\n')
+        self.toml.write_text('default_permissions = "dev"\n[permissions.dev]\nextends = ":workspace"\n', encoding="utf-8")
         self.assertIn("perfil", codex_blocks("/data/memory", read_codex_sandbox(self.toml))["suggestion"])
         self.assertIsNone(read_codex_sandbox(self.root / "ausente.toml"))
 
@@ -84,7 +84,7 @@ class SandboxTest(unittest.TestCase):
         vault, config, payload = self.read_only_setup()
         other = enqueue(self.root / "outra", payload, "test", config, self.root)
         tampered = enqueue(vault.root, payload, "test", config, self.root)
-        text = tampered.read_text().replace('"test"', '"intruso"', 1); tampered.write_text(text)
+        text = tampered.read_text(encoding="utf-8").replace('"test"', '"intruso"', 1); tampered.write_text(text, encoding="utf-8")
         results = apply_queue(config)
         self.assertEqual([r["status"] for r in results], ["failed", "failed"])
         self.assertEqual(vault.snapshot()["records"], {})
@@ -129,7 +129,7 @@ class SandboxTest(unittest.TestCase):
                    "changes": [dict(collection="records", id="R", value=dict(
                        title="T", kind="knowledge", scope=["Demo"], content="c", application="a", state="confirmed",
                        evidence=[dict(type="code", ref="x", level="static")], triggers=["dado não aparece"]))]}
-        (self.root / "queue").write_text("")  # fila indisponível, como no modo somente leitura
+        (self.root / "queue").write_text("", encoding="utf-8")  # fila indisponível, como no modo somente leitura
         with read_only(vault), patch("memory_runtime.sandbox.read_codex_sandbox",
                                      return_value={"default_permissions": False, "writable_roots": []}):
             result = learn(vault, payload, "test", config, self.root)
@@ -138,7 +138,7 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(vault.snapshot()["records"], {})
 
     def test_session_start_warns_only_when_codex_blocks_memory(self):
-        self.toml.write_text('model = "x"\n')
+        self.toml.write_text('model = "x"\n', encoding="utf-8")
         cfg = self.root / "yabook.json"
         write_json(cfg, {"memory_root": str(self.root / "memory"), "learning": {"mode": "automatic"}})
         env = dict(YABOOK_CONFIG=str(cfg), YABOOK_STATE=str(self.root / "s"), CODEX_HOME=str(self.root))
@@ -146,7 +146,7 @@ class SandboxTest(unittest.TestCase):
         with patch.dict(os.environ, env), patch.object(hook, "git", return_value=""):
             text = hook.run(event)["hookSpecificOutput"]["additionalContext"]
             self.assertIn("não grava no sandbox do Codex", text)
-            self.toml.write_text('[sandbox_workspace_write]\nwritable_roots = ["%s"]\n' % (self.root / "memory"))
+            self.toml.write_text('[sandbox_workspace_write]\nwritable_roots = ["%s"]\n' % (self.root / "memory"), encoding="utf-8")
             text = hook.run(event)["hookSpecificOutput"]["additionalContext"]
             self.assertNotIn("não grava no sandbox do Codex", text)
 

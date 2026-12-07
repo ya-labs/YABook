@@ -55,10 +55,10 @@ class GitMemoryTest(unittest.TestCase):
             publication = result["publication"]
             self.assertEqual((publication["reconcile"]["status"], publication["status"]), ("rebased", "published"))
             self.assertFalse((b.local / "publication.json").exists())
-            index = (b.root / "views/MEMORY.md").read_text()
+            index = (b.root / "views/MEMORY.md").read_text(encoding="utf-8")
             self.assertIn("Registro RA", index); self.assertIn("Registro RB", index)
             self.assertEqual(sync(a)["own"]["status"], "updated")
-            self.assertIn("Registro RB", (a.root / "views/MEMORY.md").read_text())
+            self.assertIn("Registro RB", (a.root / "views/MEMORY.md").read_text(encoding="utf-8"))
 
     def test_sync_keeps_local_base_on_record_conflict(self):
         with tempfile.TemporaryDirectory() as d:
@@ -69,12 +69,12 @@ class GitMemoryTest(unittest.TestCase):
             result = sync(b)
             self.assertEqual((result["own"]["status"], result["own"]["records"]), ("conflict", ["R1"]))
             self.assertEqual(git(b.root, "rev-parse", "HEAD").stdout.strip(), head)
-            self.assertIn("versão B", (b.root / "records/R1.json").read_text())
+            self.assertIn("versão B", (b.root / "records/R1.json").read_text(encoding="utf-8"))
 
     def test_inventory_reports_missing_and_sensitive(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertFalse(inventory("codex",Path(d)/"missing")["accessible"])
-            (Path(d)/"memory.md").write_text("ghp_"+"a"*40)
+            (Path(d)/"memory.md").write_text("ghp_"+"a"*40, encoding="utf-8")
             result=inventory("claude",d)
             self.assertEqual(result["files"][0]["status"],"sensitive")
             self.assertEqual(result["files"][0]["excerpt"],"")

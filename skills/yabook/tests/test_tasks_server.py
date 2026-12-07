@@ -139,7 +139,8 @@ class ServerTest(unittest.TestCase):
 
     def test_reference_base_prefix_and_path_boundaries(self):
         board = server.Board(self.store, self.cfg)
-        expected = self.confidential / "paginas" / "cliente.md"
+        # _ref_path devolve o caminho resolvido; no runner Windows o TEMP vem com nome curto (RUNNER~1).
+        expected = (self.confidential / "paginas" / "cliente.md").resolve()
         self.assertEqual(board._ref_path("confidencial/paginas/cliente.md"), expected)
         self.assertEqual(board._ref_path("confidencial/paginas/cliente"), expected)
         self.assertEqual(board._ref_path("paginas/cliente"), expected)
@@ -154,6 +155,13 @@ class ServerTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.get_json(path)[0], 200)
         self.assertEqual(len(self.get_json("/api/semana?data=2026-11-11")[1]["dias"]), 7)
+
+    def test_rejected_post_reads_the_body_before_answering(self):
+        # Fechar o socket com corpo não lido envia RST e o cliente perde o 403.
+        body = {"texto": "a" * 500_000}
+        for _ in range(3):
+            self.assertEqual(self.request("POST", "/api/salvar", body=body)[0], 403)
+            self.assertEqual(self.request("POST", "/api/salvar", body=body, host="evil.example")[0], 403)
 
     def test_host_and_write_protection(self):
         self.assertEqual(self.request("GET", "/api/estado", host="evil.example:%d" % self.port)[0], 403)
@@ -199,7 +207,7 @@ class ServerTest(unittest.TestCase):
 
     def test_cli_board_output(self):
         config = self.base / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = yabook_tasks.main(["--config", str(config), "board", "--output", str(self.base / "copia.html")])

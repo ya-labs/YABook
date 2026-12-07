@@ -120,7 +120,7 @@ class PluginSyncTest(unittest.TestCase):
             self.host(arguments)
             if arguments[0] == "add" and corrupt:
                 corrupt = False
-                (self.installed / "hooks/hooks.json").write_text("{}")
+                (self.installed / "hooks/hooks.json").write_text("{}", encoding="utf-8")
 
         with self.assertRaisesRegex(RuntimeError, "origem anterior restaurada"):
             sync_codex(self.source, self.installed, self.home, True, wrong_package)

@@ -2,6 +2,7 @@ import base64
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -242,3 +243,22 @@ class TaskMaterialsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "confidencial"):
             self.edit(anotacoes=[dict(acao="criar", titulo="Contexto", texto="Linha\nambiente-interno")])
         self.assertNotIn("descricao", self.store.get(self.task)["data"])
+
+
+class TimezoneFallbackTest(unittest.TestCase):
+    def test_sao_paulo_falls_back_to_fixed_offset_without_tzdata(self):
+        # Windows sem o pacote tzdata não acha o fuso; importar o runtime não pode quebrar.
+        code = (
+            "import sys, zoneinfo\n"
+            "def missing(key):\n"
+            "    raise zoneinfo.ZoneInfoNotFoundError(key)\n"
+            "zoneinfo.ZoneInfo = missing\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from tasks_runtime.materials import SAO_PAULO\n"
+            "from diff_runtime.store import ZONE\n"
+            "print(SAO_PAULO.utcoffset(None).total_seconds(), ZONE.utcoffset(None).total_seconds())\n"
+        )
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        result = subprocess.run([sys.executable, "-c", code, str(scripts)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["-10800.0", "-10800.0"])

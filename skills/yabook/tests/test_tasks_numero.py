@@ -21,7 +21,7 @@ class NumberTest(unittest.TestCase):
         self.store = TaskStore(self.root)
         self.tasks = Tasks(self.store, dict(machine="trabalho"))
         self.config = Path(self.tmp.name) / "cfg.json"
-        self.config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        self.config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
 
     def tearDown(self):
         self.tmp.cleanup()

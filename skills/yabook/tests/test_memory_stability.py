@@ -40,11 +40,11 @@ class StabilityTest(unittest.TestCase):
         self.save(self.record("R1"))
         self.save(self.record("R1", content="Complemento comprovado"))
         receipts = sorted((self.v.root / "history").glob("*.json"), key=lambda p: p.stat().st_size)
-        small = json.loads(receipts[0].read_text())
+        small = json.loads(receipts[0].read_text(encoding="utf-8"))
         self.assertNotIn("snapshot", small)
         self.assertLess(receipts[0].stat().st_size, receipts[-1].stat().st_size / 10)
-        update = next(json.loads(p.read_text()) for p in receipts
-                      if json.loads(p.read_text())["changes"][0].get("before"))
+        update = next(json.loads(p.read_text(encoding="utf-8")) for p in receipts
+                      if json.loads(p.read_text(encoding="utf-8"))["changes"][0].get("before"))
         self.assertEqual(update["changes"][0]["before"]["revision"], 1)
         self.assertEqual(update["changes"][0]["after"]["content"], "Complemento comprovado")
 
@@ -53,7 +53,7 @@ class StabilityTest(unittest.TestCase):
         self.assertIn("result", p)
         write_json(self.v.local / "transaction.json", p)
         self.v.recover()
-        receipt = json.loads(next((self.v.root / "history").glob("*.json")).read_text())
+        receipt = json.loads(next((self.v.root / "history").glob("*.json")).read_text(encoding="utf-8"))
         self.assertIsNone(receipt["changes"][0]["before"])
 
     def test_omitted_field_requires_explicit_removal(self):

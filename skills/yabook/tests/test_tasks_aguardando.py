@@ -68,7 +68,7 @@ class WaitingTest(unittest.TestCase):
 
     def test_cli_site_and_capture_accept_the_field(self):
         config = Path(self.tmp.name) / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))))
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
 
         def cli(*argv):
             out = io.StringIO()

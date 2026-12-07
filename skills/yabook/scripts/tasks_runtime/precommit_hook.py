@@ -62,4 +62,9 @@ def main():
 
 
 if __name__ == "__main__":
+    # Copiado para .githooks/pre-commit: sem import do runtime. No Windows com Python < 3.15
+    # a saída em pipe usaria cp1252 e o Git mostraria acentos trocados.
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

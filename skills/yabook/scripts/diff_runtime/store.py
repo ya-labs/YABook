@@ -12,14 +12,15 @@ import os
 import re
 import shutil
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 try:
     from zoneinfo import ZoneInfo
     ZONE = ZoneInfo("America/Sao_Paulo")
-except Exception:  # pragma: no cover - zoneinfo ausente só em Python antigo
-    ZONE = None
+except Exception:
+    # Windows sem o pacote tzdata não tem base de fusos; o Brasil não tem horário de verão desde 2019.
+    ZONE = timezone(timedelta(hours=-3), "America/Sao_Paulo")
 
 VERSION = 1
 RETENTION_DAYS = 14

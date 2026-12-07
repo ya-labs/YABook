@@ -30,6 +30,7 @@ PING_SECONDS = 15.0
 WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 MAX_REF_BYTES = 20000
+MAX_BODY = 2_000_000
 SHELL = ("index.html", "app.css", "app.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
@@ -244,6 +245,17 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, status, message):
         self._send(status, dict(error=message))
 
+    def _reject(self, status, message):
+        # Lê o corpo antes de recusar: fechar o socket com dados não lidos envia RST,
+        # e o navegador recebe erro de rede no lugar da mensagem.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if 0 < length <= MAX_BODY:
+            self.rfile.read(length)
+        return self._error(status, message)
+
     def do_GET(self):
         if not self._allowed_host():
             return self._error(HTTPStatus.FORBIDDEN, "Host não permitido")
@@ -305,16 +317,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._allowed_host():
-            return self._error(HTTPStatus.FORBIDDEN, "Host não permitido")
+            return self._reject(HTTPStatus.FORBIDDEN, "Host não permitido")
         origin = self.headers.get("Origin")
         if origin and origin.lower() not in ("http://127.0.0.1:%d" % self.port, "http://localhost:%d" % self.port):
-            return self._error(HTTPStatus.FORBIDDEN, "Origem não permitida")
+            return self._reject(HTTPStatus.FORBIDDEN, "Origem não permitida")
         if not self._valid_token():
-            return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+            return self._reject(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
         if self.writer is None:
-            return self._error(HTTPStatus.NOT_FOUND, "Escrita indisponível")
+            return self._reject(HTTPStatus.NOT_FOUND, "Escrita indisponível")
         length = int(self.headers.get("Content-Length") or 0)
-        if length > 2_000_000:
+        if length > MAX_BODY:
             return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Requisição grande demais")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")

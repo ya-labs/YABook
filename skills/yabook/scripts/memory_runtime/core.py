@@ -59,6 +59,23 @@ def write_json(path, value):
             os.unlink(temporary)
 
 
+def same_path(value):
+    """Chave comparável: expande ~ e nomes curtos do Windows e ignora barras e caixa onde o sistema ignora."""
+    try:
+        return os.path.normcase(str(Path(value).expanduser().resolve()))
+    except (OSError, RuntimeError, ValueError):
+        return os.path.normcase(str(value))
+
+
+def project_scope(cfg, workspace):
+    """Escopo configurado para o workspace, mesmo que a chave grafe o caminho de outro jeito."""
+    projects = cfg.get("projects", {})
+    if workspace in projects:
+        return projects[workspace]
+    target = same_path(workspace)
+    return next((scope for key, scope in projects.items() if same_path(key) == target), None)
+
+
 def scoped(scope, includes=(), excludes=()):
     """Prefixos são componentes, nunca substring ou prefixo de nome."""
     def matches(prefix):
@@ -158,7 +175,7 @@ class Vault:
                 yield
                 return
             self.local.mkdir(parents=True, exist_ok=True)
-            with (self.local / "lock").open("a") as stream, file_lock(stream):
+            with (self.local / "lock").open("a", encoding="utf-8") as stream, file_lock(stream):
                 self._lock_depth += 1
                 try:
                     yield
@@ -170,7 +187,7 @@ class Vault:
             # Leitura compartilha a trava existente, sem criar diretório/arquivo.
             lock = self.local / "lock"
             try:
-                stream = lock.open("r")
+                stream = lock.open("r", encoding="utf-8")
             except FileNotFoundError:
                 try:
                     data = self._snapshot()

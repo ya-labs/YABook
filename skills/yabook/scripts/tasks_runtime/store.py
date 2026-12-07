@@ -214,7 +214,7 @@ class TaskStore:
                 return
             local = self.root / "local"
             local.mkdir(exist_ok=True)
-            with (local / "lock").open("a+") as stream:
+            with (local / "lock").open("a+", encoding="utf-8") as stream:
                 _lock_file(stream)
                 self._depth = 1
                 try:

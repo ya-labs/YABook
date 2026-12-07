@@ -78,7 +78,7 @@ class ClaudeAdapterTest(unittest.TestCase):
             sync_claude(self.source, self.home / "outro", self.home, apply=True, runner=self.runner)
         manifest = marketplace_root(self.home) / ".claude-plugin/marketplace.json"
         manifest.parent.mkdir(parents=True)
-        manifest.write_text('{"name": "outro"}')
+        manifest.write_text('{"name": "outro"}', encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "outro instalador"):
             sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
 

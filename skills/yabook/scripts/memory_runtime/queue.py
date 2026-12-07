@@ -52,7 +52,7 @@ def enqueue(root, payload, actor, config_path, workspace):
 @contextlib.contextmanager
 def _locked(directory):
     from .file_lock import file_lock
-    with open(directory / ".lock", "a") as stream:
+    with open(directory / ".lock", "a", encoding="utf-8") as stream:
         with file_lock(stream):
             yield
 

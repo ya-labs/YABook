@@ -28,7 +28,7 @@ context.tasks = JSON.parse(tasks);
 process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 '''
         result = subprocess.run(["node", "-e", script, str(SITE), expression, json.dumps(tasks)],
-                                check=True, capture_output=True, text=True)
+                                check=True, capture_output=True, text=True, encoding="utf-8")
         return json.loads(result.stdout)
 
     def test_shortcuts_explain_icons_used_by_the_site(self):
@@ -243,7 +243,7 @@ vm.runInContext('app.estado={hoje:"2026-11-11"}; app.rascunho=emptyDraft(); app.
     emptyText:empty.some(n=>n.textContent.includes("Nenhuma hora que conta"))}));
 })().catch(e=>{console.error(e);process.exit(1)});
 '''
-        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True)
+        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
         self.assertEqual(actual["copied"], "Desenvolvimento: ajustar relatório.")
@@ -294,7 +294,7 @@ process.stdout.write(JSON.stringify(result));
             dict(id="solta", titulo="Solta", tipo="issue", papel="ativo", coluna="andamento", pai="neta", issue=["dono/repo#9"]),
             dict(id="neta", titulo="Neta", tipo="tarefa", papel="ativo", coluna="andamento", pai="chamado", numero=4, codigo="322628"),
         ]
-        result = subprocess.run(["node", "-e", script, str(SITE), json.dumps(tasks)], capture_output=True, text=True)
+        result = subprocess.run(["node", "-e", script, str(SITE), json.dumps(tasks)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
         self.assertEqual(actual["chamado"], dict(demanda=[["span", "322628", "Demanda 322628"]], pai=["@3 · 5723"], chave="@5"))
@@ -335,7 +335,7 @@ process.stdout.write(JSON.stringify({
   bytes: run('[512, 2048, 1500000].map(formatBytes)'),
 }));
 '''
-        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True)
+        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
         self.assertEqual(actual["kinds"], ["pdf", "imagem", "imagem", "markdown", "texto", "texto", "json", "csv", None, None])
@@ -379,7 +379,7 @@ vm.runInContext('app.estado={hoje:"2026-11-19"}; app.rascunho=emptyDraft(); app.
     legacy: vm.runInContext('extraRecorded({capturado:.25, informado:.5})', ctx)}));
 })().catch(e=>{console.error(e);process.exit(1)});
 """
-        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True)
+        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
         self.assertEqual(actual["rows"], [["1h 22min 30s", "22min 30s capturado + 1h 00min informado"], ["7min 30s", None]])
@@ -404,7 +404,7 @@ vm.runInContext(`app.anexosRascunho = {t1: {revision: "r1", items: [{nome: "novo
   process.stdout.write(JSON.stringify({changes, bytes: vm.runInContext("draftBytes()", ctx)}));
 })().catch(e => { console.error(e); process.exit(1); });
 """
-        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True)
+        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
         change = actual["changes"][0]

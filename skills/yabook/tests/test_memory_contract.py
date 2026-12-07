@@ -19,9 +19,9 @@ class ContractReviewTest(unittest.TestCase):
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
         (self.repo / "regras.md").write_text("Commit exige `$yabook do commit`.\nForce usa `push --force-with-lease`.\n"
-                                             "Exemplo: `$yabook do commit` cria o commit.\n")
+                                             "Exemplo: `$yabook do commit` cria o commit.\n", encoding="utf-8")
         self.git("add", "-A"); self.git("-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "base")
-        (self.repo / "regras.md").write_text("Commit segue o pedido da pessoa.\nExemplo: `$yabook do commit` cria o commit.\n")
+        (self.repo / "regras.md").write_text("Commit segue o pedido da pessoa.\nExemplo: `$yabook do commit` cria o commit.\n", encoding="utf-8")
         self.git("-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-am", "muda contrato")
 
     def git(self, *args):

@@ -28,7 +28,7 @@ class RecordedTimeTest(unittest.TestCase):
 
     def window(self, identifier, slot="08:00"):
         path = self.root / "horas/2026-11-teste.jsonl"
-        with path.open("a") as stream:
+        with path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(dict(tipo="janela", data=DAY, tarefa=identifier, janela=slot)) + "\n")
 
 

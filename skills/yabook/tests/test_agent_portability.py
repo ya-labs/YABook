@@ -39,10 +39,10 @@ class PortabilityTest(unittest.TestCase):
     def test_unmanaged_destination_and_nested_source_are_preserved(self):
         self.installed.mkdir()
         personal = self.installed / "notes.txt"
-        personal.write_text("personal")
+        personal.write_text("personal", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "não gerenciado"):
             sync_directory(self.source, self.installed, True)
-        self.assertEqual(personal.read_text(), "personal")
+        self.assertEqual(personal.read_text(encoding="utf-8"), "personal")
         with self.assertRaisesRegex(ValueError, "independentes"):
             sync_directory(self.source, self.source / "plugin", True)
 
@@ -73,7 +73,7 @@ class PortabilityTest(unittest.TestCase):
 
     def test_any_agent_inventory_supports_exported_file(self):
         source = self.home / "export.txt"
-        source.write_text("A useful fact")
+        source.write_text("A useful fact", encoding="utf-8")
         result = inventory("another-agent", source)
         self.assertEqual(result["agent"], "another-agent")
         self.assertEqual(len(result["files"]), 1)
@@ -88,12 +88,12 @@ class PortabilityTest(unittest.TestCase):
             self.assertIn("YABook ativo", response["context"])
             granted = normalize_event(dict(payload, event="user.prompt", message="$yabook mode: auto"), "generic")
             run(granted)
-            self.assertTrue(json.loads(state_path(granted).read_text())["auto"])
+            self.assertTrue(json.loads(state_path(granted).read_text(encoding="utf-8"))["auto"])
             other = normalize_event(dict(payload, agent="agent-b"), "generic")
             run(other)
-            self.assertFalse(json.loads(state_path(other).read_text())["auto"])
+            self.assertFalse(json.loads(state_path(other).read_text(encoding="utf-8"))["auto"])
             run(event)
-            self.assertFalse(json.loads(state_path(event).read_text())["auto"])
+            self.assertFalse(json.loads(state_path(event).read_text(encoding="utf-8"))["auto"])
 
     def test_generic_edit_mapping_and_deny_translation(self):
         event = normalize_event(dict(event="tool.before", session="s", agent="a",

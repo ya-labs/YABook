@@ -39,7 +39,7 @@ class IssueProjectGateTest(unittest.TestCase):
             check.assert_not_called()
             cfg = Path(tmp) / ".yabook/issue-project.json"
             cfg.parent.mkdir()
-            cfg.write_text(json.dumps({"project_id": "correct"}))
+            cfg.write_text(json.dumps({"project_id": "correct"}), encoding="utf-8")
             inspect(f"gh issue develop {url} --list")
             check.assert_not_called()
             output = inspect("rtk gh -R ya-labs/YABook issue develop --name 389-branch 389 --checkout")

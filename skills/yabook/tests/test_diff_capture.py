@@ -54,10 +54,10 @@ class DiffCaptureTest(unittest.TestCase):
 
     def test_new_file_and_unchanged_file(self):
         new, same = self.root / "novo.md", self.root / "igual.txt"
-        same.write_text("x\n")
+        same.write_text("x\n", encoding="utf-8")
         self.tool("PreToolUse", "Write", file_path=str(new))
         self.tool("PreToolUse", "Edit", file_path=str(same))
-        new.write_text("conteúdo\n")
+        new.write_text("conteúdo\n", encoding="utf-8")
         folder, data = self.session()
         self.assertTrue(next(i for i in data["arquivos"] if i["caminho"] == "novo.md")["novo"])
         self.assertEqual([(c["caminho"], c["estado"]) for c in compare.changes(folder, data)], [("novo.md", "novo")])
@@ -66,13 +66,13 @@ class DiffCaptureTest(unittest.TestCase):
         transcript = self.home / "chat.jsonl"
         entries = [{"type": "user", "message": "oi"}, {"type": "ai-title", "aiTitle": "Título automático"},
                    {"type": "custom-title", "customTitle": "Chamado 123 - renomeado"}]
-        transcript.write_text("".join(json.dumps(e) + "\n" for e in entries))
-        source = self.root / "a.txt"; source.write_text("um\n")
+        transcript.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+        source = self.root / "a.txt"; source.write_text("um\n", encoding="utf-8")
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="ajusta", transcript_path=str(transcript)))
-        self.tool("PreToolUse", "Edit", file_path=str(source)); source.write_text("dois\n")
+        self.tool("PreToolUse", "Edit", file_path=str(source)); source.write_text("dois\n", encoding="utf-8")
         self.assertEqual(self.session()[1]["titulo"], "Chamado 123 - renomeado")  # renomeado vence o automático
         # O renomeado sai do trecho lido no fim do arquivo: o último título conhecido continua valendo.
-        with transcript.open("a") as stream:
+        with transcript.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"type": "user", "message": "x" * 300_000}) + "\n")
             stream.write(json.dumps({"type": "ai-title", "aiTitle": "Outro automático"}) + "\n")
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="de novo", transcript_path=str(transcript)))
@@ -81,7 +81,7 @@ class DiffCaptureTest(unittest.TestCase):
         self.assertEqual(capture_titles(transcript)["ai"], "Outro automático")
 
     def test_session_without_chat_title_uses_first_message(self):
-        source = self.root / "a.txt"; source.write_text("um\n")
+        source = self.root / "a.txt"; source.write_text("um\n", encoding="utf-8")
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="primeiro pedido com edição"))
         self.tool("PreToolUse", "Edit", file_path=str(source))
         folder, data = self.session()
@@ -89,22 +89,22 @@ class DiffCaptureTest(unittest.TestCase):
         self.assertEqual(store.session_title(data), "primeiro pedido com edição")
 
     def test_edit_command_uses_backup_written_by_the_command(self):
-        source = self.root / "fontes" / "x.p"; source.parent.mkdir(); source.write_text("antes\n")
+        source = self.root / "fontes" / "x.p"; source.parent.mkdir(); source.write_text("antes\n", encoding="utf-8")
         command = "python3 edita.py fontes/x.p --tag filtro <<'FIM'"
         self.tool("PreToolUse", "Bash", command=command)
         backup = self.root / "backup" / "fontes" / "x.p.bak-20261124-101500-filtro"
-        backup.parent.mkdir(parents=True); backup.write_text("antes\n"); source.write_text("depois\n")
+        backup.parent.mkdir(parents=True); backup.write_text("antes\n", encoding="utf-8"); source.write_text("depois\n", encoding="utf-8")
         self.tool("PostToolUse", "Bash", command=command)
         folder, data = self.session()
         [item] = data["arquivos"]
         self.assertEqual((item["caminho"], item["origem"]), ("fontes/x.p", "backup"))
-        self.assertEqual((folder / item["antes"]).read_text(), "antes\n")
+        self.assertEqual((folder / item["antes"]).read_text(encoding="utf-8"), "antes\n")
         state = hook.read_json(hook.state_path(self.event))
         self.assertNotIn("diff_command_started", state)
 
     def test_old_backups_and_other_commands_are_ignored(self):
         old = self.root / "backup" / "y.p.bak-20200101-000000-velho"
-        old.parent.mkdir(); old.write_text("velho\n")
+        old.parent.mkdir(); old.write_text("velho\n", encoding="utf-8")
         self.tool("PreToolUse", "Bash", command="ls backup")
         self.tool("PostToolUse", "Bash", command="ls backup")
         self.tool("PreToolUse", "Bash", command="python3 edita.py y.p --tag t")
@@ -112,14 +112,14 @@ class DiffCaptureTest(unittest.TestCase):
         self.assertEqual(store.sessions(store.settings(hook.config())["base"], str(self.root)), [])
 
     def test_capture_failure_never_blocks_tool(self):
-        source = self.root / "a.txt"; source.write_text("a\n")
+        source = self.root / "a.txt"; source.write_text("a\n", encoding="utf-8")
         with patch.object(hook.diff_capture, "before_edit", side_effect=OSError("disco cheio")):
             result = self.tool("PreToolUse", "Edit", file_path=str(source))
         self.assertNotEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
 
     def test_disabled_capture(self):
         hook.write_json(hook.config_path(), {"diff": {"enabled": False}})
-        source = self.root / "a.txt"; source.write_text("a\n")
+        source = self.root / "a.txt"; source.write_text("a\n", encoding="utf-8")
         self.tool("PreToolUse", "Edit", file_path=str(source))
         self.assertEqual(store.sessions(store.settings(hook.config())["base"], str(self.root)), [])
 
@@ -132,9 +132,9 @@ class DiffCaptureTest(unittest.TestCase):
         self.assertEqual([d["sessao"] for _, d in store.sessions(base, self.root)], ["recente"])
 
     def test_cli_show_and_patch(self):
-        source = self.root / "a.txt"; source.write_text("um\n")
+        source = self.root / "a.txt"; source.write_text("um\n", encoding="utf-8")
         self.tool("PreToolUse", "Edit", file_path=str(source))
-        source.write_text("dois\n")
+        source.write_text("dois\n", encoding="utf-8")
         out = io.StringIO()
         with patch.object(yabook_diff, "project_root", return_value=str(self.root)), contextlib.redirect_stdout(out):
             yabook_diff.main(["show", "--json"])
@@ -158,37 +158,37 @@ class DiffCaptureTest(unittest.TestCase):
 
     def test_rounds_split_changes_per_message(self):
         a, b = self.root / "a.txt", self.root / "b.txt"
-        a.write_text("um\n")
+        a.write_text("um\n", encoding="utf-8")
         self.prompt("<ide_opened_file>x</ide_opened_file> ajusta o a")
-        self.tool("PreToolUse", "Edit", file_path=str(a)); a.write_text("dois\n")
+        self.tool("PreToolUse", "Edit", file_path=str(a)); a.write_text("dois\n", encoding="utf-8")
         self.prompt("só uma pergunta")  # sem edição: não vira rodada
         self.prompt("agora mexe no a e cria o b")
-        self.tool("PreToolUse", "Edit", file_path=str(a)); a.write_text("tres\n")
-        self.tool("PreToolUse", "Write", file_path=str(b)); b.write_text("novo\n")
+        self.tool("PreToolUse", "Edit", file_path=str(a)); a.write_text("tres\n", encoding="utf-8")
+        self.tool("PreToolUse", "Write", file_path=str(b)); b.write_text("novo\n", encoding="utf-8")
         folder, data = self.session()
         self.assertEqual([(r["numero"], r["pedido"]) for r in data["rodadas"]],
                          [(1, "ajusta o a"), (2, "agora mexe no a e cria o b")])
         self.assertEqual(self.view(), ("rodada-2", {"a.txt": (1, 1), "b.txt": (1, 0)}))
         self.assertEqual(self.view("--inteira"), ("sessao", {"a.txt": (1, 1), "b.txt": (1, 0)}))
         round_one = compare.changes(folder, data, 1)
-        self.assertEqual((round_one[0]["caminho"], Path(round_one[0]["depois"]).read_text()), ("a.txt", "dois\n"))
+        self.assertEqual((round_one[0]["caminho"], Path(round_one[0]["depois"]).read_text(encoding="utf-8")), ("a.txt", "dois\n"))
         self.assertIn("+dois", compare.unified(round_one[0]))  # rodada 1 termina onde a 2 começou
 
     def test_round_uses_backup_of_edit_command(self):
-        source = self.root / "x.p"; source.write_text("v1\n")
+        source = self.root / "x.p"; source.write_text("v1\n", encoding="utf-8")
         self.prompt("primeira")
-        self.tool("PreToolUse", "Edit", file_path=str(source)); source.write_text("v2\n")
+        self.tool("PreToolUse", "Edit", file_path=str(source)); source.write_text("v2\n", encoding="utf-8")
         self.prompt("segunda via edita")
         scratch = self.root / "claude-1001/s/demo/scratchpad/spec.txt"
         scratch.parent.mkdir(parents=True)
         with patch.object(hook.diff_capture.tempfile, "gettempdir", return_value=str(self.root)):
             self.tool("PreToolUse", "Write", file_path=str(scratch))
-        scratch.write_text("arquivo temporário")
+        scratch.write_text("arquivo temporário", encoding="utf-8")
         command = "python3 edita.py x.p --tag t"
         self.tool("PreToolUse", "Bash", command=command)
-        backup = self.root / "backup" / "x.p.bak-20261125-101500-t"; backup.parent.mkdir(); backup.write_text("v2\n")
+        backup = self.root / "backup" / "x.p.bak-20261125-101500-t"; backup.parent.mkdir(); backup.write_text("v2\n", encoding="utf-8")
         os.utime(backup, (time.time() - 3600,) * 2)
-        source.write_text("v3\n")
+        source.write_text("v3\n", encoding="utf-8")
         self.tool("PostToolUse", "Bash", command=command)
         folder, data = self.session()
         self.assertEqual(data["rodadas"][1]["arquivos"][0]["origem"], "backup")
@@ -197,9 +197,9 @@ class DiffCaptureTest(unittest.TestCase):
         self.assertIn("-v2" + os.linesep + "+v3", compare.unified(compare.changes(folder, data, "ultima")[0]))
 
     def test_cli_open_uses_extension_or_falls_back_to_code_diff(self):
-        source = self.root / "a.txt"; source.write_text("um\n")
+        source = self.root / "a.txt"; source.write_text("um\n", encoding="utf-8")
         self.tool("PreToolUse", "Edit", file_path=str(source))
-        source.write_text("dois\n")
+        source.write_text("dois\n", encoding="utf-8")
         calls = []
 
         def fake_run(args, **kwargs):

@@ -32,6 +32,11 @@ class LearningTest(unittest.TestCase):
     def run_learning(self, payload=None):
         return learn(self.vault, payload or self.payload, "test-agent", self.cfg, self.root)
 
+    def test_project_key_written_another_way_keeps_automatic_learning(self):
+        # Nome curto do Windows, barras ou ".." na chave não podem tirar o workspace do projeto.
+        write_json(self.cfg, dict(self.config, projects={str(self.root / "outra" / ".."): ["Demo"]}))
+        self.assertEqual(self.run_learning()["status"], "memory_updated")
+
     def test_confirmed_learning_history_views_and_idempotence(self):
         result = self.run_learning()
         self.assertEqual(result["status"], "memory_updated")
@@ -178,7 +183,7 @@ class LearningTest(unittest.TestCase):
         self.assertEqual(result["publication"]["status"], "published")
         self.assertEqual(git(self.vault.root, "rev-list", "--count", "HEAD").stdout.strip(), "2")
         self.assertFalse(git(self.vault.root, "status", "--porcelain").stdout.strip())
-        (self.vault.root / "unrelated.txt").write_text("preservar")
+        (self.vault.root / "unrelated.txt").write_text("preservar", encoding="utf-8")
         self.payload["changes"][0]["value"]["content"] = "Novo complemento"
         with self.assertRaisesRegex(ValueError, "Alterações independentes"):
             self.run_learning()
@@ -194,7 +199,7 @@ class LearningTest(unittest.TestCase):
         git(self.root, "init", "--bare", str(remote))
         git(self.vault.root, "remote", "add", "origin", str(remote))
         lock = self.vault.root / ".git/index.lock"
-        lock.write_text("")  # .git protegido como no sandbox do agente
+        lock.write_text("", encoding="utf-8")  # .git protegido como no sandbox do agente
         first = self.run_learning()
         self.assertEqual((first["status"], first["publication"]["status"]), ("memory_updated", "pending_commit"))
         payload = copy.deepcopy(self.payload)

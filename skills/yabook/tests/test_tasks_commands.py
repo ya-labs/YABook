@@ -76,7 +76,7 @@ class CommandsTest(unittest.TestCase):
         state = self.root / "local" / "ativa.json"
         result = self.tasks.start("tarefa-implementar", state)
         self.assertEqual(result["movida_para"], "andamento")
-        self.assertEqual(json.loads(state.read_text())["id"], "tarefa-implementar")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["id"], "tarefa-implementar")
         self.assertIsNone(self.tasks.start("tarefa-implementar", state)["movida_para"])
         self.tasks.add("tarefa", "Antiga", coluna="concluido")
         with self.assertRaises(ValueError):
@@ -146,7 +146,7 @@ class CommandsTest(unittest.TestCase):
         self.tasks.add("tarefa", "Reunião")
         entry = self.tasks.log("tarefa-reuniao", "1,5h", "alinhamento", day="hoje")
         self.assertEqual(entry["horas"], 1.5)
-        lines = (self.root / "horas" / "2026-11-trabalho.jsonl").read_text().splitlines()
+        lines = (self.root / "horas" / "2026-11-trabalho.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(json.loads(lines[0])["data"], "2026-11-11")
         for hours in ("0", "25", "x"):
             with self.assertRaises(ValueError):
@@ -194,7 +194,7 @@ class CliAndSyncTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def git(self, root, *args):
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True)
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True, encoding="utf-8")
 
     def clone(self, name):
         path = self.base / name

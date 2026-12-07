@@ -1,7 +1,7 @@
 """Aprendizado por checkpoint; a curadoria semântica continua sendo do agente."""
 from pathlib import Path
 
-from .core import digest, read_json, write_json
+from .core import digest, project_scope, read_json, write_json
 from .gitstore import apply_and_publish, clean, git, pending_automatic
 
 
@@ -83,7 +83,7 @@ def learn(vault, payload, actor, config_path, workspace, queue=True):
         raise ValueError("learning.trigger inválido: " + ", ".join(TRIGGERS))
     workspace = str(Path(workspace).expanduser().resolve())
     workspace = git(workspace, "rev-parse", "--show-toplevel", check=False).stdout.strip() or workspace
-    scope = cfg.get("projects", {}).get(workspace)
+    scope = project_scope(cfg, workspace)
     snapshot = vault.snapshot()
     changes = []
     reasons = []

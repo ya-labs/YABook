@@ -50,7 +50,7 @@ class EditingTest(unittest.TestCase):
         return self.store.get(identifier)["revision"]
 
     def log(self):
-        return subprocess.run(["git", "-C", str(self.root), "log", "--format=%s"], capture_output=True, text=True).stdout.splitlines()
+        return subprocess.run(["git", "-C", str(self.root), "log", "--format=%s"], capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
 
     def test_dependencies_batch_rejects_cycles_before_writing(self):
         a, b = "issue-agenda", "tarefa-revisar-layout"
@@ -150,11 +150,11 @@ class EditingTest(unittest.TestCase):
         with self.assertRaises(editing.TermsFound) as error:
             editing.save(self.store, self.cfg, body)
         self.assertEqual(error.exception.hits[0]["campo"], "proximo_passo")
-        self.assertEqual(fmt.loads((self.root / "quadro.yml").read_text())["colunas"][3]["nome"], "Testes")
+        self.assertEqual(fmt.loads((self.root / "quadro.yml").read_text(encoding="utf-8"))["colunas"][3]["nome"], "Testes")
         body["tarefas"][0]["campos"]["proximo_passo"] = None
         body["complementos"] = [dict(id="issue-agenda", texto="proximo_passo: Validar na base do ClienteSecreto")]
         editing.save(self.store, self.cfg, body)
-        self.assertIn("ClienteSecreto", (self.confidential / "tarefas" / "issue-agenda.md").read_text())
+        self.assertIn("ClienteSecreto", (self.confidential / "tarefas" / "issue-agenda.md").read_text(encoding="utf-8"))
         self.assertNotIn("ClienteSecreto", self.store.get("issue-agenda")["body"])
         home = dict(machine="casa", confidential=str(self.base / "ausente"))
         with self.assertRaises(ValueError):
@@ -178,7 +178,7 @@ class EditingTest(unittest.TestCase):
         day = "2026-11-11"
         path = self.root / "horas" / "2026-11-casa.jsonl"
         path.write_text("\n".join(json.dumps(dict(tipo="janela", data=day, janela=hour, tarefa="issue-agenda"))
-                                  for hour in ("08:00", "08:15")) + "\n")
+                                  for hour in ("08:00", "08:15")) + "\n", encoding="utf-8")
         correction = dict(data=day, janela="08:00", tarefa="issue-agenda", ignorar=True)
         result = editing.save(self.store, self.cfg, dict(correcoes=[correction]))
         self.assertEqual(result["aplicadas"][0]["acao"], "correcao")

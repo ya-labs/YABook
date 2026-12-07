@@ -111,7 +111,7 @@ class PrecommitTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def git(self, *args, check=True):
-        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True, check=check)
+        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True, check=check, encoding="utf-8")
 
     def commit(self, name, text):
         (self.root / "tarefas" / name).write_text(text, encoding="utf-8")

@@ -35,9 +35,9 @@ class MirrorTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "dados"
         scaffold(self.root)
-        (self.root / "quadro.yml").write_text((self.root / "quadro.yml").read_text().replace(
+        (self.root / "quadro.yml").write_text((self.root / "quadro.yml").read_text(encoding="utf-8").replace(
             "  - {id: testes, nome: Testes, papel: validacao}\n",
-            "  - {id: testes, nome: Testes, papel: validacao}\n  - {id: qa, nome: Validação QA, papel: validacao}\n"))
+            "  - {id: testes, nome: Testes, papel: validacao}\n  - {id: qa, nome: Validação QA, papel: validacao}\n"), encoding="utf-8")
         self.store = TaskStore(self.root)
         self.tasks = Tasks(self.store, dict(machine="trabalho"))
 
@@ -86,7 +86,7 @@ class MirrorTest(unittest.TestCase):
         self.tasks.add("issue", "Falha", issue=["dono/repo#6"], coluna="andamento")
         result = mirror.run(self.store, {}, graphql=failing)
         self.assertEqual(result["erros"][0]["ref"], "dono/repo#6")
-        state = json.loads((self.root / "local" / "espelho.json").read_text())
+        state = json.loads((self.root / "local" / "espelho.json").read_text(encoding="utf-8"))
         self.assertNotIn("dono/repo#6", state)  # tenta de novo na próxima execução
 
 

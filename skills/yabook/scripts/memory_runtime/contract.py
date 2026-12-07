@@ -18,7 +18,7 @@ def removed_terms(repository, base, head="HEAD", paths=("*.md",)):
     """Trechos de código removidos no diff e não reescritos nas linhas adicionadas. `gone`: o
     contrato em `head` não os cita mais; `changed`: saíram de um trecho, mas seguem citados em outro."""
     def git(*args):
-        return subprocess.run(["git", "-C", str(repository), *args], capture_output=True, text=True, check=True).stdout
+        return subprocess.run(["git", "-C", str(repository), *args], capture_output=True, text=True, check=True, encoding="utf-8", errors="replace").stdout
     diff = git("diff", "--unified=0", base, head, "--", *paths)
     removed, added = [], []
     for line in diff.splitlines():
