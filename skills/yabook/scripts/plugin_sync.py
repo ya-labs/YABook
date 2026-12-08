@@ -11,6 +11,16 @@ ROOTS = (".codex-plugin", "assets", "hooks", ".claude-plugin", "skills/yabook")
 PREVIOUS_MANIFEST = "plugin.json"  # Agent Plugins, aceito só para recuperar pacote anterior
 
 
+def comparable(data):
+    """Conteúdo comparado: em texto, CRLF equivale a LF; binário segue byte a byte.
+
+    O checkout no Windows (core.autocrlf) tem CRLF e o tarball do GitHub tem LF; sem
+    isso, sync local e remoto se veem desatualizados na mesma revisão. Texto é o
+    arquivo sem byte nulo, como na heurística do Git (o PNG tem CRLF na assinatura).
+    """
+    return data if b"\0" in data else data.replace(b"\r\n", b"\n")
+
+
 def package_files(root):
     root = Path(root).resolve()
     files = {}
@@ -28,7 +38,7 @@ def package_files(root):
             if path.is_symlink():
                 raise ValueError(f"Link simbólico não permitido no pacote: {relative}")
             if path.is_file():
-                files[relative.as_posix()] = path.read_bytes()
+                files[relative.as_posix()] = comparable(path.read_bytes())
     return files
 
 

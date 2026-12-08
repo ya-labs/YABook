@@ -9,14 +9,14 @@ from memory_runtime.core import read_json, write_json
 
 
 def fingerprint(root):
-    from plugin_sync import ROOTS
+    from plugin_sync import ROOTS, comparable
     files = []
     for directory in ROOTS:
         files += [p for p in (root / directory).rglob("*") if p.is_file()
                   and "__pycache__" not in p.parts and "tests" not in p.relative_to(root).parts and p.suffix != ".pyc"]
     result = hashlib.sha256()
     for path in sorted(files):
-        result.update(str(path.relative_to(root)).encode()); result.update(b"\0"); result.update(path.read_bytes())
+        result.update(str(path.relative_to(root)).encode()); result.update(b"\0"); result.update(comparable(path.read_bytes()))
     return result.hexdigest()[:16]
 
 
