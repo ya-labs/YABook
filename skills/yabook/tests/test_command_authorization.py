@@ -41,6 +41,25 @@ class CommandAuthorizationTest(unittest.TestCase):
         # O hook lê o comando como o Bash: caminho do Windows sem aspas perderia as barras invertidas.
         return f"python3 -B yabook_memory.py --root {shlex.quote(str(self.memory))} {service}"
 
+    def test_resume_with_direct_development_request_uses_dev_grant(self):
+        state = self.state("/yabook:yabook resume contexto e desenvolva os outros ajustes")
+        self.assertFalse(state["read_only"])
+        self.assertEqual(state["grant"]["kind"], "dev")
+        self.assertFalse(self.denied(state, name="Write", args={"file_path": str(self.root / "app.py")}))
+        self.assertTrue(self.denied(state, "git merge feature"))
+        for prompt in ("$yabook resume contexto", '$yabook resume "contexto e desenvolva os outros ajustes"',
+                       "$yabook resume contexto e explique como desenvolver"):
+            self.assertTrue(self.state(prompt)["read_only"], prompt)
+
+    def test_learn_missing_root_explains_workspace_distinction(self):
+        result = hook.inspect_call(
+            {"tool_name": "Bash", "tool_input": {"command": "python3 yabook_memory.py learn --workspace /tmp"}},
+            {}, str(self.root),
+        )
+        output = result["hookSpecificOutput"]
+        self.assertEqual(output["permissionDecision"], "deny")
+        self.assertIn("--workspace identifica o projeto e não substitui --root", output["permissionDecisionReason"])
+
     def test_preview_overrides_auto_and_discards_old_grant(self):
         old = self.state("$yabook mode auto & do memory clean")
         for prefix in ("yabook", "$yabook", "/yabook:yabook", "[$yabook:yabook](/path/SKILL.md)"):
