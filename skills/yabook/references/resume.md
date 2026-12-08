@@ -12,6 +12,11 @@ Gerar um resumo neutro e reutilizável do recorte temático atual para encaminha
 a outro chat. `resume` é somente leitura, pertence à classe `C0` e usa apenas o
 contexto já disponível na conversa.
 
+Para combinar o repasse com desenvolvimento, declare a ação explicitamente após
+o comando, por exemplo `$yabook resume até "o último teste" e desenvolva os outros
+ajustes`. O repasse mantém seu recorte, e o desenvolvimento segue o fluxo de
+`dev` para o escopo pedido.
+
 Não resolva workspace nem consulte repositório, arquivos, Git, GitHub, memória,
 outros chats ou o histórico completo da conversa por prevenção. Quando o pedido
 depender de uma dessas fontes, indique a rota apropriada em vez de ampliar

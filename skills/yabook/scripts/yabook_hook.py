@@ -253,6 +253,13 @@ def prompt_grant(text, state, root):
     executions = set()
     for command in commands:
         command = command.strip()
+        if re.match(r"resume\b", command, re.I):
+            # Ignore imperativos dentro de argumentos citados do resumo.
+            visible = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", lambda match: " " * len(match[0]), command)
+            if re.search(r"\be\s+(?:desenvolva|implemente|corrija)\s+\w", visible, re.I):
+                state.update(grant={"kind": "dev", "root": root}, read_only=False)
+                executions.update(("issue", "branch"))
+                continue
         mode = intended_mode(command)
         if mode and mode[0] == "auto":
             state.update(auto=True, project=root, goal=mode[1], grant=None, read_only=False)
@@ -644,7 +651,8 @@ def inspect_call(event, state, root):
             cfg = config()
             target = parts[parts.index("--root") + 1] if "--root" in parts else ""
             if not target:
-                return deny("YABook: destino de memória ausente.")
+                return deny("YABook: destino de memória ausente. Informe --root <base configurada> antes do "
+                            "subcomando. --workspace identifica o projeto e não substitui --root.")
             allowed = {"memory": {"prepare", "discard", "apply", "publish", "clean-check", "clean-done"},
                        "memory_policy": {"learning-policy"}, "memory_source": {"source-add"},
                        "memory_init": {"init-apply"}, "memory_publish": {"publish"},
@@ -1038,7 +1046,15 @@ def run(event):
             text += "\nMemória ainda não configurada: proponha $yabook memory init."
         return context(event_name, text[:6500])
     if event_name == "UserPromptSubmit":
-        state = prompt_grant(event.get("prompt", ""), state, root)
+        prompt = event.get("prompt", "")
+        state = prompt_grant(prompt, state, root)
+        recent_memory = state.get("recent_memory_query", {})
+        if recent_memory.get("root") != root:
+            recent_memory = {}
+        search_memory = needs_memory(prompt)
+        short_query = len(prompt.split()) <= 12
+        if search_memory:
+            state["recent_memory_query"] = {"root": root, "text": prompt[:600]}
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
@@ -1050,13 +1066,21 @@ def run(event):
                      " A manutenção de tarefas (task edit, start, ask, log) continua.")
         cfg = config()
         details = dict(result="sem_busca")
-        if cfg.get("memory_root") and event.get("prompt", "").strip() and needs_memory(event["prompt"]):
+        if cfg.get("memory_root") and search_memory:
             try:
                 from memory_runtime.retrieval import delivered_levels, retrieve
                 scope = project_scope(cfg, root) or []
                 vault = Vault(cfg["memory_root"])
-                result = retrieve(vault, event["prompt"], [["Pessoa"]] + ([scope] if scope else []), budget=3500, excerpt=300,
-                                  delivered=state.get("delivered", {}), other=2)
+                scopes = [["Pessoa"]] + ([scope] if scope else [])
+                options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2)
+                result = retrieve(vault, prompt, scopes, **options)
+                contextual = False
+                if short_query and len(result["knowledge"]) < 3 and recent_memory.get("text"):
+                    query = prompt + "\n" + recent_memory["text"]
+                    retry = retrieve(vault, query, scopes, **options)
+                    if retry["knowledge"] or (retry["already_delivered"] and not result["knowledge"]):
+                        result = retry
+                        contextual = True
                 remember_delivery(state, delivered_levels(result))
                 write_json(path, state)
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
@@ -1068,7 +1092,7 @@ def run(event):
                 elif result["already_delivered"]:
                     details["result"] = "ja_entregue"
                     text += "\nMemórias relacionadas já entregues nesta sessão; use retrieve para aprofundar."
-                if len(result["knowledge"]) < 3 and not result["already_delivered"]:
+                if len(result["knowledge"]) < 3 and not result["already_delivered"] and not contextual:
                     # Busca textual não entende sinônimos; o agente reformula e ensina a frase à memória.
                     text += ("\nPistas fracas: antes de investigar do zero, tente retrieve com termos técnicos e sinônimos"
                              " (tabelas, telas, fontes). Se achar o registro certo, use learn-triggers com a frase da pessoa.")
