@@ -85,7 +85,8 @@ A visão **Ajuda e atalhos** abre:
 - a ajuda completa (`help.md`) em pré-visualização.
 
 Se o servidor não estiver rodando, a extensão o inicia em um terminal próprio
-(fechar o terminal encerra) e abre o navegador quando ele responder. Os scripts
+(fechar o terminal encerra) e abre o navegador quando ele responder. O terminal
+roda na pasta pessoal, fora do plugin, para não impedir o sync de trocá-lo. Os scripts
 são localizados por `yabook.scriptsDir` ou, sem ela, pela sessão de diff mais
 recente, pelo plugin do Claude ou pela cópia mais nova em
 `~/.local/share/yabook/plugins`.
