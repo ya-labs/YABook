@@ -27,8 +27,9 @@ confirme identidade, marketplace, versão e ativação com `codex plugin list --
 O cache fica em `$CODEX_HOME/plugins/cache/<marketplace>/yabook/<versão>` ou
 `~/.codex/plugins/cache/...`. Não crie esse diretório manualmente.
 Ignore somente testes de desenvolvimento, `__pycache__` e `*.pyc`.
-Compare bytes, inclusive imagens, scripts e manifestos; reporte arquivos alterados,
-ausentes e excedentes. Não imprima conteúdo de memória ou configuração.
+Compare bytes, inclusive imagens, scripts e manifestos; em texto (sem byte nulo),
+CRLF equivale a LF: o checkout no Windows tem CRLF e o tarball do GitHub, LF.
+Reporte alterados, ausentes e excedentes, sem conteúdo de memória ou configuração.
 
 Para uma origem local, execute via RTK; o adaptador é detectado pelo destino:
 

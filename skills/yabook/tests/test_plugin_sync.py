@@ -8,7 +8,16 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from memory_runtime.core import read_json, write_json
 from plugin_sync import compare, sync_codex, validate_package
-from yabook_plugin import build, register_codex
+from yabook_plugin import build, fingerprint, register_codex
+from yabook_remote_update import package_digest
+
+
+def line_endings(root, ending):
+    """Regrava os textos do pacote com a quebra pedida; binários ficam intactos."""
+    for path in Path(root).rglob("*"):
+        data = path.read_bytes() if path.is_file() else b"\0"
+        if b"\0" not in data:
+            path.write_bytes(data.replace(b"\r\n", b"\n").replace(b"\n", ending))
 
 
 class PluginSyncTest(unittest.TestCase):
@@ -86,6 +95,22 @@ class PluginSyncTest(unittest.TestCase):
         calls = list(self.calls)
         sync_codex(self.source, self.installed, self.home, True, self.host)
         self.assertEqual(calls, self.calls)
+
+    def test_crlf_checkout_and_lf_tarball_are_the_same_package(self):
+        # No Windows (core.autocrlf), o checkout tem CRLF; o tarball do GitHub, LF.
+        line_endings(self.source, b"\r\n")
+        line_endings(self.installed, b"\n")
+        self.assertEqual(sync_codex(self.source, self.installed, self.home, True, self.host)["status"], "synchronized")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(compare(self.installed, self.source)["status"], "synchronized")
+        self.assertEqual({fingerprint(self.source), fingerprint(self.installed)}, {self.old.name})
+        self.assertEqual(package_digest(self.source), package_digest(self.installed))
+        # Binário segue byte a byte (o PNG tem CRLF na assinatura); texto alterado continua diferente.
+        icon, skill = self.installed / "assets/yabook-icon.png", self.installed / "skills/yabook/SKILL.md"
+        icon.write_bytes(icon.read_bytes().replace(b"\r\n", b"\n", 1))
+        skill.write_bytes(skill.read_bytes() + b"Linha nova\n")
+        self.assertEqual(compare(self.source, self.installed)["changed"],
+                         ["assets/yabook-icon.png", "skills/yabook/SKILL.md"])
 
     def old_package(self, name="0123456789abcdef"):
         package = self.old.parent / name
