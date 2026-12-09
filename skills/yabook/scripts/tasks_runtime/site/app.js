@@ -415,8 +415,10 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   if (parent && !options.semPai) {
     const code = parent.codigo || parent.projeto || parent.demanda;
     parentCode = String(code) === String(demand) ? null : code;
-    const parentLabel = [parent.numero ? `@${parent.numero}` : null, parentCode].filter(Boolean).join(" · ") || parent.titulo;
-    selos.push(h("button", { class: "card-pai", type: "button", title: "Abrir " + parent.titulo,
+    const displayCode = String(parentCode ?? "").replace(/^([\w.-]+)(\/[\w.-]+#\d+)$/, (_, owner, suffix) => owner.slice(0, 7) + suffix);
+    const parentTitle = displayCode && displayCode !== String(parentCode) ? `${parent.titulo} · ${parentCode}` : parent.titulo;
+    const parentLabel = [parent.numero ? `@${parent.numero}` : null, displayCode].filter(Boolean).join(" · ") || parent.titulo;
+    selos.push(h("button", { class: "card-pai", type: "button", title: "Abrir " + parentTitle,
       onclick: (e) => { e.stopPropagation(); openTask(parent.id); }, onkeydown: (e) => e.stopPropagation() },
       icon(parent.nivel === "epico" ? "epicos" : "relacoes"),
       h("span", { class: "card-pai-numero" }, parentLabel)));
