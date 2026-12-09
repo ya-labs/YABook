@@ -188,3 +188,21 @@ $yabook dev & do merge
 Não peça confirmações intermediárias para pré-requisitos já autorizados pelo
 objetivo. Fora de `auto`, nunca faça merge sem `do merge`; em `auto`, o pedido
 de merge deve ser explícito, sem exigir essa sintaxe.
+
+## Tarefa de origem
+
+Quando a issue cobrir o mesmo trabalho de uma tarefa existente (a ativa ou a
+citada), confira o vínculo logo após criar a issue e antes de preparar a branch.
+Use `task edit <id> --issue dono/repo#n` para registrar a referência na tarefa
+de origem se o hook ainda não a vinculou. O hook pode reaproveitar uma tarefa
+ativa aberta sem issue quando o título normalizado ou a descrição coincidirem.
+Quando a issue tiver outro título para o mesmo trabalho, selecione a tarefa de
+origem e inclua `YABook-Tasks-Origem: @n` em uma linha separada do corpo antes
+de criar a issue. O hook confere se `@n` corresponde à tarefa ativa.
+
+Para uma entrega parcial, mantenha a tarefa de origem como pai. Use uma subissue
+quando o pai já tiver issue no GitHub. Para uma tarefa ativa sem issue, uma
+linha `YABook-Tasks-Pai: @n` no corpo explicita a relação ao hook, desde que
+`@n` corresponda à tarefa ativa e ela seja uma história ou épico. Confira o vínculo do card filho após a criação.
+A saída de `task review` inclui pares similares do mesmo dia em
+`possiveis_duplicatas`.

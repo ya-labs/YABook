@@ -4,6 +4,7 @@ O agente interpreta o texto livre da pessoa e chama estes serviços com campos
 estruturados; datas relativas são resolvidas aqui para não depender do modelo.
 """
 import datetime
+from difflib import SequenceMatcher
 import json
 import re
 import unicodedata
@@ -228,6 +229,26 @@ class Tasks:
         index = tree.index_of(tasks)
         return [dict(self.brief(t, index), atualizada=t["data"].get("atualizada")) for t in tasks[:limit]]
 
+    def suspected_duplicates(self, tasks, roles):
+        by_day = {}
+        for task in tasks:
+            data = task["data"]
+            if data.get("criada") and data["tipo"] != "pergunta" and roles.get(data["coluna"]) != "arquivado":
+                day = datetime.datetime.fromisoformat(data["criada"]).astimezone(SAO_PAULO).date()
+                by_day.setdefault(day, []).append(data)
+        def similar(a, b):
+            a, b = (" ".join(re.findall(r"\w+", (value or "").casefold())) for value in (a, b))
+            return min(len(a), len(b)) >= 12 and SequenceMatcher(None, a, b).ratio() >= .8
+        return [
+            {"tarefa": original["id"], "tarefa_issue": linked["id"], "issue": linked["issue"]}
+            for entries in by_day.values()
+            for original in entries if not original.get("issue")
+            for linked in entries if linked.get("issue") and original.get("pai") != linked["id"]
+            and linked.get("pai") != original["id"]
+            and (similar(original["titulo"], linked["titulo"])
+                 or similar(original.get("descricao"), linked.get("descricao")))
+        ]
+
     def review(self, tasks=None, stale_days=7, soon_days=2):
         tasks, roles, day = tasks or self.store.list(), self.roles(), today()
         index = tree.index_of(tasks)
@@ -276,6 +297,7 @@ class Tasks:
             dict(id=epic["id"], numero=epic.get("numero"), titulo=epic["titulo"], **status)
             for epic, status in epic_context.audit(index, roles, day, epic_context.days_limit(self.cfg))
         ]
+        result["possiveis_duplicatas"] = self.suspected_duplicates(tasks, roles)
         result["perguntas_por_destinatario"] = group_questions(result["perguntas"])
         return result
 

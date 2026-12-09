@@ -754,14 +754,14 @@ def tasks_work(event, session, command):
         tasks_capture("work", session)
 
 
-def tasks_issue_created(ref):
+def tasks_issue_created(ref, active=None):
     """Executa a consulta fora do turno e registra o resultado do worker."""
     started = time.monotonic()
     try:
         from tasks_runtime import capture, issueflow
         store, tasks_cfg = capture.open_store(config())
         if store is not None:
-            issueflow.register_issue(store, tasks_cfg, ref)
+            issueflow.register_issue(store, tasks_cfg, ref, active=active)
             record_stats("tasks.issue.create", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))
     except Exception as error:
         record_stats("tasks.issue.create", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
@@ -790,7 +790,12 @@ def tasks_issue_flow(event, session):
             response = event.get("tool_response")
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
             for repo, number in dict.fromkeys(ISSUE_URL.findall(str(output or ""))):
-                spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", f"{repo}#{number}"])
+                active = capture.active(store, session)
+                worker = [sys.executable, str(Path(__file__)), "--tasks-created", f"{repo}#{number}"]
+                spawn_background(worker + (["--tasks-origin", active] if active else []))
+                if active:
+                    notice = ("YABook Tasks: se a issue cobre o mesmo trabalho, confira o vínculo com a tarefa "
+                              "ativa antes de criar a branch. Para entrega parcial, confira a tarefa filha.")
         merge = PR_MERGE.search(command)
         if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede
             script = Path(__file__).with_name("yabook_tasks.py")
@@ -806,17 +811,20 @@ def tasks_issue_flow(event, session):
             branch = issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
             ref = issueflow.ref_from_branch(cwd, branch)
             if ref:
+                active = capture.active(store, session)
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
                 created = None
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
-                    created = issueflow.create_from_issue(store, tasks_cfg, ref)
-                    if created:
-                        result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
+                    created = issueflow.create_from_issue(store, tasks_cfg, ref, active=active)
+                    result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
                 notice = " ".join((result or {}).get(key, "") for key in ("aviso_retroativo", "aviso_estimativa")).strip()
                 if created:
                     notice = ("YABook Tasks: tarefa %s criada a partir da issue %s e ativa na sessão. %s"
                               % (created, ref, notice)).strip()
                 if result:  # completa Size e parentesco sem esperar a rede
+                    parent = store.get(result["id"])["data"].get("pai")
+                    if parent and (created or parent == active):
+                        notice = (notice + " YABook Tasks: tarefa %s é filha de %s." % (result["id"], parent)).strip()
                     spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref])
                 else:
                     notice = ("YABook Tasks: não foi possível criar ou avançar a tarefa de %s; "
@@ -1196,9 +1204,10 @@ def main(argv=None, stream=None):
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--format", choices=["native", "generic"], default="native")
         parser.add_argument("--tasks-created", help=argparse.SUPPRESS)
+        parser.add_argument("--tasks-origin", help=argparse.SUPPRESS)
         args = parser.parse_args(argv)
         if args.tasks_created:
-            tasks_issue_created(args.tasks_created)
+            tasks_issue_created(args.tasks_created, args.tasks_origin)
             return 0
         event = normalize_event(json.load(stream or sys.stdin), args.format)
         print(json.dumps(event_response(run(event), args.format), ensure_ascii=False))
