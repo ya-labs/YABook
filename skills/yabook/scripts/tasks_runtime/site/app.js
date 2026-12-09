@@ -340,8 +340,9 @@ function cardCode(task, tasks, kind) {
 
 function codeBadge(kind, code, task, tasks) {
   const owner = sheetTask({ tipo: kind, codigo: code, tarefas: [task.id] }, tasks);
-  const title = `${kind === "projeto" ? "Projeto" : "Demanda"} ${code}`;
-  const content = [icon("etiqueta"), h("span", { class: "card-pai-numero" }, String(code))];
+  const isProject = kind === "projeto";
+  const title = `${isProject ? "Projeto" : "Chamado"} ${code}`;
+  const content = [icon(isProject ? "camadas" : "etiqueta"), h("span", { class: "card-pai-numero" }, String(code))];
   const cls = `card-${kind}`;
   return owner && owner.id !== task.id
     ? h("button", { class: cls, type: "button", title: `${title} · Abrir ${owner.titulo}`,
@@ -1608,6 +1609,7 @@ const VIEWS = {
           [["", "Nível: todos"], ["epico", "Épicos"], ["historia", "Histórias"], ["tarefa", "Tarefas"], ["-", "Sem nível"]]
             .map(([v, n]) => h("option", { value: v, selected: v === levelFilter }, n))),
         switchInput("Arquivadas", showArchived, (e) => { setPref("quadro.arquivadas", e.target.checked ? "1" : "0"); render(); }),
+        switchInput("Só chamados", pref("quadro.chamados", "0") === "1", (e) => { setPref("quadro.chamados", e.target.checked ? "1" : "0"); render(); }),
         switchInput("Só aguardando", pref("quadro.aguardando", "0") === "1", (e) => { setPref("quadro.aguardando", e.target.checked ? "1" : "0"); render(); }),
         h("select", { "aria-label": "Apresentação", title: "Quadro ou lista agrupada por etapa",
           onchange: (e) => { setPref("quadro.modo", e.target.value); render(); } },
@@ -1624,8 +1626,10 @@ const VIEWS = {
       const levelFilter = pref("quadro.nivel", "");
       const showArchived = pref("quadro.arquivadas", "0") === "1";
       const onlyWaiting = pref("quadro.aguardando", "0") === "1";
+      const onlyCalls = pref("quadro.chamados", "0") === "1";
       const machineFilter = boardMachineFilter(boardMachines(estado));
       const visible = filtered(work(estado)).filter((t) => (!onlyWaiting || t.aguardando) &&
+        (!onlyCalls || (t.tipo !== "projeto" && t.demanda)) &&
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicOf(t, map) === epicFilter)) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
@@ -2483,7 +2487,7 @@ function openFromLink() {
 
 function shortcutIconLegend() {
   const cards = [
-    ["usuario", "Pessoal"], ["escala", "Tamanho"], ["etiqueta", "Código da demanda ou do projeto"],
+    ["usuario", "Pessoal"], ["escala", "Tamanho"], ["etiqueta", "Código do chamado"], ["camadas", "Código do projeto"],
     ["clipe", "Anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
     [LEVEL.historia[2], "História, descrição ou anotação"], [LEVEL.tarefa[2], "Tarefa"],
     ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],

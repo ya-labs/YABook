@@ -44,7 +44,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             const missing = Object.entries(ICONS)
               .filter(([, drawing]) => !drawn.some(svg => svg.includes(drawing)))
               .map(([name]) => name);
-            [missing, ["Pessoal", "Tamanho", "Anexos", "Links", "Épico", "Código da demanda ou do projeto"]
+            [missing, ["Pessoal", "Tamanho", "Anexos", "Links", "Épico", "Código do chamado", "Código do projeto"]
               .every(label => nodes.includes(label))]
         """, [])
         self.assertEqual(result, [[], True])
@@ -59,6 +59,35 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               {"tipo": "tarefa", "maquina": "casa"},
               {"tipo": "pergunta", "maquina": "outra"}])
         self.assertEqual(result, [["casa", "trabalho"], "casa", ""])
+
+    def test_only_calls_filters_board_and_list_by_own_demand(self):
+        tasks = [
+            dict(id="projeto", tipo="projeto", nivel="epico", projeto="6549"),
+            dict(id="chamado", tipo="demanda", demanda="325581", pai="projeto"),
+            dict(id="filha", tipo="tarefa", pai="chamado"),
+            dict(id="issue", tipo="issue", demanda="325582", projeto="6549"),
+        ]
+        actual = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, children});
+            let drawn, prefs;
+            globalThis.matchMedia = () => ({matches: false});
+            globalThis.localStorage = {getItem: key => prefs[key]};
+            card = task => drawn.push(task.id);
+            const state = {
+              tarefas: tasks.map((t, ordem) => ({...t, titulo: t.id, ordem, coluna: "andamento", papel: "ativo"})),
+              colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}],
+            };
+            ["quadro", "lista"].map(mode => ["0", "1"].map(only => {
+              drawn = [];
+              prefs = {"yabook.quadro.modo": mode, "yabook.quadro.chamados": only};
+              VIEWS.quadro.render(state);
+              return drawn;
+            }))
+        """, tasks)
+        self.assertEqual(actual, [
+            [["projeto", "chamado", "filha", "issue"], ["chamado", "issue"]],
+            [["chamado", "filha", "issue", "projeto"], ["chamado", "issue"]],
+        ])
 
     def test_recorded_time_preserves_fractional_minutes_from_concurrent_windows(self):
         self.assertEqual(self.evaluate("[.125, .375, 1.125, 0, null].map(recordedTime)", []),
@@ -298,11 +327,11 @@ process.stdout.write(JSON.stringify(result));
         result = subprocess.run(["node", "-e", script, str(SITE), json.dumps(tasks)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
-        self.assertEqual(actual["chamado"], dict(projeto=[], demanda=[["span", "322628", "Demanda 322628"]], pai=["@3 · 5723"], chave="@5"))
-        self.assertEqual(actual["issue"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Demanda 322628 · Abrir Chamado"]], pai=["@5"], chave="repo#7"))
-        self.assertEqual(actual["propria"]["demanda"], [["span", "1001", "Demanda 1001"]])
-        self.assertEqual(actual["solta"]["demanda"], [["button", "322628", "Demanda 322628 · Abrir Chamado"]])
-        self.assertEqual(actual["neta"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Demanda 322628 · Abrir Chamado"]], pai=["@5"], chave="@4"))
+        self.assertEqual(actual["chamado"], dict(projeto=[], demanda=[["span", "322628", "Chamado 322628"]], pai=["@3 · 5723"], chave="@5"))
+        self.assertEqual(actual["issue"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Chamado 322628 · Abrir Chamado"]], pai=["@5"], chave="repo#7"))
+        self.assertEqual(actual["propria"]["demanda"], [["span", "1001", "Chamado 1001"]])
+        self.assertEqual(actual["solta"]["demanda"], [["button", "322628", "Chamado 322628 · Abrir Chamado"]])
+        self.assertEqual(actual["neta"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Chamado 322628 · Abrir Chamado"]], pai=["@5"], chave="@4"))
         self.assertEqual(actual["projeto"]["demanda"], [])
         self.assertEqual(actual["projeto"]["projeto"], [["span", "5723", "Projeto 5723"]])
         self.assertEqual(actual["projeto"]["chave"], "@3")
