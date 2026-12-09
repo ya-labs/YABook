@@ -51,6 +51,13 @@ ou do quê; a gravação mantém `aguardando_desde`), `sobre`, `destinatario`,
 `config.yml` guarda rótulos e a ficha; `quadro.yml`, colunas com papel
 `entrada`, `pronto`, `ativo`, `validacao`, `concluido` ou `arquivado`.
 
+### Retorno de demanda concluída
+
+Reabra em Em andamento e registre “Retorno após conclusão”. Após análise,
+mova para Ajustes se houver falha na entrega ou mudança solicitada. Para espera
+externa, mantenha Em andamento e registre `--aguardando`. Em `automatic`, aplique
+o [fluxo de retorno](task/retornos.md) sem nova confirmação.
+
 Hierarquia: `nivel` (`epico` > `historia` > `tarefa`) e `pai`; filho sem `nivel`
 assume o nível abaixo do pai e `tipo` indica a origem. `pessoal` é calculado (sem
 demanda ou projeto na cadeia), gravado só quando a pessoa marca; `--unset pessoal`
