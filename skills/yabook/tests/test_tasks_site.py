@@ -89,6 +89,28 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             [["chamado", "filha", "issue", "projeto"], ["chamado", "issue"]],
         ])
 
+    def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, children});
+            let mode, drawn;
+            globalThis.matchMedia = () => ({matches: false});
+            globalThis.localStorage = {
+              getItem: key => key === "yabook.quadro.aguardando" ? mode : null,
+            };
+            card = task => drawn.push(task.id);
+            const state = {
+              tarefas: tasks.map(t => ({...t, titulo: t.id, coluna: "andamento", papel: "ativo"})),
+              colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}],
+            };
+            [null, "1", "ocultar"].map(value => {
+              drawn = [];
+              mode = value;
+              VIEWS.quadro.render(state);
+              return drawn;
+            })
+        """, [dict(id="normal"), dict(id="espera", aguardando="QA")])
+        self.assertEqual(result, [["espera", "normal"], ["espera"], ["normal"]])
+
     def test_recorded_time_preserves_fractional_minutes_from_concurrent_windows(self):
         self.assertEqual(self.evaluate("[.125, .375, 1.125, 0, null].map(recordedTime)", []),
                          ["7min 30s", "22min 30s", "1h 07min 30s", "0min", "—"])

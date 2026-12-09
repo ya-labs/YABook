@@ -1595,6 +1595,7 @@ const VIEWS = {
     opcoes(estado) {
       const epicFilter = pref("quadro.epico", "");
       const levelFilter = pref("quadro.nivel", "");
+      const waitingFilter = pref("quadro.aguardando", "0");
       const showArchived = pref("quadro.arquivadas", "0") === "1";
       const machines = boardMachines(estado);
       const machineFilter = boardMachineFilter(machines);
@@ -1610,7 +1611,9 @@ const VIEWS = {
             .map(([v, n]) => h("option", { value: v, selected: v === levelFilter }, n))),
         switchInput("Arquivadas", showArchived, (e) => { setPref("quadro.arquivadas", e.target.checked ? "1" : "0"); render(); }),
         switchInput("Só chamados", pref("quadro.chamados", "0") === "1", (e) => { setPref("quadro.chamados", e.target.checked ? "1" : "0"); render(); }),
-        switchInput("Só aguardando", pref("quadro.aguardando", "0") === "1", (e) => { setPref("quadro.aguardando", e.target.checked ? "1" : "0"); render(); }),
+        h("select", { "aria-label": "Tarefas aguardando", onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
+          [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
+            .map(([value, text]) => h("option", { value, selected: value === waitingFilter }, text))),
         h("select", { "aria-label": "Apresentação", title: "Quadro ou lista agrupada por etapa",
           onchange: (e) => { setPref("quadro.modo", e.target.value); render(); } },
           [["quadro", "Quadro"], ["lista", "Lista"]].map(([value, text]) => h("option", { value, selected: boardMode() === value }, text))),
@@ -1625,10 +1628,11 @@ const VIEWS = {
       const epicFilter = pref("quadro.epico", "");
       const levelFilter = pref("quadro.nivel", "");
       const showArchived = pref("quadro.arquivadas", "0") === "1";
-      const onlyWaiting = pref("quadro.aguardando", "0") === "1";
+      const waitingFilter = pref("quadro.aguardando", "0");
       const onlyCalls = pref("quadro.chamados", "0") === "1";
       const machineFilter = boardMachineFilter(boardMachines(estado));
-      const visible = filtered(work(estado)).filter((t) => (!onlyWaiting || t.aguardando) &&
+      const visible = filtered(work(estado)).filter((t) => (waitingFilter !== "1" || t.aguardando) &&
+        (waitingFilter !== "ocultar" || !t.aguardando) &&
         (!onlyCalls || (t.tipo !== "projeto" && t.demanda)) &&
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicOf(t, map) === epicFilter)) &&
@@ -2307,7 +2311,7 @@ async function render() {
   const estado = effectiveState();
   const options = VIEWS[name].opcoes ? VIEWS[name].opcoes(estado) : [];
   fill(document.getElementById("opcoes"), options);
-  // No celular, filtros e ordenação ficam atrás de "Filtros"; a busca continua visível.
+  // A busca continua visível com os filtros e a ordenação recolhidos.
   const toggle = document.getElementById("alternar-filtros");
   if (toggle) {
     toggle.hidden = !options.length;
