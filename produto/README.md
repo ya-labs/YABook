@@ -15,4 +15,5 @@ padrões organizacionais do manual.
 ## Consulte
 
 - [Planejamento do YABook](planejamento/README.md)
+- [Pesquisa de ferramentas externas (2026-12-08)](pesquisas/2026-12-08-ferramentas-externas.md)
 - [Sessões de planejamento](sessoes/)
