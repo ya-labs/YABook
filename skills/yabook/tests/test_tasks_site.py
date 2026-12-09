@@ -350,7 +350,7 @@ process.stdout.write(JSON.stringify(result));
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
         self.assertEqual(actual["chamado"], dict(projeto=[], demanda=[["span", "322628", "Chamado 322628"]], pai=["@3 · 5723"], chave="@5"))
-        self.assertEqual(actual["issue"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Chamado 322628 · Abrir Chamado"]], pai=["@5"], chave="repo#7"))
+        self.assertEqual(actual["issue"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Chamado 322628 · Abrir Chamado"]], pai=["@5"], chave="dono/repo#7"))
         self.assertEqual(actual["propria"]["demanda"], [["span", "1001", "Chamado 1001"]])
         self.assertEqual(actual["solta"]["demanda"], [["button", "322628", "Chamado 322628 · Abrir Chamado"]])
         self.assertEqual(actual["neta"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Chamado 322628 · Abrir Chamado"]], pai=["@5"], chave="@4"))
@@ -358,20 +358,24 @@ process.stdout.write(JSON.stringify(result));
         self.assertEqual(actual["projeto"]["projeto"], [["span", "5723", "Projeto 5723"]])
         self.assertEqual(actual["projeto"]["chave"], "@3")
 
-    def test_parent_badge_limits_github_owner_only(self):
+    def test_card_references_abbreviate_github_owners_in_badge_and_footer(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, attrs, children});
             tasks.map((codigo) => {
               const parent = {id: "pai", numero: 218, titulo: "Tarefa pai", codigo};
               const meta = cardMeta({id: "filha"}, parent, {});
               const badge = meta.children[0][0].children[0][0];
-              return [badge.children[1].children[0], badge.attrs.title];
+              const fromCode = cardKey({codigo}, null, null)[0];
+              const fromIssue = cardKey({}, {full: codigo}, null)[0];
+              return [badge.children[1].children[0], badge.attrs.title,
+                      fromCode.children[0], fromCode.attrs.title, fromIssue.children[0]];
             })
         """, ["nicolasmacardoso/agrosys-vscode#2", "ya-labs/YABook#7", "6549"])
         self.assertEqual(result, [
-            ["@218 · nicolas/agrosys-vscode#2", "Abrir Tarefa pai · nicolasmacardoso/agrosys-vscode#2"],
-            ["@218 · ya-labs/YABook#7", "Abrir Tarefa pai"],
-            ["@218 · 6549", "Abrir Tarefa pai"],
+            ["@218 · nico.../agrosys-vscode#2", "Abrir Tarefa pai · nicolasmacardoso/agrosys-vscode#2",
+             "nico.../agrosys-vscode#2", "nicolasmacardoso/agrosys-vscode#2", "nico.../agrosys-vscode#2"],
+            ["@218 · ya-labs/YABook#7", "Abrir Tarefa pai", "ya-labs/YABook#7", None, "ya-labs/YABook#7"],
+            ["@218 · 6549", "Abrir Tarefa pai", "6549", None, "6549"],
         ])
 
     def test_waiting_badge_shares_the_wrapping_row_with_size(self):

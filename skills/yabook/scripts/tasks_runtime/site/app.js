@@ -351,14 +351,19 @@ function codeBadge(kind, code, task, tasks) {
     : h("span", { class: cls, role: "img", title, "aria-label": title }, content);
 }
 
+function compactGithubCode(code) {
+  return String(code ?? "").replace(/^([\w.-]{8,})(\/[\w.-]+#\d+)$/, (_, owner, suffix) => owner.slice(0, 4) + "..." + suffix);
+}
+
 // O rodapé omite os códigos já exibidos nos rótulos.
 function cardKey(task, ref, demand) {
   const inBadge = [demand, task.nivel === "epico" ? task.projeto : null]
     .some(code => code && String(task.codigo) === String(code));
-  const code = ref ? ref.full.split("/").pop() : (inBadge ? null : task.codigo);
+  const code = ref?.full || (inBadge ? null : task.codigo);
+  const displayCode = compactGithubCode(code);
   const number = task.numero ? `@${task.numero}` : null;
   if (!code) return h("span", { class: "card-codigo" }, number || label(task.tipo));
-  return [h("span", { class: "card-codigo", title: ref?.full || null }, code),
+  return [h("span", { class: "card-codigo", title: ref?.full || (displayCode !== String(code) ? code : null) }, displayCode),
     number ? h("span", { class: "card-numero" }, number) : null];
 }
 
@@ -415,7 +420,7 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   if (parent && !options.semPai) {
     const code = parent.codigo || parent.projeto || parent.demanda;
     parentCode = String(code) === String(demand) ? null : code;
-    const displayCode = String(parentCode ?? "").replace(/^([\w.-]+)(\/[\w.-]+#\d+)$/, (_, owner, suffix) => owner.slice(0, 7) + suffix);
+    const displayCode = compactGithubCode(parentCode);
     const parentTitle = displayCode && displayCode !== String(parentCode) ? `${parent.titulo} · ${parentCode}` : parent.titulo;
     const parentLabel = [parent.numero ? `@${parent.numero}` : null, displayCode].filter(Boolean).join(" · ") || parent.titulo;
     selos.push(h("button", { class: "card-pai", type: "button", title: "Abrir " + parentTitle,
