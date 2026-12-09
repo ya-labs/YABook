@@ -358,6 +358,15 @@ process.stdout.write(JSON.stringify(result));
         self.assertEqual(actual["projeto"]["projeto"], [["span", "5723", "Projeto 5723"]])
         self.assertEqual(actual["projeto"]["chave"], "@3")
 
+    def test_waiting_badge_shares_the_wrapping_row_with_size(self):
+        rows = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            app.estado.hoje = "2026-12-09";
+            const meta = cardMeta(tasks[0], null, {});
+            meta.children[0].map(row => row.children[0].map(badge => badge.attrs.class))
+        """, [dict(id="espera", size=3, papel="ativo", aguardando="Solicitante", aguardando_desde="2026-12-02")])
+        self.assertEqual(rows, [["size-numero size-3", "card-espera longa"]])
+
     def test_attachment_preview_kinds_csv_and_text_decoding(self):
         script = r'''
 const fs = require("node:fs"), vm = require("node:vm");

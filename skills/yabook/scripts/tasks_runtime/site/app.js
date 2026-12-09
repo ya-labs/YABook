@@ -411,12 +411,6 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     avisos.push(h("span", { class: "card-rodada", title: `Rodada ${task.rodada} de ajuste: ${task.rodada - 1} retorno(s) da validação` },
       icon("seta"), h("span", {}, `Rodada ${task.rodada}`)));
   }
-  if (task.aguardando && !CLOSED.includes(task.papel)) {
-    const days = waitingDays(task);
-    avisos.push(h("span", { class: "card-espera" + (days >= 3 ? " longa" : ""),
-      title: `Aguardando: ${task.aguardando} (desde ${fmtDate(task.aguardando_desde || app.estado.hoje)})` },
-      icon("ficha"), h("span", {}, `Aguardando${days ? ` · ${days}d` : ""}`)));
-  }
   let parentCode = null;
   if (parent && !options.semPai) {
     const code = parent.codigo || parent.projeto || parent.demanda;
@@ -444,6 +438,12 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
       ? h("button", { class: "card-dependencia", type: "button", title,
         onclick: (e) => { e.stopPropagation(); openTask(target.id); }, onkeydown: (e) => e.stopPropagation() }, content)
       : h("span", { class: "card-dependencia", title }, content));
+  }
+  if (task.aguardando && !CLOSED.includes(task.papel)) {
+    const days = waitingDays(task);
+    selos.push(h("span", { class: "card-espera" + (days >= 3 ? " longa" : ""),
+      title: `Aguardando: ${task.aguardando} (desde ${fmtDate(task.aguardando_desde || app.estado.hoje)})` },
+      icon("ficha"), h("span", {}, `Aguardando${days ? ` · ${days}d` : ""}`)));
   }
   if (selos.length) lines.push(h("div", { class: "card-selos" }, selos));
   if (avisos.length) lines.push(h("div", { class: "card-selos" }, avisos));
