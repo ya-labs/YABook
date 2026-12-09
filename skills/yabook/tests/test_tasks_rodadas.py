@@ -39,6 +39,17 @@ class RoundTest(unittest.TestCase):
         self.tasks.edit("tarefa-chamado", dict(coluna="ajustes"))
         self.assertEqual(self.data()["data"]["rodada"], 3)
 
+    def test_reopening_completed_task_counts_once_per_return(self):
+        for round_number, destination, label in ((2, "andamento", "Em andamento"), (3, "ajustes", "Ajustes")):
+            with self.subTest(destination=destination):
+                self.tasks.edit("tarefa-chamado", dict(coluna="concluido"))
+                self.tasks.edit("tarefa-chamado", dict(coluna=destination))
+                task = self.data()
+                self.assertEqual(task["data"]["rodada"], round_number)
+                self.assertIn(f"Rodada {round_number}: retorno de Concluído para {label}.", task["body"])
+        self.tasks.edit("tarefa-chamado", dict(coluna="andamento"))
+        self.assertEqual(self.data()["data"]["rodada"], 3)
+
     def test_own_tests_also_count_and_other_moves_do_not(self):
         self.tasks.edit("tarefa-chamado", dict(coluna="testes"))
         self.tasks.edit("tarefa-chamado", dict(coluna="andamento"), append="Ajustar o filtro.")
