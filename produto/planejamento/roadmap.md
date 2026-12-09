@@ -1,103 +1,32 @@
-# Roadmap de capacidades planejadas
+# Roadmap do YABook
 
-Este documento registra a sequência técnica aprovada. O estado operacional de
-cada entrega permanece no GitHub.
+Este documento registra a sequência aprovada para o ciclo atual. O estado
+operacional de cada entrega permanece no GitHub.
 
-## Preparação de APKs
+## Ciclo atual: ajustes e pesquisa externa
 
-### 1. Implementar o contrato no YABook
+Planejado em 08/12/2026 na [issue #424](https://github.com/ya-labs/YABook/issues/424).
+O contexto está na [sessão de planejamento](../sessoes/2026-12-08-ciclo-de-pesquisa-externa.md).
+Este ciclo substitui as issues abertas antes dele, encerradas como não planejadas.
 
-- Definir a leitura e a validação de `.yabook/apk.json`.
-- Implementar a prévia por `$yabook apk`.
-- Implementar a preparação por `$yabook do apk`.
-- Cobrir nomes de issue, `dev` e release.
-- Validar artefato existente, limpeza de cópias antigas e prevenção de sobrescrita.
+1. [Manter o código da demanda fora do título das tarefas em todas as máquinas (#421)](https://github.com/ya-labs/YABook/issues/421).
+2. [Pesquisar ferramentas e soluções externas para evoluir o YABook (#422)](https://github.com/ya-labs/YABook/issues/422) · começa por uma entrevista sobre o uso diário.
+3. [Triar a pesquisa externa e abrir as próximas issues do YABook (#423)](https://github.com/ya-labs/YABook/issues/423) · depende da #422.
 
-### 2. Adotar no primeiro aplicativo em outra organização
+A #421 não depende da pesquisa e pode correr em paralelo.
 
-- Criar `.yabook/apk.json` com os dados do próprio projeto.
-- Validar o fluxo em issue, `dev` e release.
-- Ajustar o alias local `geraapk` para copiar o artefato preparado sem
-  parâmetros.
-- Planejar e acompanhar a adoção no repositório e no Project da organização
-  responsável pelo aplicativo.
+## Próximo planejamento
 
-### 3. Avaliar evolução
+- Uso de tokens da skill e do plugin, aproveitando a seção de custo de IA do
+  relatório da #422.
 
-- Revisar o uso real antes de padronizar novos tipos de branch.
-- Avaliar upload automatizado somente depois que o fluxo manual estiver
-  validado e houver contrato seguro para credenciais e destino.
+## Ciclos anteriores
 
-Apenas a etapa 1 pertence ao Project do YABook. A etapa 2 deve ser uma issue no
-repositório e no Project da organização responsável pelo aplicativo, pois possui
-contexto, riscos e validações próprios.
+Os documentos abaixo guardam as decisões que orientaram capacidades já
+entregues:
 
-## YABook Tasks
-
-O planejamento da V1 foi definido na
-[issue #155](https://github.com/ya-labs/YABook/issues/155) e detalhado em
-[yabook-tasks.md](yabook-tasks.md). A implementação é agrupada pelo
-[épico #156](https://github.com/ya-labs/YABook/issues/156); os marcos mantêm ordem de dependência e as subissues de
-cada marco são criadas quando o anterior estiver concluído. As evoluções
-posteriores à V1 estão registradas na [issue #161](https://github.com/ya-labs/YABook/issues/161).
-
-### M1. Dados, comandos e captura
-
-1. [Criar o repositório de dados e o task init do YABook Tasks (#157)](https://github.com/ya-labs/YABook/issues/157).
-2. [Implementar os comandos task de consulta e escrita (#158)](https://github.com/ya-labs/YABook/issues/158) · depende da #157.
-3. [Capturar atividade e histórico de ações pelos hooks (#159)](https://github.com/ya-labs/YABook/issues/159) · depende das #157 e #158.
-4. [Gerar a ficha diária de horas por task sheet (#160)](https://github.com/ya-labs/YABook/issues/160) · depende das #157 e #159.
-5. [Registrar a conversa nas tarefas com task capture (#167)](https://github.com/ya-labs/YABook/issues/167) · depende da #159.
-6. [Organizar as tarefas em épicos, histórias e tarefas (#169)](https://github.com/ya-labs/YABook/issues/169) · depende da #158.
-
-### M2. Site e edição mecânica
-
-1. [Servir o site local do YABook Tasks como PWA (#171)](https://github.com/ya-labs/YABook/issues/171).
-2. [Exibir o quadro, os épicos e as visões do dia (#172)](https://github.com/ya-labs/YABook/issues/172) · depende da #171.
-3. [Exibir semana, ficha e histórico no site (#173)](https://github.com/ya-labs/YABook/issues/173) · depende da #172.
-4. [Editar as tarefas pelo site com salvamento explícito (#174)](https://github.com/ya-labs/YABook/issues/174) · depende da #172.
-
-### M3. Tamanho das tarefas
-
-1. [Preencher o tamanho das tarefas pelo agente no YABook Tasks (#207)](https://github.com/ya-labs/YABook/issues/207).
-
-## Eficiência de contexto da YABook Skill
-
-### 1. Auditar os comandos
-
-- Mapear contexto mínimo, referências, inspeções e saídas por rota.
-- Identificar carregamentos redundantes e custos que pertencem à plataforma.
-- Registrar uma linha de base comparável para comandos simples e complexos.
-
-### 2. Reduzir o carregamento padrão
-
-- Encaminhar comandos explícitos diretamente à referência necessária.
-- Reservar a matriz geral para ambiguidades e composição.
-- Criar um caminho rápido para demandas já delimitadas.
-- Limitar inspeções e saídas sem reduzir as travas de segurança.
-
-### 3. Proteger contra regressões
-
-- Definir orçamento aproximado por classe de comando.
-- Criar cenários que verifiquem referências e ampliações permitidas.
-- Comparar o resultado com a linha de base da issue #39.
-
-### 4. Evoluir observabilidade e automação segura
-
-- Exportar métricas locais para telemetria externa opt-in, sem conteúdo sensível.
-- Disponibilizar dashboard hospedado somente depois da exportação confiável.
-- Documentar o dashboard em três níveis:
-  - `README` curto para descoberta;
-  - `../../manual/guias/manual-de-uso.md` para uso prático, interpretação e limites;
-  - `help dashboard` para consulta rápida sem depender do manual.
-- Deixar um comando operacional de build/serve como evolução posterior, caso o
-  uso do dashboard se torne recorrente no fluxo da skill.
-- Avaliar memória semântica em prova técnica controlada, com invalidação e
-  critérios explícitos.
-- Estudar sincronização automática em background apenas com contrato de
-  consistência, auditoria e reversão.
-
-Permanecem fora do escopo estrutural:
-
-- inventar métricas quando o runtime não expuser o dado real;
-- remover validações obrigatórias para reduzir custo.
+- [Preparação de APKs](preparacao-de-apks.md): contrato de `apk` e `do apk`.
+- [Eficiência de contexto da YABook Skill](eficiencia-de-contexto.md): issue #39
+  e épico #46. A observabilidade externa, a memória semântica e a sincronização
+  em background (#60, #63 e #64) saíram do roadmap em 08/12/2026.
+- [YABook Tasks — V1](yabook-tasks.md): épico #156 e evoluções da #161.
