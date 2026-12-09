@@ -41,7 +41,7 @@ aceito nos comandos; `numerar [--corrigir]`), `tipo` (`demanda`, `projeto`,
 (obrigatória ao criar pelo agente), `maquina` (de `tasks.machine` na criação;
 cards sem o campo aparecem como `trabalho`) e `size` (1–5 na escala das issues,
 obrigatório ao criar: o da issue ou estimado; reestime só com mudança de escopo;
-`size_manual` prevalece). `rodada` sobe ao voltar da validação; com ajustes, vá
+`size_manual` prevalece). `rodada` sobe ao voltar da validação ou do Concluído; com ajustes, vá
 à coluna Ajustes.
 
 Quando houver: `relatorio_conclusao`, `ordem`, `projeto`, `demanda`, `issue`

@@ -362,9 +362,9 @@ class Tasks:
                     if state is None:
                         raise ValueError("%s: não foi possível confirmar no GitHub o PR da issue %s; tente de novo com rede"
                                          % (identifier, ref))
-            # Retorno da validação (Testes ou Validação QA) para trabalho abre uma nova rodada de ajuste.
+            # Retorno da validação ou do Concluído para trabalho abre uma nova rodada de ajuste.
             round_note = None
-            if (changes and "rodada" not in changes and roles.get(task["data"].get("coluna")) == "validacao"
+            if (changes and "rodada" not in changes and roles.get(task["data"].get("coluna")) in ("validacao", "concluido")
                     and roles.get(data.get("coluna")) == "ativo"):
                 data["rodada"] = int(data.get("rodada") or 1) + 1
                 columns = {c["id"]: c["nome"] for c in self.store.columns()}
