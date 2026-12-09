@@ -196,7 +196,11 @@ def issue_parent(store, owner, name, number):
     return find(store, "%s/%s#%s" % (owner, name, parent_number)) if parent_number else None
 
 
-def create_from_issue(store, cfg, ref, *, cache=None):
+def _scope_text(text):
+    return " ".join(re.findall(r"\w+", (text or "").casefold()))
+
+
+def create_from_issue(store, cfg, ref, *, cache=None, active=None):
     """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue."""
     if cache is None:
         cache = {}
@@ -209,20 +213,40 @@ def create_from_issue(store, cfg, ref, *, cache=None):
     repository, number = _ISSUE_REF.fullmatch(canonical).groups()
     owner, name = repository.split("/")
     parent = issue_parent(store, owner, name, number)
-    fields = dict(issue=[canonical], descricao=issue_description(info.get("body"), info["title"]))
+    body = info.get("body") or ""
+    child = re.search(r"^YABook-Tasks-Pai:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
+    reuse = re.search(r"^YABook-Tasks-Origem:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
+    fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
     if parent:
         parent_data = parent["data"]
         fields.update(pai=parent_data["id"])
     with store.lock():
         if find(store, ref, cache=cache) or (canonical != ref and find(store, canonical, cache=cache)):
             return None
-        return Tasks(store, cfg).add("issue", info["title"], **fields)["id"]
+        tasks = Tasks(store, cfg)
+        if active:
+            origin = next((entry for entry in store.list() if entry["data"]["id"] == active), None)
+            if origin:
+                data = origin["data"]
+                open_origin = tasks.roles().get(data["coluna"]) not in ("concluido", "arquivado")
+                if open_origin and data["tipo"] in ("tarefa", "especificacao", "projeto") and not data.get("issue"):
+                    same_title = _scope_text(data["titulo"]) == _scope_text(info["title"])
+                    description = _scope_text(data.get("descricao"))
+                    same_description = bool(description and description == _scope_text(fields["descricao"]))
+                    number = f"@{data.get('numero')}"
+                    if (child and child[1] == number and not parent
+                            and data.get("nivel") in ("epico", "historia")):
+                        fields["pai"] = active
+                    elif not child and not parent and (reuse[1] == number if reuse else same_title or same_description):
+                        tasks.edit(active, {"issue": [canonical]}, expected_revision=origin["revision"])
+                        return None
+        return tasks.add("issue", info["title"], **fields)["id"]
 
 
-def register_issue(store, cfg, ref):
+def register_issue(store, cfg, ref, *, active=None):
     """Garante o card e tenta complementar metadados que chegam depois da criação."""
     cache = {}
-    created = create_from_issue(store, cfg, ref, cache=cache)
+    created = create_from_issue(store, cfg, ref, cache=cache, active=active)
     canonical = _canonical_ref(cache.get(ref.lower()) or {}) or ref
     task = find(store, canonical, cache=cache)
     if task is None:

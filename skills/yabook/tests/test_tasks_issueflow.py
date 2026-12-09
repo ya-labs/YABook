@@ -113,18 +113,18 @@ class IssueFlowTest(unittest.TestCase):
         with patch.object(hook, "spawn_background") as spawn:
             session = self.run_hook("gh issue create --title Nova", "https://github.com/org/app/issues/13\n")
         worker = spawn.call_args.args[0]
-        self.assertEqual(worker[-2:], ["--tasks-created", "org/app#13"])
+        self.assertEqual(worker[2:], ["--tasks-created", "org/app#13", "--tasks-origin", "issue-agenda"])
         parent = dict(data=dict(repository=dict(issue=dict(parent=dict(number=12)))))
         info = dict(title="Nova história", body=description_model())
         with patch.object(issueflow, "_gh_json", side_effect=[info, parent]), patch.object(issueflow, "issue_size", return_value=3):
-            self.assertEqual(hook.main(worker[-2:]), 0)
+            self.assertEqual(hook.main(worker[2:]), 0)
         task = issueflow.find(self.store, "org/app#13")["data"]
         self.assertEqual((task["coluna"], task["pai"], task["nivel"], task["size"]),
                          ("backlog", "issue-agenda", "historia", 3))
         self.assertEqual(description_issues(task["descricao"]), [])
         self.assertEqual(capture.active(self.store, session), "issue-agenda")
         with patch.object(issueflow, "_gh_json") as query, patch.object(issueflow, "issue_size", return_value=3):
-            hook.main(worker[-2:])
+            hook.main(worker[2:])
             query.assert_not_called()
         self.assertEqual(len(self.store.list()), 2)
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "13-nova"], check=True)
@@ -169,6 +169,61 @@ class IssueFlowTest(unittest.TestCase):
              patch.object(issueflow, "ref_from_branch", return_value="org/app#17"), \
              patch.object(issueflow, "create_from_issue", return_value=None):
             self.assertIn("não foi possível criar ou avançar", hook.tasks_issue_flow(event, "s1"))
+
+    def test_active_origin_is_reused_by_issue_worker_and_branch(self):
+        for worker_first, number in ((True, 21), (False, 22)):
+            with self.subTest(worker_first=worker_first):
+                title = f"Validar relatório {number}"
+                original = self.tasks.add("tarefa", title, descricao=description_model(), size=3)
+                self.tasks.start(original["id"], self.root / "local" / "ativa.json")
+                capture.set_active(self.store, self.run_hook("git status"), original["id"], self.cfg)
+                ref = f"org/app#{number}"
+                branch = f"{number}-relatorio"
+                with patch.object(hook, "spawn_background") as spawn, \
+                     patch.object(issueflow, "_gh_json", side_effect=lambda args: dict(title=title) if args[0] == "issue" else None), \
+                     patch.object(issueflow, "issue_size", return_value=None):
+                    self.run_hook("gh issue create --title Relatório", f"https://github.com/org/app/issues/{number}")
+                    worker = spawn.call_args.args[0][2:]
+                    if worker_first:
+                        hook.main(worker)
+                    subprocess.run(["git", "-C", str(self.repo), "switch", "-qc", branch], check=True)
+                    before = len(self.store.list())
+                    self.run_hook(f"git switch {branch}")
+                    hook.main(worker)
+                self.assertEqual(len(self.store.list()), before)
+                self.assertEqual(issueflow.find(self.store, ref)["data"]["id"], original["id"])
+                self.assertEqual(self.store.get(original["id"])["data"]["coluna"], "andamento")
+
+    def test_explicit_origin_allows_different_issue_title(self):
+        origin = self.tasks.add("tarefa", "Fluxo de relatórios", descricao=description_model(), size=3)
+        current = self.store.get(origin["id"])["data"]
+        info = dict(title="Revisar emissão de pedidos", body=f"YABook-Tasks-Origem: @{current['numero']}")
+        with patch.object(issueflow, "_gh_json", side_effect=[info, None]), \
+             patch.object(issueflow, "issue_size", return_value=None):
+            result = issueflow.register_issue(self.store, self.cfg, "org/app#21", active=origin["id"])
+        self.assertEqual(result["id"], origin["id"])
+        self.assertIsNone(result["criada"])
+
+    def test_explicit_partial_issue_creates_child_and_unrelated_issue_stays_separate(self):
+        origin = self.tasks.add("tarefa", "Fluxo de relatórios", descricao=description_model(), size=3, nivel="historia")
+        current = self.store.get(origin["id"])["data"]
+        for number, body, parent in (
+                (21, f"YABook-Tasks-Pai: @{current['numero']}", origin["id"]),
+                (22, "Escopo de outro projeto", None)):
+            with patch.object(issueflow, "_gh_json", side_effect=[dict(title="Corrigir paginação", body=body), None]), \
+                 patch.object(issueflow, "issue_size", return_value=None):
+                result = issueflow.register_issue(self.store, self.cfg, f"org/app#{number}", active=origin["id"])
+            self.assertEqual(self.store.get(result["id"])["data"].get("pai"), parent)
+        self.assertFalse(self.store.get(origin["id"])["data"].get("issue"))
+
+    def test_review_flags_same_day_similar_work_without_parent_link(self):
+        original = self.tasks.add("tarefa", "Validar relatório de pedidos", descricao=description_model(), size=3, nivel="historia")
+        duplicate = self.tasks.add("issue", "Validar relatórios de pedidos", issue=["org/app#21"],
+                                   descricao=description_model(), size=3)
+        pairs = self.tasks.review()["possiveis_duplicatas"]
+        self.assertIn({"tarefa": original["id"], "tarefa_issue": duplicate["id"], "issue": ["org/app#21"]}, pairs)
+        self.tasks.edit(duplicate["id"], {"pai": original["id"]})
+        self.assertNotIn(duplicate["id"], [pair["tarefa_issue"] for pair in self.tasks.review()["possiveis_duplicatas"]])
 
     def test_branch_creates_missing_task_and_reuses_it(self):
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "17-nova"], check=True)

@@ -96,7 +96,7 @@ Com issue existente ou criada, `dev` aciona sem pedir `do branch` separado:
 
 - avaliar checkpoints pendentes;
 - atualizar a base necessária;
-- criar ou trocar para a branch da issue;
+- vincular a tarefa de origem antes de preparar a branch da issue;
 - publicar e vincular a branch à issue quando necessário;
 - atualizar o status da issue para `Em andamento`;
 - ler o contexto necessário;
