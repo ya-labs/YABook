@@ -1247,15 +1247,13 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .caixa > header h2, .caixa > header h3, .resumo-secao h2 { font-size: 15px; }
 
 /* Celular: atenção antes do acompanhamento, cabeçalho e filtros compactos. */
-.alternar-filtros { display: none; }
+.alternar-filtros[hidden], .barra-filtro:not(.filtros-abertos) #opcoes { display: none; }
 @media (max-width: 760px) {
   .resumo-dia { display: flex; flex-direction: column; }
   .resumo-dia .faixa-atencao { order: 0; }
   .resumo-dia .resumo-atencao { order: 1; }
   .resumo-dia .resumo-trabalho { order: 2; }
   .alternar-filtros:not([hidden]) { display: inline-flex; min-height: 44px; }
-  .barra-filtro:not(.filtros-abertos) #opcoes { display: none; }
-  .barra-filtro.filtros-abertos #opcoes { display: flex; flex-wrap: wrap; width: 100%; gap: var(--esp-2); }
   .atencao-item { min-height: 44px; }
   .epico-concluido { grid-template-columns: auto minmax(0, 1fr); }
   .epico-concluido .progresso { grid-column: 2; }
@@ -1356,7 +1354,7 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .card-meta { font-size: 12px; }
 /* A busca cede espaço aos controles; a barra quebra quando eles não cabem. */
 .barra-filtro .filtro { flex: 1 1 240px; min-width: 160px; }
-.barra-filtro #opcoes { flex: 0 1 auto; min-width: 0; }
+.barra-filtro #opcoes { flex: 1 1 100%; min-width: 0; order: 2; }
 .barra-filtro #edicao, .barra-filtro .edicao { flex: none; }
 /* As ações e o aviso do rascunho ficam abaixo dos filtros durante a edição. */
 .barra-filtro.editando #edicao { flex: 1 1 100%; margin-left: 0; order: 3; }
