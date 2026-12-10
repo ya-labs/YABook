@@ -223,10 +223,10 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None):
     canonical = _canonical_ref(info) or ref
     repository, number = _ISSUE_REF.fullmatch(canonical).groups()
     owner, name = repository.split("/")
-    parent = issue_parent(store, owner, name, number)
     body = info.get("body") or ""
     child = re.search(r"^YABook-Tasks-Pai:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
     reuse = re.search(r"^YABook-Tasks-Origem:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
+    parent = None if reuse else issue_parent(store, owner, name, number)
     fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
     if parent:
         parent_data = parent["data"]
@@ -238,7 +238,10 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None):
         if reuse:
             if child:
                 raise ValueError("Informe apenas um marcador YABook-Tasks-Origem ou YABook-Tasks-Pai.")
-            origin = store.get(reuse[1])
+            try:
+                origin = store.get(reuse[1])
+            except KeyError as error:
+                raise ValueError("Tarefa de origem inexistente: " + reuse[1]) from error
             data = origin["data"]
             if (data["tipo"] == "pergunta" or data.get("issue")
                     or tasks.roles().get(data["coluna"]) in ("concluido", "arquivado")):
