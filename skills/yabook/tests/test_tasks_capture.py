@@ -61,7 +61,7 @@ class CaptureTest(unittest.TestCase):
         capture.set_active(self.store, "s2", "projeto-9001")
         capture.prompt(self.cfg, "s1", WHEN, "corrija o chamado 1001")
         self.assertEqual(self.hours()[0]["tarefa"], "demanda-1001")
-        self.assertEqual(capture.active(self.store, "s2"), "projeto-9001")
+        self.assertIsNone(capture.active(self.store, "s2"))
         capture.prompt(self.cfg, "s1", WHEN + datetime.timedelta(minutes=30), "teste org/repo#10")
         capture.prompt(self.cfg, "s1", WHEN + datetime.timedelta(minutes=60), "retome o projeto 9001")
         self.assertEqual([h["tarefa"] for h in self.hours()], ["demanda-1001", "demanda-1001", "projeto-9001"])
@@ -76,14 +76,14 @@ class CaptureTest(unittest.TestCase):
         capture.set_active(self.store, "s3", "demanda-1001")
         capture.prompt(self.cfg, "s3", WHEN, "continuar")
         self.assertEqual(self.hours(), [])
-        self.assertEqual(capture.active(self.store, "s1"), "projeto-9001")
+        self.assertIsNone(capture.active(self.store, "s1"))
 
     def test_incidental_references_do_not_switch_and_number_is_supported(self):
         self.focus_fixture()
         for text in ("mostre as tarefas do chamado 1001", 'ele disse "corrija o chamado 1001"',
                      "corrija o código, como feito no chamado 1001"):
             capture.prompt(self.cfg, "s1", WHEN, text)
-            self.assertEqual(capture.active(self.store, "s1"), "projeto-9001")
+            self.assertIsNone(capture.active(self.store, "s1"))
         number = self.store.get("demanda-1002")["data"]["numero"]
         capture.prompt(self.cfg, "s1", WHEN + datetime.timedelta(minutes=15), "teste @%s" % number)
         self.assertEqual(self.hours()[-1]["tarefa"], "demanda-1002")

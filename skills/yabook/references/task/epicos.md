@@ -3,12 +3,28 @@
 Leia ao registrar uma decisão de negócio num épico, ao criar ou revisar o anexo
 de contexto e quando `task review` apontar contexto ausente ou antigo.
 
+## Hierarquia e conclusão
+
+- Épico agrupa épicos ou histórias, com até dois níveis de épico e sem ciclos.
+  História representa uma entrega e agrupa tarefas. Filho sem `nivel` assume
+  história dentro de épico e tarefa dentro de história.
+- Uma história sem issue, branch ou demanda vira épico ao receber outra
+  história. As tarefas filhas diretas passam a histórias com IDs e vínculos
+  preservados. A promoção fica no histórico. Se a mãe já representa uma
+  entrega, crie um épico acima. O review aponta hierarquias legadas candidatas.
+- `task start <épico>` direciona horas de trabalho geral ao épico sem ativá-lo
+  como tarefa nem mover sua coluna. Editar um card preserva a tarefa ativa.
+- Conclua épicos pelo quadro ou CLI. Merge registra a integração, preservando
+  sua coluna. História com filhas abertas continua aberta no merge. Histórias
+  e tarefas com branch ou PR vinculado exigem merge antes da conclusão.
+
 ## Quando o épico precisa de contexto
 
 Um épico aberto precisa de contexto quando tiver pelo menos duas filhas diretas
 não arquivadas (inclusive as concluídas), ou uma decisão de negócio registrada.
 Ao registrar a decisão no histórico, use `task edit @N --contexto-epico-decisao`.
-Perguntas ficam fora da contagem.
+Perguntas ficam fora da contagem. Cada épico aninhado conta como uma filha,
+e tem seu próprio anexo quando elegível.
 
 ## Anexo
 

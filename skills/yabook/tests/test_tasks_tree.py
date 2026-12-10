@@ -47,7 +47,6 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(self.data("tarefa-ajustar-filtro")["nivel"], "tarefa")
         cases = [
             dict(tipo="tarefa", titulo="Órfã", pai="inexistente"),
-            dict(tipo="tarefa", titulo="Épico com pai", nivel="epico", pai="projeto-5723"),
             dict(tipo="tarefa", titulo="Nível errado", nivel="tarefa", pai="projeto-5723"),
             dict(tipo="tarefa", titulo="Quarto nível", pai="tarefa-ajustar-filtro"),
             dict(tipo="tarefa", titulo="Nível inválido", nivel="subtarefa"),

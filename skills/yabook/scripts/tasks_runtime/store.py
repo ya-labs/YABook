@@ -134,14 +134,39 @@ def infer_level(data, index):
     return data
 
 
-def check_tree(index, ids=None):
-    """Valida nível e pai dos nós `ids` (todos por padrão) contra o índice id -> dados.
+def promote_story_parent(data, index):
+    """Resolve uma história planejada que passou a agrupar outras histórias."""
+    parent = index.get(data.get("pai"))
+    if data.get("nivel") != "historia" or not parent or parent.get("nivel") != "historia":
+        return None
+    if any(parent.get(key) for key in ("issue", "branch", "demanda")):
+        raise ValueError("A história %s já é uma entrega. Crie um épico acima e vincule as histórias a ele." % parent["id"])
+    promoted = {parent["id"]: "epico"}
+    for node in index.values():
+        if node.get("pai") == parent["id"] and node.get("nivel") == "tarefa":
+            promoted[node["id"]] = "historia"
+    for identifier, level in promoted.items():
+        index[identifier] = dict(index[identifier], nivel=level)
+    return promoted
 
-    Épico não tem pai, história fica sob épico e tarefa sob história; como o
-    nível desce a cada passo, não há ciclo possível.
-    """
-    for identifier in (list(index) if ids is None else ids):
-        data = index[identifier]
+
+def check_tree(index, ids=None):
+    """Valida os vínculos alterados e a profundidade de seus descendentes."""
+    affected = set(index if ids is None else ids)
+    for identifier, data in index.items():
+        path, seen, current = [], set(), data
+        while current and current["id"] not in seen:
+            path.append(current)
+            seen.add(current["id"])
+            current = index.get(current.get("pai"))
+        if not affected.intersection(seen):
+            continue
+        if current:
+            raise ValueError("Hierarquia formaria um ciclo: " + identifier)
+        if sum(node.get("nivel") == "epico" for node in path) > 2:
+            raise ValueError("Hierarquia permite até dois níveis de épico: " + identifier)
+        if identifier not in affected:
+            continue
         nivel, pai = data.get("nivel"), data.get("pai")
         if data.get("tipo") == "pergunta" and (nivel or pai):
             raise ValueError("Pergunta não tem nível nem pai; use `sobre`: " + identifier)
@@ -149,18 +174,14 @@ def check_tree(index, ids=None):
             raise ValueError("Nível inválido em %s: %r; use %s" % (identifier, nivel, ", ".join(NIVEIS)))
         if not pai:
             continue
-        if pai == identifier:
-            raise ValueError("Tarefa não pode ser pai de si mesma: " + identifier)
-        if nivel == "epico":
-            raise ValueError("Épico não tem pai: " + identifier)
         parent = index.get(pai)
         if parent is None:
             raise ValueError("Pai inexistente em %s: %s" % (identifier, pai))
-        expected = CHILD_LEVEL.get(parent.get("nivel"))
-        if expected is None:
-            raise ValueError("Pai de %s precisa ser épico ou história: %s" % (identifier, pai))
-        if nivel != expected:
-            raise ValueError("%s precisa ter nível %s sob %s (%s)" % (identifier, expected, pai, parent.get("nivel")))
+        level = parent.get("nivel")
+        allowed = {"epico": ("epico", "historia"), "historia": ("tarefa",)}.get(level, ())
+        if nivel not in allowed:
+            raise ValueError("%s precisa ter nível %s sob %s (%s)" %
+                             (identifier, " ou ".join(allowed) or "de um filho de épico ou história", pai, level))
 
 
 def validate_quadro(quadro):
@@ -421,11 +442,14 @@ class TaskStore:
                 data.pop("aguardando_desde", None)
             elif data["aguardando"] != previous.get("aguardando") or not data.get("aguardando_desde"):
                 data["aguardando_desde"] = stamp[:10]
-            if data.get("pai") or data.get("nivel") or previous.get("nivel"):
+            promotion = None
+            if any(data.get(key) != previous.get(key) for key in ("pai", "nivel", "tipo")):
                 index = {t["data"]["id"]: t["data"] for t in self.list()}
                 index[data["id"]] = data
                 infer_level(data, index)
-                check_tree(index, [data["id"]] + [i for i, d in index.items() if d.get("pai") == data["id"]])
+                promotion = promote_story_parent(data, index)
+                affected = {data["id"], *(promotion or {})}
+                check_tree(index, affected | {i for i, d in index.items() if d.get("pai") in affected})
             from .description import validate_title
             validate_title(data, previous)
             self.validate(data)
@@ -447,7 +471,26 @@ class TaskStore:
             from .calibration import record_estimate
             record_estimate(self, data, previous, stamp)
             text = self.render(data, body)
-            atomic_write(path, text)
+            if promotion:
+                from .commands import _append_log
+                originals = {}
+                try:
+                    for identifier, level in promotion.items():
+                        item = self.get(identifier)
+                        updated = dict(item["data"], nivel=level, atualizada=stamp)
+                        note = ("Promovida a épico ao receber uma história filha." if level == "epico"
+                                else "Promovida a história para manter o vínculo direto com o novo épico.")
+                        updated_body = _append_log(item["body"], note)
+                        related_path = self.path(identifier)
+                        originals[related_path] = related_path.read_text(encoding="utf-8")
+                        atomic_write(related_path, self.render(updated, updated_body))
+                    atomic_write(path, text)
+                except OSError:
+                    for related_path, original in reversed(list(originals.items())):
+                        atomic_write(related_path, original)
+                    raise
+            else:
+                atomic_write(path, text)
             return revision(text)
 
 

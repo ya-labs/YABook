@@ -104,6 +104,11 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
     tasks = Tasks(store, cfg)
     roles = tasks.roles()
     data, role = task["data"], roles.get(task["data"].get("coluna"))
+    if data.get("nivel") == "epico":
+        note = registro or ("Integrado no PR %s. Épico mantido como agrupador." % pr if pr and fase == "integrado" else None)
+        if note and ("— " + note) not in task["body"]:
+            tasks.edit(data["id"], append=note, expected_revision=task["revision"])
+        return dict(id=data["id"], fase=fase, coluna=data["coluna"], movida=False)
     target = _TARGET[fase]
     from .calibration import start_fields, start_notice
     changes, unset = start_fields(factors, reason), []

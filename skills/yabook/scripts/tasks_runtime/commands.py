@@ -297,6 +297,10 @@ class Tasks:
             dict(id=epic["id"], numero=epic.get("numero"), titulo=epic["titulo"], **status)
             for epic, status in epic_context.audit(index, roles, day, epic_context.days_limit(self.cfg))
         ]
+        result["historias_candidatas_a_epico"] = [
+            self.brief(task, index) for task in tasks if task["data"].get("nivel") == "historia"
+            and any(d.get("pai") == task["data"]["id"] and d.get("nivel") == "historia" for d in index.values())
+        ]
         result["possiveis_duplicatas"] = self.suspected_duplicates(tasks, roles)
         result["perguntas_por_destinatario"] = group_questions(result["perguntas"])
         return result
@@ -464,6 +468,13 @@ class Tasks:
         if task["data"].get("tipo") == "pergunta":
             raise ValueError("Pergunta não pode ser tarefa ativa")
         role = self.roles().get(task["data"].get("coluna"))
+        if task["data"].get("nivel") == "epico":
+            if role in CLOSED:
+                raise ValueError("Épico fechado não pode receber trabalho geral")
+            if fields:
+                raise ValueError("Registre fatores de estimativa na história ou tarefa de entrega")
+            atomic_write(state_path, json.dumps(dict(epico=identifier, desde=now()), ensure_ascii=False) + "\n")
+            return dict(id=identifier, epico=identifier, movida_para=None)
         moved = None
         if role in ("entrada", "pronto"):
             moved = self.edit(task["data"]["id"], dict(fields, coluna=self.first_column("ativo")),

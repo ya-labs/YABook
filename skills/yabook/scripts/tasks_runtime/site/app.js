@@ -221,17 +221,20 @@ function boardMode() { return pref("quadro.modo", NARROW() ? "lista" : "quadro")
 function calendarMode() { return pref("prazos.modo", NARROW() ? "agenda" : "mes"); }
 
 // Fração "feitas / total" e uma linha tracejada com um traço por história; os concluídos ficam preenchidos.
-function segments(done, total) {
-  return h("div", { class: "progresso", title: `${done} de ${total} histórias concluídas` },
+function segments(done, total, kind = "histórias") {
+  return h("div", { class: "progresso", title: `${done} de ${total} ${kind} concluídas` },
     h("span", { class: "progresso-fracao" }, `${done} / ${total}`),
     total ? h("div", { class: "tracos-progresso", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(done),
-      "aria-label": `${done} de ${total} histórias concluídas` },
+      "aria-label": `${done} de ${total} ${kind} concluídas` },
       Array.from({ length: total }, (_, i) => h("i", { class: i < done ? "feito" : null }))) : null);
 }
 
 function epicProgress(task) {
   const epic = (app.estado.epicos || []).find((e) => e.id === task.id);
-  return epic && epic.historias ? segments(epic.concluidas, epic.historias) : null;
+  if (epic) return epic.historias ? segments(epic.concluidas, epic.historias) : null;
+  if (task.nivel !== "historia") return null;
+  const children = work(app.estado).filter((t) => t.pai === task.id && t.nivel === "tarefa" && t.papel !== "arquivado");
+  return children.length ? segments(children.filter((t) => t.papel === "concluido").length, children.length, "tarefas") : null;
 }
 
 const CHANGE_DATE = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" });
@@ -300,7 +303,7 @@ function card(task, options = {}) {
     // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
     h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
     cardMeta(task, parent, options, demand, tasks),
-    task.nivel === "epico" ? epicProgress(task) : null,
+    epicProgress(task),
     h("footer", { class: "card-rodape" },
       h("span", { class: "card-identificadores" },
         h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand))),
@@ -418,7 +421,7 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   }
   let parentCode = null;
   if (parent && !options.semPai) {
-    const code = parent.codigo || parent.projeto || parent.demanda;
+    const code = [parent.codigo, parent.projeto, parent.demanda].find((value) => value && !String(value).includes("#"));
     parentCode = String(code) === String(demand) ? null : code;
     const displayCode = compactGithubCode(parentCode);
     const parentTitle = displayCode && displayCode !== String(parentCode) ? `${parent.titulo} · ${parentCode}` : parent.titulo;
@@ -1195,7 +1198,8 @@ async function openTask(id, detail = null) {
     const parent = data.pai ? effectiveState().tarefas.find((t) => t.id === data.pai) : null;
     const ref = issueRef(data);
     const parentRef = parent ? issueRef(parent) : null;
-    const epic = (app.estado.epicos || []).find((e) => e.id === (data.nivel === "epico" ? data.id : data.pai));
+    const index = Object.fromEntries(effectiveState().tarefas.map((item) => [item.id, item]));
+    const epic = (app.estado.epicos || []).find((e) => e.id === epicOf(data, index));
     const field = (name, value) => value ? h("div", { class: "campo-lateral" }, h("span", {}, name), h("span", {}, value)) : null;
     const { capturado = 0, informado = 0 } = detail.horas ?? {};
     const taskHours = data.tipo !== "pergunta" && detail.horas
@@ -1387,13 +1391,17 @@ function boardOrder(a, b) {
   return pref("quadro.ordem", "recentes") === "manual" ? byOrder(a, b) : byRecent(a, b);
 }
 
-function epicOf(task, map) {
-  let current = task, guard = 0;
-  while (current && guard++ < 5) {
-    if (current.nivel === "epico") return current.id;
-    current = current.pai ? map[current.pai] : null;
+function epicAncestors(task, map) {
+  const ids = [], seen = new Set();
+  for (let current = task; current && !seen.has(current.id); current = map[current.pai]) {
+    seen.add(current.id);
+    if (current.nivel === "epico") ids.push(current.id);
   }
-  return null;
+  return ids;
+}
+
+function epicOf(task, map) {
+  return epicAncestors(task, map)[0] || null;
 }
 
 // Estimativa × tempo registrado: horas registradas das tarefas concluídas por size, para calibrar a escala.
@@ -1642,7 +1650,7 @@ const VIEWS = {
         (waitingFilter !== "ocultar" || !t.aguardando) &&
         (!onlyCalls || (t.tipo !== "projeto" && t.demanda)) &&
         (!machineFilter || t.maquina === machineFilter) &&
-        (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicOf(t, map) === epicFilter)) &&
+        (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
       const columns = estado.colunas.filter((c) => showArchived || c.papel !== "arquivado");
       // Épicos ficam numa coluna própria no fim (ativos primeiro), com o status do fluxo em cada card.
@@ -1700,7 +1708,11 @@ const VIEWS = {
         .sort((a, b) => ROLE_ORDER.indexOf(a.papel) - ROLE_ORDER.indexOf(b.papel) || byRecent(a, b));
       const text = (app.busca || "").toLowerCase();
       const matches = (t) => !text || [t.titulo, t.codigo, t.id].join(" ").toLowerCase().includes(text);
-      const all = estado.epicos.filter((e) => matches(e) || children(e.id).some(matches));
+      const epicIds = new Set(estado.epicos.map((e) => e.id));
+      const nested = (id) => estado.epicos.filter((e) => e.pai === id);
+      const matching = (epic) => matches(epic) || children(epic.id).some(matches)
+        || nested(epic.id).some((child) => children(child.id).some(matches));
+      const all = estado.epicos.filter((e) => (!epicIds.has(e.pai) || e.pai === e.id) && matching(e));
       const finished = (e) => CLOSED.includes(roleOf(e.coluna));
       const epics = all.filter((e) => !finished(e));  // ativos primeiro; concluídos ficam recolhidos no fim
       const done = all.filter(finished);
@@ -1711,11 +1723,10 @@ const VIEWS = {
         h("span", { class: "selo neutro" }, h("span", { class: `status papel-${story.papel}` }), columnName(story.coluna)));
       const doneRow = (epic) => h("div", { class: "linha-caixa epico-concluido" }, stateIcon(tasks.find((t) => t.id === epic.id) || epic),
         h("button", { class: "link", type: "button", onclick: () => openTask(epic.id) }, epic.titulo), segments(epic.concluidas, epic.historias));
-      return h("section", {},
-        !epics.length && done.length && !app.busca ? h("p", { class: "resumo-vazio" }, "Nenhum épico ativo.") : null,
-        epics.length || done.length ? epics.map((epic) => {
+      const epicBlock = (epic, parents = new Set()) => {
+          const visited = new Set([...parents, epic.id]);
           const full = tasks.find((t) => t.id === epic.id) || epic;
-          const stories = children(epic.id);
+          const stories = children(epic.id).filter((t) => t.nivel !== "epico");
           const open = stories.filter((s) => !CLOSED.includes(s.papel));
           const closed = stories.filter((s) => CLOSED.includes(s.papel));
           const withTasks = (story) => [storyRow(story), children(story.id).map((sub) => storyRow(sub, true))];
@@ -1729,11 +1740,15 @@ const VIEWS = {
               h("span", { class: "direita" }, segments(epic.concluidas, epic.historias),
                 h("span", { class: "selo neutro" }, h("span", { class: `status papel-${roleOf(epic.coluna)}` }), columnName(epic.coluna)))),
             epic.proximo_passo ? h("div", { class: "corpo" }, h("div", { class: "card-passo" }, epic.proximo_passo)) : null,
+            nested(epic.id).filter((child) => !visited.has(child.id) && matching(child)).map((child) => epicBlock(child, visited)),
             open.map(withTasks),
             closed.length ? h("details", {}, h("summary", {}, `${closed.length} concluída(s) ou arquivada(s)`), closed.map(withTasks)) : null);
-        }) : emptyState(app.busca ? "Nenhum épico com esse filtro" : "Nenhum épico", "Os épicos reúnem histórias e mostram o progresso da iniciativa."),
+      };
+      return h("section", {},
+        !epics.length && done.length && !app.busca ? h("p", { class: "resumo-vazio" }, "Nenhum épico ativo.") : null,
+        epics.length || done.length ? epics.map((epic) => epicBlock(epic)) : emptyState(app.busca ? "Nenhum épico com esse filtro" : "Nenhum épico", "Os épicos reúnem histórias e mostram o progresso da iniciativa."),
         done.length ? h("details", { class: "caixa epicos-concluidos", open: app.busca ? true : null },
-          h("summary", {}, `Concluídos (${done.length})`), done.map(doneRow)) : null,
+          h("summary", {}, `Concluídos (${done.length})`), done.map((epic) => nested(epic.id).length ? epicBlock(epic) : doneRow(epic))) : null,
         loose.length ? [h("h2", {}, "Sem épico"), h("div", { class: "cards" }, loose.map(card))] : null);
     },
   },

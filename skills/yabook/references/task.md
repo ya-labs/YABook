@@ -58,11 +58,9 @@ mova para Ajustes se houver falha na entrega ou mudança solicitada. Para espera
 externa, mantenha Em andamento e registre `--aguardando`. Em `automatic`, aplique
 o [fluxo de retorno](task/retornos.md) sem nova confirmação.
 
-Hierarquia: `nivel` (`epico` > `historia` > `tarefa`) e `pai`; filho sem `nivel`
-assume o nível abaixo do pai e `tipo` indica a origem. `pessoal` é calculado (sem
-demanda ou projeto na cadeia), gravado só quando a pessoa marca; `--unset pessoal`
-volta ao cálculo. Iniciativa pessoal exibe só a issue própria como código.
-Editar mantém a tarefa ativa. Merge mantém histórias com filhas abertas.
+[Hierarquia](task/epicos.md): épicos agrupam épicos ou histórias, histórias
+agrupam tarefas. `pessoal` infere pela cadeia se não houver marcação explícita;
+`--unset pessoal` volta ao cálculo. Iniciativa pessoal exibe a issue própria.
 
 Dependência entre tarefas do quadro: `task edit @n --depende-de @outra`
 (repetível), `--remover-dependencia @outra` ou `--unset dependencias`. `task show`
@@ -129,8 +127,7 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task events` / `task analyze` | `events [--pending] [--limit]`; `analyze --id <evento> --resultado <texto>` |
 | `do task policy automatic\|manual` | `policy <modo>` |
 
-- Antes de trabalhar, rode `task start` na tarefa do chamado ou da issue;
-  trabalho geral fica no épico. Troca e janelas seguem [captura](task/captura.md).
+- Use `task start` na entrega ou no épico para trabalho geral. Veja [captura](task/captura.md).
 - Ao registrar decisão ou entrega, releia **Próximo passo**. Se o registro
   resolver a ação pendente, grave a próxima ação confirmada junto
   (`edit --append ... --proximo-passo ...` ou `answer --proximo-passo ...`).
@@ -141,5 +138,4 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 - `automatic`: grave direto e informe; nunca peça `do` ou confirmação para manter
   tarefas. Só `manual` aplica após `do task`. Consulta nunca exige `do`.
 - `clean` sem `--apply` só lista; duplicatas nunca são removidas sozinhas.
-- Épicos vão a Concluído direto no quadro ou na CLI, mesmo com issue; histórias
-  e tarefas com branch ou PR vinculado exigem o merge antes da conclusão.
+- Merge conclui a entrega quando elegível. Veja [hierarquia e conclusão](task/epicos.md).

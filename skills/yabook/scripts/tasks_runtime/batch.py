@@ -21,7 +21,7 @@ from .commands import Tasks, _append_log, _plain, parse_date, validate_task_deta
 from .description import validate_title
 from .precommit_hook import find_terms
 from .sheet import manual_time
-from .store import PAPEIS, TIPOS, Conflict, atomic_write, check_tree, infer_level, now
+from .store import PAPEIS, TIPOS, Conflict, atomic_write, check_tree, infer_level, promote_story_parent, now
 
 FIELDS = ("titulo", "demanda", "projeto", "issue", "prazo", "proximo_passo", "refs", "nivel", "pessoal", "ficha", "aguardando", "descricao", "relatorio_conclusao", "size")
 CODED = ("demanda", "projeto", "especificacao")
@@ -117,7 +117,11 @@ class Capture:
                 self._set(op, "nivel", index[op["id"]]["nivel"], current)
         ids = [op["id"] for op in ops]
         try:
-            check_tree(index, ids + [i for i, d in index.items() if d.get("pai") in ids and i not in ids])
+            affected = set(ids)
+            for identifier in ids:
+                if promoted := promote_story_parent(index[identifier], index):
+                    affected.update(promoted)
+            check_tree(index, affected | {i for i, d in index.items() if d.get("pai") in affected})
         except ValueError as error:
             raise ValueError("Hierarquia: %s" % error)
         return sorted(ops, key=lambda op: len(tree.chain(index[op["id"]], index)))
@@ -306,8 +310,8 @@ class Capture:
                     created.append(op["id"])
                 elif op["acao"] == "atualizar":
                     task = self.store.get(op["id"])
-                    if task["revision"] != op["revision"]:
-                        raise Conflict("Tarefa mudou depois da leitura; recarregue antes de gravar: " + op["id"])
+                    # Plano e aprovação foram revistos com o lock; promoções
+                    # no mesmo lote podem ter mudado a revisão atual.
                     data = dict(task["data"], **op["mudancas"])
                     if "coluna" in op["mudancas"]:
                         data["ordem"] = self.tasks.next_order(op["mudancas"]["coluna"])

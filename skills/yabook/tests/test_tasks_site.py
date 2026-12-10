@@ -31,6 +31,38 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
                                 check=True, capture_output=True, text=True, encoding="utf-8")
         return json.loads(result.stdout)
 
+    def test_nested_epic_ancestry_and_story_progress(self):
+        tasks = [
+            dict(id="raiz", nivel="epico", tipo="projeto"),
+            dict(id="filho", nivel="epico", tipo="projeto", pai="raiz"),
+            dict(id="historia", nivel="historia", tipo="tarefa", pai="filho"),
+            dict(id="tarefa", nivel="tarefa", tipo="tarefa", pai="historia", papel="concluido"),
+        ]
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            const map = Object.fromEntries(tasks.map(t => [t.id, t]));
+            app.estado.tarefas = tasks;
+            const ancestry = epicAncestors(map.tarefa, map);
+            const storyProgress = epicProgress(map.historia);
+            [epicOf(map.tarefa, map), ancestry, storyProgress.attrs.title]
+        """, tasks)
+        self.assertEqual(result[:2], ["filho", ["filho", "raiz"]])
+        self.assertEqual(result[2], "1 de 1 tarefas concluídas")
+
+    def test_epics_view_nests_child_in_parent_details(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            badges = () => [];
+            const rows = tasks.map(t => ({...t, titulo: t.id, tipo: "projeto", nivel: "epico",
+              coluna: "andamento", papel: "ativo", historias: 0, concluidas: 0}));
+            const view = VIEWS.epicos.render({tarefas: rows, epicos: rows});
+            const flatten = x => Array.isArray(x) ? x.flatMap(flatten)
+              : x?.children ? [x, ...flatten(x.children)] : [];
+            const panels = flatten(view).filter(n => n.tag === "details" && n.attrs.class === "caixa epico-ativo");
+            [panels.length, flatten(panels[0].children).includes(panels[1])]
+        """, [dict(id="pai"), dict(id="filho", pai="pai")])
+        self.assertEqual(result, [2, True])
+
     def test_shortcuts_explain_icons_used_by_the_site(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
@@ -372,9 +404,9 @@ process.stdout.write(JSON.stringify(result));
             })
         """, ["nicolasmacardoso/agrosys-vscode#2", "ya-labs/YABook#7", "6549"])
         self.assertEqual(result, [
-            ["@218 · nico.../agrosys-vscode#2", "Abrir Tarefa pai · nicolasmacardoso/agrosys-vscode#2",
+            ["@218", "Abrir Tarefa pai",
              "nico.../agrosys-vscode#2", "nicolasmacardoso/agrosys-vscode#2", "nico.../agrosys-vscode#2"],
-            ["@218 · ya-labs/YABook#7", "Abrir Tarefa pai", "ya-labs/YABook#7", None, "ya-labs/YABook#7"],
+            ["@218", "Abrir Tarefa pai", "ya-labs/YABook#7", None, "ya-labs/YABook#7"],
             ["@218 · 6549", "Abrir Tarefa pai", "6549", None, "6549"],
         ])
 
