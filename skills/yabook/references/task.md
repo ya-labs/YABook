@@ -58,15 +58,9 @@ mova para Ajustes se houver falha na entrega ou mudança solicitada. Para espera
 externa, mantenha Em andamento e registre `--aguardando`. Em `automatic`, aplique
 o [fluxo de retorno](task/retornos.md) sem nova confirmação.
 
-Hierarquia: um épico agrupa épicos ou histórias, com até dois níveis de épico.
-Uma história representa uma entrega e agrupa tarefas. Filho sem `nivel` assume
-história dentro de épico e tarefa dentro de história. Ao vincular uma história
-a outra sem issue, branch ou demanda, a mãe é promovida a épico com registro no
-histórico. As tarefas filhas diretas da mãe passam a histórias e conservam
-seus IDs e vínculos. Se a mãe já é uma entrega, crie um épico acima. `pessoal` é calculado (sem
-demanda ou projeto na cadeia), gravado só quando a pessoa marca; `--unset pessoal`
-volta ao cálculo. Iniciativa pessoal exibe só a issue própria como código.
-Editar mantém a tarefa ativa. Merge mantém histórias com filhas abertas.
+[Hierarquia](task/epicos.md): épicos agrupam épicos ou histórias, histórias
+agrupam tarefas. `pessoal` infere pela cadeia se não houver marcação explícita;
+`--unset pessoal` volta ao cálculo. Iniciativa pessoal exibe a issue própria.
 
 Dependência entre tarefas do quadro: `task edit @n --depende-de @outra`
 (repetível), `--remover-dependencia @outra` ou `--unset dependencias`. `task show`
@@ -133,8 +127,7 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task events` / `task analyze` | `events [--pending] [--limit]`; `analyze --id <evento> --resultado <texto>` |
 | `do task policy automatic\|manual` | `policy <modo>` |
 
-- Antes de trabalhar, rode `task start` na tarefa do chamado ou da issue;
-  `task start <épico>` direciona o trabalho geral ao épico, sem ativá-lo ou mover sua coluna. Troca e janelas seguem [captura](task/captura.md).
+- Use `task start` na entrega ou no épico para trabalho geral. Veja [captura](task/captura.md).
 - Ao registrar decisão ou entrega, releia **Próximo passo**. Se o registro
   resolver a ação pendente, grave a próxima ação confirmada junto
   (`edit --append ... --proximo-passo ...` ou `answer --proximo-passo ...`).
@@ -145,6 +138,4 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 - `automatic`: grave direto e informe; nunca peça `do` ou confirmação para manter
   tarefas. Só `manual` aplica após `do task`. Consulta nunca exige `do`.
 - `clean` sem `--apply` só lista; duplicatas nunca são removidas sozinhas.
-- Conclua épicos pelo quadro ou CLI. O merge registra a integração e mantém a
-  coluna do épico. Histórias e tarefas com branch ou PR vinculado exigem merge
-  antes da conclusão. Histórias com filhas abertas permanecem abertas no merge.
+- Merge conclui a entrega quando elegível. Veja [hierarquia e conclusão](task/epicos.md).
