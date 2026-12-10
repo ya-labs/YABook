@@ -75,7 +75,7 @@ Regras: [contexto.md](references/contexto.md).
   sem corpo, só `Mensagem`. Sem validações; registre a exceção de `bypass`.
 - PR: título objetivo e sem prefixo de tipo, com vínculo à issue quando aplicável.
   PR de pacote usa merge commit. No squash, o assunto do commit usa
-  `tipo: descrição (#PR)` e o corpo inclui o histórico da branch.
+  `Título do PR (#PR)` e o corpo inclui o histórico da branch.
 - Valide contratos de issue, branch, commit e PR, inclusive em `auto`;
   interrompa por campo ausente ou inválido.
 - `apk` mostra prévia de `.yabook/apk.json`; `do apk` copia o APK gerado e

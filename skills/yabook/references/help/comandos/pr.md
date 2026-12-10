@@ -80,7 +80,7 @@ Termina com o mesmo bloco recolhido das issues:
 ```
 
 Integração: PR de issue individual usa squash, com título
-`tipo: descrição (#PR)` e o histórico de commits da branch no corpo; PR de
+`Título do PR (#PR)` e o histórico de commits da branch no corpo; PR de
 issue package usa merge commit para preservar os commits documentados.
 
 ## Relacionados
