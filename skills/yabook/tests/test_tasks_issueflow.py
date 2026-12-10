@@ -81,11 +81,15 @@ class IssueFlowTest(unittest.TestCase):
 
     def test_story_parent_is_promoted_only_without_delivery(self):
         planned = self.tasks.add("tarefa", "Plano", nivel="historia")["id"]
+        previous = self.tasks.add("tarefa", "Trabalho anterior", pai=planned)["id"]
         story = self.tasks.add("tarefa", "Fase", nivel="historia")["id"]
         self.tasks.edit(story, dict(pai=planned))
         parent = self.store.get(planned)
         self.assertEqual(parent["data"]["nivel"], "epico")
         self.assertIn("Promovida a épico", parent["body"])
+        sibling = self.store.get(previous)
+        self.assertEqual((sibling["data"]["nivel"], sibling["data"]["pai"]), ("historia", planned))
+        self.assertIn("Promovida a história", sibling["body"])
         self.tasks.edit("issue-agenda", dict(nivel="historia"))
         with self.assertRaisesRegex(ValueError, "Crie um épico acima"):
             self.tasks.edit(story, dict(pai="issue-agenda"))

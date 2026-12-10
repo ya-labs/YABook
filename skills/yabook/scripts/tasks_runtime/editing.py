@@ -92,12 +92,15 @@ def save(store, cfg, body):
             applied.append(dict(acao="complemento", id=entry["id"], titulo=entry["titulo"]))
         for item in plan["tarefas"]:
             materials.write_blobs(item["blobs"])
-            before = store.get(item["id"])["data"]
+            # O plano foi revisado sob o mesmo lock. Uma promoção anterior no
+            # lote pode ter acrescentado histórico e atualizado esta revisão.
+            current = store.get(item["id"])
+            before = current["data"]
             if item["arquivar"]:
                 result = tasks.forget(item["id"], item["arquivar"], changes=item["campos"], unset=item["unset"],
-                                      append=item["registro"], expected_revision=item["revision"])
+                                      append=item["registro"], expected_revision=current["revision"])
             else:
-                result = tasks.edit(item["id"], item["campos"], item["unset"], item["registro"], item["revision"])
+                result = tasks.edit(item["id"], item["campos"], item["unset"], item["registro"], current["revision"])
             materials.drop_blobs(item["blobs"])
             applied.append(dict(acao="tarefa", id=item["id"], titulo=item["campos"].get("titulo", before["titulo"]),
                                 de=before.get("coluna"), para=result["coluna"],
@@ -284,8 +287,8 @@ def _simulate_tree(store, plan_tasks):
     ids = [t["id"] for t in plan_tasks]
     affected = set(ids)
     for identifier in ids:
-        if parent := promote_story_parent(index[identifier], index):
-            affected.add(parent)
+        if promoted := promote_story_parent(index[identifier], index):
+            affected.update(promoted)
     check_tree(index, affected | {i for i, d in index.items() if d.get("pai") in affected})
 
 

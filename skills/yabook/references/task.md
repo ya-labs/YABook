@@ -62,8 +62,8 @@ Hierarquia: um épico agrupa épicos ou histórias, com até dois níveis de ép
 Uma história representa uma entrega e agrupa tarefas. Filho sem `nivel` assume
 história dentro de épico e tarefa dentro de história. Ao vincular uma história
 a outra sem issue, branch ou demanda, a mãe é promovida a épico com registro no
-histórico. Se a mãe já é uma entrega ou tem tarefas filhas, crie um épico acima
-para manter as tarefas vinculadas à entrega original. `pessoal` é calculado (sem
+histórico. As tarefas filhas diretas da mãe passam a histórias e conservam
+seus IDs e vínculos. Se a mãe já é uma entrega, crie um épico acima. `pessoal` é calculado (sem
 demanda ou projeto na cadeia), gravado só quando a pessoa marca; `--unset pessoal`
 volta ao cálculo. Iniciativa pessoal exibe só a issue própria como código.
 Editar mantém a tarefa ativa. Merge mantém histórias com filhas abertas.

@@ -141,10 +141,13 @@ def promote_story_parent(data, index):
         return None
     if any(parent.get(key) for key in ("issue", "branch", "demanda")):
         raise ValueError("A história %s já é uma entrega. Crie um épico acima e vincule as histórias a ele." % parent["id"])
-    if any(node.get("pai") == parent["id"] and node.get("nivel") == "tarefa" for node in index.values()):
-        raise ValueError("A história %s já tem tarefas filhas. Crie um épico acima para manter as tarefas na entrega original." % parent["id"])
-    index[parent["id"]] = dict(parent, nivel="epico")
-    return parent["id"]
+    promoted = {parent["id"]: "epico"}
+    for node in index.values():
+        if node.get("pai") == parent["id"] and node.get("nivel") == "tarefa":
+            promoted[node["id"]] = "historia"
+    for identifier, level in promoted.items():
+        index[identifier] = dict(index[identifier], nivel=level)
+    return promoted
 
 
 def check_tree(index, ids=None):
@@ -445,7 +448,7 @@ class TaskStore:
                 index[data["id"]] = data
                 infer_level(data, index)
                 promotion = promote_story_parent(data, index)
-                affected = {data["id"], promotion} - {None}
+                affected = {data["id"], *(promotion or {})}
                 check_tree(index, affected | {i for i, d in index.items() if d.get("pai") in affected})
             from .description import validate_title
             validate_title(data, previous)
@@ -470,16 +473,21 @@ class TaskStore:
             text = self.render(data, body)
             if promotion:
                 from .commands import _append_log
-                parent = self.get(promotion)
-                parent_data = dict(parent["data"], nivel="epico", atualizada=stamp)
-                parent_body = _append_log(parent["body"], "Promovida a épico ao receber uma história filha.")
-                parent_path = self.path(promotion)
-                original = parent_path.read_text(encoding="utf-8")
-                atomic_write(parent_path, self.render(parent_data, parent_body))
+                originals = {}
                 try:
+                    for identifier, level in promotion.items():
+                        item = self.get(identifier)
+                        updated = dict(item["data"], nivel=level, atualizada=stamp)
+                        note = ("Promovida a épico ao receber uma história filha." if level == "epico"
+                                else "Promovida a história para manter o vínculo direto com o novo épico.")
+                        updated_body = _append_log(item["body"], note)
+                        related_path = self.path(identifier)
+                        originals[related_path] = related_path.read_text(encoding="utf-8")
+                        atomic_write(related_path, self.render(updated, updated_body))
                     atomic_write(path, text)
                 except OSError:
-                    atomic_write(parent_path, original)
+                    for related_path, original in reversed(list(originals.items())):
+                        atomic_write(related_path, original)
                     raise
             else:
                 atomic_write(path, text)

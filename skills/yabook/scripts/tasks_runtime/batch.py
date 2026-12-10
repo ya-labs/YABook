@@ -119,8 +119,8 @@ class Capture:
         try:
             affected = set(ids)
             for identifier in ids:
-                if parent := promote_story_parent(index[identifier], index):
-                    affected.add(parent)
+                if promoted := promote_story_parent(index[identifier], index):
+                    affected.update(promoted)
             check_tree(index, affected | {i for i, d in index.items() if d.get("pai") in affected})
         except ValueError as error:
             raise ValueError("Hierarquia: %s" % error)
@@ -310,8 +310,8 @@ class Capture:
                     created.append(op["id"])
                 elif op["acao"] == "atualizar":
                     task = self.store.get(op["id"])
-                    if task["revision"] != op["revision"]:
-                        raise Conflict("Tarefa mudou depois da leitura; recarregue antes de gravar: " + op["id"])
+                    # Plano e aprovação foram revistos com o lock; promoções
+                    # no mesmo lote podem ter mudado a revisão atual.
                     data = dict(task["data"], **op["mudancas"])
                     if "coluna" in op["mudancas"]:
                         data["ordem"] = self.tasks.next_order(op["mudancas"]["coluna"])
