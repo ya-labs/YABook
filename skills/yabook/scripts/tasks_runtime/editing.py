@@ -271,7 +271,7 @@ def _simulate_tree(store, plan_tasks):
     """Recusa antes de gravar a combinação de mudanças que quebraria a árvore."""
     if not any({"nivel", "pai"} & (set(t["campos"]) | set(t["unset"])) for t in plan_tasks):
         return
-    from .store import check_tree, infer_level
+    from .store import check_tree, infer_level, promote_story_parent
     index = {t["data"]["id"]: dict(t["data"]) for t in store.list()}
     for item in plan_tasks:
         data = index[item["id"]]
@@ -282,7 +282,11 @@ def _simulate_tree(store, plan_tasks):
         for item in plan_tasks:
             infer_level(index[item["id"]], index)
     ids = [t["id"] for t in plan_tasks]
-    check_tree(index, ids + [i for i, d in index.items() if d.get("pai") in ids])
+    affected = set(ids)
+    for identifier in ids:
+        if parent := promote_story_parent(index[identifier], index):
+            affected.add(parent)
+    check_tree(index, affected | {i for i, d in index.items() if d.get("pai") in affected})
 
 
 def _write_complement(cfg, identifier, text):

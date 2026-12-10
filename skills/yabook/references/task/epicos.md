@@ -8,7 +8,8 @@ de contexto e quando `task review` apontar contexto ausente ou antigo.
 Um épico aberto precisa de contexto quando tiver pelo menos duas filhas diretas
 não arquivadas (inclusive as concluídas), ou uma decisão de negócio registrada.
 Ao registrar a decisão no histórico, use `task edit @N --contexto-epico-decisao`.
-Perguntas ficam fora da contagem.
+Perguntas ficam fora da contagem. Cada épico aninhado conta como uma filha,
+e tem seu próprio anexo quando elegível.
 
 ## Anexo
 

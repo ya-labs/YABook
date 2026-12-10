@@ -60,8 +60,13 @@ def open_store(cfg):
 
 def active(store, session):
     """Tarefa ativa da sessão; sem escolha na sessão, a última iniciada na máquina."""
-    chosen = _read(_session_file(store, session), {}).get("ativa")
-    return chosen or _read(store.root / "local" / "ativa.json", {}).get("id")
+    state = _read(_session_file(store, session), {})
+    if state.get("epico"):
+        return None
+    candidate = state.get("ativa") or _read(store.root / "local" / "ativa.json", {}).get("id")
+    if candidate and store.exists(candidate) and store.get(candidate)["data"].get("nivel") == "epico":
+        return None
+    return candidate
 
 
 def _write_session(path, state):
@@ -71,7 +76,7 @@ def _write_session(path, state):
 def session_resolved(store, session):
     """A sessão escolheu uma tarefa ou decidiu seguir sem tarefa (a sugestão da máquina não conta)."""
     state = _read(_session_file(store, session), {})
-    return bool(state.get("ativa") or state.get("sem_tarefa"))
+    return bool(state.get("ativa") or state.get("epico") or state.get("sem_tarefa"))
 
 
 def set_without_task(store, session):
@@ -150,13 +155,20 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
     path = _session_file(store, session)
     with store.lock():
         state = _read(path, {})
-        first = not state.get("ativa")
+        first = not (state.get("ativa") or state.get("epico"))
         if only_first and not first:
             return ""
         task = store.get(identifier)["data"]
         closed = {column["id"] for column in store.columns() if column["papel"] in ("concluido", "arquivado")}
         if task["tipo"] == "pergunta" or task["coluna"] in closed:
             return ""
+        if task.get("nivel") == "epico":
+            for key in ("ativa", "pendentes", "retroativo_para", "sem_tarefa"):
+                state.pop(key, None)
+            state.update(epico=identifier, desde=now())
+            _write_session(path, state)
+            return "YABook Tasks: trabalho geral registrado no épico %s." % identifier
+        state.pop("epico", None)
         if first:
             pending = _pending_today(state, when) if cfg.get("retroativo", True) else []
             state.pop("pendentes", None)
@@ -197,7 +209,7 @@ def follow_edit(store, session, identifier):
 
 def suggest(store, session):
     roles = {c["id"]: c["papel"] for c in store.columns()}
-    tasks = {t["data"]["id"]: t["data"] for t in store.list() if t["data"].get("tipo") != "pergunta"}
+    tasks = {t["data"]["id"]: t["data"] for t in store.list() if t["data"].get("tipo") != "pergunta" and t["data"].get("nivel") != "epico"}
     current = active(store, session)
     if current in tasks and roles.get(tasks[current].get("coluna")) in ("ativo", "pronto", "validacao"):
         return tasks[current]
@@ -230,7 +242,11 @@ def session_start(cfg, session, source="startup"):
     review = tasks.review()
     lines = ["YABook Tasks:"]
     current = suggest(store, session)
-    if current:
+    epic = (_read(_session_file(store, session), {}).get("epico")
+            or _read(store.root / "local" / "ativa.json", {}).get("epico"))
+    if epic and store.exists(epic):
+        lines.append("Trabalho geral no épico %s. Para trabalhar numa entrega, rode task start na história ou tarefa." % epic)
+    elif current:
         lines.append("Tarefa ativa sugerida: %s. Confirme com a pessoa uma vez nesta sessão; após a resposta, "
                      "rode task start com a escolhida." % _label(current))
     else:
@@ -243,11 +259,6 @@ def session_start(cfg, session, source="startup"):
             f"{_label(q)[:108]} (aguardando {q['destinatario']}, {q['dias']}d)" for q in questions
         ))
     lines.append(RULES)
-    roles = {c["id"]: c["papel"] for c in store.columns()}
-    if current and current.get("nivel") == "epico" and any(
-            d.get("pai") == current["id"] and roles.get(d.get("coluna")) not in ("concluido", "arquivado") for d in index.values()):
-        lines.append("A tarefa ativa é um épico com histórias abertas: pergunte em qual história a pessoa vai trabalhar e rode "
-                     "task start nela, para as horas irem ao chamado certo.")
     personal = [q for q in review["perguntas"] if q["destinatario"] == DEFAULT_RECIPIENT and q not in focused]
     if personal:
         lines.append("Perguntas abertas para a pessoa: " + "; ".join(_label(q) for q in personal[:5]))
@@ -381,7 +392,7 @@ def prompt(cfg, session, when=None, text=""):
 def _prompt(store, tasks_cfg, session, when, text):
     path = _session_file(store, session)
     state = _read(path, {})
-    chosen = current = state.get("ativa")
+    chosen = current = state.get("ativa") or state.get("epico")
     lines = []
     if state.get("retroativo_para") and tasks_cfg.get("policy") != "manual":
         result = retroactive(store, tasks_cfg, session, apply=True, when=when)
@@ -397,7 +408,10 @@ def _prompt(store, tasks_cfg, session, when, text):
             set_active(store, session, target, tasks_cfg, when=when)
             current = chosen = target
             state = _read(path, {})
-            lines.append("YABook Tasks: tarefa ativa da sessão alterada para %s antes da captura." % target)
+            if state.get("epico") == target:
+                lines.append("YABook Tasks: trabalho geral direcionado ao épico %s antes da captura." % target)
+            else:
+                lines.append("YABook Tasks: tarefa ativa da sessão alterada para %s antes da captura." % target)
         elif blocked:
             lines.append("YABook Tasks: pedido com referência ambígua, ausente ou encerrada; "
                          "não foi capturada janela. Resolva a tarefa e rode task start antes de trabalhar.")
@@ -457,7 +471,7 @@ def work(cfg, session, when=None):
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
         state = _read(_session_file(store, session), {})
-        target = state.get("ativa")
+        target = state.get("ativa") or state.get("epico")
         started = state.get("turno_trabalho")
         if not started or not target or state.get("sem_tarefa") or not store.exists(target):
             return False

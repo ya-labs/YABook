@@ -75,7 +75,7 @@ class EpicHoursTest(unittest.TestCase):
         self.tasks.edit("projeto-5000", unset=["pessoal"])
         self.tasks.start("projeto-5000", self.root / "local" / "ativa.json")
         text = capture.session_start(dict(tasks=dict(root=str(self.root), machine="trabalho")), "s1")
-        self.assertIn("A tarefa ativa é um épico com histórias abertas", text)
+        self.assertIn("Trabalho geral no épico projeto-5000", text)
 
 
 if __name__ == "__main__":

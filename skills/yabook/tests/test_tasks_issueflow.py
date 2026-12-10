@@ -65,6 +65,40 @@ class IssueFlowTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             issueflow.advance(self.store, self.cfg, "org/app#12", "outra")
 
+    def test_nested_epics_enforce_depth_and_cycles(self):
+        root = self.tasks.add("projeto", "Iniciativa", nivel="epico")["id"]
+        child = self.tasks.add("projeto", "Área", nivel="epico", pai=root)["id"]
+        with self.assertRaisesRegex(ValueError, "ciclo"):
+            self.tasks.edit(root, dict(pai=child))
+        with self.assertRaisesRegex(ValueError, "dois níveis"):
+            self.tasks.add("projeto", "Terceiro épico", nivel="epico", pai=child)
+        story = self.tasks.add("tarefa", "Entrega", pai=child)["id"]
+        task = self.tasks.add("tarefa", "Implementação", pai=story)["id"]
+        self.assertEqual(self.store.get(story)["data"]["nivel"], "historia")
+        self.assertEqual(self.store.get(task)["data"]["nivel"], "tarefa")
+        self.assertEqual(sorted((e["id"], e["historias"]) for e in self.tasks.epics(self.store.list())),
+                         sorted([(root, 1), (child, 1)]))
+
+    def test_story_parent_is_promoted_only_without_delivery(self):
+        planned = self.tasks.add("tarefa", "Plano", nivel="historia")["id"]
+        story = self.tasks.add("tarefa", "Fase", nivel="historia")["id"]
+        self.tasks.edit(story, dict(pai=planned))
+        parent = self.store.get(planned)
+        self.assertEqual(parent["data"]["nivel"], "epico")
+        self.assertIn("Promovida a épico", parent["body"])
+        self.tasks.edit("issue-agenda", dict(nivel="historia"))
+        with self.assertRaisesRegex(ValueError, "Crie um épico acima"):
+            self.tasks.edit(story, dict(pai="issue-agenda"))
+        self.assertEqual(self.store.get(story)["data"]["pai"], planned)
+
+    def test_issue_phases_do_not_activate_or_conclude_epic(self):
+        self.tasks.edit("issue-agenda", dict(nivel="epico"))
+        for phase in ("inicio", "revisao", "integrado"):
+            result = issueflow.advance(self.store, self.cfg, "org/app#12", phase, pr="#30", session="s1")
+            self.assertEqual(result["coluna"], "backlog")
+            self.assertFalse(result["movida"])
+        self.assertIsNone(capture.active(self.store, "s1"))
+
     def test_merge_keeps_story_open_while_child_is_open(self):
         self.tasks.edit("issue-agenda", {"nivel": "historia", "coluna": "andamento", "proximo_passo": "Executar fases"})
         child = self.tasks.add("tarefa", "Fase um", pai="issue-agenda")["id"]
@@ -138,7 +172,7 @@ class IssueFlowTest(unittest.TestCase):
         self.assertEqual((task["coluna"], task["pai"], task["nivel"], task["size"]),
                          ("backlog", "issue-agenda", "historia", 3))
         self.assertEqual(description_issues(task["descricao"]), [])
-        self.assertEqual(capture.active(self.store, session), "issue-agenda")
+        self.assertIsNone(capture.active(self.store, session))
         with patch.object(issueflow, "_gh_json") as query, patch.object(issueflow, "issue_size", return_value=3):
             hook.main(worker[2:])
             query.assert_not_called()
