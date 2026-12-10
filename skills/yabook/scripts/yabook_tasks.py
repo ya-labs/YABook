@@ -49,6 +49,10 @@ def build_parser():
     links.add_argument("--revision")
     show = sub.add_parser("show")
     show.add_argument("id")
+    resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa")
+    resume.add_argument("id")
+    resume.add_argument("--rodadas", type=int, default=5)
+    resume.add_argument("--mensagens", type=int, default=6, help="Últimas mensagens por conversa disponível nesta máquina")
     search = sub.add_parser("search")
     search.add_argument("query", nargs="?", default="")
     search.add_argument("--tipo")
@@ -286,6 +290,12 @@ def run(args):
         return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
     if args.command == "show":
         return tasks.show(args.id)
+    if args.command == "retomar":
+        from tasks_runtime import rounds
+        data = store.get(args.id)["data"]
+        tasks._event("retomar", tarefa=args.id)
+        card = {key: data.get(key) for key in ("id", "numero", "titulo", "coluna", "proximo_passo", "aguardando", "issue")}
+        return dict(tarefa=card, **rounds.resume(store, args.id, args.rodadas, args.mensagens))
     if args.command == "search":
         return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai)
     if args.command == "recent":
@@ -515,7 +525,7 @@ def main(argv=None):
         print(json.dumps(dict(error=str(exc).strip("'\"")), ensure_ascii=False))
         return 1
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
-              "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar"}
+              "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar"}
     previews = {"capture", "retroativo", "clean", "dividir-issues"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = args.command == "memorias" and args.acao != "tarefas"

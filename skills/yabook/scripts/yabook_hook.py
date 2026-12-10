@@ -1116,7 +1116,8 @@ def run(event):
                 # O tipo e a mensagem do erro ficam no log local para diagnóstico.
                 details = dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
                 text += "\nBusca de memória indisponível; use fontes atuais do projeto."
-        tasks_text = "" if state.get("read_only") else tasks_capture("prompt", path.stem, None, event.get("prompt", ""))
+        tasks_text = "" if state.get("read_only") else tasks_capture("prompt", path.stem, None, event.get("prompt", ""),
+                                                                    host(event), event.get("session_id", ""))
         if tasks_text:
             text += "\n" + tasks_text
         return context(event_name, text, **details)
@@ -1168,6 +1169,9 @@ def run(event):
     if event_name == "Stop":
         if state.get("read_only"):
             return {}
+        # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
+        tasks_capture("record_round", path.stem, host(event), event.get("session_id", ""),
+                      event.get("transcript_path", ""), event.get("last_assistant_message", ""))
         apply_learning_queue()
         publish_automatic(config())
         tasks_capture("end_turn", path.stem)
