@@ -50,6 +50,13 @@ class OwnTypeCodeTest(unittest.TestCase):
         self.assertEqual(self.check("issue-pessoal"), ("org/repo#1", None))
         self.assertEqual(self.check("especificacao-1000")[1], ("especificacao", "1000"))
 
+    def test_child_uses_own_issue_without_inheriting_planning_issue(self):
+        parent = self.tasks.add("issue", "Planejamento", issue=["org/repo#1"], nivel="historia", coluna="concluido")["id"]
+        child = self.tasks.add("tarefa", "Fase um", pai=parent)["id"]
+        self.assertEqual(self.check(child), (None, None))
+        self.tasks.edit(child, {"issue": ["org/repo#2"]})
+        self.assertEqual(self.check(child), ("org/repo#2", None))
+
     def test_mixed_codes_warn_in_capture_and_add(self):
         plan = Capture(self.store, dict(machine="trabalho")).plan(dict(itens=[
             dict(tipo="projeto", titulo="Novo", descricao=description_model(), size=1, projeto="1002", demanda="4000"),

@@ -172,11 +172,8 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         return _retroactive_notice(retroactive(store, cfg, session, apply=not manual, when=when), manual=manual)
 
 
-def follow_edit(store, cfg, session, identifier):
-    """Registro numa tarefa abaixo da ativa troca a ativa para ela; sem relação, só avisa.
-
-    Evita horas de uma história presas no épico quando o agente registra o andamento
-    com `edit --append` sem rodar `start`."""
+def follow_edit(store, session, identifier):
+    """Sinaliza uma edição em outro card mantendo a tarefa ativa e as colunas."""
     current = _read(_session_file(store, session), {}).get("ativa")
     if not current or not identifier or identifier == current or not store.exists(current):
         return ""
@@ -192,13 +189,6 @@ def follow_edit(store, cfg, session, identifier):
             node = index.get(node, {}).get("pai")
         return seen
 
-    roles = {c["id"]: c["papel"] for c in store.columns()}
-    if current in chain(identifier) and roles.get(task.get("coluna")) not in ("concluido", "arquivado"):
-        from .commands import Tasks
-        Tasks(store, cfg).start(identifier, store.root / "local" / "ativa.json")
-        set_active(store, session, identifier, cfg)
-        return ("YABook Tasks: tarefa ativa trocada de %s para %s (registro abaixo da ativa); as próximas janelas vão para ela."
-                % (current, identifier))
     if identifier in chain(current):
         return ""  # registro no épico ou história acima da ativa é resumo, não troca de trabalho
     return ("YABook Tasks: aviso: a tarefa ativa da sessão é %s, não %s. Se o trabalho mudou, rode task start %s."

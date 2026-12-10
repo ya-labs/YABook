@@ -65,6 +65,21 @@ class IssueFlowTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             issueflow.advance(self.store, self.cfg, "org/app#12", "outra")
 
+    def test_merge_keeps_story_open_while_child_is_open(self):
+        self.tasks.edit("issue-agenda", {"nivel": "historia", "coluna": "andamento", "proximo_passo": "Executar fases"})
+        child = self.tasks.add("tarefa", "Fase um", pai="issue-agenda")["id"]
+        for _ in range(2):
+            result = issueflow.advance(self.store, self.cfg, "org/app#12", "integrado", pr="#30")
+            self.assertFalse(result["movida"])
+            self.assertIn("filha(s) em aberto", result["aviso_filhas_abertas"])
+        data = self.data()
+        self.assertEqual(data["data"]["coluna"], "andamento")
+        self.assertEqual(data["data"]["proximo_passo"], "Executar fases")
+        self.assertEqual(data["body"].count("Integrado no PR #30."), 1)
+        self.tasks.edit(child, {"coluna": "concluido"})
+        result = issueflow.advance(self.store, self.cfg, "org/app#12", "integrado", pr="#30")
+        self.assertEqual(result["coluna"], "concluido")
+
     def test_ref_from_branch_and_remote(self):
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
         self.assertEqual(issueflow.ref_from_branch(self.repo), "org/app#12")
@@ -200,8 +215,10 @@ class IssueFlowTest(unittest.TestCase):
         info = dict(title="Revisar emissão de pedidos", body=f"YABook-Tasks-Origem: @{current['numero']}")
         with patch.object(issueflow, "_gh_json", side_effect=[info, None]), \
              patch.object(issueflow, "issue_size", return_value=None):
-            result = issueflow.register_issue(self.store, self.cfg, "org/app#21", active=origin["id"])
+            result = issueflow.register_issue(self.store, self.cfg, "org/app#21", active="issue-agenda")
         self.assertEqual(result["id"], origin["id"])
+        self.assertEqual(self.store.get(origin["id"])["data"]["coluna"], "backlog")
+        self.assertEqual(len(self.store.list()), 2)
         self.assertIsNone(result["criada"])
 
     def test_explicit_partial_issue_creates_child_and_unrelated_issue_stays_separate(self):
