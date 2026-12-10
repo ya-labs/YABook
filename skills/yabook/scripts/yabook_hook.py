@@ -837,7 +837,7 @@ def tasks_issue_flow(event, session):
 
 
 def tasks_followed(command, session):
-    """`task edit` numa história abaixo da ativa troca a ativa; em tarefa sem relação, avisa o agente."""
+    """`task edit` em outro card pode avisar sem trocar a tarefa ativa."""
     if not TASK_START.search(command):
         return ""
     try:
@@ -848,10 +848,10 @@ def tasks_followed(command, session):
             return ""
         from tasks_runtime import capture
         cfg = config()
-        store, tasks_cfg = capture.open_store(cfg)
+        store, _ = capture.open_store(cfg)
         if store is None:
             return ""
-        return capture.follow_edit(store, tasks_cfg, session, store.resolve(rest[rest.index("edit") + 1]))
+        return capture.follow_edit(store, session, store.resolve(rest[rest.index("edit") + 1]))
     except Exception as error:
         record_stats("tasks.follow", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return ""

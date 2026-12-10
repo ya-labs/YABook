@@ -34,16 +34,15 @@ class ActiveAndHoursTest(unittest.TestCase):
             for start in starts:
                 handle.write(json.dumps(dict(tipo="janela", data=DAY, janela=start, tarefa=task)) + "\n")
 
-    def test_recording_on_story_below_active_epic_switches_active(self):
+    def test_editing_story_below_active_epic_keeps_focus_and_column(self):
         story = next(t["data"]["id"] for t in self.store.list() if t["data"]["titulo"] == "História")
-        message = capture.follow_edit(self.store, self.cfg, "s1", story)
-        self.assertIn("trocada de projeto-5723 para " + story, message)
-        self.assertEqual(capture.active(self.store, "s1"), story)
-        self.assertEqual(self.store.get(story)["data"]["coluna"], "andamento")  # start leva pronto ao papel ativo
-        self.assertEqual(capture.follow_edit(self.store, self.cfg, "s1", "projeto-5723"), "")  # resumo no épico não troca
+        message = capture.follow_edit(self.store, "s1", story)
+        self.assertIn("rode task start " + story, message)
+        self.assertEqual(capture.active(self.store, "s1"), "projeto-5723")
+        self.assertEqual(self.store.get(story)["data"]["coluna"], "pronto")
 
     def test_unrelated_task_only_warns(self):
-        message = capture.follow_edit(self.store, self.cfg, "s1", "tarefa-outra")
+        message = capture.follow_edit(self.store, "s1", "tarefa-outra")
         self.assertIn("aviso: a tarefa ativa da sessão é projeto-5723", message)
         self.assertEqual(capture.active(self.store, "s1"), "projeto-5723")
 

@@ -54,10 +54,10 @@ def nearest_code(data, index):
 
 
 def code(data, index):
-    """Código exibido: o do próprio tipo, senão o do ancestral mais próximo; sem eles, a issue
+    """Código exibido: o do próprio tipo, senão o do ancestral mais próximo; sem eles, a issue própria
     (projeto pessoal não usa a numeração da empresa)."""
     found = nearest_code(data, index)
     if found:
         return found[1]
-    issues = inherited(data, index, "issue")
+    issues = data.get("issue")
     return issues[0] if issues else None

@@ -61,7 +61,8 @@ o [fluxo de retorno](task/retornos.md) sem nova confirmação.
 Hierarquia: `nivel` (`epico` > `historia` > `tarefa`) e `pai`; filho sem `nivel`
 assume o nível abaixo do pai e `tipo` indica a origem. `pessoal` é calculado (sem
 demanda ou projeto na cadeia), gravado só quando a pessoa marca; `--unset pessoal`
-volta ao cálculo. Iniciativa pessoal exibe a issue como código.
+volta ao cálculo. Iniciativa pessoal exibe só a issue própria como código.
+Editar mantém a tarefa ativa. Merge mantém histórias com filhas abertas.
 
 Dependência entre tarefas do quadro: `task edit @n --depende-de @outra`
 (repetível), `--remover-dependencia @outra` ou `--unset dependencias`. `task show`

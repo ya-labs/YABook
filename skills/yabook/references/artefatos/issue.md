@@ -86,9 +86,9 @@ citada), confira o vínculo logo após criar a issue e antes de preparar a branc
 Use `task edit <id> --issue dono/repo#n` para registrar a referência na tarefa
 de origem se o hook ainda não a vinculou. O hook pode reaproveitar uma tarefa
 ativa aberta sem issue quando o título normalizado ou a descrição coincidirem.
-Quando a issue tiver outro título para o mesmo trabalho, selecione a tarefa de
-origem e inclua `YABook-Tasks-Origem: @n` em uma linha separada do corpo antes
-de criar a issue. O hook confere se `@n` corresponde à tarefa ativa.
+Inclua `YABook-Tasks-Origem: @n` em uma linha separada ao criar a issue
+para uma tarefa aberta sem vínculo. A origem explícita independe da tarefa
+ativa. Confira a referência após a criação.
 
 Para uma entrega parcial, mantenha a tarefa de origem como pai. Use uma subissue
 quando o pai já tiver issue no GitHub. Para uma tarefa ativa sem issue, uma

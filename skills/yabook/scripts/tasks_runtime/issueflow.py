@@ -111,6 +111,17 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
         raise ValueError("Registre os fatores na fase início, antes de começar a tarefa")
     if coverage and fase != "integrado":
         raise ValueError("Informe cobertura no fechamento da tarefa")
+    if fase == "integrado" and data.get("nivel") == "historia" and role != "concluido":
+        open_children = [entry["data"] for entry in store.list()
+                         if entry["data"].get("pai") == data["id"]
+                         and roles.get(entry["data"]["coluna"]) not in ("concluido", "arquivado")]
+        if open_children:
+            note = registro or ("Integrado no PR %s." % pr if pr else "Integrado.")
+            warning = "História permanece aberta: %d tarefa(s) filha(s) em aberto." % len(open_children)
+            entry = note + " " + warning
+            if ("— " + entry) not in task["body"]:
+                tasks.edit(data["id"], append=entry, expected_revision=task["revision"])
+            return dict(id=data["id"], fase=fase, coluna=data["coluna"], movida=False, aviso_filhas_abertas=warning)
     if _RANK.get(role, 0) < _RANK[target] and role != "arquivado":
         changes["coluna"] = tasks.first_column(target)
     if fase == "revisao" and changes:
@@ -224,6 +235,16 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None):
         if find(store, ref, cache=cache) or (canonical != ref and find(store, canonical, cache=cache)):
             return None
         tasks = Tasks(store, cfg)
+        if reuse:
+            if child:
+                raise ValueError("Informe apenas um marcador YABook-Tasks-Origem ou YABook-Tasks-Pai.")
+            origin = store.get(reuse[1])
+            data = origin["data"]
+            if (data["tipo"] == "pergunta" or data.get("issue")
+                    or tasks.roles().get(data["coluna"]) in ("concluido", "arquivado")):
+                raise ValueError("Origem %s precisa ser uma tarefa aberta e sem issue." % reuse[1])
+            tasks.edit(data["id"], {"issue": [canonical]}, expected_revision=origin["revision"])
+            return None
         if active:
             origin = next((entry for entry in store.list() if entry["data"]["id"] == active), None)
             if origin:
@@ -237,7 +258,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None):
                     if (child and child[1] == number and not parent
                             and data.get("nivel") in ("epico", "historia")):
                         fields["pai"] = active
-                    elif not child and not parent and (reuse[1] == number if reuse else same_title or same_description):
+                    elif not child and not parent and (same_title or same_description):
                         tasks.edit(active, {"issue": [canonical]}, expected_revision=origin["revision"])
                         return None
         return tasks.add("issue", info["title"], **fields)["id"]
