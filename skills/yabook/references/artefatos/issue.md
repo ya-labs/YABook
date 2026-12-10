@@ -88,7 +88,8 @@ de origem se o hook ainda não a vinculou. O hook pode reaproveitar uma tarefa
 ativa aberta sem issue quando o título normalizado ou a descrição coincidirem.
 Inclua `YABook-Tasks-Origem: @n` em uma linha separada ao criar a issue
 para uma tarefa aberta sem vínculo. A origem explícita independe da tarefa
-ativa. Confira a referência após a criação.
+ativa. O hook informa o card vinculado após a criação. Se a origem indicada
+estiver arquivada ou não existir, ele avisa sem criar outro card.
 
 Para uma entrega parcial, mantenha a tarefa de origem como pai. Use uma subissue
 quando o pai já tiver issue no GitHub. Para uma tarefa ativa sem issue, uma

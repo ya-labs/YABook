@@ -791,11 +791,19 @@ def tasks_issue_flow(event, session):
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
             for repo, number in dict.fromkeys(ISSUE_URL.findall(str(output or ""))):
                 active = capture.active(store, session)
-                worker = [sys.executable, str(Path(__file__)), "--tasks-created", f"{repo}#{number}"]
-                spawn_background(worker + (["--tasks-origin", active] if active else []))
-                if active:
-                    notice = ("YABook Tasks: se a issue cobre o mesmo trabalho, confira o vínculo com a tarefa "
-                              "ativa antes de criar a branch. Para entrega parcial, confira a tarefa filha.")
+                ref = f"{repo}#{number}"
+                cache = {}
+                try:
+                    issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active)
+                except ValueError as error:
+                    notice = f"YABook Tasks: {ref}: {error}"
+                    continue
+                task = issueflow.find(store, ref, cache=cache)
+                if task is None:
+                    notice = f"YABook Tasks: não foi possível consultar ou vincular a issue {ref}."
+                    continue
+                notice = f"YABook Tasks: {ref} vinculada à tarefa @{task['data']['numero']}."
+                spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref])
         merge = PR_MERGE.search(command)
         if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede
             script = Path(__file__).with_name("yabook_tasks.py")

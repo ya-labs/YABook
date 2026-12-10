@@ -125,13 +125,14 @@ class IssueFlowTest(unittest.TestCase):
     def test_hook_creates_one_backlog_task_without_changing_focus_then_branch_advances_it(self):
         self.tasks.edit("issue-agenda", dict(nivel="epico"))
         self.tasks.start("issue-agenda", self.root / "local" / "ativa.json")
-        with patch.object(hook, "spawn_background") as spawn:
-            session = self.run_hook("gh issue create --title Nova", "https://github.com/org/app/issues/13\n")
-        worker = spawn.call_args.args[0]
-        self.assertEqual(worker[2:], ["--tasks-created", "org/app#13", "--tasks-origin", "issue-agenda"])
         parent = dict(data=dict(repository=dict(issue=dict(parent=dict(number=12)))))
         info = dict(title="Nova história", body=description_model())
-        with patch.object(issueflow, "_gh_json", side_effect=[info, parent]), patch.object(issueflow, "issue_size", return_value=3):
+        with patch.object(hook, "spawn_background") as spawn, \
+             patch.object(issueflow, "_gh_json", side_effect=[info, parent, parent]), \
+             patch.object(issueflow, "issue_size", return_value=3):
+            session = self.run_hook("gh issue create --title Nova", "https://github.com/org/app/issues/13\n")
+            worker = spawn.call_args.args[0]
+            self.assertEqual(worker[2:], ["--tasks-created", "org/app#13"])
             self.assertEqual(hook.main(worker[2:]), 0)
         task = issueflow.find(self.store, "org/app#13")["data"]
         self.assertEqual((task["coluna"], task["pai"], task["nivel"], task["size"]),
@@ -209,17 +210,38 @@ class IssueFlowTest(unittest.TestCase):
                 self.assertEqual(issueflow.find(self.store, ref)["data"]["id"], original["id"])
                 self.assertEqual(self.store.get(original["id"])["data"]["coluna"], "andamento")
 
-    def test_explicit_origin_allows_different_issue_title(self):
+    def test_issue_hook_links_explicit_origin_without_changing_focus(self):
         origin = self.tasks.add("tarefa", "Fluxo de relatórios", descricao=description_model(), size=3)
         current = self.store.get(origin["id"])["data"]
-        info = dict(title="Revisar emissão de pedidos", body=f"YABook-Tasks-Origem: @{current['numero']}")
-        with patch.object(issueflow, "_gh_json", side_effect=[info, None]), \
-             patch.object(issueflow, "issue_size", return_value=None):
-            result = issueflow.register_issue(self.store, self.cfg, "org/app#21", active="issue-agenda")
-        self.assertEqual(result["id"], origin["id"])
+        capture.set_active(self.store, "s1", "issue-agenda", self.cfg)
+        event = dict(cwd=str(self.repo), tool_input=dict(command="gh issue create --body-file issue.md"),
+                     tool_response=dict(stdout="https://github.com/org/app/issues/21"))
+        info = dict(title="Agenda", body=f"YABook-Tasks-Origem: @{current['numero']}")
+        with patch.object(issueflow, "_gh_json", return_value=info), patch.object(hook, "spawn_background"):
+            self.assertIn(f"@{current['numero']}", hook.tasks_issue_flow(event, "s1"))
+        self.assertEqual(issueflow.find(self.store, "org/app#21")["data"]["id"], origin["id"])
         self.assertEqual(self.store.get(origin["id"])["data"]["coluna"], "backlog")
+        self.assertEqual(capture.active(self.store, "s1"), "issue-agenda")
         self.assertEqual(len(self.store.list()), 2)
-        self.assertIsNone(result["criada"])
+
+    def test_issue_hook_warns_when_explicit_origin_is_missing(self):
+        event = dict(cwd=str(self.repo), tool_input=dict(command="gh issue create --body-file issue.md"),
+                     tool_response=dict(stdout="https://github.com/org/app/issues/21"))
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Agenda", body="YABook-Tasks-Origem: @99")), \
+             patch.object(hook, "spawn_background") as spawn:
+            self.assertIn("Tarefa de origem inexistente: @99", hook.tasks_issue_flow(event, "s1"))
+            spawn.assert_not_called()
+        self.assertEqual(len(self.store.list()), 1)
+
+    def test_editing_another_task_to_link_issue_keeps_focus_and_column(self):
+        session = self.run_hook("git status")
+        capture.set_active(self.store, session, "issue-agenda", self.cfg)
+        origin = self.tasks.add("tarefa", "Fluxo de relatórios", descricao=description_model(), size=3)
+        data = self.store.get(origin["id"])["data"]
+        result = self.tasks.edit(origin["id"], dict(issue=["org/app#21"]))
+        self.run_hook(f"python3 yabook_tasks.py edit @{data['numero']} --issue org/app#21", json.dumps(result))
+        self.assertEqual(capture.active(self.store, session), "issue-agenda")
+        self.assertEqual(self.store.get(origin["id"])["data"]["coluna"], "backlog")
 
     def test_explicit_partial_issue_creates_child_and_unrelated_issue_stays_separate(self):
         origin = self.tasks.add("tarefa", "Fluxo de relatórios", descricao=description_model(), size=3, nivel="historia")
