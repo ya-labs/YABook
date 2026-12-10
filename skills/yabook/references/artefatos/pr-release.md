@@ -64,5 +64,5 @@ atualizar, validar ou integrar, carregue `github/pr-release.md`,
 Em `do pr`, valide título, corpo, vínculo com a issue e contexto de IA antes de
 criar ou atualizar o Pull Request.
 
-No squash merge, defina o assunto do commit como `tipo: descrição (#PR)`.
+No squash merge, defina o assunto do commit como `Título do PR (#PR)`.
 Inclua no corpo do commit o histórico da branch contra a base.

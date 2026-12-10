@@ -40,7 +40,7 @@ Gere o histórico com:
 git log --reverse --format='- %s (%h)' branch-alvo..branch-do-pr
 ```
 
-Ao usar `gh pr merge --squash`, passe o assunto do commit em `--subject`
+Ao usar `gh pr merge --squash`, passe `Título do PR (#PR)` em `--subject`, sem prefixo de tipo,
 e prefira `--body-file` para o corpo.
 
 ## Branches de integração
