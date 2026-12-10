@@ -30,7 +30,7 @@ class WaitingTest(unittest.TestCase):
         self.terms.write_text("ClienteSecreto\n", encoding="utf-8")
         self.store = TaskStore(self.root, str(self.terms))
         self.tasks = Tasks(self.store, dict(machine="trabalho"))
-        self.tasks.add("issue", "Consultar clientes em atraso", projeto="2001", coluna="testes")
+        self.tasks.add("issue", "Consultar clientes em atraso", projeto="2001", coluna="andamento")
 
     def tearDown(self):
         self.tmp.cleanup()

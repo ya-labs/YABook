@@ -11,7 +11,7 @@ import yabook_tasks
 from tasks_runtime import editing
 from tasks_runtime.commands import Tasks
 from tasks_runtime.description import description_issues, description_model
-from tasks_runtime.store import TaskStore, scaffold
+from tasks_runtime.store import TaskStore, fmt, scaffold
 
 
 class DescriptionTest(unittest.TestCase):
@@ -124,16 +124,19 @@ class DescriptionTest(unittest.TestCase):
         self.tasks.edit("tarefa-legada", dict(descricao="Escopo recuperado"))
         self.assertEqual(self.tasks.review()["sem_descricao"], [])
 
-    def test_entering_validation_clears_qa_wait_only(self):
-        self.tasks.add("tarefa", "A", coluna="andamento", aguardando="validação de QA")
-        self.tasks.add("tarefa", "B", coluna="andamento", aguardando="versão de homologação da área comercial")
-        self.tasks.edit("tarefa-a", dict(coluna="qa"))
-        self.tasks.edit("tarefa-b", dict(coluna="qa"))
-        self.assertNotIn("aguardando", self.store.get("tarefa-a")["data"])
-        self.assertEqual(self.store.get("tarefa-b")["data"]["aguardando"], "versão de homologação da área comercial")
-        self.tasks.add("tarefa", "C", coluna="testes")
-        self.tasks.edit("tarefa-c", dict(aguardando="QA"))  # já em validação: espera marcada à mão permanece
-        self.assertEqual(self.store.get("tarefa-c")["data"]["aguardando"], "QA")
+    def test_validation_clears_wait_by_role(self):
+        path = self.root / "quadro.yml"
+        board = fmt.loads(path.read_text(encoding="utf-8"))
+        board["colunas"].append(dict(id="cliente", nome="Validação Cliente", papel="validacao"))
+        path.write_text(fmt.dumps(board, ["formato", "colunas"]), encoding="utf-8")
+        for column in ("qa", "cliente"):
+            with self.subTest(column=column):
+                item = self.tasks.add("tarefa", column, coluna="andamento", aguardando="retorno do solicitante")
+                for changes in (dict(coluna=column), dict(aguardando="solicitante aplicar")):
+                    self.tasks.edit(item["id"], changes)
+                    data = self.store.get(item["id"])["data"]
+                    self.assertNotIn("aguardando", data)
+                    self.assertNotIn("aguardando_desde", data)
 
 
 class ModelCommandTest(unittest.TestCase):
