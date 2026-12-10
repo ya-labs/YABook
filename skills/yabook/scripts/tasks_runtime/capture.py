@@ -26,7 +26,7 @@ REASK_AFTER = 8
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
          "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
          "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
-         "Registre perguntas e repasses pendentes em task ask com destinatário. Use task answer no retorno, prazo e --aguardando fora de QA "
+         "Registre perguntas e repasses pendentes em task ask com destinatário. Use task answer no retorno, prazo e --aguardando fora de colunas com papel validacao "
          "(remova no retorno), fase e --size da issue. Informação nova confirmada: atualize descrição, anotação ou anexo. "
          "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. " + SESSION_RULE + " " + epic_context.GUIDANCE)
 SIGNAL = re.compile(r"#\d+|\b(prazo|entrega|amanha|segunda|terca|quarta|quinta|sexta|\d{1,2}/\d{1,2}"

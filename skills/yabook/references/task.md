@@ -65,7 +65,11 @@ agrupam tarefas. `pessoal` infere pela cadeia se não houver marcação explíci
 Dependência entre tarefas do quadro: `task edit @n --depende-de @outra`
 (repetível), `--remover-dependencia @outra` ou `--unset dependencias`. `task show`
 exibe os dois sentidos e `task review` lista trabalho em andamento com
-dependências pendentes. Espera externa vai em `aguardando`.
+dependências pendentes. Use `aguardando` para espera externa fora do papel
+`validacao`. Gravar em validação limpa o rótulo e sua data. A coluna opcional
+**Validação Cliente** (`validacao`, após Testes e QA) recebe entregas devolvidas ao
+solicitante. Fora da validação, mantenha a espera em Em Andamento. Se retornar
+para ajuste, use Ajustes.
 
 - Grave só pela biblioteca do runtime (recusa revisão diferente da lida).
 - Campos versionados usam texto técnico e genérico; cliente, base, ambiente e

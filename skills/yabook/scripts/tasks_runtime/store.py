@@ -437,7 +437,7 @@ class TaskStore:
             previous = fmt.split_frontmatter(current)[0] if current else {}
             data["atualizada"] = stamp if touch or not previous.get("atualizada") else previous["atualizada"]
             # Espera: a data nasce quando o texto aparece ou muda e some junto com ele.
-            if not data.get("aguardando"):
+            if not data.get("aguardando") or data.get("coluna") in self.column_ids("validacao"):
                 data.pop("aguardando", None)
                 data.pop("aguardando_desde", None)
             elif data["aguardando"] != previous.get("aguardando") or not data.get("aguardando_desde"):

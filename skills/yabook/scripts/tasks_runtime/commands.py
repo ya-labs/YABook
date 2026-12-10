@@ -274,7 +274,7 @@ class Tasks:
                 result["sem_size"].append(self.brief(task, index))
             if not (data.get("descricao") or "").strip():
                 result["sem_descricao"].append(self.brief(task, index))
-            if data.get("aguardando"):
+            if role != "validacao" and data.get("aguardando"):
                 since = datetime.date.fromisoformat(data.get("aguardando_desde") or day.isoformat())
                 result["aguardando"].append(dict(self.brief(task, index), dias=(day - since).days))
             if data.get("prazo"):
@@ -375,10 +375,6 @@ class Tasks:
                 round_note = "Rodada %d: retorno de %s para %s." % (
                     data["rodada"], columns.get(task["data"].get("coluna"), task["data"].get("coluna")),
                     columns.get(data.get("coluna"), data.get("coluna")))
-            if (changes and roles.get(data.get("coluna")) == "validacao" and roles.get(task["data"].get("coluna")) != "validacao"
-                    and re.search(r"\b(qa|valida\w*|tester|testes?)\b", _plain(data.get("aguardando") or ""))):
-                data.pop("aguardando", None)
-                data.pop("aguardando_desde", None)
             if changes and "coluna" in changes and "ordem" not in changes and changes["coluna"] != task["data"].get("coluna"):
                 data["ordem"] = self.next_order(changes["coluna"])
             for key in unset:
@@ -546,7 +542,7 @@ class Tasks:
             issue_info = _issue_info
         tasks = [t for t in self.store.list() if t["data"].get("tipo") != "pergunta"]
         roles = self.roles()
-        last_validation = ([c["id"] for c in self.store.columns() if c["papel"] == "validacao"] or [None])[-1]
+        validation = self.store.column_ids("validacao")
         owned = {}
         for task in tasks:
             refs = task["data"].get("issue") or []
@@ -565,9 +561,9 @@ class Tasks:
                     continue
                 title, size = issue_info(ref)
                 column = data["coluna"]
-                # Mãe concluída não leva filha sem PR integrado a Concluído: ela fica na última coluna de validação.
+                # Mãe concluída não leva filha sem PR integrado a Concluído: ela fica na primeira coluna de validação.
                 if roles.get(column) == "concluido" and self.merge_checker(ref) is not True:
-                    column = last_validation or column
+                    column = validation[0] if validation else column
                 children.append(dict(issue=ref, titulo=title or ref, size=size, coluna=column))
             plan.append(dict(id=data["id"], titulo=data["titulo"], coluna=data["coluna"], filhas=children))
         if not apply:
