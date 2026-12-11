@@ -46,3 +46,13 @@ test('abre a conversa do agente por ID e recusa rotas arbitrárias', () => {
   assert.equal(agora.conversationUri({ agente: 'claude', conversa }, 'vscode'), `vscode://anthropic.claude-code/open?session=${conversa}`);
   assert.equal(agora.conversationUri({ agente: 'claude', conversa: 'xyz&prompt=texto' }, 'vscode'), null);
 });
+
+test('marca a nova conclusão até abrir aquela versão do chat', () => {
+  const chat = { agente: 'codex', conversa: 'sessao', estado: 'terminou', ts: '2026-12-10T18:00:00-03:00' };
+  const seen = { [agora.completionKey(chat)]: chat.ts };
+  assert.equal(agora.describe(chat, NOW).icon, 'circle-filled');
+  assert.match(agora.describe(chat, NOW).tooltip, /Conclusão ainda não aberta/);
+  assert.equal(agora.describe(chat, NOW, seen).icon, 'check');
+  assert.equal(agora.describe({ ...chat, ts: '2026-12-10T18:10:00-03:00' }, NOW, seen).icon, 'circle-filled');
+  assert.equal(agora.describe({ ...chat, estado: 'trabalhando' }, NOW, seen).unread, false);
+});

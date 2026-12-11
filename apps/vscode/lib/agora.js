@@ -29,18 +29,29 @@ function ago(ts, now = Date.now()) {
   return `há ${Math.floor(minutes / 1440)} d`;
 }
 
+function completionKey(chat) {
+  if (chat.estado !== 'terminou' || !chat.agente || !chat.conversa || !chat.ts) return null;
+  return JSON.stringify([chat.agente, chat.conversa]);
+}
+
+function hasUnreadCompletion(chat, seen) {
+  const key = completionKey(chat);
+  return key !== null && seen[key] !== chat.ts;
+}
+
 // Dados de um item da árvore: rótulo, descrição, tooltip e ícone.
-function describe(chat, now = Date.now()) {
+function describe(chat, now = Date.now(), seen = {}) {
   const state = STATES[chat.estado] || STATES.terminou;
   const task = chat.numero ? `@${chat.numero} ${chat.titulo || ''}`.trim() : chat.titulo || 'sem tarefa';
   const title = chat.titulo_chat || 'Conversa sem título';
-  const tooltip = [`${agentName(chat.agente)} · ${state.label}`, title, task, chat.epico && `Épico: @${chat.epico}`,
+  const unread = hasUnreadCompletion(chat, seen);
+  const tooltip = [`${agentName(chat.agente)} · ${state.label}`, unread && 'Conclusão ainda não aberta', title, task, chat.epico && `Épico: @${chat.epico}`,
     chat.resultado && `Resultado: ${chat.resultado}`, chat.proxima_etapa && `Próxima etapa: ${chat.proxima_etapa}`,
     chat.maquina && `Máquina: ${chat.maquina}`].filter(Boolean).join('\n');
   return {
     label: `${agentName(chat.agente)} · ${chat.numero ? `@${chat.numero} · ` : ''}${clip(title, 55)}`,
     description: [state.label, ago(chat.ts, now)].filter(Boolean).join(' · '),
-    tooltip, icon: state.icon, task: chat.tarefa || null,
+    tooltip, icon: unread ? 'circle-filled' : state.icon, unread, task: chat.tarefa || null,
   };
 }
 
@@ -71,4 +82,4 @@ function statusBar(task, sync = {}, toReview = 0) {
   return { text: `${prefix} ${base}${review}`, tooltip: toReview > 0 ? `${tooltip}\n\n${toReview} rodada(s) de alterações do agente por revisar` : tooltip };
 }
 
-module.exports = { conversationUri, describe, order, statusBar, ago, clip, agentName };
+module.exports = { completionKey, conversationUri, describe, order, statusBar, ago, clip, agentName };
