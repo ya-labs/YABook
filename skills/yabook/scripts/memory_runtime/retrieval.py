@@ -87,9 +87,10 @@ def other_projects(vault, query, includes, limit, model=None):
 
 
 def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence=False, model=None, delivered=None,
-             excerpt=None, other=0):
+             excerpt=None, other=0, floor=0):
     """excerpt limita content/application por item (pistas do hook); show/retrieve aprofundam.
-    other: quantos registros de outros projetos podem entrar, marcados com a origem."""
+    other: quantos registros de outros projetos podem entrar, marcados com a origem.
+    floor: nota mínima da melhor correspondência; abaixo dela nada é entregue (injetar nada é válido)."""
     if not 512 <= budget <= 100000: raise ValueError("Orçamento inválido")
     if evidence and not experiences: raise ValueError("Evidências exigem nível de experiência")
     entries = [e for e in all_entries(vault, includes) if on_this_machine(e)]
@@ -125,10 +126,12 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
                 by_key[key(entry)] = entry; foreign.append(key(entry))
                 direct.append((score, len(direct), key(entry)))
     best = max((score for score, _, _ in direct), default=0)
+    # Assunto que casou por apelido ou gatilho é correspondência forte, mesmo com nota baixa nos registros.
+    muted = bool(floor) and best < floor and not any(e["collection"] == "groups" for e in topics["results"])
     for score, _, identifier in sorted(direct, key=lambda item: (-item[0], item[1])):
-        if score >= best * WEAK_SHARE: add(identifier)
+        if not muted and score >= best * WEAK_SHARE: add(identifier)
     # Assunto que casou (apelido, gatilho) vale pelos seus registros, em número limitado.
-    for found in (e for e in topics["results"] if e["collection"] == "groups"):
+    for found in (e for e in topics["results"] if e["collection"] == "groups" and not muted):
         group = by_key.get(key(found), found)  # resultado da busca vem sem a lista de membros
         namespace = group.get("source", "own") + ":"
         members = [by_key.get(namespace + m) for m in group.get("members", [])]
@@ -151,7 +154,7 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
                 chosen.append(target); break
     # Assuntos que casaram com a pergunta e o do melhor resultado, para orientar; os grupos
     # de cada registro encontrado viravam recheio.
-    groups = [key(e) for e in topics["results"] if e["collection"] == "groups"]
+    groups = [] if muted else [key(e) for e in topics["results"] if e["collection"] == "groups"]
     for identifier in order[:1]:
         entry = by_key[identifier]
         parents = [g for g in entries if g["collection"] == "groups" and entry["id"] in g.get("members", [])]
