@@ -148,8 +148,9 @@ function workspaceBranch() {
 
 // Conversas de Claude e Codex em andamento ou recentes, com tarefa e estado (CLI `conversas`).
 class AgoraTree {
-  constructor(service) {
+  constructor(service, completions) {
     this.service = service;
+    this.completions = completions;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
   }
@@ -178,12 +179,15 @@ class AgoraTree {
       empty.iconPath = new vscode.ThemeIcon('circle-slash');
       return [empty];
     }
+    const seen = this.completions.get();
     return agoraLib.order(chats).map((chat) => {
-      const view = agoraLib.describe(chat);
+      const view = agoraLib.describe(chat, Date.now(), seen);
       const item = new vscode.TreeItem(view.label, vscode.TreeItemCollapsibleState.None);
       item.description = view.description;
       item.tooltip = view.tooltip;
-      item.iconPath = new vscode.ThemeIcon(view.icon);
+      item.iconPath = view.unread
+        ? new vscode.ThemeIcon(view.icon, new vscode.ThemeColor('charts.orange'))
+        : new vscode.ThemeIcon(view.icon);
       item.task = view.task;
       if (view.task) item.contextValue = 'conversa-com-tarefa';
       const uri = agoraLib.conversationUri(chat, vscode.env.uriScheme);
@@ -833,7 +837,15 @@ function activate(context) {
   comments = vscode.comments.createCommentController('yabook.explicacoes', 'YABook: explicações');
   const help = new HelpTree();
   const taskTree = new TaskTree(memory);
-  const agoraTree = new AgoraTree(() => taskService);
+  const completionStateKey = 'yabook.agora.conclusoesVistas';
+  const completions = {
+    get: () => context.globalState.get(completionStateKey, {}),
+    mark: async (chat) => {
+      const key = agoraLib.completionKey(chat);
+      if (key) await context.globalState.update(completionStateKey, { ...completions.get(), [key]: chat.ts });
+    },
+  };
+  const agoraTree = new AgoraTree(() => taskService, completions);
   const agoraView = vscode.window.createTreeView('yabook.agora', { treeDataProvider: agoraTree });
   // O Codex pode gravar o fim apenas na transcrição, fora da pasta observada.
   const agoraTimer = setInterval(() => { if (agoraView.visible) agoraTree.refresh(); }, 10000);
@@ -863,7 +875,10 @@ function activate(context) {
       const uri = vscode.Uri.parse(target);
       if (!vscode.extensions.getExtension(uri.authority) || !await vscode.env.openExternal(uri)) {
         vscode.window.showWarningMessage('Não foi possível abrir a conversa na extensão do agente.');
+        return;
       }
+      await completions.mark(chat);
+      agoraTree.refresh();
     }),
     vscode.commands.registerCommand('yabook.tarefa.detalhes', openTaskDetails),
     vscode.commands.registerCommand('yabook.tarefa.site', () => {
