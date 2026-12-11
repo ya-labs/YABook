@@ -13,7 +13,7 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
 - Consulte [contexto](references/contexto.md) para auditoria/dúvida e
   [workspace](references/workspace.md) para o projeto. Arquivos ativos prevalecem
   sobre `cwd`. Aplique e informe regras de `.yabook/AGENTS.md`.
-- Responda em português, com concisão. Adapte ao host.
+- Responda em português. Adapte ao host.
 - Ao detectar erro próprio ou receber correção, indique a causa provável e
   sugira ajuste específico na skill, nas instruções ou no contexto.
 
@@ -22,7 +22,9 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
 ## Economia de contexto
 
 Classes: `C0` instantânea, `C1` mínima, `C2` dirigida, `C3` incremental, `C4` profunda explícita.
-Amplie só por lacuna, risco, conflito, erro ou pedido. Informe o motivo.
+Amplie por lacuna, risco, conflito, erro ou pedido e informe o motivo.
+Se `SKILL.md` mudar, rode `python skills/yabook/tests/check_context_budget.py`
+na raiz do repositório antes do push.
 
 ## Segurança
 
@@ -37,10 +39,10 @@ Amplie só por lacuna, risco, conflito, erro ou pedido. Informe o motivo.
   Permissões do ambiente continuam válidas.
 - Git: leia [mutações](references/git/mutacoes.md) só ao executar; fora de `auto`, merge e push
   em branch protegida exigem pedido.
-- Antes de editar, atualize status, diffs staged/unstaged e último commit;
-  aplique [checkpoint](references/git/checkpoint.md) a trabalho independente.
-- Reuse contexto e valide ao final. Limite saídas a 4.000 caracteres.
-  [Orçamentos](references/ia.md). Não invente fatos ou decisões.
+- Antes de editar, confira status, diffs e último commit. Aplique
+  [checkpoint](references/git/checkpoint.md) a trabalho independente.
+- Reuse contexto, valide ao final e limite saídas a 4.000 caracteres.
+  [Orçamentos](references/ia.md). Preserve fatos e decisões.
 
 ## Referências diretas
 
@@ -64,7 +66,7 @@ Amplie só por lacuna, risco, conflito, erro ou pedido. Informe o motivo.
 
 ## Execução e saída
 
-- Encadeamentos `&`: esquerda para direita, reusando contexto válido.
+- Execute `&` da esquerda para a direita.
 - Issue: título objetivo, labels oficiais e `Size` de `1` a `5` no Project.
   `issue package`: descrição estável, sem lista de demandas. Issue/PR sem checklists.
 - Branch: `numero-descricao-curta`; prefira `createLinkedBranch` e confirme
