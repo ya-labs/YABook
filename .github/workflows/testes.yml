@@ -52,3 +52,21 @@ jobs:
 
       - name: Testes da extensão do VS Code
         run: npm run vscode:test
+
+  plugin:
+    name: Validação do plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Provisório: o comando ainda não foi confirmado no CI; remover continue-on-error após a primeira execução verde.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: claude plugin validate
+        run: |
+          npm install --global @anthropic-ai/claude-code
+          claude plugin validate . --strict
