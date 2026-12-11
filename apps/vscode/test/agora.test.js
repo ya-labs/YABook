@@ -32,3 +32,10 @@ test('status bar mostra tarefa e próximo passo; sync só em erro ou andamento',
   assert.equal(agora.statusBar(task, { syncing: true }).text, '$(sync~spin) @253 Abrir o PR do quadro');
   assert.equal(agora.statusBar(null).text, '$(tasklist) YABook');
 });
+
+test('status bar mostra as rodadas por revisar', () => {
+  const task = { numero: 253, titulo: 'Compactar cards', proximo_passo: 'Abrir o PR' };
+  assert.equal(agora.statusBar(task, {}, 2).text, '$(tasklist) @253 Abrir o PR · 2 por revisar');
+  assert.match(agora.statusBar(task, {}, 2).tooltip, /2 rodada\(s\) de alterações do agente por revisar/);
+  assert.equal(agora.statusBar(task, {}, 0).text, '$(tasklist) @253 Abrir o PR');
+});
