@@ -87,6 +87,18 @@ class HooksTest(unittest.TestCase):
         state = hook.prompt_grant('```\n$yabook mode: auto\n```', {}, self.tmp.name)
         self.assertFalse(state.get("auto", False))
 
+    def test_ship_and_alias_grant_merge_while_preview_is_read_only(self):
+        for command in ("do dev ship corrigir a issue", "do entregar", "do: dev ship"):
+            with self.subTest(command=command):
+                state = hook.prompt_grant("$yabook " + command, {}, self.tmp.name)
+                self.assertEqual(state["grant"], {"kind": "merge", "root": self.tmp.name})
+                self.assertFalse(state["read_only"])
+        for command in ("dev ship", "dev ship revisar esta issue"):
+            with self.subTest(command=command):
+                state = hook.prompt_grant("$yabook " + command, {}, self.tmp.name)
+                self.assertIsNone(state["grant"])
+                self.assertTrue(state["read_only"])
+
     def test_selected_skill_and_chain_register_auto_and_commit(self):
         selected = "[$yabook:yabook](/home/user/.codex/plugins/yabook/skills/yabook/SKILL.md)"
         state = hook.prompt_grant(selected + " mode: auto & do commit", {}, self.tmp.name)

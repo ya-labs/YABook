@@ -28,6 +28,8 @@ $yabook dev [quick|step|full]
 - `dev quick`: tarefa pequena e clara, com descoberta mínima.
 - `dev step`: executa somente a etapa atual do checklist ativo.
 - `dev full`: investigação profunda, sob pedido explícito, sem ampliar escopo.
+- `do dev ship [demanda]`: retoma da etapa pendente e segue até o merge e, para
+  entregas do YABook, a sincronização do plugin. Alias: `do entregar [demanda]`.
 
 ## Exemplos
 

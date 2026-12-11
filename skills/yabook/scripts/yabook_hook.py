@@ -292,6 +292,9 @@ def prompt_grant(text, state, root):
             state.update(auto=True, project=root, goal=mode[1], grant=None, read_only=False)
         elif mode:
             state.update(auto=False, grant=None, read_only=False)
+        elif re.match(r"do(?:\s+|:\s*)(?:dev\s+ship|entregar)(?=\s|[.!;,]*$)", command, re.I):
+            state.update(grant={"kind": "merge", "root": root}, read_only=False)
+            executions.update(("issue", "branch", "commit", "pr", "push", "merge", "sync"))
         elif re.match(r"do\W+memory\b", command, re.I):
             state["read_only"] = False
             executions.add("memory")
@@ -329,6 +332,8 @@ def prompt_grant(text, state, root):
             close = difflib.get_close_matches(action, ACTIONS, n=1, cutoff=0.75)
             state["grant"] = {"kind": close[0] if close else action, "root": root}
             executions.add(close[0] if close else action)
+        elif re.match(r"dev\s+ship(?=\s|[.!;,]*$)", command, re.I):
+            state["previews"].append("dev ship")
         elif re.match(r"dev\b", command, re.I):
             state["read_only"] = False
             state["grant"] = {"kind": "dev", "root": root}
