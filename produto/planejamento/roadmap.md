@@ -3,21 +3,22 @@
 Este documento registra a sequência aprovada para o ciclo atual. O estado
 operacional de cada entrega permanece no GitHub.
 
-## Ciclo atual: funcionalidades da triagem
+## Ciclo de 10/12/2026: funcionalidades da triagem (concluído)
 
 Definido em 10/12/2026 na triagem da [issue #423](https://github.com/ya-labs/YABook/issues/423), a partir da
 [pesquisa externa](../pesquisas/2026-12-08-ferramentas-externas.md) e das dores
 relatadas: retomar tarefas ao trocar de agente, acompanhar vários chats e ler
 menos texto do agente. A prioridade é funcionalidade; a redução de consumo fica
-para o ciclo seguinte.
+para o ciclo seguinte. Todas as entregas abaixo estão integradas na `main`.
 
-1. [Retomar tarefas entre agentes pelo registro automático de cada rodada (#453)](https://github.com/ya-labs/YABook/issues/453).
-2. [Compactar os cards e organizar o quadro do Tasks com muitos itens (#456)](https://github.com/ya-labs/YABook/issues/456).
-3. [Padronizar respostas curtas do agente nos turnos de desenvolvimento (#457)](https://github.com/ya-labs/YABook/issues/457).
-4. [Medir a utilidade da memória injetada pelo hook (#455)](https://github.com/ya-labs/YABook/issues/455).
-5. [Mostrar os chats ativos e seu estado na extensão do VS Code (#454)](https://github.com/ya-labs/YABook/issues/454) · depende da #453.
-6. [Medir o contexto injetado pelos hooks do YABook (#459)](https://github.com/ya-labs/YABook/issues/459).
-7. [Automatizar a versão e a release do plugin YABook (#458)](https://github.com/ya-labs/YABook/issues/458).
+1. [Retomar tarefas entre agentes pelo registro automático de cada rodada (#453)](https://github.com/ya-labs/YABook/issues/453) · [PR #461](https://github.com/ya-labs/YABook/pull/461).
+2. [Compactar os cards e organizar o quadro do Tasks com muitos itens (#456)](https://github.com/ya-labs/YABook/issues/456) · [PR #463](https://github.com/ya-labs/YABook/pull/463).
+3. [Padronizar respostas curtas do agente nos turnos de desenvolvimento (#457)](https://github.com/ya-labs/YABook/issues/457) · [PR #464](https://github.com/ya-labs/YABook/pull/464).
+4. [Medir a utilidade da memória injetada pelo hook (#455)](https://github.com/ya-labs/YABook/issues/455) · [PR #465](https://github.com/ya-labs/YABook/pull/465).
+5. [Mostrar os chats ativos e seu estado na extensão do VS Code (#454)](https://github.com/ya-labs/YABook/issues/454) · [PR #466](https://github.com/ya-labs/YABook/pull/466) · depende da #453.
+6. [Medir o contexto injetado pelos hooks do YABook (#459)](https://github.com/ya-labs/YABook/issues/459) · [PR #467](https://github.com/ya-labs/YABook/pull/467).
+7. [Automatizar a versão e a release do plugin YABook (#458)](https://github.com/ya-labs/YABook/issues/458) · [PR #468](https://github.com/ya-labs/YABook/pull/468).
+8. [Marcar alterações do agente como revisadas e enxugar a barra lateral (#462)](https://github.com/ya-labs/YABook/issues/462) · [PR #469](https://github.com/ya-labs/YABook/pull/469), acrescentada ao ciclo depois da triagem.
 
 Decisões da triagem:
 
@@ -26,6 +27,12 @@ Decisões da triagem:
 - O quadro mantém os rótulos aguardando (compacto, como ícone), pai e dependência.
 - A extensão fica em segundo plano; um editor próprio derivado do VS Code foi descartado.
 - O release-please vale só para o YABook.
+
+Pendências do ciclo:
+
+- Ligar em Settings → Actions → General a criação de Pull Requests pelo GitHub Actions; sem isso o release-please não abre o PR de release.
+- Decidir os `network.hosts` do `plugin.json` apontados por `claude plugin validate --strict`.
+- Conferir no VS Code o painel Agora, o contador de revisão e o consumo de RAM da extensão.
 
 ## Próximo planejamento
 
