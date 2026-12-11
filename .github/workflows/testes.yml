@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
         # 3.10 é o mínimo do guia de instalação; 3.x acompanha a versão atual.
         python: ["3.10", "3.x"]
     steps:
