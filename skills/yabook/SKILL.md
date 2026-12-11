@@ -7,12 +7,12 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
 
 ## Fluxo
 
-- Identifique comando e intenção. Use a referência direta para comando explícito,
-  [roteamento](references/roteamento.md) para aliases/encadeamentos e
-  [orquestração](references/orquestracao.md) para linguagem natural.
-- Consulte [contexto](references/contexto.md) para auditoria/dúvida e
-  [workspace](references/workspace.md) para o projeto. Arquivos ativos prevalecem
-  sobre `cwd`. Aplique e informe regras de `.yabook/AGENTS.md`.
+- Consulte a [memória](references/memory.md) antes de interpretar comandos
+  personalizados como `do entregar`. Execute o fluxo no escopo do pedido.
+- Comandos: referência direta. Aliases/encadeamentos: [roteamento](references/roteamento.md).
+  Linguagem natural: [orquestração](references/orquestracao.md).
+- Dúvidas: [contexto](references/contexto.md). Projeto: [workspace](references/workspace.md).
+  Arquivos ativos prevalecem sobre `cwd`. Aplique e informe `.yabook/AGENTS.md`.
 - Responda em português. Adapte ao host.
 - Ao detectar erro próprio ou receber correção, indique a causa provável e
   sugira ajuste específico na skill, nas instruções ou no contexto.
@@ -41,8 +41,7 @@ na raiz do repositório antes do push.
   em branch protegida exigem pedido.
 - Antes de editar, confira status, diffs e último commit. Aplique
   [checkpoint](references/git/checkpoint.md) a trabalho independente.
-- Reuse contexto, valide ao final e limite saídas a 4.000 caracteres.
-  [Orçamentos](references/ia.md). Preserve fatos e decisões.
+- Reuse contexto e valide. [Orçamentos](references/ia.md). Saídas até 4.000 caracteres.
 
 ## Referências diretas
 
