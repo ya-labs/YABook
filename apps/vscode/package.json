@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -180,11 +180,25 @@
         "command": "yabook.agora.abrir",
         "title": "Abrir a tarefa da conversa no site do YABook Tasks",
         "category": "YABook"
+      },
+      {
+        "command": "yabook.revisao.marcar",
+        "title": "Marcar como revisado",
+        "category": "YABook",
+        "icon": "$(check)"
+      },
+      {
+        "command": "yabook.revisao.marcarTudo",
+        "title": "Marcar todas as alterações do agente como revisadas",
+        "category": "YABook",
+        "icon": "$(check-all)"
       }
     ],
     "menus": {
       "commandPalette": [
         { "command": "yabook.agora.abrir", "when": "false" },
+        { "command": "yabook.revisao.marcar", "when": "false" },
+        { "command": "yabook.ajuda.atualizar", "when": "false" },
         { "command": "yabook.sync.componente", "when": "false" },
         { "command": "yabook.memoria.abrir", "when": "false" },
         {
@@ -219,8 +233,6 @@
         { "command": "yabook.tarefa.perguntas", "when": "view == yabook.tarefa", "group": "2_tasks" },
         { "command": "yabook.tarefa.responder", "when": "view == yabook.tarefa", "group": "2_tasks" },
         { "command": "yabook.tarefa.status", "when": "view == yabook.tarefa", "group": "2_tasks" },
-        { "command": "yabook.sync.executar", "when": "view == yabook.sincronizacao", "group": "navigation@1" },
-        { "command": "yabook.sync.configurar", "when": "view == yabook.sincronizacao", "group": "navigation@2" },
         {
           "command": "yabook.diff.abrirRodada",
           "when": "view == yabook.sessoes",
@@ -242,19 +254,9 @@
           "group": "navigation@2"
         },
         {
-          "command": "yabook.ajuda.abrir",
-          "when": "view == yabook.ajuda",
-          "group": "navigation@1"
-        },
-        {
-          "command": "yabook.comandos.escolher",
-          "when": "view == yabook.comandos",
-          "group": "navigation@1"
-        },
-        {
-          "command": "yabook.ajuda.atualizar",
-          "when": "view == yabook.comandos",
-          "group": "navigation@2"
+          "command": "yabook.revisao.marcarTudo",
+          "when": "view == yabook.sessoes",
+          "group": "navigation@0"
         },
         {
           "command": "yabook.tarefa.detalhes",
@@ -268,19 +270,18 @@
         }
       ],
       "view/item/context": [
-        { "command": "yabook.sync.componente", "when": "view == yabook.sincronizacao && viewItem == sync-component", "group": "inline" },
         {
           "command": "yabook.diff.abrirSessao",
           "when": "view == yabook.sessoes && viewItem == sessao",
           "group": "inline"
         },
         {
-          "command": "yabook.ajuda.copiar",
-          "when": "view == yabook.comandos && viewItem == comando",
+          "command": "yabook.diff.abrirVisao",
+          "when": "view == yabook.sessoes && viewItem == visao",
           "group": "inline"
         },
         {
-          "command": "yabook.diff.abrirVisao",
+          "command": "yabook.revisao.marcar",
           "when": "view == yabook.sessoes && viewItem == visao",
           "group": "inline"
         }
@@ -298,19 +299,10 @@
     "views": {
       "yabook": [
         { "id": "yabook.agora", "name": "Agora" },
-        { "id": "yabook.sincronizacao", "name": "Sincronização" },
         { "id": "yabook.memoria", "name": "Memória" },
         {
           "id": "yabook.tarefa",
           "name": "Tarefa ativa"
-        },
-        {
-          "id": "yabook.ajuda",
-          "name": "Ajuda e atalhos"
-        },
-        {
-          "id": "yabook.comandos",
-          "name": "Comandos"
         },
         {
           "id": "yabook.sessoes",

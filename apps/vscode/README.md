@@ -44,11 +44,13 @@ novidades externas trazidas pela sincronização, histórico recente e o estado
 local da base (alterações sem commit e commits não publicados). A extensão não
 aprova propostas, conflitos ou exclusões.
 
-## Sincronização
+## Sincronização, comandos e ajuda
 
-A visão **Sincronização** apresenta plugin, extensão, memória e Tasks com estado,
-última verificação, resultado e histórico, e permite sincronizar um componente ou
-todos. Falha de um componente não oculta os demais.
+Estas ações saem da barra lateral e ficam na paleta de comandos (`YABook: ...`):
+sincronizar tudo ou um componente, configurar o sync, escolher e explicar um
+comando do YABook, abrir a ajuda completa, o site do YABook Tasks e o mapa de
+memória. O estado do sync aparece no tooltip da barra de status e só chama
+atenção em erro ou durante a sincronização.
 
 ## Alterações do agente
 
@@ -59,8 +61,9 @@ cada arquivo expansível e recolhível:
 - `$yabook diff` no agente abre a última rodada (o que mudou desde a sua última
   mensagem); `$yabook diff sessao`, a sessão inteira;
 - `YABook: Ver alterações da última rodada` e `YABook: Ver alterações da última
-  sessão` fazem o mesmo pela paleta e pela visão **Ajuda e atalhos**;
+  sessão` fazem o mesmo pela paleta;
 - `YABook: Escolher sessão de diff` lista sessões anteriores;
+- a visão **Alterações do agente**, na barra lateral YABook, mostra o número de rodadas por revisar (também na barra de status); o botão de check marca a rodada como revisada e o do topo marca todas, com o estado guardado entre sessões e invalidado se a rodada mudar;
 - a visão **Alterações do agente**, na barra lateral YABook, lista as sessões pelo
   nome do chat (o renomeado ou o automático do Claude Code; sem ele, o início da
   primeira mensagem) e, em cada uma, **Sessão inteira** e as rodadas com horário
@@ -77,30 +80,6 @@ da explicação, o comentário avisa que a posição pode ter se deslocado.
 
 A cópia anterior mantém a extensão do arquivo, então o VS Code aplica a mesma
 linguagem e encoding (por exemplo, fontes ABL em ISO-8859-1).
-
-## Comandos
-
-A visão **Comandos** lista os comandos do YABook lidos da ajuda da versão
-instalada, agrupados como no `$yabook help`. Clicar em um comando abre uma aba
-com a página dele (o que faz, quando usar, se altera algo, sintaxe, exemplos e
-relacionados), que vem do próprio plugin em `references/help/comandos/`. O
-ícone ao lado do comando copia `$yabook <comando>`, e `YABook: Explicar um
-comando do YABook` procura qualquer comando pela paleta.
-
-## Ajuda e atalhos
-
-A visão **Ajuda e atalhos** abre:
-
-- o site do YABook Tasks (`task board --serve`, porta `tasks.port` ou 8765);
-- o mapa de memória (`memory map --serve`, porta 8766 por padrão);
-- a ajuda completa (`help.md`) em pré-visualização.
-
-Se o servidor não estiver rodando, a extensão o inicia em um terminal próprio
-(fechar o terminal encerra) e abre o navegador quando ele responder. O terminal
-roda na pasta pessoal, fora do plugin, para não impedir o sync de trocá-lo. Os scripts
-são localizados por `yabook.scriptsDir` ou, sem ela, pela sessão de diff mais
-recente, pelo plugin do Claude ou pela cópia mais nova em
-`~/.local/share/yabook/plugins`.
 
 ## Tema YA LABS
 

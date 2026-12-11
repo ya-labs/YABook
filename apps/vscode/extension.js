@@ -7,6 +7,7 @@ const explain = require('./lib/explain');
 const yabook = require('./lib/yabook');
 const tasksLib = require('./lib/tasks');
 const agoraLib = require('./lib/agora');
+const reviewLib = require('./lib/review');
 const syncLib = require('./lib/sync');
 const { SyncTree } = require('./lib/sync-tree');
 const { createMemoryPanel } = require('./lib/memory-panel');
@@ -18,6 +19,8 @@ const fs = require('fs');
 const os = require('os');
 let syncController;
 let refreshStatus;
+let reviewStore = { get: () => ({}), save: () => {} };
+let onReviewChange = () => {};
 let syncInitial;
 const syncOffline = {};
 let refreshSyncPanel = () => {};
@@ -489,8 +492,9 @@ class SessionsTree {
         const item = new vscode.TreeItem(sessions.label(session), vscode.TreeItemCollapsibleState.Collapsed);
         const explained = explain.load(session);
         const named = Boolean(sessions.title(session));
+        const toReview = reviewLib.pending(reviewStore.get(), session).length;
         item.description = [named && sessions.when(session), session.agente,
-          explained && `${explained.blocos.length} explicação(ões)`].filter(Boolean).join(' · ');
+          explained && `${explained.blocos.length} explicação(ões)`, toReview && `${toReview} por revisar`].filter(Boolean).join(' · ');
         item.tooltip = `${sessions.label(session)}\n${session.projeto}\n${session.pasta}`;
         item.contextValue = 'sessao';
         item.iconPath = new vscode.ThemeIcon('history');
@@ -508,7 +512,9 @@ class SessionsTree {
         item.description = v.description;
         item.tooltip = v.description || v.label;
         item.contextValue = 'visao';
-        item.iconPath = new vscode.ThemeIcon(v.icon);
+        const done = reviewLib.viewReviewed(reviewStore.get(), node.session, v.view);
+        item.iconPath = new vscode.ThemeIcon(done ? 'pass' : v.icon);
+        if (done) item.description = ['revisada', v.description].filter(Boolean).join(' · ');
         return { item, session: node.session, view: v.view };
       });
     }
@@ -589,7 +595,7 @@ function activate(context) {
   const syncInfo = { syncing: false, problem: false, detail: '' };
   let activeCard = null;
   const renderStatus = () => {
-    const view = agoraLib.statusBar(activeCard, syncInfo);
+    const view = agoraLib.statusBar(activeCard, syncInfo, reviewLib.count(reviewStore.get(), workspaceSessions()));
     syncStatus.text = view.text;
     syncStatus.tooltip = view.tooltip;
   };
@@ -784,7 +790,6 @@ function activate(context) {
         vscode.window.showErrorMessage(`YABook: alteração de status: ${error.message}`);
       }
     }),
-    vscode.window.registerTreeDataProvider('yabook.sincronizacao', syncTree),
     vscode.commands.registerCommand('yabook.sync.executar', () => runSync()),
     vscode.commands.registerCommand('yabook.sync.componente', (item) => runSync([typeof item === 'string' ? item : item.component])),
     vscode.commands.registerCommand('yabook.sync.configurar', async () => {
@@ -805,8 +810,21 @@ function activate(context) {
       }
     }));
   const tree = new SessionsTree();
+  reviewStore = { get: () => context.globalState.get('yabook.revisadas', {}),
+    save: (state) => context.globalState.update('yabook.revisadas', state) };
+  const sessionsView = vscode.window.createTreeView('yabook.sessoes', { treeDataProvider: tree });
+  onReviewChange = () => {
+    tree.refresh();
+    updateReviewBadge();
+    if (refreshStatus) refreshStatus();
+  };
+  const updateReviewBadge = () => {
+    const pending = reviewLib.count(reviewStore.get(), workspaceSessions());
+    sessionsView.badge = pending ? { value: pending, tooltip: `${pending} rodada(s) por revisar` } : undefined;
+  };
+  updateReviewBadge();
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(base()), '**/manifest.json'));
-  const refresh = () => tree.refresh();
+  const refresh = () => { tree.refresh(); updateReviewBadge(); if (refreshStatus) refreshStatus(); };
   const explanations = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(base()), '**/explain.json'));
   comments = vscode.comments.createCommentController('yabook.explicacoes', 'YABook: explicações');
   const help = new HelpTree();
@@ -834,8 +852,6 @@ function activate(context) {
       return openTasks(id ? `?tarefa=${encodeURIComponent(id)}` : '');
     }),
     vscode.commands.registerCommand('yabook.tarefa.atualizar', () => taskTree.refresh()),
-    vscode.window.registerTreeDataProvider('yabook.ajuda', help),
-    vscode.window.registerTreeDataProvider('yabook.comandos', commandsTree),
     vscode.commands.registerCommand('yabook.ajuda.abrir', openHelp),
     vscode.commands.registerCommand('yabook.ajuda.copiar', copyCommand),
     vscode.commands.registerCommand('yabook.comandos.abrir', openCommand),
@@ -854,7 +870,16 @@ function activate(context) {
     watcher.onDidCreate(refresh),
     watcher.onDidChange(refresh),
     watcher.onDidDelete(refresh),
-    vscode.window.registerTreeDataProvider('yabook.sessoes', tree),
+    sessionsView,
+    vscode.commands.registerCommand('yabook.revisao.marcar', (node) => {
+      if (!node || !node.session) return;
+      reviewStore.save(reviewLib.mark(reviewStore.get(), node.session, node.view));
+      onReviewChange();
+    }),
+    vscode.commands.registerCommand('yabook.revisao.marcarTudo', () => {
+      reviewStore.save(reviewLib.markAll(reviewStore.get(), workspaceSessions()));
+      onReviewChange();
+    }),
     vscode.workspace.registerTextDocumentContentProvider(EMPTY, { provideTextDocumentContent: () => '' }),
     vscode.commands.registerCommand('yabook.diff.abrir', async () => {
       const [latest] = workspaceSessions();
