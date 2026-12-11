@@ -834,6 +834,10 @@ function activate(context) {
   const help = new HelpTree();
   const taskTree = new TaskTree(memory);
   const agoraTree = new AgoraTree(() => taskService);
+  const agoraView = vscode.window.createTreeView('yabook.agora', { treeDataProvider: agoraTree });
+  // O Codex pode gravar o fim apenas na transcrição, fora da pasta observada.
+  const agoraTimer = setInterval(() => { if (agoraView.visible) agoraTree.refresh(); }, 10000);
+  context.subscriptions.push(agoraView, { dispose: () => clearInterval(agoraTimer) });
   const tasksRoot = tasksLib.tasksRoot(configFile());
   if (tasksRoot) {
     const taskWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(tasksRoot), '{local/ativa.json,local/sessoes/*,local/turnos/*.json,tarefas/*,rodadas/**}'));
@@ -849,7 +853,6 @@ function activate(context) {
     vscode.window.registerTreeDataProvider('yabook.ajuda', help),
     vscode.window.registerTreeDataProvider('yabook.comandos', commandsTree),
     vscode.window.registerTreeDataProvider('yabook.tarefa', taskTree),
-    vscode.window.registerTreeDataProvider('yabook.agora', agoraTree),
     vscode.commands.registerCommand('yabook.agora.atualizar', () => { agoraTree.refresh(); if (refreshStatus) refreshStatus(); }),
     vscode.commands.registerCommand('yabook.agora.abrir', (item) => {
       if (item?.task) return openTasks(`?tarefa=${encodeURIComponent(item.task)}`);

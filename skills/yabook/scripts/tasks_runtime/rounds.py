@@ -185,6 +185,29 @@ def _codex_titles():
     return titles
 
 
+def _codex_turn_end(transcript, started):
+    """Reconcilia o marcador local com o último evento de ciclo do Codex."""
+    if not transcript:
+        return None
+    lifecycle = {"task_started", "task_complete", "turn_aborted"}
+    for line in reversed(_lines(transcript)):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "event_msg":
+            continue
+        payload = event.get("payload")
+        kind = payload.get("type") if isinstance(payload, dict) else None
+        if kind not in lifecycle:
+            continue
+        timestamp = _moment(event.get("timestamp"))
+        if timestamp is None:
+            continue
+        return timestamp if timestamp >= started and kind != "task_started" else None
+    return None
+
+
 def chats(store, now=None, hours=12):
     """Conversas de agente recentes: última rodada de cada uma e se há turno em andamento.
 
@@ -219,7 +242,11 @@ def chats(store, now=None, hours=12):
         entry.update(tarefa=turn.get("tarefa"), epico=turn.get("epico"),
                      transcricao=turn.get("transcricao") or entry.get("transcricao"),
                      maquina=turn.get("maquina") or entry.get("maquina"))
-        working.add(key)
+        ended = _codex_turn_end(entry.get("transcricao"), started) if key[0] == "codex" else None
+        if ended:
+            entry["ts"] = ended.isoformat(timespec="seconds")
+        else:
+            working.add(key)
     from diff_runtime.capture import chat_titles
     from . import tree
     index = tree.index_of(store.list())
