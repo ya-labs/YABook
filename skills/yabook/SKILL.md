@@ -7,22 +7,22 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
 
 ## Fluxo
 
-1. Identifique comando e intenção antes de ler.
-2. Comando explícito usa referência direta. Use
-   [roteamento.md](references/roteamento.md) para aliases ou encadeamentos e
-   [orquestracao.md](references/orquestracao.md) para linguagem natural.
-3. [contexto](references/contexto.md): auditoria/ambiguidade.
-4. [workspace](references/workspace.md): projeto; arquivos ativos prevalecem sobre `cwd`.
-5. Aplique `.yabook/AGENTS.md` existente e informe a regra local.
-6. Responda em português, com concisão. Adapte integrações ao host; não presuma Codex.
+- Identifique comando e intenção. Use a referência direta para comando explícito,
+  [roteamento](references/roteamento.md) para aliases/encadeamentos e
+  [orquestração](references/orquestracao.md) para linguagem natural.
+- Consulte [contexto](references/contexto.md) para auditoria/dúvida e
+  [workspace](references/workspace.md) para o projeto. Arquivos ativos prevalecem
+  sobre `cwd`. Aplique e informe regras de `.yabook/AGENTS.md`.
+- Responda em português, com concisão. Adapte ao host.
+- Ao detectar erro próprio ou receber correção, indique a causa provável e
+  sugira ajuste específico na skill, nas instruções ou no contexto.
 
 `load` atualiza [contexto mínimo](references/session-minimo.md).
 
 ## Economia de contexto
 
 Classes: `C0` instantânea, `C1` mínima, `C2` dirigida, `C3` incremental, `C4` profunda explícita.
-Amplie por lacuna, risco, conflito, erro ou pedido; informe o motivo. Não leia por prevenção.
-Regras: [contexto.md](references/contexto.md).
+Amplie só por lacuna, risco, conflito, erro ou pedido. Informe o motivo.
 
 ## Segurança
 
@@ -39,9 +39,8 @@ Regras: [contexto.md](references/contexto.md).
   em branch protegida exigem pedido.
 - Antes de editar, atualize status, diffs staged/unstaged e último commit;
   aplique [checkpoint](references/git/checkpoint.md) a trabalho independente.
-- Reuse contexto; uma inspeção inicial e validação final. Reabra por lacuna.
-  Saídas de ferramenta: até 4.000 caracteres.
-  Orçamentos: [ia.md](references/ia.md). Não invente fatos ou decisões.
+- Reuse contexto e valide ao final. Limite saídas a 4.000 caracteres.
+  [Orçamentos](references/ia.md). Não invente fatos ou decisões.
 
 ## Referências diretas
 
