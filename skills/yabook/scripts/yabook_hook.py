@@ -700,10 +700,6 @@ def inspect_call(event, state, root):
                 supplied = parts[parts.index("--config") + 1]
                 if Path(supplied).expanduser().resolve() != config_path().resolve():
                     return deny("YABook: política de outra configuração não se aplica à sessão.")
-            if service in ("learn", "learn-triggers") and "--workspace" in parts:
-                supplied = parts[parts.index("--workspace") + 1]
-                if project(str(Path(supplied).expanduser())) != root:
-                    return deny("YABook: aprendizado pertence a outro projeto.")
             if service == "init-apply":
                 if "--plan" not in parts:
                     return deny("YABook: inicialização exige plano apresentado.")
