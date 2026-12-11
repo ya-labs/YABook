@@ -120,6 +120,26 @@ class RoundsTest(unittest.TestCase):
         again = {(c["agente"], c["conversa"]): c for c in rounds.chats(self.store, WHEN + datetime.timedelta(minutes=10))}
         self.assertEqual(again[("codex", "chat-c")]["estado"], "terminou")
 
+    def test_conversation_distinguishes_external_wait_from_user_question(self):
+        rounds.record(self.store, "casa", self.task, "claude", "chat", "", ANSWER, WHEN)
+
+        def status():
+            chat = rounds.chats(self.store, WHEN)[0]
+            return chat["estado"], chat["aguardando"]
+
+        self.assertEqual(status(), ("terminou", None))
+        self.tasks.edit(self.task, dict(aguardando="Pacote da Infra"))
+        self.assertEqual(status(), ("aguardando", "Pacote da Infra"))
+        other = self.tasks.ask("Qual a janela?", self.task, recipient="Infra")["id"]
+        self.assertEqual(status(), ("aguardando", "Infra"))
+        own = self.tasks.ask("Podemos seguir?", self.task)["id"]
+        self.assertEqual(status(), ("precisa de voce", None))
+        self.tasks.answer(own, "Sim")
+        self.tasks.answer(other, "Amanhã")
+        self.assertEqual(status(), ("aguardando", "Pacote da Infra"))
+        capture.prompt(self.cfg, "s1", WHEN, "siga", "claude", "chat")
+        self.assertEqual(status(), ("trabalhando", None))
+
     def test_session_does_not_record_round_against_machine_task(self):
         capture.prompt(self.cfg, "independente", WHEN, "oi", "claude", "nova")
         capture.record_round(self.cfg, "independente", "claude", "nova", "", ANSWER, WHEN)

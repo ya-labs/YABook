@@ -211,7 +211,7 @@ def _codex_turn_end(transcript, started):
 def chats(store, now=None, hours=12):
     """Conversas de agente recentes: última rodada de cada uma e se há turno em andamento.
 
-    Estado: trabalhando (turno aberto), precisa de você (pergunta aberta ou espera na tarefa) ou terminou.
+    Estado: trabalhando, precisa de você, aguardando outra pessoa ou terminou.
     """
     now = now or datetime.datetime.now().astimezone()
     since = now - datetime.timedelta(hours=hours)
@@ -249,12 +249,14 @@ def chats(store, now=None, hours=12):
             working.add(key)
     from diff_runtime.capture import chat_titles
     from . import tree
+    from .commands import CLOSED, DEFAULT_RECIPIENT
     index = tree.index_of(store.list())
     roles = {column["id"]: column["papel"] for column in store.columns()}
-    questions = {}
-    for data in index.values():
-        if data.get("tipo") == "pergunta" and not data.get("resposta"):
-            questions[data.get("sobre")] = questions.get(data.get("sobre"), 0) + 1
+    recipients = {}
+    for data in sorted(index.values(), key=lambda item: (item.get("criada", ""), item.get("numero", 0))):
+        if (data.get("tipo") == "pergunta" and data.get("sobre") and not data.get("resposta")
+                and roles.get(data["coluna"]) not in CLOSED):
+            recipients.setdefault(data["sobre"], []).append(data.get("destinatario") or DEFAULT_RECIPIENT)
     codex_titles = _codex_titles()
     result = []
     for key, entry in found.items():
@@ -268,12 +270,15 @@ def chats(store, now=None, hours=12):
                         and roles.get(item.get("coluna")) == "ativo" and item.get("nivel") != "epico"]
             if len(children) == 1:
                 display = children[0]
-        state = ("trabalhando" if key in working
-                 else "precisa de voce" if questions.get(task.get("id")) or task.get("aguardando") else "terminou")
+        pending = recipients.get(task.get("id"), [])
+        waiting = pending[0] if pending else task.get("aguardando")
+        state = ("trabalhando" if key in working else "precisa de voce" if DEFAULT_RECIPIENT in pending
+                 else "aguardando" if waiting else "terminou")
         titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
         title = titles.get("custom") or titles.get("ai") or (codex_titles.get(key[1]) if key[0] == "codex" else None)
         result.append(dict(agente=key[0], conversa=key[1], maquina=entry.get("maquina", ""),
-                           ts=entry["ts"], estado=state, tarefa=display.get("id"), numero=display.get("numero"),
+                           ts=entry["ts"], estado=state, aguardando=waiting if state == "aguardando" else None,
+                           tarefa=display.get("id"), numero=display.get("numero"),
                            titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),
                            resultado=entry.get("resultado", ""), proxima_etapa=entry.get("proxima_etapa", "")))
     return sorted(result, key=lambda item: item["ts"], reverse=True)
