@@ -18,6 +18,13 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
 
 `load` atualiza [contexto mínimo](references/session-minimo.md).
 
+## Aprendizado com erros
+
+Sempre que você perceber um erro próprio ou a pessoa apontá-lo, reconheça o
+erro, indique a causa provável com base no contexto disponível e sugira um ajuste
+específico na skill, nas instruções ou no contexto para reduzir a chance de
+repetição. Corrija o erro no escopo autorizado.
+
 ## Economia de contexto
 
 Classes: `C0` instantânea, `C1` mínima, `C2` dirigida, `C3` incremental, `C4` profunda explícita.
