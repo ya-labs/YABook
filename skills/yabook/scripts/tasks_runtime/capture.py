@@ -16,7 +16,7 @@ import unicodedata
 import sys
 from pathlib import Path
 
-from . import epic_context, events
+from . import epic_context, events, rounds
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
@@ -294,7 +294,7 @@ def _plain(text):
 # mistas ou desconhecidas continuam elegíveis após a escolha na sessão.
 ADMIN_COMMAND = re.compile(r"^\s*(?:\$?yabook(?:[:/]yabook)?\s+)?(?:commit\s+(?:msg|mensagem)|(?:do\s+)?task\s+"
                            r"(?:review|show|search|recent|board|summary|edit|move|analyze|sync|events|sheet|start|ask|answer|"
-                           r"capture|retroativo|log|add|forget|clean|policy|anotacao|anexar|baixar-anexo))\b", re.I)
+                           r"capture|retroativo|retomar|log|add|forget|clean|policy|anotacao|anexar|baixar-anexo))\b", re.I)
 ADMIN_NATURAL = re.compile(r"^\s*(?:pode\s+)?(?:consulte|consultar|mostre|mostrar|revise|revisar|atualize|atualizar|registre|registrar|mova|mover)\b.*\b(?:quadro|tarefas?|registros?|qa|ficha)\b", re.I)
 WORK_REQUEST = re.compile(r"\b(?:implemente|implementar|desenvolva|desenvolver|corrija|corrigir|altere|alterar|crie|criar|teste|testar|investigue|investigar)\b", re.I)
 
@@ -380,16 +380,68 @@ def answer_candidates(store, text, limit=3):
     return found[:limit]
 
 
-def prompt(cfg, session, when=None, text=""):
+def prompt(cfg, session, when=None, text="", agent="", conversation=""):
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
-        return _prompt(store, tasks_cfg, session, when, text)
+        return _prompt(store, tasks_cfg, session, when, text, agent, conversation)
 
 
-def _prompt(store, tasks_cfg, session, when, text):
+def record_round(cfg, session, agent="", conversation="", transcript="", message="", when=None):
+    """Fim de resposta: grava resultado e próxima etapa na tarefa ativa, sem gastar tokens."""
+    store, tasks_cfg = open_store(cfg)
+    if store is None:
+        return ""
+    with store.lock():
+        current = active(store, session)
+        if not current or not store.exists(current):
+            return ""
+        message = message or (rounds.last_assistant(transcript) if transcript else "")
+        path = _session_file(store, session)
+        state = _read(path, {})
+        # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
+        key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
+        if not message or state.get("ultima_rodada") == key:
+            return ""
+        when = when or datetime.datetime.now().astimezone()
+        if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when):
+            state["ultima_rodada"] = key
+            # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
+            state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
+            _write_session(path, state)
+    return ""
+
+
+def _round_key(item):
+    item = item or {}
+    raw = "|".join(str(item.get(k) or "") for k in ("ts", "agente", "conversa", "resultado", "proxima_etapa"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _round_notice(store, state, task, agent, conversation):
+    """Aviso único quando a última rodada da tarefa veio de outra conversa ou agente."""
+    last = rounds.latest(store, task["id"])
+    if not last or (last.get("agente") == agent and (last.get("conversa") or "") == (conversation or "")):
+        return ""
+    if not agent and not conversation:
+        return ""
+    key = _round_key(last)
+    seen = state.setdefault("rodada_vista", {})
+    if seen.get(task["id"]) == key:
+        return ""
+    seen[task["id"]] = key
+    ref = "@%s" % task["numero"] if task.get("numero") else task["id"]
+    when = last["ts"][8:10] + "/" + last["ts"][5:7] + " " + last["ts"][11:16]
+    details = "; ".join(part for part in (last.get("resultado") and "resultado: " + last["resultado"],
+                                          last.get("proxima_etapa") and "próxima etapa: " + last["proxima_etapa"]) if part)
+    return ("YABook Tasks: %s teve rodada em outra conversa (%s, %s, %s)%s. Se precisar do contexto dessa conversa, "
+            "rode task retomar %s." % (ref, last.get("agente"), last.get("maquina") or "?", when,
+                                       (": " + details) if details else "", ref))
+
+
+def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
     path = _session_file(store, session)
     state = _read(path, {})
     chosen = current = state.get("ativa") or state.get("epico")
@@ -426,6 +478,12 @@ def _prompt(store, tasks_cfg, session, when, text):
             mark(store, tasks_cfg.get("machine"), current, when)
     else:
         current = None
+    # Sem escolha na sessão, a tarefa sugerida da máquina também avisa: é a candidata a retomar.
+    target = current or (None if blocked or state.get("sem_tarefa") else active(store, session))
+    if target and store.exists(target):
+        notice = _round_notice(store, state, store.get(target)["data"], agent, conversation)
+        if notice:
+            lines.append(notice)
     changed = True
     if not chosen and (text or "").strip() and not admin and tasks_cfg.get("retroativo", True) and tasks_cfg.get("capturar_horas") is not False:
         day, start = window(when)

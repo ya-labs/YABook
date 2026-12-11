@@ -1,0 +1,146 @@
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import yabook_hook as hook
+import yabook_tasks
+from tasks_runtime import capture, rounds
+from tasks_runtime.commands import Tasks
+from tasks_runtime.store import TaskStore, scaffold
+from test_tasks_store import GIT_ENV
+
+TZ = datetime.timezone(datetime.timedelta(hours=-3))
+WHEN = datetime.datetime(2026, 12, 10, 18, 40, tzinfo=TZ)
+ANSWER = "Implementei o registro de rodadas.\n\n**Próxima etapa:** rodar a suíte completa."
+
+
+def claude_line(role, text):
+    return json.dumps(dict(type=role, message=dict(role=role, content=[dict(type="text", text=text)])))
+
+
+def codex_line(role, text):
+    kind = "output_text" if role == "assistant" else "input_text"
+    return json.dumps(dict(type="response_item", payload=dict(type="message", role=role, content=[dict(type=kind, text=text)])))
+
+
+class RoundsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        env = patch.dict(os.environ, GIT_ENV)
+        env.start(); self.addCleanup(env.stop)
+        self.root = self.base / "dados"
+        scaffold(self.root)
+        self.store = TaskStore(self.root)
+        self.tasks = Tasks(self.store, dict(machine="casa"))
+        self.task = self.tasks.add("tarefa", "Retomar entre agentes", coluna="pronto")["id"]
+        self.cfg = dict(tasks=dict(root=str(self.root), machine="casa"))
+        self.tasks.start(self.task, self.root / "local" / "ativa.json")
+
+    def test_summarize_takes_first_line_and_next_step(self):
+        self.assertEqual(rounds.summarize(ANSWER), ("Implementei o registro de rodadas.", "rodar a suíte completa."))
+        self.assertEqual(rounds.summarize("Feito.\n\nPróxima etapa:\nabrir o PR"), ("Feito.", "abrir o PR"))
+
+    def test_transcripts_of_both_agents_are_read_without_injected_context(self):
+        claude = self.base / "claude.jsonl"
+        claude.write_text("\n".join([claude_line("user", "<system-reminder>regras</system-reminder>"),
+                                     claude_line("user", "corrija o filtro"), claude_line("assistant", ANSWER)]), encoding="utf-8")
+        codex = self.base / "codex.jsonl"
+        codex.write_text("\n".join([codex_line("user", "<environment_context>x</environment_context>"),
+                                    codex_line("user", "continue a @230"), codex_line("assistant", "Pronto.")]), encoding="utf-8")
+        self.assertEqual(rounds.messages(claude), [("user", "corrija o filtro"), ("assistant", ANSWER)])
+        self.assertEqual(rounds.messages(codex), [("user", "continue a @230"), ("assistant", "Pronto.")])
+        self.assertEqual(rounds.last_assistant(codex), "Pronto.")
+
+    def test_round_is_recorded_once_per_answer(self):
+        for _ in range(2):  # Stop repetido no mesmo turno
+            capture.record_round(self.cfg, "s1", "claude", "conversa-1", "", ANSWER, WHEN)
+        records = rounds.history(self.store, self.task)
+        self.assertEqual(len(records), 1)
+        self.assertEqual((records[0]["agente"], records[0]["maquina"], records[0]["proxima_etapa"]),
+                         ("claude", "casa", "rodar a suíte completa."))
+        self.assertTrue((self.root / "rodadas" / self.task / "casa.jsonl").is_file())
+
+    def test_round_reads_answer_from_transcript_when_event_lacks_it(self):
+        transcript = self.base / "codex.jsonl"
+        transcript.write_text(codex_line("assistant", ANSWER) + "\n", encoding="utf-8")
+        capture.record_round(self.cfg, "s1", "codex", "conversa-2", str(transcript), "", WHEN)
+        self.assertEqual(rounds.latest(self.store, self.task)["transcricao"], str(transcript))
+
+    def test_switch_of_agent_notifies_once_and_same_conversation_never(self):
+        capture.record_round(self.cfg, "codex-sessao", "codex", "conversa-codex", "", ANSWER, WHEN)
+        self.assertNotIn("outra conversa", capture.prompt(self.cfg, "codex-sessao", WHEN, "siga", "codex", "conversa-codex"))
+        first = capture.prompt(self.cfg, "claude-sessao", WHEN, "continue", "claude", "conversa-claude")
+        self.assertIn("teve rodada em outra conversa (codex, casa, 10/12 18:40)", first)
+        self.assertIn("próxima etapa: rodar a suíte completa.", first)
+        self.assertIn("task retomar @", first)
+        self.assertNotIn("outra conversa", capture.prompt(self.cfg, "claude-sessao", WHEN, "e agora?", "claude", "conversa-claude"))
+        # Nova rodada no Codex volta a avisar o Claude uma vez.
+        capture.record_round(self.cfg, "codex-sessao", "codex", "conversa-codex", "", "Ajustei os testes.", WHEN)
+        self.assertIn("Ajustei os testes.", capture.prompt(self.cfg, "claude-sessao", WHEN, "e agora?", "claude", "conversa-claude"))
+
+    def test_own_round_does_not_notify(self):
+        capture.record_round(self.cfg, "claude-sessao", "claude", "conversa-claude", "", ANSWER, WHEN)
+        self.assertNotIn("outra conversa", capture.prompt(self.cfg, "claude-sessao", WHEN, "continue", "claude", "conversa-claude"))
+
+    def test_latest_spans_machines(self):
+        rounds.record(self.store, "casa", self.task, "claude", "a", "", "Primeiro.", WHEN)
+        rounds.record(self.store, "trabalho", self.task, "codex", "b", "", "Depois.", WHEN + datetime.timedelta(hours=1))
+        self.assertEqual(rounds.latest(self.store, self.task)["maquina"], "trabalho")
+
+    def test_retomar_command_returns_rounds_and_local_messages(self):
+        transcript = self.base / "codex.jsonl"
+        transcript.write_text("\n".join([codex_line("user", "faça a fase 1"), codex_line("assistant", ANSWER)]), encoding="utf-8")
+        rounds.record(self.store, "casa", self.task, "codex", "conversa-codex", str(transcript), ANSWER, WHEN)
+        rounds.record(self.store, "trabalho", self.task, "claude", "remota", "/outra/maquina.jsonl", "Analisei.", WHEN)
+        config = self.base / "config.json"
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="casa"))), encoding="utf-8")
+        with patch("tasks_runtime.sync_worker.schedule"), patch("sys.stdout") as out:
+            yabook_tasks.main(["--config", str(config), "retomar", "@1"])
+        result = json.loads("".join(call.args[0] for call in out.write.call_args_list))
+        self.assertEqual(result["tarefa"]["id"], self.task)
+        self.assertEqual(len(result["rodadas"]), 2)
+        local = next(chat for chat in result["conversas"] if chat["agente"] == "codex")
+        self.assertTrue(local["disponivel"])
+        self.assertEqual(local["mensagens"][0], dict(papel="user", texto="faça a fase 1"))
+        remote = next(chat for chat in result["conversas"] if chat["agente"] == "claude")
+        self.assertFalse(remote["disponivel"])
+
+
+class HookRoundsTest(unittest.TestCase):
+    def setUp(self):
+        offline = patch("tasks_runtime.merge_check.can_conclude", return_value=True)
+        offline.start(); self.addCleanup(offline.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        env = patch.dict(os.environ, dict(GIT_ENV, YABOOK_CONFIG=str(self.base / "config.json"),
+                                          YABOOK_STATE=str(self.base / "sessions"), YABOOK_QUEUE=str(self.base / "queue")))
+        env.start(); self.addCleanup(env.stop)
+        self.root = self.base / "dados"
+        scaffold(self.root)
+        subprocess.run(["git", "-C", str(self.root), "init", "-q", "-b", "main"], check=True)
+        hook.write_json(hook.config_path(), dict(tasks=dict(root=str(self.root), machine="casa")))
+        tasks = Tasks(TaskStore(self.root), dict(machine="casa"))
+        self.task = tasks.add("tarefa", "Implementar", coluna="pronto")["id"]
+        tasks.start(self.task, self.root / "local" / "ativa.json")
+
+    def test_stop_records_round_and_other_agent_prompt_sees_it(self):
+        with patch.object(hook, "host", return_value="codex"):
+            hook.run(dict(session_id="codex-1", cwd=self.tmp.name, hook_event_name="Stop", last_assistant_message=ANSWER))
+        self.assertEqual(rounds.latest(TaskStore(self.root), self.task)["agente"], "codex")
+        with patch.object(hook, "host", return_value="claude"):
+            result = hook.run(dict(session_id="claude-1", cwd=self.tmp.name, hook_event_name="UserPromptSubmit", prompt="continue"))
+        self.assertIn("teve rodada em outra conversa (codex", result["hookSpecificOutput"]["additionalContext"])
+
+
+if __name__ == "__main__":
+    unittest.main()
