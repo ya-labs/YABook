@@ -836,7 +836,7 @@ function activate(context) {
   const agoraTree = new AgoraTree(() => taskService);
   const tasksRoot = tasksLib.tasksRoot(configFile());
   if (tasksRoot) {
-    const taskWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(tasksRoot), '{local/ativa.json,local/sessoes/*,tarefas/*,rodadas/**}'));
+    const taskWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(tasksRoot), '{local/ativa.json,local/sessoes/*,local/turnos/*.json,tarefas/*,rodadas/**}'));
     let pending = null;
     const refreshTask = () => {  // junta rajadas de eventos de arquivo numa única atualização
       clearTimeout(pending);
