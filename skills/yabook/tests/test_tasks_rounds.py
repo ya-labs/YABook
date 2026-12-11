@@ -44,6 +44,8 @@ class RoundsTest(unittest.TestCase):
         self.task = self.tasks.add("tarefa", "Retomar entre agentes", coluna="pronto")["id"]
         self.cfg = dict(tasks=dict(root=str(self.root), machine="casa"))
         self.tasks.start(self.task, self.root / "local" / "ativa.json")
+        for session in ("s1", "s3", "codex-sessao", "claude-sessao"):
+            capture.set_active(self.store, session, self.task)
 
     def test_summarize_takes_first_line_and_next_step(self):
         self.assertEqual(rounds.summarize(ANSWER), ("Implementei o registro de rodadas.", "rodar a suíte completa."))
@@ -118,6 +120,30 @@ class RoundsTest(unittest.TestCase):
         again = {(c["agente"], c["conversa"]): c for c in rounds.chats(self.store, WHEN + datetime.timedelta(minutes=10))}
         self.assertEqual(again[("codex", "chat-c")]["estado"], "terminou")
 
+    def test_session_does_not_record_round_against_machine_task(self):
+        capture.prompt(self.cfg, "independente", WHEN, "oi", "claude", "nova")
+        capture.record_round(self.cfg, "independente", "claude", "nova", "", ANSWER, WHEN)
+        self.assertEqual(rounds.history(self.store, self.task), [])
+
+    def test_epic_displays_only_active_child_without_attributing_round(self):
+        epic = self.tasks.add("tarefa", "Épico", nivel="epico")["id"]
+        child = self.tasks.add("tarefa", "História", pai=epic, coluna="andamento")["id"]
+        transcript = self.base / "claude.jsonl"
+        transcript.write_text(json.dumps(dict(type="custom-title", customTitle="Chat do projeto")) + "\n", encoding="utf-8")
+        capture.set_active(self.store, "projeto", epic)
+        capture.prompt(self.cfg, "projeto", WHEN, "vamos conversar", "claude", "chat", str(transcript))
+        current = rounds.chats(self.store, WHEN)[0]
+        self.assertEqual((current["tarefa"], current["titulo_chat"]), (child, "Chat do projeto"))
+        capture.record_round(self.cfg, "projeto", "claude", "chat", str(transcript), ANSWER, WHEN)
+        self.assertEqual(len(rounds.history(self.store, epic)), 1)
+        self.assertEqual(rounds.history(self.store, child), [])
+        later = WHEN + datetime.timedelta(minutes=1)
+        capture.prompt(self.cfg, "projeto", later, "siga", "claude", "chat")
+        capture.set_active(self.store, "projeto", child)
+        self.assertEqual(rounds.chats(self.store, later)[0]["tarefa"], child)
+        capture.record_round(self.cfg, "projeto", "claude", "chat", "", "Validei a entrega.", later)
+        self.assertEqual(rounds.history(self.store, child)[0]["epico"], epic)
+
     def test_chats_ignore_old_rounds_and_stale_turns(self):
         rounds.record(self.store, "casa", self.task, "claude", "velha", "", ANSWER, WHEN)
         self.assertEqual(rounds.chats(self.store, WHEN + datetime.timedelta(hours=20)), [])
@@ -165,8 +191,10 @@ class HookRoundsTest(unittest.TestCase):
         tasks.start(self.task, self.root / "local" / "ativa.json")
 
     def test_stop_records_round_and_other_agent_prompt_sees_it(self):
+        event = dict(session_id="codex-1", cwd=self.tmp.name, hook_event_name="Stop", last_assistant_message=ANSWER)
+        capture.set_active(TaskStore(self.root), hook.state_path(event).stem, self.task)
         with patch.object(hook, "host", return_value="codex"):
-            hook.run(dict(session_id="codex-1", cwd=self.tmp.name, hook_event_name="Stop", last_assistant_message=ANSWER))
+            hook.run(event)
         self.assertEqual(rounds.latest(TaskStore(self.root), self.task)["agente"], "codex")
         with patch.object(hook, "host", return_value="claude"):
             result = hook.run(dict(session_id="claude-1", cwd=self.tmp.name, hook_event_name="UserPromptSubmit", prompt="continue"))

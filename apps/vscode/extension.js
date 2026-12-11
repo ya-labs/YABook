@@ -184,7 +184,11 @@ class AgoraTree {
       item.description = view.description;
       item.tooltip = view.tooltip;
       item.iconPath = new vscode.ThemeIcon(view.icon);
-      if (view.task) item.command = { command: 'yabook.agora.abrir', title: 'Abrir a tarefa no site', arguments: [view.task] };
+      item.task = view.task;
+      if (view.task) item.contextValue = 'conversa-com-tarefa';
+      const uri = agoraLib.conversationUri(chat, vscode.env.uriScheme);
+      if (uri) item.command = { command: 'yabook.agora.conversa', title: 'Abrir conversa', arguments: [chat] };
+      else if (view.task) item.command = { command: 'yabook.agora.abrir', title: 'Abrir a tarefa no site', arguments: [item] };
       return item;
     });
   }
@@ -847,7 +851,17 @@ function activate(context) {
     vscode.window.registerTreeDataProvider('yabook.tarefa', taskTree),
     vscode.window.registerTreeDataProvider('yabook.agora', agoraTree),
     vscode.commands.registerCommand('yabook.agora.atualizar', () => { agoraTree.refresh(); if (refreshStatus) refreshStatus(); }),
-    vscode.commands.registerCommand('yabook.agora.abrir', (id) => openTasks(id ? `?tarefa=${encodeURIComponent(id)}` : '')),
+    vscode.commands.registerCommand('yabook.agora.abrir', (item) => {
+      if (item?.task) return openTasks(`?tarefa=${encodeURIComponent(item.task)}`);
+    }),
+    vscode.commands.registerCommand('yabook.agora.conversa', async (chat) => {
+      const target = chat && agoraLib.conversationUri(chat, vscode.env.uriScheme);
+      if (!target) return;
+      const uri = vscode.Uri.parse(target);
+      if (!vscode.extensions.getExtension(uri.authority) || !await vscode.env.openExternal(uri)) {
+        vscode.window.showWarningMessage('Não foi possível abrir a conversa na extensão do agente.');
+      }
+    }),
     vscode.commands.registerCommand('yabook.tarefa.detalhes', openTaskDetails),
     vscode.commands.registerCommand('yabook.tarefa.site', () => {
       const id = tasksLib.activeId(tasksLib.tasksRoot(configFile()));
