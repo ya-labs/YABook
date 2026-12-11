@@ -105,6 +105,12 @@ def main():
     retrieve.add_argument("--experiences", action="store_true")
     retrieve.add_argument("--evidence", action="store_true")
     retrieve.add_argument("--model")
+    ev = sub.add_parser("eval", help="Avalia a recuperação do hook com um conjunto de casos (prompt e ids esperados)")
+    ev.add_argument("--cases", required=True, help="JSON: lista de {prompt, esperados, escopo}")
+    ev.add_argument("--k", type=int, default=3)
+    ev.add_argument("--floor", type=int)
+    us = sub.add_parser("usage", help="Taxa de uso e custo da memória injetada, do log local do hook")
+    us.add_argument("--dias", type=int, default=7)
     contract = sub.add_parser("contract-review", help="Registros que citam trechos removidos de um contrato")
     contract.add_argument("--repo", help="Repositório do contrato (diff da documentação)")
     contract.add_argument("--base", help="Referência anterior à mudança, ex.: main ou o commit de base do PR")
@@ -131,6 +137,14 @@ def main():
     elif args.command == "context":
         from memory_runtime.views import session_context
         result = session_context(vault, args.scope.split("/") if args.scope else [], args.budget)
+    elif args.command == "eval":
+        from memory_runtime import usage
+        cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
+        result = usage.evaluate(vault, cases, args.k, usage.FLOOR if args.floor is None else args.floor)
+    elif args.command == "usage":
+        from memory_runtime import usage
+        config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+        result = usage.report(config.parent / "hook-stats.jsonl", args.dias)
     elif args.command == "retrieve":
         from memory_runtime.retrieval import retrieve
         result = retrieve(vault, args.query, [s.split("/") for s in args.scope], args.budget,

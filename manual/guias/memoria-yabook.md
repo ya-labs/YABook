@@ -1270,3 +1270,19 @@ mecanismo real do agente; o YABook não presume acesso a elas.
 Consulte a [instalação portátil e ponte de eventos](instalacao-plugin-yabook.md#uso-com-outros-agentes)
 para carregar o mesmo método e contexto em outro host. Sem hooks, o método
 continua disponível pela skill; automação depende da integração do host.
+
+## Medir a memória injetada
+
+O hook registra, só nesta máquina, os ids e os tokens estimados de cada injeção
+e, no fim da resposta, quais registros aparecem nela (heurística por id e termos
+do título, que pode errar).
+
+- `yabook_memory.py --root <base> usage --dias 7`: taxa de uso, tokens injetados
+  e tokens por registro útil.
+- `yabook_memory.py --root <base> eval --cases casos.json --k 3`: precisão@k,
+  recall@k e acerto dos prompts sem injeção esperada. Cada caso é
+  `{"prompt": "...", "esperados": ["id"], "escopo": "Org/Projeto"}`; `esperados`
+  vazio exige que nada seja injetado.
+- O hook só injeta quando a melhor correspondência atinge a nota mínima
+  (`usage.FLOOR`) ou quando um assunto casa por apelido ou gatilho; abaixo disso,
+  nada é injetado.

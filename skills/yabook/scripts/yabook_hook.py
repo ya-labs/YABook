@@ -115,6 +115,20 @@ def host(event=None):
     return "unknown"
 
 
+def mark_memory_use(state, path, event):
+    """Fim da resposta: marca quais registros injetados no prompt aparecem na resposta (heurística)."""
+    items = state.pop("memory_injected", None)
+    if not items:
+        return
+    write_json(path, state)
+    try:
+        from memory_runtime import usage
+        message = event.get("last_assistant_message", "")
+        record_stats("MemoriaUso", 0, injetados=len(items), usados=usage.used(message, items))
+    except Exception:  # Medição nunca bloqueia o fim do turno.
+        pass
+
+
 def record_stats(event_name, characters, **details):
     """Tamanho injetado, resultado e host por evento, para medir custo e diagnosticar falhas.
     Fica só nesta máquina; nunca grava o texto do prompt nem conteúdo da memória."""
@@ -1085,10 +1099,11 @@ def run(event):
         if cfg.get("memory_root") and search_memory:
             try:
                 from memory_runtime.retrieval import delivered_levels, retrieve
+                from memory_runtime import usage
                 scope = project_scope(cfg, root) or []
                 vault = Vault(cfg["memory_root"])
                 scopes = [["Pessoa"]] + ([scope] if scope else [])
-                options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2)
+                options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2, floor=usage.FLOOR)
                 result = retrieve(vault, prompt, scopes, **options)
                 contextual = False
                 if short_query and len(result["knowledge"]) < 3 and recent_memory.get("text"):
@@ -1102,8 +1117,12 @@ def run(event):
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
                                repeated=result["already_delivered"])
+                state["memory_injected"] = usage.injected(result)
+                write_json(path, state)
                 if result["topics"] or result["knowledge"]:
                     details["result"] = "pistas"
+                    details["ids"] = [item["id"] for item in state["memory_injected"]]
+                    details["tokens"] = len(json.dumps(result, ensure_ascii=False)) // 4
                     text += "\nPistas de memória para esta tarefa (confirmar condições e fontes atuais): " + json.dumps(result, ensure_ascii=False)
                 elif result["already_delivered"]:
                     details["result"] = "ja_entregue"
@@ -1172,6 +1191,7 @@ def run(event):
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
         tasks_capture("record_round", path.stem, host(event), event.get("session_id", ""),
                       event.get("transcript_path", ""), event.get("last_assistant_message", ""))
+        mark_memory_use(state, path, event)
         apply_learning_queue()
         publish_automatic(config())
         tasks_capture("end_turn", path.stem)
