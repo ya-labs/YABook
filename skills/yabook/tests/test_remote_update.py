@@ -73,7 +73,7 @@ class RemoteUpdateTest(unittest.TestCase):
                                       'enabled': True, 'version': '0.7.8'}]}
             with patch.dict(os.environ, {'CODEX_HOME': str(home / '.codex')}), \
                  patch.object(update, 'gh', return_value=subprocess.CompletedProcess([], 0, b'a' * 40)), \
-                 patch.object(update.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(listing))), \
+                 patch.object(update.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(listing))) as run, \
                  patch.object(update, 'download_archive') as download, \
                  patch.object(update, 'extract_package'), \
                  patch.object(update, 'sync_plugin', return_value={'status': 'updated'}) as sync, \
@@ -82,6 +82,8 @@ class RemoteUpdateTest(unittest.TestCase):
                  patch.object(update, 'write_json') as write:
                 result = update.update(home, apply=True)
             self.assertEqual(result['revision'], 'a' * 40)
+            self.assertEqual(run.call_args.args[0],
+                             ['rtk', 'proxy', 'codex', 'plugin', 'list', '--marketplace', 'yabook-local', '--json'])
             self.assertEqual(download.call_args.args[0], 'a' * 40)
             self.assertTrue(sync.call_args.kwargs['apply'])
             self.assertEqual(write.call_args.args[1], {'revision': 'a' * 40, 'digest': 'digest'})
