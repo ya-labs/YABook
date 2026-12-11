@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks
-from tasks_runtime import server
+from tasks_runtime import events, server
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -130,6 +130,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(detail["complemento"], "complemento local")
         self.assertEqual([f["id"] for f in detail["filhos"]], ["issue-agenda-script"])
         self.assertEqual(self.get_json("/api/tarefa/inexistente")[0], 404)
+
+    def test_state_derives_column_entry_and_completion_from_move_events(self):
+        board = server.Board(self.store, self.cfg)
+        events.record(self.store.root, "casa", "agente", "mover", tarefa="issue-agenda-script", de="backlog", para="concluido")
+        task = next(t for t in board.state()["tarefas"] if t["id"] == "issue-agenda-script")
+        since = task.get("coluna_desde")
+        if task["papel"] == "concluido":
+            self.assertEqual(task["concluida_em"], since)
+        self.assertTrue(since is None or since[:4].isdigit())
+        events.record(self.store.root, "casa", "agente", "editar", tarefa="issue-agenda-script", campos=["registro"])
+        again = next(t for t in board.state()["tarefas"] if t["id"] == "issue-agenda-script")
+        self.assertEqual(again.get("coluna_desde"), since)
 
     def test_without_base_confidential_is_locked(self):
         board = server.Board(self.store, dict(machine="casa", confidential=str(self.base / "ausente")))

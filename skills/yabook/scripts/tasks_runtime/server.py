@@ -99,6 +99,10 @@ class Board:
             data = task["data"]
             if data.get("tipo") == "pergunta" and not data.get("resposta") and roles.get(data.get("coluna")) not in ("concluido", "arquivado"):
                 open_questions[data.get("sobre")] = open_questions.get(data.get("sobre"), 0) + 1
+        moved = {}
+        for entry in events.read_all(self.store.root):
+            if entry.get("acao") == "mover" and entry.get("tarefa"):
+                moved[(entry["tarefa"], entry.get("para"))] = entry.get("ts", "")
         items = []
         for task in tasks:
             data = task["data"]
@@ -107,6 +111,11 @@ class Board:
             for key in ("refs", "sobre", "resposta", "pessoal", "size_manual"):
                 if key in data:
                     item[key + ("_marcado" if key == "pessoal" else "")] = data[key]
+            since = moved.get((data["id"], data.get("coluna")))
+            if since:
+                item["coluna_desde"] = since
+                if item["papel"] == "concluido":
+                    item["concluida_em"] = since
             item["perguntas_abertas"] = open_questions.get(data["id"], 0)
             item["anexos_total"] = len(data.get("anexos", []))
             item["links_total"] = len(data.get("links", []))

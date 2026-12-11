@@ -419,6 +419,20 @@ process.stdout.write(JSON.stringify(result));
         """, [dict(id="espera", size=3, papel="ativo", aguardando="Solicitante", aguardando_desde="2026-12-02")])
         self.assertEqual(rows, [["size-numero size-3", "card-espera longa"]])
 
+    def test_status_age_badge_uses_column_entry_and_skips_closed_cards(self):
+        rows = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            const old = new Date(Date.now() - 5 * 86400000).toISOString();
+            const rowsOf = (task) => ((cardMeta(task, null, {}) || {children: [[]]}).children[0])
+              .flatMap(row => row.children[0].map(badge => [badge.attrs.class, badge.children[0]]));
+            [rowsOf({id: "a", papel: "ativo", coluna_desde: old}),
+             rowsOf({id: "b", papel: "concluido", coluna_desde: old}),
+             doneStamp({concluida_em: "2026-12-01T10:00:00-03:00", atualizada: "2026-12-09"})]
+        """, [])
+        self.assertEqual(rows[0], [["card-idade", "5d"]])
+        self.assertEqual(rows[1], [])
+        self.assertEqual(rows[2], "2026-12-01T10:00:00-03:00")
+
     def test_attachment_preview_kinds_csv_and_text_decoding(self):
         script = r'''
 const fs = require("node:fs"), vm = require("node:vm");

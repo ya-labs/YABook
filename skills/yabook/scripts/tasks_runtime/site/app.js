@@ -411,8 +411,9 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     }
   }
   if (options.status) lines.push(h("span", { class: "card-status", title: "Status" }, h("span", { class: `status papel-${task.papel}` }), columnName(task.coluna)));
-  if (task.papel === "concluido" && task.atualizada) {
-    lines.push(h("span", { class: "card-data", title: "Concluída em " + fullDate(task.atualizada.slice(0, 10)) }, "Concluída em " + cardDate(task.atualizada.slice(0, 10))));
+  if (task.papel === "concluido" && doneStamp(task)) {
+    const day = doneStamp(task).slice(0, 10);
+    lines.push(h("span", { class: "card-data", title: "Concluída em " + fullDate(day) }, "Concluída em " + cardDate(day)));
   }
   // Rodada de ajuste a partir da segunda (a primeira entrega é a rodada 1).
   if (task.rodada > 1 && !CLOSED.includes(task.papel)) {
@@ -451,9 +452,14 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   }
   if (task.aguardando && !CLOSED.includes(task.papel)) {
     const days = waitingDays(task);
-    selos.push(h("span", { class: "card-espera" + (days >= 3 ? " longa" : ""),
-      title: `Aguardando: ${task.aguardando} (desde ${fmtDate(task.aguardando_desde || app.estado.hoje)})` },
-      icon("ficha"), h("span", {}, `Aguardando${days ? ` · ${days}d` : ""}`)));
+    const waitTitle = `Aguardando: ${task.aguardando} (desde ${fmtDate(task.aguardando_desde || app.estado.hoje)}${days ? ` · ${days}d` : ""})`;
+    selos.push(h("span", { class: "card-espera" + (days >= 3 ? " longa" : ""), role: "img", title: waitTitle, "aria-label": waitTitle },
+      icon("ficha")));
+  }
+  const age = CLOSED.includes(task.papel) ? 0 : statusAge(task);
+  if (age >= 1) {
+    const ageTitle = `No status atual há ${age} dia${age === 1 ? "" : "s"}`;
+    selos.push(h("span", { class: "card-idade" + (age >= 7 ? " longa" : ""), role: "img", title: ageTitle, "aria-label": ageTitle }, `${age}d`));
   }
   if (selos.length) lines.push(h("div", { class: "card-selos" }, selos));
   if (avisos.length) lines.push(h("div", { class: "card-selos" }, avisos));
@@ -1458,10 +1464,20 @@ async function estimateSection() {
 
 // Colunas fechadas mostram só as 5 mais recentes até a pessoa pedir todas; a busca mostra tudo.
 const CLOSED_PREVIEW = 5;
+// Data do evento de conclusão; editar um card concluído não a altera.
+function doneStamp(task) {
+  return task.concluida_em || task.atualizada || "";
+}
+
+function statusAge(task) {
+  const since = Date.parse(task.coluna_desde || "");
+  return Number.isFinite(since) ? Math.max(0, Math.floor((Date.now() - since) / 86400000)) : 0;
+}
+
 function closedPreview(column, cards) {
   if (!["concluido", "arquivado"].includes(column.papel) || (app.busca || "").trim() || (app.colunasAbertas || {})[column.id]
       || cards.length <= CLOSED_PREVIEW) return cards;
-  const recent = new Set([...cards].sort((a, b) => String(b.atualizada || "").localeCompare(String(a.atualizada || "")))
+  const recent = new Set([...cards].sort((a, b) => String(doneStamp(b)).localeCompare(String(doneStamp(a))))
     .slice(0, CLOSED_PREVIEW).map((t) => t.id));
   return cards.filter((t) => recent.has(t.id));
 }
