@@ -154,8 +154,10 @@ def update(home=None, apply=False):
         revision = gh('repos/ya-labs/YABook/commits/main', '--jq', '.sha', stdout=subprocess.PIPE).stdout.decode('utf-8').strip()
         if not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise ValueError('Revisão remota inválida')
-        listing = subprocess.run(['rtk', 'proxy', 'codex', 'plugin', 'list', '--json'], check=True,
-                                 capture_output=True, encoding='utf-8', timeout=120)
+        listing = subprocess.run(
+            ['rtk', 'proxy', 'codex', 'plugin', 'list', '--marketplace', 'yabook-local', '--json'],
+            check=True, capture_output=True, encoding='utf-8', timeout=120,
+        )
         entries = json.loads(listing.stdout).get('installed', [])
         entry = next((item for item in entries if item.get('pluginId') == 'yabook@yabook-local'), None)
         if not entry or not entry.get('installed') or not entry.get('enabled'):
