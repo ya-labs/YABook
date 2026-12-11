@@ -1,0 +1,63 @@
+'use strict';
+// Painel "Agora": conversas de agente recentes (`yabook_tasks.py conversas`) e texto da status bar.
+
+const STATES = {
+  trabalhando: { label: 'trabalhando', icon: 'sync~spin' },
+  'precisa de voce': { label: 'precisa de você', icon: 'bell' },
+  terminou: { label: 'terminou', icon: 'check' },
+};
+
+const AGENTS = { claude: 'Claude', codex: 'Codex' };
+
+function agentName(value) {
+  return AGENTS[value] || value || 'Agente';
+}
+
+function clip(text, max) {
+  const value = String(text || '').replace(/\s+/g, ' ').trim();
+  return value.length > max ? `${value.slice(0, max - 1).trimEnd()}…` : value;
+}
+
+// "há 5 min", "há 2 h" ou a data curta, para a descrição do item.
+function ago(ts, now = Date.now()) {
+  const moment = Date.parse(ts);
+  if (!Number.isFinite(moment)) return '';
+  const minutes = Math.max(0, Math.floor((now - moment) / 60000));
+  if (minutes < 1) return 'agora';
+  if (minutes < 60) return `há ${minutes} min`;
+  if (minutes < 1440) return `há ${Math.floor(minutes / 60)} h`;
+  return `há ${Math.floor(minutes / 1440)} d`;
+}
+
+// Dados de um item da árvore: rótulo, descrição, tooltip e ícone.
+function describe(chat, now = Date.now()) {
+  const state = STATES[chat.estado] || STATES.terminou;
+  const task = chat.numero ? `@${chat.numero} ${chat.titulo || ''}`.trim() : chat.titulo || 'sem tarefa';
+  const tooltip = [`${agentName(chat.agente)} · ${state.label}`, task,
+    chat.resultado && `Resultado: ${chat.resultado}`, chat.proxima_etapa && `Próxima etapa: ${chat.proxima_etapa}`,
+    chat.maquina && `Máquina: ${chat.maquina}`].filter(Boolean).join('\n');
+  return {
+    label: `${agentName(chat.agente)} · ${clip(task, 50)}`,
+    description: [state.label, ago(chat.ts, now)].filter(Boolean).join(' · '),
+    tooltip, icon: state.icon, task: chat.tarefa || null,
+  };
+}
+
+// Ordem: precisa de você, trabalhando, terminou; dentro de cada, o mais recente primeiro.
+function order(chats) {
+  const rank = { 'precisa de voce': 0, trabalhando: 1, terminou: 2 };
+  return [...chats].sort((a, b) => (rank[a.estado] ?? 3) - (rank[b.estado] ?? 3) || String(b.ts).localeCompare(String(a.ts)));
+}
+
+// Status bar: tarefa ativa e próximo passo; o sync só aparece em erro ou em andamento, o resto vai ao tooltip.
+function statusBar(task, sync = {}) {
+  const base = task && task.titulo
+    ? `${task.numero ? `@${task.numero} ` : ''}${clip(task.proximo_passo || task.titulo, 40)}`
+    : 'YABook';
+  const prefix = sync.syncing ? '$(sync~spin)' : sync.problem ? '$(warning)' : '$(tasklist)';
+  const tooltip = [task && task.titulo && `${task.titulo}${task.proximo_passo ? `\nPróximo passo: ${task.proximo_passo}` : ''}`,
+    sync.detail].filter(Boolean).join('\n\n') || 'Sincronizar memória e Tasks';
+  return { text: `${prefix} ${base}`, tooltip };
+}
+
+module.exports = { describe, order, statusBar, ago, clip, agentName };

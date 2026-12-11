@@ -5,12 +5,14 @@ tarefas. Um arquivo por máquina evita conflito de merge entre casa e trabalho. 
 transcrição só vale na máquina de origem; resultado e próxima etapa viajam no próprio registro.
 """
 
+import datetime
 import json
 import re
 from pathlib import Path
 
 TEXT_LIMIT = 240
 TAIL_BYTES = 512 * 1024
+TURN_MINUTES = 45  # turno sem fim registrado por mais tempo que isso deixa de contar como em andamento
 MESSAGE_LIMIT = 1500
 NEXT_STEP = re.compile(r"^\W*(?:pr[oó]xima\s+etapa|pr[oó]ximo\s+passo|next\s+step)\W*:?\W*(.*)$", re.I)
 
@@ -157,3 +159,62 @@ def resume(store, task_id, rounds=5, per_conversation=6, conversations=2):
         if len(chats) >= conversations:
             break
     return dict(rodadas=recent, conversas=chats)
+
+
+def _moment(value):
+    try:
+        parsed = datetime.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.astimezone()
+
+
+def chats(store, now=None, hours=12):
+    """Conversas de agente recentes: última rodada de cada uma e se há turno em andamento.
+
+    Estado: trabalhando (turno aberto), precisa de você (pergunta aberta ou espera na tarefa) ou terminou.
+    """
+    now = now or datetime.datetime.now().astimezone()
+    since = now - datetime.timedelta(hours=hours)
+    root = Path(store.root)
+    found = {}
+    for path in (root / "rodadas").glob("*/*.jsonl"):
+        for item in _records(path, 8192)[-3:]:
+            moment = _moment(item["ts"])
+            key = (item.get("agente"), item.get("conversa"))
+            if moment and moment >= since and (key not in found or item["ts"] > found[key]["ts"]):
+                found[key] = dict(item, tarefa=path.parent.name)
+    working = set()
+    for path in (root / "local" / "sessoes").glob("*.json"):
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        turn = state.get("turno") if isinstance(state, dict) else None
+        started = _moment((turn or {}).get("desde"))
+        if not started or now - started > datetime.timedelta(minutes=TURN_MINUTES):
+            continue
+        key = (turn.get("agente"), turn.get("conversa"))
+        entry = found.get(key)
+        if entry is None:
+            found[key] = entry = dict(ts=turn["desde"], agente=key[0], conversa=key[1], resultado="", proxima_etapa="",
+                                      tarefa=state.get("ativa"))
+        elif entry["ts"] > turn["desde"]:
+            continue
+        entry["tarefa"] = entry.get("tarefa") or state.get("ativa")
+        working.add(key)
+    open_questions = {}
+    for item in store.list():
+        data = item["data"]
+        if data.get("tipo") == "pergunta" and not data.get("resposta"):
+            open_questions[data.get("sobre")] = open_questions.get(data.get("sobre"), 0) + 1
+    result = []
+    for key, entry in found.items():
+        task = store.get(entry["tarefa"])["data"] if entry.get("tarefa") and store.exists(entry["tarefa"]) else {}
+        state = ("trabalhando" if key in working
+                 else "precisa de voce" if open_questions.get(entry.get("tarefa")) or task.get("aguardando") else "terminou")
+        result.append(dict(agente=entry.get("agente"), conversa=entry.get("conversa"), maquina=entry.get("maquina", ""),
+                           ts=entry["ts"], estado=state, tarefa=entry.get("tarefa"), numero=task.get("numero"),
+                           titulo=task.get("titulo"), resultado=entry.get("resultado", ""),
+                           proxima_etapa=entry.get("proxima_etapa", "")))
+    return sorted(result, key=lambda item: item["ts"], reverse=True)

@@ -96,6 +96,34 @@ class RoundsTest(unittest.TestCase):
         rounds.record(self.store, "trabalho", self.task, "codex", "b", "", "Depois.", WHEN + datetime.timedelta(hours=1))
         self.assertEqual(rounds.latest(self.store, self.task)["maquina"], "trabalho")
 
+    def test_chats_show_three_conversations_with_task_and_state(self):
+        other = self.tasks.add("tarefa", "Outra tarefa", coluna="pronto")["id"]
+        self.tasks.ask("Qual o prazo?", other)
+        rounds.record(self.store, "casa", self.task, "claude", "chat-a", "", ANSWER, WHEN)
+        rounds.record(self.store, "casa", other, "claude", "chat-b", "", "Analisei a outra.", WHEN)
+        rounds.record(self.store, "casa", self.task, "codex", "chat-c", "", "Codex terminou.", WHEN)
+        # chat-c começa novo turno depois da última rodada e fica "trabalhando"
+        later = WHEN + datetime.timedelta(minutes=5)
+        capture.prompt(self.cfg, "s3", later, "continue a tarefa", "codex", "chat-c")
+        chats = rounds.chats(self.store, WHEN + datetime.timedelta(minutes=10))
+        by = {(c["agente"], c["conversa"]): c for c in chats}
+        self.assertEqual(len(chats), 3)
+        self.assertEqual(by[("claude", "chat-a")]["estado"], "terminou")
+        self.assertEqual(by[("claude", "chat-b")]["estado"], "precisa de voce")
+        self.assertEqual(by[("codex", "chat-c")]["estado"], "trabalhando")
+        self.assertEqual(by[("claude", "chat-a")]["titulo"], "Retomar entre agentes")
+        self.assertEqual(by[("claude", "chat-a")]["proxima_etapa"], "rodar a suíte completa.")
+        # fim do turno limpa o marcador
+        capture.record_round(self.cfg, "s3", "codex", "chat-c", "", "Fechei.", later + datetime.timedelta(minutes=1))
+        again = {(c["agente"], c["conversa"]): c for c in rounds.chats(self.store, WHEN + datetime.timedelta(minutes=10))}
+        self.assertEqual(again[("codex", "chat-c")]["estado"], "terminou")
+
+    def test_chats_ignore_old_rounds_and_stale_turns(self):
+        rounds.record(self.store, "casa", self.task, "claude", "velha", "", ANSWER, WHEN)
+        self.assertEqual(rounds.chats(self.store, WHEN + datetime.timedelta(hours=20)), [])
+        capture.prompt(self.cfg, "s9", WHEN, "oi", "claude", "esquecida")
+        self.assertEqual([c["estado"] for c in rounds.chats(self.store, WHEN + datetime.timedelta(hours=2), hours=1)], [])
+
     def test_retomar_command_returns_rounds_and_local_messages(self):
         transcript = self.base / "codex.jsonl"
         transcript.write_text("\n".join([codex_line("user", "faça a fase 1"), codex_line("assistant", ANSWER)]), encoding="utf-8")

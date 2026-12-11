@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -169,10 +169,22 @@
         "title": "Atualizar tarefa ativa",
         "category": "YABook",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "yabook.agora.atualizar",
+        "title": "Atualizar conversas",
+        "category": "YABook",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "yabook.agora.abrir",
+        "title": "Abrir a tarefa da conversa no site do YABook Tasks",
+        "category": "YABook"
       }
     ],
     "menus": {
       "commandPalette": [
+        { "command": "yabook.agora.abrir", "when": "false" },
         { "command": "yabook.sync.componente", "when": "false" },
         { "command": "yabook.memoria.abrir", "when": "false" },
         {
@@ -197,6 +209,7 @@
         }
       ],
       "view/title": [
+        { "command": "yabook.agora.atualizar", "when": "view == yabook.agora", "group": "navigation@0" },
         { "command": "yabook.memoria.buscar", "when": "view == yabook.memoria", "group": "navigation@0" },
         { "command": "yabook.memoria.atualizar", "when": "view == yabook.memoria", "group": "navigation@1" },
         { "command": "yabook.tarefa.buscar", "when": "view == yabook.tarefa", "group": "navigation@0" },
@@ -284,6 +297,7 @@
     },
     "views": {
       "yabook": [
+        { "id": "yabook.agora", "name": "Agora" },
         { "id": "yabook.sincronizacao", "name": "Sincronização" },
         { "id": "yabook.memoria", "name": "Memória" },
         {
