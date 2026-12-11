@@ -5,23 +5,25 @@ const agora = require('../lib/agora');
 
 const NOW = Date.parse('2026-12-10T19:00:00-03:00');
 
-test('três conversas aparecem com tarefa e estado corretos, ordenadas por urgência', () => {
+test('três conversas aparecem com tarefa e estado corretos, com o turno ativo primeiro', () => {
   const chats = [
     { agente: 'claude', conversa: 'a', estado: 'terminou', numero: 253, titulo: 'Compactar cards', ts: '2026-12-10T18:00:00-03:00', proxima_etapa: 'abrir o PR' },
     { agente: 'claude', conversa: 'b', estado: 'precisa de voce', numero: 254, titulo: 'Respostas curtas', ts: '2026-12-10T18:50:00-03:00' },
     { agente: 'codex', conversa: 'c', estado: 'trabalhando', numero: 252, titulo: 'Retomar entre agentes', titulo_chat: 'Conversas do YABook', ts: '2026-12-10T18:58:00-03:00' },
   ];
   const sorted = agora.order(chats).map((chat) => agora.describe(chat, NOW));
-  assert.deepEqual(sorted.map((item) => item.description), ['precisa de você · há 10 min', 'trabalhando · há 2 min', 'terminou · há 1 h']);
-  assert.equal(sorted[1].label, 'Codex · @252 · Conversas do YABook');
-  assert.equal(sorted[1].icon, 'sync~spin');
+  assert.deepEqual(sorted.map((item) => item.description), ['trabalhando · há 2 min', 'trabalho concluído · há 10 min', 'trabalho concluído · há 1 h']);
+  assert.equal(sorted[0].label, 'Codex · @252 · Conversas do YABook');
+  assert.equal(sorted[0].icon, 'sync~spin');
+  assert.equal(sorted[1].icon, 'circle-filled');
+  assert.equal(agora.describe(chats[1], NOW, { [agora.completionKey(chats[1])]: chats[1].ts }).icon, 'check');
   assert.match(sorted[2].tooltip, /Próxima etapa: abrir o PR/);
 });
 
 test('conversa sem tarefa e estado desconhecido não quebram', () => {
   const item = agora.describe({ agente: 'outro', estado: 'xyz', ts: 'inválido' }, NOW);
   assert.equal(item.label, 'outro · Conversa sem título');
-  assert.equal(item.description, 'terminou');
+  assert.equal(item.description, 'trabalho concluído');
 });
 
 test('status bar mostra tarefa e próximo passo; sync só em erro ou andamento', () => {
