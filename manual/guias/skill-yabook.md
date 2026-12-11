@@ -705,3 +705,16 @@ npm run vscode:test
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows
 sem o pacote `tzdata`, o fuso de São Paulo cai para -03:00 fixo.
+
+## Medir o contexto injetado pelos hooks
+
+Cada injeção dos hooks registra, só nesta máquina, o hash da sessão, os tokens
+estimados (4 caracteres por token) e o componente: regras, git, tarefa e memória.
+Nada do texto é gravado e a medição não altera o que é injetado.
+
+```powershell
+python skills/yabook/scripts/yabook_context_report.py --dias 7 --sessoes 5
+```
+
+O relatório traz o total por componente e as sessões mais pesadas. É a base do
+ciclo de uso de tokens; a estimativa por caracteres é aproximada.
