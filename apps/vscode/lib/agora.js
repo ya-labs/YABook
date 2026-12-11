@@ -3,8 +3,7 @@
 
 const STATES = {
   trabalhando: { label: 'trabalhando', icon: 'sync~spin' },
-  'precisa de voce': { label: 'precisa de você', icon: 'bell' },
-  terminou: { label: 'terminou', icon: 'check' },
+  terminou: { label: 'trabalho concluído', icon: 'check' },
 };
 
 const AGENTS = { claude: 'Claude', codex: 'Codex' };
@@ -30,7 +29,7 @@ function ago(ts, now = Date.now()) {
 }
 
 function completionKey(chat) {
-  if (chat.estado !== 'terminou' || !chat.agente || !chat.conversa || !chat.ts) return null;
+  if (!['terminou', 'precisa de voce'].includes(chat.estado) || !chat.agente || !chat.conversa || !chat.ts) return null;
   return JSON.stringify([chat.agente, chat.conversa]);
 }
 
@@ -64,10 +63,10 @@ function conversationUri(chat, scheme) {
   return null;
 }
 
-// Ordem: precisa de você, trabalhando, terminou; dentro de cada, o mais recente primeiro.
+// Turnos ativos primeiro, depois os concluídos mais recentes.
 function order(chats) {
-  const rank = { 'precisa de voce': 0, trabalhando: 1, terminou: 2 };
-  return [...chats].sort((a, b) => (rank[a.estado] ?? 3) - (rank[b.estado] ?? 3) || String(b.ts).localeCompare(String(a.ts)));
+  const active = (chat) => Number(chat.estado === 'trabalhando');
+  return [...chats].sort((a, b) => active(b) - active(a) || String(b.ts).localeCompare(String(a.ts)));
 }
 
 // Status bar: tarefa ativa e próximo passo; o sync só aparece em erro ou em andamento, o resto vai ao tooltip.
