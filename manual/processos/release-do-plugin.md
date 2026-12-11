@@ -25,4 +25,5 @@ tem versão própria e continua pelo `npm run vscode:release`.
   (Settings → Actions → General → Workflow permissions).
 - Mudanças só em `apps/vscode` não geram release do plugin.
 
-A validação `claude plugin validate --strict` roda no CI como job provisório.
+A validação `claude plugin validate --strict` roda no CI como job informativo: hoje
+apenas aponta que `plugin.json` não declara `network.hosts`.

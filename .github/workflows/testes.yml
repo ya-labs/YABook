@@ -57,7 +57,8 @@ jobs:
     name: Validação do plugin
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Provisório: o comando ainda não foi confirmado no CI; remover continue-on-error após a primeira execução verde.
+    # Informativo: o modo estrito aponta hosts de rede não declarados em plugin.json (network.hosts); remover o
+    # continue-on-error depois de decidir e declarar os hosts.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
