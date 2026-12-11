@@ -1,0 +1,22 @@
+# Entrega completa com `do dev ship`
+
+`$yabook do dev ship [demanda]` autoriza desenvolver, publicar, integrar e
+sincronizar no escopo do pedido. `$yabook do entregar [demanda]` é o alias oficial.
+Sem `do`, `dev ship` apresenta o fluxo e a etapa pendente.
+
+1. Identifique demanda, issue, branch e PR. Confirme que pertencem ao mesmo
+   escopo e retome na primeira etapa pendente. Se o PR já foi integrado e falta
+   sincronizar, reutilize o commit integrado.
+2. Se falta desenvolvimento, siga [dev](dev.md) até a validação. Prepare os
+   commits, publique a branch e abra ou atualize o PR conforme o
+   [contrato](artefatos/contratos.md). Reuse o PR existente.
+3. Acompanhe os checks da revisão a integrar. Corrija e revalide falhas da
+   mudança. Integre após aprovações e checks aplicáveis, conforme a estratégia
+   do [repositório](github/pr-release.md). Respeite proteções e revisões exigidas.
+4. Para uma entrega do plugin YABook, sincronize pelo [fluxo gerenciado](sync.md)
+   a partir do commit integrado e verifique a revisão, a versão e o estado de
+   cada instalação presente. Se a branch remota avançou, use uma origem local
+   validada no commit integrado. Repita apenas a etapa pendente em caso de falha.
+
+Informe o PR, o resultado dos checks, o commit integrado e o estado de cada
+instalação aplicável. Se houver um bloqueio externo, identifique a etapa pendente.

@@ -42,6 +42,8 @@ foi feito assim` e `Observações para revisão`; resumo livre não substitui es
 bloco. `dev step` nunca executa todos os steps. `dev` é o atalho para essa
 implementação; um pedido direto inequívoco de implementar a issue atual também
 segue a mesma rota. `dev & do pr` entrega o PR; `dev & do merge` também integra.
+Use `do dev ship` (alias `do entregar`) para retomar a entrega até o merge e
+sincronizar o plugin quando a mudança for no YABook.
 
 ## Check e review
 
