@@ -33,14 +33,24 @@ function ago(ts, now = Date.now()) {
 function describe(chat, now = Date.now()) {
   const state = STATES[chat.estado] || STATES.terminou;
   const task = chat.numero ? `@${chat.numero} ${chat.titulo || ''}`.trim() : chat.titulo || 'sem tarefa';
-  const tooltip = [`${agentName(chat.agente)} · ${state.label}`, task,
+  const title = chat.titulo_chat || 'Conversa sem título';
+  const tooltip = [`${agentName(chat.agente)} · ${state.label}`, title, task, chat.epico && `Épico: @${chat.epico}`,
     chat.resultado && `Resultado: ${chat.resultado}`, chat.proxima_etapa && `Próxima etapa: ${chat.proxima_etapa}`,
     chat.maquina && `Máquina: ${chat.maquina}`].filter(Boolean).join('\n');
   return {
-    label: `${agentName(chat.agente)} · ${clip(task, 50)}`,
+    label: `${agentName(chat.agente)} · ${chat.numero ? `@${chat.numero} · ` : ''}${clip(title, 55)}`,
     description: [state.label, ago(chat.ts, now)].filter(Boolean).join(' · '),
     tooltip, icon: state.icon, task: chat.tarefa || null,
   };
+}
+
+// Os hosts aceitam IDs de sessão UUID. Nunca encaminhe outra entrada como rota ou parâmetro.
+function conversationUri(chat, scheme) {
+  const id = chat.conversa;
+  if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) return null;
+  if (chat.agente === 'codex') return `${scheme}://openai.chatgpt/local/${id}`;
+  if (chat.agente === 'claude') return `${scheme}://anthropic.claude-code/open?session=${id}`;
+  return null;
 }
 
 // Ordem: precisa de você, trabalhando, terminou; dentro de cada, o mais recente primeiro.
@@ -61,4 +71,4 @@ function statusBar(task, sync = {}, toReview = 0) {
   return { text: `${prefix} ${base}${review}`, tooltip: toReview > 0 ? `${tooltip}\n\n${toReview} rodada(s) de alterações do agente por revisar` : tooltip };
 }
 
-module.exports = { describe, order, statusBar, ago, clip, agentName };
+module.exports = { conversationUri, describe, order, statusBar, ago, clip, agentName };

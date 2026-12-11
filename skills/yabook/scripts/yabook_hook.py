@@ -1159,7 +1159,7 @@ def run(event):
                 text += "\nBusca de memória indisponível; use fontes atuais do projeto."
         memory_len = len(text) - rules_len
         tasks_text = "" if state.get("read_only") else tasks_capture("prompt", path.stem, None, event.get("prompt", ""),
-                                                                    host(event), event.get("session_id", ""))
+                                                                    host(event), event.get("session_id", ""), event.get("transcript_path", ""))
         if tasks_text:
             text += "\n" + tasks_text
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))

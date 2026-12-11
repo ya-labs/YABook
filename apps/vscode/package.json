@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -177,6 +177,11 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "yabook.agora.conversa",
+        "title": "Abrir conversa",
+        "category": "YABook"
+      },
+      {
         "command": "yabook.agora.abrir",
         "title": "Abrir a tarefa da conversa no site do YABook Tasks",
         "category": "YABook"
@@ -197,6 +202,7 @@
     "menus": {
       "commandPalette": [
         { "command": "yabook.agora.abrir", "when": "false" },
+        { "command": "yabook.agora.conversa", "when": "false" },
         { "command": "yabook.revisao.marcar", "when": "false" },
         { "command": "yabook.sync.componente", "when": "false" },
         { "command": "yabook.memoria.abrir", "when": "false" },
@@ -284,6 +290,10 @@
         }
       ],
       "view/item/context": [
+        {
+          "command": "yabook.agora.abrir",
+          "when": "view == yabook.agora && viewItem == conversa-com-tarefa"
+        },
         {
           "command": "yabook.diff.abrirSessao",
           "when": "view == yabook.sessoes && viewItem == sessao",

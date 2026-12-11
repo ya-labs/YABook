@@ -7,6 +7,7 @@ transcrição só vale na máquina de origem; resultado e próxima etapa viajam 
 
 import datetime
 import json
+import os
 import re
 from pathlib import Path
 
@@ -64,12 +65,14 @@ def _records(path, tail=TAIL_BYTES):
     return found
 
 
-def record(store, machine, task_id, agent, conversation, transcript, message, when):
+def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None):
     result, step = summarize(message)
     if not (result or step):
         return None
     entry = dict(ts=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
                  maquina=machine or "", transcricao=transcript or "", resultado=result, proxima_etapa=step)
+    if epic:
+        entry["epico"] = epic
     folder = _folder(store, task_id)
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / ((machine or "local") + ".jsonl"), "a", encoding="utf-8", newline="\n") as handle:
@@ -169,6 +172,19 @@ def _moment(value):
     return parsed if parsed.tzinfo else parsed.astimezone()
 
 
+def _codex_titles():
+    path = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "session_index.jsonl"
+    titles = {}
+    for line in _lines(path):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("thread_name"), str):
+            titles[item["id"]] = item["thread_name"]
+    return titles
+
+
 def chats(store, now=None, hours=12):
     """Conversas de agente recentes: última rodada de cada uma e se há turno em andamento.
 
@@ -197,23 +213,40 @@ def chats(store, now=None, hours=12):
         entry = found.get(key)
         if entry is None:
             found[key] = entry = dict(ts=turn["desde"], agente=key[0], conversa=key[1], resultado="", proxima_etapa="",
-                                      tarefa=turn.get("tarefa"))
+                                      tarefa=turn.get("tarefa"), epico=turn.get("epico"))
         elif entry["ts"] > turn["desde"]:
             continue
-        entry["tarefa"] = entry.get("tarefa") or turn.get("tarefa")
+        entry.update(tarefa=turn.get("tarefa"), epico=turn.get("epico"),
+                     transcricao=turn.get("transcricao") or entry.get("transcricao"),
+                     maquina=turn.get("maquina") or entry.get("maquina"))
         working.add(key)
-    open_questions = {}
-    for item in store.list():
-        data = item["data"]
+    from diff_runtime.capture import chat_titles
+    from . import tree
+    index = tree.index_of(store.list())
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    questions = {}
+    for data in index.values():
         if data.get("tipo") == "pergunta" and not data.get("resposta"):
-            open_questions[data.get("sobre")] = open_questions.get(data.get("sobre"), 0) + 1
+            questions[data.get("sobre")] = questions.get(data.get("sobre"), 0) + 1
+    codex_titles = _codex_titles()
     result = []
     for key, entry in found.items():
-        task = store.get(entry["tarefa"])["data"] if entry.get("tarefa") and store.exists(entry["tarefa"]) else {}
+        task = index.get(entry.get("tarefa"), {})
+        epic = index.get(entry.get("epico"), {})
+        if not epic and task.get("nivel") == "epico":
+            epic = task
+        display = task
+        if task == epic and epic:
+            children = [item for item in index.values() if item.get("pai") == epic["id"]
+                        and roles.get(item.get("coluna")) == "ativo" and item.get("nivel") != "epico"]
+            if len(children) == 1:
+                display = children[0]
         state = ("trabalhando" if key in working
-                 else "precisa de voce" if open_questions.get(entry.get("tarefa")) or task.get("aguardando") else "terminou")
-        result.append(dict(agente=entry.get("agente"), conversa=entry.get("conversa"), maquina=entry.get("maquina", ""),
-                           ts=entry["ts"], estado=state, tarefa=entry.get("tarefa"), numero=task.get("numero"),
-                           titulo=task.get("titulo"), resultado=entry.get("resultado", ""),
-                           proxima_etapa=entry.get("proxima_etapa", "")))
+                 else "precisa de voce" if questions.get(task.get("id")) or task.get("aguardando") else "terminou")
+        titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
+        title = titles.get("custom") or titles.get("ai") or (codex_titles.get(key[1]) if key[0] == "codex" else None)
+        result.append(dict(agente=key[0], conversa=key[1], maquina=entry.get("maquina", ""),
+                           ts=entry["ts"], estado=state, tarefa=display.get("id"), numero=display.get("numero"),
+                           titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),
+                           resultado=entry.get("resultado", ""), proxima_etapa=entry.get("proxima_etapa", "")))
     return sorted(result, key=lambda item: item["ts"], reverse=True)

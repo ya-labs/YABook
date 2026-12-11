@@ -9,18 +9,18 @@ test('três conversas aparecem com tarefa e estado corretos, ordenadas por urgê
   const chats = [
     { agente: 'claude', conversa: 'a', estado: 'terminou', numero: 253, titulo: 'Compactar cards', ts: '2026-12-10T18:00:00-03:00', proxima_etapa: 'abrir o PR' },
     { agente: 'claude', conversa: 'b', estado: 'precisa de voce', numero: 254, titulo: 'Respostas curtas', ts: '2026-12-10T18:50:00-03:00' },
-    { agente: 'codex', conversa: 'c', estado: 'trabalhando', numero: 252, titulo: 'Retomar entre agentes', ts: '2026-12-10T18:58:00-03:00' },
+    { agente: 'codex', conversa: 'c', estado: 'trabalhando', numero: 252, titulo: 'Retomar entre agentes', titulo_chat: 'Conversas do YABook', ts: '2026-12-10T18:58:00-03:00' },
   ];
   const sorted = agora.order(chats).map((chat) => agora.describe(chat, NOW));
   assert.deepEqual(sorted.map((item) => item.description), ['precisa de você · há 10 min', 'trabalhando · há 2 min', 'terminou · há 1 h']);
-  assert.equal(sorted[1].label, 'Codex · @252 Retomar entre agentes');
+  assert.equal(sorted[1].label, 'Codex · @252 · Conversas do YABook');
   assert.equal(sorted[1].icon, 'sync~spin');
   assert.match(sorted[2].tooltip, /Próxima etapa: abrir o PR/);
 });
 
 test('conversa sem tarefa e estado desconhecido não quebram', () => {
   const item = agora.describe({ agente: 'outro', estado: 'xyz', ts: 'inválido' }, NOW);
-  assert.equal(item.label, 'outro · sem tarefa');
+  assert.equal(item.label, 'outro · Conversa sem título');
   assert.equal(item.description, 'terminou');
 });
 
@@ -38,4 +38,11 @@ test('status bar mostra as rodadas por revisar', () => {
   assert.equal(agora.statusBar(task, {}, 2).text, '$(tasklist) @253 Abrir o PR · 2 por revisar');
   assert.match(agora.statusBar(task, {}, 2).tooltip, /2 rodada\(s\) de alterações do agente por revisar/);
   assert.equal(agora.statusBar(task, {}, 0).text, '$(tasklist) @253 Abrir o PR');
+});
+
+test('abre a conversa do agente por ID e recusa rotas arbitrárias', () => {
+  const conversa = 'cd40391b-cd53-4398-b6f7-0d21f4e7eb4a';
+  assert.equal(agora.conversationUri({ agente: 'codex', conversa }, 'vscode'), `vscode://openai.chatgpt/local/${conversa}`);
+  assert.equal(agora.conversationUri({ agente: 'claude', conversa }, 'vscode'), `vscode://anthropic.claude-code/open?session=${conversa}`);
+  assert.equal(agora.conversationUri({ agente: 'claude', conversa: 'xyz&prompt=texto' }, 'vscode'), null);
 });

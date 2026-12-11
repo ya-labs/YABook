@@ -65,7 +65,7 @@ def open_store(cfg):
 def active(store, session):
     """Tarefa ativa da sessão; sem escolha na sessão, a última iniciada na máquina."""
     state = _read(_session_file(store, session), {})
-    if state.get("epico"):
+    if state.get("epico") and not state.get("ativa"):
         return None
     candidate = state.get("ativa") or _read(store.root / "local" / "ativa.json", {}).get("id")
     if candidate and store.exists(candidate) and store.get(candidate)["data"].get("nivel") == "epico":
@@ -90,6 +90,7 @@ def set_without_task(store, session):
         state = _read(path, {})
         state.update(sem_tarefa=now())
         _write_session(path, state)
+        _update_turn_focus(store, session, state)
 
 
 def _pending_today(state, when):
@@ -153,6 +154,15 @@ def retroactive(store, cfg, session, *, apply=False, approval_hash=None, when=No
         return dict(plan, atribuidas=attributed)
 
 
+def _update_turn_focus(store, session, state):
+    path = _turn_file(store, session)
+    turn = _read(path, {})
+    if turn:
+        task = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
+        turn.update(tarefa=task, epico=state.get("epico") if task else None)
+        _write_session(path, turn)
+
+
 def set_active(store, session, identifier, cfg=None, *, when=None, only_first=False):
     cfg = cfg or {}
     when = when or datetime.datetime.now().astimezone()
@@ -171,8 +181,13 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
                 state.pop(key, None)
             state.update(epico=identifier, desde=now())
             _write_session(path, state)
+            _update_turn_focus(store, session, state)
             return "YABook Tasks: trabalho geral registrado no épico %s." % identifier
-        state.pop("epico", None)
+        from . import tree
+        index = tree.index_of(store.list())
+        if state.get("epico") not in {item["id"] for item in tree.chain(task, index)}:
+            state.pop("epico", None)
+        state.pop("sem_tarefa", None)
         if first:
             pending = _pending_today(state, when) if cfg.get("retroativo", True) else []
             state.pop("pendentes", None)
@@ -182,6 +197,7 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
                 state["retroativo_para"] = identifier
         state.update(ativa=identifier, desde=now())
         _write_session(path, state)
+        _update_turn_focus(store, session, state)
         if not first or not state.get("retroativo_para"):
             return ""
         manual = cfg.get("policy") == "manual"
@@ -384,7 +400,7 @@ def answer_candidates(store, text, limit=3):
     return found[:limit]
 
 
-def prompt(cfg, session, when=None, text="", agent="", conversation=""):
+def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript=""):
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
@@ -394,8 +410,10 @@ def prompt(cfg, session, when=None, text="", agent="", conversation=""):
         # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
         # Arquivo próprio e escrita simples (sem fsync): este caminho roda a cada prompt.
         state = _read(_session_file(store, session), {})
+        selected = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
         turn = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
-                    tarefa=state.get("ativa"))
+                    tarefa=selected, epico=state.get("epico") if selected else None,
+                    transcricao=transcript, maquina=tasks_cfg.get("machine", ""))
         try:
             marker = _turn_file(store, session)
             marker.parent.mkdir(parents=True, exist_ok=True)
@@ -415,18 +433,18 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
             _turn_file(store, session).unlink()  # fim do turno, com ou sem tarefa ativa
         except OSError:
             pass
-        current = active(store, session)
-        if not current or not store.exists(current):
-            return ""
-        message = message or (rounds.last_assistant(transcript) if transcript else "")
         path = _session_file(store, session)
         state = _read(path, {})
+        current = state.get("ativa") or state.get("epico")
+        if state.get("sem_tarefa") or not current or not store.exists(current):
+            return ""
+        message = message or (rounds.last_assistant(transcript) if transcript else "")
         # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
         key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
         if not message or state.get("ultima_rodada") == key:
             return ""
         when = when or datetime.datetime.now().astimezone()
-        if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when):
+        if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when, epic=state.get("epico")):
             state["ultima_rodada"] = key
             # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
             state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))

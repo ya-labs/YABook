@@ -97,6 +97,17 @@ da aba e da visão ativas. Os arquivos em
 `themes/` são gerados por `python3 apps/vscode/scripts/themes.py`; edite a
 paleta no script, não o JSON.
 
+## Conversas no painel Agora
+
+Clique na conversa para abrir a sessão no agente. O Codex usa a barra lateral e
+o Claude escolhe a superfície da sessão, que pode ser uma aba. Use o menu de
+contexto para abrir o card no Tasks.
+
+O painel mostra o número da tarefa e o título da conversa quando o agente
+disponibiliza esse título. Se há um épico selecionado, a única filha em andamento
+pode aparecer como foco visual. Horas e rodadas continuam associadas ao vínculo
+explícito da sessão.
+
 ## Instalação
 
 Cada versão é publicada nas [releases do YABook](https://github.com/ya-labs/YABook/releases)
