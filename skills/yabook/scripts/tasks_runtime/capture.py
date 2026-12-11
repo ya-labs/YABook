@@ -32,6 +32,9 @@ RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só
 SIGNAL = re.compile(r"#\d+|\b(prazo|entrega|amanha|segunda|terca|quarta|quinta|sexta|\d{1,2}/\d{1,2}"
                     r"|(chamado|projeto|demanda|issue|pr) ?#?\d{2,}"
                     r"|termin\w*|conclu\w*|finaliz\w*|resolv\w*|pendente|pendencia|bloquead\w*|aguardando|aguardo|esperando|escopo|decidimos|ficou definido|lista de fontes|inventario|anexo)\b")
+QUESTION_REQUEST = re.compile(
+    r"\b(?:pergunt\w*|quest(?:ao|oes))\b.*\b(?:mand\w*|envi\w*|respost\w*|retorno|pra|para)\b"
+    r"|\b(?:mand\w*|envi\w*|ped\w*)\b.*\b(?:pergunt\w*|respost\w*|retorno)\b")
 COMMIT_MESSAGE = "chore: registra atividade do YABook Tasks"
 _GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")
 
@@ -539,6 +542,9 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         if state["sem_ativa"] == REASK_AFTER:
             lines.append("YABook Tasks: sessão ainda sem tarefa ativa e as horas ainda não foram atribuídas; pergunte de novo "
                          "a qual tarefa ela pertence (task start, task add ou task capture).")
+    if text and QUESTION_REQUEST.search(_plain(text)):
+        lines.append("YABook Tasks: se a resposta de outra pessoa for necessária para avançar, registre antes de responder "
+                     "com task ask --sobre <tarefa> --destinatario <pessoa>. A espera é aplicada automaticamente.")
     if text and SIGNAL.search(_plain(text)):
         start = window(when)[1]
         if state.get("lembrete") != start:

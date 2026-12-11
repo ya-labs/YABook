@@ -81,12 +81,10 @@ para ajuste, use Ajustes.
 
 ## Perguntas pendentes
 
-Registre com `task ask` a resposta necessária para avançar, validar ou encerrar
-trabalho, inclusive repasses combinados, e vincule a tarefa em `--sobre`. O
-destinatário padrão é Você; para terceiros, use o nome ou a função de quem
-responde. A pessoa usuária faz o envio; quando ela confirmar, grave
-`task edit <pergunta> --enviada-em <data>`. Envio e resposta são eventos
-distintos: mantenha a pergunta aberta até `task answer`.
+Registre repasses necessários com `task ask --sobre <tarefa>`. Para terceiros,
+informe `--destinatario`. Fora de validação, a pergunta externa mais antiga
+gera espera se não houver espera manual. `task answer` avança ou limpa essa espera.
+Confirme o envio com `task edit <pergunta> --enviada-em <data>`.
 
 `task review` agrupa perguntas por destinatário e conta os dias desde o envio ou
 a criação; `task review --sobre <tarefa>` inclui ancestrais e descendentes.

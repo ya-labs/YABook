@@ -38,6 +38,35 @@ class WaitingTest(unittest.TestCase):
     def data(self):
         return self.store.get("issue-consultar-clientes-em-atraso")["data"]
 
+    def test_external_questions_keep_wait_until_last_answer(self):
+        task = self.data()["id"]
+        first = self.tasks.ask("Confirmar prazo?", task, recipient="Infra")["id"]
+        second = self.tasks.ask("Confirmar aprovação?", task, recipient="Comercial")["id"]
+        self.assertEqual(self.data()["aguardando"], "Infra: Confirmar prazo?")
+        self.tasks.answer(first, "Confirmado")
+        self.assertEqual(self.data()["aguardando"], "Comercial: Confirmar aprovação?")
+        self.tasks.answer(second, "Aprovado", next_step="Entregar")
+        self.assertNotIn("aguardando", self.data())
+        self.assertNotIn("aguardando_desde", self.data())
+        self.assertEqual(self.data()["proximo_passo"], "Entregar")
+
+    def test_manual_wait_is_preserved_and_validation_only_records_question(self):
+        task = self.data()["id"]
+        question = self.tasks.ask("Qual o prazo?", task, recipient="Infra")["id"]
+        self.tasks.edit(task, dict(aguardando="Pacote indisponível"))
+        self.tasks.answer(question, "Amanhã")
+        self.assertEqual(self.data()["aguardando"], "Pacote indisponível")
+        self.tasks.edit(task, dict(coluna="testes"))
+        question = self.tasks.ask("Validação concluída?", task, recipient="Cliente")["id"]
+        self.assertEqual(self.store.get(question)["data"]["sobre"], task)
+        self.assertNotIn("aguardando", self.data())
+        self.assertNotIn("aguardando_pergunta", self.data())
+
+    def test_prompt_for_question_to_send_reminds_agent_to_record_it(self):
+        cfg = dict(tasks=dict(root=str(self.root), machine="trabalho"))
+        text = capture.prompt(cfg, "s1", text="monte a pergunta vou mandar pra Infra")
+        self.assertIn("task ask --sobre", text)
+
     def test_since_is_set_kept_restarted_and_cleared(self):
         with patch("tasks_runtime.store.now", stamp("2026-11-10")):
             self.tasks.edit("issue-consultar-clientes-em-atraso", dict(aguardando="validação de QA"))
