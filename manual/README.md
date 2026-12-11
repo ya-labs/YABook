@@ -16,6 +16,7 @@ Use este índice para encontrar o padrão certo sem ler o repositório inteiro.
 | Consultar capacidades planejadas para o YABook | [Planejamento](../produto/planejamento/README.md) |
 | Criar ou expandir um projeto com a skill | [Criar e expandir projetos com YABook](guias/criar-e-expandir-projetos-com-yabook.md) |
 | Usar IA sem perder padrão e rastreabilidade | [Uso de IA](guias/uso-de-ia.md) |
+| Ler menos texto das respostas do agente | [Leitura curta](guias/leitura-curta.md) |
 | Organizar documentação técnica | [Documentação técnica](guias/documentacao-tecnica.md) |
 | Criar um projeto novo com base YA LABS | [Template base de projeto](modelos/projeto/README.md) |
 | Usar comandos YABook com IA | [Manual de uso](guias/manual-de-uso.md) |
