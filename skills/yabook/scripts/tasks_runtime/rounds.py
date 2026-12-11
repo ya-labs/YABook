@@ -185,23 +185,22 @@ def chats(store, now=None, hours=12):
             if moment and moment >= since and (key not in found or item["ts"] > found[key]["ts"]):
                 found[key] = dict(item, tarefa=path.parent.name)
     working = set()
-    for path in (root / "local" / "sessoes").glob("*.json"):
+    for path in (root / "local" / "turnos").glob("*.json"):
         try:
-            state = json.loads(path.read_text(encoding="utf-8"))
+            turn = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        turn = state.get("turno") if isinstance(state, dict) else None
-        started = _moment((turn or {}).get("desde"))
+        started = _moment(turn.get("desde") if isinstance(turn, dict) else None)
         if not started or now - started > datetime.timedelta(minutes=TURN_MINUTES):
             continue
         key = (turn.get("agente"), turn.get("conversa"))
         entry = found.get(key)
         if entry is None:
             found[key] = entry = dict(ts=turn["desde"], agente=key[0], conversa=key[1], resultado="", proxima_etapa="",
-                                      tarefa=state.get("ativa"))
+                                      tarefa=turn.get("tarefa"))
         elif entry["ts"] > turn["desde"]:
             continue
-        entry["tarefa"] = entry.get("tarefa") or state.get("ativa")
+        entry["tarefa"] = entry.get("tarefa") or turn.get("tarefa")
         working.add(key)
     open_questions = {}
     for item in store.list():

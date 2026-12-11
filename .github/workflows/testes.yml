@@ -52,3 +52,22 @@ jobs:
 
       - name: Testes da extensão do VS Code
         run: npm run vscode:test
+
+  plugin:
+    name: Validação do plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Informativo: o modo estrito aponta hosts de rede não declarados em plugin.json (network.hosts); remover o
+    # continue-on-error depois de decidir e declarar os hosts.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: claude plugin validate
+        run: |
+          npm install --global @anthropic-ai/claude-code
+          claude plugin validate . --strict

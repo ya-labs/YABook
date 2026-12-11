@@ -51,6 +51,10 @@ def _session_file(store, session):
     return store.root / "local" / "sessoes" / (session + ".json")
 
 
+def _turn_file(store, session):
+    return store.root / "local" / "turnos" / (session + ".json")
+
+
 def open_store(cfg):
     tasks = (cfg or {}).get("tasks") or {}
     if not tasks.get("root") or not Path(tasks["root"], "quadro.yml").is_file():
@@ -388,10 +392,16 @@ def prompt(cfg, session, when=None, text="", agent="", conversation=""):
     with store.lock():
         reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation)
         # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
-        path = _session_file(store, session)
-        state = _read(path, {})
-        state["turno"] = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "")
-        _write_session(path, state)
+        # Arquivo próprio e escrita simples (sem fsync): este caminho roda a cada prompt.
+        state = _read(_session_file(store, session), {})
+        turn = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
+                    tarefa=state.get("ativa"))
+        try:
+            marker = _turn_file(store, session)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(json.dumps(turn, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
         return reply
 
 
@@ -401,14 +411,16 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
     if store is None:
         return ""
     with store.lock():
-        path = _session_file(store, session)
-        state = _read(path, {})
-        if state.pop("turno", None) is not None:  # fim do turno, com ou sem tarefa ativa
-            _write_session(path, state)
+        try:
+            _turn_file(store, session).unlink()  # fim do turno, com ou sem tarefa ativa
+        except OSError:
+            pass
         current = active(store, session)
         if not current or not store.exists(current):
             return ""
         message = message or (rounds.last_assistant(transcript) if transcript else "")
+        path = _session_file(store, session)
+        state = _read(path, {})
         # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
         key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
         if not message or state.get("ultima_rodada") == key:
