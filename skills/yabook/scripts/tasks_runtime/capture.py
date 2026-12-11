@@ -21,7 +21,7 @@ from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
 
-MAX_EVENTS = 10
+MAX_EVENTS = 3
 REASK_AFTER = 8
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
          "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
@@ -252,6 +252,16 @@ def _event_line(entry):
     return "%s %s %s%s" % (entry["id"], entry["acao"], detail, move)
 
 
+def _pending_notice(store):
+    waiting = events.pending(store.root)
+    if not waiting:
+        return ""
+    shown = "; ".join(_event_line(event) for event in waiting[:MAX_EVENTS])
+    return (f"Ações do quadro pendentes ({len(waiting)}): {shown}. "
+            "Leia o estado atual dos cards. Considere as alterações no trabalho e registre com task analyze "
+            "apenas os eventos analisados. Se forem de outro assunto, analise após o pedido atual.")
+
+
 def session_start(cfg, session, source="startup"):
     store, tasks_cfg = open_store(cfg)
     if store is None:
@@ -261,6 +271,8 @@ def session_start(cfg, session, source="startup"):
     tasks = Tasks(store, tasks_cfg)
     review = tasks.review()
     lines = ["YABook Tasks:"]
+    if notice := _pending_notice(store):
+        lines.append(notice)
     current = suggest(store, session)
     epic = (_read(_session_file(store, session), {}).get("epico")
             or _read(store.root / "local" / "ativa.json", {}).get("epico"))
@@ -278,7 +290,6 @@ def session_start(cfg, session, source="startup"):
         lines.append("Perguntas abertas deste trabalho: " + "; ".join(
             f"{_label(q)[:108]} (aguardando {q['destinatario']}, {q['dias']}d)" for q in questions
         ))
-    lines.append(RULES)
     personal = [q for q in review["perguntas"] if q["destinatario"] == DEFAULT_RECIPIENT and q not in focused]
     if personal:
         lines.append("Perguntas abertas para a pessoa: " + "; ".join(_label(q) for q in personal[:5]))
@@ -288,21 +299,12 @@ def session_start(cfg, session, source="startup"):
     if review["aguardando"]:
         lines.append("Aguardando terceiros: " + "; ".join("%s (%s, %dd)" % (_label(t), t["aguardando"], t["dias"])
                                                          for t in review["aguardando"][:5]))
-    waiting = events.pending(store.root, months=2)
-    if waiting:
-        shown = waiting[:MAX_EVENTS]
-        extra = "(+%d) " % (len(waiting) - len(shown)) if len(waiting) > len(shown) else ""
-        lines.append("Ações do quadro não analisadas: " + extra + "; ".join(_event_line(e) for e in shown)
-                     + ". Analise no fim da resposta se não tiver relação com o pedido e registre com task analyze.")
     if review["sem_size"]:
         lines.append("Sem size (estime e grave com task edit --size): " + "; ".join(_label(t) for t in review["sem_size"][:8])
                      + (" (+%d)" % (len(review["sem_size"]) - 8) if len(review["sem_size"]) > 8 else ""))
-    path = _session_file(store, session)
-    state = _read(path, {})
-    state["avisados"] = [e["id"] for e in waiting]
-    atomic_write(path, json.dumps(state, ensure_ascii=False) + "\n")
     if not pulled:
         lines.append("Pull do repositório de tarefas não concluído; dados podem estar atrasados.")
+    lines.append(RULES)
     return "\n".join(lines)[:1500]
 
 
@@ -548,12 +550,8 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         lines.append("YABook Tasks: a mensagem pode responder pergunta aberta: " + "; ".join(answered)
                      + ". Se responder, grave com task answer <id> <resposta>. "
                      "Use --proximo-passo quando a resposta definir uma nova ação na tarefa vinculada.")
-    seen = set(state.get("avisados", []))
-    fresh = [e for e in events.pending(store.root, months=1) if e["id"] not in seen]
-    if fresh:
-        state["avisados"], changed = sorted(seen | {e["id"] for e in fresh}), True
-        lines.append("YABook Tasks: %d nova(s) ação(ões) do quadro não analisada(s): %s." % (
-            len(fresh), "; ".join(_event_line(e) for e in fresh[:3])))
+    if notice := _pending_notice(store):
+        lines.append(notice)
     if changed:
         _write_session(path, state)
     return "\n".join(lines)
