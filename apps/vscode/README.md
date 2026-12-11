@@ -4,6 +4,17 @@ Mostra no VS Code o que o YABook registra durante o trabalho do agente. A
 extensão lê e altera dados somente pelas CLIs do YABook (`yabook_tasks.py` e
 `yabook_memory.py`); regras, hooks e memória continuam no plugin.
 
+## Agora
+
+A visão **Agora**, a primeira da barra lateral, lista as conversas recentes de
+Claude e Codex com a tarefa, o estado (trabalhando, precisa de você ou terminou)
+e a última rodada no tooltip. Clique para abrir a tarefa no site. Ela lê o
+registro por rodada do YABook Tasks (`yabook_tasks.py conversas`) e se atualiza
+quando os arquivos mudam.
+
+A barra de status mostra a tarefa ativa e o próximo passo; o estado do sync só
+aparece ali em erro ou durante a sincronização, e o detalhe fica no tooltip.
+
 ## Tarefa ativa
 
 No topo da barra lateral, a visão **Tarefa ativa** mostra a última tarefa

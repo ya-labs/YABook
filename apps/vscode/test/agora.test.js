@@ -1,0 +1,34 @@
+'use strict';
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const agora = require('../lib/agora');
+
+const NOW = Date.parse('2026-12-10T19:00:00-03:00');
+
+test('três conversas aparecem com tarefa e estado corretos, ordenadas por urgência', () => {
+  const chats = [
+    { agente: 'claude', conversa: 'a', estado: 'terminou', numero: 253, titulo: 'Compactar cards', ts: '2026-12-10T18:00:00-03:00', proxima_etapa: 'abrir o PR' },
+    { agente: 'claude', conversa: 'b', estado: 'precisa de voce', numero: 254, titulo: 'Respostas curtas', ts: '2026-12-10T18:50:00-03:00' },
+    { agente: 'codex', conversa: 'c', estado: 'trabalhando', numero: 252, titulo: 'Retomar entre agentes', ts: '2026-12-10T18:58:00-03:00' },
+  ];
+  const sorted = agora.order(chats).map((chat) => agora.describe(chat, NOW));
+  assert.deepEqual(sorted.map((item) => item.description), ['precisa de você · há 10 min', 'trabalhando · há 2 min', 'terminou · há 1 h']);
+  assert.equal(sorted[1].label, 'Codex · @252 Retomar entre agentes');
+  assert.equal(sorted[1].icon, 'sync~spin');
+  assert.match(sorted[2].tooltip, /Próxima etapa: abrir o PR/);
+});
+
+test('conversa sem tarefa e estado desconhecido não quebram', () => {
+  const item = agora.describe({ agente: 'outro', estado: 'xyz', ts: 'inválido' }, NOW);
+  assert.equal(item.label, 'outro · sem tarefa');
+  assert.equal(item.description, 'terminou');
+});
+
+test('status bar mostra tarefa e próximo passo; sync só em erro ou andamento', () => {
+  const task = { numero: 253, titulo: 'Compactar cards', proximo_passo: 'Abrir o PR do quadro' };
+  assert.equal(agora.statusBar(task).text, '$(tasklist) @253 Abrir o PR do quadro');
+  assert.equal(agora.statusBar(task, { problem: true, detail: 'plugin: erro' }).text, '$(warning) @253 Abrir o PR do quadro');
+  assert.match(agora.statusBar(task, { problem: true, detail: 'plugin: erro' }).tooltip, /plugin: erro/);
+  assert.equal(agora.statusBar(task, { syncing: true }).text, '$(sync~spin) @253 Abrir o PR do quadro');
+  assert.equal(agora.statusBar(null).text, '$(tasklist) YABook');
+});

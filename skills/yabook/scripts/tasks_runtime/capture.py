@@ -386,7 +386,13 @@ def prompt(cfg, session, when=None, text="", agent="", conversation=""):
         return ""
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
-        return _prompt(store, tasks_cfg, session, when, text, agent, conversation)
+        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation)
+        # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
+        path = _session_file(store, session)
+        state = _read(path, {})
+        state["turno"] = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "")
+        _write_session(path, state)
+        return reply
 
 
 def record_round(cfg, session, agent="", conversation="", transcript="", message="", when=None):
@@ -395,12 +401,14 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
     if store is None:
         return ""
     with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        if state.pop("turno", None) is not None:  # fim do turno, com ou sem tarefa ativa
+            _write_session(path, state)
         current = active(store, session)
         if not current or not store.exists(current):
             return ""
         message = message or (rounds.last_assistant(transcript) if transcript else "")
-        path = _session_file(store, session)
-        state = _read(path, {})
         # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
         key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
         if not message or state.get("ultima_rodada") == key:

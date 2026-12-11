@@ -49,6 +49,8 @@ def build_parser():
     links.add_argument("--revision")
     show = sub.add_parser("show")
     show.add_argument("id")
+    chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
+    chats.add_argument("--horas", type=int, default=12)
     resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa")
     resume.add_argument("id")
     resume.add_argument("--rodadas", type=int, default=5)
@@ -290,6 +292,9 @@ def run(args):
         return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
     if args.command == "show":
         return tasks.show(args.id)
+    if args.command == "conversas":
+        from tasks_runtime import rounds
+        return dict(conversas=rounds.chats(store, hours=args.horas))
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]
