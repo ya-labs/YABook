@@ -113,17 +113,25 @@ class CaptureTest(unittest.TestCase):
     def test_session_start_lists_suggestion_questions_deadlines_and_events(self):
         self.tasks.add("demanda", "Ajustar limite", demanda="1001", coluna="andamento", prazo="hoje")
         self.tasks.ask("Qual coluna usar?")
-        for index in range(12):
-            events.record(self.root, "casa", "quadro", "mover", tarefa="demanda-1001", de="backlog", para="andamento")
+        changes = [events.record(self.root, "casa", "quadro", "mover", tarefa="demanda-1001",
+                                 de="backlog", para="andamento") for _ in range(12)]
+        ids = [event["id"] for event in sorted(changes, key=lambda item: (item["ts"], item["id"]))]
         text = capture.session_start(self.cfg, "s1")
         self.assertIn("Tarefa ativa sugerida: demanda-1001", text)
         self.assertIn("Perguntas abertas", text)
         self.assertIn("Prazos: demanda-1001", text)
-        self.assertIn("(+2)", text)
+        self.assertIn("pendentes (12)", text)
+        self.assertIn("task analyze", text)
         self.assertLessEqual(len(text), 1500)
-        self.assertEqual(capture.prompt(self.cfg, "s1", WHEN), "")
-        events.record(self.root, "casa", "quadro", "renomear-coluna", coluna="testes")
-        self.assertIn("1 nova(s)", capture.prompt(self.cfg, "s1", WHEN))
+        for _ in range(2):
+            notice = capture.prompt(self.cfg, "s1", WHEN)
+            self.assertIn(ids[0] + " ", notice)
+            self.assertNotIn(ids[3] + " ", notice)
+        events.analyze(self.root, "casa", ids[:3], "Movimentos conferidos")
+        notice = capture.prompt(self.cfg, "s1", WHEN)
+        self.assertNotIn(ids[0] + " ", notice)
+        self.assertIn(ids[3] + " ", notice)
+        events.analyze(self.root, "casa", ids[3:], "Movimentos conferidos")
         self.assertEqual(capture.prompt(self.cfg, "s1", WHEN), "")
 
     def test_without_active_task_asks_once(self):
