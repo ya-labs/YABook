@@ -3,6 +3,7 @@
 
 const STATES = {
   trabalhando: { label: 'trabalhando', icon: 'sync~spin' },
+  aguardando: { label: 'aguardando', icon: 'check' },
   terminou: { label: 'trabalho concluído', icon: 'check' },
 };
 
@@ -41,15 +42,17 @@ function hasUnreadCompletion(chat, seen) {
 // Dados de um item da árvore: rótulo, descrição, tooltip e ícone.
 function describe(chat, now = Date.now(), seen = {}) {
   const state = STATES[chat.estado] || STATES.terminou;
+  const status = chat.estado === 'aguardando' && chat.aguardando
+    ? `aguardando ${clip(chat.aguardando, 80)}` : state.label;
   const task = chat.numero ? `@${chat.numero} ${chat.titulo || ''}`.trim() : chat.titulo || 'sem tarefa';
   const title = chat.titulo_chat || 'Conversa sem título';
   const unread = hasUnreadCompletion(chat, seen);
-  const tooltip = [`${agentName(chat.agente)} · ${state.label}`, unread && 'Conclusão ainda não aberta', title, task, chat.epico && `Épico: @${chat.epico}`,
+  const tooltip = [`${agentName(chat.agente)} · ${status}`, unread && 'Conclusão ainda não aberta', title, task, chat.epico && `Épico: @${chat.epico}`,
     chat.resultado && `Resultado: ${chat.resultado}`, chat.proxima_etapa && `Próxima etapa: ${chat.proxima_etapa}`,
     chat.maquina && `Máquina: ${chat.maquina}`].filter(Boolean).join('\n');
   return {
     label: `${agentName(chat.agente)} · ${chat.numero ? `@${chat.numero} · ` : ''}${clip(title, 55)}`,
-    description: [state.label, ago(chat.ts, now)].filter(Boolean).join(' · '),
+    description: [status, ago(chat.ts, now)].filter(Boolean).join(' · '),
     tooltip, icon: unread ? 'circle-filled' : state.icon, unread, task: chat.tarefa || null,
   };
 }
@@ -61,6 +64,35 @@ function conversationUri(chat, scheme) {
   if (chat.agente === 'codex') return `${scheme}://openai.chatgpt/local/${id}`;
   if (chat.agente === 'claude') return `${scheme}://anthropic.claude-code/open?session=${id}`;
   return null;
+}
+
+const CENTRAL_COMMAND = 'agrosys.abrirChamado';
+
+async function openConversation(vscode, chat, warn = console.warn) {
+  const target = chat && conversationUri(chat, vscode.env.uriScheme);
+  if (!target) return false;
+  if (chat.agente === 'claude') {
+    try {
+      await vscode.commands.executeCommand('claude-vscode.editor.open',
+        chat.conversa, undefined, undefined, undefined, undefined,
+        { programmatic: 'honor-preferred-location' });
+      return true;
+    } catch (error) {
+      warn(`[YABook] Abertura do Claude pelo comando falhou: ${error.message || error}. Tentando pela URI.`);
+    }
+  }
+  const uri = vscode.Uri.parse(target);
+  return Boolean(vscode.extensions.getExtension(uri.authority) && await vscode.env.openExternal(uri));
+}
+
+function filterChats(chats, tasks, hide) {
+  const visible = hide ? chats.filter((chat) => !tasks.has(chat.tarefa)) : chats;
+  return { visible, hidden: chats.length - visible.length };
+}
+
+function demandNumber(task) {
+  const value = String(task?.demanda ?? '');
+  return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
 }
 
 // Turnos ativos primeiro, depois os concluídos mais recentes.
@@ -81,4 +113,4 @@ function statusBar(task, sync = {}, toReview = 0) {
   return { text: `${prefix} ${base}${review}`, tooltip: toReview > 0 ? `${tooltip}\n\n${toReview} rodada(s) de alterações do agente por revisar` : tooltip };
 }
 
-module.exports = { completionKey, conversationUri, describe, order, statusBar, ago, clip, agentName };
+module.exports = { CENTRAL_COMMAND, openConversation, filterChats, demandNumber, completionKey, conversationUri, describe, order, statusBar, ago, clip, agentName };

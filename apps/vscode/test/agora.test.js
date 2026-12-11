@@ -58,3 +58,43 @@ test('marca a nova conclusão até abrir aquela versão do chat', () => {
   assert.equal(agora.describe({ ...chat, ts: '2026-12-10T18:10:00-03:00' }, NOW, seen).icon, 'circle-filled');
   assert.equal(agora.describe({ ...chat, estado: 'trabalhando' }, NOW, seen).unread, false);
 });
+
+test('Claude abre na posição preferida e cai para a URI quando o comando falha', async () => {
+  const conversa = 'cd40391b-cd53-4398-b6f7-0d21f4e7eb4a';
+  const chat = { agente: 'claude', conversa };
+  const calls = [];
+  const warnings = [];
+  const vscode = {
+    commands: { executeCommand: async (...args) => calls.push(args) },
+    env: { uriScheme: 'vscode', openExternal: async (uri) => { calls.push(uri); return true; } },
+    Uri: { parse: (uri) => ({ href: uri, authority: new URL(uri).host }) },
+    extensions: { getExtension: (authority) => authority === 'anthropic.claude-code' },
+  };
+  assert.equal(await agora.openConversation(vscode, chat), true);
+  assert.deepEqual(calls, [['claude-vscode.editor.open', conversa, undefined, undefined, undefined, undefined,
+    { programmatic: 'honor-preferred-location' }]]);
+  vscode.commands.executeCommand = async () => { throw new Error('comando indisponível'); };
+  assert.equal(await agora.openConversation(vscode, chat, (message) => warnings.push(message)), true);
+  assert.equal(calls[1].href, `vscode://anthropic.claude-code/open?session=${conversa}`);
+  assert.match(warnings[0], /comando indisponível/);
+  vscode.env.openExternal = async () => false;
+  assert.equal(await agora.openConversation(vscode, chat, () => {}), false);
+});
+
+test('espera identifica o responsável sem realçar conclusão não lida', () => {
+  const chat = { agente: 'claude', conversa: 'sessao', estado: 'aguardando', aguardando: 'Infra',
+    ts: '2026-12-10T18:00:00-03:00' };
+  const item = agora.describe(chat, NOW);
+  assert.equal(item.description, 'aguardando Infra · há 1 h');
+  assert.equal(item.icon, 'check');
+  assert.equal(item.unread, false);
+});
+
+test('filtro oculta só conversas ligadas a chamados e o atalho recebe o número', () => {
+  const chats = [{ tarefa: 'chamado' }, { tarefa: 'projeto' }, {}];
+  const demands = new Map([['chamado', { demanda: '325827' }]]);
+  assert.deepEqual(agora.filterChats(chats, demands, true), { visible: chats.slice(1), hidden: 1 });
+  assert.deepEqual(agora.filterChats(chats, demands, false), { visible: chats, hidden: 0 });
+  assert.equal(agora.demandNumber(demands.get('chamado')), 325827);
+  assert.equal(agora.demandNumber({ demanda: '325827/2' }), null);
+});

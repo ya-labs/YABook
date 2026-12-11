@@ -148,9 +148,10 @@ function workspaceBranch() {
 
 // Conversas de Claude e Codex em andamento ou recentes, com tarefa e estado (CLI `conversas`).
 class AgoraTree {
-  constructor(service, completions) {
+  constructor(service, completions, hideDemands) {
     this.service = service;
     this.completions = completions;
+    this.hideDemands = hideDemands;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
   }
@@ -174,13 +175,26 @@ class AgoraTree {
       failed.iconPath = new vscode.ThemeIcon('warning');
       return [failed];
     }
+    const hide = this.hideDemands();
+    const hasCentral = chats.some((chat) => chat.tarefa)
+      && (await vscode.commands.getCommands(true)).includes(agoraLib.CENTRAL_COMMAND);
+    const demands = new Map();
+    if (chats.some((chat) => chat.tarefa) && (hide || hasCentral)) {
+      try {
+        const { tarefas } = await this.service().cli('search', '--tipo', 'demanda', '--limit', '2147483647');
+        for (const task of tarefas) demands.set(task.id, task);
+      } catch (error) {
+        console.warn(`[YABook] Não foi possível identificar os chamados do Agora: ${error.message || error}`);
+      }
+    }
+    const { visible, hidden } = agoraLib.filterChats(chats, demands, hide);
     if (!chats.length) {
       const empty = new vscode.TreeItem('Nenhuma conversa recente', vscode.TreeItemCollapsibleState.None);
       empty.iconPath = new vscode.ThemeIcon('circle-slash');
       return [empty];
     }
     const seen = this.completions.get();
-    return agoraLib.order(chats).map((chat) => {
+    const items = agoraLib.order(visible).map((chat) => {
       const view = agoraLib.describe(chat, Date.now(), seen);
       const item = new vscode.TreeItem(view.label, vscode.TreeItemCollapsibleState.None);
       item.description = view.description;
@@ -189,12 +203,19 @@ class AgoraTree {
         ? new vscode.ThemeIcon(view.icon, new vscode.ThemeColor('charts.orange'))
         : new vscode.ThemeIcon(view.icon);
       item.task = view.task;
-      if (view.task) item.contextValue = 'conversa-com-tarefa';
+      const number = hasCentral ? agoraLib.demandNumber(demands.get(chat.tarefa)) : null;
+      if (number) item.demandNumber = number;
+      if (view.task) item.contextValue = number ? 'conversa-com-chamado' : 'conversa-com-tarefa';
       const uri = agoraLib.conversationUri(chat, vscode.env.uriScheme);
       if (uri) item.command = { command: 'yabook.agora.conversa', title: 'Abrir conversa', arguments: [chat] };
       else if (view.task) item.command = { command: 'yabook.agora.abrir', title: 'Abrir a tarefa no site', arguments: [item] };
       return item;
     });
+    if (hidden) {
+      const caption = hidden === 1 ? '1 chamado oculto' : `${hidden} chamados ocultos`;
+      items.push(new vscode.TreeItem(caption, vscode.TreeItemCollapsibleState.None));
+    }
+    return items;
   }
 }
 
@@ -845,7 +866,11 @@ function activate(context) {
       if (key) await context.globalState.update(completionStateKey, { ...completions.get(), [key]: chat.ts });
     },
   };
-  const agoraTree = new AgoraTree(() => taskService, completions);
+  const hideDemandsKey = 'yabook.agora.ocultarChamados';
+  const hideDemands = () => context.globalState.get(hideDemandsKey, false);
+  const reflectFilter = () => vscode.commands.executeCommand('setContext', hideDemandsKey, hideDemands());
+  void reflectFilter();
+  const agoraTree = new AgoraTree(() => taskService, completions, hideDemands);
   const agoraView = vscode.window.createTreeView('yabook.agora', { treeDataProvider: agoraTree });
   // O Codex pode gravar o fim apenas na transcrição, fora da pasta observada.
   const agoraTimer = setInterval(() => { if (agoraView.visible) agoraTree.refresh(); }, 10000);
@@ -869,11 +894,19 @@ function activate(context) {
     vscode.commands.registerCommand('yabook.agora.abrir', (item) => {
       if (item?.task) return openTasks(`?tarefa=${encodeURIComponent(item.task)}`);
     }),
+    ...['ocultarChamados', 'mostrarChamados'].map((action) =>
+      vscode.commands.registerCommand(`yabook.agora.${action}`, async () => {
+        await context.globalState.update(hideDemandsKey, action === 'ocultarChamados');
+        await reflectFilter();
+        agoraTree.refresh();
+      })),
+    vscode.commands.registerCommand('yabook.agora.abrirNaCentral', async (item) => {
+      if (item?.demandNumber && (await vscode.commands.getCommands(true)).includes(agoraLib.CENTRAL_COMMAND)) {
+        await vscode.commands.executeCommand(agoraLib.CENTRAL_COMMAND, item.demandNumber);
+      }
+    }),
     vscode.commands.registerCommand('yabook.agora.conversa', async (chat) => {
-      const target = chat && agoraLib.conversationUri(chat, vscode.env.uriScheme);
-      if (!target) return;
-      const uri = vscode.Uri.parse(target);
-      if (!vscode.extensions.getExtension(uri.authority) || !await vscode.env.openExternal(uri)) {
+      if (!await agoraLib.openConversation(vscode, chat)) {
         vscode.window.showWarningMessage('Não foi possível abrir a conversa na extensão do agente.');
         return;
       }
