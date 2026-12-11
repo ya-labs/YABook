@@ -147,6 +147,9 @@ class HookRoundsTest(unittest.TestCase):
     def setUp(self):
         offline = patch("tasks_runtime.merge_check.can_conclude", return_value=True)
         offline.start(); self.addCleanup(offline.stop)
+        # Sem processo de sync em segundo plano gravando em local/ durante a limpeza do diretório temporário.
+        background = patch("tasks_runtime.sync_worker.schedule")
+        background.start(); self.addCleanup(background.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
