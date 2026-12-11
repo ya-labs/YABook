@@ -350,6 +350,8 @@ class Tasks:
                 elif key in ("prazo", "enviada_em") and value:
                     value = parse_date(value)
                 data[key] = value
+            if "aguardando" in (changes or {}) and "aguardando_pergunta" not in changes:
+                data.pop("aguardando_pergunta", None)
             if "size" in (changes or {}) and self.origem == "quadro":
                 data["size_manual"] = True  # tamanho escolhido pela pessoa prevalece sobre a estimativa
             if "size" in unset:
@@ -486,13 +488,43 @@ class Tasks:
             result["aviso_estimativa"] = notice
         return result
 
+    def _question_wait(self, task, *, start_wait=False, next_step=None):
+        data = task["data"]
+        changes = {"proximo_passo": next_step} if next_step is not None else {}
+        unset = []
+        roles = self.roles()
+        marker = data.get("aguardando_pergunta")
+        can_wait = roles.get(data["coluna"]) not in (*CLOSED, "validacao")
+        if can_wait and (marker or (start_wait and not data.get("aguardando"))):
+            questions = [
+                q for entry in self.store.list() if (q := entry["data"]).get("tipo") == "pergunta"
+                and q.get("sobre") == data["id"] and not q.get("resposta")
+                and q.get("destinatario", DEFAULT_RECIPIENT) != DEFAULT_RECIPIENT
+                and roles.get(q["coluna"]) not in CLOSED
+            ]
+            oldest = min(questions, key=lambda q: (q.get("criada", ""), q.get("numero", 0)), default=None)
+            if oldest and oldest["id"] != marker:
+                summary = " ".join(oldest["titulo"].split())
+                if len(summary) > 100:
+                    summary = summary[:99].rstrip() + "…"
+                changes.update(aguardando=f"{oldest['destinatario']}: {summary}", aguardando_pergunta=oldest["id"])
+            elif not oldest and marker:
+                unset.extend(("aguardando", "aguardando_pergunta"))
+        if changes or unset:
+            self.edit(data["id"], changes, unset, expected_revision=task["revision"])
+
     def ask(self, question, about=None, *, recipient=DEFAULT_RECIPIENT, sent=None):
         fields = dict(destinatario=question_recipient(recipient))
-        if about:
-            fields["sobre"] = self.store.get(about)["data"]["id"]
         if sent:
             fields["enviada_em"] = parse_date(sent)
-        return self.add("pergunta", question, **fields)
+        with self.store.lock():
+            task = self.store.get(about) if about else None
+            if task:
+                fields["sobre"] = task["data"]["id"]
+            result = self.add("pergunta", question, **fields)
+            if task and fields["destinatario"] != DEFAULT_RECIPIENT:
+                self._question_wait(task, start_wait=True)
+            return result
 
     def answer(self, identifier, text, *, next_step=None, expected_revision=None):
         if not text.strip():
@@ -500,19 +532,21 @@ class Tasks:
         with self.store.lock():
             question = self.store.get(identifier)
             if expected_revision and expected_revision != question["revision"]:
-                raise ValueError("Pergunta alterada desde a leitura; atualize antes de responder")
+                raise Conflict("Pergunta alterada desde a leitura; atualize antes de responder")
             if question["data"].get("tipo") != "pergunta":
                 raise ValueError("Somente perguntas recebem resposta")
+            about = question["data"].get("sobre")
             if next_step is not None:
                 if not next_step.strip():
                     raise ValueError("Informe a próxima ação confirmada")
-                about = question["data"].get("sobre")
                 if not about:
                     raise ValueError("A pergunta não está vinculada a uma tarefa para atualizar o próximo passo")
                 self._check_text(text, next_step)
-                task = self.store.get(about)
-                self.edit(about, dict(proximo_passo=next_step.strip()), expected_revision=task["revision"])
-            return self.edit(question["data"]["id"], dict(resposta=text), expected_revision=question["revision"])
+            task = self.store.get(about) if about and (next_step is not None or self.store.exists(about)) else None
+            result = self.edit(question["data"]["id"], dict(resposta=text), expected_revision=question["revision"])
+            if task:
+                self._question_wait(task, next_step=next_step.strip() if next_step is not None else None)
+            return result
 
     def log(self, identifier, hours=None, note=None, day=None, machine=None, *, inicio=None, fim=None):
         from .sheet import manual_time

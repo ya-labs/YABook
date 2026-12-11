@@ -19,7 +19,7 @@ NIVEIS = ("epico", "historia", "tarefa")
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "projeto", "demanda", "issue", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -440,8 +440,11 @@ class TaskStore:
             if not data.get("aguardando") or data.get("coluna") in self.column_ids("validacao"):
                 data.pop("aguardando", None)
                 data.pop("aguardando_desde", None)
+                data.pop("aguardando_pergunta", None)
             elif data["aguardando"] != previous.get("aguardando") or not data.get("aguardando_desde"):
                 data["aguardando_desde"] = stamp[:10]
+                if data.get("aguardando_pergunta") == previous.get("aguardando_pergunta"):
+                    data.pop("aguardando_pergunta", None)
             promotion = None
             if any(data.get(key) != previous.get(key) for key in ("pai", "nivel", "tipo")):
                 index = {t["data"]["id"]: t["data"] for t in self.list()}
