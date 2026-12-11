@@ -144,6 +144,24 @@ class RoundsTest(unittest.TestCase):
         capture.record_round(self.cfg, "projeto", "claude", "chat", "", "Validei a entrega.", later)
         self.assertEqual(rounds.history(self.store, child)[0]["epico"], epic)
 
+    def test_codex_history_closes_stale_marker_but_keeps_new_turn(self):
+        path = self.base / "codex.jsonl"
+        def event(kind, when):
+            return json.dumps(dict(type="event_msg", timestamp=when.isoformat(), payload=dict(type=kind))) + "\n"
+
+        capture.prompt(self.cfg, "s1", WHEN, "siga", "codex", "chat-c", str(path))
+        path.write_text(event("task_started", WHEN), encoding="utf-8")
+        end = WHEN + datetime.timedelta(minutes=1)
+        self.assertEqual(rounds.chats(self.store, end)[0]["estado"], "trabalhando")
+        for kind in ("task_complete", "turn_aborted"):
+            with self.subTest(kind=kind):
+                path.write_text(event("task_started", WHEN) + event(kind, end), encoding="utf-8")
+                self.assertEqual(rounds.chats(self.store, end)[0]["estado"], "terminou")
+        later = end + datetime.timedelta(minutes=1)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(event("task_started", later))
+        self.assertEqual(rounds.chats(self.store, later)[0]["estado"], "trabalhando")
+
     def test_chats_ignore_old_rounds_and_stale_turns(self):
         rounds.record(self.store, "casa", self.task, "claude", "velha", "", ANSWER, WHEN)
         self.assertEqual(rounds.chats(self.store, WHEN + datetime.timedelta(hours=20)), [])
