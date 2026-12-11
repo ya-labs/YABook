@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.13.4",
+  "version": "0.14.0",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -171,6 +171,23 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "yabook.agora.abrirNaCentral",
+        "title": "Abrir na central",
+        "category": "YABook"
+      },
+      {
+        "command": "yabook.agora.ocultarChamados",
+        "title": "Ocultar chamados",
+        "category": "YABook",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "yabook.agora.mostrarChamados",
+        "title": "Mostrar chamados",
+        "category": "YABook",
+        "icon": "$(eye)"
+      },
+      {
         "command": "yabook.agora.atualizar",
         "title": "Atualizar conversas",
         "category": "YABook",
@@ -201,6 +218,7 @@
     ],
     "menus": {
       "commandPalette": [
+        { "command": "yabook.agora.abrirNaCentral", "when": "false" },
         { "command": "yabook.agora.abrir", "when": "false" },
         { "command": "yabook.agora.conversa", "when": "false" },
         { "command": "yabook.revisao.marcar", "when": "false" },
@@ -228,6 +246,8 @@
         }
       ],
       "view/title": [
+        { "command": "yabook.agora.ocultarChamados", "when": "view == yabook.agora && !yabook.agora.ocultarChamados", "group": "navigation@1" },
+        { "command": "yabook.agora.mostrarChamados", "when": "view == yabook.agora && yabook.agora.ocultarChamados", "group": "navigation@1" },
         { "command": "yabook.agora.atualizar", "when": "view == yabook.agora", "group": "navigation@0" },
         { "command": "yabook.memoria.buscar", "when": "view == yabook.memoria", "group": "navigation@0" },
         { "command": "yabook.memoria.atualizar", "when": "view == yabook.memoria", "group": "navigation@1" },
@@ -291,8 +311,12 @@
       ],
       "view/item/context": [
         {
+          "command": "yabook.agora.abrirNaCentral",
+          "when": "view == yabook.agora && viewItem == conversa-com-chamado"
+        },
+        {
           "command": "yabook.agora.abrir",
-          "when": "view == yabook.agora && viewItem == conversa-com-tarefa"
+          "when": "view == yabook.agora && viewItem =~ /^conversa-com-(tarefa|chamado)$/"
         },
         {
           "command": "yabook.diff.abrirSessao",

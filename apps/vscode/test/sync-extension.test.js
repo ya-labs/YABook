@@ -22,7 +22,7 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
     window: { createStatusBarItem: () => ({ ...disposable(), show() {} }),
       registerTreeDataProvider: disposable, createTreeView: () => ({ ...disposable(), badge: undefined }), registerUriHandler: disposable,
       showWarningMessage: async () => choice },
-    commands: { registerCommand: (name, fn) => { commands.set(name, fn); return disposable(); } },
+    commands: { executeCommand: async () => {}, registerCommand: (name, fn) => { commands.set(name, fn); return disposable(); } },
     comments: { createCommentController: disposable },
     env: { openExternal: async (url) => opened.push(url) },
   };
