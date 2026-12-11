@@ -313,6 +313,17 @@ class HooksTest(unittest.TestCase):
                                tool_input={"command": "python3 yabook_memory.py --root ~/.yabook-teste-base learn --input x.json --actor a"}))
         self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
 
+    def test_learning_accepts_workspace_outside_session_project(self):
+        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
+        with tempfile.TemporaryDirectory() as workspace:
+            for action in ("learn --input x.json", "learn-triggers --id R --phrase x"):
+                with self.subTest(action=action):
+                    command = ("python3 yabook_memory.py --root " + shlex.quote(self.tmp.name)
+                               + " " + action + " --actor a --workspace " + shlex.quote(workspace))
+                    result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
+                                           tool_input={"command": command}))
+                    self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
+
     def test_learn_triggers_is_limited_to_configured_base(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         def inspect(command):
