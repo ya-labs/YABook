@@ -46,11 +46,15 @@ aprova propostas, conflitos ou exclusões.
 
 ## Sincronização, comandos e ajuda
 
-Estas ações saem da barra lateral e ficam na paleta de comandos (`YABook: ...`):
-sincronizar tudo ou um componente, configurar o sync, escolher e explicar um
-comando do YABook, abrir a ajuda completa, o site do YABook Tasks e o mapa de
-memória. O estado do sync aparece no tooltip da barra de status e só chama
-atenção em erro ou durante a sincronização.
+A visão **Sincronização** saiu da barra lateral: sincronizar tudo ou um componente
+e configurar o sync ficam na paleta de comandos (`YABook: ...`). O estado do sync
+aparece no tooltip da barra de status e só chama atenção em erro ou durante a
+sincronização.
+
+As visões **Ajuda e atalhos** (site do YABook Tasks, mapa de memória, ajuda
+completa e alterações do agente) e **Comandos** (os comandos do `$yabook`, com a
+página de cada um e o ícone que copia `$yabook <comando>`) continuam na barra
+lateral, recolhidas por padrão; abra-as quando precisar e feche para ocultar.
 
 ## Alterações do agente
 

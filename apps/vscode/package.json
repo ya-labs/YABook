@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -198,7 +198,6 @@
       "commandPalette": [
         { "command": "yabook.agora.abrir", "when": "false" },
         { "command": "yabook.revisao.marcar", "when": "false" },
-        { "command": "yabook.ajuda.atualizar", "when": "false" },
         { "command": "yabook.sync.componente", "when": "false" },
         { "command": "yabook.memoria.abrir", "when": "false" },
         {
@@ -259,6 +258,21 @@
           "group": "navigation@0"
         },
         {
+          "command": "yabook.ajuda.abrir",
+          "when": "view == yabook.ajuda",
+          "group": "navigation@1"
+        },
+        {
+          "command": "yabook.comandos.escolher",
+          "when": "view == yabook.comandos",
+          "group": "navigation@1"
+        },
+        {
+          "command": "yabook.ajuda.atualizar",
+          "when": "view == yabook.comandos",
+          "group": "navigation@2"
+        },
+        {
           "command": "yabook.tarefa.detalhes",
           "when": "view == yabook.tarefa",
           "group": "navigation@1"
@@ -273,6 +287,11 @@
         {
           "command": "yabook.diff.abrirSessao",
           "when": "view == yabook.sessoes && viewItem == sessao",
+          "group": "inline"
+        },
+        {
+          "command": "yabook.ajuda.copiar",
+          "when": "view == yabook.comandos && viewItem == comando",
           "group": "inline"
         },
         {
@@ -303,6 +322,16 @@
         {
           "id": "yabook.tarefa",
           "name": "Tarefa ativa"
+        },
+        {
+          "id": "yabook.ajuda",
+          "name": "Ajuda e atalhos",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "yabook.comandos",
+          "name": "Comandos",
+          "visibility": "collapsed"
         },
         {
           "id": "yabook.sessoes",

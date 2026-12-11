@@ -842,6 +842,8 @@ function activate(context) {
   }
   const commandsTree = new CommandsTree();
   context.subscriptions.push(
+    vscode.window.registerTreeDataProvider('yabook.ajuda', help),
+    vscode.window.registerTreeDataProvider('yabook.comandos', commandsTree),
     vscode.window.registerTreeDataProvider('yabook.tarefa', taskTree),
     vscode.window.registerTreeDataProvider('yabook.agora', agoraTree),
     vscode.commands.registerCommand('yabook.agora.atualizar', () => { agoraTree.refresh(); if (refreshStatus) refreshStatus(); }),
