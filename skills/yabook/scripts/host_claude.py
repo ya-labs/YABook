@@ -12,6 +12,8 @@ from plugin_sync import compare, validate_package
 
 MARKETPLACE = "yabook-local"
 SELECTOR = "yabook@" + MARKETPLACE
+# Estilo copiado para a pasta pessoal leva esta linha; arquivo sem ela é da pessoa e não é tocado.
+STYLE_MARK = "# Gerenciado pelo YABook: o sync do plugin substitui este arquivo."
 # A extensão do VS Code traz claude.exe no Windows e claude nos demais sistemas.
 EXTENSION_BINARY = "claude.exe" if os.name == "nt" else "claude"
 
@@ -75,6 +77,26 @@ def adopt(installed):
     return True
 
 
+def install_styles(installed, home):
+    """Copia os estilos do pacote para ~/.claude/output-styles: o menu do app só lista os nativos e os dessa pasta."""
+    target = Path(home).expanduser().resolve() / ".claude/output-styles"
+    result = dict(instalados=[], preservados=[])
+    for style in sorted((Path(installed) / "output-styles").glob("*.md")):
+        text = style.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if not text.startswith("---\n"):
+            continue
+        text = "---\n" + STYLE_MARK + "\n" + text[4:]
+        destination = target / style.name
+        current = destination.read_text(encoding="utf-8").replace("\r\n", "\n") if destination.is_file() else None
+        if current is not None and STYLE_MARK not in current:
+            result["preservados"].append(style.name)
+        elif current != text:
+            target.mkdir(parents=True, exist_ok=True)
+            destination.write_text(text, encoding="utf-8", newline="\n")
+            result["instalados"].append(style.name)
+    return result
+
+
 def sync_claude(source, installed, home, apply=False, runner=run_claude):
     from host_directory import sync_directory
     root = marketplace_root(home)
@@ -93,6 +115,10 @@ def sync_claude(source, installed, home, apply=False, runner=run_claude):
     if report["status"] == "blocked":
         report["restart_required"] = False
         return report
+    try:
+        report["estilos"] = install_styles(installed, home)
+    except OSError as error:
+        report["estilos"] = dict(erro=str(error)[-200:])
     # Registro no Claude Code pelos comandos oficiais; sem o executável, vale na próxima sessão.
     try:
         if created or fresh:
