@@ -70,6 +70,8 @@ const ICONS = {
   tarefa: '<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5 8 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
   seta: '<path d="M2.5 8h10M9 4.5 12.5 8 9 11.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
   descer: '<path d="M8 2.5v10M4.5 9 8 12.5 11.5 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  olho: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+  "olho-fechado": '<path d="M2.5 6.5C4 8.5 5.8 9.5 8 9.5s4-1 5.5-3M4.6 8.7 3.4 10.4M8 9.5v2M11.4 8.7l1.2 1.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
   editar: '<path d="m10.5 2.5 3 3M3 10l8.5-8.5 3 3L6 13l-4 1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   copiar: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3V2H2v8.5h1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   check: '<path d="m3 8 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -1571,32 +1573,67 @@ function hiddenBoardSelect(tasks, repositories) {
   const hidden = hiddenBoardValues("ocultas");
   const hiddenRepositories = hiddenBoardValues("repositoriosOcultos");
   const count = hidden.size + hiddenRepositories.size;
+  const byId = new Map(tasks.map((task) => [task.id, task]));
   const choices = [...tasks].sort((a, b) => Number(b.nivel === "epico") - Number(a.nivel === "epico")
     || a.titulo.localeCompare(b.titulo, "pt-BR"));
   const normalize = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  const empty = h("p", { class: "quadro-ocultas-vazio", hidden: true }, "Nenhum resultado.");
-  const group = (title, filter, selected, options) => {
-    const rows = options.map(([id, name]) => ({
-      search: normalize(name),
-      node: h("label", { class: "quadro-ocultas-item" },
-        h("input", { type: "checkbox", checked: selected.has(id), "data-focus": `${filter}:${id}`,
-          onchange: (event) => {
-            app.ocultasAberto = true;
-            app.ocultasRolagem = list.scrollTop;
-            if (event.target.checked) selected.add(id);
-            else selected.delete(id);
-            applyBoardFilter(filter, JSON.stringify([...selected]));
-          } }),
-        h("span", {}, name)),
-    }));
-    return { rows, node: h("fieldset", { class: "quadro-ocultas-grupo" },
-      h("legend", {}, title), rows.map(({ node }) => node)) };
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  // Alterar um item re-renderiza o quadro; o popover reabre na mesma rolagem e busca.
+  const keepOpen = () => { app.ocultasAberto = true; app.ocultasRolagem = list.scrollTop; };
+  const toggle = (filter, selected, id) => {
+    keepOpen();
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    applyBoardFilter(filter, JSON.stringify([...selected]));
+  };
+  const showAll = () => {
+    keepOpen();
+    setPref("quadro.ocultas", "[]");
+    applyBoardFilter("repositoriosOcultos", "[]");
+  };
+  const repoParts = (repo) => { const i = repo.indexOf("/"); return i < 0 ? ["", repo] : [repo.slice(0, i), repo.slice(i + 1)]; };
+
+  const chip = (filter, selected, id, ...content) => h("button", { class: "quadro-ocultas-chip", type: "button",
+    title: "Mostrar no quadro", "data-focus": `chip:${filter}:${id}`, onclick: () => toggle(filter, selected, id) },
+    content, icon("fechar"));
+  const hiddenStrip = count ? h("div", { class: "quadro-ocultas-ativos", "aria-label": "Ocultos agora" },
+    [...hiddenRepositories].sort().map((repo) => chip("repositoriosOcultos", hiddenRepositories, repo, icon("repo"),
+      h("span", {}, repoParts(repo)[1]))),
+    [...hidden].map((id) => byId.get(id) || { id, titulo: id })
+      .map((task) => chip("ocultas", hidden, task.id, task.nivel ? stateIcon(task) : null,
+        h("span", { title: task.titulo }, task.numero ? `@${task.numero}` : task.titulo)))) : null;
+
+  const repoOptions = [...new Set([...repositories, ...hiddenRepositories])].sort().map((repo) => {
+    const [repoOwner, repoName] = repoParts(repo);
+    const off = hiddenRepositories.has(repo);
+    return { search: normalize(repo), node: h("button", { class: "quadro-ocultas-repo" + (off ? " oculto" : ""), type: "button",
+      "aria-pressed": String(off), title: (off ? "Mostrar " : "Ocultar ") + repo, "data-focus": `repo:${repo}`,
+      onclick: () => toggle("repositoriosOcultos", hiddenRepositories, repo) },
+      icon(off ? "olho-fechado" : "repo"),
+      h("span", { class: "quadro-ocultas-repo-nome" }, h("strong", {}, repoName), repoOwner ? h("small", {}, repoOwner) : null)) };
+  });
+  const taskOptions = choices.map((task) => {
+    const off = hidden.has(task.id);
+    const text = [task.numero ? `@${task.numero}` : task.codigo, task.titulo].filter(Boolean).join(" · ");
+    return { search: normalize(text), node: h("button", { class: "quadro-ocultas-item" + (off ? " oculto" : ""), type: "button",
+      "aria-pressed": String(off), title: (off ? "Mostrar: " : "Ocultar: ") + task.titulo, "data-focus": `tarefa:${task.id}`,
+      onclick: () => toggle("ocultas", hidden, task.id) },
+      stateIcon(task),
+      task.numero || task.codigo ? h("span", { class: "quadro-ocultas-numero" }, task.numero ? `@${task.numero}` : task.codigo) : null,
+      h("span", { class: "quadro-ocultas-titulo" }, task.titulo),
+      h("span", { class: "quadro-ocultas-olho" }, icon(off ? "olho-fechado" : "olho"))) };
+  });
+  const section = (title, hiddenCount, options, cls) => {
+    const node = h("section", { class: "quadro-ocultas-grupo" },
+      h("h4", {}, title, hiddenCount ? h("span", {}, `${hiddenCount} oculto${hiddenCount > 1 ? "s" : ""}`) : null),
+      h("div", { class: cls }, options.map(({ node: option }) => option)));
+    return { node, rows: options };
   };
   const groups = [
-    group("Repositórios", "repositoriosOcultos", hiddenRepositories, [...new Set([...repositories, ...hiddenRepositories])].sort().map((repo) => [repo, repo])),
-    group("Tarefas", "ocultas", hidden, choices.map((task) =>
-      [task.id, [task.numero ? `@${task.numero}` : task.codigo, task.titulo].filter(Boolean).join(" · ")])),
+    section("Repositórios", hiddenRepositories.size, repoOptions, "quadro-ocultas-repos"),
+    section("Tarefas", hidden.size, taskOptions, "quadro-ocultas-tarefas"),
   ];
+  const empty = h("p", { class: "quadro-ocultas-vazio", hidden: true }, "Nada encontrado para esta busca.");
   const list = h("div", { class: "quadro-ocultas-lista" }, groups.map(({ node }) => node), empty);
   const updateSearch = () => {
     const query = normalize((app.ocultasBusca || "").trim());
@@ -1607,18 +1644,50 @@ function hiddenBoardSelect(tasks, repositories) {
     empty.hidden = groups.some(({ node }) => !node.hidden);
   };
   updateSearch();
+  const search = h("input", { type: "search", id: "quadro-ocultas-busca", value: app.ocultasBusca || "", autocomplete: "off",
+    placeholder: "Buscar tarefa ou repositório", "aria-label": "Buscar tarefa ou repositório",
+    oninput: (event) => { app.ocultasBusca = event.target.value; updateSearch(); list.scrollTop = 0; } });
+  closeHiddenOnOutside();
   return h("details", { class: "quadro-ocultas", open: app.ocultasAberto || null,
     ontoggle: (event) => {
       if (!event.currentTarget.isConnected) return;
+      const opening = event.currentTarget.open && !app.ocultasAberto;
       app.ocultasAberto = event.currentTarget.open;
       if (app.ocultasAberto) list.scrollTop = app.ocultasRolagem || 0;
+      if (opening) search.focus({ preventScroll: true });
     } },
-    h("summary", { class: "botao" }, count ? `Ocultos (${count})` : "Ocultar no quadro"),
-    h("div", { class: "quadro-ocultas-opcoes" },
-      h("input", { type: "search", id: "quadro-ocultas-busca", value: app.ocultasBusca || "",
-        placeholder: "Buscar tarefa ou repositório", "aria-label": "Buscar tarefa ou repositório",
-        oninput: (event) => { app.ocultasBusca = event.target.value; updateSearch(); list.scrollTop = 0; } }),
+    h("summary", { class: "botao" + (count ? " ativo" : "") }, icon(count ? "olho-fechado" : "olho"),
+      "Ocultos", count ? h("span", { class: "quadro-ocultas-contagem" }, String(count)) : null),
+    h("div", { class: "quadro-ocultas-opcoes", role: "dialog", "aria-label": "Ocultar no quadro" },
+      h("header", { class: "quadro-ocultas-topo" },
+        h("div", {}, h("strong", {}, "Ocultar no quadro"),
+          h("small", {}, count ? plural(count, "item oculto", "itens ocultos") : "Clique para esconder do quadro")),
+        count ? h("button", { class: "link", type: "button", "data-focus": "ocultas-mostrar-todos", onclick: showAll }, "Mostrar todos") : null),
+      hiddenStrip,
+      h("label", { class: "filtro quadro-ocultas-busca" }, icon("busca"), search),
       list));
+}
+
+// Fecha o popover de Ocultos com Esc ou clique fora; registrado uma única vez.
+function closeHiddenOnOutside() {
+  if (app.ocultasFechamento) return;
+  app.ocultasFechamento = true;
+  const close = (focus) => {
+    const popover = document.querySelector(".quadro-ocultas[open]");
+    if (!popover) return;
+    app.ocultasAberto = false;
+    popover.open = false;
+    if (focus) popover.querySelector("summary")?.focus();
+  };
+  document.addEventListener("pointerdown", (event) => {
+    if (event.target.isConnected && !event.target.closest(".quadro-ocultas")) close(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && document.activeElement?.closest(".quadro-ocultas")) {
+      event.stopPropagation();
+      close(true);
+    }
+  }, true);
 }
 
 function boardCardAction(className, title, action, ...content) {
@@ -2787,6 +2856,7 @@ function shortcutIconLegend() {
     ["cadeado", "Informação confidencial"], ["pergunta", "Pergunta ou pendência"],
     ["seta", "Próximo passo"], ["seta", "Rodada de ajustes", "legenda-retorno"],
     ["descer", "Ir para as filhas no card aberto"],
+    ["olho", "Visível no quadro"], ["olho-fechado", "Oculto no quadro"],
     ["ficha", "Prazo no card ou tempo de espera"], ["calendario", "Data ou prazo"],
   ];
   const states = [
