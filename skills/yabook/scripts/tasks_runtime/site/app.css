@@ -330,7 +330,9 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
 .quadro-ocultas summary { cursor: pointer; list-style: none; }
 .quadro-ocultas summary::-webkit-details-marker { display: none; }
 .quadro-ocultas summary.ativo { border-color: var(--primario); background: var(--acento-suave); }
-.quadro-ocultas-contagem { min-width: 18px; padding: 1px 6px; border-radius: 999px; background: var(--primario); color: var(--primario-texto); font-size: 10px; text-align: center; }
+/* Filtros com valor diferente do padrão. */
+.barra-filtro :is(select, .switch, .botao).filtro-ativo { border-color: var(--primario); background: var(--acento-suave); color: var(--texto); }
+.filtros-contagem, .quadro-ocultas-contagem { min-width: 18px; padding: 1px 6px; border-radius: 999px; background: var(--primario); color: var(--primario-texto); font-size: 10px; text-align: center; }
 .quadro-ocultas-opcoes { position: absolute; z-index: 4; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; gap: 10px;
   width: min(26rem, 86vw); padding: 12px; border: 1px solid var(--borda-suave); border-radius: 12px; background: var(--bg);
   box-shadow: 0 12px 32px #0000004d; }
