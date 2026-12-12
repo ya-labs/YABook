@@ -34,6 +34,7 @@ class ClaudeAdapterTest(unittest.TestCase):
         manifest = read_json(marketplace_root(self.home) / ".claude-plugin/marketplace.json")
         self.assertEqual(manifest["plugins"][0]["source"], "./plugins/yabook")
         self.assertTrue((self.installed / MARKER).exists())
+        self.assertTrue((self.installed / "output-styles/yabook-curto.md").is_file())
 
     def test_adopts_manual_install_updates_and_noop(self):
         sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)

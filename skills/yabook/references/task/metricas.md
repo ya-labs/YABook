@@ -27,7 +27,8 @@ memória:
 - `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
   (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
   por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a
-  entrada. Cada turno fica em `tokens/AAAA-MM-<máquina>.jsonl`.
+  entrada, e `resposta`: mediana e p90 de caracteres da resposta final. Cada
+  turno fica em `tokens/AAAA-MM-<máquina>.jsonl`, só com contagens.
 - `custo_ms`: custo do próprio cálculo.
 
 O log bruto (`hook-stats.jsonl`) continua só na máquina.

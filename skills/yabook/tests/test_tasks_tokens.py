@@ -62,11 +62,12 @@ class TokensTest(unittest.TestCase):
                     inicio=tokens.offset(transcript))
         self.write("s.jsonl", [claude("new", input_tokens=2, cache_read_input_tokens=40, output_tokens=5)])
         store = type("Store", (), dict(root=root))()
-        capture._record_tokens(store, dict(machine="Casa"), "abc", turn)
+        capture._record_tokens(store, dict(machine="Casa"), "abc", turn, reply="resposta segredo")
         rows = [json.loads(line) for path in (root / "tokens").glob("*-casa.jsonl")
                 for line in path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(row["tarefa"], row["entrada"], row["cache_leitura"], row["saida"]) for row in rows],
                          [("issue-x", 2, 40, 5)])
+        self.assertEqual(rows[0]["resposta_chars"], 16)
         self.assertNotIn("segredo", json.dumps(rows))
         old = dict(turn); old.pop("inicio")
         capture._record_tokens(store, dict(machine="Casa"), "abc", old)
@@ -77,15 +78,18 @@ class TokensTest(unittest.TestCase):
         root = self.base / "dados"
         (root / "tokens").mkdir(parents=True)
         rows = [dict(ts="2026-12-11T10:00:00-03:00", sessao="a", agente="claude", tarefa="issue-x",
-                     entrada=10, cache_leitura=980, cache_escrita=10, saida=50, requisicoes=2),
+                     entrada=10, cache_leitura=980, cache_escrita=10, saida=50, requisicoes=2, resposta_chars=900),
                 dict(ts="2026-12-11T11:00:00-03:00", sessao="b", agente="codex", tarefa=None,
-                     entrada=0, cache_leitura=0, cache_escrita=0, saida=5, requisicoes=1)]
+                     entrada=0, cache_leitura=0, cache_escrita=0, saida=5, requisicoes=1, resposta_chars=300),
+                dict(ts="2026-12-11T12:00:00-03:00", sessao="b", agente="codex", tarefa=None,
+                     entrada=0, cache_leitura=0, cache_escrita=0, saida=5, requisicoes=1, resposta_chars=2000)]
         (root / "tokens" / "2026-12-casa.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
         stats = [dict(ts="2026-12-11T10:00:00", event="UserPromptSubmit", componentes=dict(regras=20))]
         summary = metrics.summarize(root, "casa", "2026-12-11", stats)["tokens"]
-        self.assertEqual((summary["turnos"], summary["sessoes"], summary["saida"]), (2, 2, 55))
+        self.assertEqual((summary["turnos"], summary["sessoes"], summary["saida"]), (3, 2, 60))
         self.assertEqual(summary["por_tarefa"]["issue-x"]["cache_leitura"], 980)
-        self.assertEqual(summary["por_tarefa"]["sem tarefa"]["saida"], 5)
+        self.assertEqual(summary["por_tarefa"]["sem tarefa"]["saida"], 10)
+        self.assertEqual(summary["resposta"], dict(n=3, mediana=900, p90=2000))
         self.assertEqual(summary["contexto_injetado_pct"], 2.0)
 
 
