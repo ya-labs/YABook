@@ -14,7 +14,8 @@ Decisões e lista de métricas em [Métricas do YABook](metricas.md).
    bloqueios e latência dos hooks, aprendizado de memória e origem espontânea ou
    pedida. Absorve o ciclo de tokens previsto antes.
 2. Painel: `yabook metricas`, aba Métricas no Tasks e definição do `plan retro`;
-   a primeira revisão roda ao fim desta onda, com marca de cobertura no PR #511.
+   a [primeira revisão](../revisoes/2026-12-12-retro.md) rodou em 12/12, do PR
+   #390 ao #560, e gerou as issues #565 a #568.
 3. Medidores: medidor por issue, tempo da issue ao merge, aderência ao fluxo,
    Size contra horas e detecção de memória usada.
 4. Efeito: memória vinculada automaticamente, ganchos de anexo e anotação e a
