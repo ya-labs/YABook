@@ -52,9 +52,9 @@ calibração do Size).
   detecção de registro usado.
 - Revisão periódica com `$yabook plan retro`, sem frequência fixa. Cada revisão
   fica em `produto/revisoes/` com a marca de cobertura (última issue e data
-  avaliadas); a próxima começa dela. A primeira marca é o PR #511. A rota e o
-  modelo são definidos na onda 2, e a primeira revisão roda ao fim dela, com
-  cerca de 2 semanas de dados; a onda 4 só automatiza o que for repetitivo.
+  avaliadas); a próxima começa dela. A rota e o modelo foram definidos na onda
+  2, e a [primeira revisão](../revisoes/2026-12-12-retro.md), de 12/12, cobriu
+  do PR #390 ao #560; a onda 4 só automatiza o que for repetitivo.
   `plan review` continua revisando a coerência de um plano.
 
 ## O que medir

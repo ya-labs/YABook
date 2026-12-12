@@ -7,8 +7,11 @@ da marca de cobertura da anterior. Rota e passos na
 
 ## Marca inicial
 
-PR #511, integrado em 11/12/2026. A primeira revisão avalia as entregas
-integradas depois dele, com cerca de 2 semanas de métricas.
+PR #390, de 03/12/2026, início da análise que originou o ciclo de métricas.
+
+## Revisões
+
+- [12/12/2026](2026-12-12-retro.md): do PR #390 ao #560.
 
 ## Modelo
 
