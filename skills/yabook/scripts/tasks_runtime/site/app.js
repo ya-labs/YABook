@@ -371,8 +371,10 @@ function cardKey(task, ref, demand) {
   if (app.view === "quadro") {
     if (ref?.number) {
       const [repository, issue] = ref.full.split("#");
+      const repo = repository.toLowerCase();
       return [
-        boardCardAction("card-codigo", `Filtrar repositório ${repository}`, () => applyBoardFilter("repositorio", repository.toLowerCase()), compactGithubCode(repository)),
+        boardHideAction("card-codigo", `Filtrar repositório ${repository}`, () => applyBoardFilter("repositorio", repo),
+          compactGithubCode(repository), "repositoriosOcultos", repo),
         boardCodeAction(task, "card-codigo", ref.full, "#" + issue),
         number ? boardCodeAction(task, "card-numero", number, number) : null,
       ];
@@ -1510,12 +1512,13 @@ function boardMachineFilter(machines) {
 }
 
 const BOARD_FILTER_DEFAULTS = {
-  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", ocultas: "[]",
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0",
+  ocultas: "[]", repositoriosOcultos: "[]",
 };
 
-function hiddenBoardTasks() {
+function hiddenBoardValues(filter) {
   try {
-    const value = JSON.parse(pref("quadro.ocultas", BOARD_FILTER_DEFAULTS.ocultas));
+    const value = JSON.parse(pref("quadro." + filter, BOARD_FILTER_DEFAULTS[filter]));
     return new Set(Array.isArray(value) ? value.filter((id) => typeof id === "string") : []);
   } catch {
     return new Set();
@@ -1523,16 +1526,20 @@ function hiddenBoardTasks() {
 }
 
 function boardCodeAction(task, className, code, content) {
-  const button = boardCardAction(className, `Pesquisar ${code}`, () => searchBoard(code), content);
+  return boardHideAction(className, `Pesquisar ${code}`, () => searchBoard(code), content, "ocultas", task.id);
+}
+
+function boardHideAction(className, title, action, content, filter, value) {
+  const button = boardCardAction(className, title, action, content);
   const openMenu = (event) => {
     event.preventDefault();
     event.stopPropagation();
     document.getElementById("menu-codigo-tarefa")?.remove();
     const hide = h("button", { type: "button", class: "botao", onclick: () => {
-      const hidden = hiddenBoardTasks();
-      hidden.add(task.id);
+      const hidden = hiddenBoardValues(filter);
+      hidden.add(value);
       menu.remove();
-      applyBoardFilter("ocultas", JSON.stringify([...hidden]));
+      applyBoardFilter(filter, JSON.stringify([...hidden]));
       document.querySelector(".quadro-ocultas summary")?.focus();
     } }, "Ocultar");
     const menu = h("div", { id: "menu-codigo-tarefa", class: "menu-codigo-tarefa", popover: "auto" }, hide);
@@ -1552,25 +1559,33 @@ function boardCodeAction(task, className, code, content) {
   return button;
 }
 
-function hiddenBoardSelect(tasks) {
-  const hidden = hiddenBoardTasks();
+function hiddenBoardSelect(tasks, repositories) {
+  const hidden = hiddenBoardValues("ocultas");
+  const hiddenRepositories = hiddenBoardValues("repositoriosOcultos");
+  const count = hidden.size + hiddenRepositories.size;
   const choices = [...tasks].sort((a, b) => Number(b.nivel === "epico") - Number(a.nivel === "epico")
     || a.titulo.localeCompare(b.titulo, "pt-BR"));
   return h("details", { class: "quadro-ocultas", open: app.ocultasAberto || null,
     ontoggle: (event) => { if (event.currentTarget.isConnected) app.ocultasAberto = event.currentTarget.open; } },
-    h("summary", { class: "botao" }, hidden.size ? `Ocultas (${hidden.size})` : "Ocultar tarefas"),
+    h("summary", { class: "botao" }, count ? `Ocultos (${count})` : "Ocultar no quadro"),
     h("div", { class: "quadro-ocultas-opcoes" },
-      h("p", { id: "quadro-ocultas-ajuda" }, "As tarefas selecionadas e seus descendentes ficam ocultos. Use Ctrl ou ⌘ para alternar itens."),
+      h("p", { id: "quadro-ocultas-ajuda" }, "Oculte tarefas com seus descendentes ou repositórios inteiros. Use Ctrl ou ⌘ para alternar itens."),
       h("select", { id: "quadro-ocultas-select", multiple: true, size: 7,
-        "aria-label": "Tarefas ocultas", "aria-describedby": "quadro-ocultas-ajuda",
+        "aria-label": "Tarefas e repositórios ocultos", "aria-describedby": "quadro-ocultas-ajuda",
         onchange: (event) => {
           const scroll = event.target.scrollTop;
           app.ocultasAberto = true;
-          applyBoardFilter("ocultas", JSON.stringify([...event.target.selectedOptions].map((option) => option.value)));
+          const selected = [...event.target.selectedOptions];
+          const values = (group) => JSON.stringify(selected.filter((option) => option.dataset.filter === group).map((option) => option.value));
+          setPref("quadro.repositoriosOcultos", values("repositoriosOcultos"));
+          applyBoardFilter("ocultas", values("ocultas"));
           const select = document.getElementById("quadro-ocultas-select");
           if (select) { select.scrollTop = scroll; select.focus(); }
-        } }, choices.map((task) => h("option", { value: task.id, selected: hidden.has(task.id) },
-          [task.numero ? `@${task.numero}` : task.codigo, task.titulo].filter(Boolean).join(" · "))))));
+        } },
+        h("optgroup", { label: "Repositórios" }, [...new Set([...repositories, ...hiddenRepositories])].sort().map((repo) =>
+          h("option", { value: repo, selected: hiddenRepositories.has(repo), "data-filter": "repositoriosOcultos" }, repo))),
+        h("optgroup", { label: "Tarefas" }, choices.map((task) => h("option", { value: task.id, selected: hidden.has(task.id), "data-filter": "ocultas" },
+          [task.numero ? `@${task.numero}` : task.codigo, task.titulo].filter(Boolean).join(" · ")))))));
 }
 
 function boardCardAction(className, title, action, ...content) {
@@ -1820,7 +1835,7 @@ const VIEWS = {
         boardSelect("repositorio", "Repositório", [["", "Repositório: todos"], ...repositories.map((repo) => [repo, repo])]),
         boardSelect("pai", "Pai", [["", "Pai: todos"], ...parents.map((task) =>
           [task.id, [task.numero ? `@${task.numero}` : "", task.titulo].filter(Boolean).join(" · ")])]),
-        hiddenBoardSelect(tasks),
+        hiddenBoardSelect(tasks, repositories),
         h("select", { title: "Nível", onchange: (e) => { setPref("quadro.nivel", e.target.value); render(); } },
           [["", "Nível: todos"], ["epico", "Épicos"], ["historia", "Histórias"], ["tarefa", "Tarefas"], ["-", "Sem nível"]]
             .map(([v, n]) => h("option", { value: v, selected: v === levelFilter }, n))),
@@ -1854,12 +1869,14 @@ const VIEWS = {
       const parent = pref("quadro.pai", "");
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
-      const hiddenRoots = hiddenBoardTasks();
+      const hiddenRoots = hiddenBoardValues("ocultas");
+      const hiddenRepositories = hiddenBoardValues("repositoriosOcultos");
       const hidden = hiddenRoots.size ? descendantIds(tasks, hiddenRoots) : hiddenRoots;
       const visible = boardSearch(tasks).filter((t) => !hidden.has(t.id) && (waitingFilter !== "1" || t.aguardando) &&
         (waitingFilter !== "ocultar" || !t.aguardando) &&
         (callsFilter !== "1" || (t.tipo !== "projeto" && t.demanda)) &&
         (callsFilter !== "ocultar" || (t.tipo === "projeto" || !t.demanda)) &&
+        (!hiddenRepositories.size || !taskRepositories(t).some((repo) => hiddenRepositories.has(repo))) &&
         (!repository || taskRepositories(t).includes(repository)) &&
         (!family || (t.id !== parent && family.has(t.id))) &&
         (!machineFilter || t.maquina === machineFilter) &&
