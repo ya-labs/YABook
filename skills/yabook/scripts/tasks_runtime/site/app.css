@@ -1376,6 +1376,10 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .card-chave .card-numero { color: var(--texto-2); font-size: 11px; flex: none; opacity: .8; }
 .card-chave button { padding: 0; border: 0; background: transparent; text-align: left; font-family: inherit; cursor: pointer; }
 .card-chave button:hover { text-decoration: underline; }
+.card-chave button[aria-pressed="true"] { color: var(--link); text-decoration: underline; }
+.card-repositorio { display: inline-flex; align-items: center; min-width: 0; }
+.card-chave .card-issue { color: var(--texto); font-size: 12px; flex: none; text-decoration: none; }
+.card-chave a.card-issue:hover { color: var(--link); text-decoration: underline; }
 .card-rodape .card-sinais { flex: none; align-self: flex-start; }
 .card-meta { font-size: 12px; }
 /* A busca cede espaço aos controles; a barra quebra quando eles não cabem. */

@@ -373,10 +373,20 @@ function cardKey(task, ref, demand) {
     if (ref?.number) {
       const [repository, issue] = ref.full.split("#");
       const repo = repository.toLowerCase();
+      const active = pref("quadro.repositorio", "") === repo;
+      const repoButton = boardHideAction("card-codigo",
+        active ? `Remover filtro do repositório ${repository}` : `Filtrar repositório ${repository} com as filhas`,
+        () => applyBoardFilter("repositorio", active ? "" : repo),
+        compactGithubCode(repository), "repositoriosOcultos", repo);
+      repoButton.setAttribute("aria-pressed", String(active));
+      const url = /^[\w.-]+\/[\w.-]+$/.test(repository) && /^\d+$/.test(issue)
+        ? `https://github.com/${repository}/issues/${issue}` : null;
       return [
-        boardHideAction("card-codigo", `Filtrar repositório ${repository}`, () => applyBoardFilter("repositorio", repo),
-          compactGithubCode(repository), "repositoriosOcultos", repo),
-        boardCodeAction(task, "card-codigo", ref.full, "#" + issue),
+        h("span", { class: "card-repositorio" }, repoButton,
+          url ? h("a", { class: "card-issue", href: url, target: "_blank", rel: "noopener noreferrer",
+            title: `Abrir ${ref.full} no GitHub`, "aria-label": `Abrir ${ref.full} no GitHub`,
+            onclick: (event) => event.stopPropagation(), onkeydown: (event) => event.stopPropagation() }, "#" + issue)
+            : h("span", { class: "card-issue" }, "#" + issue)),
         number ? boardCodeAction(task, "card-numero", number, number) : null,
       ];
     }
@@ -1533,8 +1543,13 @@ function hiddenBoardValues(filter) {
   }
 }
 
+// Código no card do quadro: o primeiro clique filtra pela busca (que inclui as filhas) e o segundo a limpa.
 function boardCodeAction(task, className, code, content) {
-  return boardHideAction(className, `Pesquisar ${code}`, () => searchBoard(code), content, "ocultas", task.id);
+  const active = (app.busca || "").trim().toLowerCase() === String(code).toLowerCase();
+  const button = boardHideAction(className, active ? `Remover filtro ${code}` : `Filtrar ${code} com as filhas`,
+    () => searchBoard(active ? "" : code), content, "ocultas", task.id);
+  button.setAttribute("aria-pressed", String(active));
+  return button;
 }
 
 function boardHideAction(className, title, action, content, filter, value) {
@@ -1902,6 +1917,8 @@ const VIEWS = {
       const parent = pref("quadro.pai", "");
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
+      const repositoryFamily = repository
+        ? descendantIds(tasks, tasks.filter((t) => taskRepositories(t).includes(repository)).map((t) => t.id)) : null;
       const hiddenRoots = hiddenBoardValues("ocultas");
       const hiddenRepositories = hiddenBoardValues("repositoriosOcultos");
       const hidden = hiddenRoots.size ? descendantIds(tasks, hiddenRoots) : hiddenRoots;
@@ -1910,7 +1927,7 @@ const VIEWS = {
         (callsFilter !== "1" || (t.tipo !== "projeto" && t.demanda)) &&
         (callsFilter !== "ocultar" || (t.tipo === "projeto" || !t.demanda)) &&
         (!hiddenRepositories.size || !taskRepositories(t).some((repo) => hiddenRepositories.has(repo))) &&
-        (!repository || taskRepositories(t).includes(repository)) &&
+        (!repositoryFamily || repositoryFamily.has(t.id)) &&
         (!family || (t.id !== parent && family.has(t.id))) &&
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
