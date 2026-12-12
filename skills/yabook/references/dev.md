@@ -64,13 +64,13 @@ leia em lotes filtrados. `full` não amplia escopo nem permissões.
 
 1. Reuse workspace, branch, issue, brief e regras válidos. Se faltar workspace,
    aplique `workspace.md` e valide o remote. Inspecione via `git/checkpoint.md`.
-2. Identifique a issue pela conversa, branch ou referência. Se o próximo `dev`
-   complementar o mesmo escopo, reuse a issue e a branch, inclusive após
+2. Identifique a issue pela conversa, branch ou referência. Reutilize issue existente
+   e sua branch quando o próximo `dev` complementar o escopo, inclusive após
    `do commit & dev`.
 3. Prefira brief válido. Em pacote, use o pedido atual e preserve a issue.
 4. Consulte GitHub por lacunas de issue, vínculo, status ou branch. Se houver
    mais de uma issue plausível ou ambiguidade material, peça esclarecimento.
-5. Sem issue adequada e com escopo claro, crie-a sem `do issue` separado.
+5. Sem issue adequada e com escopo claro, crie-a sem exigir `do issue` separado.
    Confirme título, corpo, labels, responsável, Size e tarefa pelo
    `artefatos/contratos.md`. Informe a criação.
 Ajuste pontual autorizado por `bypass` ou elegível em `auto` pode dispensar issue.
