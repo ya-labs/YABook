@@ -69,6 +69,7 @@ const ICONS = {
   camadas: '<path d="m8 1.5 6.5 3.8L8 9 1.5 5.3zM2 8.5 8 12l6-3.5M2 11.5 8 15l6-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>',
   tarefa: '<rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5 8 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
   seta: '<path d="M2.5 8h10M9 4.5 12.5 8 9 11.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  descer: '<path d="M8 2.5v10M4.5 9 8 12.5 11.5 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
   editar: '<path d="m10.5 2.5 3 3M3 10l8.5-8.5 3 3L6 13l-4 1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   copiar: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3V2H2v8.5h1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   check: '<path d="m3 8 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -1232,6 +1233,8 @@ async function openTask(id, detail = null) {
       ? h("span", { title: `${recordedTime(capturado)} capturado + ${recordedTime(informado)} informado` },
           recordedTime(capturado + informado))
       : null;
+    const childCount = detail.filhos?.length || 0;
+    const childrenLabel = data.nivel === "epico" ? "Histórias" : "Itens";
     const goTo = (target, text) => h("button", { class: "link", type: "button", onclick: () => openTask(target.id) }, text || target.titulo);
     let editAction = null;
     if (editing) {
@@ -1263,7 +1266,11 @@ async function openTask(id, detail = null) {
         task.codigo && (!ref || task.codigo !== ref.full) ? h("span", { class: "selo neutro forte grande" }, icon("repo"), task.codigo) : null,
         ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.full.split("#")[0]) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
-        task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null),
+        task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null,
+        // Atalho para a lista de filhas, que fica no fim do painel.
+        childCount ? h("button", { class: "selo neutro forte grande", type: "button", title: `Ir para ${childrenLabel.toLowerCase()}`,
+          onclick: () => document.getElementById("painel-filhos")?.scrollIntoView({ behavior: "smooth", block: "start" }) },
+          icon("descer"), `${childrenLabel} (${childCount})`) : null),
       h("div", { class: "painel-colunas" },
         h("div", { class: "painel-principal" },
           h("div", { class: "comentario" },
@@ -1277,10 +1284,11 @@ async function openTask(id, detail = null) {
                     data.relatorio_conclusao, "Nenhum relatório registrado.") : null,
               data.proximo_passo ? h("div", { class: "proximo-destaque" }, h("h3", {}, icon("seta"), "Próximo passo"), h("p", {}, data.proximo_passo)) : null,
               detail.body ? h("details", { class: "historico-agente" }, h("summary", {}, icon("historico"), "Histórico do agente"), h("div", { class: "markdown" }, taskDocument(detail.body))) : null)),
-          detail.filhos && detail.filhos.length ? h("div", { class: "caixa" },
-            h("header", {}, h("h3", {}, data.nivel === "epico" ? "Histórias" : "Itens"),
+          childCount ? h("div", { class: "caixa", id: "painel-filhos" },
+            h("header", {}, h("h3", {}, childrenLabel),
               epic && data.nivel === "epico" ? h("span", { class: "direita" }, segments(epic.concluidas, epic.historias)) : null),
-            detail.filhos.map((child) => h("div", { class: "linha-caixa" }, stateIcon(child), goTo(child),
+            detail.filhos.map((child) => h("div", { class: "linha-caixa" }, stateIcon(child),
+              goTo(child, [child.numero ? `@${child.numero}` : null, child.titulo].filter(Boolean).join(" · ")),
               h("span", { class: "selo neutro" }, h("span", { class: `status papel-${roleOf(child.coluna)}` }), columnName(child.coluna))))) : null,
           detail.complemento ? h("section", { class: "comentario documento-confidencial" }, h("header", {}, icon("cadeado"), h("strong", {}, "Complemento confidencial"), h("span", { class: "vazio" }, " · só nesta máquina")),
             h("div", { class: "comentario-corpo markdown" }, markdown(detail.complemento))) : null,
@@ -2778,6 +2786,7 @@ function shortcutIconLegend() {
     ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],
     ["cadeado", "Informação confidencial"], ["pergunta", "Pergunta ou pendência"],
     ["seta", "Próximo passo"], ["seta", "Rodada de ajustes", "legenda-retorno"],
+    ["descer", "Ir para as filhas no card aberto"],
     ["ficha", "Prazo no card ou tempo de espera"], ["calendario", "Data ou prazo"],
   ];
   const states = [
