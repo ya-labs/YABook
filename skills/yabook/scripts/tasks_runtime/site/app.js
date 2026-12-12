@@ -1601,6 +1601,20 @@ function saveBoardFilter(name) {
   return true;
 }
 
+// Clique no atalho ativo desfaz o filtro: volta ao estado anterior à aplicação ou, sem ele, aos padrões.
+function toggleSavedBoardFilter(saved) {
+  const current = currentBoardFilter();
+  if (sameBoardFilter(saved, current)) {
+    const previous = app.filtroSalvoAnterior?.nome === saved.nome ? app.filtroSalvoAnterior.estado : null;
+    app.filtroSalvoAnterior = null;
+    applySavedBoardFilter(previous && !sameBoardFilter(saved, previous) ? previous
+      : { filtros: {}, contexto: current.contexto, busca: "" });
+    return;
+  }
+  app.filtroSalvoAnterior = { nome: saved.nome, estado: current };
+  applySavedBoardFilter(saved);
+}
+
 function applySavedBoardFilter(saved) {
   for (const [name, value] of Object.entries(BOARD_FILTER_DEFAULTS)) {
     const chosen = saved.filtros?.[name];
@@ -1615,6 +1629,43 @@ function removeSavedBoardFilter(nome) {
   render();
 }
 
+// Filtros diferentes do padrão, sempre visíveis como chips; o X restaura só aquele filtro.
+function activeBoardFilters(estado) {
+  const value = (name) => pref("quadro." + name, BOARD_FILTER_DEFAULTS[name]);
+  const tasks = work(estado), byId = new Map(tasks.map((task) => [task.id, task]));
+  const named = (id) => {
+    const task = byId.get(id) || estado.epicos?.find((epic) => epic.id === id);
+    return task ? [task.numero ? `@${task.numero}` : "", task.titulo].filter(Boolean).join(" ") : id;
+  };
+  const reset = (name) => () => applyBoardFilter(name, BOARD_FILTER_DEFAULTS[name]);
+  const chips = [];
+  const add = (label, remove) => chips.push({ label, remove });
+  const machine = boardMachineFilter(boardMachines(estado));
+  if (machine) add(`Máquina: ${machine}`, reset("maquina"));
+  if (value("epico")) add(value("epico") === "-" ? "Sem épico" : `Épico: ${named(value("epico"))}`, reset("epico"));
+  if (value("repositorio")) add(`Repositório: ${value("repositorio")}`, reset("repositorio"));
+  if (value("pai")) add(`Pai: ${named(value("pai"))}`, reset("pai"));
+  const levels = { epico: "Épicos", historia: "Histórias", tarefa: "Tarefas", "-": "Sem nível" };
+  if (value("nivel")) add(`Nível: ${levels[value("nivel")] || value("nivel")}`, reset("nivel"));
+  if (value("arquivadas") === "1") add("Com arquivadas", reset("arquivadas"));
+  const modes = { 1: "Só", ocultar: "Sem" };
+  if (modes[value("chamados")]) add(`${modes[value("chamados")]} chamados`, reset("chamados"));
+  if (modes[value("aguardando")]) add(`${modes[value("aguardando")]} aguardando`, reset("aguardando"));
+  const hidden = hiddenBoardValues("ocultas").size, hiddenRepos = hiddenBoardValues("repositoriosOcultos").size;
+  if (hidden) add(`${hidden} card${hidden > 1 ? "s" : ""} oculto${hidden > 1 ? "s" : ""}`, reset("ocultas"));
+  if (hiddenRepos) add(`${hiddenRepos} repositório${hiddenRepos > 1 ? "s" : ""} oculto${hiddenRepos > 1 ? "s" : ""}`, reset("repositoriosOcultos"));
+  const query = (app.busca || "").trim();
+  if (query) add(`Busca: ${query}`, () => searchBoard(""));
+  return chips;
+}
+
+function activeFilterChips(estado) {
+  return activeBoardFilters(estado).map(({ label, remove }) => h("span", { class: "filtro-ativo-chip", title: label },
+    h("span", { class: "filtro-ativo-rotulo" }, label),
+    h("button", { type: "button", class: "filtro-ativo-remover", title: `Remover ${label}`, "aria-label": `Remover filtro ${label}`,
+      onclick: remove }, "×")));
+}
+
 function boardContextControl() {
   const current = boardContext();
   return BOARD_CONTEXTS.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao",
@@ -1625,8 +1676,8 @@ function boardContextControl() {
 function savedFilterChips() {
   const current = currentBoardFilter();
   return savedBoardFilters().map((saved) => h("span", { class: "filtro-salvo" + (sameBoardFilter(saved, current) ? " ativo" : "") },
-    h("button", { type: "button", class: "filtro-salvo-aplicar", title: `Aplicar o filtro ${saved.nome}`,
-      "aria-pressed": String(sameBoardFilter(saved, current)), onclick: () => applySavedBoardFilter(saved) }, icon("filtro"), saved.nome),
+    h("button", { type: "button", class: "filtro-salvo-aplicar", title: sameBoardFilter(saved, current) ? `Desativar o filtro ${saved.nome}` : `Aplicar o filtro ${saved.nome}`,
+      "aria-pressed": String(sameBoardFilter(saved, current)), onclick: () => toggleSavedBoardFilter(saved) }, icon("filtro"), saved.nome),
     h("button", { type: "button", class: "filtro-salvo-excluir", title: `Excluir o filtro ${saved.nome}`,
       "aria-label": `Excluir o filtro ${saved.nome}`, onclick: () => removeSavedBoardFilter(saved.nome) }, "×")));
 }
@@ -2858,6 +2909,12 @@ async function render() {
   if (context) {
     context.hidden = name !== "quadro";
     fill(context, name === "quadro" ? boardContextControl() : []);
+  }
+  const activeRow = document.getElementById("filtros-ativos");
+  if (activeRow) {
+    const chips = name === "quadro" ? activeFilterChips(estado) : [];
+    activeRow.hidden = !chips.length;
+    fill(activeRow, chips);
   }
   if (saved) {
     const chips = name === "quadro" ? savedFilterChips() : [];

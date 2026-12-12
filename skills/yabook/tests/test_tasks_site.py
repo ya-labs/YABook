@@ -637,6 +637,38 @@ process.stdout.write(JSON.stringify(rows));
             dict(text="fora.md · só na máquina trabalho", buttons=[["Baixar", True]]),
             dict(text="antigo.md · base confidencial de outra máquina", buttons=[["Baixar", True]])])
 
+    def test_active_board_filters_are_listed_and_removable(self):
+        script = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+const store = {};
+const ctx = vm.createContext({window:{addEventListener(){}}, console, clearTimeout(){}, setTimeout(){},
+  localStorage:{getItem:k => k in store ? store[k] : null, setItem:(k, v) => { store[k] = String(v); }},
+  document:{querySelector(){return null;}, addEventListener(){}, getElementById(){return {value:""};},
+    createElement(){return {style:{}, setAttribute(){}};}}});
+vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),ctx);
+vm.runInContext("render = () => {}; app.busca = '';", ctx);
+const estado = {tarefas: [{id: "e1", numero: 291, titulo: "Medir", tipo: "issue", maquina: "casa"},
+  {id: "p1", numero: 5, titulo: "Pai", tipo: "tarefa", maquina: "trabalho"}], epicos: [{id: "e1", numero: 291, titulo: "Medir"}]};
+ctx.estado = estado;
+const run = code => vm.runInContext(code, ctx);
+const labels = () => run("activeBoardFilters(estado).map(f => f.label)");
+const result = {vazio: labels()};
+run(`setPref('quadro.epico', 'e1'); setPref('quadro.pai', 'p1'); setPref('quadro.aguardando', '1');
+  setPref('quadro.chamados', 'ocultar'); setPref('quadro.ocultas', '["x","y"]'); setPref('quadro.maquina', 'casa'); app.busca = '@291'`);
+result.cheio = labels();
+run("activeBoardFilters(estado).find(f => f.label === 'Só aguardando').remove()");
+result.semAguardando = labels();
+process.stdout.write(JSON.stringify(result));
+"""
+        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = json.loads(result.stdout)
+        self.assertEqual(actual["vazio"], [])
+        self.assertEqual(actual["cheio"], ["Máquina: casa", "Épico: @291 Medir", "Pai: @5 Pai", "Sem chamados",
+                                           "Só aguardando", "2 cards ocultos", "Busca: @291"])
+        self.assertNotIn("Só aguardando", actual["semAguardando"])
+        self.assertEqual(len(actual["semAguardando"]), 6)
+
     def test_board_context_and_saved_filters(self):
         script = r"""
 const fs = require("node:fs"), vm = require("node:vm");
@@ -661,6 +693,13 @@ result.salvos = run("savedBoardFilters().map(item => item.nome)");
 run("applySavedBoardFilter(savedBoardFilters()[0])");
 result.aplicado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("app.busca")];
 result.igual = run("sameBoardFilter(savedBoardFilters()[0], currentBoardFilter())");
+run("setPref('quadro.contexto', ''); setPref('quadro.aguardando', '0'); setPref('quadro.nivel', 'epico'); app.busca = ''");
+run("toggleSavedBoardFilter(savedBoardFilters()[0])");
+result.ligado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("pref('quadro.nivel', '')")];
+run("toggleSavedBoardFilter(savedBoardFilters()[0])");
+result.desligado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("pref('quadro.nivel', '')"), run("app.busca")];
+run("app.filtroSalvoAnterior = null; applySavedBoardFilter(savedBoardFilters()[0]); toggleSavedBoardFilter(savedBoardFilters()[0])");
+result.semAnterior = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("app.busca")];
 run("storeBoardFilters(savedBoardFilters().filter(item => item.nome !== 'esperando'))");
 result.vazio = run("savedBoardFilters().length");
 store["yabook.quadro.salvos"] = "não é json";
@@ -671,7 +710,8 @@ process.stdout.write(JSON.stringify(result));
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), dict(
             trabalho=True, pessoal=True, tudo=True, invalido="", salvos=["esperando"],
-            aplicado=["trabalho", "1", "@291"], igual=True, vazio=0, corrompido=0))
+            aplicado=["trabalho", "1", "@291"], igual=True, vazio=0, corrompido=0,
+            ligado=["trabalho", "1", ""], desligado=["", "0", "epico", ""], semAnterior=["trabalho", "0", ""]))
 
     def test_attachment_draft_sends_edits_before_new_uploads(self):
         script = r"""
