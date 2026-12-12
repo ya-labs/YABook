@@ -76,6 +76,7 @@ const ICONS = {
   copiar: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3V2H2v8.5h1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   check: '<path d="m3 8 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   alerta: '<path d="m8 1.8 6.4 11.4H1.6zM8 6v3M8 11v.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
+  grafico: '<path d="M2 14h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4.25 11.5V8M8 11.5V4M11.75 11.5V6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   alvo: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.8" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   laptop: '<rect x="3" y="2.5" width="10" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1 13h14M5 10.5 4 13m7-2.5 1 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   livro: '<path d="M8 3.2C5 1.5 2 2.5 2 2.5v11s3-1 6 .7c3-1.7 6-.7 6-.7v-11s-3-1-6 .7zm0 0v11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
@@ -2405,11 +2406,81 @@ const VIEWS = {
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
   },
+  metricas: {
+    titulo: "Métricas",
+    descricao: "Tarefas, memória, plugin, tokens e comandos, somados dos resumos diários de cada máquina.",
+    icone: "grafico",
+    async render() {
+      const days = pref("metricas.dias", "7");
+      const machine = pref("metricas.maquina", "");
+      let data;
+      try {
+        data = await api(`/api/metricas?dias=${days}&maquina=${encodeURIComponent(machine)}`);
+      } catch (error) {
+        return emptyState("Métricas indisponíveis", error.message === "Indisponível na cópia estática"
+          ? "As métricas aparecem só no painel local do Tasks." : error.message);
+      }
+      const fmtNum = (value) => Number(value).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+      const num = (value) => value == null ? "—" : value >= 1e6 ? fmtNum(value / 1e6) + " mi" : value >= 1e3 ? fmtNum(value / 1e3) + " mil" : fmtNum(value);
+      const pct = (value) => value == null ? "—" : Math.round(value * 100) + "%";
+      const ms = (value) => value >= 1000 ? fmtNum(value / 1000) + " s" : fmtNum(Math.round(value)) + " ms";
+      const stat = (label, value, hint) => h("div", { class: "metrica-numero", title: hint || "" }, h("strong", {}, value), h("span", {}, label));
+      const bars = (title, items, empty) => {
+        const peak = Math.max(1, ...items.map((item) => item.total));
+        return h("div", { class: "metrica-lista" }, h("h3", {}, title), items.length
+          ? h("ol", {}, items.map((item) => h("li", {},
+            h("span", { class: "metrica-nome", title: item.nome }, item.nome),
+            h("span", { class: "metrica-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.round(item.total / peak * 100)}%` })),
+            h("span", { class: "metrica-valor" }, num(item.total)))))
+          : h("p", { class: "vazio" }, empty || "Nada no período."));
+      };
+      const card = (title, iconName, ...children) => h("section", { class: "metrica-cartao" }, h("h2", {}, icon(iconName), title), ...children);
+      const select = (label, key, value, options) => h("label", {}, label + " ", h("select", { onchange: (e) => { setPref(key, e.target.value); render(); } },
+        options.map(([v, n]) => h("option", { value: v, selected: v === value }, n))));
+      const { tarefas, memoria, plugin, tokens, comandos } = data;
+      const origins = Object.entries(tarefas.origem);
+      const latency = Object.entries(plugin.latencia_ms).filter(([name]) => ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"].includes(name));
+      const learned = memoria.aprendizado;
+      app.contagem = data.dias;
+      return h("section", { class: "metricas" },
+        h("div", { class: "filtros" },
+          select("Período", "metricas.dias", days, [["7", "7 dias"], ["14", "14 dias"], ["30", "30 dias"], ["90", "90 dias"]]),
+          select("Máquina", "metricas.maquina", machine, [["", "Todas"], ...data.maquinas_disponiveis.map((m) => [m, m])]),
+          h("span", {}, data.dias ? `${data.dias} ${data.dias === 1 ? "dia" : "dias"} com dados, de ${fmtDate(data.de)} a ${fmtDate(data.ate)}` : "")),
+        !data.dias ? emptyState("Sem métricas no período", "Os resumos diários aparecem ao fim dos turnos com o hook do YABook ativo.")
+          : h("div", { class: "metricas-grade" },
+            card("Tarefas", "tarefa",
+              h("div", { class: "metrica-numeros" }, stat("horas capturadas", fmtNum(tarefas.horas)), stat("rodadas", num(tarefas.rodadas))),
+              bars("Ações no quadro", tarefas.acoes),
+              h("div", { class: "metrica-lista" }, h("h3", {}, "Pedidas × espontâneas"), origins.length
+                ? h("ul", {}, origins.map(([kind, values]) => h("li", {}, h("span", { class: "metrica-nome" }, kind),
+                  h("span", { class: "metrica-valor" }, `${values.pedida || 0} pedidas · ${values.espontanea || 0} espontâneas`))))
+                : h("p", { class: "vazio" }, "Nenhum anexo, anotação, link ou reestimativa."))),
+            card("Memória", "camadas",
+              h("div", { class: "metrica-numeros" }, stat("registros injetados", num(memoria.injetados)), stat("usados", num(memoria.usados)),
+                stat("taxa de uso", pct(memoria.taxa_de_uso)), stat("prompts com memória", `${num(memoria.prompts_com_memoria)}/${num(memoria.prompts)}`)),
+              h("div", { class: "metrica-numeros" }, stat("aprendizados aplicados", num(learned.aplicadas)), stat("descartados", num(learned.descartadas)),
+                stat("automáticos", num(learned.por_modo.automatico || 0)), stat("pedidos", num(learned.por_modo.pedido || 0)))),
+            card("Plugin", "cadeado",
+              h("div", { class: "metrica-numeros" }, stat("eventos do hook", num(plugin.eventos)), stat("erros", num(plugin.erros)),
+                ...latency.map(([name, v]) => stat(`p95 ${name}`, ms(v.p95), `p50 ${ms(v.p50)} em ${v.n} execuções`))),
+              bars("Bloqueios por regra", plugin.bloqueios, "Nenhum bloqueio."),
+              bars("Liberados logo depois", plugin.liberados, "Nenhum bloqueio liberado.")),
+            card("Tokens", "alvo",
+              h("div", { class: "metrica-numeros" }, stat("turnos", num(tokens.turnos)), stat("requisições", num(tokens.requisicoes)),
+                stat("cache lido", num(tokens.cache_leitura)), stat("saída", num(tokens.saida)),
+                stat("contexto injetado", tokens.contexto_injetado_pct == null ? "—" : tokens.contexto_injetado_pct.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "%", "Estimativa do contexto injetado sobre a entrada real")),
+              bars("Por tarefa", tokens.por_tarefa.map((item) => ({ nome: (app.estado.tarefas.find((t) => t.id === item.nome) || {}).titulo || item.nome, total: item.total })))),
+            card("Comandos", "editar",
+              h("div", { class: "metrica-numeros" }, stat("usos", num(comandos.total))),
+              bars("Mais usados", comandos.mais_usados, "Nenhum comando $yabook no período."))));
+    },
+  },
 };
 const NAV_GROUPS = [
   { titulo: "Trabalho", visoes: ["quadro", "epicos"] },
   { titulo: "Planejamento", visoes: ["prazos", "perguntas"] },
-  { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico"] },
+  { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico", "metricas"] },
 ];
 const ORDER = NAV_GROUPS.flatMap((group) => group.visoes);
 
@@ -2666,7 +2737,7 @@ async function render() {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = effectiveState();

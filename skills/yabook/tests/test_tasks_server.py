@@ -168,6 +168,21 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(self.get_json(path)[0], 200)
         self.assertEqual(len(self.get_json("/api/semana?data=2026-11-11")[1]["dias"]), 7)
 
+    def test_metrics_route_filters_machine_and_lists_machines(self):
+        import datetime
+        today = datetime.date.today().isoformat()
+        folder = self.store.root / "metricas"
+        folder.mkdir(exist_ok=True)
+        for machine, minutes in (("casa", 60), ("trabalho", 120)):
+            (folder / (today[:7] + "-" + machine + ".jsonl")).write_text(json.dumps(dict(
+                dia=today, maquina=machine, tarefas=dict(minutos=minutes), hook={}, memoria={})) + "\n", encoding="utf-8")
+        status, data = self.get_json("/api/metricas?dias=7")
+        self.assertEqual(status, 200)
+        self.assertEqual((data["tarefas"]["horas"], data["maquinas_disponiveis"]), (3.0, ["casa", "trabalho"]))
+        data = self.get_json("/api/metricas?dias=7&maquina=trabalho")[1]
+        self.assertEqual((data["tarefas"]["horas"], data["maquina"]), (2.0, "trabalho"))
+        self.assertEqual(self.get_json("/api/metricas?dias=x")[0], 400)
+
     def test_rejected_post_reads_the_body_before_answering(self):
         # Fechar o socket com corpo não lido envia RST e o cliente perde o 403.
         body = {"texto": "a" * 500_000}

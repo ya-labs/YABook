@@ -196,6 +196,15 @@ class Board:
             entry["pendente"] = entry["id"] in pending
         return dict(total=len(entries), pendentes=len(pending), eventos=list(reversed(shown)))
 
+    def metrics(self, days=7, machine=None):
+        """Agregado do painel de métricas (o mesmo do `yabook metricas`) e as máquinas com resumos."""
+        from . import metrics, panel
+        days = max(1, min(int(days), 366))
+        files = (self.store.root / "metricas").glob("*.jsonl")
+        machines = sorted({path.stem[8:] for path in files if len(path.stem) > 8})
+        result = panel.build(metrics.read(self.store.root, days, machine or None))
+        return dict(result, periodo=days, maquina=machine or "", maquinas_disponiveis=machines)
+
     # Exportação -------------------------------------------------------------
     def export(self, output):
         """Página única somente leitura com os dados embutidos, sem servidor."""
@@ -311,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = estimate.compare(self.board.store)
                 result["regras"] = calibration.rules(self.board.store)
                 return self._send(HTTPStatus.OK, result)
+            if url.path == "/api/metricas":
+                return self._send(HTTPStatus.OK, self.board.metrics(query.get("dias", 7), query.get("maquina")))
             if url.path == "/api/historico":
                 return self._send(HTTPStatus.OK, self.board.history(int(query.get("limite", 200))))
             if url.path == "/api/stream":

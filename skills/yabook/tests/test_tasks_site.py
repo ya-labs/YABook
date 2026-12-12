@@ -240,8 +240,8 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
         self.assertEqual(self.evaluate("ORDER", []),
-                         ["quadro", "epicos", "prazos", "perguntas", "semana", "ficha", "historico"])
-        for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"),
+                         ["quadro", "epicos", "prazos", "perguntas", "semana", "ficha", "historico", "metricas"])
+        for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Métricas"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
                 expression = 'globalThis.location = {hash: ' + json.dumps("#" + route) + '}; VIEWS[currentView()].titulo'
