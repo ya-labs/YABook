@@ -318,6 +318,8 @@ class Capture:
                     body = _append_log(task["body"], op["registro"]) if op.get("registro") else task["body"]
                     self.store.save(data, body, task["revision"])
                     updated.append(op["id"])
+                    if "pessoal" in op["mudancas"]:
+                        updated.extend(i for i in self.tasks.cascade_personal(data) if i not in updated)
                 if op.get("complemento"):
                     self._write_complement(op["id"], op["complemento"])
             asked = []

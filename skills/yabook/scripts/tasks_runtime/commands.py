@@ -334,7 +334,7 @@ class Tasks:
         self._event("criar", tarefa=identifier, tipo=tipo, coluna=column)
         return dict(id=identifier, revision=revision, coluna=column)
 
-    def edit(self, identifier, changes=None, unset=(), append=None, expected_revision=None):
+    def edit(self, identifier, changes=None, unset=(), append=None, expected_revision=None, *, cascade=True):
         if {"anotacoes", "anotacoes_seq", "anexos"} & set(unset):
             raise ValueError("Use os comandos de anotação e anexos para alterar materiais da tarefa")
         with self.store.lock():
@@ -415,7 +415,41 @@ class Tasks:
         result = dict(id=identifier, revision=revision, coluna=data["coluna"])
         if warning:
             result["aviso_cobertura"] = warning
+        if cascade and ("pessoal" in (changes or {}) or "pessoal" in unset):
+            propagated = self.cascade_personal(data)
+            if propagated:
+                result["pessoal_descendentes"] = propagated
         return result
+
+    def cascade_personal(self, data):
+        """Leva a marca `pessoal` da tarefa (ou a falta dela) a todos os descendentes.
+
+        Só regrava quem tem valor diferente; sem marca no ancestral, os descendentes voltam ao cálculo."""
+        value = data.get("pessoal") if isinstance(data.get("pessoal"), bool) else None
+        children = {}
+        for task in self.store.list():
+            if task["data"].get("pai"):
+                children.setdefault(task["data"]["pai"], []).append(task["data"])
+        label = ("@%s" % data["numero"]) if data.get("numero") else data["id"]
+        note = ("Pessoal: %s, herdado de %s." % ("sim" if value else "não", label) if value is not None
+                else "Pessoal volta ao cálculo, como em %s." % label)
+        updated, pending, seen = [], [data["id"]], {data["id"]}
+        with self.store.lock():
+            while pending:
+                for child in children.get(pending.pop(), []):
+                    if child["id"] in seen:  # ciclo de `pai` não trava
+                        continue
+                    seen.add(child["id"])
+                    pending.append(child["id"])
+                    current = child.get("pessoal") if isinstance(child.get("pessoal"), bool) else None
+                    if current == value:
+                        continue
+                    if value is None:
+                        self.edit(child["id"], unset=["pessoal"], append=note, cascade=False)
+                    else:
+                        self.edit(child["id"], dict(pessoal=value), append=note, cascade=False)
+                    updated.append(child["id"])
+        return updated
 
     def _start_ancestors(self, data):
         """Item que entra em andamento leva a história e o épico acima, se ainda não começaram.
