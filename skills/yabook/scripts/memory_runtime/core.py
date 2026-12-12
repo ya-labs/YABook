@@ -30,6 +30,17 @@ MANAGED = ("id", "revision", "origin")
 SECRET = re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{24,}|-----BEGIN .*PRIVATE KEY-----)")
 
 
+def machine_name():
+    """Máquina desta instalação (a do YABook Tasks, como nos arquivos por máquina), para métricas."""
+    try:
+        config = Path(os.environ.get("YABOOK_CONFIG") or "~/.config/yabook/config.json").expanduser()
+        name = ((json.loads(config.read_text(encoding="utf-8")).get("tasks") or {}).get("machine") or "")
+    except (OSError, ValueError, AttributeError):
+        name = ""
+    import socket
+    return re.sub(r"[^a-z0-9_-]+", "-", (name or socket.gethostname()).lower()).strip("-") or "local"
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -385,7 +396,7 @@ class Vault:
             affected_views += [p.relative_to(self.root).as_posix() for p in (self.root / "views/topics").glob("*.md")
                                if p.relative_to(self.root).as_posix() not in derived]
             proposal = {"id": "P-" + uuid.uuid4().hex[:16], "base_hash": digest(before),
-                        "created_at": now(), "actor": actor, "assessment": assessment,
+                        "created_at": now(), "actor": actor, "machine": machine_name(), "assessment": assessment,
                         "changes": changes, "previous": previous, "result": proposed,
                         "stale_summaries": stale, "derived_views": sorted(affected_views)}
             if proposed["metadata"] != before["metadata"]:
@@ -416,6 +427,10 @@ class Vault:
         """Descarta proposta pendente; a base canônica não muda."""
         proposal = self.proposal(identifier)
         (self.local / "proposals" / (proposal["id"] + ".json")).unlink()
+        # Registro local só para métricas: o descarte não muda a base canônica.
+        with (self.local / "descartes.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(ts=now(), proposal=proposal["id"], actor=proposal.get("actor"),
+                                         machine=proposal.get("machine") or machine_name())) + "\n")
         return {"status": "discarded", "proposal": proposal["id"]}
 
     def apply(self, identifier, approval_hash):
@@ -456,7 +471,8 @@ class Vault:
                       after=proposal["result"][c["collection"]].get(c["id"])) for c in proposal["changes"]]
         receipt = {"proposal": proposal["id"], "approval_hash": proposal["approval_hash"],
                    "created_at": proposal["created_at"],
-                   "actor": proposal["actor"], "assessment": proposal["assessment"],
+                   "actor": proposal["actor"], "machine": proposal.get("machine"),
+                   "assessment": proposal["assessment"],
                    "changes": items, "base_hash": proposal["base_hash"],
                    "result_hash": digest(proposal["result"])}
         if "previous_metadata" in proposal:

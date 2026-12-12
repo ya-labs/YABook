@@ -13,6 +13,8 @@ Cada linha traz só contagens de um dia: eventos, erros, bloqueios por regra,
 bloqueios liberados na mesma chamada até 1 h depois (`liberados`, sinal de trava
 que atrapalhou) e latência p50/p95 de cada hook; comandos `$yabook` usados (modificador, comando e
 subcomando, nunca os argumentos; pedido livre conta como `texto livre`); tokens de contexto por componente e sessões; prompts,
-registros de memória injetados e usados; eventos, minutos e rodadas do Tasks; e
+registros de memória injetados e usados; aprendizado da memória criado
+nesta máquina (aplicado por agente, gatilho e modo automático ou pedido,
+descartado e pendente); eventos, minutos e rodadas do Tasks; e
 o custo do próprio cálculo (`custo_ms`). Texto de prompt, resposta ou memória
 nunca entra. O log bruto (`hook-stats.jsonl`) continua só na máquina.

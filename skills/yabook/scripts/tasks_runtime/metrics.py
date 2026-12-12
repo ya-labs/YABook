@@ -108,13 +108,16 @@ def _tasks(root, machine, day):
     return dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas)
 
 
-def summarize(root, machine, day, stats):
+def summarize(root, machine, day, stats, memory_root=None):
     """Contagens de um dia desta máquina; `stats` é a lista de registros do hook já lidos."""
     started = time.monotonic()
     machine = events._machine(machine)
     hook, contexto, memoria = _hook(item for item in stats if _day(item.get("ts")) == day)
     summary = dict(versao=VERSION, dia=day, maquina=machine, hook=hook, contexto=contexto, memoria=memoria,
                    tarefas=_tasks(Path(root), machine, day))
+    if memory_root and Path(memory_root).expanduser().is_dir():
+        from memory_runtime.usage import learning
+        summary["memoria"]["aprendizado"] = learning(Path(memory_root).expanduser(), day, machine=machine)
     summary["custo_ms"] = round((time.monotonic() - started) * 1000, 1)
     return summary
 
@@ -138,7 +141,7 @@ def write(root, summary):
     return True
 
 
-def refresh(root, machine, stats_file, *, today=None, days=BACKFILL_DAYS, force=False):
+def refresh(root, machine, stats_file, *, today=None, days=BACKFILL_DAYS, force=False, memory_root=None):
     """Atualiza hoje e os dias recentes; no máximo uma vez a cada THROTTLE_SECONDS, salvo `force`."""
     root = Path(root)
     marker = root / "local" / "metricas.json"
@@ -155,7 +158,7 @@ def refresh(root, machine, stats_file, *, today=None, days=BACKFILL_DAYS, force=
     written = []
     for offset in range(days, -1, -1):
         day = (today - timedelta(days=offset)).isoformat()
-        summary = summarize(root, machine, day, stats)
+        summary = summarize(root, machine, day, stats, memory_root)
         if summary["hook"]["eventos"] or summary["tarefas"]["eventos"] or summary["tarefas"]["minutos"]:
             if write(root, summary):
                 written.append(day)

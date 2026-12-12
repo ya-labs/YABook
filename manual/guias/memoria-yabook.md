@@ -1278,7 +1278,8 @@ e, no fim da resposta, quais registros aparecem nela (heurística por id e termo
 do título, que pode errar).
 
 - `yabook_memory.py --root <base> usage --dias 7`: taxa de uso, tokens injetados
-  e tokens por registro útil.
+  e tokens por registro útil; `aprendizado` conta propostas aplicadas por agente,
+  gatilho, modo (automático ou pedido) e máquina, descartadas e pendentes.
 - `yabook_memory.py --root <base> eval --cases casos.json --k 3`: precisão@k,
   recall@k e acerto dos prompts sem injeção esperada. Cada caso é
   `{"prompt": "...", "esperados": ["id"], "escopo": "Org/Projeto"}`; `esperados`

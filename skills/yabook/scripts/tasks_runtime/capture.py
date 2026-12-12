@@ -635,7 +635,8 @@ def stop(cfg, config_path=None, spawn=True):
         if config_path:  # resumo diário de métricas no mesmo commit; falha nunca atrasa o turno
             try:
                 from . import metrics
-                metrics.refresh(store.root, (cfg.get("tasks") or {}).get("machine"), metrics.stats_path(config_path))
+                metrics.refresh(store.root, (cfg.get("tasks") or {}).get("machine"), metrics.stats_path(config_path),
+                                memory_root=cfg.get("memory_root"))
             except Exception:
                 pass
         if _git(store.root, "status", "--porcelain").stdout.strip():
