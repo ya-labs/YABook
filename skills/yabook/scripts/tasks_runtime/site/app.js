@@ -1671,7 +1671,7 @@ function hiddenBoardSelect(tasks, repositories) {
       if (app.ocultasAberto) list.scrollTop = app.ocultasRolagem || 0;
       if (opening) search.focus({ preventScroll: true });
     } },
-    h("summary", { class: "botao" + (count ? " ativo" : "") }, icon(count ? "olho-fechado" : "olho"),
+    h("summary", { class: "botao" + (count ? " ativo filtro-ativo" : "") }, icon(count ? "olho-fechado" : "olho"),
       "Ocultos", count ? h("span", { class: "quadro-ocultas-contagem" }, String(count)) : null),
     h("div", { class: "quadro-ocultas-opcoes", role: "dialog", "aria-label": "Ocultar no quadro" },
       h("header", { class: "quadro-ocultas-topo" },
@@ -1758,9 +1758,15 @@ function boardSearch(tasks) {
   return tasks.filter((task) => ids.has(task.id));
 }
 
+// Filtro com valor diferente do padrão: destacado e contado no botão "Filtros".
+function activeFilterClass(active) {
+  return active ? "filtro-ativo" : null;
+}
+
 function boardSelect(name, label, options) {
   const selected = pref("quadro." + name, BOARD_FILTER_DEFAULTS[name]);
-  return h("select", { "aria-label": label, onchange: (event) => applyBoardFilter(name, event.target.value) },
+  return h("select", { "aria-label": label, class: activeFilterClass(selected !== BOARD_FILTER_DEFAULTS[name]),
+    onchange: (event) => applyBoardFilter(name, event.target.value) },
     options.map(([value, title]) => h("option", { value, selected: selected === value }, title)));
 }
 
@@ -1943,22 +1949,26 @@ const VIEWS = {
       const parentIds = new Set(tasks.map((task) => task.pai));
       const parents = tasks.filter((task) => parentIds.has(task.id)).sort((a, b) => a.titulo.localeCompare(b.titulo, "pt-BR"));
       return [
-        h("select", { "aria-label": "Máquina", onchange: (e) => { setPref("quadro.maquina", e.target.value); render(); } },
+        h("select", { "aria-label": "Máquina", class: activeFilterClass(machineFilter), onchange: (e) => { setPref("quadro.maquina", e.target.value); render(); } },
           h("option", { value: "", selected: !machineFilter }, "Máquina: todas"),
           machines.map((machine) => h("option", { value: machine, selected: machine === machineFilter }, machine))),
-        h("select", { title: "Épico", onchange: (e) => { setPref("quadro.epico", e.target.value); render(); } },
+        h("select", { title: "Épico", class: activeFilterClass(epicFilter), onchange: (e) => { setPref("quadro.epico", e.target.value); render(); } },
           h("option", { value: "" }, "Épico: todos"), h("option", { value: "-", selected: epicFilter === "-" }, "Sem épico"),
           estado.epicos.map((e) => h("option", { value: e.id, selected: e.id === epicFilter }, e.titulo))),
         boardSelect("repositorio", "Repositório", [["", "Repositório: todos"], ...repositories.map((repo) => [repo, repo])]),
         boardSelect("pai", "Pai", [["", "Pai: todos"], ...parents.map((task) =>
           [task.id, [task.numero ? `@${task.numero}` : "", task.titulo].filter(Boolean).join(" · ")])]),
         hiddenBoardSelect(tasks, repositories),
-        h("select", { title: "Nível", onchange: (e) => { setPref("quadro.nivel", e.target.value); render(); } },
+        h("select", { title: "Nível", class: activeFilterClass(levelFilter), onchange: (e) => { setPref("quadro.nivel", e.target.value); render(); } },
           [["", "Nível: todos"], ["epico", "Épicos"], ["historia", "Histórias"], ["tarefa", "Tarefas"], ["-", "Sem nível"]]
             .map(([v, n]) => h("option", { value: v, selected: v === levelFilter }, n))),
-        switchInput("Arquivadas", showArchived, (e) => { setPref("quadro.arquivadas", e.target.checked ? "1" : "0"); render(); }),
+        (() => {
+          const node = switchInput("Arquivadas", showArchived, (e) => { setPref("quadro.arquivadas", e.target.checked ? "1" : "0"); render(); });
+          if (showArchived) node.classList.add("filtro-ativo");
+          return node;
+        })(),
         boardSelect("chamados", "Chamados", [["0", "Incluir chamados"], ["1", "Só chamados"], ["ocultar", "Ocultar chamados"]]),
-        h("select", { "aria-label": "Tarefas aguardando", onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
+        h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
             .map(([value, text]) => h("option", { value, selected: value === waitingFilter }, text))),
         h("select", { "aria-label": "Apresentação", title: "Quadro ou lista agrupada por etapa",
@@ -2687,6 +2697,10 @@ async function render() {
   const toggle = document.getElementById("alternar-filtros");
   if (toggle) {
     toggle.hidden = !options.length;
+    const active = document.querySelectorAll("#opcoes .filtro-ativo").length;
+    toggle.classList.toggle("filtro-ativo", active > 0);
+    toggle.querySelector(".filtros-contagem")?.remove();
+    if (active) toggle.append(h("span", { class: "filtros-contagem", title: `${active} filtro${active > 1 ? "s" : ""} ativo${active > 1 ? "s" : ""}` }, String(active)));
     toggle.onclick = () => {
       const open = document.querySelector(".barra-filtro").classList.toggle("filtros-abertos");
       toggle.setAttribute("aria-expanded", String(open));
