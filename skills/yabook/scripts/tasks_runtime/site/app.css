@@ -326,6 +326,15 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
 .quadro-atalhos-direita { right: 4px; }
 .quadro-atalhos .botao { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--bg-hover); }
 .quadro-atalhos .botao[hidden] { display: none; }
+.quadro-ocultas { position: relative; min-width: 0; }
+.quadro-ocultas summary { cursor: pointer; }
+.quadro-ocultas-opcoes { position: absolute; z-index: 4; top: calc(100% + 4px); left: 0; width: min(24rem, 82vw); padding: 8px; border: 1px solid var(--borda); border-radius: 8px; background: var(--bg); }
+.quadro-ocultas-opcoes p { margin: 0 0 6px; font-size: 12px; }
+.opcoes .quadro-ocultas-opcoes select { display: block; width: 100%; max-width: none; height: auto; }
+.menu-codigo-tarefa { position: fixed; inset: auto; margin: 0; padding: 4px; border: 1px solid var(--borda); border-radius: 8px; background: var(--bg); }
+@media (max-width: 1050px) {
+  .quadro-ocultas-opcoes { position: static; }
+}
 .conteudo > section { max-width: 1600px; margin: 0 auto; }
 h2 { font-size: 14px; font-weight: 800; line-height: 1.4; margin: 24px 0 12px; letter-spacing: -.15px; }
 h2:first-child { margin-top: 0; }

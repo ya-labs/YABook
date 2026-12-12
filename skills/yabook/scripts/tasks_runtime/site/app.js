@@ -348,7 +348,7 @@ function codeBadge(kind, code, task, tasks) {
   const content = [icon(isProject ? "camadas" : "etiqueta"), h("span", { class: "card-pai-numero" }, String(code))];
   const cls = `card-${kind}`;
   if (app.view === "quadro" && String(task.codigo) === String(code)) {
-    return boardCardAction(cls, `Pesquisar ${code}`, () => searchBoard(code), content);
+    return boardCodeAction(task, cls, code, content);
   }
   return owner && owner.id !== task.id
     ? h("button", { class: cls, type: "button", title: `${title} · Abrir ${owner.titulo}`,
@@ -373,14 +373,14 @@ function cardKey(task, ref, demand) {
       const [repository, issue] = ref.full.split("#");
       return [
         boardCardAction("card-codigo", `Filtrar repositório ${repository}`, () => applyBoardFilter("repositorio", repository.toLowerCase()), compactGithubCode(repository)),
-        boardCardAction("card-codigo", `Pesquisar ${ref.full}`, () => searchBoard(ref.full), "#" + issue),
-        number ? boardCardAction("card-numero", `Pesquisar ${number}`, () => searchBoard(number), number) : null,
+        boardCodeAction(task, "card-codigo", ref.full, "#" + issue),
+        number ? boardCodeAction(task, "card-numero", number, number) : null,
       ];
     }
     if (!code && !number) return h("span", { class: "card-codigo" }, label(task.tipo));
     return [
-      boardCardAction("card-codigo", `Pesquisar ${code || number}`, () => searchBoard(code || number), displayCode || number),
-      code && number ? boardCardAction("card-numero", `Pesquisar ${number}`, () => searchBoard(number), number) : null,
+      boardCodeAction(task, "card-codigo", code || number, displayCode || number),
+      code && number ? boardCodeAction(task, "card-numero", number, number) : null,
     ];
   }
   if (!code) return h("span", { class: "card-codigo" }, number || label(task.tipo));
@@ -1510,8 +1510,68 @@ function boardMachineFilter(machines) {
 }
 
 const BOARD_FILTER_DEFAULTS = {
-  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0",
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", ocultas: "[]",
 };
+
+function hiddenBoardTasks() {
+  try {
+    const value = JSON.parse(pref("quadro.ocultas", BOARD_FILTER_DEFAULTS.ocultas));
+    return new Set(Array.isArray(value) ? value.filter((id) => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function boardCodeAction(task, className, code, content) {
+  const button = boardCardAction(className, `Pesquisar ${code}`, () => searchBoard(code), content);
+  const openMenu = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    document.getElementById("menu-codigo-tarefa")?.remove();
+    const hide = h("button", { type: "button", class: "botao", onclick: () => {
+      const hidden = hiddenBoardTasks();
+      hidden.add(task.id);
+      menu.remove();
+      applyBoardFilter("ocultas", JSON.stringify([...hidden]));
+      document.querySelector(".quadro-ocultas summary")?.focus();
+    } }, "Ocultar");
+    const menu = h("div", { id: "menu-codigo-tarefa", class: "menu-codigo-tarefa", popover: "auto" }, hide);
+    menu.addEventListener("toggle", (toggle) => { if (toggle.newState === "closed") menu.remove(); });
+    document.body.append(menu);
+    menu.showPopover({ source: button });
+    const anchor = button.getBoundingClientRect();
+    const x = event.clientX || anchor.left, y = event.clientY || anchor.bottom;
+    menu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
+    hide.focus();
+  };
+  button.addEventListener("contextmenu", openMenu);
+  button.addEventListener("keydown", (event) => {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openMenu(event);
+  });
+  return button;
+}
+
+function hiddenBoardSelect(tasks) {
+  const hidden = hiddenBoardTasks();
+  const choices = [...tasks].sort((a, b) => Number(b.nivel === "epico") - Number(a.nivel === "epico")
+    || a.titulo.localeCompare(b.titulo, "pt-BR"));
+  return h("details", { class: "quadro-ocultas", open: app.ocultasAberto || null,
+    ontoggle: (event) => { if (event.currentTarget.isConnected) app.ocultasAberto = event.currentTarget.open; } },
+    h("summary", { class: "botao" }, hidden.size ? `Ocultas (${hidden.size})` : "Ocultar tarefas"),
+    h("div", { class: "quadro-ocultas-opcoes" },
+      h("p", { id: "quadro-ocultas-ajuda" }, "As tarefas selecionadas e seus descendentes ficam ocultos. Use Ctrl ou ⌘ para alternar itens."),
+      h("select", { id: "quadro-ocultas-select", multiple: true, size: 7,
+        "aria-label": "Tarefas ocultas", "aria-describedby": "quadro-ocultas-ajuda",
+        onchange: (event) => {
+          const scroll = event.target.scrollTop;
+          app.ocultasAberto = true;
+          applyBoardFilter("ocultas", JSON.stringify([...event.target.selectedOptions].map((option) => option.value)));
+          const select = document.getElementById("quadro-ocultas-select");
+          if (select) { select.scrollTop = scroll; select.focus(); }
+        } }, choices.map((task) => h("option", { value: task.id, selected: hidden.has(task.id) },
+          [task.numero ? `@${task.numero}` : task.codigo, task.titulo].filter(Boolean).join(" · "))))));
+}
 
 function boardCardAction(className, title, action, ...content) {
   return h("button", { type: "button", class: className, title, "aria-label": title,
@@ -1760,6 +1820,7 @@ const VIEWS = {
         boardSelect("repositorio", "Repositório", [["", "Repositório: todos"], ...repositories.map((repo) => [repo, repo])]),
         boardSelect("pai", "Pai", [["", "Pai: todos"], ...parents.map((task) =>
           [task.id, [task.numero ? `@${task.numero}` : "", task.titulo].filter(Boolean).join(" · ")])]),
+        hiddenBoardSelect(tasks),
         h("select", { title: "Nível", onchange: (e) => { setPref("quadro.nivel", e.target.value); render(); } },
           [["", "Nível: todos"], ["epico", "Épicos"], ["historia", "Histórias"], ["tarefa", "Tarefas"], ["-", "Sem nível"]]
             .map(([v, n]) => h("option", { value: v, selected: v === levelFilter }, n))),
@@ -1793,7 +1854,9 @@ const VIEWS = {
       const parent = pref("quadro.pai", "");
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
-      const visible = boardSearch(tasks).filter((t) => (waitingFilter !== "1" || t.aguardando) &&
+      const hiddenRoots = hiddenBoardTasks();
+      const hidden = hiddenRoots.size ? descendantIds(tasks, hiddenRoots) : hiddenRoots;
+      const visible = boardSearch(tasks).filter((t) => !hidden.has(t.id) && (waitingFilter !== "1" || t.aguardando) &&
         (waitingFilter !== "ocultar" || !t.aguardando) &&
         (callsFilter !== "1" || (t.tipo !== "projeto" && t.demanda)) &&
         (callsFilter !== "ocultar" || (t.tipo === "projeto" || !t.demanda)) &&
@@ -2508,6 +2571,7 @@ async function render() {
     node = prepareTables(node, name);
     boardShortcutObserver?.disconnect();
     boardShortcutObserver = null;
+    document.getElementById("menu-codigo-tarefa")?.remove();
     fill(main, node);
     const board = main.querySelector(".quadro");
     if (scroll) {

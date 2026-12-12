@@ -155,6 +155,9 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               visible("", "epico"),
               visible("", "", "equipe/produto"),
               visible("@3", "epico", "outra/produto"),
+              (prefs["yabook.quadro.ocultas"] = '["historia","outra"]', visible("")),
+              visible("@3"),
+              (prefs["yabook.quadro.ocultas"] = '["outra"]', visible("").sort()),
             ]
         """, tasks)
         self.assertEqual(actual, [
@@ -164,6 +167,9 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             ["historia", "filha", "neta"],
             ["historia", "filha"],
             ["filha"],
+            ["epico"],
+            [],
+            ["epico", "filha", "historia", "neta"],
         ])
 
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
