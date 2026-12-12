@@ -60,7 +60,8 @@ o [fluxo de retorno](task/retornos.md) sem nova confirmação.
 
 [Hierarquia](task/epicos.md): épicos agrupam épicos ou histórias, histórias
 agrupam tarefas. `pessoal` infere pela cadeia se não houver marcação explícita;
-`--unset pessoal` volta ao cálculo. Iniciativa pessoal exibe a issue própria.
+`--unset pessoal` volta ao cálculo. Marcar ou desmarcar `pessoal` (quadro, `edit`
+ou captura) aplica o mesmo a todos os descendentes. Iniciativa pessoal exibe a issue própria.
 
 Dependência entre tarefas do quadro: `task edit @n --depende-de @outra`
 (repetível), `--remover-dependencia @outra` ou `--unset dependencias`. `task show`
