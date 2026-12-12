@@ -1278,11 +1278,7 @@ async function openTask(id, detail = null) {
         task.codigo && (!ref || task.codigo !== ref.full) ? h("span", { class: "selo neutro forte grande" }, icon("repo"), task.codigo) : null,
         ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.full.split("#")[0]) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
-        task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null,
-        // Atalho para a lista de filhas, que fica no fim do painel.
-        childCount ? h("button", { class: "selo neutro forte grande", type: "button", title: `Ir para ${childrenLabel.toLowerCase()}`,
-          onclick: () => document.getElementById("painel-filhos")?.scrollIntoView({ behavior: "smooth", block: "start" }) },
-          icon("descer"), `${childrenLabel} (${childCount})`) : null),
+        task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null),
       h("div", { class: "painel-colunas" },
         h("div", { class: "painel-principal" },
           h("div", { class: "comentario" },
@@ -1296,6 +1292,11 @@ async function openTask(id, detail = null) {
                     data.relatorio_conclusao, "Nenhum relatório registrado.") : null,
               data.proximo_passo ? h("div", { class: "proximo-destaque" }, h("h3", {}, icon("seta"), "Próximo passo"), h("p", {}, data.proximo_passo)) : null,
               detail.body ? h("details", { class: "historico-agente" }, h("summary", {}, icon("historico"), "Histórico do agente"), h("div", { class: "markdown" }, taskDocument(detail.body))) : null)),
+          // Atalho fixo no rodapé enquanto a lista de filhas está fora da tela.
+          childCount ? h("div", { class: "ir-filhos" },
+            h("button", { class: "ir-filhos-botao", type: "button", title: `Ir para ${childrenLabel.toLowerCase()}`,
+              onclick: () => document.getElementById("painel-filhos")?.scrollIntoView({ behavior: "smooth", block: "start" }) },
+              `${childrenLabel} (${childCount})`, h("span", { class: "ir-filhos-seta" }, icon("descer")))) : null,
           childCount ? h("div", { class: "caixa", id: "painel-filhos" },
             h("header", {}, h("h3", {}, childrenLabel),
               epic && data.nivel === "epico" ? h("span", { class: "direita" }, segments(epic.concluidas, epic.historias)) : null),
@@ -1338,6 +1339,7 @@ async function openTask(id, detail = null) {
             })()),
           !SNAPSHOT && !editing && task.tipo !== "pergunta" ? taskMemories(detail) : null,
           !SNAPSHOT && task.tipo !== "pergunta" ? taskMaterials(detail, editing) : null)));
+    watchChildList(panel);
     panel.setAttribute("aria-busy", "false");
     focusPanel();
   } catch (error) {
@@ -1345,6 +1347,16 @@ async function openTask(id, detail = null) {
     showPanel(h("h2", {}, "Não foi possível abrir a tarefa"), h("p", { class: "aviso erro", role: "alert" }, error.message),
       h("button", { class: "botao", type: "button", onclick: () => openTask(id) }, "Tentar novamente"));
   }
+}
+
+// Esconde o atalho para as filhas quando a própria lista já aparece na tela.
+function watchChildList(panel) {
+  app.filhosObserver?.disconnect();
+  const jump = panel.querySelector(".ir-filhos");
+  const list = panel.querySelector("#painel-filhos");
+  if (!jump || !list || typeof IntersectionObserver !== "function") return;
+  app.filhosObserver = new IntersectionObserver(([entry]) => jump.classList.toggle("oculto", entry.isIntersecting), { threshold: 0.05 });
+  app.filhosObserver.observe(list);
 }
 
 function panelHeader(title, action = null) {
