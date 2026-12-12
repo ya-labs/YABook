@@ -110,6 +110,21 @@ class CaptureTest(unittest.TestCase):
         self.tasks.answer(own, "Confirmada")
         self.assertNotIn("Janela da Infra?", capture.session_start(self.cfg, "s1"))
 
+    def test_session_start_lists_missing_size_and_epic_context_whole(self):
+        epic = self.tasks.add("issue", "Medir o efeito das melhorias", nivel="epico", size=5)["id"]
+        for index in range(2):
+            self.tasks.add("issue", "Filha %d" % index, pai=epic, size=1)
+        for index in range(30):
+            self.tasks.add("tarefa", "Tarefa sem size número %02d com um título bem comprido" % index)
+        text = capture.session_start(self.cfg, "s1")
+        self.assertLessEqual(len(text), capture.SESSION_LIMIT)
+        self.assertTrue(text.endswith(capture.RULES))
+        line = next(item for item in text.splitlines() if item.startswith("Sem size"))
+        self.assertRegex(line, r"@\d+ Tarefa sem size número 00")
+        self.assertRegex(line, r"\(\+\d+ em task review\)$")
+        self.assertIn("Contexto de épico", text)
+        self.assertRegex(text, r"@\d+ Medir o efeito das melhorias \(ausente\)")
+
     def test_session_start_lists_suggestion_questions_deadlines_and_events(self):
         self.tasks.add("demanda", "Ajustar limite", demanda="1001", coluna="andamento", prazo="hoje")
         self.tasks.ask("Qual coluna usar?")
@@ -119,10 +134,10 @@ class CaptureTest(unittest.TestCase):
         text = capture.session_start(self.cfg, "s1")
         self.assertIn("Tarefa ativa sugerida: demanda-1001", text)
         self.assertIn("Perguntas abertas", text)
-        self.assertIn("Prazos: demanda-1001", text)
+        self.assertRegex(text, r"Prazos: @\d+ Ajustar limite \[1001\]")
         self.assertIn("pendentes (12)", text)
         self.assertIn("task analyze", text)
-        self.assertLessEqual(len(text), 1500)
+        self.assertLessEqual(len(text), capture.SESSION_LIMIT)
         for _ in range(2):
             notice = capture.prompt(self.cfg, "s1", WHEN)
             self.assertIn(ids[0] + " ", notice)

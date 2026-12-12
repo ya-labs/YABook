@@ -920,6 +920,7 @@ def tasks_issue_flow(event, session):
             script = Path(__file__).with_name("yabook_tasks.py")
             spawn_background([sys.executable, str(script), "--config", str(config_path()), "issue", "--pr", merge.group(1),
                               "--repo-dir", cwd])
+            notice = merged_epic_notice(store, tasks_cfg, cwd, merge.group(1))
         if PR_CREATE.search(command):
             output = str((event.get("tool_response") or {}).get("stdout", "")) if isinstance(event.get("tool_response"), dict) else ""
             url = re.search(r"https://github\.com/\S+/pull/\d+", output)
@@ -953,6 +954,22 @@ def tasks_issue_flow(event, session):
         record_stats("tasks.issue", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return "YABook Tasks: falha ao processar a issue; confira a configuração e os registros antes de continuar."
     return notice
+
+
+def merged_epic_notice(store, tasks_cfg, cwd, number):
+    """Lembra de revisar o contexto do épico quando a tarefa do PR integrado é filha de um épico."""
+    from tasks_runtime import epic_context, issueflow
+    from tasks_runtime.commands import Tasks
+    ref = issueflow.ref_from_branch(cwd)
+    task = issueflow.find(store, ref) if ref else None
+    if task is None:
+        repo = issueflow.repo_of(cwd)
+        marker = re.compile(r"github\.com/%s/pull/%s\b" % (re.escape(repo), number), re.I) if repo else None
+        task = next((item for item in store.list() if marker and marker.search(item["body"])), None)
+    if task is None:
+        return ""
+    index = {item["data"]["id"]: item["data"] for item in store.list()}
+    return epic_context.review_notice(task["data"], index, Tasks(store, tasks_cfg).roles())
 
 
 def tasks_followed(command, session):

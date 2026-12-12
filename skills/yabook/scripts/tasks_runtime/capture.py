@@ -244,6 +244,63 @@ def suggest(store, session):
     return None
 
 
+SESSION_LIMIT = 2500  # as regras fixas ocupam cerca de 1.100 caracteres
+MORE = " (+%d em task review)"
+MORE_RE = re.compile(r" \(\+(\d+) em task review\)$")
+CONTEXT_STATES = {"ausente": "ausente", "sem_data": "sem data", "desatualizado": "desatualizado"}
+
+
+def _short(task):
+    """Rótulo compacto para listas: número do card e título curto."""
+    if not task.get("numero"):
+        return _label(task)
+    title = _clip(task["titulo"], 60)
+    codes = [task[k] for k in ("demanda", "projeto") if task.get(k)]
+    return "@%s %s%s" % (task["numero"], title, (" [" + "/".join(codes) + "]") if codes else "")
+
+
+def _clip(text, size):
+    return text if len(text) <= size else text[:size - 1].rstrip() + "…"
+
+
+def _context_label(epic):
+    state = CONTEXT_STATES.get(epic["estado"], epic["estado"])
+    if epic.get("dias"):
+        state += " %dd" % epic["dias"]
+    return "%s (%s)" % (_short(epic), state)
+
+
+def _listing(prefix, items, label, limit=8):
+    extra = MORE % (len(items) - limit) if len(items) > limit else ""
+    return prefix + "; ".join(label(item) for item in items[:limit]) + extra
+
+
+def _fit(lines, rules, limit):
+    """Monta o contexto dentro do limite sem cortar item no meio; as regras ficam sempre."""
+    budget, kept = limit - len(rules) - 1, []
+    for line in lines:
+        size = len(line) + 1
+        if size <= budget:
+            kept.append(line)
+            budget -= size
+            continue
+        head, sep, rest = line.partition(": ")
+        more = MORE_RE.search(rest)
+        already = int(more[1]) if more else 0
+        items, shown = (rest[:more.start()] if more else rest).split("; ") if sep else [], []
+        for item in items:
+            candidate = head + sep + "; ".join(shown + [item]) + MORE % (len(items) - len(shown) - 1 + already)
+            if len(candidate) + 1 > budget:
+                break
+            shown.append(item)
+        if shown:
+            hidden = len(items) - len(shown) + already
+            line = head + sep + "; ".join(shown) + (MORE % hidden if hidden else "")
+            kept.append(line)
+            budget -= len(line) + 1
+    return "\n".join(kept + [rules])
+
+
 def _label(task):
     codes = [task[k] for k in ("demanda", "projeto") if task.get(k)]
     return "%s — %s%s" % (task["id"], task["titulo"], (" [" + "/".join(codes) + "]") if codes else "")
@@ -298,17 +355,18 @@ def session_start(cfg, session, source="startup"):
         lines.append("Perguntas abertas para a pessoa: " + "; ".join(_label(q) for q in personal[:5]))
     due = review["atrasadas"] + review["proximas"]
     if due:
-        lines.append("Prazos: " + "; ".join("%s (%s)" % (_label(t), t["prazo"]) for t in due[:5]))
+        lines.append("Prazos: " + "; ".join("%s (%s)" % (_short(t), t["prazo"]) for t in due[:5]))
     if review["aguardando"]:
-        lines.append("Aguardando terceiros: " + "; ".join("%s (%s, %dd)" % (_label(t), t["aguardando"], t["dias"])
+        lines.append("Aguardando terceiros: " + "; ".join("%s (%s, %dd)" % (_short(t), _clip(t["aguardando"], 50), t["dias"])
                                                          for t in review["aguardando"][:5]))
     if review["sem_size"]:
-        lines.append("Sem size (estime e grave com task edit --size): " + "; ".join(_label(t) for t in review["sem_size"][:8])
-                     + (" (+%d)" % (len(review["sem_size"]) - 8) if len(review["sem_size"]) > 8 else ""))
+        lines.append(_listing("Sem size (estime e grave com task edit --size): ", review["sem_size"], _short))
+    if review.get("contexto_epicos"):
+        lines.append(_listing("Contexto de épico (anexe ou revise conforme task/epicos.md): ",
+                              review["contexto_epicos"], _context_label))
     if not pulled:
         lines.append("Pull do repositório de tarefas não concluído; dados podem estar atrasados.")
-    lines.append(RULES)
-    return "\n".join(lines)[:1500]
+    return _fit(lines, RULES, SESSION_LIMIT)
 
 
 def _plain(text):

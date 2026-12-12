@@ -379,7 +379,13 @@ def run(args):
         for key in ("destinatario", "enviada_em"):
             if getattr(args, key) is not None:
                 changes[key] = getattr(args, key)
-        return tasks.edit(args.id, changes, args.unset, args.append, args.revision)
+        result = tasks.edit(args.id, changes, args.unset, args.append, args.revision)
+        roles = tasks.roles()
+        if "coluna" in changes and roles.get(changes["coluna"]) == "concluido" and roles.get(current.get("coluna")) != "concluido":
+            index = {item["data"]["id"]: item["data"] for item in store.list()}
+            if notice := epic_context.review_notice(index[current["id"]], index, roles):
+                result["aviso_contexto_epico"] = notice
+        return result
     if args.command == "anotacao":
         if args.acao != "criar" and not args.revision:
             raise ValueError("Leia a anotação com task show e informe a revisão com --revision")

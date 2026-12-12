@@ -37,6 +37,20 @@ class EpicContextTest(unittest.TestCase):
                 tasks.edit(first, {"coluna": "backlog"})
                 self.assertEqual(tasks.review()["contexto_epicos"], [])
 
+    def test_attachment_named_by_card_number(self):
+        with tempfile.TemporaryDirectory() as root:
+            scaffold(root)
+            tasks = commands.Tasks(TaskStore(root))
+            epic = tasks.add("issue", "Épico", nivel="epico")["id"]
+            for title in ("Primeira", "Segunda"):
+                tasks.add("issue", title, pai=epic)
+            self.assertEqual(tasks.review()["contexto_epicos"][0]["estado"], "ausente")
+            number = TaskStore(root).get(epic)["data"]["numero"]
+            anexo = dict(id="b" * 64, nome="contexto-%s.md" % number, local=True, tamanho=10,
+                         alterado_em="2026-12-11T10:00:00-03:00")
+            tasks.edit(epic, {"anexos": [anexo]})
+            self.assertEqual(tasks.review()["contexto_epicos"], [])
+
     def test_epic_with_decision_without_children(self):
         with tempfile.TemporaryDirectory() as root:
             scaffold(root)
