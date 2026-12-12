@@ -90,7 +90,7 @@ def validate(data):
         raise ValueError("Lista de anexos inválida ou acima do limite")
     seen.clear()
     for item in attachments:
-        if not isinstance(item, dict) or set(item) - {"alterado_em"} != ATTACHMENT_FIELDS:
+        if not isinstance(item, dict) or set(item) - {"alterado_em", "maquina"} != ATTACHMENT_FIELDS:
             raise ValueError("Metadados do anexo inválidos")
         key = item["id"]
         if not isinstance(key, str) or not ID.fullmatch(key) or key in seen:
@@ -100,7 +100,18 @@ def validate(data):
         _name(item["nome"])
         if "alterado_em" in item:
             attachment_stamp(item["alterado_em"])
+        if "maquina" in item and (not item["local"] or not isinstance(item["maquina"], str)
+                                  or not 1 <= len(item["maquina"]) <= 60):
+            raise ValueError("Máquina do anexo inválida")
         seen.add(key)
+
+
+def available(store, cfg, identifier, item):
+    """O arquivo do anexo existe nesta máquina?"""
+    try:
+        return blob_path(store, cfg, identifier, item).is_file()
+    except (ValueError, KeyError):
+        return False
 
 
 def attachment_stamp(value):
@@ -229,6 +240,8 @@ def prepare(store, cfg, task, operations, uploads):
             continue
         item = dict(id=key, nome=name, local=local, tamanho=len(raw),
                     alterado_em=datetime.now(SAO_PAULO).isoformat(timespec="seconds"))
+        if local and cfg.get("machine"):
+            item["maquina"] = str(cfg["machine"])[:60]  # o arquivo fica só na base confidencial desta máquina
         path = blob_path(store, cfg, current["id"], item)
         items[key] = item
         if old is not None:

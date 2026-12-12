@@ -59,6 +59,21 @@ class TaskMaterialsTest(unittest.TestCase):
         self.assertEqual(data["anotacoes_seq"], 3)
         self.assertEqual([n["numero"] for n in data["anotacoes"]], [3])
 
+    def test_local_attachment_records_machine_and_is_unavailable_elsewhere(self):
+        self.edit(anexos=[self.upload("fontes.md", b"# Inventario"), self.upload("base.md", b"# Base", local=True)])
+        items = {f["nome"]: f for f in self.store.get(self.task)["data"]["anexos"]}
+        self.assertNotIn("maquina", items["fontes.md"])
+        self.assertEqual(items["base.md"]["maquina"], "teste")
+        self.assertEqual(Board(self.store, self.cfg).task(self.task)["anexos_indisponiveis"], [])
+        other = self.private.parent / "outra-base"
+        other.mkdir()
+        for cfg in (dict(machine="casa", confidential=str(other)), dict(machine="casa")):
+            self.assertEqual(Board(self.store, cfg).task(self.task)["anexos_indisponiveis"], [items["base.md"]["id"]])
+        legacy = {key: value for key, value in items["base.md"].items() if key != "maquina"}
+        materials.validate(dict(anexos=[legacy]))
+        with self.assertRaises(ValueError):
+            materials.validate(dict(anexos=[dict(items["fontes.md"], maquina="teste")]))
+
     def test_attachments_have_correct_contents_and_storage_and_are_task_scoped(self):
         public = self.upload("fontes.md", b"# Inventario")
         private = self.upload("Lista confidencial.csv", b"ambiente-interno", local=True)

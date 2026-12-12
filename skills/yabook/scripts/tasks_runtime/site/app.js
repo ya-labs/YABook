@@ -1061,12 +1061,16 @@ function taskMaterials(detail, editable) {
     const staged = entry?.items || [];
     const edits = entry?.edits || {};
     const shownName = item => edits[item.id]?.nome || item.nome;
+    const missing = new Set(detail.anexos_indisponiveis || []);
+    // Anexo local: o arquivo fica na base confidencial da máquina que o guardou.
+    const place = item => !item.local ? null : !missing.has(item.id) ? "só nesta máquina"
+      : item.maquina ? `só na máquina ${item.maquina}` : "base confidencial de outra máquina";
     // Navegação do visualizador: anexos salvos (com a edição do rascunho) e novos que o navegador consegue exibir.
     const viewable = [
-      ...files.filter(item => !edits[item.id]?.excluir).map(item => {
+      ...files.filter(item => !edits[item.id]?.excluir && !missing.has(item.id)).map(item => {
         const edit = edits[item.id];
         return { item, nome: shownName(item), tamanho: edit?.file?.size ?? item.tamanho,
-          nota: edit ? "editado no rascunho" : item.local ? "só nesta máquina" : null,
+          nota: edit ? "editado no rascunho" : place(item),
           load: () => edit?.file ? Promise.resolve(edit.file) : fetchAttachment(id, item) };
       }),
       ...staged.map(item => ({ item, nome: item.nome, tamanho: item.file.size, nota: "no rascunho", load: async () => item.file })),
@@ -1093,9 +1097,11 @@ function taskMaterials(detail, editable) {
         Number.isFinite(changed) ? h("time", { class: "sub", datetime: item.alterado_em },
           "Última alteração: " + CHANGE_FULL.format(changed)) : null,
         h("div", { class: "material-arquivo" },
-          h("span", {}, shownName(item), item.local ? " · só nesta máquina" : "", marks.length ? ` · ${marks.join(" e ")} no rascunho` : ""),
+          h("span", {}, shownName(item), item.local ? " · " + place(item) : "", marks.length ? ` · ${marks.join(" e ")} no rascunho` : ""),
           viewButton(item),
-          h("button", { type: "button", class: "botao pequeno", onclick: () => downloadAttachment(id, item) }, "Baixar"),
+          h("button", { type: "button", class: "botao pequeno", disabled: missing.has(item.id),
+            title: missing.has(item.id) ? "Arquivo indisponível nesta máquina" : null,
+            onclick: () => downloadAttachment(id, item) }, "Baixar"),
           edit ? undo(item) : null),
         editable ? editForm(item, edit || {}) : null);
     };

@@ -142,6 +142,9 @@ class Board:
         task = self.store.get(identifier)
         index = tree.index_of(self.store.list())
         result = dict(task, resumo=self.tasks.brief(task, index), confidencial=self.confidential_state(task["data"]))
+        from .materials import available
+        result["anexos_indisponiveis"] = [item["id"] for item in task["data"].get("anexos", [])
+                                          if item["local"] and not available(self.store, self.cfg, task["data"]["id"], item)]
         complement = self.tasks.complement(identifier) if self.base() else None
         if complement:
             result["complemento"] = complement
