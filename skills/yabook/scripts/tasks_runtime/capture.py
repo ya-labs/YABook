@@ -247,7 +247,8 @@ def suggest(store, session):
 SESSION_LIMIT = 2500  # as regras fixas ocupam cerca de 1.100 caracteres
 MORE = " (+%d em task review)"
 MORE_RE = re.compile(r" \(\+(\d+) em task review\)$")
-CONTEXT_STATES = {"ausente": "ausente", "sem_data": "sem data", "desatualizado": "desatualizado"}
+CONTEXT_STATES = {"ausente": "ausente", "sem_data": "sem data", "desatualizado": "desatualizado",
+                  "fora_do_padrao": "renomeie para contexto-<N>.md"}
 
 
 def _short(task):

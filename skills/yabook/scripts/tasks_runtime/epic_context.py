@@ -6,7 +6,7 @@ from .tree import chain, own_code
 
 DEFAULT_DAYS = 7
 GUIDANCE = ("Contexto de épico: com duas filhas ou decisão de negócio, mantenha o anexo local "
-            "conforme task.md. Revise em decisões, descobertas e ao concluir uma filha.")
+            "contexto-<N>.md conforme task.md. Revise em decisões, descobertas e ao concluir uma filha.")
 
 
 def days_limit(cfg):
@@ -27,6 +27,16 @@ def attachment(epic):
     matches = [item for item in epic.get("anexos", []) if item["nome"].casefold() in names]
     return max(matches, key=lambda item: datetime.fromisoformat(item["alterado_em"]).timestamp()
                if item.get("alterado_em") else float("-inf"), default=None)
+
+
+def standard_name(epic):
+    """Nome padrão do anexo: contexto-<número do card>.md."""
+    return "contexto-%s.md" % epic["numero"] if epic.get("numero") else None
+
+
+def loose_attachment(epic):
+    """Anexo que parece de contexto, mas com nome que o YABook não reconhece."""
+    return next((item for item in epic.get("anexos", []) if item["nome"].casefold().startswith("contexto")), None)
 
 
 def for_task(data, index):
@@ -52,7 +62,9 @@ def audit(index, roles, day, limit):
             continue
         item = attachment(epic)
         if not item:
-            yield epic, dict(estado="ausente")
+            loose = loose_attachment(epic)
+            yield epic, (dict(estado="fora_do_padrao", anexo=loose, nome_padrao=standard_name(epic))
+                         if loose and standard_name(epic) else dict(estado="ausente"))
         elif identifier in with_active_child:
             stamp = item.get("alterado_em")
             if not stamp:
@@ -71,13 +83,22 @@ def review_notice(data, index, roles=None):
     label = lambda item: "@%s" % item["numero"] if item.get("numero") else item["id"]
     item = attachment(epic)
     if item:
-        return ("YABook Tasks: %s concluída. Revise o contexto do épico %s (anexo %s) com decisões, regras, "
-                "ferramentas e armadilhas novas, conforme task/epicos.md; sem novidade durável, mantenha."
-                % (label(data), label(epic), item["nome"]))
+        notice = ("YABook Tasks: %s concluída. Revise o contexto do épico %s (anexo %s) com decisões, regras, "
+                  "ferramentas e armadilhas novas, conforme task/epicos.md; sem novidade durável, mantenha."
+                  % (label(data), label(epic), item["nome"]))
+        standard = standard_name(epic)
+        if standard and item["nome"].casefold() != standard:
+            notice += " Renomeie o anexo para %s com task editar-anexo." % standard
+        return notice
     roles = roles or {}
     children = sum(1 for other in index.values() if other.get("pai") == epic["id"]
                    and other.get("tipo") != "pergunta" and roles.get(other.get("coluna")) != "arquivado")
     if children >= 2 or epic.get("contexto_epico_decisao"):
+        loose = (loose_attachment(epic) or {}).get("nome")
+        if loose and standard_name(epic):
+            return ("YABook Tasks: %s concluída. O anexo %s do épico %s não segue o nome padrão; renomeie para %s "
+                    "com task editar-anexo e revise-o conforme task/epicos.md."
+                    % (label(data), loose, label(epic), standard_name(epic)))
         return ("YABook Tasks: %s concluída e o épico %s não tem anexo de contexto; crie conforme task/epicos.md."
                 % (label(data), label(epic)))
     return ""
