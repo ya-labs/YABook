@@ -1554,6 +1554,92 @@ const BOARD_FILTER_DEFAULTS = {
   ocultas: "[]", repositoriosOcultos: "[]",
 };
 
+// Contexto do quadro: Trabalho, Pessoal ou Tudo, pela classificação pessoal de cada tarefa.
+// Fica fora dos filtros: Limpar filtros não o altera.
+const BOARD_CONTEXTS = [["trabalho", "Trabalho"], ["pessoal", "Pessoal"], ["", "Tudo"]];
+
+function boardContext() {
+  const value = pref("quadro.contexto", "");
+  return BOARD_CONTEXTS.some(([key]) => key === value) ? value : "";
+}
+
+function inBoardContext(task, context) {
+  return !context || (context === "pessoal") === Boolean(task.pessoal);
+}
+
+// Filtros salvos: combinações nomeadas de filtros, contexto e busca, guardadas neste navegador.
+function savedBoardFilters() {
+  try {
+    const value = JSON.parse(pref("quadro.salvos", "[]"));
+    return Array.isArray(value) ? value.filter((item) => item && typeof item.nome === "string" && item.nome.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function currentBoardFilter() {
+  const filtros = Object.fromEntries(Object.keys(BOARD_FILTER_DEFAULTS).map((name) =>
+    [name, pref("quadro." + name, BOARD_FILTER_DEFAULTS[name])]));
+  return { filtros, contexto: boardContext(), busca: (app.busca || "").trim() };
+}
+
+function sameBoardFilter(saved, current) {
+  return (saved.contexto || "") === current.contexto && (saved.busca || "") === current.busca &&
+    Object.keys(BOARD_FILTER_DEFAULTS).every((name) =>
+      (saved.filtros?.[name] ?? BOARD_FILTER_DEFAULTS[name]) === current.filtros[name]);
+}
+
+function storeBoardFilters(list) {
+  setPref("quadro.salvos", JSON.stringify(list));
+}
+
+function saveBoardFilter(name) {
+  const nome = String(name || "").trim().slice(0, 40);
+  if (!nome) return false;
+  const others = savedBoardFilters().filter((item) => item.nome.toLocaleLowerCase("pt-BR") !== nome.toLocaleLowerCase("pt-BR"));
+  storeBoardFilters([...others, { nome, ...currentBoardFilter() }]);
+  return true;
+}
+
+function applySavedBoardFilter(saved) {
+  for (const [name, value] of Object.entries(BOARD_FILTER_DEFAULTS)) {
+    const chosen = saved.filtros?.[name];
+    setPref("quadro." + name, typeof chosen === "string" ? chosen : value);
+  }
+  setPref("quadro.contexto", BOARD_CONTEXTS.some(([key]) => key === saved.contexto) ? saved.contexto : "");
+  searchBoard(saved.busca || "");
+}
+
+function removeSavedBoardFilter(nome) {
+  storeBoardFilters(savedBoardFilters().filter((item) => item.nome !== nome));
+  render();
+}
+
+function boardContextControl() {
+  const current = boardContext();
+  return BOARD_CONTEXTS.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao",
+    "aria-pressed": String(key === current),
+    onclick: () => { setPref("quadro.contexto", key); render(); } }, label));
+}
+
+function savedFilterChips() {
+  const current = currentBoardFilter();
+  return savedBoardFilters().map((saved) => h("span", { class: "filtro-salvo" + (sameBoardFilter(saved, current) ? " ativo" : "") },
+    h("button", { type: "button", class: "filtro-salvo-aplicar", title: `Aplicar o filtro ${saved.nome}`,
+      "aria-pressed": String(sameBoardFilter(saved, current)), onclick: () => applySavedBoardFilter(saved) }, icon("filtro"), saved.nome),
+    h("button", { type: "button", class: "filtro-salvo-excluir", title: `Excluir o filtro ${saved.nome}`,
+      "aria-label": `Excluir o filtro ${saved.nome}`, onclick: () => removeSavedBoardFilter(saved.nome) }, "×")));
+}
+
+function saveFilterForm() {
+  const input = h("input", { type: "text", name: "nome", maxlength: "40", placeholder: "Nome do filtro", "aria-label": "Nome do filtro salvo",
+    value: savedBoardFilters().find((saved) => sameBoardFilter(saved, currentBoardFilter()))?.nome || "" });
+  return h("form", { class: "salvar-filtro", onsubmit: (event) => {
+    event.preventDefault();
+    if (saveBoardFilter(input.value)) { announce(`Filtro ${input.value.trim()} salvo.`); render(); } else input.focus();
+  } }, input, h("button", { type: "submit", class: "botao pequeno" }, "Salvar filtro"));
+}
+
 function hiddenBoardValues(filter) {
   try {
     const value = JSON.parse(pref("quadro." + filter, BOARD_FILTER_DEFAULTS[filter]));
@@ -1977,6 +2063,7 @@ const VIEWS = {
           onchange: (e) => { setPref("quadro.ordem", e.target.value); render(); } },
           [["recentes", "Última alteração"], ["manual", "Ordem manual"]].map(([value, text]) =>
             h("option", { value, selected: pref("quadro.ordem", "recentes") === value }, text))),
+        saveFilterForm(),
       ];
     },
     // Exibido fixo ao lado de "Filtros", mesmo com as opções recolhidas.
@@ -1994,6 +2081,7 @@ const VIEWS = {
       const machineFilter = boardMachineFilter(boardMachines(estado));
       const repository = pref("quadro.repositorio", "");
       const parent = pref("quadro.pai", "");
+      const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
       const repositoryFamily = repository
@@ -2001,7 +2089,7 @@ const VIEWS = {
       const hiddenRoots = hiddenBoardValues("ocultas");
       const hiddenRepositories = hiddenBoardValues("repositoriosOcultos");
       const hidden = hiddenRoots.size ? descendantIds(tasks, hiddenRoots) : hiddenRoots;
-      const visible = boardSearch(tasks).filter((t) => !hidden.has(t.id) && (waitingFilter !== "1" || t.aguardando) &&
+      const visible = boardSearch(tasks).filter((t) => !hidden.has(t.id) && inBoardContext(t, context) && (waitingFilter !== "1" || t.aguardando) &&
         (waitingFilter !== "ocultar" || !t.aguardando) &&
         (callsFilter !== "1" || (t.tipo !== "projeto" && t.demanda)) &&
         (callsFilter !== "ocultar" || (t.tipo === "projeto" || !t.demanda)) &&
@@ -2765,6 +2853,16 @@ async function render() {
   if (clear) {
     clear.hidden = !VIEWS[name].limpar;
     clear.onclick = () => VIEWS[name].limpar?.();
+  }
+  const context = document.getElementById("contexto"), saved = document.getElementById("filtros-salvos");
+  if (context) {
+    context.hidden = name !== "quadro";
+    fill(context, name === "quadro" ? boardContextControl() : []);
+  }
+  if (saved) {
+    const chips = name === "quadro" ? savedFilterChips() : [];
+    saved.hidden = !chips.length;
+    fill(saved, chips);
   }
   app.contagem = null;
   let loading;
