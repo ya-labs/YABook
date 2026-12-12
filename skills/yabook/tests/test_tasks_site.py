@@ -637,6 +637,42 @@ process.stdout.write(JSON.stringify(rows));
             dict(text="fora.md · só na máquina trabalho", buttons=[["Baixar", True]]),
             dict(text="antigo.md · base confidencial de outra máquina", buttons=[["Baixar", True]])])
 
+    def test_board_context_and_saved_filters(self):
+        script = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+const store = {};
+const ctx = vm.createContext({window:{addEventListener(){}}, console, clearTimeout(){}, setTimeout(){},
+  localStorage:{getItem:k => k in store ? store[k] : null, setItem:(k, v) => { store[k] = String(v); }},
+  document:{querySelector(){return null;}, addEventListener(){}, getElementById(){return {value:""};},
+    createElement(){return {style:{}, setAttribute(){}};}}});
+vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),ctx);
+vm.runInContext("render = () => {}; app.busca = '';", ctx);
+const run = code => vm.runInContext(code, ctx);
+const result = {
+  trabalho: run("inBoardContext({pessoal:true}, 'trabalho')") === false && run("inBoardContext({}, 'trabalho')"),
+  pessoal: run("inBoardContext({pessoal:true}, 'pessoal')") && !run("inBoardContext({}, 'pessoal')"),
+  tudo: run("inBoardContext({pessoal:true}, '') && inBoardContext({}, '')"),
+  invalido: run("setPref('quadro.contexto', 'x'); boardContext()"),
+};
+run("setPref('quadro.contexto', 'trabalho'); setPref('quadro.aguardando', '1'); app.busca = '@291'; saveBoardFilter('  Esperando  ')");
+run("saveBoardFilter('esperando')");  // mesmo nome, sem diferença de caixa: regrava
+run("setPref('quadro.contexto', ''); setPref('quadro.aguardando', '0'); app.busca = ''");
+result.salvos = run("savedBoardFilters().map(item => item.nome)");
+run("applySavedBoardFilter(savedBoardFilters()[0])");
+result.aplicado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("app.busca")];
+result.igual = run("sameBoardFilter(savedBoardFilters()[0], currentBoardFilter())");
+run("storeBoardFilters(savedBoardFilters().filter(item => item.nome !== 'esperando'))");
+result.vazio = run("savedBoardFilters().length");
+store["yabook.quadro.salvos"] = "não é json";
+result.corrompido = run("savedBoardFilters().length");
+process.stdout.write(JSON.stringify(result));
+"""
+        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), dict(
+            trabalho=True, pessoal=True, tudo=True, invalido="", salvos=["esperando"],
+            aplicado=["trabalho", "1", "@291"], igual=True, vazio=0, corrompido=0))
+
     def test_attachment_draft_sends_edits_before_new_uploads(self):
         script = r"""
 const fs = require("node:fs"), vm = require("node:vm");
