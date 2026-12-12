@@ -37,6 +37,26 @@ class EpicContextTest(unittest.TestCase):
                 tasks.edit(first, {"coluna": "backlog"})
                 self.assertEqual(tasks.review()["contexto_epicos"], [])
 
+    def test_daily_metrics_count_eligible_epics_by_state(self):
+        with tempfile.TemporaryDirectory() as root:
+            scaffold(root)
+            tasks = commands.Tasks(TaskStore(root))
+            missing = tasks.add("issue", "Épico sem contexto", nivel="epico")["id"]
+            ok = tasks.add("issue", "Épico com contexto", nivel="epico")["id"]
+            tasks.add("issue", "Épico com uma filha", nivel="epico")  # não elegível
+            for parent in (missing, ok):
+                for title in ("Primeira", "Segunda"):
+                    tasks.add("issue", title + " " + parent, pai=parent)
+            number = TaskStore(root).get(ok)["data"]["numero"]
+            tasks.edit(ok, {"anexos": [dict(id="c" * 64, nome="contexto-%s.md" % number, local=True, tamanho=10,
+                                            alterado_em="2026-12-11T10:00:00-03:00")]})
+            from tasks_runtime import metrics
+            with patch.object(metrics, "date", wraps=datetime.date) as fake:
+                fake.today.return_value = datetime.date(2026, 12, 12)
+                summary = metrics._tasks(Path(root), "casa", "2026-12-12")["epicos_contexto"]
+                self.assertIsNone(metrics._tasks(Path(root), "casa", "2026-12-11")["epicos_contexto"])
+            self.assertEqual((summary["elegiveis"], summary["em_dia"], summary["ausente"]), (2, 1, 1))
+
     def test_attachment_named_by_card_number(self):
         with tempfile.TemporaryDirectory() as root:
             scaffold(root)

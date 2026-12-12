@@ -46,6 +46,20 @@ def for_task(data, index):
 
 
 def audit(index, roles, day, limit):
+    """Épicos elegíveis cujo contexto precisa de ação (ausente, fora do padrão, sem data ou desatualizado)."""
+    return ((epic, status) for epic, status in states(index, roles, day, limit) if status["estado"] != "em_dia")
+
+
+def counts(index, roles, day, limit):
+    """Épicos elegíveis por estado do contexto, para o resumo diário de métricas."""
+    result = dict(elegiveis=0, em_dia=0, ausente=0, fora_do_padrao=0, sem_data=0, desatualizado=0)
+    for _, status in states(index, roles, day, limit):
+        result["elegiveis"] += 1
+        result[status["estado"]] += 1
+    return result
+
+
+def states(index, roles, day, limit):
     child_counts, with_active_child = {}, set()
     for item in index.values():
         parent = item.get("pai")
@@ -73,6 +87,10 @@ def audit(index, roles, day, limit):
                 age = (day - datetime.fromisoformat(stamp).astimezone(SAO_PAULO).date()).days
                 if age > limit:
                     yield epic, dict(estado="desatualizado", anexo=item, dias=age, limite_dias=limit)
+                else:
+                    yield epic, dict(estado="em_dia", anexo=item)
+        else:
+            yield epic, dict(estado="em_dia", anexo=item)  # sem filha ativa, o contexto não envelhece
 
 
 def review_notice(data, index, roles=None):

@@ -837,8 +837,9 @@ def tasks_capture(name, *args):
 GIT_BRANCH = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout)\b"
                         r"|\bgh\s+issue\s+develop\b[^;&|]*\s(?:--checkout|-c)\b")
 ISSUE_CREATE = re.compile(r"\bgh\s+issue\s+create\b")
-ISSUE_URL = re.compile(r"^\s*https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)\s*$",
-                       re.MULTILINE)
+# Em qualquer posição da linha: laços costumam imprimir texto junto da URL (#568).
+ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)(?![\w/#?-])")
+SIZE_RETRIES = (30, 90, 180)  # segundos até o Size chegar ao Project depois da criação
 PR_CREATE = re.compile(r"\bgh\s+pr\s+create\b")
 PR_MERGE = re.compile(r"\bgh\s+pr\s+merge\s+(?:\S*/pull/)?(\d+)")
 
@@ -863,15 +864,23 @@ def tasks_work(event, session, command):
         tasks_capture("work", session)
 
 
-def tasks_issue_created(ref, active=None):
-    """Executa a consulta fora do turno e registra o resultado do worker."""
+def tasks_issue_created(ref, active=None, sleep=time.sleep):
+    """Executa a consulta fora do turno e registra o resultado do worker.
+
+    O Size costuma ser definido no Project logo depois da criação: sem ele, tenta de novo algumas vezes."""
     started = time.monotonic()
     try:
         from tasks_runtime import capture, issueflow
         store, tasks_cfg = capture.open_store(config())
         if store is not None:
-            issueflow.register_issue(store, tasks_cfg, ref, active=active)
-            record_stats("tasks.issue.create", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))
+            result = issueflow.register_issue(store, tasks_cfg, ref, active=active)
+            for delay in SIZE_RETRIES:
+                if result.get("size"):
+                    break
+                sleep(delay)
+                result = issueflow.register_issue(store, tasks_cfg, ref, active=active)
+            record_stats("tasks.issue.create", 0, result="ok", size=bool(result.get("size")),
+                         ms=round((time.monotonic() - started) * 1000, 1))
     except Exception as error:
         record_stats("tasks.issue.create", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
 
@@ -898,12 +907,15 @@ def tasks_issue_flow(event, session):
         if ISSUE_CREATE.search(command):
             response = event.get("tool_response")
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
-            for repo, number in dict.fromkeys(ISSUE_URL.findall(str(output or ""))):
+            created = list(dict.fromkeys(ISSUE_URL.findall(str(output or ""))))
+            # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
+            single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
+            for repo, number in created:
                 active = capture.active(store, session)
                 ref = f"{repo}#{number}"
                 cache = {}
                 try:
-                    issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active)
+                    issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active, single=single)
                 except ValueError as error:
                     notice = f"YABook Tasks: {ref}: {error}"
                     continue
@@ -915,6 +927,12 @@ def tasks_issue_flow(event, session):
                 if cache.get("duplicadas"):
                     notice += (" Tarefas abertas com o mesmo escopo: " + ", ".join(cache["duplicadas"]) +
                                "; vincule a certa com task edit --issue e arquive o card novo.")
+                if cache.get("ativa"):
+                    notice += (f" A tarefa ativa {cache['ativa']} ficou sem a issue; se for dela, vincule com"
+                               f" task edit {cache['ativa']} --issue {ref} e arquive o card novo.")
+                if cache.get("parecidas"):
+                    notice += (" Títulos parecidos sem issue: " + ", ".join(cache["parecidas"]) +
+                               "; se for a mesma tarefa, vincule com task edit --issue e arquive o card novo.")
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref])
         merge = PR_MERGE.search(command)
         if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede

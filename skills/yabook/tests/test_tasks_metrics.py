@@ -62,7 +62,7 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(summary["memoria"], dict(prompts=2, prompts_com_memoria=1, injetados=2,
                                                   tokens_injetados=120, usados=1))
         self.assertEqual(summary["contexto"], dict(tokens=160, componentes=dict(memoria=120, regras=40), sessoes=1))
-        self.assertEqual(summary["tarefas"], dict(eventos=dict(criar=1), minutos=30, rodadas=1))
+        self.assertEqual(summary["tarefas"], dict(eventos=dict(criar=1), minutos=30, rodadas=1, epicos_contexto=None))
         self.assertNotIn("SessionStart", summary["hook"]["eventos"])
 
     def test_refresh_is_idempotent_throttled_and_skips_idle_days(self):

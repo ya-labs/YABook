@@ -36,8 +36,11 @@ def build(rows):
     latency, context, reply = {}, Counter(), dict(n=0, mediana=0.0, p90=0.0)
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
+    epics, epics_day = None, ""
     for row in rows:
         tasks = row.get("tarefas") or {}
+        if tasks.get("epicos_contexto") and (row.get("dia") or "") >= epics_day:
+            epics, epics_day = tasks["epicos_contexto"], row.get("dia") or ""  # estado do quadro: vale o dia mais recente
         _sum(acts, tasks.get("eventos"))
         minutes += tasks.get("minutos") or 0
         rounds += tasks.get("rodadas") or 0
@@ -79,7 +82,8 @@ def build(rows):
         dias=len(days), de=days[0] if days else None, ate=days[-1] if days else None,
         maquinas=dict(machines),
         tarefas=dict(horas=round(minutes / 60, 1), rodadas=rounds, acoes=_top(acts, 8),
-                     origem={kind: dict(values) for kind, values in sorted(origins.items())}),
+                     origem={kind: dict(values) for kind, values in sorted(origins.items())},
+                     epicos_contexto=epics),
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],
                      taxa_de_uso=_rate(memory["usados"], memory["injetados"]),
@@ -117,6 +121,15 @@ def _items(entries):
     return ", ".join(f"{entry['nome']} ({_number(entry['total'])})" for entry in entries) or "nenhum"
 
 
+def _epic_line(epics):
+    if not epics or not epics.get("elegiveis"):
+        return "nenhum épico elegível"
+    labels = dict(ausente="sem contexto", fora_do_padrao="fora do padrão", sem_data="sem data",
+                  desatualizado="desatualizado")
+    others = ", ".join(f"{epics[name]} {label}" for name, label in labels.items() if epics.get(name))
+    return f"{epics['em_dia']} de {epics['elegiveis']} em dia" + (f" ({others})" if others else "")
+
+
 def render(panel):
     """Texto curto em Markdown, para a resposta do agente ou o terminal."""
     if not panel["dias"]:
@@ -136,6 +149,7 @@ def render(panel):
         f"- {_number(tasks['horas'])} h capturadas, {tasks['rodadas']} rodadas.",
         f"- Ações: {_items(tasks['acoes'])}.",
         f"- Anexos, anotações, links e reestimativas: {origin}.",
+        f"- Épicos com contexto: {_epic_line(tasks['epicos_contexto'])}.",
         "",
         "**Memória**",
         f"- {memory['prompts']} prompts, {memory['prompts_com_memoria']} com memória; "

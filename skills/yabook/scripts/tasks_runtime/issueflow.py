@@ -10,6 +10,7 @@ devolve para andamento) e repetir a mesma fase não duplica o registro.
 import json
 import re
 import subprocess
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from .commands import Tasks
@@ -45,6 +46,7 @@ def ref_from_branch(cwd, branch=None):
 
 
 _ISSUE_REF = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)")
+SIMILAR = 0.6  # título parecido o bastante para avisar, nunca para vincular sozinho
 _ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)")
 
 
@@ -228,11 +230,30 @@ def _same_scope(data, title, description):
     return bool(own and own == _scope_text(description))
 
 
-def create_from_issue(store, cfg, ref, *, cache=None, active=None):
+def _linkable_active(data):
+    """Tarefa ativa que pode receber a issue mesmo com outro título: épico e planejamento geram várias issues."""
+    return data.get("nivel") != "epico" and data["tipo"] != "projeto"
+
+
+def _similar_titles(entries, title, limit=3):
+    wanted = _scope_text(title)
+    found = []
+    for entry in entries:
+        own = _scope_text(entry["data"]["titulo"])
+        matcher = SequenceMatcher(None, own, wanted)
+        if min(len(own), len(wanted)) >= 12 and matcher.quick_ratio() >= SIMILAR and matcher.ratio() >= SIMILAR:
+            found.append((matcher.ratio(), entry))
+    return [f"@{entry['data'].get('numero')}" for _, entry in sorted(found, key=lambda item: -item[0])[:limit]]
+
+
+def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False):
     """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue.
 
-    Sem marcador de origem nem tarefa ativa equivalente, reaproveita a única tarefa aberta sem issue
-    de mesmo título ou descrição; com várias, cria o card e deixa as candidatas em cache["duplicadas"]."""
+    A ordem é: marcador de origem; tarefa ativa equivalente ou, com `single` (o comando criou uma issue só),
+    a tarefa ativa aberta sem issue que não seja épico nem planejamento; a única tarefa aberta sem issue de
+    mesmo título ou descrição. Com várias, cria o card e deixa as candidatas em cache["duplicadas"]; sem
+    nenhuma, avisa as de título parecido em cache["parecidas"], sem vincular sozinho. A tarefa ativa que não
+    recebeu a issue fica em cache["ativa"]."""
     if cache is None:
         cache = {}
     if not _ISSUE_REF.fullmatch(ref or "") or find(store, ref, cache=cache):
@@ -277,9 +298,12 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None):
                 if (child and child[1] == number and not parent
                         and data.get("nivel") in ("epico", "historia")):
                     fields["pai"] = active
-                elif not child and not parent and _same_scope(data, info["title"], fields["descricao"]):
+                elif not child and not parent and (_same_scope(data, info["title"], fields["descricao"])
+                                                   or single and _linkable_active(data)):
                     tasks.edit(active, {"issue": [canonical]}, expected_revision=origin["revision"])
                     return None
+                elif not child and not parent:
+                    cache["ativa"] = number
         if not child and not parent:
             matches = [entry for entry in entries if entry["data"]["id"] != active and _reusable(tasks, entry["data"])
                        and _same_scope(entry["data"], info["title"], fields["descricao"])]
@@ -287,6 +311,9 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None):
                 tasks.edit(matches[0]["data"]["id"], {"issue": [canonical]}, expected_revision=matches[0]["revision"])
                 return None
             cache["duplicadas"] = sorted(f"@{entry['data'].get('numero')}" for entry in matches)
+            if not matches:
+                candidates = [entry for entry in entries if entry["data"]["id"] != active and _reusable(tasks, entry["data"])]
+                cache["parecidas"] = _similar_titles(candidates, info["title"])
         return tasks.add("issue", info["title"], **fields)["id"]
 
 
