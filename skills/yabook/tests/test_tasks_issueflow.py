@@ -178,6 +178,35 @@ class IssueFlowTest(unittest.TestCase):
         self.assertTrue(hook.GIT_BRANCH.search("gh issue develop 12 -c"))
         self.assertFalse(hook.GIT_BRANCH.search("gh issue develop 12 --name 12-agenda --base main"))
 
+    def test_worktree_of_issue_branch_starts_task_and_pr_from_cd_advances_it(self):
+        """#590: worktree separado da branch da issue inicia a tarefa, e o PR aberto com `cd` dele a avança."""
+        subprocess.run(["git", "-C", str(self.repo), "branch", "12-agenda"], check=True)
+        session = self.run_hook("gh issue develop 12 --base main --name 12-agenda && "
+                                "git worktree add -q ../app-12 12-agenda && git -C ../app-12 log -1 --oneline")
+        self.assertEqual(self.data()["data"]["coluna"], "backlog")  # pasta ainda não existe: nada a ler
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", str(self.base / "app-12"), "12-agenda"],
+                       check=True, capture_output=True)
+        session = self.run_hook("git worktree add -q ../app-12 12-agenda && git -C ../app-12 log -1 --oneline")
+        self.assertEqual(self.data()["data"]["coluna"], "andamento")
+        self.assertEqual(capture.active(self.store, session), "issue-agenda")
+        worktree = (self.base / "app-12").as_posix()
+        if os.name == "nt":  # forma do Git Bash: /c/Users/...
+            worktree = "/" + worktree[0].lower() + worktree[2:]
+        self.run_hook(f"cd {worktree} && git push -q && gh pr create --base main --title X",
+                      "https://github.com/org/app/pull/31\n")
+        self.assertEqual(self.data()["data"]["coluna"], "testes")
+
+    def test_worktree_target_and_shell_path(self):
+        base = str(self.base)
+        (self.base / "wt").mkdir()
+        self.assertEqual(hook.worktree_target("git worktree add -b 5-x wt main 2>&1", base), str(self.base / "wt"))
+        self.assertEqual(hook.worktree_target(f"git -C {base} worktree add --detach wt HEAD", "/"), str(self.base / "wt"))
+        self.assertIsNone(hook.worktree_target("git worktree add inexistente 5-x", base))
+        self.assertIsNone(hook.worktree_target("git worktree list", base))
+        with patch.object(hook.os, "name", "nt"):
+            self.assertEqual(hook.shell_path("/c/Users/x").as_posix(), "C:/Users/x")
+            self.assertEqual(hook.shell_path("'/d'").as_posix(), "D:/")
+
     def test_hook_moves_task_on_branch_pr_and_merge(self):
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
         session = self.run_hook("git switch -c 12-agenda")
