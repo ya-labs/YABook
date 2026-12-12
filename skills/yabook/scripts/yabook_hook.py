@@ -834,7 +834,8 @@ def tasks_capture(name, *args):
         return ""
 
 
-GIT_BRANCH = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout)\b")
+GIT_BRANCH = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout)\b"
+                        r"|\bgh\s+issue\s+develop\b[^;&|]*\s(?:--checkout|-c)\b")
 ISSUE_CREATE = re.compile(r"\bgh\s+issue\s+create\b")
 ISSUE_URL = re.compile(r"^\s*https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)\s*$",
                        re.MULTILINE)
