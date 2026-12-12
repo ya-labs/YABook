@@ -1980,7 +1980,7 @@ const VIEWS = {
         (callsFilter !== "ocultar" || (t.tipo === "projeto" || !t.demanda)) &&
         (!hiddenRepositories.size || !taskRepositories(t).some((repo) => hiddenRepositories.has(repo))) &&
         (!repository || taskRepositories(t).includes(repository)) &&
-        (!family || (t.id !== parent && family.has(t.id))) &&
+        (!family || family.has(t.id)) &&
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));

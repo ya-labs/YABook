@@ -163,8 +163,8 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertEqual(actual, [
             ["historia", "filha", "neta"],
             ["historia", "filha", "neta"],
-            ["filha", "neta"],
             ["historia", "filha", "neta"],
+            ["epico", "historia", "filha", "neta"],
             ["historia", "filha"],
             ["filha"],
             ["epico"],
