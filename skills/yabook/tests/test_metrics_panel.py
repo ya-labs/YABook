@@ -24,7 +24,8 @@ def day(dia, maquina, **extra):
                tarefas=dict(eventos={"editar": 5}, minutos=90, rodadas=3),
                tokens=dict(turnos=2, requisicoes=6, entrada=100, cache_leitura=9800, cache_escrita=100, saida=50,
                            por_tarefa={"issue-x": dict(entrada=100, cache_leitura=9800, cache_escrita=100, saida=50)},
-                           por_agente={"claude": dict(entrada=100, cache_leitura=9800, cache_escrita=100, saida=50)}))
+                           por_agente={"claude": dict(entrada=100, cache_leitura=9800, cache_escrita=100, saida=50)},
+                           resposta=dict(n=2, mediana=1000, p90=2000)))
     row.update(extra)
     return row
 
@@ -43,11 +44,13 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(data["plugin"]["bloqueios"], [dict(nome="Size ausente", total=2)])
         self.assertEqual(data["tokens"]["por_tarefa"], [dict(nome="issue-x", total=20100, saida=100)])
         self.assertEqual(data["tokens"]["contexto_injetado_pct"], 1.0)
+        self.assertEqual(data["tokens"]["resposta"], dict(n=4, mediana=1000, p90=2000))
         self.assertEqual(data["comandos"]["mais_usados"][0], dict(nome="do dev ship", total=2))  # o 2º dia substitui o hook
 
     def test_old_summary_without_new_blocks_counts_as_zero(self):
         data = panel.build([dict(dia="2026-12-01", maquina="casa", hook={}, memoria={}, tarefas={})])
         self.assertEqual(data["tokens"]["turnos"], 0)
+        self.assertEqual(data["tokens"]["resposta"], dict(n=0, mediana=None, p90=None))
         self.assertIsNone(data["memoria"]["taxa_de_uso"])
         self.assertIn("**Comandos**", panel.render(data))
 
@@ -56,6 +59,7 @@ class PanelTest(unittest.TestCase):
         for section in ("**Tarefas**", "**Memória**", "**Plugin**", "**Tokens**", "**Comandos**"):
             self.assertIn(section, text)
         self.assertIn("1 pedidas, 1 espontâneas", text)
+        self.assertIn("Resposta final: mediana 1,0 mil caracteres, p90 2,0 mil (2 respostas)", text)
         self.assertLess(len(text), 2500)
         self.assertIn("Sem resumos", panel.render(panel.build([])))
 

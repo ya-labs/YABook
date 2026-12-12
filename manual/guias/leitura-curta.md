@@ -11,6 +11,8 @@ que importa para decidir.
   fixo.
 - O estilo opcional `YABook curto` reúne as duas regras. Ele não é forçado pelo
   plugin; a escolha continua da pessoa.
+- O efeito aparece em `yabook metricas`: mediana e p90 de caracteres da resposta
+  final por período.
 
 ## Claude Code
 

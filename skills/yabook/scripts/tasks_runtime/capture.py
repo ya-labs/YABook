@@ -499,13 +499,13 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
             marker.unlink()  # fim do turno, com ou sem tarefa ativa; o Stop repetido não conta de novo
         except OSError:
             pass
-        _record_tokens(store, tasks_cfg, session, turn, when)
+        message = message or (rounds.last_assistant(transcript) if transcript else "")
+        _record_tokens(store, tasks_cfg, session, turn, when, reply=message)
         path = _session_file(store, session)
         state = _read(path, {})
         current = state.get("ativa") or state.get("epico")
         if state.get("sem_tarefa") or not current or not store.exists(current):
             return ""
-        message = message or (rounds.last_assistant(transcript) if transcript else "")
         # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
         key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
         if not message or state.get("ultima_rodada") == key:
@@ -519,8 +519,10 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
     return ""
 
 
-def _record_tokens(store, tasks_cfg, session, turn, when=None):
-    """Tokens reais do turno em `tokens/AAAA-MM-<maquina>.jsonl`, só contagens, atribuídos à tarefa do turno."""
+def _record_tokens(store, tasks_cfg, session, turn, when=None, reply=""):
+    """Tokens reais do turno em `tokens/AAAA-MM-<maquina>.jsonl`, só contagens, atribuídos à tarefa do turno.
+
+    Da resposta final grava só o número de caracteres, nunca o texto."""
     if not turn.get("transcricao") or "inicio" not in turn:
         return  # turno aberto por versão anterior: sem o início, o transcript inteiro seria contado
     try:
@@ -529,7 +531,7 @@ def _record_tokens(store, tasks_cfg, session, turn, when=None):
             return
         when = when or datetime.datetime.now().astimezone()
         entry = dict(ts=when.isoformat(timespec="seconds"), desde=turn.get("desde"), sessao=session,
-                     agente=turn.get("agente"), tarefa=turn.get("tarefa"), **counts)
+                     agente=turn.get("agente"), tarefa=turn.get("tarefa"), resposta_chars=len(reply or ""), **counts)
         path = store.root / "tokens" / ("%s-%s.jsonl" % (when.strftime("%Y-%m"), events._machine(tasks_cfg.get("machine"))))
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as stream:

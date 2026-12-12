@@ -33,7 +33,7 @@ def build(rows):
     origins = {}
     memory, learning, modes, triggers = Counter(), Counter(), Counter(), Counter()
     hook_events, errors, blocks, released = Counter(), Counter(), Counter(), Counter()
-    latency, context = {}, Counter()
+    latency, context, reply = {}, Counter(), dict(n=0, mediana=0.0, p90=0.0)
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
     for row in rows:
@@ -66,6 +66,10 @@ def build(rows):
         _sum(context, (row.get("contexto") or {}).get("componentes"))
         day_tokens = row.get("tokens") or {}
         _sum(tokens, {key: day_tokens.get(key) for key in FIELDS + ("requisicoes", "turnos")})
+        day_reply = day_tokens.get("resposta") or {}
+        for key in ("mediana", "p90"):  # ponderada pelos turnos do dia, como a latência
+            reply[key] += (day_reply.get(key) or 0) * (day_reply.get("n") or 0)
+        reply["n"] += day_reply.get("n") or 0
         for target, source in ((by_task, day_tokens.get("por_tarefa")), (by_agent, day_tokens.get("por_agente"))):
             for name, values in (source or {}).items():
                 _sum(target.setdefault(name, Counter()), values)
@@ -91,7 +95,9 @@ def build(rows):
                     contexto_injetado_pct=round(100 * sum(context.values()) / entrada, 2) if entrada else None,
                     por_tarefa=[dict(nome=name, total=weight(values), saida=values["saida"])
                                 for name, values in sorted(by_task.items(), key=lambda item: -weight(item[1]))[:TOP]],
-                    por_agente={name: weight(values) for name, values in sorted(by_agent.items())}),
+                    por_agente={name: weight(values) for name, values in sorted(by_agent.items())},
+                    resposta=dict(n=reply["n"], mediana=round(reply["mediana"] / reply["n"]) if reply["n"] else None,
+                                  p90=round(reply["p90"] / reply["n"]) if reply["n"] else None)),
         comandos=dict(total=sum(commands.values()), mais_usados=_top(commands, 10)))
 
 
@@ -151,6 +157,8 @@ def render(panel):
         + (f"{tokens['contexto_injetado_pct']:.2f}%.".replace(".", ",", 1) if tokens["contexto_injetado_pct"] is not None
            else "—."),
         f"- Por tarefa: {_items([dict(nome=t['nome'], total=t['total']) for t in tokens['por_tarefa']])}.",
+        f"- Resposta final: mediana {_number(tokens['resposta']['mediana'])} caracteres, "
+        f"p90 {_number(tokens['resposta']['p90'])} ({tokens['resposta']['n']} respostas).",
         "",
         "**Comandos**",
         f"- {panel['comandos']['total']} usos: {_items(panel['comandos']['mais_usados'])}.",

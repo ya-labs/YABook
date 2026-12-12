@@ -7,7 +7,7 @@ from pathlib import Path
 # Manifesto legado do Codex: o formato Agent Plugins (plugin.json na raiz com $schema)
 # faz o carregador atual ignorar hooks de plugin (openai/codex#47925).
 MANIFEST = ".codex-plugin/plugin.json"
-ROOTS = (".codex-plugin", "assets", "hooks", ".claude-plugin", "skills/yabook")
+ROOTS = (".codex-plugin", "assets", "hooks", ".claude-plugin", "output-styles", "skills/yabook")
 PREVIOUS_MANIFEST = "plugin.json"  # Agent Plugins, aceito só para recuperar pacote anterior
 
 

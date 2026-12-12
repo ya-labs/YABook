@@ -22,7 +22,7 @@ TRANSIENT_ERROR = re.compile(
     r"network is unreachable|broken pipe)\b", re.IGNORECASE)
 MAX_ARCHIVE = 80 * 1024 * 1024
 MAX_EXPANDED = 160 * 1024 * 1024
-ROOTS = ('.codex-plugin', '.claude-plugin', 'hooks', 'assets', 'skills/yabook', 'plugin.json')
+ROOTS = ('.codex-plugin', '.claude-plugin', 'hooks', 'assets', 'output-styles', 'skills/yabook', 'plugin.json')
 
 
 def package_digest(root):
