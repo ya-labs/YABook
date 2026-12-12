@@ -1968,11 +1968,12 @@ const VIEWS = {
           onchange: (e) => { setPref("quadro.ordem", e.target.value); render(); } },
           [["recentes", "Última alteração"], ["manual", "Ordem manual"]].map(([value, text]) =>
             h("option", { value, selected: pref("quadro.ordem", "recentes") === value }, text))),
-        h("button", { type: "button", class: "botao", onclick: () => {
-          for (const [name, value] of Object.entries(BOARD_FILTER_DEFAULTS)) setPref("quadro." + name, value);
-          searchBoard("");
-        } }, "Limpar filtros"),
       ];
+    },
+    // Exibido fixo ao lado de "Filtros", mesmo com as opções recolhidas.
+    limpar() {
+      for (const [name, value] of Object.entries(BOARD_FILTER_DEFAULTS)) setPref("quadro." + name, value);
+      searchBoard("");
     },
     render(estado) {
       const map = Object.fromEntries(estado.tarefas.map((t) => [t.id, t]));
@@ -2691,6 +2692,11 @@ async function render() {
       toggle.setAttribute("aria-expanded", String(open));
     };
   }
+  const clear = document.getElementById("limpar-filtros");
+  if (clear) {
+    clear.hidden = !VIEWS[name].limpar;
+    clear.onclick = () => VIEWS[name].limpar?.();
+  }
   app.contagem = null;
   let loading;
   try {
@@ -2985,6 +2991,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const filter = document.getElementById("filtro");
   filter.before(icon("busca"));
   document.getElementById("alternar-filtros").prepend(icon("filtro"));
+  document.getElementById("limpar-filtros")?.prepend(icon("desfazer"));
   filter.addEventListener("input", () => { app.busca = filter.value; clearTimeout(app.buscaTimer); app.buscaTimer = setTimeout(render, 150); });
   app.rascunho = loadDraft();
   window.addEventListener("beforeunload", event => {

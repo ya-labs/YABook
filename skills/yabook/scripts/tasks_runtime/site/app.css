@@ -1308,7 +1308,7 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .caixa > header h2, .caixa > header h3, .resumo-secao h2 { font-size: 15px; }
 
 /* Celular: atenção antes do acompanhamento, cabeçalho e filtros compactos. */
-.alternar-filtros[hidden], .barra-filtro:not(.filtros-abertos) #opcoes { display: none; }
+.alternar-filtros[hidden], .limpar-filtros[hidden], .barra-filtro:not(.filtros-abertos) #opcoes { display: none; }
 @media (max-width: 760px) {
   .resumo-dia { display: flex; flex-direction: column; }
   .resumo-dia .faixa-atencao { order: 0; }
