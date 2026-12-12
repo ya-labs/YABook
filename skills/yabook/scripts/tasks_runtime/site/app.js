@@ -301,12 +301,9 @@ function card(task, options = {}) {
     onclick: () => openTask(task.id), onkeydown: (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(task.id); }
     } },
-    // Card compacto com título, rótulos e rodapé com identificadores.
+    // Card compacto: identificadores no topo, depois título e rótulos.
     // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
-    h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
-    cardMeta(task, parent, options, demand, tasks),
-    epicProgress(task),
-    h("footer", { class: "card-rodape" },
+    h("header", { class: "card-rodape card-topo" },
       h("span", { class: "card-identificadores" },
         h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand))),
       h("span", { class: "card-sinais" },
@@ -315,7 +312,10 @@ function card(task, options = {}) {
         task.perguntas_abertas ? signal("pergunta", `${task.perguntas_abertas} perguntas abertas`, String(task.perguntas_abertas)) : null),
       deadline ? h("time", { class: "card-prazo" + (remaining < 0 ? " vencida" : remaining <= 2 ? " proxima" : ""),
         datetime: deadline, title: "Prazo: " + fullDate(deadline) },
-        icon("ficha"), `${deadline.slice(8, 10)}/${deadline.slice(5, 7)}`) : null));
+        icon("ficha"), `${deadline.slice(8, 10)}/${deadline.slice(5, 7)}`) : null),
+    h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
+    cardMeta(task, parent, options, demand, tasks),
+    epicProgress(task));
 }
 
 const CARD_DATE = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: "UTC" });

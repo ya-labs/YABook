@@ -1802,3 +1802,6 @@ tbody tr:hover td { background: var(--tema-sutil); }
 :is(.evento-grupo, .perguntas-respondidas, .detalhes-tecnicos, .historico-agente, .documento-metadados, .ficha-complemento,
   .caixa details:not(.recolhivel, .pergunta-resposta, .ficha-detalhes))[open] > summary::before { transform: rotate(45deg); }
 .perguntas-grupo-titulo .link { display: inline-flex; align-items: center; gap: 8px; }
+/* Identificadores no topo do card, acima do título. */
+.card-rodape.card-topo { margin: 0 0 -2px; font-size: 11.5px; }
+.card-topo .card-chave .icone svg, .card-topo .card-sinais .icone svg { width: 13px; height: 13px; }
