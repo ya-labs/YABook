@@ -62,20 +62,17 @@ leia em lotes filtrados. `full` não amplia escopo nem permissões.
 
 ## Descoberta da demanda
 
-1. Reuse workspace, branch, issue, brief e regras locais válidos.
-2. Sem workspace resolvido, aplique `workspace.md` e valide o remote.
-3. Inspecione uma vez conforme `git/checkpoint.md`.
-4. Identifique a issue pela conversa, branch ou referência.
-5. Prefira brief válido; releia a fonte longa diante de lacuna.
-6. Confirme a demanda; em pacote, use o pedido/documento atual, sem atualizar a issue.
-7. Consulte GitHub somente quando faltar informação da issue, vínculo, status
-   ou preparação da branch.
-8. Se mais de uma issue for plausível, peça a escolha.
-9. Sem issue adequada e com demanda delimitada, crie-a conforme o contrato:
-   título, corpo, labels oficiais, responsável e Size no Project; confirme
-   os campos e a tarefa conforme `artefatos/contratos.md`. Informe a criação,
-   sem exigir `do issue` separado.
-10. Reutilize issue existente; ambiguidade material exige esclarecimento.
+1. Reuse workspace, branch, issue, brief e regras válidos. Se faltar workspace,
+   aplique `workspace.md` e valide o remote. Inspecione via `git/checkpoint.md`.
+2. Identifique a issue pela conversa, branch ou referência. Reutilize issue existente
+   e sua branch quando o próximo `dev` complementar o escopo, inclusive após
+   `do commit & dev`.
+3. Prefira brief válido. Em pacote, use o pedido atual e preserve a issue.
+4. Consulte GitHub por lacunas de issue, vínculo, status ou branch. Se houver
+   mais de uma issue plausível ou ambiguidade material, peça esclarecimento.
+5. Sem issue adequada e com escopo claro, crie-a sem exigir `do issue` separado.
+   Confirme título, corpo, labels, responsável, Size e tarefa pelo
+   `artefatos/contratos.md`. Informe a criação.
 Ajuste pontual autorizado por `bypass` ou elegível em `auto` pode dispensar issue.
 Se workspace, branch e issue apontarem para repositórios incompatíveis,
 interrompa antes de qualquer escrita.
