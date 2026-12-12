@@ -14,8 +14,8 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
 - Dúvidas: [contexto](references/contexto.md). Projeto: [workspace](references/workspace.md).
   Arquivos ativos prevalecem sobre `cwd`. Aplique e informe `.yabook/AGENTS.md`.
 - Responda em português. Adapte ao host.
-- Ao detectar erro próprio ou receber correção, indique a causa provável e
-  sugira ajuste específico na skill, nas instruções ou no contexto.
+- Erro próprio ou correção recebida: indique a causa provável e sugira
+  ajuste na skill, nas instruções ou no contexto.
 
 `load` atualiza [contexto mínimo](references/session-minimo.md).
 
@@ -58,7 +58,8 @@ na raiz do repositório antes do push.
   [docs](references/documentacao.md), [configure](references/configure.md),
   [guardrails](references/guardrails.md), [bypass](references/bypass.md).
 - Qualidade: [check/review](references/quality.md).
-- Memória: [memory](references/memory.md); tarefas: [task](references/task.md).
+- Memória: [memory](references/memory.md); [task](references/task.md);
+  [metricas](references/metricas.md).
 - Planejamento: [índice](references/planejamento/index.md).
 - Contexto: [workspace](references/workspace.md), [Git](references/git.md),
   [GitHub](references/github.md), [IA](references/ia.md).

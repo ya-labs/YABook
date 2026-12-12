@@ -68,6 +68,10 @@ class TokensTest(unittest.TestCase):
         self.assertEqual([(row["tarefa"], row["entrada"], row["cache_leitura"], row["saida"]) for row in rows],
                          [("issue-x", 2, 40, 5)])
         self.assertNotIn("segredo", json.dumps(rows))
+        old = dict(turn); old.pop("inicio")
+        capture._record_tokens(store, dict(machine="Casa"), "abc", old)
+        self.assertEqual(sum(1 for path in (root / "tokens").glob("*.jsonl")
+                             for _ in path.read_text(encoding="utf-8").splitlines()), 1)
 
     def test_daily_summary_totals_tokens_by_task_and_context_share(self):
         root = self.base / "dados"

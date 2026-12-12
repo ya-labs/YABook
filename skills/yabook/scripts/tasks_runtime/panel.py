@@ -1,0 +1,158 @@
+"""Painel de métricas: soma os resumos diários em Tarefas, Memória, Plugin, Tokens e Comandos.
+
+O mesmo agregado serve ao comando `yabook metricas` e à aba Métricas do quadro.
+Só lê os resumos de `metricas/`; resumo de versão antiga sem um bloco conta como zero.
+"""
+from collections import Counter
+
+from .tokens import FIELDS
+
+TOP = 5
+
+
+def _sum(counter, values):
+    for key, value in (values or {}).items():
+        if isinstance(value, (int, float)):
+            counter[key] += value
+    return counter
+
+
+def _top(counter, limit=TOP):
+    return [dict(nome=name, total=round(total, 1)) for name, total in counter.most_common(limit) if total]
+
+
+def _rate(part, whole):
+    return round(part / whole, 2) if whole else None
+
+
+def build(rows):
+    """Agregado de `rows` (resumos de `metrics.read`), de uma ou várias máquinas."""
+    days = sorted({row.get("dia") for row in rows if row.get("dia")})
+    machines = Counter(row.get("maquina") or "?" for row in rows)
+    acts, minutes, rounds = Counter(), 0, 0
+    origins = {}
+    memory, learning, modes, triggers = Counter(), Counter(), Counter(), Counter()
+    hook_events, errors, blocks, released = Counter(), Counter(), Counter(), Counter()
+    latency, context = {}, Counter()
+    tokens, by_task, by_agent = Counter(), {}, {}
+    commands = Counter()
+    for row in rows:
+        tasks = row.get("tarefas") or {}
+        _sum(acts, tasks.get("eventos"))
+        minutes += tasks.get("minutos") or 0
+        rounds += tasks.get("rodadas") or 0
+        hook = row.get("hook") or {}
+        for kind, values in (hook.get("acoes_tasks") or {}).items():
+            _sum(origins.setdefault(kind, Counter()), values)
+        mem = row.get("memoria") or {}
+        _sum(memory, {key: mem.get(key) for key in ("prompts", "prompts_com_memoria", "injetados",
+                                                     "tokens_injetados", "usados")})
+        learned = mem.get("aprendizado") or {}
+        _sum(learning, {key: learned.get(key) for key in ("aplicadas", "descartadas")})
+        _sum(modes, learned.get("por_modo"))
+        _sum(triggers, learned.get("por_gatilho"))
+        _sum(hook_events, hook.get("eventos"))
+        _sum(errors, hook.get("erros"))
+        _sum(blocks, hook.get("bloqueios"))
+        _sum(released, hook.get("liberados"))
+        for name, values in (hook.get("latencia_ms") or {}).items():
+            current = latency.setdefault(name, dict(n=0, p50=0.0, p95=0.0))
+            count = values.get("n") or 0
+            # Média dos percentis diários ponderada pelo número de execuções: aproximação barata e estável.
+            current["p50"] += (values.get("p50") or 0) * count
+            current["p95"] += (values.get("p95") or 0) * count
+            current["n"] += count
+        _sum(commands, hook.get("comandos"))
+        _sum(context, (row.get("contexto") or {}).get("componentes"))
+        day_tokens = row.get("tokens") or {}
+        _sum(tokens, {key: day_tokens.get(key) for key in FIELDS + ("requisicoes", "turnos")})
+        for target, source in ((by_task, day_tokens.get("por_tarefa")), (by_agent, day_tokens.get("por_agente"))):
+            for name, values in (source or {}).items():
+                _sum(target.setdefault(name, Counter()), values)
+    entrada = sum(tokens[key] for key in ("entrada", "cache_leitura", "cache_escrita"))
+    weight = lambda values: sum(values[key] for key in FIELDS)
+    return dict(
+        dias=len(days), de=days[0] if days else None, ate=days[-1] if days else None,
+        maquinas=dict(machines),
+        tarefas=dict(horas=round(minutes / 60, 1), rodadas=rounds, acoes=_top(acts, 8),
+                     origem={kind: dict(values) for kind, values in sorted(origins.items())}),
+        memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
+                     injetados=memory["injetados"], usados=memory["usados"],
+                     taxa_de_uso=_rate(memory["usados"], memory["injetados"]),
+                     tokens_injetados=memory["tokens_injetados"],
+                     aprendizado=dict(aplicadas=learning["aplicadas"], descartadas=learning["descartadas"],
+                                      por_modo=dict(modes), por_gatilho=dict(triggers))),
+        plugin=dict(eventos=sum(hook_events.values()), erros=sum(errors.values()),
+                    bloqueios=_top(blocks), liberados=_top(released),
+                    latencia_ms={name: dict(n=v["n"], p50=round(v["p50"] / v["n"], 1), p95=round(v["p95"] / v["n"], 1))
+                                 for name, v in sorted(latency.items()) if v["n"]},
+                    contexto_tokens=sum(context.values()), contexto=_top(context)),
+        tokens=dict({key: tokens[key] for key in FIELDS + ("requisicoes", "turnos")},
+                    contexto_injetado_pct=round(100 * sum(context.values()) / entrada, 2) if entrada else None,
+                    por_tarefa=[dict(nome=name, total=weight(values), saida=values["saida"])
+                                for name, values in sorted(by_task.items(), key=lambda item: -weight(item[1]))[:TOP]],
+                    por_agente={name: weight(values) for name, values in sorted(by_agent.items())}),
+        comandos=dict(total=sum(commands.values()), mais_usados=_top(commands, 10)))
+
+
+def _number(value):
+    if value is None:
+        return "—"
+    if isinstance(value, float) and not value.is_integer():
+        return f"{value:.1f}".replace(".", ",")
+    value = int(value)
+    for limit, suffix in ((1_000_000, " mi"), (1_000, " mil")):
+        if value >= limit:
+            return f"{value / limit:.1f}".replace(".", ",") + suffix
+    return str(value)
+
+
+def _items(entries):
+    return ", ".join(f"{entry['nome']} ({_number(entry['total'])})" for entry in entries) or "nenhum"
+
+
+def render(panel):
+    """Texto curto em Markdown, para a resposta do agente ou o terminal."""
+    if not panel["dias"]:
+        return "Sem resumos de métricas no período. Rode `task metricas --atualizar` nesta máquina."
+    machines = ", ".join(f"{name} ({days} d)" for name, days in sorted(panel["maquinas"].items()))
+    tasks, memory, plugin, tokens = panel["tarefas"], panel["memoria"], panel["plugin"], panel["tokens"]
+    learned = memory["aprendizado"]
+    origin = "; ".join(f"{kind}: {values.get('pedida', 0)} pedidas, {values.get('espontanea', 0)} espontâneas"
+                       for kind, values in tasks["origem"].items()) or "nenhuma"
+    latency = ", ".join(f"{name} {_number(v['p95'])} ms" for name, v in plugin["latencia_ms"].items()
+                        if name in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionStart")) or "—"
+    rate = memory["taxa_de_uso"]
+    lines = [
+        f"**Métricas de {panel['de']} a {panel['ate']}** · {machines}",
+        "",
+        "**Tarefas**",
+        f"- {_number(tasks['horas'])} h capturadas, {tasks['rodadas']} rodadas.",
+        f"- Ações: {_items(tasks['acoes'])}.",
+        f"- Anexos, anotações, links e reestimativas: {origin}.",
+        "",
+        "**Memória**",
+        f"- {memory['prompts']} prompts, {memory['prompts_com_memoria']} com memória; "
+        f"{memory['injetados']} registros injetados, {memory['usados']} usados"
+        + (f" ({round(rate * 100)}%)." if rate is not None else "."),
+        f"- Aprendizado: {learned['aplicadas']} aplicados, {learned['descartadas']} descartados; "
+        f"modos {learned['por_modo'] or '—'}; gatilhos {learned['por_gatilho'] or '—'}.",
+        "",
+        "**Plugin**",
+        f"- {_number(plugin['eventos'])} eventos do hook, {plugin['erros']} erros; latência p95: {latency}.",
+        f"- Bloqueios: {_items(plugin['bloqueios'])}. Liberados depois: {_items(plugin['liberados'])}.",
+        f"- Contexto injetado: {_number(plugin['contexto_tokens'])} tokens estimados ({_items(plugin['contexto'])}).",
+        "",
+        "**Tokens**",
+        f"- {tokens['turnos']} turnos, {_number(tokens['requisicoes'])} requisições: entrada {_number(tokens['entrada'])}, "
+        f"cache lido {_number(tokens['cache_leitura'])}, cache escrito {_number(tokens['cache_escrita'])}, "
+        f"saída {_number(tokens['saida'])}.",
+        f"- Contexto injetado sobre a entrada: "
+        + (f"{tokens['contexto_injetado_pct']:.2f}%.".replace(".", ",", 1) if tokens["contexto_injetado_pct"] is not None
+           else "—."),
+        f"- Por tarefa: {_items([dict(nome=t['nome'], total=t['total']) for t in tokens['por_tarefa']])}.",
+        "",
+        "**Comandos**",
+        f"- {panel['comandos']['total']} usos: {_items(panel['comandos']['mais_usados'])}.",
+    ]
+    return "\n".join(lines)
