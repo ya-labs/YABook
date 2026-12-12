@@ -1805,9 +1805,10 @@ function boardColumnShortcuts(board) {
   const columns = [...board.children].map((column) => {
     const name = column.querySelector("header .nome").textContent;
     const count = column.querySelector("header .contador")?.textContent || "";
-    const color = getComputedStyle(column.querySelector("header .status")).borderColor;
+    const dot = getComputedStyle(column.querySelector("header .status"));
+    const color = dot.backgroundColor !== "rgba(0, 0, 0, 0)" ? dot.backgroundColor : dot.borderColor;
     const content = (index) => [index === 0 ? icon("seta", "atalho-seta") : null,
-      h("span", { class: "status", style: color ? `border-color:${color}` : null }),
+      h("span", { class: "status", style: color ? `border-color:${color};background-color:${color}` : null }),
       h("span", { class: "atalho-nome" }, name), count ? h("span", { class: "atalho-contador" }, count) : null,
       index === 1 ? icon("seta", "atalho-seta") : null];
     const buttons = sides.map((_, index) => h("button", { class: "quadro-atalho", type: "button", hidden: true,
@@ -2751,6 +2752,7 @@ function renderNavigation() {
 }
 
 const PALETTES = [
+  ["indigo", "Índigo", "#9ba1ff"],
   ["azul", "Azul", "#8bb5ff"],
   ["verde", "Verde", "#82db9c"],
   ["violeta", "Violeta", "#c2a3ff"],
@@ -2764,8 +2766,8 @@ const PALETTES = [
 ];
 
 function renderPalettes() {
-  const saved = pref("paleta", "azul");
-  const current = PALETTES.some(([id]) => id === saved) ? saved : "azul";
+  const saved = pref("paleta", "indigo");
+  const current = PALETTES.some(([id]) => id === saved) ? saved : "indigo";
   document.documentElement.dataset.palette = current;
   fill(document.getElementById("paletas-opcoes"), ...PALETTES.map(([id, label, color]) => h("button", {
     type: "button", "aria-pressed": String(id === current),
