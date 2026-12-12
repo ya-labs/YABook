@@ -21,6 +21,8 @@ def attachment(epic):
     code = own_code(epic)
     if code:
         suffixes.add(str(code[1]))
+    if epic.get("numero"):
+        suffixes.add(str(epic["numero"]))
     names = {f"contexto-{suffix}.md".casefold() for suffix in suffixes}
     matches = [item for item in epic.get("anexos", []) if item["nome"].casefold() in names]
     return max(matches, key=lambda item: datetime.fromisoformat(item["alterado_em"]).timestamp()
@@ -59,3 +61,23 @@ def audit(index, roles, day, limit):
                 age = (day - datetime.fromisoformat(stamp).astimezone(SAO_PAULO).date()).days
                 if age > limit:
                     yield epic, dict(estado="desatualizado", anexo=item, dias=age, limite_dias=limit)
+
+
+def review_notice(data, index, roles=None):
+    """Aviso para revisar o anexo do épico quando uma filha é integrada ou concluída; vazio sem épico."""
+    epic = next((item for item in chain(data, index)[1:] if item.get("nivel") == "epico"), None)
+    if not epic:
+        return ""
+    label = lambda item: "@%s" % item["numero"] if item.get("numero") else item["id"]
+    item = attachment(epic)
+    if item:
+        return ("YABook Tasks: %s concluída. Revise o contexto do épico %s (anexo %s) com decisões, regras, "
+                "ferramentas e armadilhas novas, conforme task/epicos.md; sem novidade durável, mantenha."
+                % (label(data), label(epic), item["nome"]))
+    roles = roles or {}
+    children = sum(1 for other in index.values() if other.get("pai") == epic["id"]
+                   and other.get("tipo") != "pergunta" and roles.get(other.get("coluna")) != "arquivado")
+    if children >= 2 or epic.get("contexto_epico_decisao"):
+        return ("YABook Tasks: %s concluída e o épico %s não tem anexo de contexto; crie conforme task/epicos.md."
+                % (label(data), label(epic)))
+    return ""

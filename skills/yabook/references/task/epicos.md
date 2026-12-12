@@ -29,8 +29,8 @@ e tem seu próprio anexo quando elegível.
 ## Anexo
 
 Anexe com `task anexar @N caminho.md --nome contexto-<código-ou-slug>.md --local`.
-Use o código próprio ou o ID do épico, por exemplo `contexto-1234.md` ou
-`contexto-projeto-1234.md`. Prefira o armazenamento local. Se a pessoa autorizar
+Use o número do card, o código próprio ou o ID do épico, por exemplo
+`contexto-291.md`, `contexto-1234.md` ou `contexto-projeto-1234.md`. Prefira o armazenamento local. Se a pessoa autorizar
 compartilhar, revise o conteúdo e mantenha informações confidenciais na base local.
 
 Modelo em Markdown:
@@ -47,11 +47,15 @@ brutas nos registros próprios. Se uma regra reutilizável e sem dados confidenc
 já foi registrada via `learn`, escreva seu ID e vincule pelo comando `task memorias`
 quando aplicável. Revise o anexo ao receber uma resposta da análise ou decisão da
 pessoa, descobrir regra, ferramenta ou armadilha relevante, e concluir uma filha.
+Ao integrar o PR de uma filha (`gh pr merge`) ou movê-la para Concluído pela CLI,
+o YABook avisa para revisar o anexo, ou criá-lo quando o épico for elegível; a
+escrita continua com o agente.
 Atualize o conteúdo quando a revisão encontrar informação durável nova ou inválida.
 
 ## Revisão
 
-`task review` aponta contexto ausente nos épicos elegíveis. Se houver uma
+`task review` aponta contexto ausente nos épicos elegíveis, e o início de
+sessão repete os épicos com contexto ausente, sem data ou desatualizado. Se houver uma
 descendente em uma coluna de papel `ativo`, sinaliza anexo com mais de sete dias
 desde `alterado_em` ou anexo legado sem data. Ajuste o limite em
 `tasks.contexto_epico_dias` na configuração da máquina. A data do card e o

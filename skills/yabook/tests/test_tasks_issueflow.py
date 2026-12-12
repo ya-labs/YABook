@@ -129,6 +129,34 @@ class IssueFlowTest(unittest.TestCase):
         hook.run(event)
         return hook.state_path(event).stem
 
+    def test_merge_of_epic_child_asks_to_review_context(self):
+        epic = self.tasks.add("issue", "Épico", nivel="epico")["id"]
+        self.tasks.edit("issue-agenda", dict(pai=epic))
+        self.tasks.add("issue", "Outra filha", pai=epic)
+        issueflow.advance(self.store, self.cfg, "org/app#12", "revisao", pr="https://github.com/org/app/pull/30")
+        event = dict(session_id="s1", cwd=str(self.repo), tool_name="Bash",
+                     tool_input=dict(command="gh pr merge 30 --merge"), tool_response=dict(stdout=""))
+        with patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(event, "s1")
+        self.assertIn("não tem anexo de contexto", notice)
+        anexo = dict(id="c" * 64, nome="contexto-%s.md" % self.store.get(epic)["data"]["numero"], local=True, tamanho=10)
+        self.tasks.edit(epic, {"anexos": [anexo]})
+        with patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(event, "s1")
+        self.assertRegex(notice, r"Revise o contexto do épico @\d+ \(anexo contexto-\d+\.md\)")
+        self.tasks.edit("issue-agenda", {}, unset=["pai"])
+        with patch.object(hook, "spawn_background"):
+            self.assertEqual(hook.tasks_issue_flow(event, "s1"), "")
+
+    def test_cli_conclusion_of_epic_child_asks_to_review_context(self):
+        epic = self.tasks.add("issue", "Épico", nivel="epico")["id"]
+        child = self.tasks.add("tarefa", "Filha sem issue", pai=epic, coluna="andamento")["id"]
+        self.tasks.add("tarefa", "Outra filha", pai=epic)
+        with patch("sys.stdout") as out:
+            yabook_tasks.main(["--config", str(hook.config_path()), "edit", child, "--coluna", "concluido"])
+        printed = "".join(call.args[0] for call in out.write.call_args_list)
+        self.assertIn("aviso_contexto_epico", printed)
+
     def test_hook_moves_task_on_branch_pr_and_merge(self):
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
         session = self.run_hook("git switch -c 12-agenda")

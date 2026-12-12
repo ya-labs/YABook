@@ -91,7 +91,7 @@ class WaitingTest(unittest.TestCase):
             review = self.tasks.review()
             self.assertEqual([(t["id"], t["dias"]) for t in review["aguardando"]], [("issue-consultar-clientes-em-atraso", 3)])
             text = capture.session_start(dict(tasks=dict(root=str(self.root), machine="trabalho")), "s1")
-        self.assertIn("Aguardando terceiros: issue-consultar-clientes-em-atraso", text)
+        self.assertRegex(text, r"Aguardando terceiros: @\d+ Consultar clientes em atraso")
         self.assertIn("validação de QA, 3d", text)
         self.assertIn("--aguardando", text)
 
