@@ -243,7 +243,7 @@ SUBCOMMANDS = {
 }
 
 
-COMMANDS = {"help", "mode", "steps", "discuss", "resume", "issue", "branch", "commit", "pr", "push", "merge", "release",
+COMMANDS = {"help", "metricas", "mode", "steps", "discuss", "resume", "issue", "branch", "commit", "pr", "push", "merge", "release",
             "publish", "dev", "entregar", "sync", "apk", "diff", "rebase", "init", "docs", "configure", "guardrails",
             "bypass", "check", "review", "memory", "task", "plan", "diagnose", "load"}
 

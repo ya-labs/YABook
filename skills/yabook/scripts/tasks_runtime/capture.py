@@ -462,8 +462,8 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
 
 def _record_tokens(store, tasks_cfg, session, turn, when=None):
     """Tokens reais do turno em `tokens/AAAA-MM-<maquina>.jsonl`, só contagens, atribuídos à tarefa do turno."""
-    if not turn.get("transcricao"):
-        return
+    if not turn.get("transcricao") or "inicio" not in turn:
+        return  # turno aberto por versão anterior: sem o início, o transcript inteiro seria contado
     try:
         counts = tokens.turn(turn["transcricao"], turn.get("inicio") or 0)
         if not counts["requisicoes"]:
