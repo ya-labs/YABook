@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import errno
 import hashlib
 import json
@@ -18,6 +19,8 @@ COLLECTIONS = ("records", "entities", "groups", "episodes")
 SCHEMA_VERSION = 2
 RECORD_KINDS = ("profile", "preference", "procedure", "knowledge")
 STATES = ("hypothesis", "confirmed", "superseded", "archived")
+# Leituras da base por raiz, válidas enquanto a assinatura dos arquivos não mudar.
+_SNAPSHOTS = {}
 ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$")
 EVIDENCE_TYPES = ("code", "commit", "test", "build", "system", "document", "conversation", "session")
 # Níveis não são equivalentes: inspeção estática não comprova execução em APK/ERP.
@@ -230,7 +233,36 @@ class Vault:
                 raise ValueError("Transação interrompida; recuperar antes de consultar")
             return self._snapshot()
 
+    def _stamp(self):
+        """Assinatura barata da base: nome, data e tamanho de cada arquivo (scandir não faz stat extra no Windows)."""
+        info = (self.root / "memory.json").stat()
+        parts = [(info.st_mtime_ns, info.st_size)]
+        for collection in COLLECTIONS:
+            folder = self.root / collection
+            try:
+                entries = tuple(sorted((e.name, e.is_symlink(), e.stat().st_mtime_ns, e.stat().st_size)
+                                       for e in os.scandir(folder) if e.name.endswith(".json")))
+            except FileNotFoundError:
+                entries = None
+            parts.append((collection, folder.is_symlink(), entries))
+        return tuple(parts)
+
     def _snapshot(self):
+        # Uma consulta do hook lia a base inteira várias vezes; a cópia em memória vale enquanto
+        # nenhum arquivo mudar. Quem recebe pode alterar o resultado: devolve sempre uma cópia.
+        try:
+            stamp = self._stamp()
+        except OSError:
+            stamp = None
+        cached = _SNAPSHOTS.get(str(self.root))
+        if stamp is not None and cached and cached[0] == stamp:
+            return copy.deepcopy(cached[1])
+        data = self._read_snapshot()
+        if stamp is not None:
+            _SNAPSHOTS[str(self.root)] = (stamp, copy.deepcopy(data))
+        return data
+
+    def _read_snapshot(self):
         metadata = read_json(self.root / "memory.json")
         if metadata.get("schema_version") not in (1, SCHEMA_VERSION):
             raise ValueError("Formato de memória não suportado")
@@ -253,7 +285,10 @@ class Vault:
             raise ValueError("IDs devem ser únicos na base")
         for collection in COLLECTIONS:
             for identifier, entry in snapshot[collection].items():
-                self.path(collection, identifier)
+                # Só o identificador: resolver o caminho de cada arquivo custava segundos por consulta.
+                # path() continua conferindo o caminho canônico em toda leitura e escrita por ID.
+                if not isinstance(identifier, str) or not ID.fullmatch(identifier):
+                    raise ValueError("Coleção ou identificador inválido")
                 if entry.get("id") != identifier or not entry.get("title", "").strip():
                     raise ValueError("Registro sem ID/título")
                 scope = entry.get("scope")
