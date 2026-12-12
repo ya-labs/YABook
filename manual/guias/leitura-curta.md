@@ -16,7 +16,9 @@ que importa para decidir.
 
 ## Claude Code
 
-1. Ative o estilo: `/config` → Output style → `YABook curto` (instalado com o plugin).
+1. Ative o estilo `YABook curto`: no app, Configurações → Code → Estilo de saída;
+   no terminal, `/config` → Output style. O sync do plugin instala o estilo em
+   `~/.claude/output-styles/`; vale para sessões novas.
 2. Para ler menos ainda, use também o estilo nativo **Concise**.
 3. Use o **Focus view** para ver só o resultado final do turno.
 4. Em tarefas grandes, prefira o **Plan mode** e comente o plano em vez de ler a

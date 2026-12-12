@@ -35,6 +35,22 @@ class ClaudeAdapterTest(unittest.TestCase):
         self.assertEqual(manifest["plugins"][0]["source"], "./plugins/yabook")
         self.assertTrue((self.installed / MARKER).exists())
         self.assertTrue((self.installed / "output-styles/yabook-curto.md").is_file())
+        style = self.home / ".claude/output-styles/yabook-curto.md"
+        self.assertEqual(result["estilos"], dict(instalados=["yabook-curto.md"], preservados=[]))
+        self.assertIn("name: YABook curto", style.read_text(encoding="utf-8"))
+
+    def test_styles_update_managed_copy_and_preserve_personal_file(self):
+        styles = self.home / ".claude/output-styles"
+        styles.mkdir(parents=True)
+        (styles / "meu.md").write_text("---\nname: Meu\n---\nTexto.\n", encoding="utf-8")
+        sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        self.assertEqual(result["estilos"], dict(instalados=[], preservados=[]))  # já sincronizado
+        (styles / "yabook-curto.md").write_text("---\nname: YABook curto\n---\nVersão da pessoa.\n", encoding="utf-8")
+        result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        self.assertEqual(result["estilos"]["preservados"], ["yabook-curto.md"])
+        self.assertIn("Versão da pessoa", (styles / "yabook-curto.md").read_text(encoding="utf-8"))
+        self.assertEqual((styles / "meu.md").read_text(encoding="utf-8"), "---\nname: Meu\n---\nTexto.\n")
 
     def test_adopts_manual_install_updates_and_noop(self):
         sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
