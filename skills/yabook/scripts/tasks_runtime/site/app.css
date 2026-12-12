@@ -1818,3 +1818,20 @@ tbody tr:hover td { background: var(--tema-sutil); }
 /* Identificadores no topo do card, acima do título. */
 .card-rodape.card-topo { margin: 0 0 -2px; font-size: 11.5px; }
 .card-topo .card-chave .icone svg, .card-topo .card-sinais .icone svg { width: 13px; height: 13px; }
+
+/* Métricas ------------------------------------------------------------------ */
+.metricas-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--esp-3); align-items: start; }
+.metrica-cartao { background: var(--bg-card); border: 1px solid var(--borda-suave); border-radius: var(--raio-card); padding: var(--esp-3); display: grid; gap: var(--esp-3); }
+.metrica-cartao h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; }
+.metrica-numeros { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.metrica-numero { display: grid; gap: 2px; }
+.metrica-numero strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.metrica-numero span, .metrica-lista h3 { color: var(--texto-2); font-size: 11px; }
+.metrica-lista h3 { margin: 0 0 6px; font-weight: 600; }
+.metrica-lista ol, .metrica-lista ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.metrica-lista li { display: grid; grid-template-columns: minmax(0, 1fr) 70px auto; align-items: center; gap: 8px; font-size: 12px; }
+.metrica-lista ul li { grid-template-columns: minmax(0, 1fr) auto; }
+.metrica-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.metrica-barra { height: 6px; border-radius: 3px; background: var(--bg-subtle); overflow: hidden; }
+.metrica-barra i { display: block; height: 100%; background: var(--primario); }
+.metrica-valor { color: var(--texto-2); font-variant-numeric: tabular-nums; text-align: right; }
