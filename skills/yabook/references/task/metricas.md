@@ -1,0 +1,16 @@
+# Métricas do YABook Tasks
+
+`task metricas [--dias N] [--maquina M] [--atualizar]` lista os resumos diários
+de `metricas/AAAA-MM-<máquina>.jsonl`, de todas as máquinas ou de uma.
+`--atualizar` recalcula antes os dias recentes desta máquina.
+
+Ao fim de cada turno, no mesmo commit do Tasks, o hook atualiza o resumo de
+hoje e dos 7 dias anteriores com atividade, no máximo a cada 10 minutos. Cada
+máquina grava só o próprio arquivo, então o sync não gera conflito e qualquer
+máquina lê as métricas das outras.
+
+Cada linha traz só contagens de um dia: eventos, erros, bloqueios por regra e
+latência do hook; tokens de contexto por componente e sessões; prompts,
+registros de memória injetados e usados; eventos, minutos e rodadas do Tasks; e
+o custo do próprio cálculo (`custo_ms`). Texto de prompt, resposta ou memória
+nunca entra. O log bruto (`hook-stats.jsonl`) continua só na máquina.
