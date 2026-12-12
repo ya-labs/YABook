@@ -50,7 +50,7 @@ def _day(value):
 
 def _rule(reason):
     text = _RULE.sub("", reason or "").strip()
-    return re.split(r"[;.:(]", text, 1)[0].strip()[:60].strip() or "sem motivo"
+    return re.split(r"[;.:(]", text, maxsplit=1)[0].strip()[:60].strip() or "sem motivo"
 
 
 def _percentile(values, share):
@@ -59,7 +59,7 @@ def _percentile(values, share):
 
 
 def _hook(records):
-    eventos, erros, bloqueios, comandos = Counter(), Counter(), Counter(), Counter()
+    eventos, erros, bloqueios, comandos, liberados = Counter(), Counter(), Counter(), Counter(), Counter()
     latencia = defaultdict(list)
     componentes, sessoes = Counter(), set()
     memoria = Counter()
@@ -71,7 +71,7 @@ def _hook(records):
         if item.get("result") == "deny":
             bloqueios[_rule(item.get("reason"))] += 1
         if isinstance(item.get("ms"), (int, float)):
-            latencia[name].append(item["ms"])
+            latencia[item.get("evento") or name if name == "Latencia" else name].append(item["ms"])
         if isinstance(item.get("componentes"), dict):
             for key, value in item["componentes"].items():
                 if isinstance(value, (int, float)):
@@ -84,11 +84,14 @@ def _hook(records):
             memoria["prompts_com_memoria"] += bool(ids)
             memoria["injetados"] += len(ids)
             memoria["tokens_injetados"] += item.get("tokens") or 0
+        elif name == "BloqueioLiberado":
+            liberados[_rule(item.get("reason"))] += 1
         elif name == "Comando":
             comandos.update(item.get("comandos") or [])
         elif name == "MemoriaUso":
             memoria["usados"] += len(item.get("usados") or [])
-    hook = dict(eventos=dict(eventos), erros=dict(erros), bloqueios=dict(bloqueios), comandos=dict(comandos),
+    hook = dict(eventos=dict(eventos), erros=dict(erros), bloqueios=dict(bloqueios), liberados=dict(liberados),
+                comandos=dict(comandos),
                 latencia_ms={name: dict(p50=_percentile(values, .5), p95=_percentile(values, .95), n=len(values))
                              for name, values in sorted(latencia.items())})
     contexto = dict(tokens=sum(componentes.values()), componentes=dict(componentes), sessoes=len(sessoes))
