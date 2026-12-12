@@ -9,14 +9,25 @@ hoje e dos 7 dias anteriores com atividade, no máximo a cada 10 minutos. Cada
 máquina grava só o próprio arquivo, então o sync não gera conflito e qualquer
 máquina lê as métricas das outras.
 
-Cada linha traz só contagens de um dia: eventos, erros, bloqueios por regra,
-bloqueios liberados na mesma chamada até 1 h depois (`liberados`, sinal de trava
-que atrapalhou) e latência p50/p95 de cada hook; anexos, anotações, links, vínculos de memória e reestimativas
-feitos pelo agente, por origem (`pedida` quando a mensagem do turno pediu,
-senão `espontanea`); comandos `$yabook` usados (modificador, comando e
-subcomando, nunca os argumentos; pedido livre conta como `texto livre`); tokens de contexto por componente e sessões; prompts,
-registros de memória injetados e usados; aprendizado da memória criado
-nesta máquina (aplicado por agente, gatilho e modo automático ou pedido,
-descartado e pendente); eventos, minutos e rodadas do Tasks; e
-o custo do próprio cálculo (`custo_ms`). Texto de prompt, resposta ou memória
-nunca entra. O log bruto (`hook-stats.jsonl`) continua só na máquina.
+Cada linha traz só contagens de um dia, nunca texto de prompt, resposta ou
+memória:
+
+- `hook`: eventos, erros, latência p50/p95 de cada hook, bloqueios por regra e
+  `liberados` (a mesma chamada liberada até 1 h depois, sinal de trava que
+  atrapalhou); comandos `$yabook` usados (modificador, comando e subcomando,
+  nunca os argumentos; pedido livre conta como `texto livre`); `acoes_tasks`:
+  anexos, anotações, links, vínculos de memória e reestimativas feitos pelo
+  agente, por origem (`pedida` quando a mensagem do turno pediu, senão
+  `espontanea`).
+- `contexto`: tokens estimados do contexto injetado, por componente, e sessões.
+- `memoria`: prompts, registros injetados e usados e `aprendizado` criado nesta
+  máquina (aplicado por agente, gatilho e modo automático ou pedido, descartado e
+  pendente).
+- `tarefas`: eventos, minutos e rodadas do Tasks.
+- `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
+  (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
+  por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a
+  entrada. Cada turno fica em `tokens/AAAA-MM-<máquina>.jsonl`.
+- `custo_ms`: custo do próprio cálculo.
+
+O log bruto (`hook-stats.jsonl`) continua só na máquina.
