@@ -220,7 +220,6 @@ function waitingPill(task) {
 
 // Apresentação do quadro e do calendário: no celular, lista e agenda por padrão.
 const NARROW = () => matchMedia("(max-width: 760px)").matches;
-function boardMode() { return pref("quadro.modo", NARROW() ? "lista" : "quadro"); }
 function calendarMode() { return pref("prazos.modo", NARROW() ? "agenda" : "mes"); }
 
 // Fração "feitas / total" e uma linha tracejada com um traço por história; os concluídos ficam preenchidos.
@@ -1683,6 +1682,35 @@ function hiddenBoardSelect(tasks, repositories) {
       list));
 }
 
+// Painel suspenso de filtros, alinhado ao botão "Filtros".
+function setFiltersOpen(open, focus = false) {
+  const bar = document.querySelector(".barra-filtro"), toggle = document.getElementById("alternar-filtros");
+  if (!bar || !toggle) return;
+  bar.classList.toggle("filtros-abertos", open);
+  toggle.setAttribute("aria-expanded", String(open));
+  const panel = document.getElementById("opcoes");
+  if (open && panel) {  // alinha ao botão sem passar da borda direita da barra
+    panel.style.setProperty("--filtros-esquerda", "0px");
+    const left = Math.max(0, Math.min(toggle.offsetLeft, bar.clientWidth - panel.offsetWidth));
+    panel.style.setProperty("--filtros-esquerda", left + "px");
+  }
+  if (!open && focus) toggle.focus();
+}
+
+// Fecha o painel de filtros com Esc ou clique fora; registrado uma única vez.
+function closeFiltersOnOutside() {
+  if (app.filtrosFechamento) return;
+  app.filtrosFechamento = true;
+  const isOpen = () => document.querySelector(".barra-filtro.filtros-abertos");
+  document.addEventListener("pointerdown", (event) => {
+    if (isOpen() && event.target.isConnected && !event.target.closest("#opcoes, #alternar-filtros, .menu-codigo-tarefa")) setFiltersOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !isOpen() || document.querySelector(".quadro-ocultas[open]")) return;
+    setFiltersOpen(false, true);
+  });
+}
+
 // Fecha o popover de Ocultos com Esc ou clique fora; registrado uma única vez.
 function closeHiddenOnOutside() {
   if (app.ocultasFechamento) return;
@@ -1713,8 +1741,6 @@ function boardCardAction(className, title, action, ...content) {
 
 function applyBoardFilter(name, value) {
   setPref("quadro." + name, value);
-  document.querySelector(".barra-filtro")?.classList.add("filtros-abertos");
-  document.getElementById("alternar-filtros")?.setAttribute("aria-expanded", "true");
   render();
 }
 
@@ -1778,13 +1804,20 @@ function boardColumnShortcuts(board) {
   board.after(...sides);
   const columns = [...board.children].map((column) => {
     const name = column.querySelector("header .nome").textContent;
-    const buttons = sides.map((_, index) => h("button", { class: "botao", type: "button", title: name, hidden: true,
+    const count = column.querySelector("header .contador")?.textContent || "";
+    const color = getComputedStyle(column.querySelector("header .status")).borderColor;
+    const content = (index) => [index === 0 ? icon("seta", "atalho-seta") : null,
+      h("span", { class: "status", style: color ? `border-color:${color}` : null }),
+      h("span", { class: "atalho-nome" }, name), count ? h("span", { class: "atalho-contador" }, count) : null,
+      index === 1 ? icon("seta", "atalho-seta") : null];
+    const buttons = sides.map((_, index) => h("button", { class: "quadro-atalho", type: "button", hidden: true,
+      title: `Ir para ${name}`, "aria-label": `Ir para ${name}${count ? ` (${count})` : ""}`,
       onclick: () => {
         const distance = column.getBoundingClientRect().left - board.getBoundingClientRect().left;
         column.tabIndex = -1;
         column.focus({ preventScroll: true });
         board.scrollTo({ left: board.scrollLeft + distance, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-      } }, index === 0 ? "← " + name : name + " →"));
+      } }, ...content(index)));
     buttons.forEach((button, index) => sides[index].append(button));
     return { column, buttons };
   });
@@ -1882,57 +1915,6 @@ function progress(epic) {
 }
 
 const VIEWS = {
-  hoje: {
-    titulo: "Visão geral",
-    descricao: "Seu trabalho em curso e o que precisa de atenção.",
-    icone: "hoje",
-    render(estado) {
-      const tasks = filtered(work(estado));
-      const waiting = tasks.filter((t) => t.aguardando && !CLOSED.includes(t.papel)).sort((a, b) => waitingDays(b) - waitingDays(a));
-      const doing = tasks.filter((t) => t.papel === "ativo" && !t.aguardando).sort(byRecent);
-      const testing = tasks.filter((t) => t.papel === "validacao" && !t.aguardando).sort(byRecent);
-      app.contagem = doing.length + testing.length + waiting.length;
-      const full = (task) => estado.tarefas.find((t) => t.id === task.id) || task;
-      const deadlines = filtered(estado.prazos.map(full)), questions = filtered(estado.perguntas.map(full));
-      const line = (task, detail = null) => h("div", { class: "resumo-linha" },
-        h("div", { class: "resumo-linha-tarefa" }, stateIcon(task),
-          h("span", { class: "resumo-codigo" }, task.codigo || (task.numero ? "@" + task.numero : "")), titleLink(task)),
-        detail ? h("div", { class: "resumo-linha-detalhe" }, detail) : null);
-      const section = (title, items, empty, renderItem = line) => h("section", { class: "caixa resumo-secao" },
-        h("header", {}, h("h2", {}, title), h("span", { class: "contador" }, items.length)),
-        items.length ? h("div", { class: "resumo-lista" }, items.map((task) => renderItem(task)))
-          : h("p", { class: "resumo-vazio" }, empty));
-      // Faixa de atenção: o que depende da pessoa aparece primeiro, também no celular.
-      const next = deadlines.slice().sort((a, b) => (a.prazo || "").localeCompare(b.prazo || ""))[0];
-      const jump = (id) => () => { const node = document.getElementById(id); if (node) node.scrollIntoView({ block: "start", behavior: "smooth" }); };
-      const attention = [
-        questions.length ? h("button", { type: "button", class: "atencao-item", onclick: jump("secao-perguntas") }, icon("pergunta"), `${questions.length} pergunta${questions.length > 1 ? "s" : ""}`) : null,
-        waiting.length ? h("button", { type: "button", class: "atencao-item", onclick: jump("secao-aguardando") }, icon("ficha"), `${waiting.length} aguardando retorno`) : null,
-        next ? h("button", { type: "button", class: "atencao-item" + (daysUntil(next.prazo) < 0 ? " vencido" : ""), onclick: jump("secao-prazos") }, icon("calendario"), `próximo prazo ${fmtDate(next.prazo)}`) : null,
-      ].filter(Boolean);
-      const withId = (id, node) => { if (node) node.id = id; return node; };
-      return h("section", { class: "visao-hoje resumo-dia" },
-        h("div", { class: "faixa-atencao", role: "navigation", "aria-label": "O que precisa de você" },
-          attention.length ? attention : h("span", { class: "atencao-vazia" }, "Nada pendente com você.")),
-        h("div", { class: "resumo-trabalho" },
-          section("Em andamento", doing, "Nenhuma tarefa em andamento."),
-          section("Em validação", testing, "Nenhuma tarefa em validação.")),
-        h("aside", { class: "resumo-atencao", "aria-label": "Prazos, perguntas e retornos" },
-          // Até três perguntas; o restante fica na página Perguntas.
-          withId("secao-perguntas", (() => {
-            const box = section("Perguntas para você", questions.slice(0, 3), "Nenhuma pergunta pendente.");
-            if (questions.length > 3) {
-              box.querySelector("header .contador").textContent = String(questions.length);
-              box.append(h("a", { class: "link ver-todas", href: "#perguntas" }, `Ver todas (${questions.length})`));
-            }
-            return box;
-          })()),
-          waiting.length ? withId("secao-aguardando", section("Aguardando retorno", waiting, "", (task) => line(task, task.aguardando))) : null,
-          withId("secao-prazos", section("Prazos: atrasados e próximos 2 dias", deadlines, "Nenhum prazo atrasado ou nos próximos 2 dias.", (task) => line(task,
-            h("span", { class: "resumo-prazo" + (daysUntil(task.prazo) < 0 ? " vencido" : "") },
-              icon("calendario"), fmtDate(task.prazo), daysUntil(task.prazo) < 0 ? " · Em atraso" : ""))))));
-    },
-  },
   quadro: {
     titulo: "Quadro de tarefas",
     descricao: "Organize o trabalho por etapa, do planejamento à conclusão.",
@@ -1971,9 +1953,6 @@ const VIEWS = {
         h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
             .map(([value, text]) => h("option", { value, selected: value === waitingFilter }, text))),
-        h("select", { "aria-label": "Apresentação", title: "Quadro ou lista agrupada por etapa",
-          onchange: (e) => { setPref("quadro.modo", e.target.value); render(); } },
-          [["quadro", "Quadro"], ["lista", "Lista"]].map(([value, text]) => h("option", { value, selected: boardMode() === value }, text))),
         h("select", { "aria-label": "Ordenar cards", title: "Em Última alteração, arraste entre colunas. Para reordenar na coluna, use Ordem manual.",
           onchange: (e) => { setPref("quadro.ordem", e.target.value); render(); } },
           [["recentes", "Última alteração"], ["manual", "Ordem manual"]].map(([value, text]) =>
@@ -2020,19 +1999,6 @@ const VIEWS = {
       app.contagem = items.filter((t) => columns.some((c) => c.id === t.coluna)).length + epics.length;
       const epicCards = () => epics.length ? epics.map((t) => card(t, { status: true, semNivel: true }))
         : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum épico");
-      if (boardMode() === "lista") {
-        return h("div", { class: "quadro-lista" }, [...columns.map((column) => {
-          const cards = items.filter((t) => t.coluna === column.id).sort(boardOrder);
-          const shown = closedPreview(column, cards);
-          return h("details", { class: `lista-etapa papel-${column.papel}`, open: cards.length && !CLOSED.includes(column.papel) ? true : null },
-            h("summary", {}, h("span", { class: `status papel-${column.papel}` }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, String(cards.length))),
-            cards.length ? h("div", { class: "lista-itens" }, shown.map((t) => card(t))) : h("p", { class: "resumo-vazio" }, "Nenhum item."),
-            shown.length < cards.length ? h("button", { class: "botao exibir-todas", type: "button",
-              onclick: () => { app.colunasAbertas = { ...(app.colunasAbertas || {}), [column.id]: true }; render(); } }, `Exibir todas (${cards.length})`) : null);
-        }), h("details", { class: "lista-etapa lista-epicos" },
-          h("summary", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
-          h("div", { class: "lista-itens" }, epicCards()))]);
-      }
       const epicColumn = h("div", { class: "coluna coluna-epicos", "data-coluna": "epicos" },
         h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
         h("div", { class: "itens" }, epicCards()));
@@ -2179,7 +2145,7 @@ const VIEWS = {
           task.enviada_em ? " · Enviada em " + fullDate(task.enviada_em) : null),
         answered ? about(task) : null,  // abertas já ficam agrupadas sob a tarefa
         answered ? h("details", { class: "pergunta-resposta" }, h("summary", {}, icon("seta"), h("span", { class: "resposta-resumo" }, task.resposta)), h("p", {}, task.resposta))
-          : h("details", { class: "passo" }, h("summary", {}, "Como responder"),
+          : h("details", { class: "passo recolhivel" }, h("summary", {}, "Como responder"),
             h("p", {}, `Responda ao agente mencionando esta pergunta${task.numero ? ` (@${task.numero})` : ""}.`),
             h("p", { class: "comando-secundario" }, "Ou pela linha de comando: ", h("code", {}, `task answer ${task.id} <resposta>`), " ",
               h("button", { class: "botao pequeno", type: "button", onclick: (e) => copy(`task answer ${task.id} `, e.currentTarget) }, icon("copiar"), "Copiar"))));
@@ -2428,7 +2394,7 @@ const VIEWS = {
   },
 };
 const NAV_GROUPS = [
-  { titulo: "Trabalho", visoes: ["hoje", "quadro", "epicos"] },
+  { titulo: "Trabalho", visoes: ["quadro", "epicos"] },
   { titulo: "Planejamento", visoes: ["prazos", "perguntas"] },
   { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico"] },
 ];
@@ -2701,10 +2667,8 @@ async function render() {
     toggle.classList.toggle("filtro-ativo", active > 0);
     toggle.querySelector(".filtros-contagem")?.remove();
     if (active) toggle.append(h("span", { class: "filtros-contagem", title: `${active} filtro${active > 1 ? "s" : ""} ativo${active > 1 ? "s" : ""}` }, String(active)));
-    toggle.onclick = () => {
-      const open = document.querySelector(".barra-filtro").classList.toggle("filtros-abertos");
-      toggle.setAttribute("aria-expanded", String(open));
-    };
+    toggle.onclick = () => setFiltersOpen(!document.querySelector(".barra-filtro").classList.contains("filtros-abertos"));
+    closeFiltersOnOutside();
   }
   const clear = document.getElementById("limpar-filtros");
   if (clear) {
@@ -3200,7 +3164,7 @@ function archiveAction(task) {
   const input = h("textarea", { rows: 3, name: "motivo", required: true, oninput: (e) => {
     confirm.disabled = !e.target.value.trim();
   } });
-  return h("details", { class: "material-editar" },
+  return h("details", { class: "material-editar recolhivel" },
     h("summary", {}, icon("arquivado"), "Arquivar"),
     h("form", { class: "formulario", onsubmit: (e) => {
       e.preventDefault();
