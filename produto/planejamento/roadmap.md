@@ -3,6 +3,24 @@
 Este documento registra a sequência aprovada para o ciclo atual. O estado
 operacional de cada entrega permanece no GitHub.
 
+## Ciclo de métricas (planejado)
+
+Planejado em 11/12/2026 ([issue #513](https://github.com/ya-labs/YABook/issues/513),
+[sessão](../sessoes/2026-12-11-metricas-do-yabook.md)). Objetivo: medir o efeito
+das melhorias do YABook e revisá-las periodicamente com `$yabook plan retro`.
+Decisões e lista de métricas em [Métricas do YABook](metricas.md).
+
+1. Coleta: resumo diário versionado por máquina, log de comandos, tokens reais,
+   bloqueios e latência dos hooks, aprendizado de memória e origem espontânea ou
+   pedida. Absorve o ciclo de tokens previsto antes.
+2. Painel: `yabook metricas` e aba Métricas no Tasks.
+3. Medidores: medidor por issue, tempo da issue ao merge, aderência ao fluxo,
+   Size contra horas e detecção de memória usada.
+4. Efeito: memória vinculada automaticamente, ganchos de anexo e anotação e a
+   primeira `plan retro`, com marca de cobertura no PR #511.
+
+As issues são criadas onda a onda, começando pela coleta.
+
 ## Ciclo de 10/12/2026: funcionalidades da triagem (concluído)
 
 Definido em 10/12/2026 na triagem da [issue #423](https://github.com/ya-labs/YABook/issues/423), a partir da
@@ -33,10 +51,6 @@ Pendências do ciclo:
 - Ligar em Settings → Actions → General a criação de Pull Requests pelo GitHub Actions; sem isso o release-please não abre o PR de release.
 - Decidir os `network.hosts` do `plugin.json` apontados por `claude plugin validate --strict`.
 - Conferir no VS Code o painel Agora, o contador de revisão e o consumo de RAM da extensão.
-
-## Próximo planejamento
-
-- Uso de tokens da skill e do plugin, com os números da #459 e da #455.
 
 ## Ciclo de 08/12/2026: ajustes e pesquisa externa
 

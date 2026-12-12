@@ -8,6 +8,7 @@ YABook. Andamento, responsáveis e bloqueios continuam no GitHub.
 - [Preparação de APKs](preparacao-de-apks.md)
 - [Eficiência de contexto da YABook Skill](eficiencia-de-contexto.md)
 - [YABook Tasks — V1](yabook-tasks.md)
+- [Métricas do YABook](metricas.md)
 
 ## Roadmap
 
@@ -22,3 +23,4 @@ YABook. Andamento, responsáveis e bloqueios continuam no GitHub.
 - [2026-07-16 — Planejamento do YABook Desktop (descontinuado)](../sessoes/2026-07-16-planejamento-yabook-desktop.md)
 - [2026-11-11 — Planejamento do YABook Tasks](../sessoes/2026-11-11-planejamento-yabook-tasks.md)
 - [2026-12-08 — Ajustes e pesquisa externa](../sessoes/2026-12-08-ciclo-de-pesquisa-externa.md)
+- [2026-12-11 — Métricas do YABook](../sessoes/2026-12-11-metricas-do-yabook.md)
