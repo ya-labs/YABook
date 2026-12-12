@@ -836,12 +836,47 @@ def tasks_capture(name, *args):
 
 GIT_BRANCH = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout)\b"
                         r"|\bgh\s+issue\s+develop\b[^;&|]*\s(?:--checkout|-c)\b")
+# Worktree novo da branch da issue também é início (#590): a branch é lida na pasta criada.
+WORKTREE_ADD = re.compile(r"\bgit\b((?:\s+-C\s+\S+)?)\s+worktree\s+add\b([^;&|]*)")
+WORKTREE_VALUE_OPTIONS = {"-b", "-B", "--reason"}
 ISSUE_CREATE = re.compile(r"\bgh\s+issue\s+create\b")
 # Em qualquer posição da linha: laços costumam imprimir texto junto da URL (#568).
 ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)(?![\w/#?-])")
 SIZE_RETRIES = (30, 90, 180)  # segundos até o Size chegar ao Project depois da criação
 PR_CREATE = re.compile(r"\bgh\s+pr\s+create\b")
 PR_MERGE = re.compile(r"\bgh\s+pr\s+merge\s+(?:\S*/pull/)?(\d+)")
+
+
+def shell_path(value, base=None, windows=None):
+    """Caminho de comando shell como pasta local; no Windows converte `/c/...` do Git Bash para `C:/...`."""
+    value = os.path.expanduser(value.strip("\"'"))
+    drive = re.match(r"^/([A-Za-z])(/.*|$)", value)
+    if (os.name == "nt" if windows is None else windows) and drive:
+        value = f"{drive.group(1).upper()}:{drive.group(2) or '/'}"
+    path = Path(value)
+    return path if path.is_absolute() or base is None else Path(base) / path
+
+
+def worktree_target(command, cwd):
+    """Pasta do worktree criado por `git [-C dir] worktree add`, se existir."""
+    match = WORKTREE_ADD.search(command)
+    if not match:
+        return None
+    base = shell_path(match.group(1).split()[-1], cwd) if match.group(1).strip() else Path(cwd)
+    try:
+        args = shlex.split(match.group(2), posix="\\" not in match.group(2))  # caminho do Windows guarda a barra
+    except ValueError:
+        return None
+    positional, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in WORKTREE_VALUE_OPTIONS:
+            skip = True
+        elif not arg.startswith("-") and not re.match(r"^\d*[<>]", arg):
+            positional.append(arg)
+    target = shell_path(positional[0], base) if positional else None
+    return str(target) if target and target.is_dir() else None
 
 
 def spawn_background(args):
@@ -888,7 +923,7 @@ def tasks_issue_created(ref, active=None, sleep=time.sleep):
 def tasks_issue_flow(event, session):
     """Branch da issue, PR aberto e PR integrado avançam a tarefa da issue sem depender do agente."""
     command = shell_command(event)
-    if not any(pattern.search(command) for pattern in (GIT_BRANCH, ISSUE_CREATE, PR_CREATE, PR_MERGE)):
+    if not any(pattern.search(command) for pattern in (GIT_BRANCH, WORKTREE_ADD, ISSUE_CREATE, PR_CREATE, PR_MERGE)):
         return
     started = time.monotonic()
     notice = ""
@@ -902,8 +937,8 @@ def tasks_issue_flow(event, session):
             return
         cwd = event.get("cwd") or os.getcwd()
         moved = re.search(r"\bcd\s+([^\s;&|]+)\s*&&", command)
-        if moved and Path(os.path.expanduser(moved.group(1))).is_dir():
-            cwd = os.path.expanduser(moved.group(1))
+        if moved and shell_path(moved.group(1), cwd).is_dir():
+            cwd = str(shell_path(moved.group(1), cwd))
         if ISSUE_CREATE.search(command):
             response = event.get("tool_response")
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
@@ -946,7 +981,9 @@ def tasks_issue_flow(event, session):
             ref = issueflow.ref_from_branch(cwd)
             if ref and url:
                 issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0))
-        elif GIT_BRANCH.search(command):
+        elif GIT_BRANCH.search(command) or (WORKTREE_ADD.search(command) and worktree_target(command, cwd)):
+            if not GIT_BRANCH.search(command):
+                cwd = worktree_target(command, cwd)
             branch = issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
             ref = issueflow.ref_from_branch(cwd, branch)
             if ref:
