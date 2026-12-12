@@ -165,12 +165,52 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             ["historia", "filha", "neta"],
             ["filha", "neta"],
             ["historia", "filha", "neta"],
-            ["historia", "filha"],
-            ["filha"],
+            ["historia", "filha", "neta"],
+            ["filha", "neta"],
             ["epico"],
             [],
             ["epico", "filha", "historia", "neta"],
         ])
+
+    def test_board_card_links_issue_and_toggles_code_filters(self):
+        actual = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, ...attrs, children,
+              setAttribute(key, value) { this[key] = value; }, addEventListener() {}});
+            const prefs = {};
+            globalThis.localStorage = {getItem: key => prefs[key], setItem: (key, value) => { prefs[key] = value; }};
+            render = () => {};
+            document.getElementById = () => ({setAttribute() {}});
+            globalThis.clearTimeout = () => {};
+            app.view = "quadro";
+            const task = {id: "t", numero: 7, issue: ["Dono/Repo#12"]};
+            const parts = () => {
+              const [group, number] = cardKey(task, issueRef(task), null);
+              const [repo, link] = group.children;
+              return {repo, link, number};
+            };
+            const stop = {stopPropagation() {}};
+            const before = parts();
+            const out = {href: before.link.href, tag: before.link.tag, repoPressed: before.repo["aria-pressed"],
+              numberPressed: before.number["aria-pressed"]};
+            before.repo.onclick(stop);
+            out.repoFilter = prefs["yabook.quadro.repositorio"];
+            const repoOn = parts().repo;
+            out.repoPressedAfter = repoOn["aria-pressed"];
+            repoOn.onclick(stop);
+            out.repoCleared = prefs["yabook.quadro.repositorio"];
+            parts().number.onclick(stop);
+            out.search = app.busca;
+            const numberOn = parts().number;
+            out.numberPressedAfter = numberOn["aria-pressed"];
+            numberOn.onclick(stop);
+            out.searchCleared = app.busca;
+            out
+        """, [])
+        self.assertEqual(actual, dict(
+            href="https://github.com/Dono/Repo/issues/12", tag="a", repoPressed="false", numberPressed="false",
+            repoFilter="dono/repo", repoPressedAfter="true", repoCleared="",
+            search="@7", numberPressedAfter="true", searchCleared="",
+        ))
 
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
         result = self.evaluate("""
