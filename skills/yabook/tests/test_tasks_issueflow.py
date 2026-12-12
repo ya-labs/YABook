@@ -204,7 +204,7 @@ class IssueFlowTest(unittest.TestCase):
         self.assertIsNone(hook.worktree_target("git worktree add inexistente 5-x", base))
         self.assertIsNone(hook.worktree_target("git worktree list", base))
         self.assertEqual(hook.shell_path("/c/Users/x", windows=True).as_posix(), "C:/Users/x")
-        self.assertEqual(hook.shell_path("'/d'", windows=True).as_posix(), "D:/")
+        self.assertEqual(hook.shell_path("'/d/repo'", windows=True).as_posix(), "D:/repo")
         self.assertEqual(hook.shell_path("/c/Users/x", windows=False).as_posix(), "/c/Users/x")
 
     def test_hook_moves_task_on_branch_pr_and_merge(self):
