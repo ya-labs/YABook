@@ -693,6 +693,13 @@ result.salvos = run("savedBoardFilters().map(item => item.nome)");
 run("applySavedBoardFilter(savedBoardFilters()[0])");
 result.aplicado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("app.busca")];
 result.igual = run("sameBoardFilter(savedBoardFilters()[0], currentBoardFilter())");
+run("setPref('quadro.contexto', ''); setPref('quadro.aguardando', '0'); setPref('quadro.nivel', 'epico'); app.busca = ''");
+run("toggleSavedBoardFilter(savedBoardFilters()[0])");
+result.ligado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("pref('quadro.nivel', '')")];
+run("toggleSavedBoardFilter(savedBoardFilters()[0])");
+result.desligado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("pref('quadro.nivel', '')"), run("app.busca")];
+run("app.filtroSalvoAnterior = null; applySavedBoardFilter(savedBoardFilters()[0]); toggleSavedBoardFilter(savedBoardFilters()[0])");
+result.semAnterior = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("app.busca")];
 run("storeBoardFilters(savedBoardFilters().filter(item => item.nome !== 'esperando'))");
 result.vazio = run("savedBoardFilters().length");
 store["yabook.quadro.salvos"] = "não é json";
@@ -703,7 +710,8 @@ process.stdout.write(JSON.stringify(result));
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), dict(
             trabalho=True, pessoal=True, tudo=True, invalido="", salvos=["esperando"],
-            aplicado=["trabalho", "1", "@291"], igual=True, vazio=0, corrompido=0))
+            aplicado=["trabalho", "1", "@291"], igual=True, vazio=0, corrompido=0,
+            ligado=["trabalho", "1", ""], desligado=["", "0", "epico", ""], semAnterior=["trabalho", "0", ""]))
 
     def test_attachment_draft_sends_edits_before_new_uploads(self):
         script = r"""

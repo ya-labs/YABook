@@ -1601,6 +1601,20 @@ function saveBoardFilter(name) {
   return true;
 }
 
+// Clique no atalho ativo desfaz o filtro: volta ao estado anterior à aplicação ou, sem ele, aos padrões.
+function toggleSavedBoardFilter(saved) {
+  const current = currentBoardFilter();
+  if (sameBoardFilter(saved, current)) {
+    const previous = app.filtroSalvoAnterior?.nome === saved.nome ? app.filtroSalvoAnterior.estado : null;
+    app.filtroSalvoAnterior = null;
+    applySavedBoardFilter(previous && !sameBoardFilter(saved, previous) ? previous
+      : { filtros: {}, contexto: current.contexto, busca: "" });
+    return;
+  }
+  app.filtroSalvoAnterior = { nome: saved.nome, estado: current };
+  applySavedBoardFilter(saved);
+}
+
 function applySavedBoardFilter(saved) {
   for (const [name, value] of Object.entries(BOARD_FILTER_DEFAULTS)) {
     const chosen = saved.filtros?.[name];
@@ -1662,8 +1676,8 @@ function boardContextControl() {
 function savedFilterChips() {
   const current = currentBoardFilter();
   return savedBoardFilters().map((saved) => h("span", { class: "filtro-salvo" + (sameBoardFilter(saved, current) ? " ativo" : "") },
-    h("button", { type: "button", class: "filtro-salvo-aplicar", title: `Aplicar o filtro ${saved.nome}`,
-      "aria-pressed": String(sameBoardFilter(saved, current)), onclick: () => applySavedBoardFilter(saved) }, icon("filtro"), saved.nome),
+    h("button", { type: "button", class: "filtro-salvo-aplicar", title: sameBoardFilter(saved, current) ? `Desativar o filtro ${saved.nome}` : `Aplicar o filtro ${saved.nome}`,
+      "aria-pressed": String(sameBoardFilter(saved, current)), onclick: () => toggleSavedBoardFilter(saved) }, icon("filtro"), saved.nome),
     h("button", { type: "button", class: "filtro-salvo-excluir", title: `Excluir o filtro ${saved.nome}`,
       "aria-label": `Excluir o filtro ${saved.nome}`, onclick: () => removeSavedBoardFilter(saved.nome) }, "×")));
 }
