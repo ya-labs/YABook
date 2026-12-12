@@ -23,7 +23,9 @@ memória:
 - `memoria`: prompts, registros injetados e usados e `aprendizado` criado nesta
   máquina (aplicado por agente, gatilho e modo automático ou pedido, descartado e
   pendente).
-- `tarefas`: eventos, minutos e rodadas do Tasks.
+- `tarefas`: eventos, minutos e rodadas do Tasks, e `epicos_contexto`: épicos
+  elegíveis por estado do contexto (em dia, ausente, fora do padrão, sem data,
+  desatualizado), só no resumo de hoje.
 - `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
   (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
   por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a

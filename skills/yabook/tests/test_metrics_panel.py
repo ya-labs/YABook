@@ -21,7 +21,9 @@ def day(dia, maquina, **extra):
                memoria=dict(prompts=10, prompts_com_memoria=4, injetados=8, usados=2, tokens_injetados=500,
                             aprendizado=dict(aplicadas=3, descartadas=1, por_modo={"automatico": 3},
                                              por_gatilho={"agent": 2, "user": 1})),
-               tarefas=dict(eventos={"editar": 5}, minutos=90, rodadas=3),
+               tarefas=dict(eventos={"editar": 5}, minutos=90, rodadas=3,
+                            epicos_contexto=dict(elegiveis=5, em_dia=1, ausente=3, fora_do_padrao=1, sem_data=0,
+                                                 desatualizado=0)),
                tokens=dict(turnos=2, requisicoes=6, entrada=100, cache_leitura=9800, cache_escrita=100, saida=50,
                            por_tarefa={"issue-x": dict(entrada=100, cache_leitura=9800, cache_escrita=100, saida=50)},
                            por_agente={"claude": dict(entrada=100, cache_leitura=9800, cache_escrita=100, saida=50)},
@@ -59,6 +61,7 @@ class PanelTest(unittest.TestCase):
         for section in ("**Tarefas**", "**Memória**", "**Plugin**", "**Tokens**", "**Comandos**"):
             self.assertIn(section, text)
         self.assertIn("1 pedidas, 1 espontâneas", text)
+        self.assertIn("Épicos com contexto: 1 de 5 em dia (3 sem contexto, 1 fora do padrão)", text)
         self.assertIn("Resposta final: mediana 1,0 mil caracteres, p90 2,0 mil (2 respostas)", text)
         self.assertLess(len(text), 2500)
         self.assertIn("Sem resumos", panel.render(panel.build([])))

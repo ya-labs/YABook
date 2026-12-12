@@ -334,6 +334,53 @@ class IssueFlowTest(unittest.TestCase):
         self.assertEqual(issueflow.find(self.store, "org/app#31")["data"]["id"], origin["id"])
         self.assertEqual(len(self.store.list()), 2)
 
+    def issue_event(self, number, command="gh issue create --body-file issue.md", stdout=None):
+        return dict(cwd=str(self.repo), tool_input=dict(command=command),
+                    tool_response=dict(stdout=stdout or f"https://github.com/org/app/issues/{number}"))
+
+    def test_single_issue_goes_to_active_task_without_issue_even_with_other_title(self):
+        origin = self.tasks.add("tarefa", "Investigar lentidão do relatório", descricao=description_model(), size=2)
+        capture.set_active(self.store, "s1", origin["id"], self.cfg)
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Otimizar a consulta de comissão", body="")), \
+             patch.object(hook, "spawn_background"):
+            hook.tasks_issue_flow(self.issue_event(41), "s1")
+            self.assertEqual(issueflow.find(self.store, "org/app#41")["data"]["id"], origin["id"])
+            hook.tasks_issue_flow(self.issue_event(42), "s1")  # a segunda issue da mesma tarefa ganha card próprio
+        self.assertNotEqual(issueflow.find(self.store, "org/app#42")["data"]["id"], origin["id"])
+        self.assertEqual(len(self.store.list()), 3)
+
+    def test_loop_with_text_after_url_creates_cards_and_names_skipped_active_task(self):
+        origin = self.tasks.add("tarefa", "Planejar a revisão", descricao=description_model(), size=2)
+        capture.set_active(self.store, "s1", origin["id"], self.cfg)
+        number = self.store.get(origin["id"])["data"]["numero"]
+        output = "https://github.com/org/app/issues/51 ok\nhttps://github.com/org/app/issues/52 ok"
+        titles = {"51": "Calibrar o Size", "52": "Medir respostas"}
+        with patch.object(issueflow, "_gh_json", side_effect=lambda args: dict(title=titles[args[2].rsplit("/", 1)[-1]], body="")
+                          if args[0] == "issue" else None), patch.object(hook, "spawn_background") as spawn:
+            notice = hook.tasks_issue_flow(self.issue_event(0, "for p in a b; do gh issue create --body-file $p; done", output), "s1")
+        self.assertEqual(spawn.call_count, 2)
+        for ref in ("org/app#51", "org/app#52"):
+            self.assertNotEqual(issueflow.find(self.store, ref)["data"]["id"], origin["id"])
+        self.assertFalse(self.store.get(origin["id"])["data"].get("issue"))
+        self.assertIn(f"A tarefa ativa @{number} ficou sem a issue", notice)
+
+    def test_similar_title_creates_card_and_warns_without_linking(self):
+        other = self.tasks.add("tarefa", "Ajustar relatório de comissão por vendedor", descricao=description_model(), size=1)
+        number = self.store.get(other["id"])["data"]["numero"]
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Ajustar o relatório de comissão", body="")), \
+             patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(self.issue_event(61), "s1")
+        self.assertIn(f"Títulos parecidos sem issue: @{number}", notice)
+        self.assertFalse(self.store.get(other["id"])["data"].get("issue"))
+
+    def test_issue_worker_retries_until_project_size_arrives(self):
+        sizes = iter([None, None, 2])
+        waits = []
+        with patch.object(issueflow, "register_issue", side_effect=lambda *a, **k: dict(size=next(sizes))) as register:
+            hook.tasks_issue_created("org/app#12", sleep=waits.append)
+        self.assertEqual(register.call_count, 3)
+        self.assertEqual(waits, list(hook.SIZE_RETRIES[:2]))
+
     def test_issue_with_ambiguous_matches_creates_card_and_warns(self):
         first = self.tasks.add("tarefa", "Revisar relatório", descricao=description_model(), size=1)
         second = self.tasks.add("tarefa", "Revisar relatório", descricao=description_model(), size=1)

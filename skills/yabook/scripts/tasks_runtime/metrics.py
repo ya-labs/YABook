@@ -108,7 +108,21 @@ def _tasks(root, machine, day):
                   if item.get("data") == day)
     rodadas = sum(1 for path in (root / "rodadas").glob(f"*/{machine}.jsonl")
                   for item in _lines(path) if _day(item.get("ts")) == day)
-    return dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas)
+    # O quadro só tem o estado atual: os épicos entram no resumo de hoje e os dias anteriores mantêm o que gravaram.
+    epics = _epics(root, day) if day == date.today().isoformat() else None
+    return dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas, epicos_contexto=epics)
+
+
+def _epics(root, day):
+    """Épicos elegíveis por estado do contexto no quadro atual; o quadro é o mesmo em todas as máquinas."""
+    try:
+        from . import epic_context, tree
+        from .store import TaskStore
+        store = TaskStore(root)
+        roles = {column["id"]: column["papel"] for column in store.columns()}
+        return epic_context.counts(tree.index_of(store.list()), roles, date.fromisoformat(day), epic_context.DEFAULT_DAYS)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def _tokens(root, machine, day, injected):
@@ -155,6 +169,9 @@ def write(root, summary):
     path = _file(root, summary["maquina"], summary["dia"])
     rows = {item["dia"]: item for item in _lines(path) if item.get("dia")}
     previous = rows.get(summary["dia"])
+    if previous and summary.get("tarefas", {}).get("epicos_contexto") is None \
+            and (previous.get("tarefas") or {}).get("epicos_contexto") is not None:
+        summary["tarefas"]["epicos_contexto"] = previous["tarefas"]["epicos_contexto"]
     if previous and {k: v for k, v in previous.items() if k != "custo_ms"} == \
             {k: v for k, v in summary.items() if k != "custo_ms"}:
         return False
