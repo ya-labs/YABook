@@ -11,7 +11,9 @@ máquina lê as métricas das outras.
 
 Cada linha traz só contagens de um dia: eventos, erros, bloqueios por regra,
 bloqueios liberados na mesma chamada até 1 h depois (`liberados`, sinal de trava
-que atrapalhou) e latência p50/p95 de cada hook; comandos `$yabook` usados (modificador, comando e
+que atrapalhou) e latência p50/p95 de cada hook; anexos, anotações, links, vínculos de memória e reestimativas
+feitos pelo agente, por origem (`pedida` quando a mensagem do turno pediu,
+senão `espontanea`); comandos `$yabook` usados (modificador, comando e
 subcomando, nunca os argumentos; pedido livre conta como `texto livre`); tokens de contexto por componente e sessões; prompts,
 registros de memória injetados e usados; aprendizado da memória criado
 nesta máquina (aplicado por agente, gatilho e modo automático ou pedido,
