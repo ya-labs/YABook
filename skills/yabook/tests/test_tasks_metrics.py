@@ -101,6 +101,17 @@ class MetricsTest(unittest.TestCase):
         self.assertTrue(any(name.startswith("metricas/") for name in files), files)
         self.assertFalse(any(name.startswith("local/") for name in files))
 
+    def test_summary_counts_memory_learning_of_this_machine(self):
+        memory = self.base / "memoria"
+        (memory / "history").mkdir(parents=True)
+        receipt = lambda machine: dict(created_at="2026-12-11T15:00:00+00:00", actor="claude", machine=machine,
+                                       assessment=dict(learning=dict(trigger="agent", mode="automatic")))
+        for name, machine in (("P-1", "casa"), ("P-2", "trabalho"), ("P-3", None)):
+            (memory / "history" / (name + ".json")).write_text(json.dumps(receipt(machine)), encoding="utf-8")
+        summary = metrics.summarize(self.root, "casa", "2026-12-11", [], memory_root=memory)
+        self.assertEqual(summary["memoria"]["aprendizado"]["aplicadas"], 1)
+        self.assertNotIn("aprendizado", metrics.summarize(self.root, "casa", "2026-12-11", [])["memoria"])
+
     def test_stats_path_follows_config(self):
         self.assertEqual(metrics.stats_path(self.base / "c" / "config.json"), self.base / "c" / "hook-stats.jsonl")
 

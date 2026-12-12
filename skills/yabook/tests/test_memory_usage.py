@@ -2,8 +2,11 @@ import json
 import sys
 import tempfile
 import time
+import os
 import unittest
+from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from memory_runtime import usage
@@ -27,6 +30,10 @@ class UsageTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        config = Path(self.tmp.name) / "config.json"
+        config.write_text(json.dumps(dict(tasks=dict(machine="Casa"))), encoding="utf-8")
+        env = patch.dict(os.environ, YABOOK_CONFIG=str(config))
+        env.start(); self.addCleanup(env.stop)
         self.v = Vault(Path(self.tmp.name) / "v")
         self.v.bootstrap("demo")
         changes = [dict(collection="records", id=i, value=dict(
@@ -68,6 +75,29 @@ class UsageTest(unittest.TestCase):
         result = usage.report(path, 7)
         self.assertEqual((result["prompts"], result["registros_injetados"], result["taxa_de_uso"], result["tokens_por_registro_util"]),
                          (2, 2, 0.5, 400))
+
+    def test_learning_counts_applied_discarded_and_pending_by_origin(self):
+        assessment = dict(verdict="add", reason="t", utility="t", application="t", evidence_status="t",
+                          learning=dict(trigger="user", mode="automatic"))
+        change = lambda i: [dict(collection="records", id=i, value=dict(
+            title="Registro " + i, scope=["Pessoa"], kind="knowledge", state="confirmed", content="c " + i,
+            application="Aplicar", evidence=EVIDENCE))]
+        applied = self.v.prepare(change("R-auto"), assessment, "claude")
+        self.assertEqual(applied["machine"], "casa")
+        self.v.apply(applied["id"], applied["approval_hash"])
+        dropped = self.v.prepare(change("R-drop"), assessment, "codex")
+        self.v.discard(dropped["id"])
+        self.v.prepare(change("R-wait"), assessment, "codex")
+        today = date.today().isoformat()
+        result = usage.learning(self.v.root, today)
+        self.assertEqual(result["aplicadas"], 2)  # o setUp também aplicou uma proposta
+        self.assertEqual(result["por_gatilho"], {"manual": 1, "user": 1})
+        self.assertEqual(result["por_modo"], {"automatico": 1, "pedido": 1})
+        self.assertEqual(result["por_agente"], {"claude": 1, "test": 1})
+        self.assertEqual((result["descartadas"], result["pendentes"]), (1, 1))
+        self.assertEqual(usage.learning(self.v.root, today, machine="casa")["aplicadas"], 2)
+        self.assertEqual(usage.learning(self.v.root, today, machine="trabalho")["aplicadas"], 0)
+        self.assertEqual(usage.learning(self.v.root, "2000-01-01")["aplicadas"], 0)
 
 
 if __name__ == "__main__":

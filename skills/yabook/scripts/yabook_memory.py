@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 from memory_runtime.core import Vault, read_json
@@ -145,6 +146,8 @@ def main():
         from memory_runtime import usage
         config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
         result = usage.report(config.parent / "hook-stats.jsonl", args.dias)
+        result["aprendizado"] = usage.learning(vault.root, (date.today() - timedelta(days=args.dias - 1)).isoformat(),
+                                               date.today().isoformat())
     elif args.command == "retrieve":
         from memory_runtime.retrieval import retrieve
         result = retrieve(vault, args.query, [s.split("/") for s in args.scope], args.budget,

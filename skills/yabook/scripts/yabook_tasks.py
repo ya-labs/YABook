@@ -301,8 +301,8 @@ def run(args):
         return dict(conversas=rounds.chats(store, hours=args.horas))
     if args.command == "metricas":
         from tasks_runtime import metrics
-        written = metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config),
-                                  force=True) if args.atualizar else []
+        written = metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config), force=True,
+                                  memory_root=cfg.get("memory_root")) if args.atualizar else []
         return dict(atualizados=written, resumos=metrics.read(store.root, args.dias, args.maquina))
     if args.command == "retomar":
         from tasks_runtime import rounds
