@@ -1,10 +1,19 @@
 name: Testes
 
 on:
+  # PR só de documentação não roda a suíte; Markdown de skills/ conta como código (orçamento de contexto).
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+    paths:
+      - "**"
+      - "!manual/**"
+      - "!produto/**"
+      - "!**/*.md"
+      - "skills/**"
+      - ".github/**"
+  # A matriz completa roda todo dia (06:00 em Brasília) e sob demanda; o PR já testou o que entra na main.
+  schedule:
+    - cron: "0 9 * * *"
   workflow_dispatch:
 
 permissions:
@@ -23,8 +32,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        # 3.10 é o mínimo do guia de instalação; 3.x acompanha a versão atual.
-        python: ["3.10", "3.x"]
+        # PR roda só a versão atual; 3.10, o mínimo do guia de instalação, entra na execução diária e sob demanda.
+        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.x"]' || '["3.10", "3.x"]') }}
     steps:
       - uses: actions/checkout@v7
 

@@ -691,9 +691,10 @@ quick_validate.py skills/yabook
 
 ### Verificações automáticas
 
-O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR e push para
-`main`, em Linux e Windows, com Python 3.10 e a versão atual. Ele reprova o PR
-quando falha o orçamento de contexto, a suíte da skill ou os testes da extensão.
+O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR que altera
+código, com a versão atual do Python; PR só de documentação fora de `skills/` não
+roda a suíte. A matriz com Python 3.10 roda todo dia e sob demanda. Ele reprova o
+PR quando falha o orçamento de contexto, a suíte da skill ou os testes da extensão.
 Para rodar as mesmas verificações localmente, a partir da raiz do repositório:
 
 ```bash
