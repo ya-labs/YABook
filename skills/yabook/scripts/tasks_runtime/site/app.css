@@ -1409,8 +1409,8 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 :is(.coluna.coluna-epicos, .coluna.papel-concluido:not(.alvo)) {
   border-color: color-mix(in srgb, var(--cor-destaque-etapa) 22%, var(--bg-etapa));
 }
-.coluna:is(.coluna-epicos, .papel-concluido) > header .nome,
-.coluna:is(.coluna-epicos, .papel-concluido) > header .status,
+.coluna:is(.coluna-epicos, .papel-concluido) > header .nome { color: var(--cor-destaque-etapa); }
+.coluna:is(.coluna-epicos, .papel-concluido) > header .status { border-color: var(--cor-destaque-etapa); }
 .card-identificadores { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .card-chave { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; }
 .card-chave .card-codigo { color: var(--texto); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -1595,20 +1595,22 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
    os seletores `:root:root:root` vencem os tokens antigos de tema e paleta. */
 
 :root:root:root {
-  /* Superfícies: página, navegação, colunas, cards e elevação. */
-  --tema-pagina: light-dark(#f4f5f7, #0d0f12);
-  --tema-nav: light-dark(#fbfbfc, #0a0b0e);
-  --tema-superficie: light-dark(#ffffff, #14161b);
-  --tema-coluna: light-dark(#eceef2, #111318);
-  --tema-card: light-dark(#ffffff, #191c22);
-  --tema-card-hover: light-dark(#fafbfc, #1e2128);
-  --tema-sutil: light-dark(#f2f3f6, #1b1e24);
-  --tema-hover: light-dark(#e9ebf0, #23272f);
-  --tema-linha: light-dark(#e3e6eb, #23272f);
-  --tema-linha-forte: light-dark(#cdd2da, #333843);
-  --tema-texto: light-dark(#171a20, #e8eaef);
-  --tema-texto-2: light-dark(#5b6270, #9299a6);
-  --tema-texto-3: light-dark(#878e9b, #6b7280);
+  /* Superfícies: luminosidade fixa do tema; matiz e croma vêm da paleta, que tinge todas as telas. */
+  --tema-matiz: var(--paleta-matiz, 275);
+  --tcc: var(--tema-croma-claro, .012); --tce: var(--tema-croma-escuro, .03);
+  --tema-pagina: light-dark(oklch(.968 var(--tcc) var(--tema-matiz)), oklch(.165 var(--tce) var(--tema-matiz)));
+  --tema-nav: light-dark(oklch(.985 calc(var(--tcc) * .7) var(--tema-matiz)), oklch(.14 var(--tce) var(--tema-matiz)));
+  --tema-superficie: light-dark(oklch(.995 calc(var(--tcc) * .4) var(--tema-matiz)), oklch(.2 var(--tce) var(--tema-matiz)));
+  --tema-coluna: light-dark(oklch(.938 var(--tcc) var(--tema-matiz)), oklch(.185 var(--tce) var(--tema-matiz)));
+  --tema-card: light-dark(oklch(.995 calc(var(--tcc) * .4) var(--tema-matiz)), oklch(.225 var(--tce) var(--tema-matiz)));
+  --tema-card-hover: light-dark(oklch(.985 var(--tcc) var(--tema-matiz)), oklch(.245 var(--tce) var(--tema-matiz)));
+  --tema-sutil: light-dark(oklch(.955 var(--tcc) var(--tema-matiz)), oklch(.235 var(--tce) var(--tema-matiz)));
+  --tema-hover: light-dark(oklch(.925 var(--tcc) var(--tema-matiz)), oklch(.27 var(--tce) var(--tema-matiz)));
+  --tema-linha: light-dark(oklch(.91 var(--tcc) var(--tema-matiz)), oklch(.27 var(--tce) var(--tema-matiz)));
+  --tema-linha-forte: light-dark(oklch(.84 var(--tcc) var(--tema-matiz)), oklch(.35 var(--tce) var(--tema-matiz)));
+  --tema-texto: light-dark(oklch(.22 calc(var(--tcc) * .8) var(--tema-matiz)), oklch(.94 calc(var(--tce) * .3) var(--tema-matiz)));
+  --tema-texto-2: light-dark(oklch(.47 var(--tcc) var(--tema-matiz)), oklch(.72 calc(var(--tce) * .7) var(--tema-matiz)));
+  --tema-texto-3: light-dark(oklch(.6 var(--tcc) var(--tema-matiz)), oklch(.56 calc(var(--tce) * .7) var(--tema-matiz)));
   --tema-acento: light-dark(var(--paleta-clara, #4d53d6), var(--paleta-escura, #9ba1ff));
 
   --bg-pagina: var(--tema-pagina); --bg-navegacao: var(--tema-nav);
@@ -1644,11 +1646,14 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
   }
 }
 /* Índigo é o acento padrão; as demais paletas trocam só o acento. */
-:root:root:root[data-palette="indigo"] { --paleta-clara: #4d53d6; --paleta-escura: #9ba1ff; }
-:root:root:root[data-palette="azul"] { --paleta-clara: #1f5fc4; --paleta-escura: #8bb5ff; }
-:root:root:root[data-palette="preto"] { --paleta-clara: #1b1e24; --paleta-escura: #eef0f4; }
-:root:root:root[data-palette="neutro"] { --paleta-clara: #4b5563; --paleta-escura: #b4bccb; }
-:root:root:root[data-palette="ya-labs"] { --paleta-clara: #9a5b00; --paleta-escura: #f0b54a; }
+:root:root:root[data-palette="indigo"] { --paleta-matiz: 275; --paleta-clara: #4d53d6; --paleta-escura: #9ba1ff; }
+:root:root:root[data-palette="azul"] { --paleta-matiz: 255; --paleta-clara: #1f5fc4; --paleta-escura: #8bb5ff; }
+:root:root:root[data-palette="preto"] { --tema-croma-claro: 0; --tema-croma-escuro: 0; --paleta-clara: #1b1e24; --paleta-escura: #eef0f4; }
+:root:root:root[data-palette="neutro"] { --paleta-matiz: 255; --tema-croma-claro: .004; --tema-croma-escuro: .008;
+  --paleta-clara: #4b5563; --paleta-escura: #b4bccb; }
+/* YA LABS: superfícies azul-marinho e acento âmbar, como na paleta original. */
+:root:root:root[data-palette="ya-labs"] { --paleta-matiz: 262; --tema-croma-claro: .018; --tema-croma-escuro: .05;
+  --paleta-clara: #9a5b00; --paleta-escura: #f0b54a; }
 
 body { background: var(--bg-pagina); font-size: 13.5px; letter-spacing: -.005em; }
 ::selection { background: color-mix(in oklab, var(--tema-acento) 30%, transparent); }
@@ -1739,9 +1744,10 @@ tbody tr:hover td { background: var(--tema-sutil); }
 .coluna.coluna-vazia { background: transparent; border: 1px dashed var(--tema-linha); }
 .coluna.coluna-vazia > header .contador { color: var(--tema-texto-3); }
 :is(.coluna.coluna-epicos, .coluna.papel-concluido:not(.alvo)) { border-color: transparent; }
-.coluna:is(.coluna-epicos, .papel-concluido) > header .nome { color: var(--tema-texto); }
+.coluna:is(.coluna-epicos, .papel-concluido) > header .nome { color: var(--cor-destaque-etapa); }
 .status { width: 8px; height: 8px; border: 0; background: rgb(var(--status, var(--c-gray))); box-shadow: 0 0 0 3px rgba(var(--status, var(--c-gray)), .18); }
-.coluna:is(.coluna-epicos, .papel-concluido) > header .status { background: rgb(var(--status)); border: 0; }
+.coluna:is(.coluna-epicos, .papel-concluido) > header .status { background: var(--cor-destaque-etapa); border: 0;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--cor-destaque-etapa) 18%, transparent); }
 
 .card { gap: 8px; padding: 12px 13px; border: 1px solid var(--tema-linha); border-radius: var(--raio); background: var(--tema-card);
   background-image: none; box-shadow: var(--sombra); transition: border-color .12s, background-color .12s, box-shadow .12s, transform .12s; }
