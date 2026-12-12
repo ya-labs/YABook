@@ -347,6 +347,9 @@ function codeBadge(kind, code, task, tasks) {
   const title = `${isProject ? "Projeto" : "Chamado"} ${code}`;
   const content = [icon(isProject ? "camadas" : "etiqueta"), h("span", { class: "card-pai-numero" }, String(code))];
   const cls = `card-${kind}`;
+  if (app.view === "quadro" && String(task.codigo) === String(code)) {
+    return boardCardAction(cls, `Pesquisar ${code}`, () => searchBoard(code), content);
+  }
   return owner && owner.id !== task.id
     ? h("button", { class: cls, type: "button", title: `${title} · Abrir ${owner.titulo}`,
       "aria-label": `${title} · Abrir ${owner.titulo}`,
@@ -355,7 +358,7 @@ function codeBadge(kind, code, task, tasks) {
 }
 
 function compactGithubCode(code) {
-  return String(code ?? "").replace(/^([\w.-]{8,})(\/[\w.-]+#\d+)$/, (_, owner, suffix) => owner.slice(0, 4) + "..." + suffix);
+  return String(code ?? "").replace(/^([\w.-]{8,})(\/[\w.-]+(?:#\d+)?)$/, (_, owner, suffix) => owner.slice(0, 4) + "..." + suffix);
 }
 
 // O rodapé omite os códigos já exibidos nos rótulos.
@@ -365,6 +368,21 @@ function cardKey(task, ref, demand) {
   const code = ref?.full || (inBadge ? null : task.codigo);
   const displayCode = compactGithubCode(code);
   const number = task.numero ? `@${task.numero}` : null;
+  if (app.view === "quadro") {
+    if (ref?.number) {
+      const [repository, issue] = ref.full.split("#");
+      return [
+        boardCardAction("card-codigo", `Filtrar repositório ${repository}`, () => applyBoardFilter("repositorio", repository.toLowerCase()), compactGithubCode(repository)),
+        boardCardAction("card-codigo", `Pesquisar ${ref.full}`, () => searchBoard(ref.full), "#" + issue),
+        number ? boardCardAction("card-numero", `Pesquisar ${number}`, () => searchBoard(number), number) : null,
+      ];
+    }
+    if (!code && !number) return h("span", { class: "card-codigo" }, label(task.tipo));
+    return [
+      boardCardAction("card-codigo", `Pesquisar ${code || number}`, () => searchBoard(code || number), displayCode || number),
+      code && number ? boardCardAction("card-numero", `Pesquisar ${number}`, () => searchBoard(number), number) : null,
+    ];
+  }
   if (!code) return h("span", { class: "card-codigo" }, number || label(task.tipo));
   return [h("span", { class: "card-codigo", title: ref?.full || (displayCode !== String(code) ? code : null) }, displayCode),
     number ? h("span", { class: "card-numero" }, number) : null];
@@ -427,8 +445,8 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     const displayCode = compactGithubCode(parentCode);
     const parentTitle = displayCode && displayCode !== String(parentCode) ? `${parent.titulo} · ${parentCode}` : parent.titulo;
     const parentLabel = [parent.numero ? `@${parent.numero}` : null, displayCode].filter(Boolean).join(" · ") || parent.titulo;
-    selos.push(h("button", { class: "card-pai", type: "button", title: "Abrir " + parentTitle,
-      onclick: (e) => { e.stopPropagation(); openTask(parent.id); }, onkeydown: (e) => e.stopPropagation() },
+    selos.push(boardCardAction("card-pai", (app.view === "quadro" ? "Filtrar pelo pai " : "Abrir ") + parentTitle,
+      () => app.view === "quadro" ? applyBoardFilter("pai", parent.id) : openTask(parent.id),
       icon(parent.nivel === "epico" ? "epicos" : "relacoes"),
       h("span", { class: "card-pai-numero" }, parentLabel)));
   }
@@ -1491,10 +1509,108 @@ function boardMachineFilter(machines) {
   return machines.includes(selected) ? selected : "";
 }
 
-function filtered(tasks) {
+const BOARD_FILTER_DEFAULTS = {
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0",
+};
+
+function boardCardAction(className, title, action, ...content) {
+  return h("button", { type: "button", class: className, title, "aria-label": title,
+    onclick: (event) => { event.stopPropagation(); action(); },
+    onkeydown: (event) => event.stopPropagation() }, ...content);
+}
+
+function applyBoardFilter(name, value) {
+  setPref("quadro." + name, value);
+  document.querySelector(".barra-filtro")?.classList.add("filtros-abertos");
+  document.getElementById("alternar-filtros")?.setAttribute("aria-expanded", "true");
+  render();
+}
+
+function searchBoard(value) {
+  clearTimeout(app.buscaTimer);
+  app.busca = String(value);
+  document.getElementById("filtro").value = app.busca;
+  render();
+}
+
+function taskRepositories(task) {
+  return (task.issue || []).flatMap((ref) => {
+    const match = /^([\w.-]+\/[\w.-]+)#\d+$/.exec(ref);
+    return match ? [match[1].toLowerCase()] : [];
+  });
+}
+
+function descendantIds(tasks, roots) {
+  const children = new Map();
+  for (const task of tasks) {
+    if (!task.pai) continue;
+    if (!children.has(task.pai)) children.set(task.pai, []);
+    children.get(task.pai).push(task.id);
+  }
+  const pending = [...roots], ids = new Set(pending);
+  for (const parent of pending) {
+    for (const child of children.get(parent) || []) {
+      if (ids.has(child)) continue;
+      ids.add(child);
+      pending.push(child);
+    }
+  }
+  return ids;
+}
+
+function boardSearch(tasks) {
+  const query = (app.busca || "").trim().toLowerCase();
+  if (!query) return tasks;
+  const matches = /^@\d+$/.test(query) ? tasks.filter((t) => `@${t.numero}` === query) : filtered(tasks, true);
+  const ids = descendantIds(tasks, matches.map((task) => task.id));
+  return tasks.filter((task) => ids.has(task.id));
+}
+
+function boardSelect(name, label, options) {
+  const selected = pref("quadro." + name, BOARD_FILTER_DEFAULTS[name]);
+  return h("select", { "aria-label": label, onchange: (event) => applyBoardFilter(name, event.target.value) },
+    options.map(([value, title]) => h("option", { value, selected: selected === value }, title)));
+}
+
+let boardShortcutObserver;
+
+function boardColumnShortcuts(board) {
+  const sides = ["esquerda", "direita"].map((side) =>
+    h("nav", { class: `quadro-atalhos quadro-atalhos-${side}`, "aria-label": `Colunas à ${side}` }));
+  board.after(...sides);
+  const columns = [...board.children].map((column) => {
+    const name = column.querySelector("header .nome").textContent;
+    const buttons = sides.map((_, index) => h("button", { class: "botao", type: "button", title: name, hidden: true,
+      onclick: () => {
+        const distance = column.getBoundingClientRect().left - board.getBoundingClientRect().left;
+        column.tabIndex = -1;
+        column.focus({ preventScroll: true });
+        board.scrollTo({ left: board.scrollLeft + distance, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      } }, index === 0 ? "← " + name : name + " →"));
+    buttons.forEach((button, index) => sides[index].append(button));
+    return { column, buttons };
+  });
+  const update = () => {
+    const left = board.getBoundingClientRect().left, right = left + board.clientWidth;
+    for (const { column, buttons } of columns) {
+      const bounds = column.getBoundingClientRect();
+      buttons[0].hidden = bounds.right > left + 1;
+      buttons[1].hidden = bounds.left < right - 1;
+    }
+  };
+  board.addEventListener("scroll", update, { passive: true });
+  const observer = new ResizeObserver(update);
+  observer.observe(board);
+  for (const { column } of columns) observer.observe(column);
+  update();
+  return observer;
+}
+
+function filtered(tasks, includeBoardCodes = false) {
   const text = (app.busca || "").trim().toLowerCase();
   if (!text) return tasks;
-  return tasks.filter((t) => [t.numero ? "@" + t.numero : "", t.titulo, t.codigo, t.id, t.proximo_passo, (t.issue || []).join(" ")].join(" ").toLowerCase().includes(text));
+  return tasks.filter((t) => [t.numero ? "@" + t.numero : "", t.titulo, t.codigo, t.id, t.proximo_passo,
+    (t.issue || []).join(" "), ...(includeBoardCodes ? [t.demanda, t.projeto] : [])].join(" ").toLowerCase().includes(text));
 }
 
 function titleLink(task) {
@@ -1630,6 +1746,10 @@ const VIEWS = {
       const showArchived = pref("quadro.arquivadas", "0") === "1";
       const machines = boardMachines(estado);
       const machineFilter = boardMachineFilter(machines);
+      const tasks = work(estado);
+      const repositories = [...new Set(tasks.flatMap(taskRepositories))].sort();
+      const parentIds = new Set(tasks.map((task) => task.pai));
+      const parents = tasks.filter((task) => parentIds.has(task.id)).sort((a, b) => a.titulo.localeCompare(b.titulo, "pt-BR"));
       return [
         h("select", { "aria-label": "Máquina", onchange: (e) => { setPref("quadro.maquina", e.target.value); render(); } },
           h("option", { value: "", selected: !machineFilter }, "Máquina: todas"),
@@ -1637,11 +1757,14 @@ const VIEWS = {
         h("select", { title: "Épico", onchange: (e) => { setPref("quadro.epico", e.target.value); render(); } },
           h("option", { value: "" }, "Épico: todos"), h("option", { value: "-", selected: epicFilter === "-" }, "Sem épico"),
           estado.epicos.map((e) => h("option", { value: e.id, selected: e.id === epicFilter }, e.titulo))),
+        boardSelect("repositorio", "Repositório", [["", "Repositório: todos"], ...repositories.map((repo) => [repo, repo])]),
+        boardSelect("pai", "Pai", [["", "Pai: todos"], ...parents.map((task) =>
+          [task.id, [task.numero ? `@${task.numero}` : "", task.titulo].filter(Boolean).join(" · ")])]),
         h("select", { title: "Nível", onchange: (e) => { setPref("quadro.nivel", e.target.value); render(); } },
           [["", "Nível: todos"], ["epico", "Épicos"], ["historia", "Histórias"], ["tarefa", "Tarefas"], ["-", "Sem nível"]]
             .map(([v, n]) => h("option", { value: v, selected: v === levelFilter }, n))),
         switchInput("Arquivadas", showArchived, (e) => { setPref("quadro.arquivadas", e.target.checked ? "1" : "0"); render(); }),
-        switchInput("Só chamados", pref("quadro.chamados", "0") === "1", (e) => { setPref("quadro.chamados", e.target.checked ? "1" : "0"); render(); }),
+        boardSelect("chamados", "Chamados", [["0", "Incluir chamados"], ["1", "Só chamados"], ["ocultar", "Ocultar chamados"]]),
         h("select", { "aria-label": "Tarefas aguardando", onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
             .map(([value, text]) => h("option", { value, selected: value === waitingFilter }, text))),
@@ -1652,6 +1775,10 @@ const VIEWS = {
           onchange: (e) => { setPref("quadro.ordem", e.target.value); render(); } },
           [["recentes", "Última alteração"], ["manual", "Ordem manual"]].map(([value, text]) =>
             h("option", { value, selected: pref("quadro.ordem", "recentes") === value }, text))),
+        h("button", { type: "button", class: "botao", onclick: () => {
+          for (const [name, value] of Object.entries(BOARD_FILTER_DEFAULTS)) setPref("quadro." + name, value);
+          searchBoard("");
+        } }, "Limpar filtros"),
       ];
     },
     render(estado) {
@@ -1660,11 +1787,18 @@ const VIEWS = {
       const levelFilter = pref("quadro.nivel", "");
       const showArchived = pref("quadro.arquivadas", "0") === "1";
       const waitingFilter = pref("quadro.aguardando", "0");
-      const onlyCalls = pref("quadro.chamados", "0") === "1";
+      const callsFilter = pref("quadro.chamados", "0");
       const machineFilter = boardMachineFilter(boardMachines(estado));
-      const visible = filtered(work(estado)).filter((t) => (waitingFilter !== "1" || t.aguardando) &&
+      const repository = pref("quadro.repositorio", "");
+      const parent = pref("quadro.pai", "");
+      const tasks = work(estado);
+      const family = parent ? descendantIds(tasks, [parent]) : null;
+      const visible = boardSearch(tasks).filter((t) => (waitingFilter !== "1" || t.aguardando) &&
         (waitingFilter !== "ocultar" || !t.aguardando) &&
-        (!onlyCalls || (t.tipo !== "projeto" && t.demanda)) &&
+        (callsFilter !== "1" || (t.tipo !== "projeto" && t.demanda)) &&
+        (callsFilter !== "ocultar" || (t.tipo === "projeto" || !t.demanda)) &&
+        (!repository || taskRepositories(t).includes(repository)) &&
+        (!family || (t.id !== parent && family.has(t.id))) &&
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
@@ -2372,9 +2506,11 @@ async function render() {
     if (request !== app.renderRequest) return;
     clearTimeout(loading);
     node = prepareTables(node, name);
+    boardShortcutObserver?.disconnect();
+    boardShortcutObserver = null;
     fill(main, node);
+    const board = main.querySelector(".quadro");
     if (scroll) {
-      const board = main.querySelector(".quadro");
       if (board) {
         board.scrollLeft = scroll.x;
         for (const column of board.querySelectorAll(".coluna")) {
@@ -2385,6 +2521,7 @@ async function render() {
       }
       main.scrollLeft = scroll.mainX; main.scrollTop = scroll.mainY;
     } else if (changedView) { main.scrollTop = 0; main.scrollLeft = 0; }
+    if (board) boardShortcutObserver = boardColumnShortcuts(board);
     if (changedView) {
       main.classList.remove("entrando");
       requestAnimationFrame(() => { if (request === app.renderRequest) main.classList.add("entrando"); });

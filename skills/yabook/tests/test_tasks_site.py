@@ -109,7 +109,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               tarefas: tasks.map((t, ordem) => ({...t, titulo: t.id, ordem, coluna: "andamento", papel: "ativo"})),
               colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}],
             };
-            ["quadro", "lista"].map(mode => ["0", "1"].map(only => {
+            ["quadro", "lista"].map(mode => ["0", "1", "ocultar"].map(only => {
               drawn = [];
               prefs = {"yabook.quadro.modo": mode, "yabook.quadro.chamados": only};
               VIEWS.quadro.render(state);
@@ -117,8 +117,53 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             }))
         """, tasks)
         self.assertEqual(actual, [
-            [["projeto", "chamado", "filha", "issue"], ["chamado", "issue"]],
-            [["chamado", "filha", "issue", "projeto"], ["chamado", "issue"]],
+            [["projeto", "chamado", "filha", "issue"], ["chamado", "issue"], ["projeto", "filha"]],
+            [["chamado", "filha", "issue", "projeto"], ["chamado", "issue"], ["filha", "projeto"]],
+        ])
+
+    def test_board_search_and_filters_follow_the_task_hierarchy(self):
+        tasks = [
+            dict(id="epico", numero=2, nivel="epico"),
+            dict(id="historia", numero=3, nivel="historia", pai="epico", issue=["Equipe/Produto#10"]),
+            dict(id="filha", numero=4, pai="historia", issue=["outra/produto#10", "equipe/produto#11"]),
+            dict(id="neta", numero=5, pai="filha"),
+            dict(id="outra", numero=30, issue=["outra/produto#2"]),
+        ]
+        actual = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            globalThis.matchMedia = () => ({matches: false});
+            const prefs = {};
+            globalThis.localStorage = {getItem: key => prefs[key]};
+            let drawn;
+            card = task => drawn.push(task.id);
+            const state = {
+              tarefas: tasks.map((task, ordem) => ({...task, titulo: task.id, ordem, coluna: "andamento", papel: "ativo"})),
+              colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}],
+            };
+            const visible = (search, parent = "", repo = "") => {
+              drawn = [];
+              app.busca = search;
+              prefs["yabook.quadro.pai"] = parent;
+              prefs["yabook.quadro.repositorio"] = repo;
+              VIEWS.quadro.render(state);
+              return drawn;
+            };
+            [
+              visible("@3"),
+              visible("Equipe/Produto#10"),
+              visible("", "historia"),
+              visible("", "epico"),
+              visible("", "", "equipe/produto"),
+              visible("@3", "epico", "outra/produto"),
+            ]
+        """, tasks)
+        self.assertEqual(actual, [
+            ["historia", "filha", "neta"],
+            ["historia", "filha", "neta"],
+            ["filha", "neta"],
+            ["historia", "filha", "neta"],
+            ["historia", "filha"],
+            ["filha"],
         ])
 
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
