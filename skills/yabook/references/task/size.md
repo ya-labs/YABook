@@ -33,6 +33,11 @@ quantidade grande de testes, por si sós, não mudam o Size.
   informe `--cobertura-size` ao editar. Cobertura completa exige horas elegíveis
   e confirmação explícita. Quando faltarem horas ou confirmação na conclusão de
   uma tarefa com Size, o histórico aponta o motivo e a cobertura fica sem confirmação.
+- Por Size, sem ação manual: com 10 ou mais concluídas com horas e a maioria
+  fora da faixa no mesmo sentido, a mediana das horas sugere outro Size. A
+  estimativa nova guarda a sugestão em `calibracao_size` e o início avisa quando
+  ela difere do Size escolhido; a decisão continua na estimativa. As versões
+  ficam em `calibracao/por-size/regras.json` e aparecem em `task calibrar regras`.
 - Após cinco resultados comparáveis, a mediana sugere um Size em observação.
   A amostra é específica ao conjunto de fatores e ao escopo. Para ativação
   automática, a pessoa delega aquele recorte com `task calibrar delegar`.

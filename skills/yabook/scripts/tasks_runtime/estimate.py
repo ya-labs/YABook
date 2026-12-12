@@ -84,6 +84,8 @@ def compare(store):
         values = [row["horas"] for row in rows if row["size"] == size]
         stats = {key: counts[size][key] for key in
                  ("concluidas", "excluidas", "sem_horas", "abaixo", "dentro", "acima", "comparaveis")}
+        measured = stats["abaixo"] + stats["dentro"] + stats["acima"]
+        stats["dentro_pct"] = round(100 * stats["dentro"] / measured) if measured else None
         groups.append(dict(size=size, faixa=[FAIXAS.get(size - 1) or 0, limit], quantidade=len(values),
                            mediana=round(statistics.median(values), 2) if values else None,
                            minimo=min(values, default=None), maximo=max(values, default=None), **stats))

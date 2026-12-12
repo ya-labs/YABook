@@ -331,7 +331,7 @@ def run(args):
     if args.command == "calibrar":
         from tasks_runtime import calibration
         if args.acao == "regras":
-            return dict(regras=calibration.rules(store))
+            return dict(regras=calibration.rules(store), por_size=calibration.size_rules(store))
         if args.acao == "propor-contrato":
             return dict(propostas=calibration.proposal(store))
         if not args.escopo:

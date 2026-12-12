@@ -3,12 +3,15 @@ import hashlib
 import json
 import re
 import statistics
+import time
 
-from .estimate import compare, size_for
+from .estimate import FAIXAS, compare, size_for
 from .precommit_hook import find_terms
 
 FACTORS = ("escopo-claro", "validacao-direta", "investigacao", "integracao", "qa", "dependencia-externa")
 MIN_SAMPLE = 5
+MIN_SIZE_SAMPLE = 10  # concluídas com horas para calibrar um Size inteiro
+_SIZE_RULES = {}
 _SCOPE = re.compile(r"(?:[a-z0-9_.-]+/[a-z0-9_.-]+|projeto:[0-9]+)")
 
 
@@ -155,6 +158,51 @@ def proposal(store):
     return proposals
 
 
+def by_size(rows):
+    """Calibração por Size, sem ação manual: com 10+ concluídas com horas e a maioria fora da faixa
+    no mesmo sentido, a mediana das horas sugere outro Size para quem estima aquele Size."""
+    result = {}
+    for size in FAIXAS:
+        group = [row for row in rows if row["size"] == size]
+        below = sum(row["size_pelas_horas"] < size for row in group)
+        above = sum(row["size_pelas_horas"] > size for row in group)
+        if len(group) < MIN_SIZE_SAMPLE or max(below, above) * 2 <= len(group):
+            continue
+        median = statistics.median(row["horas"] for row in group)
+        if size_for(median) != size:
+            # Minutos inteiros: o frontmatter da tarefa grava número decimal como texto.
+            result[str(size)] = dict(sugerido=size_for(median), mediana_min=round(median * 60), amostra=len(group),
+                                     dentro=len(group) - below - above)
+    return result
+
+
+def size_rules(store, rows=None):
+    """Regras por Size em vigor, recalculadas das horas e versionadas em calibracao/por-size/regras.json.
+
+    Num lote de tarefas novas, o cálculo vale por um minuto no mesmo processo."""
+    from .store import atomic_write, now
+    cached = _SIZE_RULES.get(str(store.root))
+    if rows is None and cached and time.monotonic() - cached[0] < 60:
+        return cached[1]
+    current = by_size(compare(store)["amostra"] if rows is None else rows)
+    _SIZE_RULES[str(store.root)] = (time.monotonic(), current)
+    path = store.root / "calibracao" / "por-size" / "regras.json"
+    saved = _read(path)
+    if saved.get("regras") != current:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        history = saved.get("historico", []) + [dict(em=now(), regras=current)]
+        atomic_write(path, json.dumps(dict(regras=current, historico=history), ensure_ascii=False, indent=2) + "\n")
+    return current
+
+
+def size_notice(task):
+    hint = (task.get("estimativa") or {}).get("calibracao_size")
+    if hint and task.get("size") != hint["sugerido"]:
+        return ("Pelas horas reais, tarefas de Size %s levaram mediana de %s h em %s concluídas (faixa do Size %s); "
+                "confira o Size antes de executar." % (task["size"], ("%.1f" % (hint["mediana_min"] / 60)).replace(".", ","),
+                                                       hint["amostra"], hint["sugerido"]))
+
+
 def start_fields(factors, reason):
     if not factors and reason is None:
         return {}
@@ -176,8 +224,12 @@ def coverage_review(store, task):
 
 
 def start_notice(task):
+    notices = []
     if task.get("size") and not (task.get("estimativa") or {}).get("fatores"):
-        return "Faltam fatores na estimativa inicial. Registre-os no Backlog ou no comando de início, antes da execução."
+        notices.append("Faltam fatores na estimativa inicial. Registre-os no Backlog ou no comando de início, antes da execução.")
+    if notice := size_notice(task):
+        notices.append(notice)
+    return " ".join(notices) or None
 
 
 def record_estimate(store, task, previous, stamp):
@@ -202,6 +254,10 @@ def record_estimate(store, task, previous, stamp):
         if suggestion is not None:
             baseline.update(sugerido=suggestion, evidencias=result["evidencias"], modo=result["modo"])
         task["estimativa"] = baseline
+    if task.get("estimativa") and not initial and (not previous or before_work):
+        hint = size_rules(store).get(str(size))
+        if hint:
+            task["estimativa"] = dict(task["estimativa"], calibracao_size=hint)
     if previous.get("size") not in (None, size):
         revisions = list(task.get("reestimativas", []))
         if revisions == previous.get("reestimativas", []):
