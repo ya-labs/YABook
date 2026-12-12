@@ -50,6 +50,9 @@ class EpicContextTest(unittest.TestCase):
                          alterado_em="2026-12-11T10:00:00-03:00")
             tasks.edit(epic, {"anexos": [anexo]})
             self.assertEqual(tasks.review()["contexto_epicos"], [])
+            tasks.edit(epic, {"anexos": [dict(anexo, nome="contexto-epico-ia.md")]})
+            finding = tasks.review()["contexto_epicos"][0]
+            self.assertEqual((finding["estado"], finding["nome_padrao"]), ("fora_do_padrao", "contexto-%s.md" % number))
 
     def test_epic_with_decision_without_children(self):
         with tempfile.TemporaryDirectory() as root:

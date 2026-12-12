@@ -28,9 +28,11 @@ e tem seu próprio anexo quando elegível.
 
 ## Anexo
 
-Anexe com `task anexar @N caminho.md --nome contexto-<código-ou-slug>.md --local`.
-Use o número do card, o código próprio ou o ID do épico, por exemplo
-`contexto-291.md`, `contexto-1234.md` ou `contexto-projeto-1234.md`. Prefira o armazenamento local. Se a pessoa autorizar
+Anexe com `task anexar @N caminho.md --nome contexto-<N>.md --local`, usando o
+número do card do épico: `contexto-291.md` no @291. Anexos antigos nomeados pelo
+código de demanda ou projeto ou pelo ID continuam valendo; renomeie-os com
+`task editar-anexo @N <anexo> --nome contexto-<N>.md` na próxima revisão.
+Prefira o armazenamento local. Se a pessoa autorizar
 compartilhar, revise o conteúdo e mantenha informações confidenciais na base local.
 
 Modelo em Markdown:
@@ -54,8 +56,9 @@ Atualize o conteúdo quando a revisão encontrar informação durável nova ou i
 
 ## Revisão
 
-`task review` aponta contexto ausente nos épicos elegíveis, e o início de
-sessão repete os épicos com contexto ausente, sem data ou desatualizado. Se houver uma
+`task review` aponta contexto ausente nos épicos elegíveis, ou anexo
+`contexto*` com nome fora do padrão, e o início de sessão repete os épicos com
+contexto ausente, fora do padrão, sem data ou desatualizado. Se houver uma
 descendente em uma coluna de papel `ativo`, sinaliza anexo com mais de sete dias
 desde `alterado_em` ou anexo legado sem data. Ajuste o limite em
 `tasks.contexto_epico_dias` na configuração da máquina. A data do card e o

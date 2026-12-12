@@ -144,6 +144,17 @@ class IssueFlowTest(unittest.TestCase):
         with patch.object(hook, "spawn_background"):
             notice = hook.tasks_issue_flow(event, "s1")
         self.assertRegex(notice, r"Revise o contexto do épico @\d+ \(anexo contexto-\d+\.md\)")
+        self.assertNotIn("Renomeie", notice)
+        self.tasks.edit(epic, {"anexos": [dict(anexo, nome="contexto-%s.md" % epic)]})
+        with patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(event, "s1")
+        self.assertIn("Revise o contexto", notice)
+        self.assertIn("Renomeie o anexo para %s" % anexo["nome"], notice)
+        self.tasks.edit(epic, {"anexos": [dict(anexo, nome="contexto-epico-ia.md")]})
+        with patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(event, "s1")
+        self.assertIn("O anexo contexto-epico-ia.md", notice)
+        self.assertIn("renomeie para %s" % anexo["nome"], notice)
         self.tasks.edit("issue-agenda", {}, unset=["pai"])
         with patch.object(hook, "spawn_background"):
             self.assertEqual(hook.tasks_issue_flow(event, "s1"), "")
