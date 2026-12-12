@@ -46,6 +46,7 @@ ROUTES = {
     "plan status": ("C2", ["references/planejamento/status-next.md"], 2200, 1),
     "plan review": ("C2", ["references/planejamento/review.md"], 2200, 1),
     "plan roadmap": ("C2", ["references/planejamento/roadmap.md"], 2200, 1),
+    "plan retro": ("C2", ["references/planejamento/retro.md"], 2200, 1),
     "dev quick": ("C3", ["references/dev.md", "references/git/checkpoint.md"], 3700, 2),
     "dev step": ("C3", ["references/dev.md", "references/git/checkpoint.md", "references/steps.md"], 4800, 3),
     "dev": ("C3", ["references/dev.md", "references/git/checkpoint.md"], 3700, 2),

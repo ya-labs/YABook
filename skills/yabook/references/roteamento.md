@@ -6,7 +6,7 @@ explícitos conhecidos seguem direto para sua referência indicada em `SKILL.md`
 ## Famílias
 
 - orientação: `help`, `load`, `status`, `check [full]`, `review [full]`, `rebase [base]`;
-- planejamento: `diagnose [full]`, `discuss`, `plan [start <versão>|status|next|review|roadmap]`;
+- planejamento: `diagnose [full]`, `discuss`, `plan [start <versão>|status|next|review|roadmap|retro]`;
 - conversa: `steps`, `step`, `mode`, `def mode`, `resume`;
 - artefatos: `issue`, `branch name`, `commit message`, `pr`, `release`, `docs`;
 - artefatos Android: `apk`, `do apk`;
