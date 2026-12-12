@@ -327,7 +327,7 @@ def session_start(cfg, session, source="startup"):
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
-    pulled = _pull(store)
+    pulled = _start_sync(store, tasks_cfg)
     from .commands import DEFAULT_RECIPIENT, Tasks
     tasks = Tasks(store, tasks_cfg)
     review = tasks.review()
@@ -740,6 +740,16 @@ def stop(cfg, config_path=None, spawn=True):
         subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, env=_GIT_ENV)
     return dict(commit=commit, push=bool(due and spawn), espelho=mirrored)
+
+
+def _start_sync(store, tasks_cfg):
+    """Com repositório configurado, o pull vai para a fila em segundo plano: o início da sessão
+    não espera a rede e usa os dados locais. Sem ele, mantém o pull curto."""
+    if tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False:
+        from .sync_worker import schedule
+        if schedule(dict(tasks_cfg, root=str(store.root))):
+            return True
+    return _pull(store)
 
 
 def _pull(store):

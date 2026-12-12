@@ -236,17 +236,26 @@ class Tasks:
             if data.get("criada") and data["tipo"] != "pergunta" and roles.get(data["coluna"]) != "arquivado":
                 day = datetime.datetime.fromisoformat(data["criada"]).astimezone(SAO_PAULO).date()
                 by_day.setdefault(day, []).append(data)
-        def similar(a, b):
-            a, b = (" ".join(re.findall(r"\w+", (value or "").casefold())) for value in (a, b))
-            return min(len(a), len(b)) >= 12 and SequenceMatcher(None, a, b).ratio() >= .8
+        texts = {}
+        def text(data, field):
+            # Normaliza uma vez por tarefa: o início de sessão compara todos os pares do dia.
+            if (data["id"], field) not in texts:
+                texts[data["id"], field] = " ".join(re.findall(r"\w+", (data.get(field) or "").casefold()))
+            return texts[data["id"], field]
+        def similar(a, b, field):
+            a, b = text(a, field), text(b, field)
+            if min(len(a), len(b)) < 12:
+                return False
+            matcher = SequenceMatcher(None, a, b)
+            # Os limites rápidos nunca ficam abaixo do ratio: só descartam pares que não chegariam a 0,8.
+            return matcher.real_quick_ratio() >= .8 and matcher.quick_ratio() >= .8 and matcher.ratio() >= .8
         return [
             {"tarefa": original["id"], "tarefa_issue": linked["id"], "issue": linked["issue"]}
             for entries in by_day.values()
             for original in entries if not original.get("issue")
             for linked in entries if linked.get("issue") and original.get("pai") != linked["id"]
             and linked.get("pai") != original["id"]
-            and (similar(original["titulo"], linked["titulo"])
-                 or similar(original.get("descricao"), linked.get("descricao")))
+            and (similar(original, linked, "titulo") or similar(original, linked, "descricao"))
         ]
 
     def review(self, tasks=None, stale_days=7, soon_days=2):
