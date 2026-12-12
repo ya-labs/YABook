@@ -271,6 +271,37 @@ class IssueFlowTest(unittest.TestCase):
             spawn.assert_not_called()
         self.assertEqual(len(self.store.list()), 1)
 
+    def test_issue_reuses_single_open_task_with_same_title_without_active_task(self):
+        origin = self.tasks.add("especificacao", "Planejar as métricas", descricao=description_model(), size=2)
+        capture.set_active(self.store, "s1", "issue-agenda", self.cfg)
+        event = dict(cwd=str(self.repo), tool_input=dict(command="gh issue create --body-file issue.md"),
+                     tool_response=dict(stdout="https://github.com/org/app/issues/31"))
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Planejar as Métricas", body="")), \
+             patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(event, "s1")
+        number = self.store.get(origin["id"])["data"]["numero"]
+        self.assertIn(f"@{number}", notice)
+        self.assertNotIn("mesmo escopo", notice)
+        self.assertEqual(issueflow.find(self.store, "org/app#31")["data"]["id"], origin["id"])
+        self.assertEqual(len(self.store.list()), 2)
+
+    def test_issue_with_ambiguous_matches_creates_card_and_warns(self):
+        first = self.tasks.add("tarefa", "Revisar relatório", descricao=description_model(), size=1)
+        second = self.tasks.add("tarefa", "Revisar relatório", descricao=description_model(), size=1)
+        closed = self.tasks.add("tarefa", "Revisar relatório", descricao=description_model(), size=1)
+        self.tasks.forget(closed["id"], "teste")
+        event = dict(cwd=str(self.repo), tool_input=dict(command="gh issue create --body-file issue.md"),
+                     tool_response=dict(stdout="https://github.com/org/app/issues/32"))
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Revisar relatório", body="")), \
+             patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(event, "s1")
+        numbers = [self.store.get(item["id"])["data"]["numero"] for item in (first, second, closed)]
+        self.assertIn(f"@{numbers[0]}, @{numbers[1]}", notice)
+        self.assertNotIn(f"@{numbers[2]},", notice)
+        task = issueflow.find(self.store, "org/app#32")["data"]
+        self.assertNotIn(task["id"], (first["id"], second["id"]))
+        self.assertFalse(self.store.get(first["id"])["data"].get("issue"))
+
     def test_editing_another_task_to_link_issue_keeps_focus_and_column(self):
         session = self.run_hook("git status")
         capture.set_active(self.store, session, "issue-agenda", self.cfg)

@@ -9,7 +9,7 @@ Antes da escrita, apresente o escopo final.
 5. Registre resumo da sessão com contexto, decisões, pendências e impactos.
 6. Preserve hipóteses como não decididas.
 7. Com tarefa de planejamento: use a anotação "Planejamento" como fonte do
-   resumo, vincule a issue (`task edit --issue`), registre o documento com
+   resumo, crie a issue com `YABook-Tasks-Origem: @n`, registre o documento com
    `--ref github:<url>` e reduza a anotação a uma linha que aponta para ele;
    o repositório passa a ser a fonte.
 8. Não crie commit.

@@ -84,8 +84,9 @@ Preparar a branch avança a mesma tarefa.
 Quando a issue cobrir o mesmo trabalho de uma tarefa existente (a ativa ou a
 citada), confira o vínculo logo após criar a issue e antes de preparar a branch.
 Use `task edit <id> --issue dono/repo#n` para registrar a referência na tarefa
-de origem se o hook ainda não a vinculou. O hook pode reaproveitar uma tarefa
-ativa aberta sem issue quando o título normalizado ou a descrição coincidirem.
+de origem se o hook ainda não a vinculou. O hook reaproveita a tarefa ativa ou,
+sem ela, a única tarefa aberta sem issue cujo título normalizado ou descrição
+coincidam; com várias, cria o card e avisa as candidatas.
 Inclua `YABook-Tasks-Origem: @n` em uma linha separada ao criar a issue
 para uma tarefa aberta sem vínculo. A origem explícita independe da tarefa
 ativa. O hook informa o card vinculado após a criação. Se a origem indicada
