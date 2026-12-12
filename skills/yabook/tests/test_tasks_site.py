@@ -604,6 +604,39 @@ vm.runInContext('app.estado={hoje:"2026-11-19"}; app.rascunho=emptyDraft(); app.
         self.assertEqual(actual["captured"], ["Capturado na ficha: 0min · Extras: 30min"])
         self.assertEqual(actual["legacy"], .75)
 
+    def test_local_attachment_shows_its_machine_and_disables_missing_file(self):
+        script = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+class Element {
+  constructor(tag, text = "") { this.tag = tag; this.text = text; this.childNodes = []; this.events = {}; this.style = {}; this.classList = {add(){}, remove(){}, toggle(){}}; }
+  setAttribute(k, v) { this[k] = v; }
+  addEventListener(k, v) { this.events[k] = v; }
+  append(...n) { this.childNodes.push(...n); }
+  replaceChildren(...n) { this.childNodes = n.flat(); }
+  get textContent() { return this.text + this.childNodes.map(n => n.textContent).join(""); }
+}
+const ctx = vm.createContext({Node:Element, window:{addEventListener(){}},
+  document:{querySelector(){return null;}, addEventListener(){}, createElement(t){return new Element(t);},
+    createTextNode(t){return new Element("text", t);}}, setTimeout(){}, console});
+vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),ctx);
+vm.runInContext('app.estado={hoje:"2026-12-12", base_confidencial:true}; app.rascunho=emptyDraft(); app.editando=false; app.anexosRascunho={};',ctx);
+const flatten = n => [n, ...(n.childNodes || []).flatMap(flatten)];
+const anexo = (id, extra) => Object.assign({id, nome: id + ".md", local: true, tamanho: 10}, extra);
+const detail = {revision: "r1", anexos_indisponiveis: ["fora", "antigo"], data: {id: "t1", anexos: [
+  anexo("aqui", {maquina: "casa"}), anexo("fora", {maquina: "trabalho"}), anexo("antigo")]}};
+const nodes = flatten({childNodes: vm.runInContext("taskMaterials", ctx)(detail, false)});
+const rows = nodes.filter(n => n.className === "material-arquivo").map(row => ({
+  text: row.childNodes[0].textContent,
+  buttons: row.childNodes.filter(n => n.tag === "button").map(b => [b.textContent, b.disabled !== undefined])}));
+process.stdout.write(JSON.stringify(rows));
+"""
+        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [
+            dict(text="aqui.md · só nesta máquina", buttons=[["Visualizar", False], ["Baixar", False]]),
+            dict(text="fora.md · só na máquina trabalho", buttons=[["Baixar", True]]),
+            dict(text="antigo.md · base confidencial de outra máquina", buttons=[["Baixar", True]])])
+
     def test_attachment_draft_sends_edits_before_new_uploads(self):
         script = r"""
 const fs = require("node:fs"), vm = require("node:vm");
