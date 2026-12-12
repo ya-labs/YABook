@@ -7,6 +7,9 @@ Desenvolver até a validação, incluindo os pré-requisitos operacionais.
 `dev` cria a issue, prepara a branch e implementa até validar. Commit, PR e
 merge dependem de autorização, inclusive quando encadeados.
 
+Se este guia mudar, rode na raiz antes do push:
+`python -m unittest discover -s skills/yabook/tests -p test_command_authorization.py`.
+
 Registre fatores no início e cobertura no fechamento ([Size](task/size.md)).
 
 Com YABook Tasks, rode `task start` ao mudar para outra demanda identificada (geral
