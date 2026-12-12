@@ -22,7 +22,7 @@ modo `auto`, essas escritas exigem `do`; pedidos informativos nunca escrevem.
 ## Sintaxe
 
 ```text
-$yabook plan [start <versão>|status|next|review|roadmap|brief]
+$yabook plan [start <versão>|status|next|review|roadmap|brief|retro]
 ```
 
 - `plan`: entrevista para descobrir o que você quer planejar.
@@ -32,7 +32,8 @@ $yabook plan [start <versão>|status|next|review|roadmap|brief]
 - `plan review`: revisa coerência e conclui se está pronto para roadmap.
 - `plan roadmap`: propõe milestones, épicos e próximo bloco.
 - `plan brief`: condensa decisões e pendências em texto curto.
-- `do plan` e `do plan roadmap`: gravam o que foi aprovado.
+- `plan retro`: revisa pelas métricas se as melhorias entregues funcionam.
+- `do plan`, `do plan roadmap` e `do plan retro`: gravam o que foi aprovado.
 
 ## Exemplos
 

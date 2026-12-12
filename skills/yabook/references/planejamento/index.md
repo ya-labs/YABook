@@ -12,6 +12,7 @@ Leia somente a subreferência da rota:
 | `plan brief` | `../briefs.md` |
 | `plan roadmap`, `do plan roadmap` | `roadmap.md` |
 | `do plan` | `persistencia.md` |
+| `plan retro`, `do plan retro` | `retro.md` |
 
 Princípios comuns:
 

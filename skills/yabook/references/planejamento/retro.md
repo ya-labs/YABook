@@ -1,0 +1,32 @@
+# `$yabook plan retro`
+
+Revisa se as melhorias do YABook funcionam como pretendido, a partir das
+métricas, e propõe alternativas ao que não funciona. Sem frequência fixa: roda
+quando a pessoa achar pertinente. `plan review` continua revisando a coerência
+de um plano.
+
+## Prévia (`plan retro`)
+
+1. Leia a marca de cobertura da revisão mais recente em `produto/revisoes/`
+   (última PR e data avaliadas). Sem revisão anterior, use a marca inicial do
+   [README](../../../../produto/revisoes/README.md).
+2. Liste os PRs integrados depois da marca:
+   `gh pr list --state merged --search "merged:>AAAA-MM-DD" --json number,title,closingIssuesReferences`.
+3. Rode `yabook_metricas.py --dias <dias desde a marca>`, com `--atualizar`, e
+   as métricas da [linha de base](../../../../produto/planejamento/metricas.md)
+   quando a melhoria comparar antes e depois.
+4. Para cada melhoria entregue com efeito esperado, compare o pretendido com o
+   observado e classifique: `funciona`, `parcial`, `sem efeito` ou `sem dados`.
+   Correções (`fix`) valem pela reincidência nos mesmos arquivos.
+5. Proponha no máximo três alternativas para `parcial` ou `sem efeito`, cada uma
+   com a métrica que mostrará o resultado.
+
+Responda com a tabela do modelo, as propostas e a nova marca. Na prévia, não
+grave arquivos nem crie issues.
+
+## Gravação (`do plan retro`)
+
+- Grave `produto/revisoes/AAAA-MM-DD-retro.md` pelo modelo do README, com a nova
+  marca de cobertura.
+- Crie issues só para as propostas aprovadas, com `Como medir` na descrição.
+- Siga a entrega normal: issue, branch, commit e PR da revisão.
