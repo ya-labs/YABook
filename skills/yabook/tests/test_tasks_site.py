@@ -92,7 +92,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               {"tipo": "pergunta", "maquina": "outra"}])
         self.assertEqual(result, [["casa", "trabalho"], "casa", ""])
 
-    def test_only_calls_filters_board_and_list_by_own_demand(self):
+    def test_only_calls_filters_the_board_by_own_demand(self):
         tasks = [
             dict(id="projeto", tipo="projeto", nivel="epico", projeto="6549"),
             dict(id="chamado", tipo="demanda", demanda="325581", pai="projeto"),
@@ -109,17 +109,14 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               tarefas: tasks.map((t, ordem) => ({...t, titulo: t.id, ordem, coluna: "andamento", papel: "ativo"})),
               colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}],
             };
-            ["quadro", "lista"].map(mode => ["0", "1", "ocultar"].map(only => {
+            ["0", "1", "ocultar"].map(only => {
               drawn = [];
-              prefs = {"yabook.quadro.modo": mode, "yabook.quadro.chamados": only};
+              prefs = {"yabook.quadro.modo": "lista", "yabook.quadro.chamados": only};  // preferência antiga é ignorada
               VIEWS.quadro.render(state);
               return drawn;
-            }))
+            })
         """, tasks)
-        self.assertEqual(actual, [
-            [["projeto", "chamado", "filha", "issue"], ["chamado", "issue"], ["projeto", "filha"]],
-            [["chamado", "filha", "issue", "projeto"], ["chamado", "issue"], ["filha", "projeto"]],
-        ])
+        self.assertEqual(actual, [["projeto", "chamado", "filha", "issue"], ["chamado", "issue"], ["projeto", "filha"]])
 
     def test_board_search_and_filters_follow_the_task_hierarchy(self):
         tasks = [
@@ -243,9 +240,9 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
         self.assertEqual(self.evaluate("ORDER", []),
-                         ["hoje", "quadro", "epicos", "prazos", "perguntas", "semana", "ficha", "historico"])
+                         ["quadro", "epicos", "prazos", "perguntas", "semana", "ficha", "historico"])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"),
-                             ("prazos", "Calendário"), ("rota-antiga-invalida", "Visão geral")]:
+                             ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
                 expression = 'globalThis.location = {hash: ' + json.dumps("#" + route) + '}; VIEWS[currentView()].titulo'
                 self.assertEqual(self.evaluate(expression, []), title)

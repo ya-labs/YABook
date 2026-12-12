@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="yabook-token" content="{{TOKEN}}">
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#0d0f12">
 <title>YABook Tasks</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <script>
   // Tema antes da primeira pintura: evita piscar ao abrir no escuro.
   try { const t = localStorage.getItem("yabook.tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
-  try { const p = localStorage.getItem("yabook.paleta"); if (["azul", "verde", "violeta", "rosa", "ambar", "turquesa", "preto"].includes(p)) document.documentElement.dataset.palette = p; } catch (e) {}
+  try { const p = localStorage.getItem("yabook.paleta"); if (["indigo", "azul", "verde", "violeta", "rosa", "vermelho", "ambar", "turquesa", "preto", "neutro", "ya-labs"].includes(p)) document.documentElement.dataset.palette = p; } catch (e) {}
   try { document.documentElement.dataset.nav = localStorage.getItem("yabook.navegacao") || (matchMedia("(max-width: 1190px)").matches ? "compacta" : "expandida"); } catch (e) {}
 </script>
 <script src="app.js" defer></script>
@@ -20,7 +20,7 @@
 <a class="pular-conteudo" href="#conteudo">Pular para o conteúdo</a>
 <aside class="navegacao" aria-label="Espaço de trabalho">
   <div class="navegacao-topo">
-  <a class="marca" href="#hoje" aria-label="YABook Tasks — Visão geral">
+  <a class="marca" href="#quadro" aria-label="YABook Tasks — Quadro de tarefas">
     <img src="icon.svg" alt="" width="34" height="34">
     <span class="marca-texto">YABook<span>Tasks</span></span>
   </a>
