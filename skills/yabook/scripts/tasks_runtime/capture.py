@@ -16,7 +16,7 @@ import unicodedata
 import sys
 from pathlib import Path
 
-from . import epic_context, events, rounds
+from . import epic_context, events, rounds, tokens
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
@@ -418,7 +418,7 @@ def prompt(cfg, session, when=None, text="", agent="", conversation="", transcri
         selected = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
         turn = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
                     tarefa=selected, epico=state.get("epico") if selected else None,
-                    transcricao=transcript, maquina=tasks_cfg.get("machine", ""))
+                    transcricao=transcript, maquina=tasks_cfg.get("machine", ""), inicio=tokens.offset(transcript))
         try:
             marker = _turn_file(store, session)
             marker.parent.mkdir(parents=True, exist_ok=True)
@@ -434,10 +434,13 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
     if store is None:
         return ""
     with store.lock():
+        marker = _turn_file(store, session)
+        turn = _read(marker, {})
         try:
-            _turn_file(store, session).unlink()  # fim do turno, com ou sem tarefa ativa
+            marker.unlink()  # fim do turno, com ou sem tarefa ativa; o Stop repetido não conta de novo
         except OSError:
             pass
+        _record_tokens(store, tasks_cfg, session, turn, when)
         path = _session_file(store, session)
         state = _read(path, {})
         current = state.get("ativa") or state.get("epico")
@@ -455,6 +458,25 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
             state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
             _write_session(path, state)
     return ""
+
+
+def _record_tokens(store, tasks_cfg, session, turn, when=None):
+    """Tokens reais do turno em `tokens/AAAA-MM-<maquina>.jsonl`, só contagens, atribuídos à tarefa do turno."""
+    if not turn.get("transcricao"):
+        return
+    try:
+        counts = tokens.turn(turn["transcricao"], turn.get("inicio") or 0)
+        if not counts["requisicoes"]:
+            return
+        when = when or datetime.datetime.now().astimezone()
+        entry = dict(ts=when.isoformat(timespec="seconds"), desde=turn.get("desde"), sessao=session,
+                     agente=turn.get("agente"), tarefa=turn.get("tarefa"), **counts)
+        path = store.root / "tokens" / ("%s-%s.jsonl" % (when.strftime("%Y-%m"), events._machine(tasks_cfg.get("machine"))))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+    except (OSError, ValueError):
+        pass  # medição nunca atrapalha o fim do turno
 
 
 def _round_key(item):

@@ -111,13 +111,31 @@ def _tasks(root, machine, day):
     return dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas)
 
 
+def _tokens(root, machine, day, injected):
+    """Tokens reais dos turnos do dia, no total e por tarefa e agente, com o peso do contexto injetado."""
+    from .tokens import FIELDS
+    turns = [item for item in _lines(root / "tokens" / f"{day[:7]}-{machine}.jsonl") if _day(item.get("ts")) == day]
+    add = lambda bucket, item: [bucket.__setitem__(field, bucket.get(field, 0) + (item.get(field) or 0))
+                                for field in FIELDS + ("requisicoes",)]
+    total, tasks, agents = {}, defaultdict(dict), defaultdict(dict)
+    for item in turns:
+        add(total, item)
+        add(tasks[item.get("tarefa") or "sem tarefa"], item)
+        add(agents[item.get("agente") or "?"], item)
+    entrada = sum(total.get(field, 0) for field in ("entrada", "cache_leitura", "cache_escrita"))
+    return dict(turnos=len(turns), sessoes=len({item.get("sessao") for item in turns}), **total,
+                por_tarefa=dict(tasks), por_agente=dict(agents),
+                contexto_injetado_pct=round(100 * injected / entrada, 2) if entrada else None)
+
+
 def summarize(root, machine, day, stats, memory_root=None):
     """Contagens de um dia desta máquina; `stats` é a lista de registros do hook já lidos."""
     started = time.monotonic()
     machine = events._machine(machine)
     hook, contexto, memoria = _hook(item for item in stats if _day(item.get("ts")) == day)
     summary = dict(versao=VERSION, dia=day, maquina=machine, hook=hook, contexto=contexto, memoria=memoria,
-                   tarefas=_tasks(Path(root), machine, day))
+                   tarefas=_tasks(Path(root), machine, day),
+                   tokens=_tokens(Path(root), machine, day, contexto["tokens"]))
     if memory_root and Path(memory_root).expanduser().is_dir():
         from memory_runtime.usage import learning
         summary["memoria"]["aprendizado"] = learning(Path(memory_root).expanduser(), day, machine=machine)
