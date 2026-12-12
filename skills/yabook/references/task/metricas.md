@@ -10,7 +10,8 @@ máquina grava só o próprio arquivo, então o sync não gera conflito e qualqu
 máquina lê as métricas das outras.
 
 Cada linha traz só contagens de um dia: eventos, erros, bloqueios por regra e
-latência do hook; tokens de contexto por componente e sessões; prompts,
+latência do hook; comandos `$yabook` usados (modificador, comando e
+subcomando, nunca os argumentos; pedido livre conta como `texto livre`); tokens de contexto por componente e sessões; prompts,
 registros de memória injetados e usados; eventos, minutos e rodadas do Tasks; e
 o custo do próprio cálculo (`custo_ms`). Texto de prompt, resposta ou memória
 nunca entra. O log bruto (`hook-stats.jsonl`) continua só na máquina.

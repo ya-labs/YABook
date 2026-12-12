@@ -187,6 +187,41 @@ MODES = ("auto", "study", "work", "prod")
 ACTIONS = ("issue", "branch", "commit", "pr", "push", "merge", "sync", "release", "publish", "rebase", "apk", "plan")
 
 
+SUBCOMMANDS = {
+    "plan": {"start", "status", "next", "review", "roadmap", "brief", "retro"},
+    "dev": {"ship", "step"},
+    "issue": {"package", "batch"},
+    "steps": {"start"},
+    "memory": {"init", "sync", "publish", "recover", "clean", "review", "policy", "source", "learn", "apply",
+               "retrieve", "map", "usage", "eval"},
+    "task": {"init", "add", "edit", "start", "ask", "answer", "log", "review", "search", "show", "sheet", "capture",
+             "metricas", "conversas", "retomar", "forget", "anotacao", "anexar", "sync", "clean", "issue", "calibrar"},
+}
+
+
+COMMANDS = {"help", "mode", "steps", "discuss", "resume", "issue", "branch", "commit", "pr", "push", "merge", "release",
+            "publish", "dev", "entregar", "sync", "apk", "diff", "rebase", "init", "docs", "configure", "guardrails",
+            "bypass", "check", "review", "memory", "task", "plan", "diagnose", "load"}
+
+
+def command_name(command):
+    """Nome do comando YABook para métricas: modificador, comando e subcomando, nunca os argumentos."""
+    mode = intended_mode(command)
+    if mode:
+        return "mode " + mode[0]
+    words = re.findall(r"[^\W\d_][\w-]*", command.casefold())
+    prefix = []
+    if words[:1] in (["do"], ["bypass"]):
+        prefix = words[:1]
+        words = words[1:] if words[0] == "do" else []
+    if not words:
+        return " ".join(prefix) or "help"
+    if words[0] not in COMMANDS:  # pedido em linguagem natural: nenhuma palavra dele entra na métrica
+        return " ".join(prefix + ["texto livre"])
+    name = words[:2] if len(words) > 1 and words[1] in SUBCOMMANDS.get(words[0], ()) else words[:1]
+    return " ".join(prefix + name)
+
+
 def intended_mode(command):
     """Lê a intenção, não a grafia: "mode auto.", "Mode: autop", "modo automático" valem como auto."""
     match = re.match(r"mod[eo]\b[\s:]*([^\W\d_]*)[\s.,;:!\-–]*(.*)", command, re.S | re.I)
@@ -345,6 +380,7 @@ def prompt_grant(text, state, root):
             state.update(grant={"kind": "context", "root": root, "request": command}, read_only=False)
         else:
             state["previews"].append((command.split(maxsplit=1) or ["help"])[0].rstrip(".!:,;").casefold())
+    state["comandos"] = [command_name(command.strip()) for command in commands if command.strip()]
     if commands:
         state["previews"] = sorted(set(state["previews"]) - executions)
     # Pedido de merge em qualquer forma ("faça o merge", "pode mergear") vale para a sessão.
@@ -1103,6 +1139,8 @@ def run(event):
     if event_name == "UserPromptSubmit":
         prompt = event.get("prompt", "")
         state = prompt_grant(prompt, state, root)
+        if state.get("comandos"):
+            record_stats("Comando", 0, comandos=state["comandos"])
         recent_memory = state.get("recent_memory_query", {})
         if recent_memory.get("root") != root:
             recent_memory = {}
