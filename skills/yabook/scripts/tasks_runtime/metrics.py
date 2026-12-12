@@ -63,6 +63,7 @@ def _hook(records):
     latencia = defaultdict(list)
     componentes, sessoes = Counter(), set()
     memoria = Counter()
+    origens = defaultdict(Counter)
     for item in records:
         name = item.get("event") or "?"
         eventos[name] += 1
@@ -86,12 +87,14 @@ def _hook(records):
             memoria["tokens_injetados"] += item.get("tokens") or 0
         elif name == "BloqueioLiberado":
             liberados[_rule(item.get("reason"))] += 1
+        elif name == "TarefaAcao":
+            origens[item.get("acao") or "?"][item.get("origem") or "?"] += 1
         elif name == "Comando":
             comandos.update(item.get("comandos") or [])
         elif name == "MemoriaUso":
             memoria["usados"] += len(item.get("usados") or [])
     hook = dict(eventos=dict(eventos), erros=dict(erros), bloqueios=dict(bloqueios), liberados=dict(liberados),
-                comandos=dict(comandos),
+                comandos=dict(comandos), acoes_tasks={kind: dict(count) for kind, count in sorted(origens.items())},
                 latencia_ms={name: dict(p50=_percentile(values, .5), p95=_percentile(values, .95), n=len(values))
                              for name, values in sorted(latencia.items())})
     contexto = dict(tokens=sum(componentes.values()), componentes=dict(componentes), sessoes=len(sessoes))

@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 from diff_runtime import capture as diff_capture
@@ -170,6 +171,31 @@ def needs_memory(prompt):
     terms = {t.casefold() for t in re.findall(r"[\w-]+", prompt)} - STOPWORDS - CONTINUATION
     # Um nome técnico sozinho (ex.: lnws_gvintegra.p) já é assunto suficiente para buscar.
     return len(terms) >= 2 or bool(identifiers(prompt))
+
+
+# Ações do Tasks que o agente deveria fazer sozinho: pedido do turno versus comando executado.
+TASK_ASKS = dict(anexo=r"\banex", anotacao=r"\banota", link=r"\b(link|url|referenc)",
+                 memoria=r"\bmemoria\w*\b.*\b(vincul|lig|link)|\b(vincul|lig|link)\w*\b.*\bmemoria",
+                 reestimativa=r"\b(size|reestim|estimativa|tamanho)")
+TASK_ACTIONS = dict(anexo=r"\banexar\b", anotacao=r"\banotacao\s+\S+\s+criar\b", link=r"\bedit\b.*\s--ref\b",
+                    memoria=r"\bmemorias\s+vincular\b", reestimativa=r"\bedit\b.*\s--size\b")
+SYSTEM_TURN = re.compile(r"^\s*(<task-notification|<side-sessions-event|<ci-monitor-event|\[SYSTEM NOTIFICATION)")
+
+
+def task_asks(prompt):
+    """Tipos de ação do Tasks que a mensagem da pessoa pede; só os nomes ficam no estado."""
+    text = unicodedata.normalize("NFKD", prompt or "").encode("ascii", "ignore").decode().lower()
+    return sorted(kind for kind, pattern in TASK_ASKS.items() if re.search(pattern, text, re.S))
+
+
+def track_task_origin(command, state):
+    """Só métrica: conta anexos, anotações, links, memórias e reestimativas por origem, pedida ou espontânea."""
+    if "yabook_tasks" not in command:
+        return
+    asked = set(state.get("pedidos_tasks") or [])
+    for kind, pattern in TASK_ACTIONS.items():
+        if re.search(pattern, command):
+            record_stats("TarefaAcao", 0, acao=kind, origem="pedida" if kind in asked else "espontanea")
 
 
 DENIAL_WINDOW = 3600
@@ -1159,6 +1185,8 @@ def run(event):
         state = prompt_grant(prompt, state, root)
         if state.get("comandos"):
             record_stats("Comando", 0, comandos=state["comandos"])
+        if not SYSTEM_TURN.match(prompt):  # aviso automático não é pedido nem encerra o pedido do turno
+            state["pedidos_tasks"] = task_asks(prompt)
         recent_memory = state.get("recent_memory_query", {})
         if recent_memory.get("root") != root:
             recent_memory = {}
@@ -1255,6 +1283,7 @@ def run(event):
             if head and head != state.pop("pre_commit_head", None):
                 state["committed"] = True
             write_json(path, state)
+        track_task_origin(command, state)
         if not state.get("read_only"):
             tasks_work(event, path.stem, command)
         activated = tasks_started(event, path.stem)
