@@ -168,6 +168,16 @@ class IssueFlowTest(unittest.TestCase):
         printed = "".join(call.args[0] for call in out.write.call_args_list)
         self.assertIn("aviso_contexto_epico", printed)
 
+    def test_gh_issue_develop_checkout_activates_the_task(self):
+        """#582: branch criada por `gh issue develop --checkout` também ativa a tarefa da issue."""
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
+        session = self.run_hook("gh issue develop 12 --repo org/app --name 12-agenda --base main --checkout 2>$null; "
+                                "git branch --show-current")
+        self.assertEqual(self.data()["data"]["coluna"], "andamento")
+        self.assertEqual(capture.active(self.store, session), "issue-agenda")
+        self.assertTrue(hook.GIT_BRANCH.search("gh issue develop 12 -c"))
+        self.assertFalse(hook.GIT_BRANCH.search("gh issue develop 12 --name 12-agenda --base main"))
+
     def test_hook_moves_task_on_branch_pr_and_merge(self):
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
         session = self.run_hook("git switch -c 12-agenda")
