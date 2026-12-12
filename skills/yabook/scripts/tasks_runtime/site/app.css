@@ -1597,7 +1597,7 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
 :root:root:root {
   /* Superfícies: luminosidade fixa do tema; matiz e croma vêm da paleta, que tinge todas as telas. */
   --tema-matiz: var(--paleta-matiz, 275);
-  --tcc: var(--tema-croma-claro, .012); --tce: var(--tema-croma-escuro, .03);
+  --tcc: var(--tema-croma-claro, .009); --tce: var(--tema-croma-escuro, .022);
   --tema-pagina: light-dark(oklch(.968 var(--tcc) var(--tema-matiz)), oklch(.165 var(--tce) var(--tema-matiz)));
   --tema-nav: light-dark(oklch(.985 calc(var(--tcc) * .7) var(--tema-matiz)), oklch(.14 var(--tce) var(--tema-matiz)));
   --tema-superficie: light-dark(oklch(.995 calc(var(--tcc) * .4) var(--tema-matiz)), oklch(.2 var(--tce) var(--tema-matiz)));
@@ -1611,7 +1611,9 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
   --tema-texto: light-dark(oklch(.22 calc(var(--tcc) * .8) var(--tema-matiz)), oklch(.94 calc(var(--tce) * .3) var(--tema-matiz)));
   --tema-texto-2: light-dark(oklch(.47 var(--tcc) var(--tema-matiz)), oklch(.72 calc(var(--tce) * .7) var(--tema-matiz)));
   --tema-texto-3: light-dark(oklch(.6 var(--tcc) var(--tema-matiz)), oklch(.56 calc(var(--tce) * .7) var(--tema-matiz)));
-  --tema-acento: light-dark(var(--paleta-clara, #4d53d6), var(--paleta-escura, #9ba1ff));
+  /* Acento da paleta com croma reduzida: presente sem dominar a tela. */
+  --tema-acento: light-dark(oklch(from var(--paleta-clara, #4d53d6) l calc(c * .72) h),
+    oklch(from var(--paleta-escura, #9ba1ff) calc(l * .96) calc(c * .6) h));
 
   --bg-pagina: var(--tema-pagina); --bg-navegacao: var(--tema-nav);
   --bg: var(--tema-superficie); --bg-card: var(--tema-card); --bg-inset: var(--tema-sutil);
@@ -1652,7 +1654,7 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
 :root:root:root[data-palette="neutro"] { --paleta-matiz: 255; --tema-croma-claro: .004; --tema-croma-escuro: .008;
   --paleta-clara: #4b5563; --paleta-escura: #b4bccb; }
 /* YA LABS: superfícies azul-marinho e acento âmbar, como na paleta original. */
-:root:root:root[data-palette="ya-labs"] { --paleta-matiz: 262; --tema-croma-claro: .018; --tema-croma-escuro: .05;
+:root:root:root[data-palette="ya-labs"] { --paleta-matiz: 262; --tema-croma-claro: .014; --tema-croma-escuro: .04;
   --paleta-clara: #9a5b00; --paleta-escura: #f0b54a; }
 
 body { background: var(--bg-pagina); font-size: 13.5px; letter-spacing: -.005em; }
