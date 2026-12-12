@@ -14,7 +14,7 @@ quando você aprova, grava as decisões.
 
 Sem `do`, o repositório e o GitHub não mudam: as variações abaixo conversam,
 analisam e propõem. Com o YABook Tasks, `plan` mantém uma tarefa com o
-documento de planejamento anexado, atualizado a cada rodada. Só
+planejamento numa anotação, atualizada a cada rodada. Só
 escrevem `do plan` (atualiza documentos de visão, versão, roadmap e decisões;
 cria issue e branch de planejamento se faltar rastreabilidade; sem commit) e `do plan roadmap` (cria a estrutura aprovada no GitHub). Fora do
 modo `auto`, essas escritas exigem `do`; pedidos informativos nunca escrevem.
