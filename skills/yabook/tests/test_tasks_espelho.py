@@ -79,7 +79,7 @@ class MirrorTest(unittest.TestCase):
         self.tasks.add("issue", "Épico", issue=["dono/repo#5"], coluna="andamento", nivel="epico", size=5)
         gh = FakeGitHub()
         mirror.run(self.store, dict(espelho=dict(status={"dono/repo": dict(validacao="Validação interna")})), graphql=gh)
-        self.assertEqual(sorted(gh.calls), ["o-Validação interna", "s5"])  # épico só recebe Size
+        self.assertEqual(sorted(gh.calls), ["o-Validação interna", "o-Épicos", "s5"])  # épico sem Status vai para Épicos
 
         def failing(query, **variables):
             raise RuntimeError("sem permissão")
@@ -88,6 +88,22 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(result["erros"][0]["ref"], "dono/repo#6")
         state = json.loads((self.root / "local" / "espelho.json").read_text(encoding="utf-8"))
         self.assertNotIn("dono/repo#6", state)  # tenta de novo na próxima execução
+
+    def test_open_epic_leaves_backlog_for_epics_column(self):
+        self.tasks.add("issue", "Novo", issue=["dono/repo#8"], coluna="andamento", nivel="epico")
+        gh = FakeGitHub(status="Backlog")
+        mirror.run(self.store, {}, graphql=gh)
+        self.assertEqual(gh.calls, ["o-Épicos"])
+        for size, status in enumerate(("Épicos", "Concluído", "Bloqueado"), 1):
+            self.tasks.edit("issue-novo", dict(size=size))  # força nova publicação
+            gh = FakeGitHub(status=status, size=str(size))
+            mirror.run(self.store, {}, graphql=gh)
+            self.assertEqual(gh.calls, [], status)
+        self.tasks.add("issue", "Fechado", issue=["dono/repo#9"], coluna="concluido", nivel="epico")
+        gh = FakeGitHub(status="Backlog")
+        mirror.run(self.store, {}, graphql=gh)
+        self.assertEqual(gh.calls, [])  # épico concluído no YABook não volta para Épicos
+        self.assertIsNone(mirror.epic_option(OPTIONS[:-1], "Backlog", "ativo"))  # Project sem coluna de épicos
 
 
 if __name__ == "__main__":
