@@ -172,6 +172,24 @@ def needs_memory(prompt):
     return len(terms) >= 2 or bool(identifiers(prompt))
 
 
+DENIAL_WINDOW = 3600
+
+
+def track_denial(event, state, result):
+    """Só métrica: a mesma chamada liberada até 1 h depois de um bloqueio sugere trava que atrapalhou."""
+    call = shell_command(event) or json.dumps(event.get("tool_input") or {}, sort_keys=True, ensure_ascii=False)
+    key = hashlib.sha256(((event.get("tool_name") or "") + "\0" + call).encode("utf-8")).hexdigest()[:16]
+    now = time.time()
+    denied = {k: v for k, v in (state.get("negados") or {}).items() if now - v.get("em", 0) < DENIAL_WINDOW}
+    details = result.get("hookSpecificOutput", {})
+    if details.get("permissionDecision") == "deny":
+        denied[key] = dict(em=now, regra=(details.get("permissionDecisionReason") or "")[:160])
+        denied = dict(sorted(denied.items(), key=lambda item: item[1]["em"])[-20:])
+    elif key in denied:
+        record_stats("BloqueioLiberado", 0, reason=denied.pop(key)["regra"])
+    state["negados"] = denied
+
+
 def deny(reason):
     record_stats("PreToolUse", 0, result="deny", reason=reason[:160])
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
@@ -1213,6 +1231,7 @@ def run(event):
         result = inspect_call(event, state, root)
         if result.get("hookSpecificOutput", {}).get("permissionDecision") != "deny":
             result = tasks_gate(event, root, path.stem) or result
+        track_denial(event, state, result)
         if result.get("hookSpecificOutput", {}).get("permissionDecision") != "deny":
             capture_diff(event, state, root, "before")
             if shell_command(event):
@@ -1308,7 +1327,11 @@ def main(argv=None, stream=None):
             tasks_issue_created(args.tasks_created, args.tasks_origin)
             return 0
         event = normalize_event(json.load(stream or sys.stdin), args.format)
-        print(json.dumps(event_response(run(event), args.format), ensure_ascii=False))
+        started = time.monotonic()
+        output = run(event)
+        record_stats("Latencia", 0, evento=event.get("hook_event_name"),
+                     ms=round((time.monotonic() - started) * 1000, 1))
+        print(json.dumps(event_response(output, args.format), ensure_ascii=False))
         return 0
     except Exception as exc:
         print("YABook hook: " + type(exc).__name__ + ": " + str(exc)[:160], file=sys.stderr)
