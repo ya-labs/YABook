@@ -831,6 +831,9 @@ def tasks_issue_flow(event, session):
                     notice = f"YABook Tasks: não foi possível consultar ou vincular a issue {ref}."
                     continue
                 notice = f"YABook Tasks: {ref} vinculada à tarefa @{task['data']['numero']}."
+                if cache.get("duplicadas"):
+                    notice += (" Tarefas abertas com o mesmo escopo: " + ", ".join(cache["duplicadas"]) +
+                               "; vincule a certa com task edit --issue e arquive o card novo.")
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref])
         merge = PR_MERGE.search(command)
         if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede

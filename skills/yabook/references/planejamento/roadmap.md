@@ -13,8 +13,9 @@ Com `do plan roadmap`:
 2. atualize equivalentes antes de criar;
 3. crie milestones e épicos necessários;
 4. vincule tarefas por sub-issues nativas ou fallback textual bilateral;
-5. aplique Project, status, labels, responsável e `Size`; com tarefa de
-   planejamento, as tarefas das issues entram com `--pai` nela;
+5. aplique Project, status, labels, responsável e `Size`; crie ou reaproveite
+   o épico do ciclo no Tasks e ponha sob ele (`--pai`) as tarefas das issues e
+   a tarefa de planejamento, que não é épico;
 6. crie somente o próximo bloco acionável;
 7. confirme campos e vínculos.
 

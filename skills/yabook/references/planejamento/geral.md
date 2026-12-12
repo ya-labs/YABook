@@ -17,7 +17,7 @@ Depois que o objeto estiver claro, direcione para a rota aplicável:
 ## Tarefa de planejamento
 
 Com o objeto claro e o YABook Tasks configurado, registre o planejamento numa
-tarefa de especificação, uma por objeto: procure-a antes com `task search` e
+tarefa de especificação comum, nunca épico, uma por objeto: procure-a antes com `task search` e
 reaproveite a existente. Registre objetivo, decisões, hipóteses em aberto e
 escopo na anotação "Planejamento" (`task anotacao <id> criar`); a cada rodada de
 `plan` ou `discuss`, edite-a (`editar --numero ... --revision ...`) e atualize o

@@ -216,8 +216,23 @@ def _scope_text(text):
     return " ".join(re.findall(r"\w+", (text or "").casefold()))
 
 
+def _reusable(tasks, data):
+    return (data["tipo"] in ("tarefa", "especificacao", "projeto") and not data.get("issue")
+            and tasks.roles().get(data["coluna"]) not in ("concluido", "arquivado"))
+
+
+def _same_scope(data, title, description):
+    if _scope_text(data["titulo"]) == _scope_text(title):
+        return True
+    own = _scope_text(data.get("descricao"))
+    return bool(own and own == _scope_text(description))
+
+
 def create_from_issue(store, cfg, ref, *, cache=None, active=None):
-    """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue."""
+    """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue.
+
+    Sem marcador de origem nem tarefa ativa equivalente, reaproveita a única tarefa aberta sem issue
+    de mesmo título ou descrição; com várias, cria o card e deixa as candidatas em cache["duplicadas"]."""
     if cache is None:
         cache = {}
     if not _ISSUE_REF.fullmatch(ref or "") or find(store, ref, cache=cache):
@@ -253,22 +268,25 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None):
                 raise ValueError("Origem %s precisa ser uma tarefa aberta e sem issue." % reuse[1])
             tasks.edit(data["id"], {"issue": [canonical]}, expected_revision=origin["revision"])
             return None
+        entries = store.list()
         if active:
-            origin = next((entry for entry in store.list() if entry["data"]["id"] == active), None)
-            if origin:
+            origin = next((entry for entry in entries if entry["data"]["id"] == active), None)
+            if origin and _reusable(tasks, origin["data"]):
                 data = origin["data"]
-                open_origin = tasks.roles().get(data["coluna"]) not in ("concluido", "arquivado")
-                if open_origin and data["tipo"] in ("tarefa", "especificacao", "projeto") and not data.get("issue"):
-                    same_title = _scope_text(data["titulo"]) == _scope_text(info["title"])
-                    description = _scope_text(data.get("descricao"))
-                    same_description = bool(description and description == _scope_text(fields["descricao"]))
-                    number = f"@{data.get('numero')}"
-                    if (child and child[1] == number and not parent
-                            and data.get("nivel") in ("epico", "historia")):
-                        fields["pai"] = active
-                    elif not child and not parent and (same_title or same_description):
-                        tasks.edit(active, {"issue": [canonical]}, expected_revision=origin["revision"])
-                        return None
+                number = f"@{data.get('numero')}"
+                if (child and child[1] == number and not parent
+                        and data.get("nivel") in ("epico", "historia")):
+                    fields["pai"] = active
+                elif not child and not parent and _same_scope(data, info["title"], fields["descricao"]):
+                    tasks.edit(active, {"issue": [canonical]}, expected_revision=origin["revision"])
+                    return None
+        if not child and not parent:
+            matches = [entry for entry in entries if entry["data"]["id"] != active and _reusable(tasks, entry["data"])
+                       and _same_scope(entry["data"], info["title"], fields["descricao"])]
+            if len(matches) == 1:
+                tasks.edit(matches[0]["data"]["id"], {"issue": [canonical]}, expected_revision=matches[0]["revision"])
+                return None
+            cache["duplicadas"] = sorted(f"@{entry['data'].get('numero')}" for entry in matches)
         return tasks.add("issue", info["title"], **fields)["id"]
 
 
