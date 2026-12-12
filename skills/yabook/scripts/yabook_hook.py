@@ -847,11 +847,11 @@ PR_CREATE = re.compile(r"\bgh\s+pr\s+create\b")
 PR_MERGE = re.compile(r"\bgh\s+pr\s+merge\s+(?:\S*/pull/)?(\d+)")
 
 
-def shell_path(value, base=None):
+def shell_path(value, base=None, windows=None):
     """Caminho de comando shell como pasta local; no Windows converte `/c/...` do Git Bash para `C:/...`."""
     value = os.path.expanduser(value.strip("\"'"))
     drive = re.match(r"^/([A-Za-z])(/.*|$)", value)
-    if os.name == "nt" and drive:
+    if (os.name == "nt" if windows is None else windows) and drive:
         value = f"{drive.group(1).upper()}:{drive.group(2) or '/'}"
     path = Path(value)
     return path if path.is_absolute() or base is None else Path(base) / path
