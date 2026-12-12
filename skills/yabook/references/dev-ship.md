@@ -1,7 +1,7 @@
 # Entrega completa com `do dev ship`
 
 `$yabook do dev ship [demanda]` autoriza desenvolver, publicar, integrar e
-sincronizar no escopo do pedido. `$yabook do entregar [demanda]` é o alias oficial.
+sincronizar no escopo do pedido.
 Sem `do`, `dev ship` apresenta o fluxo e a etapa pendente.
 
 1. Identifique demanda, issue, branch e PR. Confirme que pertencem ao mesmo

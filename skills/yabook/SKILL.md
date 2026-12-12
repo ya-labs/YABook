@@ -8,7 +8,7 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
 ## Fluxo
 
 - Comandos personalizados: consulte a [memória](references/memory.md).
-- `do dev ship` ou `do entregar`: [entrega](references/dev-ship.md).
+- `do dev ship`: [entrega](references/dev-ship.md).
 - Comandos: referência direta. Aliases/encadeamentos: [roteamento](references/roteamento.md).
   Linguagem natural: [orquestração](references/orquestracao.md).
 - Dúvidas: [contexto](references/contexto.md). Projeto: [workspace](references/workspace.md).

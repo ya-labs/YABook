@@ -30,7 +30,7 @@ class CommandUsageTest(unittest.TestCase):
 
     def test_command_name_keeps_modifier_command_and_subcommand_only(self):
         cases = {
-            "do dev ship": "do dev ship", "do entregar": "do entregar", "plan isso que fizemos": "plan",
+            "do dev ship": "do dev ship", "do entregar": "do texto livre", "plan isso que fizemos": "plan",
             "do plan roadmap": "do plan roadmap", "mode: auto. desenvolva tudo": "mode auto",
             "bypass editar o README": "bypass", "do memory P-1a2b": "do memory", "task metricas --dias 3": "task metricas",
             "issue package Pacote": "issue package", "desenvolva todas essas issues": "texto livre",
