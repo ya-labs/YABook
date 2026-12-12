@@ -110,6 +110,7 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
 | `task edit <id> <mudança>` | `edit <id> [campos] [--unset] [--append <registro>] [--revision]` |
 | `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `memorias` | sintaxe em [card](task/card.md) |
+| `task metricas` | sintaxe em [métricas](task/metricas.md) |
 | `task forget <id>` | `forget <id> [--motivo]`: arquiva sem apagar |
 | `task start <id>` | `start`: define a tarefa ativa e leva `entrada`/`pronto` ao papel `ativo`; `start --sem-tarefa` segue a sessão sem tarefa |
 | `task ask <pergunta>` | `ask [--sobre <id>] [--destinatario <nome>] [--enviada-em <data>]` |

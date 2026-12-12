@@ -51,6 +51,10 @@ def build_parser():
     show.add_argument("id")
     chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
     chats.add_argument("--horas", type=int, default=12)
+    metrics_cmd = sub.add_parser("metricas", help="Resumos diários de métricas por máquina, versionados no Tasks")
+    metrics_cmd.add_argument("--dias", type=int, default=7)
+    metrics_cmd.add_argument("--maquina", help="Só esta máquina; sem ela, todas")
+    metrics_cmd.add_argument("--atualizar", action="store_true", help="Recalcula os dias recentes desta máquina antes")
     resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa")
     resume.add_argument("id")
     resume.add_argument("--rodadas", type=int, default=5)
@@ -295,6 +299,11 @@ def run(args):
     if args.command == "conversas":
         from tasks_runtime import rounds
         return dict(conversas=rounds.chats(store, hours=args.horas))
+    if args.command == "metricas":
+        from tasks_runtime import metrics
+        written = metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config),
+                                  force=True) if args.atualizar else []
+        return dict(atualizados=written, resumos=metrics.read(store.root, args.dias, args.maquina))
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]

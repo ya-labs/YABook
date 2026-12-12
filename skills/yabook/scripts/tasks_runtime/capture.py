@@ -632,6 +632,12 @@ def stop(cfg, config_path=None, spawn=True):
     with store.lock():
         if _git(store.root, "rev-parse", "--is-inside-work-tree").returncode:
             return dict(commit=None, push=False)
+        if config_path:  # resumo diário de métricas no mesmo commit; falha nunca atrasa o turno
+            try:
+                from . import metrics
+                metrics.refresh(store.root, (cfg.get("tasks") or {}).get("machine"), metrics.stats_path(config_path))
+            except Exception:
+                pass
         if _git(store.root, "status", "--porcelain").stdout.strip():
             _git(store.root, "add", "-A")
             if _git(store.root, "diff", "--cached", "--quiet").returncode:

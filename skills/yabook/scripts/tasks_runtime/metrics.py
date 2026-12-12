@@ -1,0 +1,169 @@
+"""Resumo diário de métricas por máquina, versionado no repositório de tarefas.
+
+Agrega o log local do hook (`hook-stats.jsonl`, que fica só nesta máquina) com os eventos, horas e
+rodadas da própria máquina num arquivo `metricas/AAAA-MM-<máquina>.jsonl`, uma linha por dia. Cada
+máquina grava só o próprio arquivo, então o sync do Tasks nunca gera conflito, e qualquer máquina lê
+as métricas das outras. Só contagens: nunca texto de prompt, de resposta ou conteúdo de memória.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from . import events
+from .store import atomic_write
+
+VERSION = 1
+BACKFILL_DAYS = 7
+THROTTLE_SECONDS = 600
+_RULE = re.compile(r"^YABook(?: Tasks)?:\s*")
+
+
+def stats_path(config_path=None):
+    """Log local do hook, ao lado do config.json do YABook."""
+    config = config_path or os.environ.get("YABOOK_CONFIG") or "~/.config/yabook/config.json"
+    return Path(config).expanduser().parent / "hook-stats.jsonl"
+
+
+def _lines(path):
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return
+    for line in text.splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            yield item
+
+
+def _day(value):
+    return str(value or "")[:10]
+
+
+def _rule(reason):
+    text = _RULE.sub("", reason or "").strip()
+    return re.split(r"[;.:(]", text, 1)[0].strip()[:60].strip() or "sem motivo"
+
+
+def _percentile(values, share):
+    ordered = sorted(values)
+    return round(ordered[min(len(ordered) - 1, int(share * len(ordered)))], 1)
+
+
+def _hook(records):
+    eventos, erros, bloqueios = Counter(), Counter(), Counter()
+    latencia = defaultdict(list)
+    componentes, sessoes = Counter(), set()
+    memoria = Counter()
+    for item in records:
+        name = item.get("event") or "?"
+        eventos[name] += 1
+        if item.get("result") == "erro":
+            erros[name] += 1
+        if item.get("result") == "deny":
+            bloqueios[_rule(item.get("reason"))] += 1
+        if isinstance(item.get("ms"), (int, float)):
+            latencia[name].append(item["ms"])
+        if isinstance(item.get("componentes"), dict):
+            for key, value in item["componentes"].items():
+                if isinstance(value, (int, float)):
+                    componentes[key] += value
+        if item.get("sessao"):
+            sessoes.add(item["sessao"])
+        if name == "UserPromptSubmit":
+            memoria["prompts"] += 1
+            ids = item.get("ids") or []
+            memoria["prompts_com_memoria"] += bool(ids)
+            memoria["injetados"] += len(ids)
+            memoria["tokens_injetados"] += item.get("tokens") or 0
+        elif name == "MemoriaUso":
+            memoria["usados"] += len(item.get("usados") or [])
+    hook = dict(eventos=dict(eventos), erros=dict(erros), bloqueios=dict(bloqueios),
+                latencia_ms={name: dict(p50=_percentile(values, .5), p95=_percentile(values, .95), n=len(values))
+                             for name, values in sorted(latencia.items())})
+    contexto = dict(tokens=sum(componentes.values()), componentes=dict(componentes), sessoes=len(sessoes))
+    return hook, contexto, dict(memoria)
+
+
+def _tasks(root, machine, day):
+    acoes = Counter(item.get("acao") or "?" for item in _lines(root / "eventos" / f"{day[:7]}-{machine}.jsonl")
+                    if _day(item.get("ts")) == day)
+    minutos = sum(item.get("minutos") or 0 for item in _lines(root / "horas" / f"{day[:7]}-{machine}.jsonl")
+                  if item.get("data") == day)
+    rodadas = sum(1 for path in (root / "rodadas").glob(f"*/{machine}.jsonl")
+                  for item in _lines(path) if _day(item.get("ts")) == day)
+    return dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas)
+
+
+def summarize(root, machine, day, stats):
+    """Contagens de um dia desta máquina; `stats` é a lista de registros do hook já lidos."""
+    started = time.monotonic()
+    machine = events._machine(machine)
+    hook, contexto, memoria = _hook(item for item in stats if _day(item.get("ts")) == day)
+    summary = dict(versao=VERSION, dia=day, maquina=machine, hook=hook, contexto=contexto, memoria=memoria,
+                   tarefas=_tasks(Path(root), machine, day))
+    summary["custo_ms"] = round((time.monotonic() - started) * 1000, 1)
+    return summary
+
+
+def _file(root, machine, day):
+    return Path(root) / "metricas" / f"{day[:7]}-{events._machine(machine)}.jsonl"
+
+
+def write(root, summary):
+    """Substitui a linha do dia no arquivo do mês; gravar de novo o mesmo dia não duplica nada."""
+    path = _file(root, summary["maquina"], summary["dia"])
+    rows = {item["dia"]: item for item in _lines(path) if item.get("dia")}
+    previous = rows.get(summary["dia"])
+    if previous and {k: v for k, v in previous.items() if k != "custo_ms"} == \
+            {k: v for k, v in summary.items() if k != "custo_ms"}:
+        return False
+    rows[summary["dia"]] = summary
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, "".join(json.dumps(rows[key], ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+                               for key in sorted(rows)))
+    return True
+
+
+def refresh(root, machine, stats_file, *, today=None, days=BACKFILL_DAYS, force=False):
+    """Atualiza hoje e os dias recentes; no máximo uma vez a cada THROTTLE_SECONDS, salvo `force`."""
+    root = Path(root)
+    marker = root / "local" / "metricas.json"
+    now = time.time()
+    if not force:
+        try:
+            if now - json.loads(marker.read_text(encoding="utf-8")).get("em", 0) < THROTTLE_SECONDS:
+                return []
+        except (OSError, ValueError, AttributeError):
+            pass
+    today = today or date.today()
+    stats_file = Path(stats_file)
+    stats = list(_lines(stats_file.with_suffix(".jsonl.1"))) + list(_lines(stats_file))
+    written = []
+    for offset in range(days, -1, -1):
+        day = (today - timedelta(days=offset)).isoformat()
+        summary = summarize(root, machine, day, stats)
+        if summary["hook"]["eventos"] or summary["tarefas"]["eventos"] or summary["tarefas"]["minutos"]:
+            if write(root, summary):
+                written.append(day)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(marker, json.dumps(dict(em=now, dias=written)) + "\n")
+    return written
+
+
+def read(root, days=30, machine=None, today=None):
+    """Resumos de todas as máquinas (ou de uma) nos últimos `days` dias, mais antigos primeiro."""
+    today = today or date.today()
+    first = (today - timedelta(days=days - 1)).isoformat()
+    wanted = events._machine(machine) if machine else None
+    rows = [item for path in sorted((Path(root) / "metricas").glob("*.jsonl")) for item in _lines(path)
+            if item.get("dia", "") >= first and (wanted is None or item.get("maquina") == wanted)]
+    return sorted(rows, key=lambda item: (item["dia"], item.get("maquina", "")))
