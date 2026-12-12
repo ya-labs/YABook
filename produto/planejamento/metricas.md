@@ -52,7 +52,9 @@ calibração do Size).
   detecção de registro usado.
 - Revisão periódica com `$yabook plan retro`, sem frequência fixa. Cada revisão
   fica em `produto/revisoes/` com a marca de cobertura (última issue e data
-  avaliadas); a próxima começa dela. A primeira marca é o PR #511.
+  avaliadas); a próxima começa dela. A primeira marca é o PR #511. A rota e o
+  modelo são definidos na onda 2, e a primeira revisão roda ao fim dela, com
+  cerca de 2 semanas de dados; a onda 4 só automatiza o que for repetitivo.
   `plan review` continua revisando a coerência de um plano.
 
 ## O que medir
@@ -75,11 +77,13 @@ visões do site.
 1. **Coleta:** resumo diário versionado, log de comandos, tokens reais dos
    transcripts, bloqueios e latência dos hooks, aprendizado de memória e origem
    espontânea ou pedida.
-2. **Painel:** `yabook metricas` e aba Métricas no Tasks, com filtro por máquina.
+2. **Painel:** `yabook metricas` e aba Métricas no Tasks, com filtro por máquina,
+   e a definição do `plan retro` (referência da rota e modelo em
+   `produto/revisoes/`); a primeira revisão roda ao fim desta onda.
 3. **Medidores:** medidor por issue, tempo da issue ao merge, aderência ao fluxo,
    Size contra horas, aprendizado automático e detecção de memória usada.
 4. **Efeito:** memória vinculada automaticamente e ganchos de anexo e anotação,
-   comparados com a linha de base; `plan retro` com marca de cobertura.
+   comparados com a linha de base; automação do `plan retro`.
 
 As melhorias de comportamento só entram na onda 4, depois da linha de base, para
 que o efeito de cada uma apareça nos números.

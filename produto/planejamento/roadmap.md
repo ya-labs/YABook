@@ -13,11 +13,12 @@ Decisões e lista de métricas em [Métricas do YABook](metricas.md).
 1. Coleta: resumo diário versionado por máquina, log de comandos, tokens reais,
    bloqueios e latência dos hooks, aprendizado de memória e origem espontânea ou
    pedida. Absorve o ciclo de tokens previsto antes.
-2. Painel: `yabook metricas` e aba Métricas no Tasks.
+2. Painel: `yabook metricas`, aba Métricas no Tasks e definição do `plan retro`;
+   a primeira revisão roda ao fim desta onda, com marca de cobertura no PR #511.
 3. Medidores: medidor por issue, tempo da issue ao merge, aderência ao fluxo,
    Size contra horas e detecção de memória usada.
 4. Efeito: memória vinculada automaticamente, ganchos de anexo e anotação e a
-   primeira `plan retro`, com marca de cobertura no PR #511.
+   automação do `plan retro`.
 
 As issues são criadas onda a onda, começando pela coleta.
 
