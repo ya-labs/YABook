@@ -87,8 +87,9 @@ class HooksTest(unittest.TestCase):
         state = hook.prompt_grant('```\n$yabook mode: auto\n```', {}, self.tmp.name)
         self.assertFalse(state.get("auto", False))
 
-    def test_ship_and_alias_grant_merge_while_preview_is_read_only(self):
-        for command in ("do dev ship corrigir a issue", "do entregar", "do: dev ship"):
+    def test_ship_grants_merge_while_preview_and_retired_alias_do_not(self):
+        self.assertNotEqual((hook.prompt_grant("$yabook do entregar", {}, self.tmp.name).get("grant") or {}).get("kind"), "merge")
+        for command in ("do dev ship corrigir a issue", "do: dev ship"):
             with self.subTest(command=command):
                 state = hook.prompt_grant("$yabook " + command, {}, self.tmp.name)
                 self.assertEqual(state["grant"], {"kind": "merge", "root": self.tmp.name})

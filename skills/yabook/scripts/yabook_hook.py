@@ -244,7 +244,7 @@ SUBCOMMANDS = {
 
 
 COMMANDS = {"help", "metricas", "mode", "steps", "discuss", "resume", "issue", "branch", "commit", "pr", "push", "merge", "release",
-            "publish", "dev", "entregar", "sync", "apk", "diff", "rebase", "init", "docs", "configure", "guardrails",
+            "publish", "dev", "sync", "apk", "diff", "rebase", "init", "docs", "configure", "guardrails",
             "bypass", "check", "review", "memory", "task", "plan", "diagnose", "load"}
 
 
@@ -371,7 +371,7 @@ def prompt_grant(text, state, root):
             state.update(auto=True, project=root, goal=mode[1], grant=None, read_only=False)
         elif mode:
             state.update(auto=False, grant=None, read_only=False)
-        elif re.match(r"do(?:\s+|:\s*)(?:dev\s+ship|entregar)(?=\s|[.!;,]*$)", command, re.I):
+        elif re.match(r"do(?:\s+|:\s*)dev\s+ship(?=\s|[.!;,]*$)", command, re.I):
             state.update(grant={"kind": "merge", "root": root}, read_only=False)
             executions.update(("issue", "branch", "commit", "pr", "push", "merge", "sync"))
         elif re.match(r"do\W+memory\b", command, re.I):

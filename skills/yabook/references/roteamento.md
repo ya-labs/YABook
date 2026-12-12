@@ -41,7 +41,6 @@ que prepara múltiplas issues. `issue desc` de pacote usa seu contrato próprio.
 | `commit msg` | `commit message` |
 | `classify`, `estimate` | `issue classify` |
 | `create` | `do` |
-| `do entregar` | `do dev ship` |
 | `issue batch` | `do issues` |
 | `pr description` | `pr desc` |
 | `issue description` | `issue desc` |
