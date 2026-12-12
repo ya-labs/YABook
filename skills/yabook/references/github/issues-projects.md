@@ -55,7 +55,8 @@ recebe o valor quando o projeto usa YA LABS. Se a ferramenta não conseguir
 preenchê-lo, informe o valor para ajuste manual.
 
 Colunas recomendadas: `Backlog`, `Pendente`, `Em andamento`, `Concluído` e
-`Ideias futuras`.
+`Ideias futuras`. Quando o Project tem coluna de épicos, issue `epic` aberta fica
+nela, não no `Backlog`; o espelhamento do YABook Tasks faz essa troca.
 
 ### Conferência automática antes da branch
 

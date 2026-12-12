@@ -13,6 +13,10 @@ mesmo nome da coluna do YABook e a opção cujo nome combina com o papel.
 Segurança com o fluxo da equipe: o Status só avança (nunca volta) e estado que o
 YABook não reconhece (bloqueado, ajustes, pronto para merge, épicos, arquivados)
 não é alterado.
+
+Épicos abertos vão para a opção de épicos do Project (ex.: `Épicos`) quando estão sem
+Status ou numa etapa aberta do fluxo, como o `Backlog` dado a item novo; épico
+concluído, arquivado ou em estado só da equipe fica onde está.
 """
 import datetime
 import json
@@ -33,6 +37,7 @@ ROLE_PATTERNS = {
 # Ajustes fica entre o trabalho e a validação: é o retorno da QA, e o único recuo permitido é validação -> ajustes.
 RANK = {"entrada": 0, "pronto": 1, "ativo": 2, "ajustes": 2.5, "validacao": 3, "concluido": 4}
 TEAM_ONLY = r"bloque|merge|epico|arquiv|impedid"
+EPIC_STATUS = r"epic"
 _REF = re.compile(r"([^/]+)/([^#]+)#(\d+)")
 _QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){projectItems(first:10){nodes{
 id project{id status:field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}
@@ -77,6 +82,14 @@ def role_of(name):
     if re.search(r"ajuste", plain):
         return "ajustes"
     return next((role for role, pattern in ROLE_PATTERNS.items() if re.search(pattern, plain)), None)
+
+
+def epic_option(options, current, role):
+    """Opção de épicos para um épico aberto que está sem Status ou numa etapa aberta do fluxo."""
+    option = next((o for o in options if re.search(EPIC_STATUS, _plain(o["name"]))), None)
+    if not option or current == option["name"] or role in ("concluido", "arquivado"):
+        return None
+    return option if not current or role_of(current) not in (None, "concluido") else None
 
 
 def advances(current, target, target_role, options):
@@ -137,12 +150,17 @@ def run(store, cfg, dry_run=False, graphql=gh_graphql, today=None):
                 project = node.get("project") or {}
                 changes = []
                 status = project.get("status") or {}
-                option = (status_option(status.get("options") or [], role, "%s/%s" % match.group(1, 2), mapping,
-                                        names.get(data.get("coluna")), data.get("coluna"))
-                          if status and data.get("nivel") != "epico" else None)
+                options = status.get("options") or []
                 current = (node.get("statusValue") or {}).get("name")
-                if option and current != option["name"] and advances(current, option["name"], role, status.get("options") or []):
-                    changes.append(("Status", status["id"], option))
+                if data.get("nivel") == "epico":
+                    option = epic_option(options, current, role) if status else None
+                    if option:
+                        changes.append(("Status", status["id"], option))
+                else:
+                    option = (status_option(options, role, "%s/%s" % match.group(1, 2), mapping,
+                                            names.get(data.get("coluna")), data.get("coluna")) if status else None)
+                    if option and current != option["name"] and advances(current, option["name"], role, options):
+                        changes.append(("Status", status["id"], option))
                 sizes = project.get("size") or {}
                 option = next((o for o in sizes.get("options") or [] if o["name"].strip() == str(size)), None) if size else None
                 if option and (node.get("sizeValue") or {}).get("name") != option["name"]:
