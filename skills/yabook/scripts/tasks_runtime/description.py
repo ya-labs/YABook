@@ -7,8 +7,8 @@ ACCEPTANCE = "Critérios de aceite"
 NOTES = "Observações"
 AI_INFO = "Informações para IA"
 MEASURE = "Como medir"
-MEASURE_RULE = ("Issue de funcionalidade leva a seção ## Como medir com o indicador, em uma linha; se o dado ainda não é "
-                "coletado, o escopo inclui registrá-lo no resumo diário de métricas, só com contagens. Correção de bug dispensa.")
+MEASURE_RULE = ("Inclua ## Como medir quando um indicador automático orientar uma decisão. Registre o indicador, a decisão "
+                "que ele orienta e a fonte dos dados. Se os critérios de aceite bastarem para validar a entrega, omita a seção.")
 
 SUMMARY_FIELDS = (
     ("Tarefa", "O que precisa ser feito."),
@@ -56,6 +56,8 @@ def description_model(*, package=False):
     else:
         sections += [(SCOPE, "- Mudanças incluídas nesta tarefa."),
                      (ACCEPTANCE, "- Condições verificáveis para considerar a entrega concluída.")]
+    if not package:
+        sections.append((MEASURE, "Inclua quando um indicador automático orientar uma decisão."))
     sections.append((AI_INFO, AI_FIELDS))
     return "\n\n".join(
         f"## {title}\n\n" + (body if isinstance(body, str) else

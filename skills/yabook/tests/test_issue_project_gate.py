@@ -51,9 +51,9 @@ class IssueProjectGateTest(unittest.TestCase):
 
 
 class IssueMeasureTest(unittest.TestCase):
-    """#612: issue de funcionalidade precisa de ## Como medir; correção de bug dispensa; a criação vira contagem."""
+    """Issues com e sem ## Como medir passam pela criação e entram nas contagens."""
 
-    def test_hook_blocks_feature_issue_without_measure_and_counts_the_rest(self):
+    def test_hook_allows_feature_issues_with_or_without_measure(self):
         with tempfile.TemporaryDirectory() as tmp:
             def inspect(command):
                 output = yabook_hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": tmp}, {}, tmp)
@@ -62,16 +62,17 @@ class IssueMeasureTest(unittest.TestCase):
             Path(tmp, "sem.md").write_text(base, encoding="utf-8")
             Path(tmp, "com.md").write_text(base + "\n## Como medir\n\n% de lembretes concluídos.\n", encoding="utf-8")
             Path(tmp, "vazio.md").write_text(base + "\n## Como medir\n\n", encoding="utf-8")
-            self.assertEqual(inspect('cd x && gh issue create --title T --body-file sem.md --label feature'), "deny")
-            self.assertEqual(inspect('gh issue create -t T -F vazio.md'), "deny")
+            self.assertIsNone(inspect('cd x && gh issue create --title T --body-file sem.md --label feature'))
+            self.assertIsNone(inspect('gh issue create -t T -F vazio.md'))
             self.assertIsNone(inspect('gh issue create --title T --body-file com.md --label feature'))
+            self.assertIsNone(inspect('gh issue create --title T --body-file sem.md --label feature'))
             self.assertIsNone(inspect('gh issue create --title T --body-file sem.md --label=bug,backend'))
             self.assertIsNone(inspect('gh issue create --title T --body-file inexistente.md'))  # sem corpo legível, não barra
             self.assertIsNone(inspect('gh issue create --title T'))
             self.assertEqual(issueflow.issue_create_measure(["gh", "issue", "create", "--body", base, "-l", "Bug"], tmp),
                              dict(correcao=True, medir=False))
 
-    def test_created_issues_are_counted_in_the_summary_and_panel(self):
+    def test_created_issue_measurement_presence_is_counted_in_the_summary_and_panel(self):
         records = [dict(event="IssueCriada", medir=True, correcao=False), dict(event="IssueCriada", medir=False, correcao=False),
                    dict(event="IssueCriada", medir=False, correcao=True), dict(event="IssueCriada", medir=True, correcao=False)]
         hook, _, _ = metrics._hook(records)

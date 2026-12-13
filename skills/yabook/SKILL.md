@@ -77,16 +77,16 @@ na raiz do repositório antes do push.
 - PR: título objetivo e sem prefixo de tipo, com vínculo à issue quando aplicável.
   PR de pacote usa merge commit. No squash, o assunto do commit usa
   `Título do PR (#PR)` e o corpo inclui o histórico da branch.
-- Valide contratos de issue, branch, commit e PR, inclusive em `auto`;
-  interrompa por campo ausente ou inválido.
+- Valide os contratos antes de criar issue, branch, commit ou PR; interrompa por
+  campo ausente ou inválido, inclusive em `auto`.
 - `apk` mostra prévia de `.yabook/apk.json`; `do apk` copia o APK gerado e
   limpa cópias antigas.
-- `dev`: `Como testar` e relatório `O que foi feito`, `Como foi feito`,
+- `dev`: `Como testar` e relatório com `O que foi feito`, `Como foi feito`,
   `Por que foi feito assim` e `Observações para revisão`.
-- Mostre roteamento só se inferido, corrigido ou composto. Sugira commit após
-  editar; em `auto`, informe commits realizados ou sugira os pendentes.
-- `steps` ativo: estado compacto uma vez antes de `Próxima etapa`, após o resultado,
-  sem inventar progresso. `dev step` executa só a etapa atual.
+- Mostre roteamento inferido ou composto. Sugira commit após editar; em `auto`,
+  informe commits realizados ou pendentes.
+- `steps` ativo: estado compacto antes de `Próxima etapa`, sem inventar progresso.
+  `dev step` executa só a etapa atual.
 - Encerre com `Próxima etapa`: ação útil posterior ou fluxo concluído. Na prévia,
   autorização fica fora dessa seção; não repita só `do` como continuação. Sem
   caminho seguro, informe revisão pendente sem inventar comando ou autorização.

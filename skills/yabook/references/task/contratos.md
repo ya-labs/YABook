@@ -26,6 +26,10 @@ Preencha com fatos confirmados e indique o que ainda precisa ser definido.
 
 - Condições verificáveis para considerar a entrega concluída.
 
+## Como medir
+
+Inclua quando um indicador automático orientar uma decisão.
+
 ## Informações para IA
 
 - **Contexto confirmado e objetivo** — Situação atual e o resultado pretendido.

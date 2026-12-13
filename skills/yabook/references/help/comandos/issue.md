@@ -67,9 +67,6 @@ Corpo:
 
 -
 
-## Como medir
-
-Indicador em uma linha.
 ```
 
 Toda issue termina com o bloco recolhido, só com fatos úteis para continuar o

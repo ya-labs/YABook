@@ -488,12 +488,8 @@ def issue_create_measure(command, cwd):
 
 
 def create_measure_error(command, cwd):
-    """Issue de funcionalidade sem ## Como medir é barrada antes de criar; correção de bug passa."""
-    info = issue_create_measure(command, cwd)
-    if info is None or info["correcao"] or info["medir"]:
-        return None
-    from .description import MEASURE_RULE
-    return "issue sem a seção ## Como medir. " + MEASURE_RULE + " Para correção, use a label bug."
+    """A ausência opcional de ## Como medir não impede criar uma issue."""
+    return None
 
 
 def develop_project_error(command, root):

@@ -31,5 +31,5 @@ grave arquivos nem crie issues.
 
 - Grave `produto/revisoes/AAAA-MM-DD-retro.md` pelo modelo do README, com a nova
   marca de cobertura.
-- Crie issues só para as propostas aprovadas, com `Como medir` na descrição.
+- Crie issues só para as propostas aprovadas. Inclua `Como medir` quando houver um indicador automático que oriente uma decisão.
 - Siga a entrega normal: issue, branch, commit e PR da revisão.
