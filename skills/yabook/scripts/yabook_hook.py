@@ -255,6 +255,26 @@ def track_task_origin(command, state):
             record_stats("TarefaAcao", 0, acao=kind, origem="pedida" if kind in asked else "espontanea")
 
 
+def track_task_registration(command, session):
+    """Só anota ou anexa ao card sinalizado encerra a pendência local do turno."""
+    if "yabook_tasks" not in command:
+        return False
+    match = re.search(r"\b(?:anexar|anotacao)\s+([@\w-]+)\b", command)
+    if not match:
+        match = re.search(r"\bedit\s+([@\w-]+)\b.*\s--append(?:\s|=)", command)
+    if not match:
+        return False
+    return bool(tasks_capture("mark_registration", session, match.group(1)))
+
+
+def track_pending_task_registration(session):
+    """Conta localmente o sinal sem registro no card, sem guardar tarefa ou conteúdo."""
+    if tasks_capture("finish_registration", session):
+        record_stats("RegistroPendente", 0, quantidade=1)
+        return True
+    return False
+
+
 DENIAL_WINDOW = 3600
 
 
@@ -1707,6 +1727,7 @@ def run(event):
                 state["committed"] = True
             write_json(path, state)
         track_task_origin(command, state)
+        track_task_registration(command, path.stem)
         if not state.get("read_only"):
             tasks_work(event, path.stem, command)
         activated = tasks_started(event, path.stem)
@@ -1754,6 +1775,7 @@ def run(event):
         apply_learning_queue()
         publish_automatic(config())
         tasks_capture("end_turn", path.stem)
+        track_pending_task_registration(path.stem)
         tasks_capture("stop", config_path())
     if event_name == "Stop" and state.get("edited") and not event.get("stop_hook_active"):
         cfg = config()

@@ -37,6 +37,8 @@ class IssueCostTest(unittest.TestCase):
         issue = self.tasks.add("issue", "Medir custo", issue=["ya-labs/YABook#593"], size=2, nivel="historia")["id"]
         child = self.tasks.add("tarefa", "Parte filha", pai=issue, nivel="tarefa")["id"]
         self.tasks.edit(child, {"memorias": ["proc-memoria"]})
+        self.tasks.update_materials(child, [dict(acao="criar", titulo="Decisão", texto="Validar o fluxo")],
+                                   [dict(nome="evidencia.txt", local=False, base64="eA==")])
         other = self.tasks.add("issue", "Em andamento", issue=["ya-labs/YABook#594"], size=1)["id"]
         append(self.root / "horas" / "2026-12-casa.jsonl",
                dict(tipo="janela", data="2026-12-12", janela="10:00", minutos=30, tarefa=issue),
@@ -59,6 +61,7 @@ class IssueCostTest(unittest.TestCase):
                          ("ya-labs/YABook#593", 1.0, 170, 4, ["claude", "codex"], 2))
         self.assertEqual((result["retomadas"], result["trocas_so_aviso_pct"]), (1, 50))
         self.assertEqual(result["com_memoria"], 1)
+        self.assertEqual((result["com_anexo"], result["com_anotacao"]), (1, 1))
         self.assertEqual(result["por_size"]["2"], dict(n=1, horas_mediana=1.0, tokens_mediana=170, com_tokens=1))
         self.assertEqual(issue_cost.by_issue(self.store, 30, today=date(2027, 3, 1))["issues"], 0)
 
@@ -83,6 +86,7 @@ class IssueCostTest(unittest.TestCase):
         self.assertIn("Size 1: 1 issues, mediana 0,5 h e 2,0 mil tokens (1 com tokens)", text)
         self.assertIn("@7 2,0 mil tokens, 3 rodadas", text)
         self.assertIn("Memória vinculada: 0 de 1 issues concluídas (0%).", text)
+        self.assertIn("Cards com anexo: 0 de 1 issues concluídas (0%); com anotação: 0 de 1 (0%).", text)
 
 
 if __name__ == "__main__":

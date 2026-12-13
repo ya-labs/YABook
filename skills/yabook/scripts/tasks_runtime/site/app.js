@@ -2997,7 +2997,9 @@ const VIEWS = {
             data.issues ? card("Issues entregues", "tarefa",
               h("div", { class: "metrica-numeros" }, stat("concluídas", num(data.issues.issues)),
                 stat("trocas de agente", num(data.issues.trocas), `${num(data.issues.retomadas)} com task retomar`),
-                stat("só com o aviso", data.issues.trocas_so_aviso_pct == null ? "—" : data.issues.trocas_so_aviso_pct + "%", "Trocas em que o aviso de retomada bastou")),
+                stat("só com o aviso", data.issues.trocas_so_aviso_pct == null ? "—" : data.issues.trocas_so_aviso_pct + "%", "Trocas em que o aviso de retomada bastou"),
+                stat("com anexo", `${num(data.issues.com_anexo)}/${num(data.issues.issues)}`, "Issues concluídas com anexo em algum card da árvore"),
+                stat("com anotação", `${num(data.issues.com_anotacao)}/${num(data.issues.issues)}`, "Issues concluídas com anotação em algum card da árvore")),
               data.issues.tempos ? h("div", { class: "metrica-numeros" }, ...[["ciclo", "ciclo até o merge"], ["ate_inicio", "até o início"], ["desenvolvimento", "início ao PR"], ["revisao", "PR ao merge"]]
                 .map(([key, label]) => [label, data.issues.tempos[key]]).filter(([, t]) => t && t.n)
                 .map(([label, t]) => stat(label, duration(t.mediana), `mediana; p90 ${duration(t.p90)} em ${t.n} issues`))) : null,
