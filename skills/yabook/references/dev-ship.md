@@ -4,6 +4,27 @@
 sincronizar no escopo do pedido.
 Sem `do`, `dev ship` apresenta o fluxo e a etapa pendente.
 
+## Fila de issues
+
+`$yabook do dev ship #609, #610` executa entregas independentes em sequência,
+na ordem informada. Cada número identifica uma issue do repositório atual e
+mantém seu próprio ciclo de branch, implementação, commit, PR, checks e merge.
+Só comece a próxima issue depois que a anterior estiver integrada. Não reúna
+issues diferentes na mesma branch ou PR.
+
+Separe a lista por vírgula. Aceite referências `#n` ou números simples quando
+forem inequívocos no repositório atual. Rejeite itens vazios, números
+duplicados, issues sem acesso, encerradas sem entrega pendente ou referências a
+repositórios diferentes antes de iniciar a fila. Se uma entrega parar por
+falha, conflito, revisão ou dependência externa, interrompa a fila e informe a
+issue e a etapa pendente; retome por ela sem repetir entregas já integradas.
+Uma falha não autoriza pular para itens posteriores.
+
+Valide dependências e estado de cada issue antes de iniciar. A dependência
+entre issues ordena a fila, mas não combina seus escopos. Aplique
+`do dev ship` separadamente a cada item, com a mesma autorização concedida à
+fila. Operações remotas, revisão exigida e proteções continuam valendo.
+
 1. Identifique demanda, issue, branch e PR. Confirme que pertencem ao mesmo
    escopo e retome na primeira etapa pendente. Se o PR já foi integrado e falta
    sincronizar, reutilize o commit integrado.
