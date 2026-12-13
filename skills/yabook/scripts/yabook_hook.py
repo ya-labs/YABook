@@ -134,8 +134,11 @@ def mark_memory_use(state, path, event):
     """Fim da resposta: marca quais registros injetados no prompt foram usados, por sinal (heurística):
     citados na resposta, consultados pelo id na CLI da memória ou com nomes técnicos nas ações do turno."""
     items = state.pop("memory_injected", None)
+    question = state.pop("memoria_pergunta", None)
     actions, calls = state.pop("turno_acoes", None) or [], state.pop("turno_memoria", None) or []
     if not items:
+        if question:
+            write_json(path, state)
         return
     write_json(path, state)
     try:
@@ -145,6 +148,28 @@ def mark_memory_use(state, path, event):
         signals = {signal: list(found.values()).count(signal) for signal in usage.SIGNALS if signal in found.values()}
         record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals)
     except Exception:  # Medição nunca bloqueia o fim do turno.
+        pass
+
+
+RETRIEVE = re.compile(r"yabook_memory\.py\b.*\bretrieve\b")
+
+
+def harvest_case(event, state, command):
+    """`retrieve` do agente que acha registro fora das pistas do turno vira candidato a caso do avaliador."""
+    question = state.get("memoria_pergunta")
+    if not question or not RETRIEVE.search(command or ""):
+        return
+    try:
+        response = event.get("tool_response")
+        output = response.get("stdout", "") if isinstance(response, dict) else str(response or "")
+        result = json.loads(output[output.find("{"):]) if "{" in output else None
+        cfg = config()
+        if result and cfg.get("memory_root"):
+            from memory_runtime import cases
+            injected = [item["id"] for item in state.get("memory_injected") or []]
+            if cases.from_retrieve(Path(cfg["memory_root"]).expanduser(), question, result, injected):
+                record_stats("CasoCandidato", 0, origem="retrieve")
+    except Exception:  # coleta nunca bloqueia o turno
         pass
 
 
@@ -720,7 +745,7 @@ def inside(path, root):
 
 MEMORY_WRITES = {"bootstrap", "prepare", "discard", "apply", "publish", "recover", "init-apply", "sync",
                  "sync-apply", "source-add", "learn", "learn-triggers", "learning-policy", "clean-done", "migration-start",
-                 "migration-checkpoint", "vectors-import"}
+                 "migration-checkpoint", "vectors-import", "casos-aprovar", "casos-descartar"}
 # Manutenção sem `do`: registro, foco, perguntas, horas e captura (que respeita a política).
 TASK_MAINTENANCE = {"add", "edit", "start", "ask", "answer", "log", "horas", "analyze", "forget", "capture", "numerar"}
 TASK_WRITES = {"add", "edit", "forget", "start", "ask", "answer", "log", "sync", "policy", "analyze", "init-apply"}
@@ -892,7 +917,8 @@ def inspect_call(event, state, root):
             if not target:
                 return deny("YABook: destino de memória ausente. Informe --root <base configurada> antes do "
                             "subcomando. --workspace identifica o projeto e não substitui --root.")
-            allowed = {"memory": {"prepare", "discard", "apply", "publish", "clean-check", "clean-done"},
+            allowed = {"memory": {"prepare", "discard", "apply", "publish", "clean-check", "clean-done",
+                                  "casos-aprovar", "casos-descartar"},
                        "memory_policy": {"learning-policy"}, "memory_source": {"source-add"},
                        "memory_init": {"init-apply"}, "memory_publish": {"publish"},
                        "memory_recover": {"recover", "publish"},
@@ -1538,6 +1564,7 @@ def run(event):
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
                                repeated=result["already_delivered"])
                 state["memory_injected"] = usage.injected(result)
+                state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
                 write_json(path, state)
                 if result["topics"] or result["knowledge"]:
                     details["result"] = "pistas"
@@ -1588,6 +1615,7 @@ def run(event):
         return result
     if event_name == "PostToolUse":
         command = shell_command(event)
+        harvest_case(event, state, command)
         if diff_capture.STARTED in state or diff_capture.GIT_SNAPSHOT in state:
             capture_diff(event, state, root, "after")
             write_json(path, state)

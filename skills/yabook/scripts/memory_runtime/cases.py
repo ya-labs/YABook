@@ -1,0 +1,120 @@
+"""Casos do avaliador da memória colhidos do uso real.
+
+Candidatos nascem quando a pista do hook falha e a pessoa ou o agente acha o registro certo: frase
+acrescentada por `learn-triggers` ou `retrieve` que traz registro fora do que o hook entregou no turno.
+Ficam só nesta máquina (`.yabook-local/avaliacao/candidatos.jsonl`) até a pessoa aprovar; aprovados
+entram em `avaliacao/casos.json` da base privada, publicada como o resto da memória, e o `eval` usa esse
+conjunto quando `--cases` não é informado. O texto da pergunta nunca sai da base privada.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+
+CANDIDATES = Path(".yabook-local") / "avaliacao" / "candidatos.jsonl"
+CASES = Path("avaliacao") / "casos.json"
+MAX_PROMPT = 600
+MAX_CANDIDATES = 200
+
+
+def _fold(text):
+    text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+    return " ".join(re.findall(r"\w+", text))
+
+
+def _key(prompt, expected):
+    return "C-" + hashlib.sha256((_fold(prompt) + "\0" + expected).encode("utf-8")).hexdigest()[:10]
+
+
+def _read(root):
+    path = Path(root) / CANDIDATES
+    try:
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def _write(root, rows):
+    path = Path(root) / CANDIDATES
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows[-MAX_CANDIDATES:]), encoding="utf-8")
+    tmp.replace(path)
+
+
+def cases(root):
+    try:
+        data = json.loads((Path(root) / CASES).read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def add_candidate(root, prompt, expected, origin):
+    """Guarda um candidato (pergunta → registro esperado); repetido ou já aprovado é ignorado."""
+    prompt = " ".join(str(prompt or "").split())[:MAX_PROMPT]
+    if not prompt or not expected:
+        return None
+    key = _key(prompt, expected)
+    rows = _read(root)
+    approved = {_key(case.get("prompt", ""), ident) for case in cases(root) for ident in case.get("esperados") or []}
+    if key in approved or any(row["id"] == key for row in rows):
+        return None
+    rows.append(dict(id=key, prompt=prompt, esperados=[expected], origem=origin,
+                     em=datetime.now(timezone.utc).isoformat(timespec="seconds")))
+    _write(root, rows)
+    return key
+
+
+def listing(root):
+    return dict(candidatos=_read(root), casos=len(cases(root)), arquivo=str(CASES).replace("\\", "/"))
+
+
+def _take(root, ids):
+    rows = _read(root)
+    wanted = set(ids)
+    unknown = wanted - {row["id"] for row in rows}
+    if unknown:
+        raise ValueError("Candidato inexistente: " + ", ".join(sorted(unknown)))
+    _write(root, [row for row in rows if row["id"] not in wanted])
+    return [row for row in rows if row["id"] in wanted]
+
+
+def approve(vault, ids, publish=None):
+    """Move candidatos para o conjunto de casos e publica o arquivo na base privada."""
+    if not ids:
+        raise ValueError("Informe os candidatos a aprovar")
+    records = vault.snapshot()["records"]
+    rows = _read(vault.root)
+    missing = [row["esperados"][0] for row in rows if row["id"] in set(ids) and row["esperados"][0] not in records]
+    if missing:
+        raise ValueError("Registro esperado não existe mais: " + ", ".join(missing))
+    taken = _take(vault.root, ids)
+    current = cases(vault.root)
+    for row in taken:
+        current.append(dict(prompt=row["prompt"], esperados=row["esperados"], origem=row["origem"]))
+    path = vault.root / CASES
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(current, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    if publish is None:
+        from .gitstore import publish
+    publication = publish(vault, [str(CASES).replace("\\", "/")], "memória: %d casos do avaliador" % len(taken))
+    return dict(aprovados=[row["id"] for row in taken], casos=len(current), publicacao=publication)
+
+
+def discard(root, ids):
+    if not ids:
+        raise ValueError("Informe os candidatos a descartar")
+    return dict(descartados=[row["id"] for row in _take(root, ids)])
+
+
+def from_retrieve(root, prompt, result, injected_ids):
+    """Registro que o `retrieve` achou e o hook não entregou no turno vira candidato para aquela pergunta."""
+    delivered = set(injected_ids or [])
+    found = [item["id"] for item in (result or {}).get("knowledge", []) if item.get("id")]
+    extra = next((ident for ident in found if ident not in delivered), None)
+    return add_candidate(root, prompt, extra, "retrieve") if extra else None
