@@ -131,15 +131,19 @@ def host(event=None):
 
 
 def mark_memory_use(state, path, event):
-    """Fim da resposta: marca quais registros injetados no prompt aparecem na resposta (heurística)."""
+    """Fim da resposta: marca quais registros injetados no prompt foram usados, por sinal (heurística):
+    citados na resposta, consultados pelo id na CLI da memória ou com nomes técnicos nas ações do turno."""
     items = state.pop("memory_injected", None)
+    actions, calls = state.pop("turno_acoes", None) or [], state.pop("turno_memoria", None) or []
     if not items:
         return
     write_json(path, state)
     try:
         from memory_runtime import usage
         message = event.get("last_assistant_message", "")
-        record_stats("MemoriaUso", 0, injetados=len(items), usados=usage.used(message, items))
+        found = usage.used_by_signal(message, items, actions, calls)
+        signals = {signal: list(found.values()).count(signal) for signal in usage.SIGNALS if signal in found.values()}
+        record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals)
     except Exception:  # Medição nunca bloqueia o fim do turno.
         pass
 
@@ -1320,6 +1324,8 @@ def run(event):
                 friction_kinds = []
             record_friction(friction_kinds)
             state["turno_comandos"] = []
+            state.pop("turno_acoes", None)
+            state.pop("turno_memoria", None)
         recent_memory = state.get("recent_memory_query", {})
         if recent_memory.get("root") != root:
             recent_memory = {}
@@ -1402,6 +1408,13 @@ def run(event):
             if shell_command(event):
                 state["tasks_marks"] = tasks_marks()
                 track_turn_command(shell_command(event), state)
+            tool_input = event.get("tool_input") or {}
+            try:
+                from memory_runtime import usage
+                usage.action_terms(state, shell_command(event), tool_input.get("file_path"),
+                                   tool_input.get("new_string") or tool_input.get("content"))
+            except Exception:  # medição nunca bloqueia a ferramenta
+                pass
         write_json(path, state)
         return result
     if event_name == "PostToolUse":

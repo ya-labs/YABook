@@ -96,6 +96,8 @@ def _hook(records):
             atritos[item.get("tipo") or "?"] += 1
         elif name == "MemoriaUso":
             memoria["usados"] += len(item.get("usados") or [])
+            for signal, count in (item.get("sinais") or {}).items():
+                memoria["uso_" + signal] += count
     hook = dict(eventos=dict(eventos), erros=dict(erros), bloqueios=dict(bloqueios), liberados=dict(liberados),
                 comandos=dict(comandos), atritos=dict(atritos), acoes_tasks={kind: dict(count) for kind, count in sorted(origens.items())},
                 latencia_ms={name: dict(p50=_percentile(values, .5), p95=_percentile(values, .95), n=len(values))
@@ -157,8 +159,11 @@ def summarize(root, machine, day, stats, memory_root=None):
                    tarefas=_tasks(Path(root), machine, day),
                    tokens=_tokens(Path(root), machine, day, contexto["tokens"]))
     if memory_root and Path(memory_root).expanduser().is_dir():
-        from memory_runtime.usage import learning
+        from memory_runtime.usage import learning, quality, stale_proposals
         summary["memoria"]["aprendizado"] = learning(Path(memory_root).expanduser(), day, machine=machine)
+        summary["memoria"]["qualidade"] = quality(Path(memory_root).expanduser(), stats, day, machine=machine)
+        if day == date.today().isoformat():  # a fila só tem o estado atual
+            summary["memoria"]["propostas_antigas"] = stale_proposals(Path(memory_root).expanduser())
     summary["custo_ms"] = round((time.monotonic() - started) * 1000, 1)
     return summary
 
