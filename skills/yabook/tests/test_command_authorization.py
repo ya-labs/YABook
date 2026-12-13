@@ -139,6 +139,30 @@ class CommandAuthorizationTest(unittest.TestCase):
             self.assertTrue(self.denied(state, command), command)
         self.assertFalse(self.denied(self.state("pode fazer o merge da outra"), "git merge other"))
 
+    def test_natural_lease_confirmation_is_scoped_to_the_worktree(self):
+        push = "git push --force-with-lease origin feature"
+        state = self.state("Sim, pode forçar")
+        self.assertFalse(self.denied(state, push))
+        for command in ("git push --force origin feature", "git push origin main", "git merge other"):
+            self.assertTrue(self.denied(state, command), command)
+        for prompt in ("Pode forçar?", '"Sim, pode forçar"', "entendi", "não pode forçar"):
+            self.assertTrue(self.denied(self.state(prompt, dict(state)), push), prompt)
+        # `git -C` usa a raiz resolvida pelo próprio Git, inclusive em worktrees.
+        for target, denied in ((str(self.root), False), (str(self.root / "other"), True)):
+            with patch.object(hook, "project", return_value=target):
+                command = f"git -C {shlex.quote(target)} push --force-with-lease origin feature"
+                self.assertEqual(self.denied(state, command), denied)
+
+    def test_executive_chain_keeps_git_actions_and_natural_context(self):
+        state = self.state("$yabook do push & faça uma issue sobre X")
+        self.assertEqual(state["grant"]["kind"], "context")
+        self.assertFalse(self.denied(state, "gh issue create --title x"))
+        self.assertFalse(self.denied(state, "git push --force-with-lease origin feature"))
+        self.assertTrue(self.denied(state, "git merge other"))
+        state = self.state("$yabook do merge & faça uma issue sobre X")
+        self.assertFalse(self.denied(state, "git merge other"))
+        self.assertFalse(self.denied(state, "gh pr merge 624 --squash"))
+
     def test_pr_merge_needs_request_and_accepts_list_and_integrate_forms(self):
         command = 'gh pr merge 618 --auto --squash --subject "chore: x (#618)"'
         for prompt in ("Commit e PR", 'crie uma issue sobre "merge"', "abra o PR sem merge", "go"):

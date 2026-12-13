@@ -350,7 +350,7 @@ def prompt_grant(text, state, root):
     clean = unquoted_prompt(text)
     # A prévia vale só para a mensagem que é comando YABook sem `do`; conversa comum
     # e perguntas não herdam a marca da mensagem anterior.
-    state.update(read_only=False, previews=[])
+    state.update(read_only=False, previews=[], git_actions={}, merge_requested=False)
     selector = re.search(r"<command-name>\s*/yabook(?::yabook)?\s*</command-name>.*?<command-args>(.*?)</command-args>",
                          text, re.S | re.I)
     if selector:  # seletor de skills: argumentos em bloco próprio
@@ -447,23 +447,34 @@ def prompt_grant(text, state, root):
         elif re.match(r"bypass\b", command, re.I):
             state["read_only"] = False
             state["grant"] = {"kind": "bypass", "root": root, "request": command[7:]}
-        elif execution_request(command):
+        elif execution_request(command) or LEASE_REQUEST.match(command) or MERGE_REQUEST.match(command):
             state.update(grant={"kind": "context", "root": root, "request": command}, read_only=False)
         else:
             state["previews"].append((command.split(maxsplit=1) or ["help"])[0].rstrip(".!:,;").casefold())
     state["comandos"] = [command_name(command.strip()) for command in commands if command.strip()]
     if commands:
         state["previews"] = sorted(set(state["previews"]) - executions)
-    # Pedido de merge em qualquer forma ("faça o merge", "pode mergear", "integrar", "PR e auto-merge") vale para a sessão.
-    merge_text = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", "", clean).strip()
-    merge_request = (re.match(r"(?:(?:por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*" + MERGE_WORD, merge_text, re.I)
-                     or MERGE_IN_LIST.search(merge_text))
-    if not state.get("read_only") and merge_request:
-        state["merge_requested"] = True
+    # As ações Git são cumulativas, independentes da última concessão de contexto.
+    git_actions = executions & {"push", "merge"}
+    if not state["read_only"]:
+        for part in commands or command_chain(clean):
+            request = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", "", part).strip()
+            if request.endswith("?"):
+                continue
+            if LEASE_REQUEST.match(request):
+                git_actions.add("lease")
+            if MERGE_REQUEST.match(request) or MERGE_IN_LIST.search(request):
+                git_actions.add("merge")
+    state["git_actions"] = {"root": root, "actions": sorted(git_actions)}
+    state["merge_requested"] = "merge" in git_actions
     return state
 
 
 MERGE_WORD = r"(?:auto-?merge|merge|mergear|integrar|integre|integra)\b"
+MERGE_REQUEST = re.compile(r"(?:(?:sim|por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*" + MERGE_WORD, re.I)
+LEASE_REQUEST = re.compile(
+    r"(?:(?:sim|por favor)\W+)*(?:(?:você\s+)?pode\s+forçar\b|"
+    r"(?:force|faça|envie|pode\s+(?:fazer|enviar))\s+(?:o\s+)?push\s+com\s+lease\b)", re.I)
 # Último item de uma lista de ações: "commit, PR e auto-merge", "PR e merge quando passar"; "sem merge" não conta.
 MERGE_IN_LIST = re.compile(r"(?:,|\be)\s+(?:o\s+)?(?:fazer\s+o\s+|faça\s+o\s+)?" + MERGE_WORD, re.I)
 
@@ -575,17 +586,19 @@ def dangerous_git(segment, target, state, grant, auto):
     if "-C" in words:
         words = words[:words.index("-C")] + words[words.index("-C") + 2:]
     sub = next((w for w in words if not w.startswith("-")), None)
-    explicit = grant.get("root") == target and grant.get("kind") not in (None, "dev", "context")
+    git_actions = state.get("git_actions", {})
+    actions = git_actions.get("actions", []) if git_actions.get("root") == target else []
+    explicit = "push" in actions or (grant.get("root") == target and grant.get("kind") not in (None, "dev", "context"))
     if sub == "push":
         if any(w in ("-f", "--force") or w.startswith("--force=") or w.startswith("+") for w in words):
             return "push --force reescreve histórico remoto; use --force-with-lease com pedido explícito."
-        if any(w.startswith("--force-with-lease") for w in words) and not (auto or explicit):
+        if any(w.startswith("--force-with-lease") for w in words) and not (auto or {"push", "lease"}.intersection(actions)):
             return "push --force-with-lease reescreve a branch remota; confirme com a pessoa."
         refs = [w.split(":")[-1] for w in words[words.index("push") + 1:] if not w.startswith("-")][1:]
         if any(PROTECTED.match(r) for r in refs or [git(target, "branch", "--show-current")]) and not (auto or explicit):
             return "push direto para branch protegida exige pedido explícito."
     if sub == "merge" and not any(w in ("--abort", "--continue") for w in words):
-        if not (grant.get("kind") == "merge" or state.get("merge_requested")):
+        if "merge" not in actions:
             return "merge exige pedido explícito da pessoa."
     dirty = sub in ("reset", "switch", "checkout") and git(target, "status", "--porcelain")
     if sub == "reset" and "--hard" in words and dirty:
