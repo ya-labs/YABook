@@ -309,7 +309,7 @@ class IssueFlowTest(unittest.TestCase):
              patch.object(issueflow, "issue_size", return_value=3):
             session = self.run_hook("gh issue create --title Nova", "https://github.com/org/app/issues/13\n")
             worker = spawn.call_args.args[0]
-            self.assertEqual(worker[2:], ["--tasks-created", "org/app#13"])
+            self.assertEqual(worker[2:], ["--tasks-created", "org/app#13", "--tasks-source", "hook_issue_create"])
             self.assertEqual(hook.main(worker[2:]), 0)
         task = issueflow.find(self.store, "org/app#13")["data"]
         self.assertEqual((task["coluna"], task["pai"], task["nivel"], task["size"]),
@@ -333,18 +333,40 @@ class IssueFlowTest(unittest.TestCase):
             "--config", str(hook.config_path()), "issue", "--criar", "--ref", "org/app#14",
         ])
         info = dict(title="Preparar entrega", body="Detalhe original da issue")
-        with patch.object(issueflow, "_gh_json", side_effect=[info, None]), patch.object(issueflow, "issue_size", return_value=None):
+        with patch.object(issueflow, "_gh_json", side_effect=[info, None]), \
+                patch.object(issueflow, "issue_size", return_value=None), patch.object(hook, "spawn_background") as spawn:
             first = yabook_tasks.run(args)
         self.assertEqual(first["coluna"], "backlog")
+        self.assertEqual(first["status"], "pendente")
+        self.assertFalse(first["concluido"])
+        self.assertTrue(first["worker_agendado"])
+        self.assertEqual(spawn.call_args.args[0][2:], ["--tasks-created", "org/app#14", "--tasks-source", "cli_issue_create"])
         self.assertFalse((self.root / "local" / "ativa.json").exists())
         data = self.store.get(first["id"])["data"]
         self.assertEqual(description_issues(data["descricao"]), [])
         self.assertIn("Detalhe original da issue", data["descricao"])
+        issueflow.record_size_sync(self.store, self.cfg, "org/app#14", "cli_issue_create",
+                                   dict(status="pendente", motivo="size_indisponivel"))
         parent = dict(data=dict(repository=dict(issue=dict(parent=dict(number=12)))))
         with patch.object(issueflow, "_gh_json", return_value=parent), patch.object(issueflow, "issue_size", return_value=2):
             second = yabook_tasks.run(args)
         self.assertEqual((second["id"], second["criada"], second["size"]), (first["id"], None, 2))
+        self.assertEqual(second["status"], "sincronizado")
+        self.assertTrue(second["concluido"])
         self.assertEqual(self.store.get(first["id"])["data"]["pai"], "issue-agenda")
+        self.assertEqual(len(self.store.list()), 2)
+        body = self.store.get(first["id"])["body"]
+        self.assertEqual(body.count("SizeSync[cli_issue_create]: pendente"), 1)
+        self.assertEqual(body.count("SizeSync[cli_issue_create]: Size 2 confirmado"), 1)
+
+    def test_size_sync_preserves_manual_size_and_reports_project_mismatch(self):
+        Tasks(self.store, self.cfg, origem="quadro").edit("issue-agenda", {"size": 1})
+        with patch.object(issueflow, "issue_size", return_value=2):
+            result = issueflow.register_issue(self.store, self.cfg, "Org/App#12", source="cli_issue_create")
+        self.assertEqual((result["status"], result["motivo"], result["concluido"]),
+                         ("falhou", "size_manual_divergente", False))
+        self.assertEqual(self.data()["data"]["size"], 1)
+        self.assertIn("SizeSync[cli_issue_create]: o Size manual diverge do Project", self.data()["body"])
 
     def test_create_worker_logs_network_failure_without_failing_turn(self):
         with patch.object(issueflow, "_gh_json", return_value=None), patch.object(hook, "record_stats") as stats:
@@ -374,7 +396,7 @@ class IssueFlowTest(unittest.TestCase):
                 branch = f"{number}-relatorio"
                 with patch.object(hook, "spawn_background") as spawn, \
                      patch.object(issueflow, "_gh_json", side_effect=lambda args: dict(title=title) if args[0] == "issue" else None), \
-                     patch.object(issueflow, "issue_size", return_value=None):
+                     patch.object(issueflow, "issue_size", return_value=None), patch.object(hook, "SIZE_RETRIES", (0, 0, 0)):
                     self.run_hook("gh issue create --title Relatório", f"https://github.com/org/app/issues/{number}")
                     worker = spawn.call_args.args[0][2:]
                     if worker_first:
@@ -486,13 +508,19 @@ class IssueFlowTest(unittest.TestCase):
         self.assertIn(f"Títulos parecidos sem issue: @{number}", notice)
         self.assertFalse(self.store.get(other["id"])["data"].get("issue"))
 
-    def test_issue_worker_retries_until_project_size_arrives(self):
-        sizes = iter([None, None, 2])
+    def test_issue_worker_retries_until_project_size_arrives_and_records_source(self):
+        results = iter([dict(status="pendente", motivo="size_indisponivel"),
+                        dict(status="pendente", motivo="size_indisponivel"),
+                        dict(status="sincronizado", size=2)])
         waits = []
-        with patch.object(issueflow, "register_issue", side_effect=lambda *a, **k: dict(size=next(sizes))) as register:
-            hook.tasks_issue_created("org/app#12", sleep=waits.append)
+        with patch.object(issueflow, "register_issue", side_effect=lambda *a, **k: next(results)) as register, \
+                patch.object(hook, "record_stats") as stats:
+            hook.tasks_issue_created("org/app#12", sleep=waits.append, source="cli_issue_create")
         self.assertEqual(register.call_count, 3)
         self.assertEqual(waits, list(hook.SIZE_RETRIES[:2]))
+        events = [call for call in stats.call_args_list if call.args[0] == "IssueSizeSync"]
+        self.assertEqual([(event.kwargs["source"], event.kwargs["status"], event.kwargs["attempts"])
+                          for event in events], [("cli_issue_create", "sincronizado", 3)])
 
     def test_issue_with_ambiguous_matches_creates_card_and_warns(self):
         first = self.tasks.add("tarefa", "Revisar relatório", descricao=description_model(), size=1)

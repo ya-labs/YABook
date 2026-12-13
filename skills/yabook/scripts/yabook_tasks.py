@@ -25,6 +25,45 @@ def open_store(config_path):
     return TaskStore(cfg["root"], cfg.get("terms")), cfg
 
 
+def register_issue_with_size_retry(args, store, cfg, issueflow, ref):
+    """A criação pela CLI só declara conclusão depois que o Size aparece no card."""
+    source = "cli_issue_create"
+    result = issueflow.register_issue(store, cfg, ref, source=source)
+    from yabook_hook import record_stats, spawn_background
+    config_file = str(Path(args.config).expanduser().resolve())
+    previous_config = os.environ.get("YABOOK_CONFIG")
+    os.environ["YABOOK_CONFIG"] = config_file
+    try:
+        if result.get("status") != "pendente":
+            record_stats("IssueSizeSync", 0, source=source, status=result.get("status"),
+                         reason=result.get("motivo"), attempts=1)
+        if result.get("status") == "pendente":
+            script = Path(__file__).with_name("yabook_hook.py")
+            environment = dict(os.environ, YABOOK_CONFIG=config_file, GIT_TERMINAL_PROMPT="0",
+                               GIT_ASKPASS="true")
+            try:
+                spawn_background([sys.executable, str(script), "--tasks-created", ref,
+                                  "--tasks-source", source], env=environment)
+            except OSError:
+                result.update(status="falhou", concluido=False, motivo="worker_indisponivel")
+                result["mensagem"] = issueflow.size_sync_message("falhou", "worker_indisponivel", ref)
+                issueflow.record_size_sync(store, cfg, ref, source, result)
+                record_stats("IssueSizeSync", 0, source=source, status="falhou",
+                             reason="worker_indisponivel", attempts=1)
+            else:
+                result["worker_agendado"] = True
+                result["mensagem"] = (issueflow.size_sync_message("pendente", result.get("motivo"), ref)
+                                      + " O worker repetirá a consulta no mesmo card.")
+        elif result.get("status") == "falhou":
+            result["concluido"] = False
+        return result
+    finally:
+        if previous_config is None:
+            os.environ.pop("YABOOK_CONFIG", None)
+        else:
+            os.environ["YABOOK_CONFIG"] = previous_config
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=CONFIG)
@@ -539,7 +578,7 @@ def run(args):
                                      relatorio=report, coverage=args.cobertura_size) or dict(id=None, ref=ref)
         ref = args.ref or issueflow.ref_from_branch(args.repo_dir)
         if ref and args.criar and not args.fase:
-            return issueflow.register_issue(store, cfg, ref)
+            return register_issue_with_size_retry(args, store, cfg, issueflow, ref)
         if ref and args.size_da_issue:
             return issueflow.sync_size(store, cfg, ref)
         if not ref or not args.fase:
