@@ -210,15 +210,16 @@ class Board:
 
     def metrics(self, days=7, machine=None):
         """Agregado do painel de métricas (o mesmo do `yabook metricas`) e as máquinas com resumos."""
-        from . import issue_cost, metrics, panel
+        from . import flow, issue_cost, metrics, panel
         days = max(1, min(int(days), 366))
         files = (self.store.root / "metricas").glob("*.jsonl")
         machines = sorted({path.stem[8:] for path in files if len(path.stem) > 8})
         result = panel.build(metrics.read(self.store.root, days, machine or None))
         try:
             result["issues"] = issue_cost.by_issue(self.store, days)
+            result["fluxo"] = flow.summarize(self.store, days, result["comandos"]["bypass"])
         except (OSError, ValueError):
-            result["issues"] = None
+            result["issues"] = result["fluxo"] = None
         return dict(result, periodo=days, maquina=machine or "", maquinas_disponiveis=machines)
 
     # Exportação -------------------------------------------------------------

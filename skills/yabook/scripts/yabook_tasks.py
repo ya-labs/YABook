@@ -326,7 +326,11 @@ def run(args):
         from tasks_runtime import metrics
         written = metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config), force=True,
                                   memory_root=cfg.get("memory_root")) if args.atualizar else []
-        return dict(atualizados=written, resumos=metrics.read(store.root, args.dias, args.maquina))
+        result = dict(atualizados=written, resumos=metrics.read(store.root, args.dias, args.maquina))
+        if args.atualizar:
+            from tasks_runtime import flow
+            result["fluxo"] = flow.refresh(store)
+        return result
     if args.command == "lembrete":
         from tasks_runtime import reminders
         machine = cfg.get("machine")

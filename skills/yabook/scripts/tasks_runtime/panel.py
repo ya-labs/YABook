@@ -143,7 +143,8 @@ def build(rows):
                     por_agente={name: weight(values) for name, values in sorted(by_agent.items())},
                     resposta=dict(n=reply["n"], mediana=round(reply["mediana"] / reply["n"]) if reply["n"] else None,
                                   p90=round(reply["p90"] / reply["n"]) if reply["n"] else None)),
-        comandos=dict(total=sum(commands.values()), mais_usados=_top(commands, 10)))
+        comandos=dict(total=sum(commands.values()), mais_usados=_top(commands, 10),
+                      bypass=sum(v for k, v in commands.items() if k.startswith("bypass"))))
 
 
 def _number(value):
@@ -238,7 +239,16 @@ def render(panel):
     ]
     if panel.get("issues"):
         lines += ["", "**Issues entregues**"] + issue_lines(panel["issues"])
+    if panel.get("fluxo"):
+        lines += ["", "**Aderência ao fluxo**"] + flow_lines(panel["fluxo"])
     return "\n".join(lines)
+
+
+def flow_lines(flow):
+    pct = "—" if flow["completas_pct"] is None else f"{round(flow['completas_pct'] * 100)}%"
+    return [f"- {flow['completas']} de {flow['entregas']} PRs integrados com o fluxo completo ({pct}); "
+            f"retrato do GitHub de {flow['atualizado']}.",
+            f"- Passos pulados: {_items(flow['pulados'])}. Ajustes por bypass, à parte: {flow['bypass']}."]
 
 
 def _duration(minutes):

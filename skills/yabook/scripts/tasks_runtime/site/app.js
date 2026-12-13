@@ -2847,7 +2847,14 @@ const VIEWS = {
                 .map(([label, t]) => stat(label, duration(t.mediana), `mediana; p90 ${duration(t.p90)} em ${t.n} issues`))) : null,
               h("div", { class: "metrica-numeros" }, ...Object.entries(data.issues.por_size).map(([size, g]) =>
                 stat(`Size ${size}`, g.horas_mediana == null ? "—" : fmtNum(g.horas_mediana) + " h", `${g.n} issues; mediana de ${g.tokens_mediana == null ? "—" : num(g.tokens_mediana)} tokens em ${g.com_tokens} com tokens`))),
-              bars("Mais caras (tokens)", data.issues.mais_caras.map((row) => ({ nome: `@${row.numero} ${row.titulo}`, total: row.tokens, id: row.id })), "Nenhuma issue concluída no período.")) : null));
+              bars("Mais caras (tokens)", data.issues.mais_caras.map((row) => ({ nome: `@${row.numero} ${row.titulo}`, total: row.tokens, id: row.id })), "Nenhuma issue concluída no período.")) : null,
+            data.fluxo ? card("Aderência ao fluxo", "check",
+              h("div", { class: "metrica-numeros" },
+                stat("fluxo completo", pct(data.fluxo.completas_pct), `${num(data.fluxo.completas)} de ${num(data.fluxo.entregas)} PRs integrados`),
+                stat("PRs integrados", num(data.fluxo.entregas)),
+                stat("bypass", num(data.fluxo.bypass), "Ajustes pontuais via bypass; contam à parte, sem virar falha")),
+              bars("Passos pulados", data.fluxo.pulados, "Nenhum passo pulado no período."),
+              h("p", { class: "vazio" }, `Retrato do GitHub de ${fmtDate(data.fluxo.atualizado)}; atualize com yabook metricas --atualizar.`)) : null));
     },
   },
 };
