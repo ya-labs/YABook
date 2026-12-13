@@ -1,6 +1,6 @@
 """Painel de métricas: soma os resumos diários em Tarefas, Memória, Plugin, Tokens e Comandos.
 
-O mesmo agregado serve ao comando `yabook metricas` e à aba Métricas do quadro.
+O mesmo agregado serve ao comando `yabook metricas` e à aba Métricas da tela Análises.
 Só lê os resumos de `metricas/`; resumo de versão antiga sem um bloco conta como zero.
 """
 from collections import Counter
@@ -30,6 +30,23 @@ def _rate(part, whole):
     return round(part / whole, 2) if whole else None
 
 
+def _reminder_line(data):
+    created = data.get("criados") or {}
+    if not (created or data.get("exibidos") or data.get("concluidos") or data.get("quadro")):
+        return "nenhum"
+    return (f"{created.get('pedido', 0)} criados por pedido, {created.get('agente', 0)} pelo agente; "
+            f"{data.get('exibidos', 0)} exibidos no destino, {data.get('concluidos', 0)} concluídos "
+            f"({data.get('concluidos_ate_2_dias', 0)} em até 2 dias)" + _board_line(data.get("quadro") or {}))
+
+
+def _board_line(board):
+    if not board:
+        return ""
+    return (f"; quadro: {board.get('aviso', 0)} avisos, {board.get('sino', 0)} aberturas pelo sino, "
+            f"{board.get('concluidos', 0)} concluídos, notificação permitida {board.get('notificacao_permitida', 0)}x"
+            f" e negada {board.get('notificacao_negada', 0)}x")
+
+
 def build(rows):
     """Agregado de `rows` (resumos de `metrics.read`), de uma ou várias máquinas."""
     days = sorted({row.get("dia") for row in rows if row.get("dia")})
@@ -44,12 +61,17 @@ def build(rows):
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
     epics, epics_day = None, ""
+    reminders, reminder_created, reminder_board = Counter(), Counter(), Counter()
     quality, stale, stale_day = Counter(), None, ""
     for row in rows:
         tasks = row.get("tarefas") or {}
         if tasks.get("epicos_contexto") and (row.get("dia") or "") >= epics_day:
             epics, epics_day = tasks["epicos_contexto"], row.get("dia") or ""  # estado do quadro: vale o dia mais recente
         _sum(acts, tasks.get("eventos"))
+        day_reminders = tasks.get("lembretes") or {}
+        _sum(reminder_created, day_reminders.get("criados"))
+        _sum(reminders, {key: day_reminders.get(key) for key in ("exibidos", "concluidos", "concluidos_ate_2_dias")})
+        _sum(reminder_board, day_reminders.get("quadro"))
         minutes += tasks.get("minutos") or 0
         rounds += tasks.get("rodadas") or 0
         hook = row.get("hook") or {}
@@ -96,7 +118,11 @@ def build(rows):
         maquinas=dict(machines),
         tarefas=dict(horas=round(minutes / 60, 1), rodadas=rounds, acoes=_top(acts, 8),
                      origem={kind: dict(values) for kind, values in sorted(origins.items())},
-                     epicos_contexto=epics),
+                     epicos_contexto=epics,
+                     lembretes=dict(criados=dict(reminder_created), exibidos=reminders["exibidos"],
+                                    concluidos=reminders["concluidos"],
+                                    concluidos_ate_2_dias=reminders["concluidos_ate_2_dias"],
+                                    quadro=dict(reminder_board))),
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],
                      taxa_de_uso=_rate(memory["usados"], memory["injetados"]),
@@ -110,7 +136,11 @@ def build(rows):
                                       por_modo=dict(modes), por_gatilho=dict(triggers))),
         plugin=dict(eventos=sum(hook_events.values()), erros=sum(errors.values()),
                     bloqueios=_top(blocks), liberados=_top(released),
-                    atritos=[dict(item, nome=LABELS.get(item["nome"], item["nome"])) for item in _top(frictions, 6)],
+                    atritos=[dict(item, nome=LABELS.get(item["nome"], item["nome"]))
+                             for item in _top(Counter({k: v for k, v in frictions.items() if k != "autocorrecao"}), 6)],
+                    correcoes=dict(pessoa=frictions["correcao"], agente=frictions["autocorrecao"],
+                                   agente_pct=_rate(frictions["autocorrecao"],
+                                                    frictions["correcao"] + frictions["autocorrecao"])),
                     issues=dict(com_medir=issues["com_medir"], sem_medir=issues["sem_medir"], correcao=issues["correcao"],
                                 taxa_medir=_rate(issues["com_medir"], issues["com_medir"] + issues["sem_medir"])),
                     latencia_ms={name: dict(n=v["n"], p50=round(v["p50"] / v["n"], 1), p95=round(v["p95"] / v["n"], 1))
@@ -123,7 +153,8 @@ def build(rows):
                     por_agente={name: weight(values) for name, values in sorted(by_agent.items())},
                     resposta=dict(n=reply["n"], mediana=round(reply["mediana"] / reply["n"]) if reply["n"] else None,
                                   p90=round(reply["p90"] / reply["n"]) if reply["n"] else None)),
-        comandos=dict(total=sum(commands.values()), mais_usados=_top(commands, 10)))
+        comandos=dict(total=sum(commands.values()), mais_usados=_top(commands, 10),
+                      bypass=sum(v for k, v in commands.items() if k.startswith("bypass"))))
 
 
 def _number(value):
@@ -180,6 +211,7 @@ def render(panel):
         f"- Ações: {_items(tasks['acoes'])}.",
         f"- Anexos, anotações, links e reestimativas: {origin}.",
         f"- Épicos com contexto: {_epic_line(tasks['epicos_contexto'])}.",
+        f"- Lembretes: {_reminder_line(tasks.get('lembretes') or {})}.",
         "",
         "**Memória**",
         f"- {memory['prompts']} prompts, {memory['prompts_com_memoria']} com memória; "
@@ -195,6 +227,8 @@ def render(panel):
         f"- {_number(plugin['eventos'])} eventos do hook, {plugin['erros']} erros; latência p95: {latency}.",
         f"- Bloqueios: {_items(plugin['bloqueios'])}. Liberados depois: {_items(plugin['liberados'])}.",
         f"- Atritos: {_items(plugin['atritos'])}.",
+        f"- Correções: {plugin['correcoes']['pessoa']} apontadas pela pessoa, {plugin['correcoes']['agente']} "
+        f"reconhecidas pelo agente ({'—' if plugin['correcoes']['agente_pct'] is None else str(round(plugin['correcoes']['agente_pct'] * 100)) + '%'}).",
         f"- Issues criadas: {plugin['issues']['com_medir']} com Como medir, {plugin['issues']['sem_medir']} sem, "
         f"{plugin['issues']['correcao']} correções.",
         f"- Contexto injetado: {_number(plugin['contexto_tokens'])} tokens estimados ({_items(plugin['contexto'])}).",
@@ -215,7 +249,16 @@ def render(panel):
     ]
     if panel.get("issues"):
         lines += ["", "**Issues entregues**"] + issue_lines(panel["issues"])
+    if panel.get("fluxo"):
+        lines += ["", "**Aderência ao fluxo**"] + flow_lines(panel["fluxo"])
     return "\n".join(lines)
+
+
+def flow_lines(flow):
+    pct = "—" if flow["completas_pct"] is None else f"{round(flow['completas_pct'] * 100)}%"
+    return [f"- {flow['completas']} de {flow['entregas']} PRs integrados com o fluxo completo ({pct}); "
+            f"retrato do GitHub de {flow['atualizado']}.",
+            f"- Passos pulados: {_items(flow['pulados'])}. Ajustes por bypass, à parte: {flow['bypass']}."]
 
 
 def _duration(minutes):
@@ -232,6 +275,7 @@ def issue_lines(issues):
                       f"{_number(group['tokens_mediana'])} tokens ({group['com_tokens']} com tokens)"
                       for size, group in issues["por_size"].items()) or "nenhuma"
     share = issues["trocas_so_aviso_pct"]
+    memory_share = round(100 * issues.get("com_memoria", 0) / issues["issues"]) if issues.get("issues") else None
     expensive = ", ".join(f"@{row['numero']} {_number(row['tokens'])} tokens, {row['rodadas']} rodadas"
                           for row in issues["mais_caras"]) or "nenhuma"
     steps = issues.get("tempos") or {}
@@ -243,4 +287,6 @@ def issue_lines(issues):
             f"- Tempo mediano da issue ao merge: {times}.",
             f"- Trocas de agente: {issues['trocas']}, {issues['retomadas']} com `task retomar`"
             + (f"; {share}% resolvidas só com o aviso." if share is not None else "."),
+            f"- Memória vinculada: {issues.get('com_memoria', 0)} de {issues['issues']} issues concluídas"
+            + (f" ({memory_share}%)." if memory_share is not None else "."),
             f"- Mais caras: {expensive}."]

@@ -16,7 +16,7 @@ import unicodedata
 import sys
 from pathlib import Path
 
-from . import epic_context, events, rounds, tokens
+from . import epic_context, events, reminders, rounds, tokens
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
@@ -28,7 +28,9 @@ RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só
          "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
          "Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
          "--aguardando só fora do papel validacao, até o retorno. Atualize descrição, anotação ou anexo com fatos novos. "
-         "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. " + SESSION_RULE + " " + epic_context.GUIDANCE)
+         "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. "
+         "Pendência que depende de arquivo, base ou ambiente de outra máquina vira task lembrete add --destino maquina:<nome> --origem agente. "
+         + SESSION_RULE + " " + epic_context.GUIDANCE)
 SIGNAL = re.compile(r"#\d+|\b(prazo|entrega|amanha|segunda|terca|quarta|quinta|sexta|\d{1,2}/\d{1,2}"
                     r"|(chamado|projeto|demanda|issue|pr) ?#?\d{2,}"
                     r"|termin\w*|conclu\w*|finaliz\w*|resolv\w*|pendente|pendencia|bloquead\w*|aguardando|aguardo|esperando|escopo|decidimos|ficou definido|lista de fontes|inventario|anexo)\b")
@@ -71,6 +73,14 @@ def active(store, session):
     if state.get("epico") and not state.get("ativa"):
         return None
     candidate = state.get("ativa") or _read(store.root / "local" / "ativa.json", {}).get("id")
+    if candidate and store.exists(candidate) and store.get(candidate)["data"].get("nivel") == "epico":
+        return None
+    return candidate
+
+
+def chosen(store, session):
+    """Tarefa escolhida pela própria sessão, sem a sugestão da máquina; épico não conta."""
+    candidate = _read(_session_file(store, session), {}).get("ativa")
     if candidate and store.exists(candidate) and store.get(candidate)["data"].get("nivel") == "epico":
         return None
     return candidate
@@ -334,6 +344,12 @@ def session_start(cfg, session, source="startup"):
     lines = ["YABook Tasks:"]
     if notice := _pending_notice(store):
         lines.append(notice)
+    machine_reminders = reminders.for_machine(store.root, tasks_cfg.get("machine"))
+    if machine_reminders:
+        reminders.record_shown(store.root, tasks_cfg.get("machine"), machine_reminders)
+        lines.append("Lembretes nesta máquina (%d): %s. %s" % (
+            len(machine_reminders), "; ".join(_clip(reminders.line(item, store), 160) for item in machine_reminders[:5]),
+            reminders.NOTICE))
     current = suggest(store, session)
     epic = (_read(_session_file(store, session), {}).get("epico")
             or _read(store.root / "local" / "ativa.json", {}).get("epico"))
@@ -637,6 +653,14 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         notice = _round_notice(store, state, store.get(target)["data"], agent, conversation)
         if notice:
             lines.append(notice)
+    # Lembretes de tarefa/épico, agente e conversa: uma vez por sessão, até a conclusão (#609).
+    shown = state.get("lembretes_avisados") or []
+    fresh = reminders.deliver(store, tasks_cfg.get("machine"), task=target if target and store.exists(target) else None,
+                              agent=agent, conversation=conversation, already=shown)
+    if fresh:
+        state["lembretes_avisados"] = shown + [item["id"] for item in fresh]
+        lines.append("YABook Tasks: lembretes para este contexto: %s. %s" % (
+            "; ".join(_clip(reminders.line(item, store), 200) for item in fresh[:5]), reminders.NOTICE))
     changed = True
     if not chosen and (text or "").strip() and not admin and tasks_cfg.get("retroativo", True) and tasks_cfg.get("capturar_horas") is not False:
         day, start = window(when)

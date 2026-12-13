@@ -134,8 +134,11 @@ def mark_memory_use(state, path, event):
     """Fim da resposta: marca quais registros injetados no prompt foram usados, por sinal (heurística):
     citados na resposta, consultados pelo id na CLI da memória ou com nomes técnicos nas ações do turno."""
     items = state.pop("memory_injected", None)
+    question = state.pop("memoria_pergunta", None)
     actions, calls = state.pop("turno_acoes", None) or [], state.pop("turno_memoria", None) or []
     if not items:
+        if question:
+            write_json(path, state)
         return
     write_json(path, state)
     try:
@@ -143,8 +146,57 @@ def mark_memory_use(state, path, event):
         message = event.get("last_assistant_message", "")
         found = usage.used_by_signal(message, items, actions, calls)
         signals = {signal: list(found.values()).count(signal) for signal in usage.SIGNALS if signal in found.values()}
-        record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals)
+        linked = link_used_memories(found, items, event)
+        record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals,
+                     vinculados=linked)
     except Exception:  # Medição nunca bloqueia o fim do turno.
+        pass
+
+
+def link_used_memories(found, items, event):
+    """Vincula ao card ativo as referências de memória efetivamente usadas no turno."""
+    if not found:
+        return 0
+    try:
+        from tasks_runtime import capture, memory_links
+        store, cfg = tasks_store()
+        if store is None or not cfg.get("memory_root"):
+            return 0
+        task = capture.active(store, event.get("session_id", ""))
+        if not task or not store.exists(task):
+            return 0
+        linked = 0
+        for identifier in found:
+            if not any(item.get("id") == identifier for item in items if isinstance(item, dict)):
+                continue
+            current = store.get(task)
+            memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"])
+            linked += 1
+        return linked
+    except Exception as error:
+        record_stats("MemoriaVinculo", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        return 0
+
+
+RETRIEVE = re.compile(r"yabook_memory\.py\b.*\bretrieve\b")
+
+
+def harvest_case(event, state, command):
+    """`retrieve` do agente que acha registro fora das pistas do turno vira candidato a caso do avaliador."""
+    question = state.get("memoria_pergunta")
+    if not question or not RETRIEVE.search(command or ""):
+        return
+    try:
+        response = event.get("tool_response")
+        output = response.get("stdout", "") if isinstance(response, dict) else str(response or "")
+        result = json.loads(output[output.find("{"):]) if "{" in output else None
+        cfg = config()
+        if result and cfg.get("memory_root"):
+            from memory_runtime import cases
+            injected = [item["id"] for item in state.get("memory_injected") or []]
+            if cases.from_retrieve(Path(cfg["memory_root"]).expanduser(), question, result, injected):
+                record_stats("CasoCandidato", 0, origem="retrieve")
+    except Exception:  # coleta nunca bloqueia o turno
         pass
 
 
@@ -243,10 +295,15 @@ def track_denial(event, state, result):
     state["negados"] = denied
 
 
+# Bloqueio é sinal para o agente rever a própria ação antes que a pessoa precise apontar.
+SELF_CHECK = (" Antes de responder, verifique se a causa é sua (comando, Próxima etapa ou pedido mal interpretado);"
+              " se for, reconheça o erro e proponha prevenção.")
+
+
 def deny(reason):
     record_stats("PreToolUse", 0, result="deny", reason=reason[:160])
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                    "permissionDecisionReason": reason}}
+                                    "permissionDecisionReason": reason + SELF_CHECK}}
 
 
 YABOOK_INVOCATION = r"(?:[$/]?yabook(?::yabook)?)"
@@ -454,7 +511,7 @@ def prompt_grant(text, state, root):
             state["grant"] = {"kind": "bypass", "root": root, "request": command[7:]}
         elif re.match(r"merge\b", command, re.I):
             state["previews"].append("merge")
-        elif execution_request(command) or LEASE_REQUEST.match(command):
+        elif execution_request(command) or LEASE_REQUEST.match(command) or AUTO_MERGE_ON.match(command):
             state.update(grant={"kind": "context", "root": root, "request": command}, read_only=False)
             natural_requests.append(command)
         else:
@@ -471,7 +528,7 @@ def prompt_grant(text, state, root):
                 continue
             if LEASE_REQUEST.match(request):
                 git_actions.add("lease")
-            if MERGE_REQUEST.match(request) or MERGE_IN_LIST.search(request):
+            if MERGE_REQUEST.match(request) or MERGE_IN_LIST.search(request) or AUTO_MERGE_ON.match(request):
                 git_actions.add("merge")
     state["git_actions"] = {"root": root, "actions": sorted(git_actions)}
     state["merge_requested"] = "merge" in git_actions
@@ -481,6 +538,9 @@ def prompt_grant(text, state, root):
 QUESTION_START = re.compile(r"(?:como|qual|quais|por que|porque|o que|será que)\b", re.I)
 MERGE_WORD = r"(?:auto-?merge|merge|mergear|integrar|integre|integra)\b"
 MERGE_REQUEST = re.compile(r"(?:(?:sim|por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*" + MERGE_WORD, re.I)
+# "Ligue/ative o auto-merge": o verbo só conta com auto-merge, para não virar execução genérica.
+AUTO_MERGE_ON = re.compile(r"(?:(?:sim|por favor|você pode|pode)\W+)*(?:lig(?:ue|a|ar)|ativ(?:e|a|ar)|"
+                           r"habilit(?:e|a|ar))\s+(?:o\s+)?auto-?merge\b", re.I)
 LEASE_REQUEST = re.compile(
     r"(?:(?:sim|por favor)\W+)*(?:(?:você\s+)?pode\s+forçar\b|"
     r"(?:force|faça|envie|pode\s+(?:fazer|enviar))\s+(?:o\s+)?push\s+com\s+lease\b)", re.I)
@@ -515,6 +575,11 @@ def expand_go(prompt, state):
                     % (step or "nenhuma"))
     command = next((m[1] for code in re.findall(r"`([^`]+)`", step) if (m := STEP_COMMAND.match(code.strip()))), None)
     notice = "go: execute exatamente a Próxima etapa da resposta anterior, sem ampliar o objetivo: " + step
+    # Etapa em linguagem natural que pede execução ("abrir a issue e entregar pelo `dev ship`") é pedido
+    # explícito: o comando citado sem `do` é só referência, não pode rebaixar o `go` a prévia.
+    prose = re.sub(r"`[^`]*`", " ", step).strip()
+    if command and not re.match(r"(?:do|bypass)\b", command, re.I) and execution_request(prose):
+        return step, notice
     return ("$yabook " + command if command else step), notice
 
 
@@ -526,6 +591,30 @@ def execution_request(text):
         r"apli(?:que|ca|car)|execut(?:e|a|ar)|faça|fazer|faz|publi(?:que|ca|car)|envi(?:e|a|ar)|"
         r"commit(?:ar|a)?|alter(?:e|a|ar)|atualiz(?:e|a|ar)|revert(?:a|er)|"
         r"limp(?:e|a|ar)|organiz(?:e|a|ar)|sincroniz(?:e|a|ar)|merg(?:e|ear))\b", text, re.I))
+
+
+QUOTED = r"""(?:'[^']*'|"(?:\\.|[^"\\])*")"""
+HEREDOC = re.compile(QUOTED + r"|(?<!<)<<(-?)[ \t]*(['\"]?)([\w.-]+)\2")
+
+
+def strip_heredocs(command):
+    """Remove o corpo dos heredocs: texto citado não é comando (#667)."""
+    out, pos = [], 0
+    while match := HEREDOC.search(command, pos):
+        if not match.group(3):
+            out.append(command[pos:match.end()])
+            pos = match.end()
+            continue
+        start = command.find("\n", match.end())
+        if start < 0:
+            break
+        indent = r"\t*" if match.group(1) else ""
+        end = re.compile("^" + indent + re.escape(match.group(3)) + r"\r?$", re.M).search(command, start + 1)
+        if not end:
+            break
+        out.append(command[pos:start + 1])
+        pos = end.end()
+    return "".join(out) + command[pos:]
 
 
 def command_parts(command):
@@ -707,7 +796,7 @@ def inside(path, root):
 
 MEMORY_WRITES = {"bootstrap", "prepare", "discard", "apply", "publish", "recover", "init-apply", "sync",
                  "sync-apply", "source-add", "learn", "learn-triggers", "learning-policy", "clean-done", "migration-start",
-                 "migration-checkpoint", "vectors-import"}
+                 "migration-checkpoint", "vectors-import", "casos-aprovar", "casos-descartar"}
 # Manutenção sem `do`: registro, foco, perguntas, horas e captura (que respeita a política).
 TASK_MAINTENANCE = {"add", "edit", "start", "ask", "answer", "log", "horas", "analyze", "forget", "capture", "numerar"}
 TASK_WRITES = {"add", "edit", "forget", "start", "ask", "answer", "log", "sync", "policy", "analyze", "init-apply"}
@@ -762,6 +851,8 @@ def preview_write(name, parts, command):
     """Mutações conhecidas: complementa a skill, sem interpretar shell arbitrário."""
     if name in ("apply_patch", "Edit", "Write", "MultiEdit", "NotebookEdit"):
         return True
+    if name.startswith("mcp__ccd_turn__"):
+        return False  # lista de tarefas e fechamento do turno no app, sem efeito no projeto
     if re.search(r"(?:^|_)(?:create|update|delete|remove|add|write|edit|send|publish|apply|set)(?:_|$)", name):
         return True
     memory = service_call(parts, "yabook_memory.py")
@@ -800,6 +891,7 @@ def inspect_call(event, state, root):
     name = event.get("tool_name", "").split(".")[-1]
     args = event.get("tool_input", {})
     command = args.get("command", args.get("cmd", "")) if isinstance(args, dict) else ""
+    command = strip_heredocs(command) if isinstance(command, str) else command
     parts = command_parts(command)
     grant = state.get("grant") or {}
     authorized = grant.get("root") == root
@@ -842,14 +934,21 @@ def inspect_call(event, state, root):
                 segment.clear()
             else:
                 segment.append(token)
-    for index in [i for i, token in enumerate(spaced) if Path(token).name == "git"]:
-        segment = spaced[index:]
-        for separator in ("&&", "||", ";", "|"):
-            if separator in segment[1:]:
-                segment = segment[:segment.index(separator, 1)]
-        target = root
+    for offset, part in shell_segments(command):
+        words = command_parts(part)
+        index = next((i for i, word in enumerate(words) if Path(word).name == "git"), None)
+        if index is None:
+            continue
+        segment = words[index:]
+        base = command_dir(command, event.get("cwd") or root, offset)
+        if base is None and not auto and any(w in ("switch", "checkout", "reset", "push") for w in segment):
+            return deny("YABook: não foi possível confirmar a pasta do cd para avaliar o Git.")
+        base = base or root
         if "-C" in segment:
-            target = project(segment[segment.index("-C") + 1])
+            pos = segment.index("-C")
+            if pos + 1 < len(segment):
+                base = str(shell_path(segment[pos + 1], base))
+        target = project(base) if base != root else root
         # Auto delega o objetivo inteiro: a rede de segurança vale só fora dele.
         risk = None if auto else dangerous_git(segment, target, state, grant, auto)
         if risk:
@@ -877,7 +976,8 @@ def inspect_call(event, state, root):
             if not target:
                 return deny("YABook: destino de memória ausente. Informe --root <base configurada> antes do "
                             "subcomando. --workspace identifica o projeto e não substitui --root.")
-            allowed = {"memory": {"prepare", "discard", "apply", "publish", "clean-check", "clean-done"},
+            allowed = {"memory": {"prepare", "discard", "apply", "publish", "clean-check", "clean-done",
+                                  "casos-aprovar", "casos-descartar"},
                        "memory_policy": {"learning-policy"}, "memory_source": {"source-add"},
                        "memory_init": {"init-apply"}, "memory_publish": {"publish"},
                        "memory_recover": {"recover", "publish"},
@@ -967,6 +1067,49 @@ def shell_path(value, base=None, windows=None):
         value = f"{drive.group(1).upper()}:{drive.group(2) or '/'}"
     path = Path(value)
     return path if path.is_absolute() or base is None else Path(base) / path
+
+
+SHELL_SEPARATOR = re.compile(QUOTED + r"|\\.|(&&|\|\||[;|\n])")
+GIT_DIR = re.compile(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)")
+
+
+def shell_segments(command):
+    """Preserva a posição original e ignora separadores dentro de argumentos."""
+    start = 0
+    for match in SHELL_SEPARATOR.finditer(command):
+        if match.group(1):
+            yield start, command[start:match.start()]
+            start = match.end()
+    yield start, command[start:]
+
+
+def command_dir(command, cwd, until=None):
+    """Pasta em que o trecho até `until` roda, seguindo `cd x &&` e `cd x;`; None se um cd não resolve."""
+    prefix = command[:until]
+    for offset, part in shell_segments(prefix):
+        if prefix.startswith("|", offset + len(part)):
+            continue
+        match = re.fullmatch(r"\s*cd\s+(.+?)\s*", part)
+        if not match:
+            continue
+        target = shell_path(match.group(1), cwd)
+        if not target.is_dir():
+            return None
+        cwd = str(target)
+    return cwd
+
+
+def branch_dir(command, cwd):
+    """Pasta onde a troca de branch rodou: `git -C x` vale sobre os cd anteriores (#657)."""
+    match = GIT_BRANCH.search(command)
+    if not match:
+        return cwd
+    base = command_dir(command, cwd, match.start())
+    explicit = GIT_DIR.match(match.group(0))
+    if base is None or not explicit:
+        return base
+    target = shell_path(explicit.group(1), base)
+    return str(target) if target.is_dir() else None
 
 
 def worktree_target(command, cwd):
@@ -1072,10 +1215,9 @@ def tasks_issue_flow(event, session):
         store, tasks_cfg = capture.open_store(cfg)
         if store is None:
             return
-        cwd = event.get("cwd") or os.getcwd()
-        moved = re.search(r"\bcd\s+([^\s;&|]+)\s*&&", command)
-        if moved and shell_path(moved.group(1), cwd).is_dir():
-            cwd = str(shell_path(moved.group(1), cwd))
+        origin = event.get("cwd") or os.getcwd()
+        # O cwd do evento é o padrão da ferramenta; o comando pode ter rodado em outra pasta (#657).
+        cwd = command_dir(command, origin) or origin
         if ISSUE_CREATE.search(command):
             response = event.get("tool_response")
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
@@ -1087,7 +1229,8 @@ def tasks_issue_flow(event, session):
             # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
             single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
             for repo, number in created:
-                active = capture.active(store, session)
+                # Só a escolha desta conversa: a sugestão da máquina pode ser de outra conversa paralela.
+                active = capture.chosen(store, session)
                 ref = f"{repo}#{number}"
                 cache = {}
                 try:
@@ -1123,12 +1266,12 @@ def tasks_issue_flow(event, session):
             if ref and url:
                 issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0))
         elif GIT_BRANCH.search(command) or (WORKTREE_ADD.search(command) and worktree_target(command, cwd)):
-            if not GIT_BRANCH.search(command):
-                cwd = worktree_target(command, cwd)
-            branch = issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-            ref = issueflow.ref_from_branch(cwd, branch)
+            # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
+            cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, cwd)
+            branch = cwd and issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+            ref = cwd and issueflow.ref_from_branch(cwd, branch)
             if ref:
-                active = capture.active(store, session)
+                active = capture.chosen(store, session)
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
                 created = None
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
@@ -1219,6 +1362,40 @@ def tasks_store():
     from tasks_runtime import capture
     store, tasks_cfg = capture.open_store(cfg)
     return store, tasks_cfg
+
+
+FLOW_DONE = re.compile(r"\bfluxo (?:foi |está |esta )?conclu", re.I)
+
+
+def pending_children(session, limit=5):
+    """Filhas em aberto do épico da tarefa ativa: "fluxo concluído" com elas pendentes é Próxima etapa errada."""
+    try:
+        store, _ = tasks_store()
+        if store is None:
+            return ""
+        from tasks_runtime import capture
+        current = capture.active(store, session)
+        tasks = {item["data"]["id"]: item["data"] for item in store.list()}
+        epic, seen = (tasks.get(current) or {}).get("pai"), set()
+        while epic and epic in tasks and tasks[epic].get("nivel") != "epico" and epic not in seen:
+            seen.add(epic)
+            epic = tasks[epic].get("pai")
+        if not epic or epic not in tasks:
+            return ""
+        closed = {column["id"] for column in store.columns() if column.get("papel") in ("concluido", "arquivado")}
+        open_children = sorted((task for task in tasks.values()
+                                if task.get("pai") == epic and task["id"] != current and task.get("coluna") not in closed),
+                               key=lambda task: task.get("numero") or 0)
+        if not open_children:
+            return ""
+        names = ", ".join("@%s%s" % (task.get("numero"), " (%s)" % task["issue"][0].split("/")[-1] if task.get("issue") else "")
+                          for task in open_children[:limit])
+        return ("YABook Tasks: a resposta anterior declarou o fluxo concluído, mas o épico @%s ainda tem filhas em aberto:"
+                " %s. Reconheça o erro e proponha a próxima filha como Próxima etapa, salvo se a pessoa encerrou o épico."
+                % (tasks[epic].get("numero"), names))
+    except Exception as error:
+        record_stats("tasks.pendentes", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        return ""
 
 
 def tasks_gate(event, root, session):
@@ -1412,6 +1589,7 @@ def run(event):
             except Exception:  # medição nunca bloqueia o prompt
                 friction_kinds = []
             record_friction(friction_kinds)
+            state["turno_correcao"] = "correcao" in friction_kinds
             state["turno_comandos"] = []
             state.pop("turno_acoes", None)
             state.pop("turno_memoria", None)
@@ -1426,10 +1604,13 @@ def run(event):
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
         state["learned"] = False  # learn dispensa o pedido do Stop só no próprio turno
+        pending = state.pop("filhas_pendentes", None)  # aviso do Stop anterior vale uma vez
         write_json(path, state)
         text = "Estado operacional YABook atualizado; não confundir memória com autorização."
         if go_notice:
             text += "\n" + go_notice
+        if pending:
+            text += "\n" + pending
         if state.get("read_only"):
             text += (" Comando de prévia: somente leitura, sem persistir propostas ou memória; não execute nem publique."
                      " A manutenção de tarefas (task edit, start, ask, log) continua.")
@@ -1458,6 +1639,7 @@ def run(event):
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
                                repeated=result["already_delivered"])
                 state["memory_injected"] = usage.injected(result)
+                state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
                 write_json(path, state)
                 if result["topics"] or result["knowledge"]:
                     details["result"] = "pistas"
@@ -1508,6 +1690,7 @@ def run(event):
         return result
     if event_name == "PostToolUse":
         command = shell_command(event)
+        harvest_case(event, state, command)
         if diff_capture.STARTED in state or diff_capture.GIT_SNAPSHOT in state:
             capture_diff(event, state, root, "after")
             write_json(path, state)
@@ -1541,13 +1724,23 @@ def run(event):
         return context(event_name, notices, parts=dict(tarefa=len(notices))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
-        step = next_step(event.get("last_assistant_message", ""))
+        message = event.get("last_assistant_message", "")
+        try:
+            record_friction(friction.self_correction(message, state))
+        except Exception:  # medição nunca bloqueia o turno
+            pass
+        step = next_step(message)
         if step != state.get("proxima_etapa"):
             if step:
                 state["proxima_etapa"] = step
             else:
                 state.pop("proxima_etapa", None)
             write_json(path, state)
+        if step and FLOW_DONE.search(step):
+            pending = pending_children(path.stem)
+            if pending:  # aviso no próximo turno, sem travar esta resposta
+                state["filhas_pendentes"] = pending
+                write_json(path, state)
         if state.get("read_only"):
             return {}
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.

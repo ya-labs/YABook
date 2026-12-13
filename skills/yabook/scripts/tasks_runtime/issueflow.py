@@ -238,7 +238,7 @@ def _same_scope(data, title, description):
 
 def _linkable_active(data):
     """Tarefa ativa que pode receber a issue mesmo com outro título: épico e planejamento geram várias issues."""
-    return data.get("nivel") != "epico" and data["tipo"] != "projeto"
+    return data.get("nivel") != "epico" and data["tipo"] not in ("projeto", "especificacao")
 
 
 def _similar_titles(entries, title, limit=3):
@@ -256,7 +256,8 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False)
     """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue.
 
     A ordem é: marcador de origem; tarefa ativa equivalente ou, com `single` (o comando criou uma issue só),
-    a tarefa ativa aberta sem issue que não seja épico nem planejamento; a única tarefa aberta sem issue de
+    a tarefa ativa aberta sem issue que não seja épico, projeto nem especificação; `active` é a escolha da
+    própria conversa, nunca a sugestão da máquina; a única tarefa aberta sem issue de
     mesmo título ou descrição. Com várias, cria o card e deixa as candidatas em cache["duplicadas"]; sem
     nenhuma, avisa as de título parecido em cache["parecidas"], sem vincular sozinho. A tarefa ativa que não
     recebeu a issue fica em cache["ativa"]."""

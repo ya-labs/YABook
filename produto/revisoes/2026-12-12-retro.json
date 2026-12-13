@@ -1,0 +1,150 @@
+{
+  "data": "2026-12-12",
+  "cobertura": {
+    "de_pr": 390,
+    "ate_pr": 560,
+    "de": "2026-12-03",
+    "ate": "2026-12-12"
+  },
+  "maquinas": [
+    "casa"
+  ],
+  "agente": "claude",
+  "como_foi": "Primeira revisão: 306 tarefas do Tasks, eventos dos últimos 2 meses, transcripts do Claude e 6 dias de métricas da máquina casa; a máquina trabalho ainda não gravava resumos.",
+  "avaliadas": [
+    {
+      "entrega": "#412 fatores do Size",
+      "avaliacao": "parcial",
+      "issues": [
+        "ya-labs/YABook#411"
+      ]
+    },
+    {
+      "entrega": "Calibração automática do Size",
+      "avaliacao": "não funciona",
+      "issues": []
+    },
+    {
+      "entrega": "Anexos, anotações e links",
+      "avaliacao": "sem efeito",
+      "issues": []
+    },
+    {
+      "entrega": "Memória vinculada à tarefa",
+      "avaliacao": "sem efeito",
+      "issues": []
+    },
+    {
+      "entrega": "Documento de contexto dos épicos",
+      "avaliacao": "não funciona",
+      "issues": []
+    },
+    {
+      "entrega": "#463 conclusão por evento",
+      "avaliacao": "funciona",
+      "issues": [
+        "ya-labs/YABook#456"
+      ]
+    },
+    {
+      "entrega": "#438 e #461 rodadas entre agentes",
+      "avaliacao": "parcial",
+      "issues": [
+        "ya-labs/YABook#437",
+        "ya-labs/YABook#453"
+      ]
+    },
+    {
+      "entrega": "#432, #444, #450 e #519 reaproveitar a tarefa de origem",
+      "avaliacao": "parcial",
+      "issues": [
+        "ya-labs/YABook#431",
+        "ya-labs/YABook#443",
+        "ya-labs/YABook#446",
+        "ya-labs/YABook#515"
+      ]
+    },
+    {
+      "entrega": "#420, #465 e #503 busca e uso da memória",
+      "avaliacao": "parcial",
+      "issues": [
+        "ya-labs/YABook#419",
+        "ya-labs/YABook#455",
+        "ya-labs/YABook#502"
+      ]
+    },
+    {
+      "entrega": "#483 e #499 aprendizado da memória",
+      "avaliacao": "funciona",
+      "issues": [
+        "ya-labs/YABook#482",
+        "ya-labs/YABook#498"
+      ]
+    },
+    {
+      "entrega": "Autoaprendizado de contratos",
+      "avaliacao": "sem dados",
+      "issues": []
+    },
+    {
+      "entrega": "#464 resposta curta",
+      "avaliacao": "não funciona",
+      "issues": [
+        "ya-labs/YABook#457"
+      ]
+    },
+    {
+      "entrega": "#468 release automática do plugin",
+      "avaliacao": "não funciona",
+      "issues": [
+        "ya-labs/YABook#458"
+      ]
+    },
+    {
+      "entrega": "#400 e #475 CI",
+      "avaliacao": "funciona",
+      "issues": [
+        "ya-labs/YABook#397",
+        "ya-labs/YABook#474"
+      ]
+    },
+    {
+      "entrega": "Latência dos hooks",
+      "avaliacao": "não funciona",
+      "issues": []
+    },
+    {
+      "entrega": "Métricas, ondas 1 e 2",
+      "avaliacao": "funciona",
+      "issues": [
+        "ya-labs/YABook#523",
+        "ya-labs/YABook#524",
+        "ya-labs/YABook#525",
+        "ya-labs/YABook#526",
+        "ya-labs/YABook#527",
+        "ya-labs/YABook#528",
+        "ya-labs/YABook#555",
+        "ya-labs/YABook#556",
+        "ya-labs/YABook#557"
+      ]
+    }
+  ],
+  "propostas": [
+    {
+      "titulo": "Calibrar o Size pelas horas reais",
+      "issue": "ya-labs/YABook#565"
+    },
+    {
+      "titulo": "Reduzir a latência dos hooks e o custo da memória injetada",
+      "issue": "ya-labs/YABook#566"
+    },
+    {
+      "titulo": "Empacotar o estilo de resposta curta e medir o tamanho das respostas",
+      "issue": "ya-labs/YABook#567"
+    },
+    {
+      "titulo": "Garantir o card da issue criada e medir os épicos com contexto em dia",
+      "issue": "ya-labs/YABook#568"
+    }
+  ]
+}

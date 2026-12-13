@@ -621,11 +621,13 @@ function activate(context) {
     return state;
   }, context.globalState);
   refreshSyncPanel = () => syncTree.changed.fire();
+  // O sync do plugin instala cada versão numa pasta nova e apaga a anterior: os serviços localizam os scripts a cada uso.
+  const syncScripts = () => yabook.findSyncScripts(settings().get('syncScriptsDir'));
   const memory = createMemoryService({ python: settings().get('python') || 'python3',
-    scriptsDir: yabook.findSyncScripts(settings().get('syncScriptsDir')), root: yabook.memoryRoot(configFile()) });
+    scriptsDir: syncScripts, root: yabook.memoryRoot(configFile()) });
   const memoryTree = new MemoryTree(vscode, memory);
   const taskService = createTasksService({ python: settings().get('python') || 'python3',
-    scriptsDir: yabook.findSyncScripts(settings().get('syncScriptsDir')), configFile: configFile() });
+    scriptsDir: syncScripts, configFile: configFile() });
   const renderMemory = createMemoryPanel(vscode, context, (id) => openTasks('?tarefa=' + encodeURIComponent(id)));
   const showMemory = async (title, action, includeOrigins = false) => {
     try {
@@ -671,12 +673,11 @@ function activate(context) {
   renderStatus();
   syncStatus.show();
   refreshStatus();
-  const initialScripts = yabook.findSyncScripts(settings().get('syncScriptsDir'));
-  if (initialScripts) {
+  if (syncScripts()) {
     let notifiedExtension;
     let notifiedPlugin;
     syncController = syncLib.createCoordinator(syncLib.createServices({
-      python: settings().get('python') || 'python3', scriptsDir: initialScripts,
+      python: settings().get('python') || 'python3', scriptsDir: syncScripts,
       memoryRoot: yabook.memoryRoot(configFile()), configFile: configFile(), updatePlugin: true,
       updateExtension: () => extensionUpdater.updateExtension({ python: settings().get('python') || 'python3',
         editorVersion: vscode.version, codeExecutable: process.execPath, appRoot: vscode.env.appRoot,

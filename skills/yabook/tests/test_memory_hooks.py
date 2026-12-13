@@ -9,6 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
+from tasks_runtime import capture, memory_links
+from tasks_runtime.commands import Tasks
+from tasks_runtime.store import TaskStore, scaffold
 
 
 class HooksTest(unittest.TestCase):
@@ -22,6 +25,32 @@ class HooksTest(unittest.TestCase):
                                 else self.head if args == ("rev-parse", "HEAD") else "")
         self.git.start(); self.addCleanup(self.git.stop)
         self.event = dict(session_id="session1", cwd=self.tmp.name)
+
+    def test_used_memory_is_linked_to_active_task(self):
+        data_root = Path(self.tmp.name) / "tasks"
+        scaffold(data_root)
+        store = TaskStore(data_root)
+        task = Tasks(store, dict(machine="casa")).add("tarefa", "Entrega", coluna="pronto")["id"]
+        capture.set_active(store, "session1", task)
+        memory_root = Path(self.tmp.name) / "vault"
+        from memory_runtime.core import Vault
+        vault = Vault(memory_root)
+        vault.bootstrap("teste")
+        assessment = dict(verdict="add", reason="teste", utility="teste", application="teste",
+                          evidence_status="teste")
+        proposal = vault.prepare([dict(collection="records", id="kn-contexto", value=dict(
+            id="kn-contexto", title="Contexto útil", content="Registro para teste", scope=["YA LABS"],
+            kind="knowledge", state="confirmed", authority="explicit", activation="always",
+            application="Aplicar no teste", evidence=[dict(type="test", level="automated", ref="teste")]))],
+            assessment, "teste")
+        vault.apply(proposal["id"], proposal["approval_hash"])
+        original = hook.tasks_store
+        hook.tasks_store = lambda: (store, dict(memory_root=str(memory_root)))
+        self.addCleanup(setattr, hook, "tasks_store", original)
+        revision = store.get(task)['revision']
+        memory_links.update(store, str(memory_root), task, 'kn-contexto', 'vincular', revision)
+        self.assertEqual(store.get(task)['data']['memorias'], ['kn-contexto'])
+
 
     def test_start_resets_authorization(self):
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook mode: auto objetivo"))
@@ -182,7 +211,8 @@ class HooksTest(unittest.TestCase):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"checkpoint": "hook"}})
         hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
         hook.run(dict(self.event,hook_event_name="PostToolUse",tool_name="Edit"))
-        event = dict(self.event,hook_event_name="Stop",stop_hook_active=False)
+        event = dict(self.event,hook_event_name="Stop",stop_hook_active=False,
+                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
         self.commit("c2")
         self.assertEqual(hook.run(event)["decision"],"block")
         self.assertEqual(hook.run(event),{})
@@ -359,7 +389,8 @@ class HooksTest(unittest.TestCase):
         self.assertNotIn("permissionDecision", inspect("learning-policy --mode manual").get("hookSpecificOutput", {}))
 
     def test_automatic_checkpoint_once_and_unconfigured_skips(self):
-        event = dict(self.event, hook_event_name="Stop", stop_hook_active=False)
+        event = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
+                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
         hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
         hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
         self.commit("c2")
@@ -373,7 +404,8 @@ class HooksTest(unittest.TestCase):
     def test_checkpoint_requires_consolidated_delivery(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic", "checkpoint": "hook"}})
         hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
-        event = dict(self.event, hook_event_name="Stop", stop_hook_active=False)
+        event = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
+                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
         for _ in range(3):
             hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
             self.assertEqual(hook.run(event), {})
@@ -387,7 +419,8 @@ class HooksTest(unittest.TestCase):
     def test_checkpoint_ignores_patch_text_failed_commit_learned_turn_and_agent_mode(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic", "checkpoint": "hook"}})
         hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
-        stop = dict(self.event, hook_event_name="Stop", stop_hook_active=False)
+        stop = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
+                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
         hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="apply_patch",
                       tool_input={"command": "+ rtk git commit -m 'exemplo em teste'"}))
         self.head = "c2"
@@ -412,7 +445,8 @@ class HooksTest(unittest.TestCase):
             "mode": "automatic", "checkpoint": "hook", "edit_commands": ["edita.py"]}})
         self.head = ""  # workspace sem Git, como um controle de fontes próprio
         hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
-        stop = dict(self.event, hook_event_name="Stop", stop_hook_active=False)
+        stop = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
+                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
         bash = lambda command: hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash",
                                              tool_input={"command": command}))
         bash("ls backup/")

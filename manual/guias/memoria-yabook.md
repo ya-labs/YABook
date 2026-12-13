@@ -1288,6 +1288,12 @@ do título, que pode errar).
   injetado, `proibidos` lista registros superados ou arquivados que não podem
   aparecer e `tipo` substitui o tipo do primeiro esperado no recorte. A saída
   identifica o hash dos casos, a revisão da base e o commit do código.
+- Sem `--cases`, o `eval` usa os casos aprovados da base (`avaliacao/casos.json`).
+  Eles nascem do uso real: a frase acrescentada por `learn-triggers` e o
+  `retrieve` do agente que acha registro fora das pistas do turno viram
+  candidatos só nesta máquina. `casos` lista os candidatos; `casos-aprovar <ids>`
+  os move para o conjunto e publica a base, e `casos-descartar <ids>` os remove;
+  os dois exigem `do memory`. O texto da pergunta fica só na base privada.
 - `yabook_memory.py --root <base> eval-compare --antes a.json --depois b.json`:
   diferença das métricas gerais e por tipo, da latência e dos tokens, e os casos
   que melhoraram ou pioraram. Use antes e depois de mudar a busca ou o ranking.

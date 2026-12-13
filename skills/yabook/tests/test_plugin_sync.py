@@ -83,17 +83,23 @@ class PluginSyncTest(unittest.TestCase):
         before = self.registry.read_bytes()
         result = sync_codex(self.source, self.installed, self.home, runner=self.host)
         self.assertEqual(result["changed"], ["assets/yabook-icon.png"])
+        self.assertNotIn("hook_review_notice", result)
         self.assertEqual(before, self.registry.read_bytes())
         self.assertEqual(self.calls, [])
 
     def test_update_then_noop_preserves_other_plugins_and_old_package(self):
         self.change()
-        self.assertEqual(sync_codex(self.source, self.installed, self.home, True, self.host)["status"], "updated")
+        result = sync_codex(self.source, self.installed, self.home, True, self.host)
+        self.assertEqual(result["status"], "updated")
+        self.assertIn("Configurações > Hooks", result["hook_review_notice"])
+        self.assertIn("/hooks", result["hook_review_notice"])
         self.assertEqual(compare(self.source, self.installed)["status"], "synchronized")
         self.assertTrue(self.old.exists())
         self.assertEqual(read_json(self.registry)["plugins"][-1]["name"], "other")
         calls = list(self.calls)
-        sync_codex(self.source, self.installed, self.home, True, self.host)
+        noop = sync_codex(self.source, self.installed, self.home, True, self.host)
+        self.assertEqual(noop["status"], "synchronized")
+        self.assertNotIn("hook_review_notice", noop)
         self.assertEqual(calls, self.calls)
 
     def test_crlf_checkout_and_lf_tarball_are_the_same_package(self):

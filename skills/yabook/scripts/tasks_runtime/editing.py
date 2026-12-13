@@ -48,6 +48,16 @@ def handle(board, path, body):
         if not isinstance(body, dict) or body.get("acao") not in ("desativar", "reverter"):
             raise ValueError("Ação de calibração inválida")
         return HTTPStatus.OK, update_rule(board.store, body["acao"], body["escopo"], body["fatores"])
+    if path == "/api/lembretes":
+        from . import reminders
+        if not isinstance(body, dict):
+            raise ValueError("Ação de lembrete inválida")
+        machine, action = board.cfg.get("machine"), body.get("acao")
+        if action in ("ler", "concluir"):
+            mark = reminders.read if action == "ler" else reminders.conclude
+            return HTTPStatus.OK, mark(board.store.root, machine, str(body.get("id") or ""), channel="quadro")
+        return HTTPStatus.OK, reminders.board_event(board.store.root, machine, action,
+                                                    [str(i) for i in body.get("ids") or []])
     if path != "/api/salvar":
         return HTTPStatus.NOT_FOUND, dict(error="Rota de escrita desconhecida")
     try:

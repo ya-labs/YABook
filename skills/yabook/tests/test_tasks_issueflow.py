@@ -234,6 +234,29 @@ class IssueFlowTest(unittest.TestCase):
                       "https://github.com/org/app/pull/31\n")
         self.assertEqual(self.data()["data"]["coluna"], "testes")
 
+    def test_branch_switch_reads_the_folder_where_the_command_ran(self):
+        """#657: `cd x;` e `git -C x` leem a branch na pasta do comando, não na do evento."""
+        other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "13-outra"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "branch", "12-agenda", "main"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", str(self.base / "app-12"), "12-agenda"],
+                       check=True, capture_output=True)
+        worktree = (self.base / "app-12").as_posix()
+        for command in (f"cd {self.base / 'inexistente'}; git switch 12-agenda",
+                        f"git -C {self.base / 'inexistente'} switch 12-agenda"):
+            with self.subTest(command=command):
+                session = self.run_hook(command)
+                self.assertEqual(self.store.get(other)["data"]["coluna"], "backlog")
+                self.assertIsNone(capture.chosen(self.store, session))
+        for command in (f"cd {worktree}; ls; git switch 12-agenda", f"git -C {worktree} switch 12-agenda"):
+            with self.subTest(command=command):
+                session = self.run_hook(command)
+                self.assertEqual(self.data()["data"]["coluna"], "andamento")
+                self.assertEqual(capture.chosen(self.store, session), "issue-agenda")
+                self.assertEqual(self.store.get(other)["data"]["coluna"], "backlog")
+        self.assertEqual(hook.command_dir(f"cd {self.base}; cd app-12 && git status", "/"), str(self.base / "app-12"))
+        self.assertEqual(hook.command_dir("git status", str(self.repo)), str(self.repo))
+
     def test_worktree_target_and_shell_path(self):
         base = str(self.base)
         (self.base / "wt").mkdir()
@@ -415,6 +438,29 @@ class IssueFlowTest(unittest.TestCase):
             hook.tasks_issue_flow(self.issue_event(42), "s1")  # a segunda issue da mesma tarefa ganha card próprio
         self.assertNotEqual(issueflow.find(self.store, "org/app#42")["data"]["id"], origin["id"])
         self.assertEqual(len(self.store.list()), 3)
+
+    def test_issue_ignores_task_active_in_another_session_of_the_machine(self):
+        other = self.tasks.add("tarefa", "Planejar agentes", descricao=description_model(), size=2)
+        self.tasks.start(other["id"], self.root / "local" / "ativa.json")
+        capture.set_active(self.store, "outra", other["id"], self.cfg)
+        self.assertEqual(capture.active(self.store, "s1"), other["id"])  # sugestão da máquina
+        self.assertIsNone(capture.chosen(self.store, "s1"))
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Remover bloqueio do hook", body="")), \
+             patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(self.issue_event(71), "s1")
+        self.assertFalse(self.store.get(other["id"])["data"].get("issue"))
+        self.assertNotEqual(issueflow.find(self.store, "org/app#71")["data"]["id"], other["id"])
+        self.assertNotIn("ficou sem a issue", notice)
+
+    def test_single_issue_with_other_title_does_not_go_to_active_specification(self):
+        spec = self.tasks.add("especificacao", "Planejar agentes", descricao=description_model(), size=2)
+        capture.set_active(self.store, "s1", spec["id"], self.cfg)
+        number = self.store.get(spec["id"])["data"]["numero"]
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Remover bloqueio do hook", body="")), \
+             patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(self.issue_event(72), "s1")
+        self.assertFalse(self.store.get(spec["id"])["data"].get("issue"))
+        self.assertIn(f"A tarefa ativa @{number} ficou sem a issue", notice)
 
     def test_loop_with_text_after_url_creates_cards_and_names_skipped_active_task(self):
         origin = self.tasks.add("tarefa", "Planejar a revisão", descricao=description_model(), size=2)

@@ -15,6 +15,8 @@ de um plano.
 3. Rode `yabook_metricas.py --dias <dias desde a marca>`, com `--atualizar`, e
    as métricas da [linha de base](../../../../produto/planejamento/metricas.md)
    quando a melhoria comparar antes e depois.
+   A aderência ao fluxo do painel aponta passos pulados (PR sem issue, issue
+   sem card ou Size, commit direto) que viram candidatas a ajuste.
 4. Leia os `atritos` do período no painel: os tipos mais frequentes são as
    primeiras candidatas a ajuste na skill, nos contratos ou no plugin, e a
    queda de um tipo depois do ajuste mostra que ele funcionou.
@@ -30,6 +32,14 @@ grave arquivos nem crie issues.
 ## Gravação (`do plan retro`)
 
 - Grave `produto/revisoes/AAAA-MM-DD-retro.md` pelo modelo do README, com a nova
-  marca de cobertura.
+  marca de cobertura, e o registro `AAAA-MM-DD-retro.json` ao lado: `data`,
+  `cobertura` (`de_pr`, `ate_pr`, `de`, `ate`), `maquinas`, `agente`, `como_foi`
+  (uma frase sobre fontes e limites), `avaliadas` (`entrega`, `avaliacao`,
+  `issues` como `dono/repo#N`, a issue fechada pelo PR e não o número do PR,
+  para ligar ao card) e `propostas` (`titulo`, `issue`).
+- Copie os dois para o Tasks, que mostra a revisão na aba Revisões da tela
+  Análises: `yabook_tasks.py revisao gravar --documento <md> --registro <json>`.
+  O `gravar` troca PR pela issue que ele fechou (`prs_trocados`) e devolve
+  `aviso` com o que segue sem card: confira antes de relatar.
 - Crie issues só para as propostas aprovadas. Inclua `Como medir` quando houver um indicador automático que oriente uma decisão.
 - Siga a entrega normal: issue, branch, commit e PR da revisão.

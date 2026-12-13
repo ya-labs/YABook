@@ -82,7 +82,9 @@ def sync_codex(source, installed, home, apply=False, runner=run_host):
         raise RuntimeError("Atualização falhou; origem anterior restaurada" if old_entry else
                            "Instalação falhou; registro anterior restaurado") from error
     report = dict(status="updated", package=str(candidate), fingerprint=expected,
-                  restart_required=True, comparison=final)
+                  restart_required=True, comparison=final,
+                  hook_review_notice=("Esta atualização pode exigir nova revisão dos hooks. "
+                                      "Confira Configurações > Hooks no Desktop ou /hooks no CLI."))
     # Mantém o pacote ativo e o anterior imediato, usado na recuperação; os demais saem.
     keep = {candidate.name} | ({old_root.name} if old_root else set())
     report.update(prune(candidate.parent, keep, lambda name: re.fullmatch(r"[0-9a-f]{16}", name)))

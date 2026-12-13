@@ -51,10 +51,26 @@ def build_parser():
     show.add_argument("id")
     chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
     chats.add_argument("--horas", type=int, default=12)
+    review = sub.add_parser("revisao", help="Revisões do YABook (plan retro) guardadas no Tasks para a tela Análises")
+    review.add_argument("acao", choices=["listar", "ver", "gravar"])
+    review.add_argument("nome", nargs="?", help="AAAA-MM-DD-retro, para ver")
+    review.add_argument("--documento", help="Markdown da revisão, o mesmo de produto/revisoes/")
+    review.add_argument("--registro", help="JSON com data, cobertura, avaliadas e propostas")
     metrics_cmd = sub.add_parser("metricas", help="Resumos diários de métricas por máquina, versionados no Tasks")
     metrics_cmd.add_argument("--dias", type=int, default=7)
     metrics_cmd.add_argument("--maquina", help="Só esta máquina; sem ela, todas")
     metrics_cmd.add_argument("--atualizar", action="store_true", help="Recalcula os dias recentes desta máquina antes")
+    reminder = sub.add_parser("lembrete", help="Lembretes para máquina, tarefa, épico, agente ou conversa")
+    reminder.add_argument("acao", choices=["add", "list", "ler", "concluir"])
+    reminder.add_argument("id", nargs="?", help="Id do lembrete, para ler ou concluir")
+    reminder.add_argument("--texto", help="O recado, curto; detalhes ficam na tarefa")
+    reminder.add_argument("--destino", help="maquina:<nome|qualquer>, tarefa:<id|@n>, epico:<id|@n>, agente:<nome> "
+                                            "ou conversa:<provedor>:<id>")
+    reminder.add_argument("--data", help="AAAA-MM-DD; o lembrete só aparece a partir dela")
+    reminder.add_argument("--tarefa", help="Tarefa de origem, informativa")
+    reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
+                          help="agente quando criado sem pedido da pessoa")
+    reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
     resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa")
     resume.add_argument("id")
     resume.add_argument("--rodadas", type=int, default=5)
@@ -299,11 +315,37 @@ def run(args):
     if args.command == "conversas":
         from tasks_runtime import rounds
         return dict(conversas=rounds.chats(store, hours=args.horas))
+    if args.command == "revisao":
+        from tasks_runtime import reviews
+        if args.acao == "gravar":
+            if not (args.documento and args.registro):
+                raise ValueError("Informe --documento e --registro")
+            return reviews.save(store, args.documento, args.registro)
+        return reviews.detail(store, args.nome) if args.acao == "ver" else reviews.listing(store)
     if args.command == "metricas":
         from tasks_runtime import metrics
         written = metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config), force=True,
                                   memory_root=cfg.get("memory_root")) if args.atualizar else []
-        return dict(atualizados=written, resumos=metrics.read(store.root, args.dias, args.maquina))
+        result = dict(atualizados=written, resumos=metrics.read(store.root, args.dias, args.maquina))
+        if args.atualizar:
+            from tasks_runtime import flow
+            result["fluxo"] = flow.refresh(store)
+        return result
+    if args.command == "lembrete":
+        from tasks_runtime import reminders
+        machine = cfg.get("machine")
+        if args.acao == "add":
+            if not args.destino:
+                raise ValueError("Informe --destino")
+            return reminders.create(store.root, machine, args.texto, args.destino, due=args.data,
+                                    task=args.tarefa, origin=args.origem, store=store)
+        if args.acao in ("ler", "concluir"):
+            if not args.id:
+                raise ValueError("Informe o id do lembrete")
+            return (reminders.read if args.acao == "ler" else reminders.conclude)(store.root, machine, args.id)
+        items = list(reminders.state(store.root).values()) if args.todos else reminders.pending(store.root)
+        return dict(maquina=machine, lembretes=sorted(items, key=lambda item: item["criado"]),
+                    nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)])
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]
@@ -548,7 +590,8 @@ def main(argv=None):
               "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar"}
     previews = {"capture", "retroativo", "clean", "dividir-issues"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
-    links_write = args.command == "memorias" and args.acao != "tarefas"
+    links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
+    links_write = links_write or (args.command == "lembrete" and args.acao != "list")
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)

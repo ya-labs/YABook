@@ -108,6 +108,7 @@ class ClaudeAdapterTest(unittest.TestCase):
         def missing(arguments): raise FileNotFoundError("Claude Code não encontrado")
         result = sync_claude(self.source, self.installed, self.home, apply=True, runner=missing)
         self.assertEqual(result["status"], "updated")
+        self.assertNotIn("hook_review_notice", result)
         self.assertIn("nova sessão", result["registration"])
 
     def test_rejects_other_destination_and_foreign_marketplace(self):

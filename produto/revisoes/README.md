@@ -15,7 +15,8 @@ PR #390, de 03/12/2026, início da análise que originou o ciclo de métricas.
 
 ## Modelo
 
-Arquivo `AAAA-MM-DD-retro.md`:
+Cada revisão tem o registro `AAAA-MM-DD-retro.json`, descrito na referência, que
+o Tasks usa para ligar as issues avaliadas aos cards. Arquivo `AAAA-MM-DD-retro.md`:
 
 ```markdown
 # Revisão de DD/MM/AAAA

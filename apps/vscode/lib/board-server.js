@@ -40,8 +40,17 @@ function boardServing(port) {
   });
 }
 
-async function listener(port) {
-  const options = { windowsHide: true, timeout: 5000, encoding: 'utf8' };
+// O PowerShell a frio somado à consulta CIM pode passar de 5 s no Windows.
+const LISTENER_TIMEOUT_MS = 20000;
+
+async function listener(port, exec = run) {
+  const options = { windowsHide: true, timeout: LISTENER_TIMEOUT_MS, encoding: 'utf8' };
+  const call = (file, args, opts) => exec(file, args, opts).catch((error) => {
+    if (error.killed && error.signal) {
+      throw new Error(`A identificação do processo na porta ${port} excedeu ${LISTENER_TIMEOUT_MS / 1000} s`);
+    }
+    throw error;
+  });
   if (process.platform === 'win32') {
     const script = `
       $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop |
@@ -51,13 +60,13 @@ async function listener(port) {
       Get-CimInstance Win32_Process -Filter "ProcessId = $($listeners[0].OwningProcess)" -ErrorAction Stop |
         Select-Object ProcessId,CreationDate,CommandLine | ConvertTo-Json -Compress
     `;
-    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], options);
+    const { stdout } = await call('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], options);
     if (!stdout.trim()) return null;
     const { ProcessId, CreationDate, CommandLine } = JSON.parse(stdout);
     return { pid: ProcessId, started: CreationDate, command: CommandLine };
   }
 
-  const { stdout } = await run('lsof', ['-nP', '-a', '-iTCP:' + port, '-sTCP:LISTEN', '-Fp'], options).catch((error) => {
+  const { stdout } = await call('lsof', ['-nP', '-a', '-iTCP:' + port, '-sTCP:LISTEN', '-Fp'], options).catch((error) => {
     if (error.code === 1 && !error.stdout && !error.stderr) return { stdout: '' };
     throw error;
   });
@@ -65,7 +74,7 @@ async function listener(port) {
   if (!pids.length) return null;
   if (pids.length !== 1) throw new Error('Mais de um processo escuta na porta');
   const pid = Number(pids[0].slice(1));
-  const { stdout: details } = await run('ps', ['-p', String(pid), '-o', 'lstart=', '-o', 'args='], options);
+  const { stdout: details } = await call('ps', ['-p', String(pid), '-o', 'lstart=', '-o', 'args='], options);
   return { pid, started: details.trim().slice(0, 24), command: details.trim().slice(24).trim() };
 }
 
@@ -104,4 +113,4 @@ async function stopBoard(port, { identify = listener, confirm = boardServing, te
   throw new Error('A porta não foi liberada após encerrar o quadro');
 }
 
-module.exports = { boardServing, stopBoard };
+module.exports = { boardServing, listener, stopBoard };

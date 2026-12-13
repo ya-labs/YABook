@@ -73,3 +73,7 @@ repositório tiver `allow_auto_merge` e a base exigir checks
 (`branches/<base>/protection`); o GitHub integra quando passarem. Sem isso, o
 `--auto` integraria na hora: avise e não integre sem confirmação. Não acompanhe
 o CI para mergear.
+
+PR criado sem merge pedido termina com a integração como `Próxima etapa`:
+auto-merge enquanto o CI roda; merge quando já estiver liberado. Não encerre com
+"aguardar merge" se só falta a pessoa autorizar. A sugestão não autoriza merge.

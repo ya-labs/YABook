@@ -33,7 +33,9 @@ memória:
   conta, só no resumo de hoje, as propostas pendentes há mais de 7 dias.
 - `tarefas`: eventos, minutos e rodadas do Tasks, e `epicos_contexto`: épicos
   elegíveis por estado do contexto (em dia, ausente, fora do padrão, sem data,
-  desatualizado), só no resumo de hoje.
+  desatualizado), só no resumo de hoje. `lembretes`: criados por origem
+  (agente ou pedido), exibidos no destino, concluídos, mediana de horas até a
+  conclusão e concluídos em até 2 dias da primeira exibição; só contagens.
 - `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
   (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
   por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a
@@ -53,3 +55,19 @@ issues com o dado. O tempo da issue ao merge sai dos eventos do quadro, em
 minutos: da criação ao início (Em andamento), do início ao PR aberto (coluna de
 validação), do PR ao merge (Concluído) e o ciclo inteiro, com mediana e p90.
 Trecho de fase pulada fica fora da amostra.
+
+A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
+`plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
+lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.
+
+A aderência ao fluxo conta os PRs integrados no período nos repositórios das
+issues dos cards: fluxo completo quando o PR fecha issue com Size e card, sai de
+branch com o número da issue e entra por squash `Título (#PR)` ou merge commit.
+Passos pulados: PR sem issue, issue sem Size, issue sem card, branch sem o número
+da issue, merge fora do padrão e commit direto na branch principal; `bypass`
+conta à parte. O GitHub só é consultado no `--atualizar`, que grava o retrato
+incremental `metricas/fluxo.json` (números e marcas, sem títulos).
+
+Correções separam as apontadas pela pessoa (`correcao`) das reconhecidas pelo
+agente sem a pessoa ter apontado no turno (`autocorrecao`); a proporção de
+autocorreções mostra se o agente percebe os próprios erros.
