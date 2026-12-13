@@ -37,5 +37,7 @@ grave arquivos nem crie issues.
   para ligar ao card) e `propostas` (`titulo`, `issue`).
 - Copie os dois para o Tasks, que mostra a revisão na aba Revisões da tela
   Análises: `yabook_tasks.py revisao gravar --documento <md> --registro <json>`.
+  O `gravar` troca PR pela issue que ele fechou (`prs_trocados`) e devolve
+  `aviso` com o que segue sem card: confira antes de relatar.
 - Crie issues só para as propostas aprovadas. Inclua `Como medir` quando houver um indicador automático que oriente uma decisão.
 - Siga a entrega normal: issue, branch, commit e PR da revisão.

@@ -110,7 +110,11 @@ def build(rows):
                                       por_modo=dict(modes), por_gatilho=dict(triggers))),
         plugin=dict(eventos=sum(hook_events.values()), erros=sum(errors.values()),
                     bloqueios=_top(blocks), liberados=_top(released),
-                    atritos=[dict(item, nome=LABELS.get(item["nome"], item["nome"])) for item in _top(frictions, 6)],
+                    atritos=[dict(item, nome=LABELS.get(item["nome"], item["nome"]))
+                             for item in _top(Counter({k: v for k, v in frictions.items() if k != "autocorrecao"}), 6)],
+                    correcoes=dict(pessoa=frictions["correcao"], agente=frictions["autocorrecao"],
+                                   agente_pct=_rate(frictions["autocorrecao"],
+                                                    frictions["correcao"] + frictions["autocorrecao"])),
                     issues=dict(com_medir=issues["com_medir"], sem_medir=issues["sem_medir"], correcao=issues["correcao"],
                                 taxa_medir=_rate(issues["com_medir"], issues["com_medir"] + issues["sem_medir"])),
                     latencia_ms={name: dict(n=v["n"], p50=round(v["p50"] / v["n"], 1), p95=round(v["p95"] / v["n"], 1))
@@ -195,6 +199,8 @@ def render(panel):
         f"- {_number(plugin['eventos'])} eventos do hook, {plugin['erros']} erros; latência p95: {latency}.",
         f"- Bloqueios: {_items(plugin['bloqueios'])}. Liberados depois: {_items(plugin['liberados'])}.",
         f"- Atritos: {_items(plugin['atritos'])}.",
+        f"- Correções: {plugin['correcoes']['pessoa']} apontadas pela pessoa, {plugin['correcoes']['agente']} "
+        f"reconhecidas pelo agente ({'—' if plugin['correcoes']['agente_pct'] is None else str(round(plugin['correcoes']['agente_pct'] * 100)) + '%'}).",
         f"- Issues criadas: {plugin['issues']['com_medir']} com Como medir, {plugin['issues']['sem_medir']} sem, "
         f"{plugin['issues']['correcao']} correções.",
         f"- Contexto injetado: {_number(plugin['contexto_tokens'])} tokens estimados ({_items(plugin['contexto'])}).",

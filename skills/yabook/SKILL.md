@@ -14,8 +14,8 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
 - Dúvidas: [contexto](references/contexto.md). Projeto: [workspace](references/workspace.md).
   Arquivos ativos prevalecem sobre `cwd`. Aplique e informe `.yabook/AGENTS.md`.
 - Responda em português. Adapte ao host.
-- Erro próprio ou correção recebida: indique a causa provável e sugira
-  ajuste na skill, nas instruções ou no contexto.
+- Erro próprio ou correção: causa e prevenção (código/hook > contrato >
+  memória). Bloqueio ou anomalia: confira numa amostra se a causa é sua.
 
 `load` atualiza [contexto mínimo](references/session-minimo.md).
 
@@ -66,7 +66,7 @@ na raiz do repositório antes do push.
 
 ## Execução e saída
 
-- Execute `&` da esquerda para a direita.
+- Execute `&` em ordem.
 - Issue: título objetivo, labels oficiais e `Size` de `1` a `5` no Project.
   `issue package`: descrição estável, sem lista de demandas. Issue/PR sem checklists.
 - Branch: `numero-descricao-curta`; prefira `createLinkedBranch` e confirme
@@ -79,8 +79,7 @@ na raiz do repositório antes do push.
   `Título do PR (#PR)` e o corpo inclui o histórico da branch.
 - Valide os contratos antes de criar issue, branch, commit ou PR; interrompa por
   campo ausente ou inválido, inclusive em `auto`.
-- `apk` mostra prévia de `.yabook/apk.json`; `do apk` copia o APK gerado e
-  limpa cópias antigas.
+- `apk`: prévia de `.yabook/apk.json`; `do apk` copia o APK e limpa os antigos.
 - `dev`: `Como testar` e relatório com `O que foi feito`, `Como foi feito`,
   `Por que foi feito assim` e `Observações para revisão`.
 - Mostre roteamento inferido ou composto. Sugira commit após editar; em `auto`,

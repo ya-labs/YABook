@@ -57,3 +57,7 @@ Trecho de fase pulada fica fora da amostra.
 A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
 `plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
 lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.
+
+Correções separam as apontadas pela pessoa (`correcao`) das reconhecidas pelo
+agente sem a pessoa ter apontado no turno (`autocorrecao`); a proporção de
+autocorreções mostra se o agente percebe os próprios erros.

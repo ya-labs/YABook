@@ -45,6 +45,19 @@ class GoTest(unittest.TestCase):
                          "implementar a #12 com `do dev ship 12`.")
         self.assertIsNone(hook.next_step("Sem etapa."))
 
+    def test_go_on_natural_execution_step_is_not_downgraded_to_preview(self):
+        # #652: o comando citado sem `do` é referência; o pedido de execução da etapa vale.
+        self.answer("Feito.\n\n**Próxima etapa:** abrir a issue com as cinco correções e entregar pelo `dev ship`.")
+        _, state = self.say("go")
+        self.assertFalse(state.get("read_only"))
+        self.assertNotIn("dev ship", state.get("previews", []))
+        self.answer("Pronto.\n\n**Próxima etapa:** revisar com `dev ship 12`.")
+        self.assertIn("dev ship", self.say("go")[1].get("previews", []))
+
+    def test_denial_asks_the_agent_to_check_its_own_cause(self):
+        self.assertIn("se a causa é sua", hook.deny("YABook: bloqueado.")["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertFalse(hook.preview_write("mcp__ccd_turn__update_plan", [], ""))
+
     def test_codex_stop_requests_one_continuation_when_next_step_is_missing(self):
         event = dict(self.event, agent="codex", hook_event_name="Stop", stop_hook_active=False,
                      last_assistant_message="A tarefa foi concluída.")

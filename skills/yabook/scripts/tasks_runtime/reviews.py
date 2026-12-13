@@ -39,9 +39,55 @@ def validate(meta):
     return meta
 
 
-def save(store, document, record):
-    """Grava documento e registro da revisão; a mesma data substitui a versão anterior (o Git guarda o histórico)."""
+def _closing_issues(ref):
+    """Issues fechadas por `ref` quando ele é um PR; None quando é issue ou a consulta falha."""
+    import subprocess
+    owner, rest = ref.split("/", 1)
+    repo, number = rest.split("#")
+    query = ('{repository(owner:"%s",name:"%s"){issueOrPullRequest(number:%s){__typename '
+             '... on PullRequest{closingIssuesReferences(first:5){nodes{number}}}}}}' % (owner, repo, number))
+    try:
+        out = subprocess.run(["gh", "api", "graphql", "-f", "query=" + query], capture_output=True, text=True,
+                             encoding="utf-8", timeout=30, check=True).stdout
+        node = json.loads(out)["data"]["repository"]["issueOrPullRequest"]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+    if not node or node.get("__typename") != "PullRequest":
+        return None
+    return ["%s/%s#%d" % (owner, repo, item["number"]) for item in node["closingIssuesReferences"]["nodes"]]
+
+
+def resolve(meta, store, lookup=_closing_issues):
+    """Troca PR pela issue que ele fechou e lista o que continua sem card: o registro liga issues a cards."""
+    cards, changed, missing = _cards(store), [], []
+
+    def fix(ref):
+        if ref.lower() in cards:
+            return [ref]
+        issues = lookup(ref)
+        if issues:
+            changed.append("%s → %s" % (ref, ", ".join(issues)))
+            return issues
+        return [ref]
+
+    for item in meta.get("avaliadas") or []:
+        item["issues"] = list(dict.fromkeys(new for ref in item.get("issues") or [] for new in fix(ref)))
+        missing += [ref for ref in item["issues"] if ref.lower() not in cards]
+    for item in meta.get("propostas") or []:
+        if item.get("issue"):
+            found = fix(item["issue"])
+            item["issue"] = found[0]
+            missing += [ref for ref in found[:1] if ref.lower() not in cards]
+    return changed, sorted(set(missing))
+
+
+def save(store, document, record, lookup=_closing_issues):
+    """Grava documento e registro da revisão; a mesma data substitui a versão anterior (o Git guarda o histórico).
+
+    PRs citados como issue viram as issues que fecharam; referências que seguem sem card voltam como aviso.
+    """
     meta = validate(json.loads(Path(record).read_text(encoding="utf-8")))
+    changed, missing = resolve(meta, store, lookup)
     text = Path(document).read_text(encoding="utf-8")
     if not text.strip():
         raise ValueError("Documento da revisão vazio")
@@ -51,7 +97,13 @@ def save(store, document, record):
     with store.lock():
         atomic_write(folder / (name + ".md"), text if text.endswith("\n") else text + "\n")
         atomic_write(folder / (name + ".json"), json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
-    return dict(revisao=name, avaliadas=len(meta.get("avaliadas") or []), propostas=len(meta.get("propostas") or []))
+    result = dict(revisao=name, avaliadas=len(meta.get("avaliadas") or []), propostas=len(meta.get("propostas") or []))
+    if changed:
+        result["prs_trocados"] = changed
+    if missing:
+        result["aviso"] = ("Sem card no Tasks: %s. Confira se são issues (não PRs) e se têm tarefa vinculada."
+                           % ", ".join(missing))
+    return result
 
 
 def _cards(store):

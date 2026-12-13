@@ -9,16 +9,22 @@ import hashlib
 import re
 import unicodedata
 
-TYPES = ("correcao", "confusao", "pergunta_repetida", "comando_refeito", "bloqueio_repetido", "retrabalho_pos_troca")
+TYPES = ("correcao", "confusao", "pergunta_repetida", "comando_refeito", "bloqueio_repetido", "retrabalho_pos_troca",
+         "autocorrecao")
 LABELS = dict(correcao="correção", confusao="explicação não entendida", pergunta_repetida="pergunta repetida",
               comando_refeito="comando refeito igual", bloqueio_repetido="bloqueio repetido",
-              retrabalho_pos_troca="retrabalho após troca de agente")
+              retrabalho_pos_troca="retrabalho após troca de agente", autocorrecao="autocorreção do agente")
+# Autocorreção não é atrito: o painel a compara com as correções apontadas pela pessoa.
+NOT_FRICTION = {"autocorrecao"}
 
 # Frases da pessoa que apontam erro do agente; nomes técnicos ("erro 500") não contam.
 CORRECTION = re.compile(
     r"(?:^|[\s,.;:!?(])(?:nao (?:era|e|foi) (?:isso|assim|o que)|ta errad|esta errad|voce errou|errou|"
     r"na verdade|ja (?:falei|disse|pedi)|nao pedi|nao funcionou|continua (?:errad|quebrad|falhando|igual)|"
-    r"ainda (?:nao funciona|esta errad|ta errad)|de novo isso|isso esta incorret|nao e bem isso)")
+    r"ainda (?:nao funciona|esta errad|ta errad)|de novo isso|isso esta incorret|nao e bem isso|"
+    r"(?:esta|ta) errando|(?:foi|e) (?:mais )?um erro\b|isso (?:foi|e) (?:mais )?(?:um )?erro\b)")
+# Resposta do agente que reconhece erro próprio; conta como autocorreção só se a pessoa não corrigiu no turno.
+OWN_ERROR = re.compile(r"(?:^|[\s,.;:!?(])(?:(?:eu )?errei\b|erro meu|foi meu erro|reconheco o erro|me enganei)")
 CONFUSION = re.compile(r"(?:^|[\s,.;:!?(])(?:nao entendi|nao ficou claro|como assim|o que (?:isso )?quer dizer)")
 TAG = re.compile(r"<(pasted_content|system-reminder|command-message|task-notification)[^>]*>.*?</\1>", re.S)
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
@@ -78,6 +84,13 @@ def from_denial(rule, state):
     if len(counts) > 30:
         state["atrito_regras"] = dict(list(counts.items())[-30:])
     return ["bloqueio_repetido"] if counts[key] == 2 else []
+
+
+def self_correction(message, state):
+    """O agente reconheceu um erro próprio sem a pessoa ter apontado neste turno."""
+    if state.get("turno_correcao") or not OWN_ERROR.search(fold(message)):
+        return []
+    return ["autocorrecao"]
 
 
 def notice(kinds):

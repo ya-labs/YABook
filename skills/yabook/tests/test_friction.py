@@ -34,6 +34,14 @@ class PromptSignalsTest(unittest.TestCase):
         self.assertNotIn("calibra", json.dumps(state))
         self.assertEqual(friction.from_prompt("prossiga", state), [])  # curta demais para comparar
 
+    def test_correction_phrasing_and_self_correction(self):
+        for text in ("isso foi mais um erro", "você tá errando de novo", "ter faltado isso é um erro também?"):
+            with self.subTest(text=text):
+                self.assertEqual(friction.from_prompt(text, {}), ["correcao"])
+        self.assertEqual(friction.self_correction("Errei: tratei PRs como issues.", {}), ["autocorrecao"])
+        self.assertEqual(friction.self_correction("Errei, você tem razão.", {"turno_correcao": True}), [])
+        self.assertEqual(friction.self_correction("Corrigi o erro 500 do relatório.", {}), [])
+
     def test_reflection_is_asked_only_after_a_correction(self):
         self.assertIn("causa provável", friction.notice(["correcao"]))
         self.assertEqual(friction.notice(["confusao", "pergunta_repetida"]), "")
