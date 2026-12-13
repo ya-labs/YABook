@@ -15,6 +15,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import friction
 from diff_runtime import capture as diff_capture
 from memory_runtime.core import Vault, digest, project_scope, read_json, write_json
 
@@ -201,6 +202,24 @@ def track_task_origin(command, state):
 DENIAL_WINDOW = 3600
 
 
+def record_friction(kinds):
+    """Só tipo e contagem no log local; a `plan retro` lê o agregado diário."""
+    for kind in kinds:
+        record_stats("Atrito", 0, tipo=kind, sessao=SESSION["id"])
+
+
+# Leitura e inspeção repetidas são normais; só ações contam como retrabalho após troca de agente.
+INSPECTION = re.compile(r"^(?:rtk\s+)?(?:git\s+(?:status|log|diff|show|branch|fetch|rev-parse)|ls|cat|grep|rg|"
+                        r"sed\s+-n|head|tail|pwd|echo|wc|find|type|which)\b")
+
+
+def track_turn_command(command, state):
+    """Hashes curtos dos comandos de ação do turno, para comparar com a rodada de outro agente."""
+    parts = [part.strip() for part in re.split(r"&&|;|\n", command) if part.strip() and not part.strip().startswith("cd ")]
+    if parts and not all(INSPECTION.match(part) for part in parts):
+        state["turno_comandos"] = (state.get("turno_comandos") or [])[-39:] + [friction.short_hash(command.strip())]
+
+
 def track_denial(event, state, result):
     """Só métrica: a mesma chamada liberada até 1 h depois de um bloqueio sugere trava que atrapalhou."""
     call = shell_command(event) or json.dumps(event.get("tool_input") or {}, sort_keys=True, ensure_ascii=False)
@@ -208,6 +227,10 @@ def track_denial(event, state, result):
     now = time.time()
     denied = {k: v for k, v in (state.get("negados") or {}).items() if now - v.get("em", 0) < DENIAL_WINDOW}
     details = result.get("hookSpecificOutput", {})
+    kinds = friction.from_call(key, state, denied_before=key in denied)
+    if details.get("permissionDecision") == "deny":
+        kinds += friction.from_denial(details.get("permissionDecisionReason") or "", state)
+    record_friction(kinds)
     if details.get("permissionDecision") == "deny":
         denied[key] = dict(em=now, regra=(details.get("permissionDecisionReason") or "")[:160])
         denied = dict(sorted(denied.items(), key=lambda item: item[1]["em"])[-20:])
@@ -1258,8 +1281,15 @@ def run(event):
         state = prompt_grant(prompt, state, root)
         if state.get("comandos"):
             record_stats("Comando", 0, comandos=state["comandos"])
+        friction_kinds = []
         if not SYSTEM_TURN.match(prompt):  # aviso automático não é pedido nem encerra o pedido do turno
             state["pedidos_tasks"] = task_asks(prompt)
+            try:
+                friction_kinds = friction.from_prompt(prompt, state)
+            except Exception:  # medição nunca bloqueia o prompt
+                friction_kinds = []
+            record_friction(friction_kinds)
+            state["turno_comandos"] = []
         recent_memory = state.get("recent_memory_query", {})
         if recent_memory.get("root") != root:
             recent_memory = {}
@@ -1323,6 +1353,8 @@ def run(event):
                                                                     host(event), event.get("session_id", ""), event.get("transcript_path", ""))
         if tasks_text:
             text += "\n" + tasks_text
+        if reflection := friction.notice(friction_kinds):
+            text += "\n" + reflection
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
         return context(event_name, text, parts=parts, **details)
     if event_name == "PreToolUse":
@@ -1337,6 +1369,7 @@ def run(event):
             capture_diff(event, state, root, "before")
             if shell_command(event):
                 state["tasks_marks"] = tasks_marks()
+                track_turn_command(shell_command(event), state)
         write_json(path, state)
         return result
     if event_name == "PostToolUse":
@@ -1376,8 +1409,12 @@ def run(event):
         if state.get("read_only"):
             return {}
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
-        tasks_capture("record_round", path.stem, host(event), event.get("session_id", ""),
-                      event.get("transcript_path", ""), event.get("last_assistant_message", ""))
+        rework = tasks_capture("record_round", path.stem, host(event), event.get("session_id", ""),
+                               event.get("transcript_path", ""), event.get("last_assistant_message", ""), None,
+                               state.pop("turno_comandos", None))
+        if isinstance(rework, int) and rework:
+            record_friction(["retrabalho_pos_troca"] * rework)
+        write_json(path, state)
         mark_memory_use(state, path, event)
         apply_learning_queue()
         publish_automatic(config())

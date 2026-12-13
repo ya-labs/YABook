@@ -2,8 +2,10 @@
 
 Ao fim de cada resposta, o hook grava na tarefa ativa uma rodada em
 `rodadas/<tarefa>/<máquina>.jsonl`: agente, conversa, máquina, horário,
-resultado e próxima etapa. O registro sincroniza com as tarefas; o caminho da
-transcrição vale só na máquina de origem.
+resultado, próxima etapa e hashes curtos dos comandos de ação do turno, para
+medir retrabalho após a troca. O registro sincroniza com as tarefas; o caminho da
+transcrição vale só na máquina de origem. Tarefa concluída ou arquivada não
+recebe rodadas.
 
 Quando a última rodada veio de outra conversa ou agente, o primeiro prompt traz
 um aviso único com resultado e próxima etapa. Mensagens na mesma conversa não

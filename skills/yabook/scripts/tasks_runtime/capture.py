@@ -487,8 +487,11 @@ def prompt(cfg, session, when=None, text="", agent="", conversation="", transcri
         return reply
 
 
-def record_round(cfg, session, agent="", conversation="", transcript="", message="", when=None):
-    """Fim de resposta: grava resultado e próxima etapa na tarefa ativa, sem gastar tokens."""
+def record_round(cfg, session, agent="", conversation="", transcript="", message="", when=None, commands=None):
+    """Fim de resposta: grava resultado e próxima etapa na tarefa ativa, sem gastar tokens.
+
+    `commands` são hashes curtos dos comandos do turno, nunca o texto. Devolve quantos deles repetem os
+    da rodada de outro agente logo depois de uma troca (retrabalho após troca)."""
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
@@ -506,17 +509,40 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
         current = state.get("ativa") or state.get("epico")
         if state.get("sem_tarefa") or not current or not store.exists(current):
             return ""
+        # Tarefa já integrada não recebe os turnos seguintes da conversa (#597).
+        roles = {column["id"]: column["papel"] for column in store.columns()}
+        if roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
+            return ""
         # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
         key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
         if not message or state.get("ultima_rodada") == key:
             return ""
+        rework = _rework(state, current, commands or [])
+        if rework is not None:
+            _write_session(path, state)
         when = when or datetime.datetime.now().astimezone()
-        if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when, epic=state.get("epico")):
+        if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
+                         epic=state.get("epico"), commands=commands):
             state["ultima_rodada"] = key
             # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
             state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
             _write_session(path, state)
-    return ""
+    return rework or ""
+
+
+SWITCH_TURNS = 3  # turnos depois da troca de agente em que a repetição conta como retrabalho
+
+
+def _rework(state, current, commands):
+    """Comandos da rodada do outro agente repetidos nos primeiros turnos depois do aviso de troca."""
+    switch = state.get("troca")
+    if not switch or switch.get("tarefa") != current:
+        return None
+    repeated = len(set(commands) & set(switch.get("comandos") or []))
+    switch["turnos"] = switch.get("turnos", SWITCH_TURNS) - 1
+    if switch["turnos"] <= 0:
+        state.pop("troca", None)
+    return repeated
 
 
 def _record_tokens(store, tasks_cfg, session, turn, when=None, reply=""):
@@ -558,6 +584,7 @@ def _round_notice(store, state, task, agent, conversation):
     if seen.get(task["id"]) == key:
         return ""
     seen[task["id"]] = key
+    state["troca"] = dict(tarefa=task["id"], comandos=last.get("comandos") or [], turnos=SWITCH_TURNS)
     ref = "@%s" % task["numero"] if task.get("numero") else task["id"]
     when = last["ts"][8:10] + "/" + last["ts"][5:7] + " " + last["ts"][11:16]
     details = "; ".join(part for part in (last.get("resultado") and "resultado: " + last["resultado"],

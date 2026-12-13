@@ -15,7 +15,10 @@ memória:
 - `hook`: eventos, erros, latência p50/p95 de cada hook, bloqueios por regra e
   `liberados` (a mesma chamada liberada até 1 h depois, sinal de trava que
   atrapalhou); comandos `$yabook` usados (modificador, comando e subcomando,
-  nunca os argumentos; pedido livre conta como `texto livre`); `acoes_tasks`:
+  nunca os argumentos; pedido livre conta como `texto livre`); `atritos` por
+  tipo: correção da pessoa, explicação não entendida, pergunta repetida, comando
+  refeito igual em seguida, a mesma regra barrando de novo na sessão e comando
+  da rodada de outro agente repetido até 3 turnos depois da troca; `acoes_tasks`:
   anexos, anotações, links, vínculos de memória e reestimativas feitos pelo
   agente, por origem (`pedida` quando a mensagem do turno pediu, senão
   `espontanea`).
