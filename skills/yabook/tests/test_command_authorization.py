@@ -173,8 +173,11 @@ class CommandAuthorizationTest(unittest.TestCase):
             self.assertTrue(self.denied(self.state(prompt), command), prompt)
             self.assertTrue(self.denied(self.state(prompt), "gh -R org/repo pr merge 618 --squash"), prompt)
         for prompt in ("Commit, PR e auto-merge", "commit, PR e merge quando passar", "Integrar",
-                       "pode mergear", "auto-merge"):
+                       "pode mergear", "auto-merge", "Sim, entregar", "Sim, entregar a 599", "entregar",
+                       "pode fazer o squash"):
             self.assertFalse(self.denied(self.state(prompt), command), prompt)
+        for prompt in ("Entregar?", "vou entregar depois", "como entregar a 599"):  # #689
+            self.assertTrue(self.denied(self.state(prompt), command), prompt)
         for prompt in ("Pode ligar o auto-merge", "Ligue o auto-merge", "Ative o auto-merge",
                        "sim, pode ativar o automerge", "Habilite o auto-merge"):
             self.assertFalse(self.denied(self.state(prompt), command), prompt)

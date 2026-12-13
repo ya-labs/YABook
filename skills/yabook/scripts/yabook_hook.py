@@ -556,7 +556,8 @@ def prompt_grant(text, state, root):
 
 
 QUESTION_START = re.compile(r"(?:como|qual|quais|por que|porque|o que|será que)\b", re.I)
-MERGE_WORD = r"(?:auto-?merge|merge|mergear|integrar|integre|integra)\b"
+# "Entregar" é a entrega completa do `dev ship`, merge incluído (#689).
+MERGE_WORD = r"(?:auto-?merge|merge|mergear|squash|integrar|integre|integra|entregar|entregue|entrega)\b"
 MERGE_REQUEST = re.compile(r"(?:(?:sim|por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*" + MERGE_WORD, re.I)
 # "Ligue/ative o auto-merge": o verbo só conta com auto-merge, para não virar execução genérica.
 AUTO_MERGE_ON = re.compile(r"(?:(?:sim|por favor|você pode|pode)\W+)*(?:lig(?:ue|a|ar)|ativ(?:e|a|ar)|"
@@ -566,6 +567,13 @@ LEASE_REQUEST = re.compile(
     r"(?:force|faça|envie|pode\s+(?:fazer|enviar))\s+(?:o\s+)?push\s+com\s+lease\b)", re.I)
 # Último item de uma lista de ações: "commit, PR e auto-merge", "PR e merge quando passar"; "sem merge" não conta.
 MERGE_IN_LIST = re.compile(r"(?:,|\be)\s+(?:o\s+)?(?:fazer\s+o\s+|faça\s+o\s+)?" + MERGE_WORD, re.I)
+# Etapa que nomeia o merge em qualquer posição ("fazer o squash do #688"); "sem merge" não conta.
+STEP_MERGE = re.compile(r"(?<!\bsem\s)(?<!\bsem o\s)(?<!\bnão\s)\b" + MERGE_WORD, re.I)
+
+
+def go_merges(step):
+    """`go` sobre uma Próxima etapa que nomeia merge, squash, integrar ou entregar concede o merge dela."""
+    return bool(STEP_MERGE.search(re.sub(r"`[^`]*`", " ", step or "")))
 
 
 NEXT_STEP = re.compile(r"Pr[oó]xima etapa\**\s*:?\s*\**\s*:?\s*", re.I)
@@ -1618,6 +1626,9 @@ def run(event):
     if event_name == "UserPromptSubmit":
         prompt, go_notice = expand_go(event.get("prompt", ""), state)
         state = prompt_grant(prompt, state, root)
+        if go_notice.startswith("go: execute") and not state.get("read_only") and go_merges(prompt):
+            actions = set(state.get("git_actions", {}).get("actions", [])) | {"merge"}
+            state.update(git_actions={"root": root, "actions": sorted(actions)}, merge_requested=True)
         if state.get("comandos"):
             record_stats("Comando", 0, comandos=state["comandos"])
         friction_kinds = []
