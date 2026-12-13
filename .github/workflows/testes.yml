@@ -1,33 +1,57 @@
 name: Testes
 
 on:
-  # PR só de documentação não roda a suíte; Markdown de skills/ conta como código (orçamento de contexto).
+  # Todo PR roda os jobs, porque a main exige os checks; sem código, eles terminam em segundos (job `mudancas`).
   pull_request:
     branches: [main]
-    paths:
-      - "**"
-      - "!manual/**"
-      - "!produto/**"
-      - "!**/*.md"
-      - "skills/**"
-      - ".github/**"
   # A matriz completa roda todo dia (06:00 em Brasília) e sob demanda; o PR já testou o que entra na main.
+  # O release-please dispara por workflow_dispatch no PR de release, que o token padrão não dispara como PR.
   schedule:
     - cron: "0 9 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: testes-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # PR só de documentação não roda a suíte; Markdown de skills/ conta como código (orçamento de contexto).
+  mudancas:
+    name: Mudanças de código
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      codigo: ${{ steps.filtro.outputs.codigo }}
+    steps:
+      - id: filtro
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$PR" ]; then echo "codigo=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' > arquivos.txt
+          codigo=false
+          while IFS= read -r arquivo; do
+            case "$arquivo" in
+              skills/*|.github/*) codigo=true ;;
+              manual/*|produto/*|*.md) ;;
+              *) codigo=true ;;
+            esac
+          done < arquivos.txt
+          echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
+          echo "Mudança de código: $codigo ($(wc -l < arquivos.txt) arquivo(s))" >> "$GITHUB_STEP_SUMMARY"
+
   testes:
     name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    needs: mudancas
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      CODIGO: ${{ needs.mudancas.outputs.codigo }}
     strategy:
       fail-fast: false
       matrix:
@@ -35,35 +59,48 @@ jobs:
         # PR roda só a versão atual; 3.10, o mínimo do guia de instalação, entra na execução diária e sob demanda.
         python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.x"]' || '["3.10", "3.x"]') }}
     steps:
-      - uses: actions/checkout@v7
+      - if: env.CODIGO == 'true'
+        uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - if: env.CODIGO == 'true'
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
       # A extensão roda no Node embutido do VS Code 1.90+, que é o 20.
-      - uses: actions/setup-node@v7
+      - if: env.CODIGO == 'true'
+        uses: actions/setup-node@v7
         with:
           node-version: 20
 
-      - name: Identidade Git para os repositórios temporários dos testes
+      - if: env.CODIGO == 'true'
+        name: Identidade Git para os repositórios temporários dos testes
         run: |
           git config --global user.name "YABook CI"
           git config --global user.email "ci@yabook.invalid"
 
-      - name: Orçamento de contexto
+      - if: env.CODIGO == 'true'
+        name: Orçamento de contexto
         working-directory: skills/yabook
         run: python tests/check_context_budget.py --verbose
 
-      - name: Suíte da skill
+      - if: env.CODIGO == 'true'
+        name: Suíte da skill
         working-directory: skills/yabook/tests
         run: python -m unittest discover -s .
 
-      - name: Testes da extensão do VS Code
+      - if: env.CODIGO == 'true'
+        name: Testes da extensão do VS Code
         run: npm run vscode:test
+
+      - name: Sem mudança de código
+        if: env.CODIGO != 'true'
+        run: echo "PR só de documentação; a suíte não roda." >> "$GITHUB_STEP_SUMMARY"
 
   plugin:
     name: Validação do plugin
+    needs: mudancas
+    if: needs.mudancas.outputs.codigo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Informativo: o modo estrito aponta hosts de rede não declarados em plugin.json (network.hosts); remover o
