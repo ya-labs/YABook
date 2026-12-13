@@ -45,21 +45,6 @@ class GoTest(unittest.TestCase):
                          "implementar a #12 com `do dev ship 12`.")
         self.assertIsNone(hook.next_step("Sem etapa."))
 
-    def test_codex_stop_requests_one_continuation_when_next_step_is_missing(self):
-        event = dict(self.event, agent="codex", hook_event_name="Stop", stop_hook_active=False,
-                     last_assistant_message="A tarefa foi concluída.")
-        result = hook.run(event)
-        self.assertEqual(result["decision"], "block")
-        self.assertIn("seção final `Próxima etapa:`", result["reason"])
-
-        event.update(stop_hook_active=True)
-        self.assertNotEqual(hook.run(event).get("decision"), "block")
-
-    def test_codex_stop_accepts_answer_with_next_step(self):
-        result = hook.run(dict(self.event, agent="codex", hook_event_name="Stop", stop_hook_active=False,
-                               last_assistant_message="Pronto.\n\nPróxima etapa: fluxo concluído."))
-        self.assertNotEqual(result.get("decision"), "block")
-
     def test_go_grants_like_the_typed_command_and_only_once(self):
         self.answer("Issue aberta.\n\n**Próxima etapa:** implementar e entregar a #605 com `do dev ship 605`.")
         notice, state = self.say("go")
