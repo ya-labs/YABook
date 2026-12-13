@@ -67,7 +67,7 @@ Issue ou pacote: aplique a conferência de responsável, Project e tarefa de
 
 | Ação | Campos e formato obrigatórios |
 | --- | --- |
-| `do issue` | título objetivo; corpo com `Resumo rápido`, `Escopo`, `Critérios de aceite`, `Como medir` (exceto correção de bug) e `Informações para IA`; labels do catálogo confirmado; `Size` de `1` a `5` no Project. |
+| `do issue` | título objetivo; corpo com `Resumo rápido`, `Escopo`, `Critérios de aceite`, `Como medir` (bug dispensa) e `Informações para IA`; labels do catálogo confirmado; `Size` de `1` a `5` no Project. |
 | `do issue package` | título objetivo; corpo estável com `Resumo rápido` e `Informações para IA`, sem lista de demandas; labels oficiais e `Size` de `1` a `5`. `do issue` após prévia de pacote usa este contrato. |
 | `do branch` | uma issue inequívoca; nome no formato `numero-descricao-curta`; número igual ao da issue; sem tipo, `#`, acentos ou espaços. |
 | `do commit` | assunto `tipo: descrição curta`, com tipo aceito e descrição não vazia; corpo separado por linha em branco, obrigatório para pacotes e ajustes via `bypass`. |
