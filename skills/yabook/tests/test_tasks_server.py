@@ -1,4 +1,5 @@
 import contextlib
+import datetime
 import http.client
 import io
 import json
@@ -219,6 +220,39 @@ class ServerTest(unittest.TestCase):
             seen += response.fp.readline()
         conn.close()
         self.assertIn(b"event: mudou", seen)
+
+    def test_activity_routes_group_chats_by_task_and_guard_resume(self):
+        from tasks_runtime import rounds
+        when = datetime.datetime.now().astimezone()
+        rounds.record(self.store, "trabalho", "projeto-5723", "claude", "chat-a", "", "Fiz a etapa 1.\n\nPróxima etapa: etapa 2", when)
+        status, body = self.get_json("/api/conversas")
+        self.assertEqual(status, 200)
+        chat = body["conversas"]["projeto-5723"][0]
+        self.assertEqual((chat["agente"], chat["estado"], chat["proxima_etapa"]), ("claude", "terminou", "etapa 2"))
+        detail = self.get_json("/api/tarefa/projeto-5723")[1]
+        self.assertEqual(detail["conversas"][0]["rodadas"][0]["resultado"], "Fiz a etapa 1.")
+        self.assertEqual(self.request("GET", "/api/retomar/projeto-5723")[0], 403)
+        token = self.server.RequestHandlerClass.token
+        status, _, payload = self.request("GET", "/api/retomar/projeto-5723", headers={"X-YABook-Token": token})
+        self.assertEqual(status, 200)
+        text = json.loads(payload)["texto"]
+        self.assertIn("# Retomar @1 Melhorias do aplicativo", text)
+        self.assertIn("Fiz a etapa 1. Próxima etapa: etapa 2", text)
+
+    def test_stream_announces_agent_activity_separately(self):
+        from tasks_runtime import rounds
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", "/api/stream")
+        response = conn.getresponse()
+        self.assertIn(b"event: pronto", response.fp.readline() + response.fp.readline())
+        time.sleep(0.15)
+        rounds.record(self.store, "trabalho", "projeto-5723", "codex", "c", "", "Rodada.", datetime.datetime.now().astimezone())
+        deadline, seen = time.time() + 3, b""
+        while time.time() < deadline and b"event: conversas" not in seen:
+            seen += response.fp.readline()
+        conn.close()
+        self.assertIn(b"event: conversas", seen)
+        self.assertNotIn(b"event: mudou", seen)
 
     def test_static_export_embeds_data_without_server(self):
         result = server.Board(self.store, self.cfg).export(self.base / "saida")

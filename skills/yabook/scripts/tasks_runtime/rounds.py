@@ -249,6 +249,7 @@ def chats(store, now=None, hours=12):
             entry["ts"] = ended.isoformat(timespec="seconds")
         else:
             working.add(key)
+            entry["turno_desde"] = turn["desde"]
     from diff_runtime.capture import chat_titles
     from . import tree
     from .commands import CLOSED, DEFAULT_RECIPIENT
@@ -282,5 +283,75 @@ def chats(store, now=None, hours=12):
                            ts=entry["ts"], estado=state, aguardando=waiting if state == "aguardando" else None,
                            tarefa=display.get("id"), numero=display.get("numero"),
                            titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),
-                           resultado=entry.get("resultado", ""), proxima_etapa=entry.get("proxima_etapa", "")))
+                           resultado=entry.get("resultado", ""), proxima_etapa=entry.get("proxima_etapa", ""),
+                           turno_desde=entry.get("turno_desde") if key in working else None))
     return sorted(result, key=lambda item: item["ts"], reverse=True)
+
+
+def signature(store):
+    """Marca de mudança das rodadas e dos turnos abertos, para o quadro atualizar só a atividade."""
+    root, parts = Path(store.root), []
+    for pattern in ("rodadas/*/*.jsonl", "local/turnos/*.json"):
+        for path in root.glob(pattern):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            parts.append("%s %d %d" % (path.relative_to(root).as_posix(), stat.st_mtime_ns, stat.st_size))
+    return "\n".join(sorted(parts))
+
+
+def by_task(store, now=None, hours=12):
+    """Conversas recentes agrupadas pela tarefa exibida: as que estão trabalhando primeiro, depois a mais recente."""
+    grouped = {}
+    ordered = sorted(chats(store, now, hours), key=lambda chat: (chat["estado"] == "trabalhando", chat.get("turno_desde") or chat["ts"]),
+                     reverse=True)
+    for chat in ordered:
+        if chat.get("tarefa"):
+            grouped.setdefault(chat["tarefa"], []).append(chat)
+    return grouped
+
+
+def task_conversations(store, task_id, per_conversation=3, conversations=3):
+    """Rodadas da tarefa por conversa, para a ficha: as conversas mais recentes primeiro."""
+    groups = {}
+    for item in history(store, task_id):
+        key = (item.get("agente"), item.get("conversa"))
+        groups.setdefault(key, []).append(item)
+    ordered = sorted(groups.items(), key=lambda pair: pair[1][-1]["ts"], reverse=True)[:conversations]
+    return [dict(agente=agent, conversa=conversation, maquina=items[-1].get("maquina", ""), ultima_rodada=items[-1]["ts"],
+                 rodadas=[dict(ts=item["ts"], resultado=item.get("resultado", ""), proxima_etapa=item.get("proxima_etapa", ""))
+                          for item in reversed(items[-per_conversation:])])
+            for (agent, conversation), items in ordered]
+
+
+AGENT_NAMES = {"claude": "Claude", "codex": "Codex"}
+
+
+def resume_text(store, data, rounds=5, per_conversation=6, conversations=2):
+    """Contexto de retomada em Markdown, pronto para colar em outro agente."""
+    context = resume(store, data["id"], rounds, per_conversation, conversations)
+    head = "@%s " % data["numero"] if data.get("numero") else ""
+    lines = ["# Retomar %s%s" % (head, data.get("titulo", "")), ""]
+    issues = data.get("issue") or []
+    for label, value in (("Issue", ", ".join(issues) if isinstance(issues, list) else issues),
+                         ("Coluna", data.get("coluna")), ("Próximo passo", data.get("proximo_passo")),
+                         ("Aguardando", data.get("aguardando"))):
+        if value:
+            lines.append("- %s: %s" % (label, value))
+    lines.append("- Tarefa no YABook Tasks: `%s` (`task retomar %s` traz o mesmo contexto)" % (data["id"], head.strip() or data["id"]))
+    if context["rodadas"]:
+        lines += ["", "## Rodadas recentes", ""]
+        for item in reversed(context["rodadas"]):
+            text = item.get("resultado") or "(sem resultado)"
+            if item.get("proxima_etapa"):
+                text += " Próxima etapa: " + item["proxima_etapa"]
+            lines.append("- %s · %s (%s): %s" % (item["ts"][:16].replace("T", " "), AGENT_NAMES.get(item.get("agente"), item.get("agente")),
+                                                  item.get("maquina") or "?", text))
+    for chat in context["conversas"]:
+        if not chat["mensagens"]:
+            continue
+        lines += ["", "## Fim da conversa %s (%s)" % (AGENT_NAMES.get(chat["agente"], chat["agente"]), chat["ultima_rodada"][:16].replace("T", " ")), ""]
+        for message in chat["mensagens"]:
+            lines += ["**%s:** %s" % ("Pessoa" if message["papel"] == "user" else "Agente", message["texto"]), ""]
+    return "\n".join(lines).rstrip() + "\n"

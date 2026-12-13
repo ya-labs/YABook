@@ -283,6 +283,122 @@ function refreshChangeTimes() {
     const label = node.querySelector(".card-atualizada-texto");
     if (label.textContent !== text) label.textContent = text;
   });
+  document.querySelectorAll("[data-agente-ts]").forEach((node) => {
+    const text = agentAgo(node.dataset.agenteTs, now);
+    if (node.textContent !== text) node.textContent = text;
+  });
+}
+
+// Atividade dos agentes (`rounds.by_task`): estado da conversa por tarefa, sem custo de token.
+const AGENT_NAMES = { claude: "Claude", codex: "Codex" };
+const AGENT_STATES = { trabalhando: "trabalhando", "precisa de voce": "precisa de você", aguardando: "aguardando", terminou: "trabalhou" };
+
+function agentName(value) {
+  return AGENT_NAMES[value] || value || "Agente";
+}
+
+function agentAgo(ts, now = Date.now()) {
+  const stamp = Date.parse(ts || "");
+  if (!Number.isFinite(stamp)) return "";
+  const minutes = Math.max(0, Math.floor((now - stamp) / 60000));
+  if (minutes < 1) return "agora";
+  if (minutes < 60) return `há ${minutes} min`;
+  if (minutes < 1440) return `há ${Math.floor(minutes / 60)} h`;
+  return `há ${Math.floor(minutes / 1440)} d`;
+}
+
+function agentState(chat) {
+  const state = AGENT_STATES[chat.estado] || chat.estado;
+  return chat.estado === "aguardando" && chat.aguardando ? `${state} ${chat.aguardando}` : state;
+}
+
+function stateClass(value) {
+  return "estado-" + String(value || "terminou").replace(/\s+/g, "-");
+}
+
+// Trabalhando conta desde o início do turno; os outros estados, desde a última rodada.
+function chatSince(chat) {
+  return chat.turno_desde || chat.ts;
+}
+
+function taskChats(task) {
+  return (app.conversas || {})[task.id] || [];
+}
+
+// "Claude · trabalhando há 2 min"; com outras conversas na mesma tarefa, "+1".
+function agentBadge(task) {
+  const chats = taskChats(task);
+  if (!chats.length) return null;
+  const chat = chats[0];  // o servidor põe as que estão trabalhando primeiro
+  const timed = chat.estado === "trabalhando" || chat.estado === "terminou";
+  const title = chats.map((c) => [`${agentName(c.agente)} · ${agentState(c)} ${agentAgo(chatSince(c))}`.trim(),
+    c.titulo_chat, c.resultado, c.proxima_etapa ? "Próxima etapa: " + c.proxima_etapa : null].filter(Boolean).join("\n")).join("\n\n");
+  return h("span", { class: `card-agente ${stateClass(chat.estado)}`, title, role: "img", "aria-label": title },
+    h("span", { class: "agente-ponto", "aria-hidden": "true" }),
+    h("span", { class: "card-agente-texto" }, `${agentName(chat.agente)} · ${agentState(chat)}`,
+      timed ? [" ", h("span", { "data-agente-ts": chatSince(chat) }, agentAgo(chatSince(chat)))] : null),
+    chats.length > 1 ? h("span", { class: "card-agente-mais" }, `+${chats.length - 1}`) : null);
+}
+
+function activityKey(conversas) {
+  return JSON.stringify(Object.entries(conversas || {}).map(([id, chats]) => [id, chats.map((c) => [c.agente, c.conversa, c.estado, c.ts, c.aguardando])]));
+}
+
+// Busca a atividade; redesenha só quando ela mudou e ninguém está editando.
+async function loadActivity(redraw = true) {
+  if (SNAPSHOT) return;
+  let conversas;
+  try {
+    conversas = (await api("/api/conversas")).conversas || {};
+  } catch (error) {
+    return;  // sem atividade o quadro segue igual
+  }
+  const changed = activityKey(conversas) !== activityKey(app.conversas);
+  app.conversas = conversas;
+  if (changed && redraw && app.estado && !app.editando) await render();
+}
+
+async function copyResume(id, button) {
+  try {
+    const response = await fetch("/api/retomar/" + encodeURIComponent(id), { headers: { Accept: "application/json", "X-YABook-Token": TOKEN } });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || response.statusText);
+    await copy(body.texto, button);
+  } catch (error) {
+    announce("Falha ao montar o contexto: " + error.message);
+  }
+}
+
+// Ficha: estado atual e rodadas de cada conversa, com o contexto de retomada para outro agente.
+function chatsSection(task, detail) {
+  const live = taskChats(task);
+  const same = (a, b) => a.agente === b.agente && a.conversa === b.conversa;
+  const rows = (detail.conversas || []).map((chat) => ({ ...chat, vivo: live.find((c) => same(c, chat)) }));
+  for (const chat of live) {
+    if (!rows.some((row) => same(row, chat))) rows.unshift({ agente: chat.agente, conversa: chat.conversa, rodadas: [], vivo: chat });
+  }
+  if (!rows.length) return null;
+  return h("div", { class: "caixa conversas-agente", id: "painel-conversas" },
+    h("header", {}, icon("historico"), h("h3", {}, "Conversas"),
+      !SNAPSHOT && TOKEN ? h("span", { class: "direita" }, h("button", { class: "botao pequeno", type: "button",
+        title: "Copia o card, as rodadas e o fim das conversas desta máquina para continuar em outro agente",
+        onclick: (e) => copyResume(task.id, e.currentTarget) }, icon("copiar"), "Copiar contexto para retomar")) : null),
+    rows.map((chat) => {
+      const ts = chat.vivo ? chatSince(chat.vivo) : chat.ultima_rodada;
+      const machine = chat.maquina || chat.vivo?.maquina;
+      return h("div", { class: "conversa-agente" },
+        h("div", { class: "conversa-cabecalho " + stateClass(chat.vivo?.estado) },
+          h("span", { class: "agente-ponto", "aria-hidden": "true" }),
+          h("strong", {}, agentName(chat.agente)),
+          h("span", {}, chat.vivo ? agentState(chat.vivo) : "trabalhou"),
+          ts ? h("span", { class: "vazio", "data-agente-ts": ts, title: when(ts) }, agentAgo(ts)) : null,
+          chat.vivo?.titulo_chat ? h("span", { class: "vazio conversa-titulo" }, "· " + chat.vivo.titulo_chat) : null,
+          machine ? h("span", { class: "vazio" }, "· " + machine) : null),
+        chat.rodadas.length ? h("ul", { class: "conversa-rodadas" }, chat.rodadas.map((round) => h("li", {},
+          h("span", { class: "vazio" }, (when(round.ts).split(" ")[1] || "") + " "), round.resultado || "(sem resultado)",
+          round.proxima_etapa ? h("span", { class: "conversa-proxima" }, icon("seta"), round.proxima_etapa) : null)))
+          : h("p", { class: "vazio conversa-vazia" }, "Primeiro turno em andamento; a rodada aparece quando ele terminar."));
+    }));
 }
 
 function card(task, options = {}) {
@@ -494,6 +610,8 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     const ageTitle = `No status atual há ${age} dia${age === 1 ? "" : "s"}`;
     selos.push(h("span", { class: "card-idade" + (age >= 7 ? " longa" : ""), role: "img", title: ageTitle, "aria-label": ageTitle }, `${age}d`));
   }
+  const agent = agentBadge(task);
+  if (agent) avisos.unshift(agent);
   if (selos.length) lines.push(h("div", { class: "card-selos" }, selos));
   if (avisos.length) lines.push(h("div", { class: "card-selos" }, avisos));
   return lines.length ? h("div", { class: "card-meta" }, lines) : null;
@@ -1298,6 +1416,7 @@ async function openTask(id, detail = null) {
                     data.relatorio_conclusao, "Nenhum relatório registrado.") : null,
               data.proximo_passo ? h("div", { class: "proximo-destaque" }, h("h3", {}, icon("seta"), "Próximo passo"), h("p", {}, data.proximo_passo)) : null,
               detail.body ? h("details", { class: "historico-agente" }, h("summary", {}, icon("historico"), "Histórico do agente"), h("div", { class: "markdown" }, taskDocument(detail.body))) : null)),
+          data.tipo !== "pergunta" ? chatsSection(task, detail) : null,
           // Atalho fixo no rodapé enquanto a lista de filhas está fora da tela.
           childCount ? h("div", { class: "ir-filhos" },
             h("button", { class: "ir-filhos-botao", type: "button", title: `Ir para ${childrenLabel.toLowerCase()}`,
@@ -3046,7 +3165,7 @@ function cycleTheme() {
 async function refresh() {
   const request = app.refreshRequest = (app.refreshRequest || 0) + 1;
   try {
-    const state = await api("/api/estado");
+    const [state] = await Promise.all([api("/api/estado"), loadActivity(false)]);
     if (request !== app.refreshRequest) return;
     app.estado = state;
     app.cache = {};
@@ -3084,6 +3203,7 @@ function listen() {
     status.textContent = label;
     status.title = label;
   });
+  source.addEventListener("conversas", () => { loadActivity(); });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }
@@ -3227,6 +3347,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   app.editando = !SNAPSHOT && draftCount() > 0;
   setInterval(refreshChangeTimes, 60000);
+  setInterval(() => { if (!document.hidden) loadActivity(); }, 60000);  // "trabalhando" expira sem gravar nada
   document.addEventListener("visibilitychange", refreshChangeTimes);
   refresh().then(openFromLink);
   listen();
