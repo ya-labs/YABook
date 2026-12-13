@@ -2698,6 +2698,7 @@ const VIEWS = {
             h("span", { class: "metrica-valor" }, num(item.total)))))
           : h("p", { class: "vazio" }, empty || "Nada no período."));
       };
+      const duration = (minutes) => minutes == null ? "—" : minutes < 60 ? `${minutes} min` : (minutes / 60).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " h";
       const card = (title, iconName, ...children) => h("section", { class: "metrica-cartao" }, h("h2", {}, icon(iconName), title), ...children);
       const select = (label, key, value, options) => h("label", {}, label + " ", h("select", { onchange: (e) => { setPref(key, e.target.value); render(); } },
         options.map(([v, n]) => h("option", { value: v, selected: v === value }, n))));
@@ -2749,6 +2750,9 @@ const VIEWS = {
               h("div", { class: "metrica-numeros" }, stat("concluídas", num(data.issues.issues)),
                 stat("trocas de agente", num(data.issues.trocas), `${num(data.issues.retomadas)} com task retomar`),
                 stat("só com o aviso", data.issues.trocas_so_aviso_pct == null ? "—" : data.issues.trocas_so_aviso_pct + "%", "Trocas em que o aviso de retomada bastou")),
+              data.issues.tempos ? h("div", { class: "metrica-numeros" }, ...[["ciclo", "ciclo até o merge"], ["ate_inicio", "até o início"], ["desenvolvimento", "início ao PR"], ["revisao", "PR ao merge"]]
+                .map(([key, label]) => [label, data.issues.tempos[key]]).filter(([, t]) => t && t.n)
+                .map(([label, t]) => stat(label, duration(t.mediana), `mediana; p90 ${duration(t.p90)} em ${t.n} issues`))) : null,
               h("div", { class: "metrica-numeros" }, ...Object.entries(data.issues.por_size).map(([size, g]) =>
                 stat(`Size ${size}`, g.horas_mediana == null ? "—" : fmtNum(g.horas_mediana) + " h", `${g.n} issues; mediana de ${g.tokens_mediana == null ? "—" : num(g.tokens_mediana)} tokens em ${g.com_tokens} com tokens`))),
               bars("Mais caras (tokens)", data.issues.mais_caras.map((row) => ({ nome: `@${row.numero} ${row.titulo}`, total: row.tokens })), "Nenhuma issue concluída no período.")) : null));
