@@ -981,6 +981,33 @@ def shell_path(value, base=None, windows=None):
     return path if path.is_absolute() or base is None else Path(base) / path
 
 
+CD = re.compile(r"(?:^|[;&|]\s*|\s)cd\s+([^\s;&|]+)\s*(?:&&|;|$)")
+GIT_DIR = re.compile(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)")
+
+
+def command_dir(command, cwd, until=None):
+    """Pasta em que o trecho até `until` roda, seguindo `cd x &&` e `cd x;`; None se um cd não resolve."""
+    for match in CD.finditer(command[:until] if until is not None else command):
+        target = shell_path(match.group(1), cwd)
+        if not target.is_dir():
+            return None
+        cwd = str(target)
+    return cwd
+
+
+def branch_dir(command, cwd):
+    """Pasta onde a troca de branch rodou: `git -C x` vale sobre os cd anteriores (#657)."""
+    match = GIT_BRANCH.search(command)
+    if not match:
+        return cwd
+    base = command_dir(command, cwd, match.start())
+    explicit = GIT_DIR.match(match.group(0))
+    if base is None or not explicit:
+        return base
+    target = shell_path(explicit.group(1), base)
+    return str(target) if target.is_dir() else None
+
+
 def worktree_target(command, cwd):
     """Pasta do worktree criado por `git [-C dir] worktree add`, se existir."""
     match = WORKTREE_ADD.search(command)
@@ -1084,10 +1111,9 @@ def tasks_issue_flow(event, session):
         store, tasks_cfg = capture.open_store(cfg)
         if store is None:
             return
-        cwd = event.get("cwd") or os.getcwd()
-        moved = re.search(r"\bcd\s+([^\s;&|]+)\s*&&", command)
-        if moved and shell_path(moved.group(1), cwd).is_dir():
-            cwd = str(shell_path(moved.group(1), cwd))
+        origin = event.get("cwd") or os.getcwd()
+        # O cwd do evento é o padrão da ferramenta; o comando pode ter rodado em outra pasta (#657).
+        cwd = command_dir(command, origin) or origin
         if ISSUE_CREATE.search(command):
             response = event.get("tool_response")
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
@@ -1136,10 +1162,10 @@ def tasks_issue_flow(event, session):
             if ref and url:
                 issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0))
         elif GIT_BRANCH.search(command) or (WORKTREE_ADD.search(command) and worktree_target(command, cwd)):
-            if not GIT_BRANCH.search(command):
-                cwd = worktree_target(command, cwd)
-            branch = issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-            ref = issueflow.ref_from_branch(cwd, branch)
+            # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
+            cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, cwd)
+            branch = cwd and issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+            ref = cwd and issueflow.ref_from_branch(cwd, branch)
             if ref:
                 active = capture.chosen(store, session)
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
