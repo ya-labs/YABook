@@ -691,9 +691,12 @@ quick_validate.py skills/yabook
 
 ### Verificações automáticas
 
-O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR que altera
-código, com a versão atual do Python; PR só de documentação fora de `skills/` não
-roda a suíte. A matriz com Python 3.10 roda todo dia e sob demanda. Ele reprova o
+O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR, com a versão
+atual do Python. A `main` exige os checks `ubuntu-latest · Python 3.x` e
+`Validação do plugin`, então eles aparecem em todo PR: em PR só de documentação
+fora de `skills/`, o job `Mudanças de código` detecta isso e os testes terminam
+sem rodar a suíte. Com os checks verdes, `gh pr merge --auto --squash` integra o
+PR sem acompanhamento. A matriz com Python 3.10 roda todo dia e sob demanda. Ele reprova o
 PR quando falha o orçamento de contexto, a suíte da skill ou os testes da extensão.
 Para rodar as mesmas verificações localmente, a partir da raiz do repositório:
 

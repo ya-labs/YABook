@@ -23,6 +23,9 @@ tem versão própria e continua pelo `npm run vscode:release`.
 - `.github/workflows/release-please.yml` roda a cada push na `main`.
 - O repositório precisa permitir que o GitHub Actions crie Pull Requests
   (Settings → Actions → General → Workflow permissions).
+- PR aberto com o token padrão do Actions não dispara `pull_request`; por isso o
+  workflow dispara o `Testes` por `workflow_dispatch` na branch do PR de release,
+  que recebe os checks exigidos pela `main`.
 - Mudanças só em `apps/vscode` não geram release do plugin.
 
 A validação `claude plugin validate --strict` roda no CI como job informativo: hoje
