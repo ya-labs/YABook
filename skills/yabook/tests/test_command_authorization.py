@@ -249,6 +249,36 @@ class CommandAuthorizationTest(unittest.TestCase):
             self.assertTrue(state["read_only"], prompt)
             self.assertIsNone(state["grant"], prompt)
 
+    def test_git_guard_uses_the_folder_of_the_cd_and_ignores_heredoc(self):
+        """#667: a trava avalia a pasta do `cd` anterior, não a do evento, e não lê corpo de heredoc."""
+        clean, dirty = self.root / "limpa", self.root / "suja"
+        clean.mkdir(); dirty.mkdir()
+        def fake_git(cwd, *args):
+            if args[:1] == ("rev-parse",):
+                return str(Path(cwd).resolve())
+            if args[:2] == ("status", "--porcelain"):
+                return " M x.py" if Path(cwd).resolve() in (dirty.resolve(), self.root.resolve()) else ""
+            return "feature"
+        clean_posix, dirty_posix = clean.as_posix(), dirty.as_posix()
+        with patch.object(hook, "git", side_effect=fake_git):
+            self.assertTrue(self.denied({}, "git switch outra"))  # o evento está sujo
+            self.assertFalse(self.denied({}, f"cd {clean_posix} && git fetch && git switch outra"))
+            self.assertFalse(self.denied({}, f"cd {clean_posix}; ls; git switch outra"))
+            self.assertFalse(self.denied({}, f"cd {self.root.as_posix()} && git -C limpa switch outra"))
+            self.assertTrue(self.denied({}, f"cd {clean_posix} && git -C {dirty_posix} switch outra"))
+            self.assertTrue(self.denied({}, f"cd {dirty_posix}; git switch outra"))
+            self.assertTrue(self.denied({}, f"cd {clean_posix}; cd ../suja; git switch outra"))
+            self.assertTrue(self.denied({}, f"cd {clean_posix}; cd ausente; git reset --hard"))
+            self.assertFalse(self.denied({}, 'echo "texto; git switch outra"'))
+            self.assertTrue(self.denied({}, 'echo "<<EOF"\ngit switch outra'))
+            (self.root / "com espaço").mkdir()
+            self.assertFalse(self.denied({}, 'cd "com espaço" && git switch outra'))
+            self.assertTrue(self.denied({}, f"cd {(self.root / 'inexistente').as_posix()}; git switch outra"))
+            heredoc = f"cd {clean_posix} && cat > nota.md <<'EOF'\nRode git switch x depois.\nEOF\ngh issue list"
+            self.assertFalse(self.denied({}, heredoc))
+            self.assertTrue(self.denied({}, heredoc + f" && cd {dirty_posix} && git switch x"))
+        self.assertEqual(hook.strip_heredocs("cat <<EOF\ngit switch\nEOF\nls").split(), ["cat", "<<EOF", "ls"])
+
     def test_dev_authorizes_issue_and_branch_preparation(self):
         state = self.state("$yabook dev", self.state("$yabook issue"))
         self.assertEqual(state["grant"]["kind"], "dev")
