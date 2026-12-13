@@ -58,6 +58,30 @@ class GoTest(unittest.TestCase):
         self.assertIn("se a causa é sua", hook.deny("YABook: bloqueado.")["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertFalse(hook.preview_write("mcp__ccd_turn__update_plan", [], ""))
 
+    def test_flow_done_with_open_epic_children_warns_once_on_next_turn(self):
+        # #662: "fluxo concluído" com filhas do épico em aberto vira aviso no turno seguinte, sem travar.
+        from tasks_runtime import capture
+        from tasks_runtime.commands import Tasks
+        from tasks_runtime.store import TaskStore, scaffold
+        from test_tasks_store import GIT_ENV
+        root = Path(self.tmp.name) / "tasks"
+        with patch.dict(os.environ, GIT_ENV):
+            scaffold(root)
+            store = TaskStore(root)
+            tasks = Tasks(store, dict(machine="casa"))
+            epic = tasks.add("issue", "Medir efeito", nivel="epico")["id"]
+            done = tasks.add("issue", "Feita", pai=epic, nivel="historia", issue=["org/app#1"])["id"]
+            tasks.add("issue", "Pendente", pai=epic, nivel="historia", issue=["org/app#2"])
+        with patch.object(hook, "tasks_store", return_value=(store, {})), \
+                patch.object(capture, "active", return_value=done):
+            self.answer("Memória atualizada.\n\n**Próxima etapa:** fluxo concluído.")
+            notice = self.say("como assim?")[0]
+            self.assertIn("filhas em aberto", notice)
+            self.assertIn("(app#2)", notice)
+            self.assertNotIn("filhas em aberto", self.say("ok")[0])
+            self.answer("Pronto.\n\n**Próxima etapa:** `do dev ship #2`.")
+            self.assertNotIn("filhas em aberto", self.say("go")[0])
+
     def test_codex_stop_requests_one_continuation_when_next_step_is_missing(self):
         event = dict(self.event, agent="codex", hook_event_name="Stop", stop_hook_active=False,
                      last_assistant_message="A tarefa foi concluída.")

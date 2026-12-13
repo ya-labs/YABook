@@ -1234,6 +1234,40 @@ def tasks_store():
     return store, tasks_cfg
 
 
+FLOW_DONE = re.compile(r"\bfluxo (?:foi |está |esta )?conclu", re.I)
+
+
+def pending_children(session, limit=5):
+    """Filhas em aberto do épico da tarefa ativa: "fluxo concluído" com elas pendentes é Próxima etapa errada."""
+    try:
+        store, _ = tasks_store()
+        if store is None:
+            return ""
+        from tasks_runtime import capture
+        current = capture.active(store, session)
+        tasks = {item["data"]["id"]: item["data"] for item in store.list()}
+        epic, seen = (tasks.get(current) or {}).get("pai"), set()
+        while epic and epic in tasks and tasks[epic].get("nivel") != "epico" and epic not in seen:
+            seen.add(epic)
+            epic = tasks[epic].get("pai")
+        if not epic or epic not in tasks:
+            return ""
+        closed = {column["id"] for column in store.columns() if column.get("papel") in ("concluido", "arquivado")}
+        open_children = sorted((task for task in tasks.values()
+                                if task.get("pai") == epic and task["id"] != current and task.get("coluna") not in closed),
+                               key=lambda task: task.get("numero") or 0)
+        if not open_children:
+            return ""
+        names = ", ".join("@%s%s" % (task.get("numero"), " (%s)" % task["issue"][0].split("/")[-1] if task.get("issue") else "")
+                          for task in open_children[:limit])
+        return ("YABook Tasks: a resposta anterior declarou o fluxo concluído, mas o épico @%s ainda tem filhas em aberto:"
+                " %s. Reconheça o erro e proponha a próxima filha como Próxima etapa, salvo se a pessoa encerrou o épico."
+                % (tasks[epic].get("numero"), names))
+    except Exception as error:
+        record_stats("tasks.pendentes", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        return ""
+
+
 def tasks_gate(event, root, session):
     """Edição no projeto exige tarefa escolhida na sessão ou decisão de seguir sem tarefa, inclusive em auto."""
     try:
@@ -1440,10 +1474,13 @@ def run(event):
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
         state["learned"] = False  # learn dispensa o pedido do Stop só no próprio turno
+        pending = state.pop("filhas_pendentes", None)  # aviso do Stop anterior vale uma vez
         write_json(path, state)
         text = "Estado operacional YABook atualizado; não confundir memória com autorização."
         if go_notice:
             text += "\n" + go_notice
+        if pending:
+            text += "\n" + pending
         if state.get("read_only"):
             text += (" Comando de prévia: somente leitura, sem persistir propostas ou memória; não execute nem publique."
                      " A manutenção de tarefas (task edit, start, ask, log) continua.")
@@ -1567,6 +1604,11 @@ def run(event):
             else:
                 state.pop("proxima_etapa", None)
             write_json(path, state)
+        if step and FLOW_DONE.search(step):
+            pending = pending_children(path.stem)
+            if pending:  # aviso no próximo turno, sem travar esta resposta
+                state["filhas_pendentes"] = pending
+                write_json(path, state)
         if host(event) == "codex" and not step and not event.get("stop_hook_active"):
             reason = ("Sua resposta não termina com uma seção `Próxima etapa`. Continue a resposta com "
                       "uma seção final `Próxima etapa:` e uma única ação útil compatível com o estado atual. "
