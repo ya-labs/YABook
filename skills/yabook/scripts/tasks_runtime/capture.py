@@ -76,6 +76,14 @@ def active(store, session):
     return candidate
 
 
+def chosen(store, session):
+    """Tarefa escolhida pela própria sessão, sem a sugestão da máquina; épico não conta."""
+    candidate = _read(_session_file(store, session), {}).get("ativa")
+    if candidate and store.exists(candidate) and store.get(candidate)["data"].get("nivel") == "epico":
+        return None
+    return candidate
+
+
 def _write_session(path, state):
     atomic_write(path, json.dumps(state, ensure_ascii=False) + "\n")
 

@@ -93,7 +93,8 @@ citada), confira o vínculo logo após criar a issue e antes de preparar a branc
 Use `task edit <id> --issue dono/repo#n` para registrar a referência na tarefa
 de origem se o hook ainda não a vinculou. O hook reaproveita a tarefa ativa
 equivalente ou, num comando que cria uma issue só, a tarefa ativa aberta sem
-issue que não seja épico nem planejamento; sem ela, a única tarefa aberta sem
+issue que não seja épico nem planejamento. Tarefa ativa, aqui, é a escolhida
+pela própria conversa com `task start`, nunca a sugestão da máquina; sem ela, a única tarefa aberta sem
 issue de mesmo título ou descrição. Com várias, cria o card e avisa as
 candidatas; sem nenhuma, avisa títulos parecidos, sem vincular. O Size do
 Project chega ao card em segundo plano.

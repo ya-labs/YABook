@@ -1087,7 +1087,8 @@ def tasks_issue_flow(event, session):
             # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
             single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
             for repo, number in created:
-                active = capture.active(store, session)
+                # Só a escolha desta conversa: a sugestão da máquina pode ser de outra conversa paralela.
+                active = capture.chosen(store, session)
                 ref = f"{repo}#{number}"
                 cache = {}
                 try:
@@ -1128,7 +1129,7 @@ def tasks_issue_flow(event, session):
             branch = issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
             ref = issueflow.ref_from_branch(cwd, branch)
             if ref:
-                active = capture.active(store, session)
+                active = capture.chosen(store, session)
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
                 created = None
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa

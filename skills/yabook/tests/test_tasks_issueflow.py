@@ -416,6 +416,29 @@ class IssueFlowTest(unittest.TestCase):
         self.assertNotEqual(issueflow.find(self.store, "org/app#42")["data"]["id"], origin["id"])
         self.assertEqual(len(self.store.list()), 3)
 
+    def test_issue_ignores_task_active_in_another_session_of_the_machine(self):
+        other = self.tasks.add("tarefa", "Planejar agentes", descricao=description_model(), size=2)
+        self.tasks.start(other["id"], self.root / "local" / "ativa.json")
+        capture.set_active(self.store, "outra", other["id"], self.cfg)
+        self.assertEqual(capture.active(self.store, "s1"), other["id"])  # sugestão da máquina
+        self.assertIsNone(capture.chosen(self.store, "s1"))
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Remover bloqueio do hook", body="")), \
+             patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(self.issue_event(71), "s1")
+        self.assertFalse(self.store.get(other["id"])["data"].get("issue"))
+        self.assertNotEqual(issueflow.find(self.store, "org/app#71")["data"]["id"], other["id"])
+        self.assertNotIn("ficou sem a issue", notice)
+
+    def test_single_issue_with_other_title_does_not_go_to_active_specification(self):
+        spec = self.tasks.add("especificacao", "Planejar agentes", descricao=description_model(), size=2)
+        capture.set_active(self.store, "s1", spec["id"], self.cfg)
+        number = self.store.get(spec["id"])["data"]["numero"]
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Remover bloqueio do hook", body="")), \
+             patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(self.issue_event(72), "s1")
+        self.assertFalse(self.store.get(spec["id"])["data"].get("issue"))
+        self.assertIn(f"A tarefa ativa @{number} ficou sem a issue", notice)
+
     def test_loop_with_text_after_url_creates_cards_and_names_skipped_active_task(self):
         origin = self.tasks.add("tarefa", "Planejar a revisão", descricao=description_model(), size=2)
         capture.set_active(self.store, "s1", origin["id"], self.cfg)
