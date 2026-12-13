@@ -118,7 +118,11 @@ def _tasks(root, machine, day):
                   for item in _lines(path) if _day(item.get("ts")) == day)
     # O quadro só tem o estado atual: os épicos entram no resumo de hoje e os dias anteriores mantêm o que gravaram.
     epics = _epics(root, day) if day == date.today().isoformat() else None
-    return dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas, epicos_contexto=epics)
+    from . import reminders
+    result = dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas, epicos_contexto=epics)
+    if lembretes := reminders.counts(root, machine, day):
+        result["lembretes"] = lembretes
+    return result
 
 
 def _epics(root, day):

@@ -30,6 +30,15 @@ def _rate(part, whole):
     return round(part / whole, 2) if whole else None
 
 
+def _reminder_line(data):
+    created = data.get("criados") or {}
+    if not (created or data.get("exibidos") or data.get("concluidos")):
+        return "nenhum"
+    return (f"{created.get('pedido', 0)} criados por pedido, {created.get('agente', 0)} pelo agente; "
+            f"{data.get('exibidos', 0)} exibidos no destino, {data.get('concluidos', 0)} concluídos "
+            f"({data.get('concluidos_ate_2_dias', 0)} em até 2 dias)")
+
+
 def build(rows):
     """Agregado de `rows` (resumos de `metrics.read`), de uma ou várias máquinas."""
     days = sorted({row.get("dia") for row in rows if row.get("dia")})
@@ -44,12 +53,16 @@ def build(rows):
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
     epics, epics_day = None, ""
+    reminders, reminder_created, reminder_fast = Counter(), Counter(), 0
     quality, stale, stale_day = Counter(), None, ""
     for row in rows:
         tasks = row.get("tarefas") or {}
         if tasks.get("epicos_contexto") and (row.get("dia") or "") >= epics_day:
             epics, epics_day = tasks["epicos_contexto"], row.get("dia") or ""  # estado do quadro: vale o dia mais recente
         _sum(acts, tasks.get("eventos"))
+        day_reminders = tasks.get("lembretes") or {}
+        _sum(reminder_created, day_reminders.get("criados"))
+        _sum(reminders, {key: day_reminders.get(key) for key in ("exibidos", "concluidos", "concluidos_ate_2_dias")})
         minutes += tasks.get("minutos") or 0
         rounds += tasks.get("rodadas") or 0
         hook = row.get("hook") or {}
@@ -96,7 +109,10 @@ def build(rows):
         maquinas=dict(machines),
         tarefas=dict(horas=round(minutes / 60, 1), rodadas=rounds, acoes=_top(acts, 8),
                      origem={kind: dict(values) for kind, values in sorted(origins.items())},
-                     epicos_contexto=epics),
+                     epicos_contexto=epics,
+                     lembretes=dict(criados=dict(reminder_created), exibidos=reminders["exibidos"],
+                                    concluidos=reminders["concluidos"],
+                                    concluidos_ate_2_dias=reminders["concluidos_ate_2_dias"])),
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],
                      taxa_de_uso=_rate(memory["usados"], memory["injetados"]),
@@ -184,6 +200,7 @@ def render(panel):
         f"- Ações: {_items(tasks['acoes'])}.",
         f"- Anexos, anotações, links e reestimativas: {origin}.",
         f"- Épicos com contexto: {_epic_line(tasks['epicos_contexto'])}.",
+        f"- Lembretes: {_reminder_line(tasks.get('lembretes') or {})}.",
         "",
         "**Memória**",
         f"- {memory['prompts']} prompts, {memory['prompts_com_memoria']} com memória; "
