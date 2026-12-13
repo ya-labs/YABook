@@ -218,7 +218,15 @@ def learn_triggers(vault, identifier, phrases, actor, config_path, workspace):
                               "application": "Pistas de memória por sintoma.",
                               "evidence_status": "Somente gatilho de busca acrescentado; fato e evidências inalterados."},
                "changes": [{"collection": "records", "id": identifier, "value": value}]}
-    return learn(vault, payload, actor, config_path, workspace)
+    result = learn(vault, payload, actor, config_path, workspace)
+    try:  # a frase que a pista não pegou vira candidato a caso do avaliador, para a pessoa aprovar
+        from .cases import add_candidate
+        candidates = [key for phrase in phrases if (key := add_candidate(vault.root, phrase, identifier, "learn-triggers"))]
+        if candidates:
+            result = dict(result, candidatos_avaliador=candidates)
+    except OSError:
+        pass
+    return result
 
 
 def recent(vault, limit=10):

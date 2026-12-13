@@ -107,7 +107,12 @@ def main():
     retrieve.add_argument("--evidence", action="store_true")
     retrieve.add_argument("--model")
     ev = sub.add_parser("eval", help="Avalia a recuperação do hook com um conjunto de casos (prompt e ids esperados)")
-    ev.add_argument("--cases", required=True, help="JSON: lista de {prompt, esperados, proibidos, escopo, tipo}")
+    ev.add_argument("--cases", help="JSON: lista de {prompt, esperados, proibidos, escopo, tipo}; "
+                                     "sem ele, os casos aprovados da base (avaliacao/casos.json)")
+    sub.add_parser("casos", help="Candidatos a caso do avaliador colhidos do uso e total de casos aprovados")
+    for name, text in (("casos-aprovar", "Aprova candidatos para os casos do avaliador e publica"),
+                       ("casos-descartar", "Descarta candidatos a caso do avaliador")):
+        sub.add_parser(name, help=text).add_argument("ids", nargs="+")
     ev.add_argument("--k", type=int, default=3)
     ev.add_argument("--floor", type=int)
     ec = sub.add_parser("eval-compare", help="Compara duas saídas do eval: métricas por tipo e casos que mudaram")
@@ -143,8 +148,20 @@ def main():
         result = session_context(vault, args.scope.split("/") if args.scope else [], args.budget)
     elif args.command == "eval":
         from memory_runtime import usage
-        cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
+        from memory_runtime import cases as harvested
+        cases = json.loads(Path(args.cases).read_text(encoding="utf-8")) if args.cases else harvested.cases(vault.root)
+        if not cases:
+            raise ValueError("Sem casos: informe --cases ou aprove candidatos com casos-aprovar")
         result = usage.evaluate(vault, cases, args.k, usage.FLOOR if args.floor is None else args.floor)
+    elif args.command == "casos":
+        from memory_runtime import cases as harvested
+        result = harvested.listing(vault.root)
+    elif args.command == "casos-aprovar":
+        from memory_runtime import cases as harvested
+        result = harvested.approve(vault, args.ids)
+    elif args.command == "casos-descartar":
+        from memory_runtime import cases as harvested
+        result = harvested.discard(vault.root, args.ids)
     elif args.command == "eval-compare":
         from memory_runtime import usage
         result = usage.compare(*(json.loads(Path(path).read_text(encoding="utf-8")) for path in (args.antes, args.depois)))
