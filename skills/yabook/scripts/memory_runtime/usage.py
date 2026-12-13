@@ -267,7 +267,7 @@ def _summary(rows, k):
         proibidos_ok=f"{sum(not r['proibidos_recebidos'] for r in banned)}/{len(banned)}" if banned else None)
 
 
-def evaluate(vault, cases, k=3, floor=FLOOR):
+def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None):
     """Avalia a recuperação do hook sobre um conjunto de casos, com as mesmas opções do hook.
 
     Cada caso: prompt, esperados (ids; vazio = nada deve ser injetado), proibidos (ids superados
@@ -281,7 +281,8 @@ def evaluate(vault, cases, k=3, floor=FLOOR):
     for case in cases:
         scopes = [["Pessoa"]] + ([case["escopo"].split("/")] if case.get("escopo") else [])
         started = time.perf_counter()
-        result = retrieve(vault, case["prompt"], scopes, budget=3500, excerpt=300, other=2, floor=floor)
+        result = retrieve(vault, case["prompt"], scopes, budget=3500, excerpt=300, other=2, floor=floor,
+                          authority=authority, usage=usage)
         elapsed = (time.perf_counter() - started) * 1000
         got = [item["id"] for item in result["knowledge"]]
         wanted = list(dict.fromkeys(case.get("esperados", [])))
@@ -293,7 +294,7 @@ def evaluate(vault, cases, k=3, floor=FLOOR):
                          proibidos=sorted(banned), proibidos_recebidos=sorted(banned & set(got)),
                          tipo=kind, escopo=case.get("escopo") or "Pessoa", ms=round(elapsed, 1),
                          tokens=len(json.dumps(result, ensure_ascii=False)) // 4 if injected else 0))
-    report = dict(k=k, floor=floor, **_summary(rows, k))
+    report = dict(k=k, floor=floor, autoridade=authority, **_summary(rows, k))
     times = [r["ms"] for r in rows]
     tokens = [r["tokens"] for r in rows if r["tokens"]]
     report.update(

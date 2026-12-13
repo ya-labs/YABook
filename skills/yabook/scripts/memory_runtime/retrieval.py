@@ -87,18 +87,22 @@ def other_projects(vault, query, includes, limit, model=None):
 
 
 def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence=False, model=None, delivered=None,
-             excerpt=None, other=0, floor=0):
+             excerpt=None, other=0, floor=0, authority=0.0, usage=None):
     """excerpt limita content/application por item (pistas do hook); show/retrieve aprofundam.
     other: quantos registros de outros projetos podem entrar, marcados com a origem.
-    floor: nota mínima da melhor correspondência; abaixo dela nada é entregue (injetar nada é válido)."""
+    floor: nota mínima da melhor correspondência; abaixo dela nada é entregue (injetar nada é válido).
+    authority/usage: peso do multiplicador de autoridade e dias de uso por id (#599); peso 0 é neutro."""
     if not 512 <= budget <= 100000: raise ValueError("Orçamento inválido")
     if evidence and not experiences: raise ValueError("Evidências exigem nível de experiência")
     entries = [e for e in all_entries(vault, includes) if on_this_machine(e)]
     by_key = {key(e): e for e in entries}
     # A busca devolve resultados completos (com evidências); com o orçamento das pistas
     # caberia só o primeiro candidato. O corte final por orçamento é feito abaixo.
-    topics = search(vault, query, includes, budget=SEARCH_BUDGET, level="index", model=model, expand=False)
-    knowledge = search(vault, query, includes, budget=SEARCH_BUDGET, level="knowledge", model=model, expand=False)
+    from .authority import factor
+    weighted = dict(authority=authority, usage=usage)
+    topics = search(vault, query, includes, budget=SEARCH_BUDGET, level="index", model=model, expand=False, **weighted)
+    knowledge = search(vault, query, includes, budget=SEARCH_BUDGET, level="knowledge", model=model, expand=False,
+                       **weighted)
     # Só o que casou com a consulta, na ordem da busca. Entidade não tem conteúdo:
     # vale pelos registros que a citam. Perfil já chega no início da sessão.
     order = []
@@ -128,6 +132,10 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
     best = max((score for score, _, _ in direct), default=0)
     # Assunto que casou por apelido ou gatilho é correspondência forte, mesmo com nota baixa nos registros.
     muted = bool(floor) and best < floor and not any(e["collection"] == "groups" for e in topics["results"])
+    if authority:  # o piso usa a nota bruta; a ordem e o corte relativo usam a nota com autoridade
+        direct = [(score * factor(by_key.get(identifier, {}), authority, usage), rank, identifier)
+                  for score, rank, identifier in direct]
+        best = max((score for score, _, _ in direct), default=0)
     for score, _, identifier in sorted(direct, key=lambda item: (-item[0], item[1])):
         if not muted and score >= best * WEAK_SHARE: add(identifier)
     # Assunto que casou (apelido, gatilho) vale pelos seus registros, em número limitado.

@@ -71,7 +71,8 @@ def cosine(a, b):
 
 
 def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=None,
-           endpoint="http://127.0.0.1:11434/api/embed", expand=True, kinds=(), level="all", explain=False):
+           endpoint="http://127.0.0.1:11434/api/embed", expand=True, kinds=(), level="all", explain=False,
+           authority=0.0, usage=None):
     if not 1 <= limit <= 50 or budget < 256 or budget > 100000:
         raise ValueError("Limite/orçamento inválido")
     entries = all_entries(vault, includes, excludes)
@@ -129,6 +130,10 @@ def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=N
     scores = {}
     for ranking in rankings:
         for rank, key in enumerate(ranking): scores[key] = scores.get(key, 0) + 1/(60+rank+1)
+    fused = dict(scores)
+    if authority:  # #599: autoridade limitada multiplica a fusão; peso 0 mantém o ranking
+        from .authority import factor
+        scores = {key: value * factor(by_id[key], authority, usage) for key, value in scores.items()}
     explanations = {}
     if explain:
         fields = ("title", "content", "application", "conditions", "summary", "keywords", "aliases", "triggers",
@@ -144,8 +149,14 @@ def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=N
                     if matched:
                         matches.append(dict(field=field, terms=list(dict.fromkeys(matched)),
                                             **({"value": str(value)} if field in ("triggers", "keywords", "aliases") else {})))
+            from .authority import factor
+            names = ("textual", "semantica")
+            positions = {names[index]: ranking.index(identifier) + 1
+                         for index, ranking in enumerate(rankings) if identifier in ranking}
             explanations[identifier] = dict(lexical=identifier in lexical,
-                semantic=len(rankings) > 1 and identifier in rankings[1], matches=matches, via=[])
+                semantic=len(rankings) > 1 and identifier in rankings[1], matches=matches, via=[],
+                posicoes=positions, fusao=round(fused[identifier], 6),
+                autoridade=factor(by_id[identifier], authority, usage))
     if expand:
         for key in list(scores):
             entry = by_id[key]; namespace = entry.get("source", "own") + ":"

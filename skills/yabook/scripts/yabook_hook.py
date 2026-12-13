@@ -1664,6 +1664,10 @@ def run(event):
                 vault = Vault(cfg["memory_root"])
                 scopes = [["Pessoa"]] + ([scope] if scope else [])
                 options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2, floor=usage.FLOOR)
+                if cfg.get("memory_authority"):  # #599: multiplicador de autoridade, desligado por padrão
+                    from memory_runtime.authority import usage_days
+                    options.update(authority=float(cfg["memory_authority"]),
+                                   usage=usage_days(config_path().parent / "hook-stats.jsonl"))
                 result = retrieve(vault, prompt, scopes, **options)
                 contextual = False
                 if short_query and len(result["knowledge"]) < 3 and recent_memory.get("text"):
