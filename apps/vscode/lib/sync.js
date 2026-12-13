@@ -31,9 +31,12 @@ function memoryStatus(result) {
   return 'sincronizada';
 }
 
+// `scriptsDir` pode ser uma função: o sync do plugin troca a pasta do pacote, então o caminho é resolvido a cada uso.
 function createServices({ python, scriptsDir, memoryRoot, configFile, updatePlugin = false, updateExtension, execute = runFile }) {
   async function run(script, args) {
-    const { stdout } = await execute(python, ['-X', 'utf8', path.join(scriptsDir, script), ...args],
+    const dir = typeof scriptsDir === 'function' ? scriptsDir() : scriptsDir;
+    if (!dir) throw new Error('Scripts do YABook não encontrados');
+    const { stdout } = await execute(python, ['-X', 'utf8', path.join(dir, script), ...args],
       { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true });
     return JSON.parse(stdout);
   }

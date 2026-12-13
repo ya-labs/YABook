@@ -7,10 +7,11 @@ const CREATE_TYPES = ['tarefa', 'issue', 'demanda', 'projeto', 'especificacao'];
 
 function createTasksService({ python, scriptsDir, configFile, run = promisify(execFile) }) {
   async function cli(...args) {
-    if (!scriptsDir) throw new Error('Scripts confiáveis não configurados');
+    const dir = typeof scriptsDir === 'function' ? scriptsDir() : scriptsDir;  // resolvido a cada uso
+    if (!dir) throw new Error('Scripts confiáveis não configurados');
     let stdout;
     try {
-      ({ stdout } = await run(python, ['-X', 'utf8', path.join(scriptsDir, 'yabook_tasks.py'), '--config', configFile, ...args],
+      ({ stdout } = await run(python, ['-X', 'utf8', path.join(dir, 'yabook_tasks.py'), '--config', configFile, ...args],
         { encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024 }));
     } catch (error) {
       // A CLI responde {"error": ...} com saída 1; mostra o motivo em vez da linha de comando.

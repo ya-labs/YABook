@@ -120,3 +120,20 @@ test('componente solicitado durante outra sincronização é executado depois', 
   await second;
   assert.deepEqual(calls, ['memoria', 'tasks']);
 });
+
+test('localiza os scripts a cada execução quando o sync troca a pasta do pacote', async () => {
+  const paths = [];
+  let current = '/plugins/antigo';
+  const execute = async (_, args) => {
+    paths.push(args[2]);
+    return { stdout: '{}' };
+  };
+  const services = createServices({ python: 'python', scriptsDir: () => current, configFile: '/config', execute });
+  await services.tasks();
+  current = '/plugins/novo';
+  await services.tasks();
+  assert.match(paths[0], /antigo/);
+  assert.match(paths[1], /novo/);
+  current = null;
+  await assert.rejects(services.tasks(), /Scripts do YABook não encontrados/);
+});

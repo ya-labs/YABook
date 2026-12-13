@@ -34,3 +34,17 @@ test('criação valida campos, recusa modelo intacto e repassa o erro da CLI', a
   fail = true;
   await assert.rejects(tasks.create(base), /fora do contrato/);
 });
+
+test('resolve os scripts a cada chamada', async () => {
+  let current = '/plugins/a';
+  const used = [];
+  const tasks = createTasksService({ python: 'python', scriptsDir: () => current, configFile: '/config', run: async (_, args) => {
+    used.push(args[2]);
+    return { stdout: '{}' };
+  } });
+  await tasks.cli('show', '@1');
+  current = '/plugins/b';
+  await tasks.cli('show', '@1');
+  assert.match(used[0], /plugins.a/);
+  assert.match(used[1], /plugins.b/);
+});
