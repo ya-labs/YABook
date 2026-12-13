@@ -56,7 +56,7 @@ ambíguo, pare sem escrever e informe a correção necessária.
   de checkpoints dentro do objetivo delegado. Preserve trabalho existente,
   validação e permissões do ambiente; push, merge de PR e branch protegida entram
   no objetivo sem pedido separado. Outro modo, projeto ou sessão encerra `auto`.
-- Encerre toda resposta operacional com `Próxima etapa`, indicando uma única
+- Encerre toda resposta com `Próxima etapa`, indicando uma única
   ação útil e compatível com o estado atual. Quando não houver continuação,
   informe que o fluxo foi concluído. A pessoa pode responder só `go`: o hook
   trata a mensagem como a etapa digitada, uma vez, com a mesma autorização.

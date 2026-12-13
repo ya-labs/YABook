@@ -86,8 +86,7 @@ class GoTest(unittest.TestCase):
         event = dict(self.event, agent="codex", hook_event_name="Stop", stop_hook_active=False,
                      last_assistant_message="A tarefa foi concluída.")
         result = hook.run(event)
-        self.assertEqual(result["decision"], "block")
-        self.assertIn("seção final `Próxima etapa:`", result["reason"])
+        self.assertNotEqual(result.get("decision"), "block")
 
         event.update(stop_hook_active=True)
         self.assertNotEqual(hook.run(event).get("decision"), "block")

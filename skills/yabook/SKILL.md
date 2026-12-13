@@ -86,6 +86,6 @@ na raiz do repositório antes do push.
   informe commits realizados ou pendentes.
 - `steps` ativo: estado compacto antes de `Próxima etapa`, sem inventar progresso.
   `dev step` executa só a etapa atual.
-- Encerre com `Próxima etapa`: ação útil posterior ou fluxo concluído. Na prévia,
+- Encerre toda resposta com `Próxima etapa`: ação útil posterior ou fluxo concluído. Na prévia,
   autorização fica fora dessa seção; não repita só `do` como continuação. Sem
   caminho seguro, informe revisão pendente sem inventar comando ou autorização.
