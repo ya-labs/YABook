@@ -107,9 +107,12 @@ def main():
     retrieve.add_argument("--evidence", action="store_true")
     retrieve.add_argument("--model")
     ev = sub.add_parser("eval", help="Avalia a recuperação do hook com um conjunto de casos (prompt e ids esperados)")
-    ev.add_argument("--cases", required=True, help="JSON: lista de {prompt, esperados, escopo}")
+    ev.add_argument("--cases", required=True, help="JSON: lista de {prompt, esperados, proibidos, escopo, tipo}")
     ev.add_argument("--k", type=int, default=3)
     ev.add_argument("--floor", type=int)
+    ec = sub.add_parser("eval-compare", help="Compara duas saídas do eval: métricas por tipo e casos que mudaram")
+    ec.add_argument("--antes", required=True)
+    ec.add_argument("--depois", required=True)
     us = sub.add_parser("usage", help="Taxa de uso e custo da memória injetada, do log local do hook")
     us.add_argument("--dias", type=int, default=7)
     contract = sub.add_parser("contract-review", help="Registros que citam trechos removidos de um contrato")
@@ -142,6 +145,9 @@ def main():
         from memory_runtime import usage
         cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
         result = usage.evaluate(vault, cases, args.k, usage.FLOOR if args.floor is None else args.floor)
+    elif args.command == "eval-compare":
+        from memory_runtime import usage
+        result = usage.compare(*(json.loads(Path(path).read_text(encoding="utf-8")) for path in (args.antes, args.depois)))
     elif args.command == "usage":
         from memory_runtime import usage
         config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))

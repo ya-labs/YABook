@@ -57,6 +57,39 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(report["recall_k"], 1.0)
         self.assertEqual(report["sem_injecao_ok"], "1/1")
 
+    def test_evaluation_ranks_slices_and_identifies_the_run(self):
+        """#603: acerto por posição, MRR, recortes por tipo e escopo, proibidos, latência e identidade."""
+        cases = CASES + [dict(prompt="Como gerar o apk de homologação?", esperados=["R-apk"], proibidos=["R-sync"], tipo="procedure")]
+        report = usage.evaluate(self.v, cases, k=3)
+        self.assertEqual(report["casos"], 4)
+        self.assertEqual(report["recall_k"], 1.0)
+        self.assertEqual((report["acerto_1"], report["acerto_k"], report["mrr"]), (1.0, 1.0, 1.0))
+        self.assertEqual(report["proibidos_ok"], "1/1")
+        self.assertEqual(sorted(report["por_tipo"]), ["knowledge", "procedure", "sem_injecao"])
+        self.assertEqual(report["por_tipo"]["knowledge"]["casos"], 2)
+        self.assertEqual(list(report["por_escopo"]), ["Pessoa"])
+        self.assertIsNotNone(report["latencia_ms"]["p95"])
+        self.assertGreater(report["tokens_medios"], 0)
+        self.assertEqual(len(report["identidade"]["casos"]), 16)
+        self.assertEqual(report["identidade"]["base"], usage.evaluate(self.v, CASES)["identidade"]["base"])
+        self.assertEqual(report["detalhe"][0]["posicao"], 1)
+
+    def test_compare_lists_cases_that_improved_or_worsened(self):
+        before = usage.evaluate(self.v, CASES, k=3)
+        after = json.loads(json.dumps(before))
+        after["detalhe"][0].update(posicao=None, recebidos=[])
+        after["detalhe"][2].update(recebidos=["R-apk"])
+        after["por_tipo"]["knowledge"]["acerto_1"] = 0.5
+        before["detalhe"][1].update(posicao=2)
+        diff = usage.compare(before, after)
+        self.assertTrue(diff["mesmos_casos"])
+        self.assertEqual([c["prompt"] for c in diff["melhoraram"]], [CASES[1]["prompt"][:60]])
+        self.assertEqual([c["prompt"] for c in diff["pioraram"]], [CASES[0]["prompt"][:60], CASES[2]["prompt"][:60]])
+        self.assertEqual(diff["por_tipo"]["knowledge"]["acerto_1"], -0.5)
+        self.assertEqual(diff["geral"]["mrr"], 0.0)
+        legacy = dict(detalhe=[dict(prompt=CASES[0]["prompt"][:60], recebidos=["R-sync"], esperados=["R-sync"])])
+        self.assertEqual(usage.compare(legacy, before)["pioraram"], [])  # saída antiga, sem posição: sem quebra
+
     def test_used_marks_citations_and_title_terms(self):
         items = [dict(id="R-sync", title="Sincronização do Tasks espera o pull"),
                  dict(id="R-apk", title="APK de homologação copia para a pasta de saída")]
