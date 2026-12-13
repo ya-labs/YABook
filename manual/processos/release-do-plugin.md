@@ -11,7 +11,8 @@ e não usam este fluxo.
    `CHANGELOG.md` e a nova versão nos manifestos do Claude
    (`.claude-plugin/plugin.json`) e do Codex (`.codex-plugin/plugin.json`).
 3. `fix:` sobe o patch; `feat:` sobe o minor; mudança incompatível (`!`) também
-   sobe o minor enquanto a versão for `0.x`.
+   sobe o minor enquanto a versão for `0.x`. `docs:`, `chore:`, `refactor:` e
+   `ci:` não geram release nem entram no changelog.
 4. Mesclar o PR de release cria a tag e a release no GitHub.
 
 PRs de funcionalidade **não** sobem mais a versão à mão. A extensão do VS Code

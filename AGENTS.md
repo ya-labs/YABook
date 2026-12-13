@@ -60,7 +60,7 @@ referências centrais para os contratos, preservando permissões do ambiente.
 Antes de alterar arquivos, valide:
 
 1. Branch atual.
-2. Tipo da alteração solicitada: `feat`, `fix`, `docs`, `chore` ou `refactor`.
+2. Tipo da alteração solicitada: `feat`, `fix`, `docs`, `chore`, `refactor` ou `ci`.
 3. Área afetada, normalmente `docs`.
 4. Existência de issue relacionada, quando aplicável.
 5. Compatibilidade com o fluxo documentado.

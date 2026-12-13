@@ -159,7 +159,11 @@ docs: atualiza padrões rápidos
 feat: adiciona tela de login
 fix: corrige validação do token
 chore: ajusta configuração de build
+ci: exige os checks do CI na main
 ```
+
+Use `ci` para workflows, checks exigidos e proteção de branch; `chore`, para a
+demais manutenção do repositório.
 
 O assunto mantém esse formato. O corpo, separado por linha em branco, documenta
 motivo e alteração realizada. É obrigatório para entregas
