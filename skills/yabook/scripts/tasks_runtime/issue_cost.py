@@ -8,13 +8,16 @@ from __future__ import annotations
 import json
 import statistics
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .estimate import children_by_parent, hours_by_task, task_hours
 from .tokens import FIELDS
 
 TOP = 5
+# Trechos do ciclo: criação da issue, início (Em andamento), PR aberto (validação) e merge (Concluído).
+STEPS = (("ate_inicio", "criada", "inicio"), ("desenvolvimento", "inicio", "revisao"),
+         ("revisao", "revisao", "merge"), ("ciclo", "criada", "merge"))
 
 
 def _lines(path):
@@ -49,6 +52,27 @@ def _median(values):
     return round(statistics.median(values), 2) if values else None
 
 
+def _whole(value):
+    return None if value is None else round(value)
+
+
+def _minutes(start, end):
+    try:
+        delta = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+    except (TypeError, ValueError):
+        return None
+    minutes = delta.total_seconds() / 60
+    return round(minutes) if minutes >= 0 else None
+
+
+def _spread(values):
+    ordered = sorted(value for value in values if value is not None)
+    if not ordered:
+        return dict(n=0, mediana=None, p90=None)
+    return dict(n=len(ordered), mediana=round(statistics.median(ordered)),
+                p90=ordered[min(len(ordered) - 1, int(0.9 * len(ordered)))])
+
+
 def by_issue(store, days=30, today=None):
     """Issues concluídas nos últimos `days` dias, com o custo somado da árvore de cada uma."""
     root = Path(store.root)
@@ -66,13 +90,19 @@ def by_issue(store, days=30, today=None):
     rounds = defaultdict(list)
     for path in (root / "rodadas").glob("*/*.jsonl"):
         rounds[path.parent.name].extend(_lines(path))
-    resumed, concluded = Counter(), {}
+    resumed, concluded, started, review = Counter(), {}, {}, {}
     for path in (root / "eventos").glob("*.jsonl"):
         for item in _lines(path):
-            if item.get("acao") == "retomar" and item.get("tarefa"):
-                resumed[by_number.get(item["tarefa"], item["tarefa"])] += 1
-            elif item.get("acao") == "mover" and item.get("para") == "concluido" and item.get("tarefa"):
-                concluded[item["tarefa"]] = max(concluded.get(item["tarefa"], ""), str(item.get("ts") or ""))
+            target, when = item.get("tarefa"), str(item.get("ts") or "")
+            if item.get("acao") == "retomar" and target:
+                resumed[by_number.get(target, target)] += 1
+            elif item.get("acao") == "mover" and target and when:
+                role = roles.get(item.get("para"))
+                if role == "concluido":
+                    concluded[target] = max(concluded.get(target, ""), when)
+                elif role in ("ativo", "validacao"):  # primeira entrada em cada fase
+                    phase = started if role == "ativo" else review
+                    phase[target] = min(phase.get(target) or when, when)
     rows = []
     for task in data:
         if (not task.get("issue") or task.get("nivel") == "epico" or roles.get(task.get("coluna")) != "concluido"
@@ -85,8 +115,16 @@ def by_issue(store, days=30, today=None):
             horas=round(task_hours(task, own_hours, children, set(), set()), 2),
             tokens=sum(tokens[identifier] for identifier in ids), saida=sum(output[identifier] for identifier in ids),
             rodadas=len(task_rounds), agentes=sorted({item.get("agente") for item in task_rounds if item.get("agente")}),
-            trocas=_switches(task_rounds), retomadas=sum(resumed[identifier] for identifier in ids)))
+            trocas=_switches(task_rounds), retomadas=sum(resumed[identifier] for identifier in ids),
+            tempos=_times(dict(criada=task.get("criada"), inicio=started.get(task["id"]), revisao=review.get(task["id"]),
+                               merge=concluded.get(task["id"])))))
     return summarize(rows)
+
+
+def _times(marks):
+    """Minutos de cada trecho com as duas pontas registradas; fase pulada fica sem valor."""
+    return {name: _minutes(marks.get(start), marks.get(end)) if marks.get(start) and marks.get(end) else None
+            for name, start, end in STEPS}
 
 
 def summarize(rows):
@@ -98,10 +136,11 @@ def summarize(rows):
         issues=len(rows),
         # Medianas só das issues com o dado: tokens existem desde dez/2026 e horas dependem da captura.
         por_size={str(size): dict(n=len(group), horas_mediana=_median([row["horas"] for row in group if row["horas"]]),
-                                  tokens_mediana=_median([row["tokens"] for row in group if row["tokens"]]),
+                                  tokens_mediana=_whole(_median([row["tokens"] for row in group if row["tokens"]])),
                                   com_tokens=sum(1 for row in group if row["tokens"]))
                   for size in sizes for group in [[row for row in rows if row["size"] == size]]},
         trocas=switches, retomadas=sum(row["retomadas"] for row in rows),
         trocas_so_aviso_pct=round(100 * only_notice / switches) if switches else None,
+        tempos={name: _spread([(row.get("tempos") or {}).get(name) for row in rows]) for name, _, _ in STEPS},
         mais_caras=[{key: row[key] for key in ("issue", "numero", "titulo", "horas", "tokens", "rodadas", "agentes", "trocas")}
                     for row in sorted(rows, key=lambda row: -row["tokens"])[:TOP]])

@@ -212,6 +212,14 @@ def render(panel):
     return "\n".join(lines)
 
 
+def _duration(minutes):
+    if minutes is None:
+        return "—"
+    if minutes < 60:
+        return f"{minutes} min"
+    return f"{minutes / 60:.1f} h".replace(".", ",")
+
+
 def issue_lines(issues):
     """Custo por issue concluída no período, de `issue_cost.by_issue`."""
     sizes = "; ".join(f"Size {size}: {group['n']} issues, mediana {_number(group['horas_mediana'])} h e "
@@ -220,7 +228,13 @@ def issue_lines(issues):
     share = issues["trocas_so_aviso_pct"]
     expensive = ", ".join(f"@{row['numero']} {_number(row['tokens'])} tokens, {row['rodadas']} rodadas"
                           for row in issues["mais_caras"]) or "nenhuma"
+    steps = issues.get("tempos") or {}
+    times = "; ".join(f"{label} {_duration(steps[name]['mediana'])} (p90 {_duration(steps[name]['p90'])}, {steps[name]['n']})"
+                      for name, label in (("ciclo", "ciclo"), ("ate_inicio", "até o início"),
+                                          ("desenvolvimento", "início ao PR"), ("revisao", "PR ao merge"))
+                      if steps.get(name, {}).get("n")) or "sem fases registradas"
     return [f"- {issues['issues']} concluídas. {sizes}.",
+            f"- Tempo mediano da issue ao merge: {times}.",
             f"- Trocas de agente: {issues['trocas']}, {issues['retomadas']} com `task retomar`"
             + (f"; {share}% resolvidas só com o aviso." if share is not None else "."),
             f"- Mais caras: {expensive}."]

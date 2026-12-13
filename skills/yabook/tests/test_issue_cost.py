@@ -60,6 +60,19 @@ class IssueCostTest(unittest.TestCase):
         self.assertEqual(result["por_size"]["2"], dict(n=1, horas_mediana=1.0, tokens_mediana=170, com_tokens=1))
         self.assertEqual(issue_cost.by_issue(self.store, 30, today=date(2027, 3, 1))["issues"], 0)
 
+    def test_cycle_steps_in_minutes_skip_missing_phases(self):
+        rows = [dict(size=1, horas=0, tokens=3, retomadas=0, trocas=0, rodadas=0, agentes=[], issue="o/r#1", numero=1, titulo="a",
+                     tempos=issue_cost._times(dict(criada="2026-12-12T10:00:00-03:00", inicio="2026-12-12T10:05:00-03:00",
+                                                   revisao="2026-12-12T10:35:00-03:00", merge="2026-12-12T10:40:00-03:00"))),
+                dict(size=1, horas=0, tokens=4, retomadas=0, trocas=0, rodadas=0, agentes=[], issue="o/r#2", numero=2, titulo="b",
+                     tempos=issue_cost._times(dict(criada="2026-12-12T09:00:00-03:00", merge="2026-12-12T12:00:00-03:00")))]
+        result = issue_cost.summarize(rows)
+        self.assertEqual(result["tempos"]["desenvolvimento"], dict(n=1, mediana=30, p90=30))
+        self.assertEqual(result["tempos"]["ciclo"], dict(n=2, mediana=110, p90=180))
+        self.assertEqual(result["por_size"]["1"]["tokens_mediana"], 4)  # inteiro, sem meio token
+        text = "\n".join(panel.issue_lines(result))
+        self.assertIn("ciclo 1,8 h (p90 3,0 h, 2); até o início 5 min (p90 5 min, 1)", text)
+
     def test_render_shows_issue_block(self):
         issues = issue_cost.summarize([dict(issue="o/r#1", numero=7, titulo="T", size=1, horas=0.5, tokens=2000,
                                             saida=10, rodadas=3, agentes=["claude"], trocas=0, retomadas=0)])

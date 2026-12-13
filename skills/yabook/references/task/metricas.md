@@ -49,4 +49,7 @@ registros de todas as máquinas: horas, tokens e rodadas somados da árvore da
 issue, agentes e trocas de agente ou conversa entre rodadas seguidas. Cada
 `task retomar` conta como troca que o aviso não resolveu sozinho; o resto é a
 parcela de trocas resolvidas só com o aviso. As medianas por Size usam só as
-issues com o dado.
+issues com o dado. O tempo da issue ao merge sai dos eventos do quadro, em
+minutos: da criação ao início (Em andamento), do início ao PR aberto (coluna de
+validação), do PR ao merge (Concluído) e o ciclo inteiro, com mediana e p90.
+Trecho de fase pulada fica fora da amostra.
