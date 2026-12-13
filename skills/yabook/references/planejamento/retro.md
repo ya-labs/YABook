@@ -7,12 +7,29 @@ de um plano.
 
 ## Prévia (`plan retro`)
 
+Para preparar um rascunho local com as fontes disponíveis, execute:
+
+```text
+python <skill>/scripts/yabook_plan_retro.py [--gravar-rascunho]
+```
+
+Na raiz do YABook, rode sem opções para a prévia. Com autorização de escrita,
+`--gravar-rascunho` cria `produto/revisoes/AAAA-MM-DD-retro-rascunho.md` sem
+sobrescrever arquivos. O gerador usa a última marca, PRs integrados e
+`yabook metricas --json`. As avaliações ficam pendentes de revisão humana.
+
+O hook fornece contagens de atrito e regras bloqueadas/liberadas, sem conteúdo
+de contratos ou causa. O rascunho as lista para conferência humana e registra
+duração e tokens estimados (caracteres ÷ 4). No JSON final, `propostas` contém
+só alternativas aprovadas; sua quantidade mede aceitação. Tokens da análise
+humana ficam nas métricas de sessão do Tasks.
+
 1. Leia a marca de cobertura da revisão mais recente em `produto/revisoes/`
    (última PR e data avaliadas). Sem revisão anterior, use a marca inicial do
    [README](../../../../produto/revisoes/README.md).
 2. Liste os PRs integrados depois da marca:
-   `gh pr list --state merged --search "merged:>AAAA-MM-DD" --json number,title,closingIssuesReferences`.
-3. Rode `yabook_metricas.py --dias <dias desde a marca>`, com `--atualizar`, e
+   use o horário de integração do PR da marca para incluir entregas do mesmo dia.
+3. Use os resumos disponíveis em `yabook_metricas.py --dias <dias desde a marca>` e
    as métricas da [linha de base](../../../../produto/planejamento/metricas.md)
    quando a melhoria comparar antes e depois.
    A aderência ao fluxo do painel aponta passos pulados (PR sem issue, issue

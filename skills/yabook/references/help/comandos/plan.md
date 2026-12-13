@@ -33,6 +33,8 @@ $yabook plan [start <versão>|status|next|review|roadmap|brief|retro]
 - `plan roadmap`: propõe milestones, épicos e próximo bloco.
 - `plan brief`: condensa decisões e pendências em texto curto.
 - `plan retro`: revisa pelas métricas se as melhorias entregues funcionam.
+- Para preparar um arquivo de trabalho, `python <skill>/scripts/yabook_plan_retro.py --gravar-rascunho`
+  gera `produto/revisoes/AAAA-MM-DD-retro-rascunho.md` sem alterar a revisão final.
 - `do plan`, `do plan roadmap` e `do plan retro`: gravam o que foi aprovado.
 
 ## Exemplos
