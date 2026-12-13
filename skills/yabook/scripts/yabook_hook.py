@@ -458,6 +458,36 @@ def prompt_grant(text, state, root):
     return state
 
 
+NEXT_STEP = re.compile(r"Pr[oó]xima etapa\**\s*:?\s*\**\s*:?\s*", re.I)
+GO = re.compile(r"^\s*go\s*[.!]?\s*$", re.I)
+# Etapa que é da pessoa (decidir, escolher, aguardar) ou fim de fluxo não tem o que executar.
+STEP_FOR_PERSON = re.compile(r"\b(?:fluxo (?:foi )?conclu|decid|escolh|aguard)", re.I)
+STEP_COMMAND = re.compile(r"^(?:[$/]yabook(?::yabook)?[:,]?\s+)?((?:do|dev|bypass)\b.*)$", re.I | re.S)
+
+
+def next_step(message):
+    """Texto da última Próxima etapa da resposta; é o que um `go` da pessoa executa."""
+    found = list(NEXT_STEP.finditer(message or ""))
+    if not found:
+        return None
+    rest = message[found[-1].end():].strip()
+    step = next((part.strip() for part in re.split(r"\n\s*\n", rest) if part.strip()), "")
+    return step.strip("* ").strip()[:600] or None
+
+
+def expand_go(prompt, state):
+    """`go` sozinho vira a Próxima etapa da última resposta, uma vez; devolve (pedido, aviso)."""
+    if not GO.match(prompt or ""):
+        return prompt, ""
+    step = state.pop("proxima_etapa", None)
+    if not step or STEP_FOR_PERSON.search(step):
+        return "", ("go: não há Próxima etapa executável registrada (%s). Não execute nada; diga isso à pessoa."
+                    % (step or "nenhuma"))
+    command = next((m[1] for code in re.findall(r"`([^`]+)`", step) if (m := STEP_COMMAND.match(code.strip()))), None)
+    notice = "go: execute exatamente a Próxima etapa da resposta anterior, sem ampliar o objetivo: " + step
+    return ("$yabook " + command if command else step), notice
+
+
 def execution_request(text):
     """Pedidos diretos usuais; a skill continua responsável pela intenção e pelo escopo."""
     return bool(re.match(
@@ -1277,7 +1307,7 @@ def run(event):
         parts["regras"] = max(0, len(text) - sum(parts.values()))
         return context(event_name, text, parts=parts)
     if event_name == "UserPromptSubmit":
-        prompt = event.get("prompt", "")
+        prompt, go_notice = expand_go(event.get("prompt", ""), state)
         state = prompt_grant(prompt, state, root)
         if state.get("comandos"):
             record_stats("Comando", 0, comandos=state["comandos"])
@@ -1303,6 +1333,8 @@ def run(event):
         state["learned"] = False  # learn dispensa o pedido do Stop só no próprio turno
         write_json(path, state)
         text = "Estado operacional YABook atualizado; não confundir memória com autorização."
+        if go_notice:
+            text += "\n" + go_notice
         if state.get("read_only"):
             text += (" Comando de prévia: somente leitura, sem persistir propostas ou memória; não execute nem publique."
                      " A manutenção de tarefas (task edit, start, ask, log) continua.")
@@ -1406,6 +1438,14 @@ def run(event):
         notices = "\n".join(line for line in (activated, issue_notice, followed) if line)
         return context(event_name, notices, parts=dict(tarefa=len(notices))) if notices else {}
     if event_name == "Stop":
+        # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
+        step = next_step(event.get("last_assistant_message", ""))
+        if step != state.get("proxima_etapa"):
+            if step:
+                state["proxima_etapa"] = step
+            else:
+                state.pop("proxima_etapa", None)
+            write_json(path, state)
         if state.get("read_only"):
             return {}
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.

@@ -1,0 +1,82 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import yabook_hook as hook
+
+
+class GoTest(unittest.TestCase):
+    """#605: `go` sozinho executa a Próxima etapa da última resposta, uma vez."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.env = patch.dict(os.environ, YABOOK_CONFIG=self.tmp.name + "/config.json", YABOOK_STATE=self.tmp.name + "/sessions",
+                              YABOOK_QUEUE=self.tmp.name + "/queue")
+        self.env.start(); self.addCleanup(self.env.stop)
+        self.git = patch.object(hook, "git", side_effect=lambda cwd, *args: "582-x" if args == ("branch", "--show-current")
+                                else "c1" if args == ("rev-parse", "HEAD") else "")
+        self.git.start(); self.addCleanup(self.git.stop)
+        self.event = dict(session_id="session1", cwd=self.tmp.name)
+
+    def answer(self, text):
+        hook.run(dict(self.event, hook_event_name="Stop", stop_hook_active=False, last_assistant_message=text))
+
+    def say(self, prompt):
+        result = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=prompt))
+        return result["hookSpecificOutput"]["additionalContext"], hook.read_json(hook.state_path(self.event))
+
+    def typed(self, prompt):
+        return hook.prompt_grant(prompt, {}, self.tmp.name)
+
+    def test_next_step_is_the_last_one_in_the_answer(self):
+        text = "Feito.\n\n**Próxima etapa:** antiga\n\nMais texto.\n\n**Próxima etapa:** `do dev ship 605`\n"
+        self.assertEqual(hook.next_step(text), "`do dev ship 605`")
+        self.assertEqual(hook.next_step("Próxima etapa\n\nimplementar a #12 com `do dev ship 12`."),
+                         "implementar a #12 com `do dev ship 12`.")
+        self.assertIsNone(hook.next_step("Sem etapa."))
+
+    def test_go_grants_like_the_typed_command_and_only_once(self):
+        self.answer("Issue aberta.\n\n**Próxima etapa:** implementar e entregar a #605 com `do dev ship 605`.")
+        notice, state = self.say("go")
+        self.assertIn("go: execute exatamente", notice)
+        self.assertIn("do dev ship 605", notice)
+        typed = self.typed("$yabook do dev ship 605")
+        self.assertEqual((state.get("grant"), state.get("merge_requested")), (typed.get("grant"), typed.get("merge_requested")))
+        self.assertIsNotNone(state.get("grant"))
+        notice, state = self.say("Go!")  # já usado: não repete a etapa nem amplia o objetivo
+        self.assertIn("não há Próxima etapa executável", notice)
+        self.assertEqual(state.get("grant"), typed.get("grant"))
+
+    def test_natural_step_becomes_the_request(self):
+        self.answer("**Próxima etapa:** corrigir o teste quebrado do quadro.")
+        notice, state = self.say("go")
+        self.assertIn("corrigir o teste quebrado", notice)
+        self.assertEqual(state["grant"]["kind"], "context")
+
+    def test_person_step_or_finished_flow_grants_nothing(self):
+        for step in ("decidir em qual tarefa lançar as horas.", "fluxo concluído; reinicie a sessão."):
+            self.answer("Pronto.\n\n**Próxima etapa:** " + step)
+            notice, state = self.say("go")
+            self.assertIn("não há Próxima etapa executável", notice)
+            self.assertIsNone(state.get("grant"))
+
+    def test_answer_without_step_clears_the_previous_one(self):
+        self.answer("**Próxima etapa:** `do dev ship 605`")
+        self.answer("Só uma explicação, sem etapa.")
+        notice, state = self.say("go")
+        self.assertIn("não há Próxima etapa executável", notice)
+        self.assertIsNone(state.get("grant"))
+
+    def test_go_with_more_text_is_a_normal_request(self):
+        self.answer("**Próxima etapa:** `do dev ship 605`")
+        notice, state = self.say("go, mas sem merge")
+        self.assertNotIn("go:", notice)
+        self.assertEqual(state.get("proxima_etapa"), "`do dev ship 605`")
+
+
+if __name__ == "__main__":
+    unittest.main()
