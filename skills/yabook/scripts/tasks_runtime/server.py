@@ -342,6 +342,12 @@ class Handler(BaseHTTPRequestHandler):
                 result = estimate.compare(self.board.store)
                 result["regras"] = calibration.rules(self.board.store)
                 return self._send(HTTPStatus.OK, result)
+            if url.path == "/api/revisoes":
+                from . import reviews
+                return self._send(HTTPStatus.OK, reviews.listing(self.board.store))
+            if url.path.startswith("/api/revisao/"):
+                from . import reviews
+                return self._send(HTTPStatus.OK, reviews.detail(self.board.store, unquote(url.path[len("/api/revisao/"):])))
             if url.path == "/api/metricas":
                 return self._send(HTTPStatus.OK, self.board.metrics(query.get("dias", 7), query.get("maquina")))
             if url.path == "/api/historico":

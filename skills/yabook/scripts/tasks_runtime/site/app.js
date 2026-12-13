@@ -1785,6 +1785,85 @@ function activeFilterChips(estado) {
       onclick: remove }, "×")));
 }
 
+const ANALYSIS_TABS = [["metricas", "Métricas"], ["revisoes", "Revisões"]];
+
+function analysisTabsControl() {
+  const current = pref("analises.aba", "metricas");
+  return ANALYSIS_TABS.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao",
+    "aria-pressed": String(key === current),
+    onclick: () => { setPref("analises.aba", key); render(); } }, label));
+}
+
+const REVIEW_GRADES = { funciona: "ok", parcial: "atencao", "sem efeito": "alerta", "não funciona": "alerta", "sem dados": "neutro" };
+
+// Aba Revisões: a última `plan retro`, como foi feita, as issues analisadas (com o card) e o histórico.
+async function renderReviews() {
+  let list;
+  try {
+    list = await api("/api/revisoes");
+  } catch (error) {
+    return emptyState("Revisões indisponíveis", error.message === "Indisponível na cópia estática"
+      ? "As revisões aparecem só no painel local do Tasks." : error.message);
+  }
+  if (!list.revisoes.length) {
+    return emptyState("Nenhuma revisão registrada", "O `do plan retro` grava cada revisão no Tasks com `task revisao gravar`.");
+  }
+  const names = list.revisoes.map((item) => item.nome);
+  const chosen = names.includes(pref("analises.revisao", "")) ? pref("analises.revisao", "") : names[0];
+  const review = await api("/api/revisao/" + encodeURIComponent(chosen));
+  const meta = review.registro, coverage = meta.cobertura || {};
+  const taskLink = (ref, task) => task
+    ? h("button", { class: "link", type: "button", title: "Abrir @" + task.numero + " " + task.titulo, onclick: () => openTask(task.id) },
+      `#${ref.split("#").pop()} · @${task.numero}`)
+    : h("span", { title: "Sem card no Tasks" }, "#" + ref.split("#").pop());
+  const grade = (value) => h("span", { class: "revisao-avaliacao", "data-tom": REVIEW_GRADES[value] || "neutro" }, value);
+  const card = (title, iconName, ...children) => h("section", { class: "metrica-cartao" }, h("h2", {}, icon(iconName), title), ...children);
+  const latest = list.revisoes[0];
+  return h("section", { class: "metricas revisoes" },
+    h("div", { class: "metricas-grade" },
+      card(chosen === latest.nome ? "Última revisão" : "Revisão escolhida", "historico",
+        h("div", { class: "metrica-numeros" },
+          h("div", { class: "metrica-numero" }, h("strong", {}, fmtDate(meta.data)), h("span", {}, "data")),
+          h("div", { class: "metrica-numero" }, h("strong", {}, `#${coverage.de_pr} → #${coverage.ate_pr}`), h("span", {}, "PRs cobertos")),
+          h("div", { class: "metrica-numero" }, h("strong", {}, String((meta.avaliadas || []).length)), h("span", {}, "entregas avaliadas")),
+          h("div", { class: "metrica-numero" }, h("strong", {}, String((meta.propostas || []).length)), h("span", {}, "propostas"))),
+        meta.como_foi ? h("p", { class: "revisao-como-foi" }, meta.como_foi) : null,
+        h("p", { class: "vazio" }, [coverage.de && coverage.ate ? `Período de ${fmtDate(coverage.de)} a ${fmtDate(coverage.ate)}` : "",
+          meta.maquinas?.length ? `máquinas ${meta.maquinas.join(", ")}` : "", meta.agente ? `agente ${meta.agente}` : ""].filter(Boolean).join(" · "))),
+      card("Histórico", "lista",
+        h("ul", { class: "revisao-historico" }, list.revisoes.map((item) => h("li", {},
+          h("button", { type: "button", class: "contexto-opcao", "aria-pressed": String(item.nome === chosen),
+            onclick: () => { setPref("analises.revisao", item.nome); render(); } }, fmtDate(item.data)),
+          h("span", { class: "metrica-valor" }, `#${item.cobertura?.de_pr} → #${item.cobertura?.ate_pr} · `
+            + Object.entries(item.avaliacoes || {}).map(([k, v]) => `${v} ${k}`).join(", ")))))),
+      card("Entregas avaliadas", "tarefa",
+        h("ul", { class: "revisao-lista" }, (meta.avaliadas || []).map((item) => h("li", {},
+          h("div", {}, h("strong", {}, item.entrega), grade(item.avaliacao)),
+          item.issues.length ? h("div", { class: "revisao-issues" }, item.issues.map((ref) => taskLink(ref.issue, ref.tarefa))) : null)))),
+      (meta.propostas || []).length ? card("Propostas", "alvo",
+        h("ul", { class: "revisao-lista" }, meta.propostas.map((item) => h("li", {},
+          h("div", {}, item.titulo), item.issue ? h("div", { class: "revisao-issues" }, taskLink(item.issue, item.tarefa)) : null)))) : null),
+    linkTaskMentions(h("article", { class: "metrica-cartao markdown revisao-documento" }, markdown(review.documento))));
+}
+
+// Menções `@N` a tarefas existentes viram botões que abrem o card; o resto do texto fica igual.
+function linkTaskMentions(root) {
+  const byNumber = new Map((app.estado?.tarefas || []).map((task) => [String(task.numero), task]));
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const found = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (/@\d+/.test(node.nodeValue) && !node.parentElement.closest("code, pre, button, a")) found.push(node);
+  }
+  for (const node of found) {
+    const parts = node.nodeValue.split(/(@\d+)/);
+    node.replaceWith(...parts.filter(Boolean).map((part) => {
+      const task = /^@\d+$/.test(part) && byNumber.get(part.slice(1));
+      return task ? h("button", { class: "link", type: "button", title: "Abrir " + task.titulo, onclick: () => openTask(task.id) }, part) : part;
+    }));
+  }
+  return root;
+}
+
 function boardContextControl() {
   const current = boardContext();
   return BOARD_CONTEXTS.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao",
@@ -2671,10 +2750,11 @@ const VIEWS = {
     },
   },
   metricas: {
-    titulo: "Métricas",
-    descricao: "Tarefas, memória, plugin, tokens e comandos, somados dos resumos diários de cada máquina.",
+    titulo: "Análises",
+    descricao: "Métricas dos resumos diários de cada máquina e as revisões do YABook (plan retro).",
     icone: "grafico",
     async render() {
+      if (pref("analises.aba", "metricas") === "revisoes") return renderReviews();
       const days = pref("metricas.dias", "7");
       const machine = pref("metricas.maquina", "");
       let data;
@@ -2693,7 +2773,8 @@ const VIEWS = {
         const peak = Math.max(1, ...items.map((item) => item.total));
         return h("div", { class: "metrica-lista" }, h("h3", {}, title), items.length
           ? h("ol", {}, items.map((item) => h("li", {},
-            h("span", { class: "metrica-nome", title: item.nome }, item.nome),
+            item.id ? h("button", { class: "link metrica-nome", type: "button", title: "Abrir " + item.nome, onclick: () => openTask(item.id) }, item.nome)
+              : h("span", { class: "metrica-nome", title: item.nome }, item.nome),
             h("span", { class: "metrica-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.round(item.total / peak * 100)}%` })),
             h("span", { class: "metrica-valor" }, num(item.total)))))
           : h("p", { class: "vazio" }, empty || "Nada no período."));
@@ -2746,7 +2827,10 @@ const VIEWS = {
                 stat("cache lido", num(tokens.cache_leitura)), stat("saída", num(tokens.saida)),
                 stat("contexto injetado", tokens.contexto_injetado_pct == null ? "—" : tokens.contexto_injetado_pct.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "%", "Estimativa do contexto injetado sobre a entrada real"),
                 stat("resposta mediana", tokens.resposta && tokens.resposta.mediana != null ? num(tokens.resposta.mediana) : "—", "Caracteres da resposta final; p90 " + (tokens.resposta && tokens.resposta.p90 != null ? num(tokens.resposta.p90) : "—"))),
-              bars("Por tarefa", tokens.por_tarefa.map((item) => ({ nome: (app.estado.tarefas.find((t) => t.id === item.nome) || {}).titulo || item.nome, total: item.total })))),
+              bars("Por tarefa", tokens.por_tarefa.map((item) => {
+                const task = app.estado.tarefas.find((t) => t.id === item.nome);
+                return { nome: task ? task.titulo : item.nome, total: item.total, id: task ? task.id : null };
+              }))),
             card("Comandos", "editar",
               h("div", { class: "metrica-numeros" }, stat("usos", num(comandos.total))),
               bars("Mais usados", comandos.mais_usados, "Nenhum comando $yabook no período.")),
@@ -2759,7 +2843,7 @@ const VIEWS = {
                 .map(([label, t]) => stat(label, duration(t.mediana), `mediana; p90 ${duration(t.p90)} em ${t.n} issues`))) : null,
               h("div", { class: "metrica-numeros" }, ...Object.entries(data.issues.por_size).map(([size, g]) =>
                 stat(`Size ${size}`, g.horas_mediana == null ? "—" : fmtNum(g.horas_mediana) + " h", `${g.n} issues; mediana de ${g.tokens_mediana == null ? "—" : num(g.tokens_mediana)} tokens em ${g.com_tokens} com tokens`))),
-              bars("Mais caras (tokens)", data.issues.mais_caras.map((row) => ({ nome: `@${row.numero} ${row.titulo}`, total: row.tokens })), "Nenhuma issue concluída no período.")) : null));
+              bars("Mais caras (tokens)", data.issues.mais_caras.map((row) => ({ nome: `@${row.numero} ${row.titulo}`, total: row.tokens, id: row.id })), "Nenhuma issue concluída no período.")) : null));
     },
   },
 };
@@ -3047,8 +3131,8 @@ async function render() {
   }
   const context = document.getElementById("contexto"), saved = document.getElementById("filtros-salvos");
   if (context) {
-    context.hidden = name !== "quadro";
-    fill(context, name === "quadro" ? boardContextControl() : []);
+    context.hidden = name !== "quadro" && name !== "metricas";
+    fill(context, name === "quadro" ? boardContextControl() : name === "metricas" ? analysisTabsControl() : []);
   }
   const activeRow = document.getElementById("filtros-ativos");
   if (activeRow) {
