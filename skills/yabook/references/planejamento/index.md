@@ -1,6 +1,7 @@
 # Planejamento YABook
 
-Leia somente a subreferência da rota:
+Leia somente a subreferência da rota. Se a rodada retomar uma tarefa de
+planejamento, carregue também seu [documento compartilhado](documento.md).
 
 | Comando | Referência |
 | --- | --- |

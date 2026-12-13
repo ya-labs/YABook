@@ -8,10 +8,10 @@ Antes da escrita, apresente o escopo final.
 4. Atualize visão, versão, roadmap e decisões.
 5. Registre resumo da sessão com contexto, decisões, pendências e impactos.
 6. Preserve hipóteses como não decididas.
-7. Com tarefa de planejamento: use a anotação "Planejamento" como fonte do
-   resumo, crie a issue com `YABook-Tasks-Origem: @n`, registre o documento com
-   `--ref github:<url>` e reduza a anotação a uma linha que aponta para ele;
-   o repositório passa a ser a fonte.
+7. Com tarefa de planejamento, leia o [documento do Tasks](documento.md)
+   como fonte do resumo. Crie a issue com `YABook-Tasks-Origem: @n` e registre
+   o documento publicado com `--ref github:<url>`. O anexo guarda o contexto
+   da discussão, e o repositório guarda as decisões aprovadas.
 8. Não crie commit.
 
 Estrutura padrão quando não houver equivalente:
