@@ -12,7 +12,10 @@ Sem `do`, `dev ship` apresenta o fluxo e a etapa pendente.
    [contrato](artefatos/contratos.md). Reuse o PR existente.
 3. Acompanhe os checks da revisão a integrar, sem espera inicial e consultando a
    cada 10 segundos. PR sem checks disparados, como o só de documentação, segue
-   para a integração. Corrija e revalide falhas da mudança. Integre após aprovações e checks aplicáveis, conforme a estratégia
+   para a integração. Corrija e revalide falhas da mudança. Depois de atualizar
+   a branch com a base sem conflito, revalide localmente só as áreas tocadas
+   pelos dois lados e deixe a suíte completa aos checks; validação local longa
+   corre em paralelo com eles, nunca antes. Integre após aprovações e checks aplicáveis, conforme a estratégia
    do [repositório](github/pr-release.md). Respeite proteções e revisões exigidas.
 4. Para uma entrega do plugin YABook, sincronize pelo [fluxo gerenciado](sync.md)
    a partir do commit integrado e verifique a revisão, a versão e o estado de
