@@ -566,6 +566,30 @@ def execution_request(text):
         r"limp(?:e|a|ar)|organiz(?:e|a|ar)|sincroniz(?:e|a|ar)|merg(?:e|ear))\b", text, re.I))
 
 
+QUOTED = r"""(?:'[^']*'|"(?:\\.|[^"\\])*")"""
+HEREDOC = re.compile(QUOTED + r"|(?<!<)<<(-?)[ \t]*(['\"]?)([\w.-]+)\2")
+
+
+def strip_heredocs(command):
+    """Remove o corpo dos heredocs: texto citado não é comando (#667)."""
+    out, pos = [], 0
+    while match := HEREDOC.search(command, pos):
+        if not match.group(3):
+            out.append(command[pos:match.end()])
+            pos = match.end()
+            continue
+        start = command.find("\n", match.end())
+        if start < 0:
+            break
+        indent = r"\t*" if match.group(1) else ""
+        end = re.compile("^" + indent + re.escape(match.group(3)) + r"\r?$", re.M).search(command, start + 1)
+        if not end:
+            break
+        out.append(command[pos:start + 1])
+        pos = end.end()
+    return "".join(out) + command[pos:]
+
+
 def command_parts(command):
     try:
         parts = shlex.split(command)
@@ -840,6 +864,7 @@ def inspect_call(event, state, root):
     name = event.get("tool_name", "").split(".")[-1]
     args = event.get("tool_input", {})
     command = args.get("command", args.get("cmd", "")) if isinstance(args, dict) else ""
+    command = strip_heredocs(command) if isinstance(command, str) else command
     parts = command_parts(command)
     grant = state.get("grant") or {}
     authorized = grant.get("root") == root
@@ -882,14 +907,21 @@ def inspect_call(event, state, root):
                 segment.clear()
             else:
                 segment.append(token)
-    for index in [i for i, token in enumerate(spaced) if Path(token).name == "git"]:
-        segment = spaced[index:]
-        for separator in ("&&", "||", ";", "|"):
-            if separator in segment[1:]:
-                segment = segment[:segment.index(separator, 1)]
-        target = root
+    for offset, part in shell_segments(command):
+        words = command_parts(part)
+        index = next((i for i, word in enumerate(words) if Path(word).name == "git"), None)
+        if index is None:
+            continue
+        segment = words[index:]
+        base = command_dir(command, event.get("cwd") or root, offset)
+        if base is None and not auto and any(w in ("switch", "checkout", "reset", "push") for w in segment):
+            return deny("YABook: não foi possível confirmar a pasta do cd para avaliar o Git.")
+        base = base or root
         if "-C" in segment:
-            target = project(segment[segment.index("-C") + 1])
+            pos = segment.index("-C")
+            if pos + 1 < len(segment):
+                base = str(shell_path(segment[pos + 1], base))
+        target = project(base) if base != root else root
         # Auto delega o objetivo inteiro: a rede de segurança vale só fora dele.
         risk = None if auto else dangerous_git(segment, target, state, grant, auto)
         if risk:
@@ -1010,13 +1042,29 @@ def shell_path(value, base=None, windows=None):
     return path if path.is_absolute() or base is None else Path(base) / path
 
 
-CD = re.compile(r"(?:^|[;&|]\s*|\s)cd\s+([^\s;&|]+)\s*(?:&&|;|$)")
+SHELL_SEPARATOR = re.compile(QUOTED + r"|\\.|(&&|\|\||[;|\n])")
 GIT_DIR = re.compile(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)")
+
+
+def shell_segments(command):
+    """Preserva a posição original e ignora separadores dentro de argumentos."""
+    start = 0
+    for match in SHELL_SEPARATOR.finditer(command):
+        if match.group(1):
+            yield start, command[start:match.start()]
+            start = match.end()
+    yield start, command[start:]
 
 
 def command_dir(command, cwd, until=None):
     """Pasta em que o trecho até `until` roda, seguindo `cd x &&` e `cd x;`; None se um cd não resolve."""
-    for match in CD.finditer(command[:until] if until is not None else command):
+    prefix = command[:until]
+    for offset, part in shell_segments(prefix):
+        if prefix.startswith("|", offset + len(part)):
+            continue
+        match = re.fullmatch(r"\s*cd\s+(.+?)\s*", part)
+        if not match:
+            continue
         target = shell_path(match.group(1), cwd)
         if not target.is_dir():
             return None
