@@ -45,3 +45,7 @@ fila. Operações remotas, revisão exigida e proteções continuam valendo.
 
 Informe o PR, o resultado dos checks, o commit integrado e o estado de cada
 instalação aplicável. Se houver um bloqueio externo, identifique a etapa pendente.
+
+"Entregar" (como "sim, entregar a 599") pede a entrega completa, merge incluído.
+Uma `Próxima etapa` de entrega diz a ação ("fazer o squash do #688 e sincronizar
+o plugin"), sem condicioná-la a uma liberação: o `go` da pessoa a autoriza.

@@ -108,6 +108,18 @@ class GoTest(unittest.TestCase):
         self.assertIn("não há Próxima etapa executável", notice)
         self.assertIsNone(state.get("grant"))
 
+    def test_go_on_delivery_step_grants_its_merge(self):
+        # #689: a etapa nomeia o merge, mesmo sem começar por um verbo reconhecido.
+        for step in ("fazer o squash do #688 e sincronizar o plugin.", "Squash do #688 e sync do plugin.",
+                     "sincronizar o plugin depois de integrar o #688.", "entregar a #599."):
+            self.answer("Pronto.\n\n**Próxima etapa:** " + step)
+            _, state = self.say("go")
+            self.assertTrue(state.get("merge_requested"), step)
+            self.assertIn("merge", state["git_actions"]["actions"], step)
+        for step in ("abrir o PR sem merge.", "revisar o PR #688.", "revisar com `dev ship 12` antes do merge."):
+            self.answer("Pronto.\n\n**Próxima etapa:** " + step)
+            self.assertFalse(self.say("go")[1].get("merge_requested"), step)
+
     def test_natural_step_becomes_the_request(self):
         self.answer("**Próxima etapa:** corrigir o teste quebrado do quadro.")
         notice, state = self.say("go")
