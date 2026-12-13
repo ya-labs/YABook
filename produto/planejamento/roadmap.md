@@ -3,6 +3,19 @@
 Este documento registra a sequência aprovada para o ciclo atual. O estado
 operacional de cada entrega permanece no GitHub.
 
+## Ciclo de agentes (planejado)
+
+Planejado em 13/12/2026 ([issue #690](https://github.com/ya-labs/YABook/issues/690),
+[sessão](../sessoes/2026-12-13-agentes-yabook.md)). Objetivo: retomar qualquer
+frente em outro chat, provedor ou máquina sem reexplicar o contexto. Decisões em
+[Agentes YABook e fluxo dinâmico do Tasks](agentes-yabook.md).
+
+1. Registro de agentes `$n` no Tasks, com vínculo ao chat atual.
+2. Lembretes endereçados por agente.
+3. Título do chat com o agente, após verificar a viabilidade.
+
+Visão Agentes, Kanban e avisos ficam para o ciclo seguinte.
+
 ## Ciclo de métricas (planejado)
 
 Planejado em 11/12/2026 ([issue #513](https://github.com/ya-labs/YABook/issues/513),
