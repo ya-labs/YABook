@@ -347,10 +347,14 @@ def command_chain(command):
 
 def prompt_grant(text, state, root):
     # Só comandos explícitos fora de exemplos/citações; memória nunca passa aqui.
+    # Mensagens internas do host não iniciam um novo pedido nem encerram a autorização do turno.
+    if SYSTEM_TURN.match(text or ""):
+        return state
     clean = unquoted_prompt(text)
-    # A prévia vale só para a mensagem que é comando YABook sem `do`; conversa comum
-    # e perguntas não herdam a marca da mensagem anterior.
-    state.update(read_only=False, previews=[], git_actions={}, merge_requested=False)
+    # Concessões executivas valem para a mensagem que as emitiu; a próxima mensagem
+    # precisa autorizar novamente. Isso evita tanto perder `dev ship` deste turno
+    # quanto carregar merge autorizado para uma pergunta posterior.
+    state.update(grant=None, read_only=False, previews=[], git_actions={}, merge_requested=False)
     selector = re.search(r"<command-name>\s*/yabook(?::yabook)?\s*</command-name>.*?<command-args>(.*?)</command-args>",
                          text, re.S | re.I)
     if selector:  # seletor de skills: argumentos em bloco próprio

@@ -178,6 +178,36 @@ class CommandAuthorizationTest(unittest.TestCase):
         self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr merge 618 --disable-auto"))
         self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr view 618"))
 
+    def test_dev_ship_authorizes_pr_merge_in_native_codex_session(self):
+        # Reproduz o prefixo de skill selecionada e a sessão que persiste a concessão.
+        selected = "[$yabook:yabook](C:\\Users\\yoriy\\.codex\\plugins\\cache\\yabook-local\\yabook\\0.22.2\\skills\\yabook\\SKILL.md)"
+        event = dict(hook_event_name="UserPromptSubmit", session_id="dev-ship-643",
+                     cwd=str(self.root), prompt=selected + " do dev ship #643")
+        hook.run(event)
+        state = hook.read_json(hook.state_path(event))
+        self.assertEqual(state["grant"], {"kind": "merge", "root": "feature"})
+        result = hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 643 --squash"}},
+                                   state, "feature")
+        self.assertNotEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
+        # Uma pergunta subsequente limpa a concessão executiva e volta a bloquear.
+        followup = dict(event, prompt="É que estamos usando auto merge, não?")
+        hook.run(followup)
+        state = hook.read_json(hook.state_path(event))
+        self.assertIsNone(state["grant"])
+        result = hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 643 --squash"}},
+                                   state, "feature")
+        self.assertEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
+        # Uma resposta automática do hook não encerra nem revoga o objetivo do turno.
+        hook.run(event)
+        hook.run(dict(event, prompt="<task-notification>contexto interno</task-notification>"))
+        state = hook.read_json(hook.state_path(event))
+        self.assertEqual(state["grant"]["kind"], "merge")
+        result = hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 643 --squash"}},
+                                   state, "feature")
+        self.assertNotEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
     def test_windows_interpreter_still_hits_memory_guard(self):
         root = shlex.quote(str(self.memory))
         for python in ("python.exe", "PYTHON3.EXE", "C:/Python315/python.exe"):

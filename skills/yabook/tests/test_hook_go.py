@@ -70,7 +70,7 @@ class GoTest(unittest.TestCase):
         self.assertIsNotNone(state.get("grant"))
         notice, state = self.say("Go!")  # já usado: não repete a etapa nem amplia o objetivo
         self.assertIn("não há Próxima etapa executável", notice)
-        self.assertEqual(state.get("grant"), typed.get("grant"))
+        self.assertIsNone(state.get("grant"))
 
     def test_natural_step_becomes_the_request(self):
         self.answer("**Próxima etapa:** corrigir o teste quebrado do quadro.")
