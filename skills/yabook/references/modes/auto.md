@@ -34,7 +34,7 @@ em arquivo, definição por área, memória ou repasse para outra sessão.
   além da etapa solicitada nem mude decisões de produto unilateralmente.
 - Interrompa somente diante de decisão indispensável, risco concreto de perder
   trabalho ou aprovação exigida pelo ambiente. Explique o impedimento real.
-- As dispensas valem para travas do método YA LABS; permissões do ambiente,
-  proteções reais de branch e regras locais externas ao método continuam válidas.
+- Subagentes seguem a [delegação restrita](../subagentes.md); permissões e regras
+  externas continuam válidas.
 - Informe mudanças, validações e limitações. Se já houver commits, apresente-os;
   se houver alterações sem commit, sugira a mensagem correspondente.
