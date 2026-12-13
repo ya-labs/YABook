@@ -15,3 +15,9 @@ em outra máquina. Em sessão de prévia (somente leitura) a rodada não é grav
 
 `task retomar <id> [--rodadas N] [--mensagens N]` devolve o card, as rodadas
 recentes e o fim das conversas disponíveis nesta máquina.
+
+No quadro, o card mostra o agente e o estado da conversa mais recente das
+últimas 12 horas (trabalhando, precisa de você, aguardando ou trabalhou) com o
+tempo relativo. A ficha lista as rodadas por conversa e copia o mesmo contexto
+em Markdown. O estado "trabalhando" vem do turno local e só aparece na máquina
+do chat.

@@ -1874,3 +1874,28 @@ tbody tr:hover td { background: var(--tema-sutil); }
   font: inherit; font-size: 15px; line-height: 1; cursor: pointer; border-radius: 0 7px 7px 0; }
 .filtro-ativo-remover:hover { color: var(--tema-texto, var(--texto)); background: color-mix(in oklab, var(--tema-acento, var(--link)) 16%, transparent); }
 .filtro-ativo-remover:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+
+/* Atividade dos agentes: selo no card e conversas na ficha. */
+.estado-trabalhando { --cor-agente: rgb(var(--c-blue)); }
+.estado-precisa-de-voce { --cor-agente: rgb(var(--c-orange)); }
+.estado-aguardando { --cor-agente: rgb(var(--c-purple)); }
+.estado-terminou { --cor-agente: rgb(var(--c-gray)); }
+.agente-ponto { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--cor-agente); }
+.estado-trabalhando .agente-ponto { animation: agente-pulso 1.6s ease-in-out infinite; }
+@keyframes agente-pulso { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cor-agente) 55%, transparent); } 50% { box-shadow: 0 0 0 4px transparent; } }
+.card-selos > .card-agente {
+  display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; min-width: 0;
+  min-height: 24px; padding: 2px 8px; border-radius: 6px; color: var(--texto);
+  background: color-mix(in srgb, var(--cor-agente) 12%, transparent);
+  font-size: 13px; font-weight: 500; line-height: 1.4; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.card-agente-texto { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card-agente-mais { color: var(--texto-2); font-size: 12px; }
+.conversas-agente .conversa-agente { padding: 10px 16px; }
+.conversas-agente > header + .conversa-agente, .conversa-agente + .conversa-agente { border-top: 1px solid var(--borda); }
+.conversa-cabecalho { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.conversa-titulo { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.conversa-rodadas { margin: 6px 0 0; padding: 0 0 0 13px; list-style: none; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; }
+.conversa-proxima { display: flex; align-items: flex-start; gap: 4px; margin-top: 2px; color: var(--texto-2); }
+.conversa-vazia { margin: 6px 0 0 13px; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .estado-trabalhando .agente-ponto { animation: none; } }

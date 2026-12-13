@@ -206,6 +206,36 @@ class RoundsTest(unittest.TestCase):
         remote = next(chat for chat in result["conversas"] if chat["agente"] == "claude")
         self.assertFalse(remote["disponivel"])
 
+    def test_board_activity_groups_chats_and_rounds_by_task(self):
+        other = self.tasks.add("tarefa", "Outra frente", coluna="andamento")["id"]
+        rounds.record(self.store, "casa", self.task, "claude", "chat-a", "", "Primeira.", WHEN)
+        rounds.record(self.store, "casa", self.task, "claude", "chat-a", "", ANSWER, WHEN + datetime.timedelta(minutes=2))
+        rounds.record(self.store, "casa", self.task, "codex", "chat-b", "", "Codex revisou.", WHEN + datetime.timedelta(minutes=3))
+        rounds.record(self.store, "casa", other, "claude", "chat-c", "", "Outra.", WHEN)
+        before = rounds.signature(self.store)
+        capture.prompt(self.cfg, "s1", WHEN + datetime.timedelta(minutes=5), "siga", "claude", "chat-a")
+        self.assertNotEqual(rounds.signature(self.store), before)
+        grouped = rounds.by_task(self.store, WHEN + datetime.timedelta(minutes=6))
+        self.assertEqual([(c["conversa"], c["estado"]) for c in grouped[self.task]],
+                         [("chat-a", "trabalhando"), ("chat-b", "terminou")])
+        self.assertEqual([c["conversa"] for c in grouped[other]], ["chat-c"])
+        history = rounds.task_conversations(self.store, self.task, per_conversation=1)
+        self.assertEqual([c["conversa"] for c in history], ["chat-b", "chat-a"])
+        self.assertEqual(history[1]["rodadas"], [dict(ts=(WHEN + datetime.timedelta(minutes=2)).isoformat(timespec="seconds"),
+                                                      resultado="Implementei o registro de rodadas.",
+                                                      proxima_etapa="rodar a suíte completa.")])
+
+    def test_resume_text_carries_card_rounds_and_local_messages(self):
+        transcript = self.base / "claude.jsonl"
+        transcript.write_text("\n".join([claude_line("user", "faça a fase 1"), claude_line("assistant", ANSWER)]), encoding="utf-8")
+        self.tasks.edit(self.task, dict(proximo_passo="Abrir o PR"))
+        rounds.record(self.store, "casa", self.task, "claude", "chat", str(transcript), ANSWER, WHEN)
+        text = rounds.resume_text(self.store, self.store.get(self.task)["data"])
+        self.assertTrue(text.startswith("# Retomar @1 Retomar entre agentes\n"))
+        self.assertIn("- Próximo passo: Abrir o PR", text)
+        self.assertIn("Claude (casa): Implementei o registro de rodadas. Próxima etapa: rodar a suíte completa.", text)
+        self.assertIn("**Pessoa:** faça a fase 1", text)
+
 
 class HookRoundsTest(unittest.TestCase):
     def setUp(self):

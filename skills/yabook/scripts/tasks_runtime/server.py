@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import events, materials, sheet, tree
+from . import events, materials, rounds, sheet, tree
 from .commands import Tasks, today
 
 SITE = Path(__file__).resolve().parent / "site"
@@ -29,6 +29,7 @@ POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
 WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
+ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
 SHELL = ("index.html", "app.css", "app.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
@@ -165,7 +166,15 @@ class Board:
         result["filhos"] = [self.tasks.brief(t, index) for t in children]
         if task["data"].get("tipo") != "pergunta":
             result["horas"] = sheet.recorded_hours_by_task(self.store.root).get(task["data"]["id"], {})
+            result["conversas"] = rounds.task_conversations(self.store, task["data"]["id"])
         return result
+
+    def activity(self):
+        """Conversas de agente recentes por tarefa: estado (trabalhando, terminou...) e última rodada."""
+        return dict(conversas=rounds.by_task(self.store, hours=ACTIVITY_HOURS))
+
+    def resume(self, identifier):
+        return dict(texto=rounds.resume_text(self.store, self.store.get(identifier)["data"]))
 
     def sheet(self, day=None, week=False):
         day = day or today().isoformat()
@@ -312,6 +321,12 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.state())
+            if url.path == "/api/conversas":
+                return self._send(HTTPStatus.OK, self.board.activity())
+            if url.path.startswith("/api/retomar/"):
+                if not self._valid_token():  # traz o fim das transcrições locais
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                return self._send(HTTPStatus.OK, self.board.resume(unquote(url.path[len("/api/retomar/"):])))
             if url.path.startswith("/api/tarefa/"):
                 return self._send(HTTPStatus.OK, self.board.task(unquote(url.path[len("/api/tarefa/"):])))
             if url.path == "/api/ficha":
@@ -385,6 +400,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         from .sync_worker import status
         last, last_ping = self.board.fingerprint(), time.monotonic()
+        last_activity = rounds.signature(self.board.store)
         last_sync = None
         try:
             self.wfile.write(("event: pronto\ndata: %s\n\n" % last).encode())
@@ -400,6 +416,12 @@ class Handler(BaseHTTPRequestHandler):
                 if current != last:
                     last = current
                     self.wfile.write(("event: mudou\ndata: %s\n\n" % current).encode())
+                    self.wfile.flush()
+                    continue
+                activity = rounds.signature(self.board.store)
+                if activity != last_activity:
+                    last_activity = activity
+                    self.wfile.write(b"event: conversas\ndata: \n\n")
                     self.wfile.flush()
                 elif time.monotonic() - last_ping >= PING_SECONDS:
                     last_ping = time.monotonic()
