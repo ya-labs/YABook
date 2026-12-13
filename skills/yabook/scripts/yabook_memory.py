@@ -14,6 +14,15 @@ from memory_runtime.search import search, export_vectors, import_vectors
 from memory_runtime.map import export_map, serve
 
 
+def _authority(weight=None):
+    """Peso do multiplicador de autoridade (#599): argumento, senão `memory_authority` da configuração; 0 é neutro."""
+    from memory_runtime.authority import usage_days
+    config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+    if weight is None:
+        weight = (read_json(config) if config.exists() else {}).get("memory_authority", 0.0)
+    return dict(authority=float(weight or 0), usage=usage_days(config.parent / "hook-stats.jsonl") if weight else None)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, help="Base local da memória")
@@ -95,6 +104,8 @@ def main():
     lookup.add_argument("--kind", action="append", default=[])
     lookup.add_argument("--level", choices=["all", "index", "knowledge", "experience"], default="all")
     lookup.add_argument("--embedding-url", default="http://127.0.0.1:11434/api/embed")
+    lookup.add_argument("--explain", action="store_true", help="Posição em cada busca, fusão, fator de autoridade e campos casados")
+    lookup.add_argument("--autoridade", type=float, help="Peso do multiplicador de autoridade (0 = neutro; padrão da configuração)")
     index = sub.add_parser("index", help="Índice por tipo, projeto e assunto")
     index.add_argument("--scope", action="append", default=[])
     context = sub.add_parser("context", help="Perfil, preferências explícitas e índice inicial")
@@ -104,6 +115,7 @@ def main():
     retrieve.add_argument("query"); retrieve.add_argument("--scope", action="append", default=[])
     retrieve.add_argument("--budget", type=int, default=6000)
     retrieve.add_argument("--experiences", action="store_true")
+    retrieve.add_argument("--autoridade", type=float, help="Peso do multiplicador de autoridade (0 = neutro; padrão da configuração)")
     retrieve.add_argument("--evidence", action="store_true")
     retrieve.add_argument("--model")
     ev = sub.add_parser("eval", help="Avalia a recuperação do hook com um conjunto de casos (prompt e ids esperados)")
@@ -115,6 +127,7 @@ def main():
         sub.add_parser(name, help=text).add_argument("ids", nargs="+")
     ev.add_argument("--k", type=int, default=3)
     ev.add_argument("--floor", type=int)
+    ev.add_argument("--autoridade", type=float, help="Peso do multiplicador de autoridade (0 = neutro; padrão da configuração)")
     ec = sub.add_parser("eval-compare", help="Compara duas saídas do eval: métricas por tipo e casos que mudaram")
     ec.add_argument("--antes", required=True)
     ec.add_argument("--depois", required=True)
@@ -152,7 +165,8 @@ def main():
         cases = json.loads(Path(args.cases).read_text(encoding="utf-8")) if args.cases else harvested.cases(vault.root)
         if not cases:
             raise ValueError("Sem casos: informe --cases ou aprove candidatos com casos-aprovar")
-        result = usage.evaluate(vault, cases, args.k, usage.FLOOR if args.floor is None else args.floor)
+        result = usage.evaluate(vault, cases, args.k, usage.FLOOR if args.floor is None else args.floor,
+                                **_authority(args.autoridade))
     elif args.command == "casos":
         from memory_runtime import cases as harvested
         result = harvested.listing(vault.root)
@@ -174,7 +188,7 @@ def main():
     elif args.command == "retrieve":
         from memory_runtime.retrieval import retrieve
         result = retrieve(vault, args.query, [s.split("/") for s in args.scope], args.budget,
-                          args.experiences, args.evidence, args.model)
+                          args.experiences, args.evidence, args.model, **_authority(args.autoridade))
     elif args.command in ("clean-check", "clean-done"):
         from memory_runtime import maintenance
         config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
@@ -202,7 +216,7 @@ def main():
     elif args.command == "search":
         result = search(vault, args.query, includes=[s.split("/") for s in args.scope], limit=args.limit,
                         budget=args.budget, model=args.model, endpoint=args.embedding_url,
-                        kinds=args.kind, level=args.level)
+                        kinds=args.kind, level=args.level, explain=args.explain, **_authority(args.autoridade))
     elif args.command == "vectors-export":
         result = export_vectors(vault, args.output)
     elif args.command == "vectors-import":
