@@ -33,6 +33,8 @@ class PortabilityTest(unittest.TestCase):
             preview = sync_directory(self.source, self.installed)
             self.assertEqual(preview["changed"], ["assets/yabook-icon.png"])
             result = sync_directory(self.source, self.installed, True)
+            self.assertEqual(result["status"], "updated")
+            self.assertNotIn("hook_review_notice", result)
         self.assertEqual(compare(self.source, self.installed)["status"], "synchronized")
         self.assertTrue(Path(result["previous"]).is_dir())
 

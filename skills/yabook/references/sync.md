@@ -82,5 +82,10 @@ Sem adaptador nativo, prefira o diretório gerenciado e informe requisitos
 de carregamento/reinício do host. Não invente comandos de instalação.
 
 Após sucesso, informe versão/hash e necessidade de abrir nova sessão para usar
-os hooks atualizados. A sessão atual mantém instruções já carregadas.
+os hooks atualizados. A sessão atual mantém instruções já carregadas. Se o
+resultado do adaptador Codex tiver `hook_review_notice`, mostre esse aviso após
+a atualização: ela pode exigir nova revisão; indique Configurações > Hooks no
+Desktop ou `/hooks` no CLI. Não afirme que a revisão está pendente nem altere a
+confiança. Esse campo só aparece após uma atualização efetiva do Codex; não
+apresente o aviso em prévias, syncs sem mudanças ou outros hosts.
 Esta operação atualiza a instalação somente após `do sync`; `bypass` não o substitui.
