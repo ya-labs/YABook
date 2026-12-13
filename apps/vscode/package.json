@@ -291,6 +291,11 @@
           "group": "navigation@1"
         },
         {
+          "command": "yabook.tasks.reiniciar",
+          "when": "view == yabook.ajuda",
+          "group": "navigation@2"
+        },
+        {
           "command": "yabook.comandos.escolher",
           "when": "view == yabook.comandos",
           "group": "navigation@1"
