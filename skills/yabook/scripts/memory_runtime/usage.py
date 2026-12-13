@@ -108,23 +108,123 @@ def _local_day(stamp):
         return ""
 
 
+def _commit():
+    """Commit do código avaliado, quando o plugin roda de um checkout Git."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=5)
+        return out.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _percentile(values, fraction):
+    ordered = sorted(values)
+    return round(ordered[min(len(ordered) - 1, int(fraction * len(ordered)))], 1) if ordered else None
+
+
+def _kind(snapshot, identifier):
+    for collection in ("records", "entities", "groups"):
+        entry = snapshot.get(collection, {}).get(identifier)
+        if entry:
+            return entry.get("kind") or collection
+    return "ausente"
+
+
+def _summary(rows, k):
+    """Métricas de um grupo de casos: por posição, sem injeção e proibidos."""
+    found = [r for r in rows if r["esperados"]]
+    quiet = [r for r in rows if not r["esperados"]]
+    banned = [r for r in rows if r["proibidos"]]
+    mean = lambda values: round(sum(values) / len(values), 2) if values else None
+    hit = lambda r, n: r["posicao"] is not None and r["posicao"] <= n
+    return dict(
+        casos=len(rows),
+        precisao_k=mean([len(set(r["recebidos"][:k]) & set(r["esperados"])) / len(r["recebidos"][:k]) if r["recebidos"] else 0.0
+                         for r in found]),
+        recall_k=mean([len(set(r["recebidos"][:k]) & set(r["esperados"])) / len(r["esperados"]) for r in found]),
+        acerto_1=mean([1.0 if hit(r, 1) else 0.0 for r in found]),
+        acerto_k=mean([1.0 if hit(r, k) else 0.0 for r in found]),
+        mrr=mean([1 / r["posicao"] if r["posicao"] else 0.0 for r in found]),
+        sem_injecao_ok=f"{sum(not r['recebidos'] for r in quiet)}/{len(quiet)}" if quiet else None,
+        proibidos_ok=f"{sum(not r['proibidos_recebidos'] for r in banned)}/{len(banned)}" if banned else None)
+
+
 def evaluate(vault, cases, k=3, floor=FLOOR):
-    """precisão@k, recall@k e acerto dos casos sem injeção esperada, com as opções do hook."""
+    """Avalia a recuperação do hook sobre um conjunto de casos, com as mesmas opções do hook.
+
+    Cada caso: prompt, esperados (ids; vazio = nada deve ser injetado), proibidos (ids superados
+    ou arquivados que não podem aparecer), escopo e tipo opcionais. Mede precisão, recall, acerto
+    no 1º lugar e em k, posição média do primeiro acerto (MRR), latência e tokens entregues,
+    no geral e por tipo de registro e por escopo. A saída identifica casos, base e código."""
+    import hashlib
     from .retrieval import retrieve
-    rows, precisions, recalls, quiet = [], [], [], []
+    snapshot = vault.snapshot(read_only=True)
+    rows = []
     for case in cases:
         scopes = [["Pessoa"]] + ([case["escopo"].split("/")] if case.get("escopo") else [])
+        started = time.perf_counter()
         result = retrieve(vault, case["prompt"], scopes, budget=3500, excerpt=300, other=2, floor=floor)
-        got = [item["id"] for item in result["knowledge"]][:k]
-        wanted = set(case.get("esperados", []))
-        hits = len([i for i in got if i in wanted])
-        row = dict(prompt=case["prompt"][:60], recebidos=got, esperados=sorted(wanted))
-        if wanted:
-            precisions.append(hits / len(got) if got else 0.0)
-            recalls.append(hits / len(wanted))
-        else:
-            quiet.append(not got)
-        rows.append(row)
-    mean = lambda values: round(sum(values) / len(values), 2) if values else None
-    return dict(k=k, floor=floor, casos=len(cases), precisao_k=mean(precisions), recall_k=mean(recalls),
-                sem_injecao_ok=f"{sum(quiet)}/{len(quiet)}" if quiet else None, detalhe=rows)
+        elapsed = (time.perf_counter() - started) * 1000
+        got = [item["id"] for item in result["knowledge"]]
+        wanted = list(dict.fromkeys(case.get("esperados", [])))
+        banned = set(case.get("proibidos", []))
+        position = next((index + 1 for index, item in enumerate(got) if item in wanted), None)
+        kind = case.get("tipo") or (_kind(snapshot, wanted[0]) if wanted else "sem_injecao")
+        injected = result["knowledge"] or result.get("topics")
+        rows.append(dict(prompt=case["prompt"][:60], recebidos=got[:k], esperados=sorted(wanted), posicao=position,
+                         proibidos=sorted(banned), proibidos_recebidos=sorted(banned & set(got)),
+                         tipo=kind, escopo=case.get("escopo") or "Pessoa", ms=round(elapsed, 1),
+                         tokens=len(json.dumps(result, ensure_ascii=False)) // 4 if injected else 0))
+    report = dict(k=k, floor=floor, **_summary(rows, k))
+    times = [r["ms"] for r in rows]
+    tokens = [r["tokens"] for r in rows if r["tokens"]]
+    report.update(
+        latencia_ms=dict(p50=_percentile(times, 0.5), p95=_percentile(times, 0.95)),
+        tokens_medios=round(sum(tokens) / len(tokens)) if tokens else 0,
+        por_tipo={name: _summary([r for r in rows if r["tipo"] == name], k) for name in sorted({r["tipo"] for r in rows})},
+        por_escopo={name: _summary([r for r in rows if r["escopo"] == name], k) for name in sorted({r["escopo"] for r in rows})},
+        identidade=dict(
+            casos=hashlib.sha256(json.dumps(cases, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16],
+            base=result["revision"][:16] if cases else None, codigo=_commit()),
+        detalhe=rows)
+    return report
+
+
+def compare(before, after):
+    """Diferença entre duas avaliações: métricas gerais e por tipo, e os casos que melhoraram ou pioraram.
+
+    Um caso melhora quando o primeiro acerto sobe de posição, quando para de receber proibidos ou,
+    sem esperados, quando deixa de injetar; piora no sentido inverso."""
+    metrics = ("precisao_k", "recall_k", "acerto_1", "acerto_k", "mrr")
+
+    def delta(a, b):
+        return {name: round(b[name] - a[name], 2) for name in metrics if a.get(name) is not None and b.get(name) is not None}
+
+    by_kind = {kind: delta(before.get("por_tipo", {}).get(kind, {}), after.get("por_tipo", {}).get(kind, {}))
+               for kind in sorted(set(before.get("por_tipo", {})) | set(after.get("por_tipo", {})))}
+    p95 = [report.get("latencia_ms", {}).get("p95") for report in (before, after)]
+
+    def rank(row):
+        if row.get("esperados"):
+            return (row.get("posicao") or 999) + (100 if row.get("proibidos_recebidos") else 0)
+        return (1 if row.get("recebidos") else 0) + (100 if row.get("proibidos_recebidos") else 0)
+
+    old = {row["prompt"]: row for row in before.get("detalhe", [])}
+    better, worse = [], []
+    for row in after.get("detalhe", []):
+        previous = old.get(row["prompt"])
+        if previous is None:
+            continue
+        change = dict(prompt=row["prompt"], tipo=row.get("tipo"), antes=previous.get("posicao"), depois=row.get("posicao"))
+        if rank(row) < rank(previous):
+            better.append(change)
+        elif rank(row) > rank(previous):
+            worse.append(change)
+    same_cases = before.get("identidade", {}).get("casos") == after.get("identidade", {}).get("casos")
+    return dict(mesmos_casos=same_cases, geral=delta(before, after), por_tipo=by_kind,
+                latencia_p95_ms=None if None in p95 else round(p95[1] - p95[0], 1),
+                tokens_medios=(after.get("tokens_medios") or 0) - (before.get("tokens_medios") or 0),
+                melhoraram=better, pioraram=worse,
+                identidade=dict(antes=before.get("identidade"), depois=after.get("identidade")))

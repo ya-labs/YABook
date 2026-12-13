@@ -1281,9 +1281,16 @@ do título, que pode errar).
   e tokens por registro útil; `aprendizado` conta propostas aplicadas por agente,
   gatilho, modo (automático ou pedido) e máquina, descartadas e pendentes.
 - `yabook_memory.py --root <base> eval --cases casos.json --k 3`: precisão@k,
-  recall@k e acerto dos prompts sem injeção esperada. Cada caso é
-  `{"prompt": "...", "esperados": ["id"], "escopo": "Org/Projeto"}`; `esperados`
-  vazio exige que nada seja injetado.
+  recall@k, acerto no 1º lugar e em k, posição média do primeiro acerto (MRR),
+  latência p50/p95 e tokens médios entregues, no geral e por tipo de registro e
+  escopo. Cada caso é `{"prompt": "...", "esperados": ["id"], "proibidos": ["id"],
+  "escopo": "Org/Projeto", "tipo": "..."}`; `esperados` vazio exige que nada seja
+  injetado, `proibidos` lista registros superados ou arquivados que não podem
+  aparecer e `tipo` substitui o tipo do primeiro esperado no recorte. A saída
+  identifica o hash dos casos, a revisão da base e o commit do código.
+- `yabook_memory.py --root <base> eval-compare --antes a.json --depois b.json`:
+  diferença das métricas gerais e por tipo, da latência e dos tokens, e os casos
+  que melhoraram ou pioraram. Use antes e depois de mudar a busca ou o ranking.
 - O hook só injeta quando a melhor correspondência atinge a nota mínima
   (`usage.FLOOR`) ou quando um assunto casa por apelido ou gatilho; abaixo disso,
   nada é injetado.
