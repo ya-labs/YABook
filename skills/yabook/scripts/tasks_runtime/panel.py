@@ -57,6 +57,7 @@ def build(rows):
     hook_events, errors, blocks, released = Counter(), Counter(), Counter(), Counter()
     frictions = Counter()
     issues = Counter()
+    issue_size_sync = {}
     latency, context, reply = {}, Counter(), dict(n=0, mediana=0.0, p90=0.0)
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
@@ -93,6 +94,8 @@ def build(rows):
         _sum(released, hook.get("liberados"))
         _sum(frictions, hook.get("atritos"))
         _sum(issues, hook.get("issues"))
+        for source, statuses in (hook.get("issue_size_sync") or {}).items():
+            _sum(issue_size_sync.setdefault(source, Counter()), statuses)
         for name, values in (hook.get("latencia_ms") or {}).items():
             current = latency.setdefault(name, dict(n=0, p50=0.0, p95=0.0))
             count = values.get("n") or 0
@@ -143,6 +146,7 @@ def build(rows):
                                                     frictions["correcao"] + frictions["autocorrecao"])),
                     issues=dict(com_medir=issues["com_medir"], sem_medir=issues["sem_medir"], correcao=issues["correcao"],
                                 taxa_medir=_rate(issues["com_medir"], issues["com_medir"] + issues["sem_medir"])),
+                    issue_size_sync={source: dict(statuses) for source, statuses in sorted(issue_size_sync.items())},
                     latencia_ms={name: dict(n=v["n"], p50=round(v["p50"] / v["n"], 1), p95=round(v["p95"] / v["n"], 1))
                                  for name, v in sorted(latency.items()) if v["n"]},
                     contexto_tokens=sum(context.values()), contexto=_top(context)),
@@ -180,6 +184,14 @@ def _epic_line(epics):
                   desatualizado="desatualizado")
     others = ", ".join(f"{epics[name]} {label}" for name, label in labels.items() if epics.get(name))
     return f"{epics['em_dia']} de {epics['elegiveis']} em dia" + (f" ({others})" if others else "")
+
+
+def _issue_size_sync_line(sources):
+    labels = {"hook_issue_create": "hook", "branch": "branch", "cli_issue_create": "CLI"}
+    states = {"sincronizado": "sincronizados", "pendente": "pendentes", "falhou": "falhas", "erro": "erros"}
+    return "; ".join("%s: %s" % (labels.get(source, source), ", ".join(
+        "%s %s" % (count, states.get(status, status)) for status, count in sorted(counts.items())))
+        for source, counts in sorted(sources.items())) or "nenhum registro"
 
 
 def _quality_line(quality, stale):
@@ -231,6 +243,7 @@ def render(panel):
         f"reconhecidas pelo agente ({'—' if plugin['correcoes']['agente_pct'] is None else str(round(plugin['correcoes']['agente_pct'] * 100)) + '%'}).",
         f"- Issues criadas: {plugin['issues']['com_medir']} com Como medir, {plugin['issues']['sem_medir']} sem, "
         f"{plugin['issues']['correcao']} correções.",
+        f"- Sincronização de Size por caminho: {_issue_size_sync_line(plugin.get('issue_size_sync') or {})}.",
         f"- Contexto injetado: {_number(plugin['contexto_tokens'])} tokens estimados ({_items(plugin['contexto'])}).",
         "",
         "**Tokens**",

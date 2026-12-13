@@ -2942,6 +2942,11 @@ const VIEWS = {
       const { tarefas, memoria, plugin, tokens, comandos } = data;
       const origins = Object.entries(tarefas.origem);
       const latency = Object.entries(plugin.latencia_ms).filter(([name]) => ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"].includes(name));
+      const sizeSyncSources = { hook_issue_create: "hook", branch: "branch", cli_issue_create: "CLI" };
+      const sizeSync = Object.entries(plugin.issue_size_sync || {}).flatMap(([source, states]) =>
+        Object.entries(states).map(([state, total]) => ({
+          nome: `${sizeSyncSources[source] || source} · ${state}`, total,
+        })));
       const learned = memoria.aprendizado;
       app.contagem = data.dias;
       return h("section", { class: "metricas" },
@@ -2981,7 +2986,8 @@ const VIEWS = {
               plugin.issues ? h("div", { class: "metrica-numeros" },
                 stat("issues com Como medir", `${num(plugin.issues.com_medir)}/${num(plugin.issues.com_medir + plugin.issues.sem_medir)}`,
                   "Issues de funcionalidade criadas com a seção Como medir; correções ficam à parte"),
-                stat("correções", num(plugin.issues.correcao))) : null),
+                stat("correções", num(plugin.issues.correcao))) : null,
+              bars("Sincronização de Size por caminho", sizeSync, "Nenhuma sincronização registrada.")),
             card("Tokens", "alvo",
               h("div", { class: "metrica-numeros" }, stat("turnos", num(tokens.turnos)), stat("requisições", num(tokens.requisicoes)),
                 stat("cache lido", num(tokens.cache_leitura)), stat("saída", num(tokens.saida)),

@@ -21,7 +21,9 @@ memória:
   da rodada de outro agente repetido até 3 turnos depois da troca; `acoes_tasks`:
   anexos, anotações, links, vínculos de memória e reestimativas feitos pelo
   agente, por origem (`pedida` quando a mensagem do turno pediu, senão
-  `espontanea`).
+  `espontanea`); `issue_size_sync`: tentativas de copiar o Size do GitHub Project
+  para o card, por caminho de criação (`hook_issue_create`, `branch` ou
+  `cli_issue_create`) e desfecho (`pendente`, `sincronizado`, `falhou` ou `erro`).
 - `contexto`: tokens estimados do contexto injetado, por componente, e sessões.
 - `memoria`: prompts, registros injetados e usados, com o uso por sinal
   (`uso_citado` na resposta, `uso_consulta` pelo id na CLI da memória e

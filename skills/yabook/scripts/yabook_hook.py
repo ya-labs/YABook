@@ -200,11 +200,11 @@ def harvest_case(event, state, command):
         pass
 
 
-def record_stats(event_name, characters, **details):
+def record_stats(event_name, characters, *, config_file=None, **details):
     """Tamanho injetado, resultado e host por evento, para medir custo e diagnosticar falhas.
     Fica só nesta máquina; nunca grava o texto do prompt nem conteúdo da memória."""
     try:
-        path = config_path().parent / "hook-stats.jsonl"
+        path = (Path(config_file).expanduser().resolve().parent if config_file else config_path().parent) / "hook-stats.jsonl"
         if path.exists() and path.stat().st_size > 2_000_000:
             path.replace(path.with_suffix(".jsonl.1"))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1154,8 +1154,9 @@ def worktree_target(command, cwd):
     return str(target) if target and target.is_dir() else None
 
 
-def spawn_background(args):
-    subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+def spawn_background(args, env=None):
+    subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, env=env)
 
 
 TASKS_MERGE_CHECK_INTERVAL = 300
@@ -1199,25 +1200,41 @@ def tasks_work(event, session, command):
         tasks_capture("work", session)
 
 
-def tasks_issue_created(ref, active=None, sleep=time.sleep):
+def tasks_issue_created(ref, active=None, sleep=time.sleep, source="hook_issue_create"):
     """Executa a consulta fora do turno e registra o resultado do worker.
 
     O Size costuma ser definido no Project logo depois da criação: sem ele, tenta de novo algumas vezes."""
     started = time.monotonic()
+    store = tasks_cfg = issueflow = None
     try:
         from tasks_runtime import capture, issueflow
         store, tasks_cfg = capture.open_store(config())
         if store is not None:
-            result = issueflow.register_issue(store, tasks_cfg, ref, active=active)
-            for delay in SIZE_RETRIES:
-                if result.get("size"):
+            result = issueflow.register_issue(store, tasks_cfg, ref, active=active, source=source)
+            attempts = 1
+            for index, delay in enumerate(SIZE_RETRIES):
+                if result.get("status") != "pendente":
                     break
                 sleep(delay)
-                result = issueflow.register_issue(store, tasks_cfg, ref, active=active)
-            record_stats("tasks.issue.create", 0, result="ok", size=bool(result.get("size")),
+                attempts += 1
+                result = issueflow.register_issue(store, tasks_cfg, ref, active=active, source=source,
+                                                  terminal=index == len(SIZE_RETRIES) - 1)
+            record_stats("IssueSizeSync", 0, source=source, status=result.get("status"),
+                         reason=result.get("motivo"), attempts=attempts)
+            record_stats("tasks.issue.create", 0, result="erro" if result.get("status") == "falhou" else "ok",
+                         size=result.get("status") == "sincronizado", source=source,
                          ms=round((time.monotonic() - started) * 1000, 1))
     except Exception as error:
-        record_stats("tasks.issue.create", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        if store is not None and tasks_cfg is not None and issueflow is not None:
+            try:
+                issueflow.record_size_sync(store, tasks_cfg, ref, source,
+                                           dict(status="falhou", motivo=type(error).__name__))
+            except Exception:
+                pass
+        record_stats("IssueSizeSync", 0, source=source, status="erro",
+                     reason=type(error).__name__, attempts=0)
+        record_stats("tasks.issue.create", 0, result="erro", source=source,
+                     error=type(error).__name__ + ": " + str(error)[:160])
 
 
 def tasks_issue_flow(event, session):
@@ -1272,7 +1289,8 @@ def tasks_issue_flow(event, session):
                 if cache.get("parecidas"):
                     notice += (" Títulos parecidos sem issue: " + ", ".join(cache["parecidas"]) +
                                "; se for a mesma tarefa, vincule com task edit --issue e arquive o card novo.")
-                spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref])
+                spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
+                                  "--tasks-source", "hook_issue_create"])
         merge = PR_MERGE.search(command)
         if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede
             script = Path(__file__).with_name("yabook_tasks.py")
@@ -1305,7 +1323,8 @@ def tasks_issue_flow(event, session):
                     parent = store.get(result["id"])["data"].get("pai")
                     if parent and (created or parent == active):
                         notice = (notice + " YABook Tasks: tarefa %s é filha de %s." % (result["id"], parent)).strip()
-                    spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref])
+                    spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
+                                      "--tasks-source", "branch"])
                 else:
                     notice = ("YABook Tasks: não foi possível criar ou avançar a tarefa de %s; "
                               "verifique o acesso à issue e execute task issue --criar após resolver." % ref)
@@ -1818,13 +1837,14 @@ def main(argv=None, stream=None):
         parser.add_argument("--format", choices=["native", "generic"], default="native")
         parser.add_argument("--tasks-created", help=argparse.SUPPRESS)
         parser.add_argument("--tasks-origin", help=argparse.SUPPRESS)
+        parser.add_argument("--tasks-source", help=argparse.SUPPRESS)
         parser.add_argument("--tasks-reconcile-merges", action="store_true", help=argparse.SUPPRESS)
         args = parser.parse_args(argv)
         if args.tasks_reconcile_merges:
             tasks_reconcile_merges()
             return 0
         if args.tasks_created:
-            tasks_issue_created(args.tasks_created, args.tasks_origin)
+            tasks_issue_created(args.tasks_created, args.tasks_origin, source=args.tasks_source or "hook_issue_create")
             return 0
         event = normalize_event(json.load(stream or sys.stdin), args.format)
         started = time.monotonic()

@@ -16,7 +16,8 @@ def day(dia, maquina, **extra):
                hook=dict(eventos={"PreToolUse": 10}, erros={"Stop": 1}, bloqueios={"Size ausente": 2},
                          liberados={"Size ausente": 1}, comandos={"plan": 1, "do dev ship": 2},
                          latencia_ms={"PreToolUse": dict(p50=10, p95=20, n=10)},
-                         acoes_tasks={"anexo": {"pedida": 1, "espontanea": 1}}),
+                         acoes_tasks={"anexo": {"pedida": 1, "espontanea": 1}},
+                         issue_size_sync={"cli_issue_create": {"pendente": 1, "sincronizado": 2}}),
                contexto=dict(tokens=100, componentes={"memoria": 60, "regras": 40}, sessoes=1),
                memoria=dict(prompts=10, prompts_com_memoria=4, injetados=8, usados=2, tokens_injetados=500,
                             aprendizado=dict(aplicadas=3, descartadas=1, por_modo={"automatico": 3},
@@ -44,6 +45,8 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(data["memoria"]["aprendizado"]["por_gatilho"], {"agent": 4, "user": 2})
         self.assertEqual(data["plugin"]["latencia_ms"]["PreToolUse"], dict(n=40, p50=32.5, p95=65.0))
         self.assertEqual(data["plugin"]["bloqueios"], [dict(nome="Size ausente", total=2)])
+        self.assertEqual(data["plugin"]["issue_size_sync"],
+                         {"cli_issue_create": {"pendente": 1, "sincronizado": 2}})
         self.assertEqual(data["tokens"]["por_tarefa"], [dict(nome="issue-x", total=20100, saida=100)])
         self.assertEqual(data["tokens"]["contexto_injetado_pct"], 1.0)
         self.assertEqual(data["tokens"]["resposta"], dict(n=4, mediana=1000, p90=2000))
@@ -63,6 +66,7 @@ class PanelTest(unittest.TestCase):
         self.assertIn("1 pedidas, 1 espontâneas", text)
         self.assertIn("Épicos com contexto: 1 de 5 em dia (3 sem contexto, 1 fora do padrão)", text)
         self.assertIn("Resposta final: mediana 1,0 mil caracteres, p90 2,0 mil (2 respostas)", text)
+        self.assertIn("Sincronização de Size por caminho: CLI: 1 pendentes, 2 sincronizados", text)
         self.assertLess(len(text), 2500)
         self.assertIn("Sem resumos", panel.render(panel.build([])))
 

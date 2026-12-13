@@ -34,6 +34,9 @@ class MetricsTest(unittest.TestCase):
             dict(ts="2026-12-11T10:03:00", event="tasks.stop", result="ok", ms=40.0),
             dict(ts="2026-12-11T10:04:00", event="tasks.stop", result="erro", ms=80.0),
             dict(ts="2026-12-11T10:05:00", event="MemoriaUso", injetados=2, usados=["a"]),
+            dict(ts="2026-12-11T10:06:00", event="IssueSizeSync", source="cli_issue_create", status="pendente"),
+            dict(ts="2026-12-11T10:07:00", event="IssueSizeSync", source="cli_issue_create", status="sincronizado"),
+            dict(ts="2026-12-11T10:08:00", event="IssueSizeSync", source="hook_issue_create", status="falhou"),
             dict(ts="2026-12-10T23:59:00", event="SessionStart", componentes=dict(regras=500), sessao="s0"),
         )
 
@@ -59,6 +62,10 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(summary["hook"]["bloqueios"], {"edição direta em branch protegida": 1})
         self.assertEqual(summary["hook"]["erros"], {"tasks.stop": 1})
         self.assertEqual(summary["hook"]["latencia_ms"]["tasks.stop"]["n"], 2)
+        self.assertEqual(summary["hook"]["issue_size_sync"], {
+            "cli_issue_create": {"pendente": 1, "sincronizado": 1},
+            "hook_issue_create": {"falhou": 1},
+        })
         self.assertEqual(summary["memoria"], dict(prompts=2, prompts_com_memoria=1, injetados=2,
                                                   tokens_injetados=120, usados=1))
         self.assertEqual(summary["contexto"], dict(tokens=160, componentes=dict(memoria=120, regras=40), sessoes=1))

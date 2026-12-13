@@ -324,7 +324,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False)
         return tasks.add("issue", info["title"], **fields)["id"]
 
 
-def register_issue(store, cfg, ref, *, active=None):
+def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", terminal=False):
     """Garante o card e tenta complementar metadados que chegam depois da criação."""
     cache = {}
     created = create_from_issue(store, cfg, ref, cache=cache, active=active)
@@ -343,7 +343,57 @@ def register_issue(store, cfg, ref, *, active=None):
             if tasks.roles().get(current["coluna"]) == "ativo":
                 tasks._start_ancestors(current)
     result = sync_size(store, cfg, canonical, cache=cache)
+    if result.get("status") == "sincronizado":
+        status = "sincronizado"
+    else:
+        status = result.get("status") or "pendente"
+    if status == "pendente" and terminal:
+        status = "falhou"
+    result.update(status=status, origem=source, concluido=status == "sincronizado",
+                  mensagem=size_sync_message(status, result.get("motivo"), canonical))
+    record_size_sync(store, cfg, canonical, source, result)
     return dict(result, criada=created, coluna=store.get(data["id"])["data"]["coluna"])
+
+
+def size_sync_message(status, reason, ref):
+    causes = {
+        "size_indisponivel": "o Size não está disponível ou o Project não pôde ser consultado",
+        "size_manual_divergente": "o Size escolhido manualmente no card difere do Project; alinhe os valores",
+        "worker_indisponivel": "não foi possível iniciar as tentativas automáticas",
+    }
+    if status == "sincronizado":
+        return f"Size do GitHub Project confirmado no card de {ref}."
+    detail = causes.get(reason, "o Size do GitHub Project ainda não foi confirmado no card")
+    if status == "falhou" and reason == "size_manual_divergente":
+        return f"Sincronização do Size de {ref} requer ajuste: {detail}. Depois rode task issue --criar --ref {ref} para confirmar."
+    if status == "falhou":
+        return f"Sincronização do Size de {ref} falhou: {detail}. Confira o Project e rode task issue --criar --ref {ref} para tentar novamente."
+    return f"Sincronização do Size de {ref} pendente: {detail}; novas tentativas estão em andamento."
+
+
+def record_size_sync(store, cfg, ref, source, result):
+    """Registra a pendência e o desfecho no próprio card, sem duplicar avisos de retry."""
+    task = find(store, ref)
+    if task is None:
+        return
+    status = result.get("status")
+    size = result.get("size")
+    reason = result.get("motivo")
+    if status == "sincronizado":
+        note = f"SizeSync[{source}]: Size {size} confirmado no GitHub Project e sincronizado no card."
+    elif status == "falhou":
+        if reason == "size_manual_divergente":
+            note = f"SizeSync[{source}]: o Size manual diverge do Project; alinhe os valores e execute task issue --criar --ref {ref} para confirmar."
+        else:
+            note = f"SizeSync[{source}]: falhou ({reason or 'size_indisponivel'}); confira o Project e execute task issue --criar --ref {ref} para retomar."
+    else:
+        note = f"SizeSync[{source}]: pendente ({reason or 'size_indisponivel'}); novas tentativas automáticas em andamento."
+    previous = task.get("body") or ""
+    marker = f"SizeSync[{source}]:"
+    latest = next((line.rsplit(" — ", 1)[-1].strip() for line in reversed(previous.splitlines()) if marker in line), "")
+    if latest == note or status == "pendente" and latest.startswith(marker) and "pendente" in latest:
+        return
+    Tasks(store, cfg).edit(task["data"]["id"], {}, append=note, expected_revision=task["revision"])
 
 
 def _report_from_pr(info):
@@ -541,11 +591,22 @@ def sync_size(store, cfg, ref, size=None, *, cache=None):
     """Copia o `Size` da issue para a tarefa; tamanho marcado pela pessoa prevalece."""
     task = find(store, ref, cache=cache)
     if task is None:
-        return dict(id=None, ref=ref, motivo="Sem tarefa para a issue")
+        return dict(id=None, ref=ref, motivo="Sem tarefa para a issue", status="falhou")
     data = task["data"]
-    size = size if size is not None else issue_size(ref)
-    if size is None or data.get("size_manual") or data.get("size") == size:
-        return dict(id=data["id"], size=data.get("size"), alterada=False)
+    if size is None:
+        size = issue_size(ref)
+        reason = None if size else "size_indisponivel"
+    else:
+        reason = None
+    if size is None:
+        return dict(id=data["id"], size=data.get("size"), project_size=None, alterada=False,
+                    status="pendente", motivo=reason)
+    if data.get("size_manual") and data.get("size") != size:
+        return dict(id=data["id"], size=data.get("size"), project_size=size, alterada=False,
+                    status="falhou", motivo="size_manual_divergente")
+    if data.get("size") == size:
+        return dict(id=data["id"], size=data.get("size"), project_size=size, alterada=False,
+                    status="sincronizado")
     Tasks(store, cfg).edit(data["id"], dict(size=size), append="Size %d copiado da issue %s." % (size, ref),
                            expected_revision=task["revision"])
-    return dict(id=data["id"], size=size, alterada=True)
+    return dict(id=data["id"], size=size, project_size=size, alterada=True, status="sincronizado")
