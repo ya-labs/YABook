@@ -72,4 +72,7 @@ incremental `metricas/fluxo.json` (números e marcas, sem títulos).
 
 Correções separam as apontadas pela pessoa (`correcao`) das reconhecidas pelo
 agente sem a pessoa ter apontado no turno (`autocorrecao`); a proporção de
-autocorreções mostra se o agente percebe os próprios erros.
+autocorreções mostra se o agente percebe os próprios erros. Correções por 100
+mensagens medem a intervenção da pessoa. Reincidência é a correção parecida com
+outra dos últimos 30 dias, em qualquer sessão, comparada por termos com hash no
+log local `correcoes.jsonl`; reincidência alta indica prevenção que não pegou.

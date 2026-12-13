@@ -42,6 +42,18 @@ class PromptSignalsTest(unittest.TestCase):
         self.assertEqual(friction.self_correction("Errei, você tem razão.", {"turno_correcao": True}), [])
         self.assertEqual(friction.self_correction("Corrigi o erro 500 do relatório.", {}), [])
 
+    def test_recurrence_compares_corrections_across_days_by_hashed_terms(self):
+        import tempfile
+        from datetime import date
+        log = Path(tempfile.mkdtemp()) / "correcoes.jsonl"
+        first = "errou de novo: o relatório de comissão ignora devolução parcial"
+        self.assertEqual(friction.from_correction(first, log, date(2026, 12, 1)), [])
+        self.assertEqual(friction.from_correction("errado, relatório de comissão ignora devolução", log, date(2026, 12, 10)),
+                         ["reincidencia"])
+        self.assertEqual(friction.from_correction("errou de novo, falei isso", log, date(2026, 12, 10)), [])
+        self.assertEqual(friction.from_correction("o relatório de comissão ignora devolução parcial", log, date(2027, 1, 20)), [])
+        self.assertNotIn("comiss", log.read_text(encoding="utf-8"))
+
     def test_reflection_is_asked_only_after_a_correction(self):
         self.assertIn("causa provável", friction.notice(["correcao"]))
         self.assertEqual(friction.notice(["confusao", "pergunta_repetida"]), "")
@@ -84,12 +96,17 @@ class HookSignalsTest(unittest.TestCase):
     def test_daily_summary_and_panel_count_types(self):
         stats = [dict(ts="2026-12-12T10:00:00", event="Atrito", tipo="correcao"),
                  dict(ts="2026-12-12T10:01:00", event="Atrito", tipo="correcao"),
-                 dict(ts="2026-12-12T10:02:00", event="Atrito", tipo="retrabalho_pos_troca")]
+                 dict(ts="2026-12-12T10:02:00", event="Atrito", tipo="retrabalho_pos_troca"),
+                 dict(ts="2026-12-12T10:03:00", event="Atrito", tipo="reincidencia")]
+        stats += [dict(ts="2026-12-12T10:00:00", event="UserPromptSubmit")] * 40
         summary = metrics.summarize(self.home / "dados", "casa", "2026-12-12", stats)
-        self.assertEqual(summary["hook"]["atritos"], {"correcao": 2, "retrabalho_pos_troca": 1})
+        self.assertEqual(summary["hook"]["atritos"], {"correcao": 2, "reincidencia": 1, "retrabalho_pos_troca": 1})
         built = panel.build([summary])
         self.assertEqual(built["plugin"]["atritos"][0], dict(nome="correção", total=2))
         self.assertIn("Atritos: correção (2), retrabalho após troca de agente (1).", panel.render(built))
+        fixes = built["plugin"]["correcoes"]
+        self.assertEqual((fixes["reincidencias"], fixes["reincidencia_pct"], fixes["por_100_mensagens"]), (1, 0.5, 5.0))
+        self.assertIn("5.0 por 100 mensagens; 1 reincidências (50%)", panel.render(built))
 
 
 class SwitchReworkTest(unittest.TestCase):

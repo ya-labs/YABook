@@ -140,8 +140,12 @@ def build(rows):
         plugin=dict(eventos=sum(hook_events.values()), erros=sum(errors.values()),
                     bloqueios=_top(blocks), liberados=_top(released),
                     atritos=[dict(item, nome=LABELS.get(item["nome"], item["nome"]))
-                             for item in _top(Counter({k: v for k, v in frictions.items() if k != "autocorrecao"}), 6)],
+                             for item in _top(Counter({k: v for k, v in frictions.items() if k not in ("autocorrecao", "reincidencia")}), 6)],
                     correcoes=dict(pessoa=frictions["correcao"], agente=frictions["autocorrecao"],
+                                   reincidencias=frictions["reincidencia"],
+                                   reincidencia_pct=_rate(frictions["reincidencia"], frictions["correcao"]),
+                                   por_100_mensagens=round(frictions["correcao"] * 100 / hook_events["UserPromptSubmit"], 1)
+                                   if hook_events["UserPromptSubmit"] else None,
                                    agente_pct=_rate(frictions["autocorrecao"],
                                                     frictions["correcao"] + frictions["autocorrecao"])),
                     issues=dict(com_medir=issues["com_medir"], sem_medir=issues["sem_medir"], correcao=issues["correcao"],
@@ -240,7 +244,10 @@ def render(panel):
         f"- Bloqueios: {_items(plugin['bloqueios'])}. Liberados depois: {_items(plugin['liberados'])}.",
         f"- Atritos: {_items(plugin['atritos'])}.",
         f"- Correções: {plugin['correcoes']['pessoa']} apontadas pela pessoa, {plugin['correcoes']['agente']} "
-        f"reconhecidas pelo agente ({'—' if plugin['correcoes']['agente_pct'] is None else str(round(plugin['correcoes']['agente_pct'] * 100)) + '%'}).",
+        f"reconhecidas pelo agente ({'—' if plugin['correcoes']['agente_pct'] is None else str(round(plugin['correcoes']['agente_pct'] * 100)) + '%'}); "
+        f"{plugin['correcoes']['por_100_mensagens'] if plugin['correcoes']['por_100_mensagens'] is not None else '—'} por 100 mensagens; "
+        f"{plugin['correcoes']['reincidencias']} reincidências "
+        f"({'—' if plugin['correcoes']['reincidencia_pct'] is None else str(round(plugin['correcoes']['reincidencia_pct'] * 100)) + '%'}).",
         f"- Issues criadas: {plugin['issues']['com_medir']} com Como medir, {plugin['issues']['sem_medir']} sem, "
         f"{plugin['issues']['correcao']} correções.",
         f"- Sincronização de Size por caminho: {_issue_size_sync_line(plugin.get('issue_size_sync') or {})}.",

@@ -10,12 +10,13 @@ import re
 import unicodedata
 
 TYPES = ("correcao", "confusao", "pergunta_repetida", "comando_refeito", "bloqueio_repetido", "retrabalho_pos_troca",
-         "autocorrecao")
+         "autocorrecao", "reincidencia")
 LABELS = dict(correcao="correção", confusao="explicação não entendida", pergunta_repetida="pergunta repetida",
               comando_refeito="comando refeito igual", bloqueio_repetido="bloqueio repetido",
-              retrabalho_pos_troca="retrabalho após troca de agente", autocorrecao="autocorreção do agente")
+              retrabalho_pos_troca="retrabalho após troca de agente", autocorrecao="autocorreção do agente",
+              reincidencia="reincidência de erro corrigido")
 # Autocorreção não é atrito: o painel a compara com as correções apontadas pela pessoa.
-NOT_FRICTION = {"autocorrecao"}
+NOT_FRICTION = {"autocorrecao", "reincidencia"}  # fora da lista de atritos do painel; reincidência já é correção
 
 # Frases da pessoa que apontam erro do agente; nomes técnicos ("erro 500") não contam.
 CORRECTION = re.compile(
@@ -67,6 +68,38 @@ def from_prompt(prompt, state):
             found.append("pergunta_repetida")
         state["atrito_prompts"] = (previous + [terms])[-PROMPT_MEMORY:]
     return found
+
+
+# Reincidência: correção parecida com outra recente, em qualquer sessão. Palavras de correção não contam,
+# senão toda bronca curta ("errou de novo") pareceria com as outras.
+RECURRENCE_DAYS = 30
+RECURRENCE_MIN_TERMS = 4
+RECURRENCE = 0.5
+CORRECTION_WORDS = {"errou", "errado", "errada", "errados", "erradas", "errando", "erro", "erros", "verdade", "falei",
+                    "disse", "pedi", "funcionou", "funciona", "novo", "mais", "tambem", "isso", "assim", "voce", "agora"}
+
+
+def from_correction(prompt, path, today=None):
+    """Guarda os termos (com hash) da correção num log local e diz se ela repete outra dos últimos 30 dias."""
+    import json
+    from datetime import date, timedelta
+    words = [w for w in re.findall(r"[a-z0-9_-]{4,}", fold(own_text(prompt))) if w not in CORRECTION_WORDS]
+    terms = _terms(" ".join(words))
+    if len(terms) < RECURRENCE_MIN_TERMS:
+        return []
+    today = today or date.today()
+    since = (today - timedelta(days=RECURRENCE_DAYS)).isoformat()
+    try:
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        rows = []
+    rows = [row for row in rows if row.get("dia", "") >= since]
+    current = set(terms)
+    repeated = any(len(current & set(row["termos"])) / len(current | set(row["termos"])) >= RECURRENCE for row in rows)
+    rows.append(dict(dia=today.isoformat(), termos=terms))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows[-500:]), encoding="utf-8")
+    return ["reincidencia"] if repeated else []
 
 
 def from_call(call_key, state, denied_before):
