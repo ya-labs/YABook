@@ -610,8 +610,8 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     const ageTitle = `No status atual há ${age} dia${age === 1 ? "" : "s"}`;
     selos.push(h("span", { class: "card-idade" + (age >= 7 ? " longa" : ""), role: "img", title: ageTitle, "aria-label": ageTitle }, `${age}d`));
   }
-  const agent = agentBadge(task);
-  if (agent) avisos.unshift(agent);
+  const agent = agentBadge(task);  // acima do Size: é o que mais muda no card
+  if (agent) lines.push(h("div", { class: "card-selos" }, agent));
   if (selos.length) lines.push(h("div", { class: "card-selos" }, selos));
   if (avisos.length) lines.push(h("div", { class: "card-selos" }, avisos));
   return lines.length ? h("div", { class: "card-meta" }, lines) : null;
