@@ -33,7 +33,9 @@ memória:
   conta, só no resumo de hoje, as propostas pendentes há mais de 7 dias.
 - `tarefas`: eventos, minutos e rodadas do Tasks, e `epicos_contexto`: épicos
   elegíveis por estado do contexto (em dia, ausente, fora do padrão, sem data,
-  desatualizado), só no resumo de hoje.
+  desatualizado), só no resumo de hoje. `lembretes`: criados por origem
+  (agente ou pedido), exibidos no destino, concluídos, mediana de horas até a
+  conclusão e concluídos em até 2 dias da primeira exibição; só contagens.
 - `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
   (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
   por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a

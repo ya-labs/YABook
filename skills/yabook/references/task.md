@@ -7,8 +7,7 @@ separado da memória. Execute `python3 scripts/yabook_tasks.py <serviço>` relat
 
 ## Complementos
 
-Este núcleo basta para consultar e manter tarefas. Leia um complemento só quando
-o assunto surgir:
+O núcleo basta para manter tarefas; leia um complemento quando o assunto surgir:
 
 - [contratos](task/contratos.md): ao preencher `descricao` ou `relatorio_conclusao`.
 - [captura](task/captura.md): em `task capture`, `task retroativo`, troca da
@@ -19,6 +18,7 @@ o assunto surgir:
 - [card](task/card.md): ao registrar informação nova confirmada (anotação,
   anexo, link ou memória vinculada) e na edição pelo site.
 - [épicos](task/epicos.md): no anexo de contexto de épicos e nos avisos do review.
+- [lembretes](task/lembretes.md): em `task lembrete`.
 
 ## Inicialização
 

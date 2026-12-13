@@ -515,7 +515,9 @@ class Tasks:
             if fields:
                 raise ValueError("Registre fatores de estimativa na história ou tarefa de entrega")
             atomic_write(state_path, json.dumps(dict(epico=identifier, desde=now()), ensure_ascii=False) + "\n")
-            return dict(id=identifier, epico=identifier, movida_para=None)
+            result = dict(id=identifier, epico=identifier, movida_para=None)
+            self._reminders(result, identifier)
+            return result
         moved = None
         if role in ("entrada", "pronto"):
             moved = self.edit(task["data"]["id"], dict(fields, coluna=self.first_column("ativo")),
@@ -529,7 +531,17 @@ class Tasks:
         result = dict(id=identifier, movida_para=moved)
         if notice := start_notice(self.store.get(identifier)["data"]):
             result["aviso_estimativa"] = notice
+        self._reminders(result, identifier)
         return result
+
+    def _reminders(self, result, identifier):
+        """Lembretes da tarefa ou do épico iniciado, mostrados com a origem sem trocar o próximo passo."""
+        from . import reminders
+        found = reminders.for_task(self.store.root, reminders.chain_ids(self.store, identifier))
+        if found:
+            reminders.record_shown(self.store.root, self.cfg.get("machine"), found)
+            result["lembretes"] = [reminders.line(item, self.store) for item in found]
+            result["aviso_lembretes"] = reminders.NOTICE
 
     def _question_wait(self, task, *, start_wait=False, next_step=None):
         data = task["data"]
