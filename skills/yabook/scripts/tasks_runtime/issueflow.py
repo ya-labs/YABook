@@ -411,6 +411,43 @@ def verify_project_size(ref, project_id):
     return None
 
 
+def issue_create_measure(command, cwd):
+    """Labels e presença de ## Como medir num `gh issue create`; None se não der para ler o corpo."""
+    from .description import measure_missing
+    try:
+        gh = next(index for index, part in enumerate(command) if Path(part).name in ("gh", "gh.exe"))
+        issue = command.index("issue", gh + 1)
+    except (StopIteration, ValueError):
+        return None
+    if command[issue:issue + 2] != ["issue", "create"]:
+        return None
+    labels, body, args = [], None, iter(command[issue + 2:])
+    for part in args:
+        flag, _, inline = part.partition("=") if part.startswith("--") else (part, "", "")
+        if flag in ("--label", "-l"):
+            labels += [label.strip().casefold() for label in (inline or next(args, "")).split(",") if label.strip()]
+        elif flag in ("--body-file", "-F"):
+            name = inline or next(args, "")
+            path = Path(name) if Path(name).is_absolute() else Path(cwd) / name
+            if name == "-" or not path.is_file():
+                return None
+            body = path.read_text(encoding="utf-8", errors="replace")
+        elif flag in ("--body", "-b"):
+            body = inline or next(args, "")
+    if body is None:
+        return None
+    return dict(correcao="bug" in labels, medir=not measure_missing(body))
+
+
+def create_measure_error(command, cwd):
+    """Issue de funcionalidade sem ## Como medir é barrada antes de criar; correção de bug passa."""
+    info = issue_create_measure(command, cwd)
+    if info is None or info["correcao"] or info["medir"]:
+        return None
+    from .description import MEASURE_RULE
+    return "issue sem a seção ## Como medir. " + MEASURE_RULE + " Para correção, use a label bug."
+
+
 def develop_project_error(command, root):
     """Valida a criação de branch apenas nos repositórios com Project configurado."""
     try:

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import issueflow
+from tasks_runtime import issueflow, metrics, panel
 import yabook_hook
 
 
@@ -48,3 +48,34 @@ class IssueProjectGateTest(unittest.TestCase):
             check.return_value = None
             output = inspect(f"gh issue develop {url} --checkout")
             self.assertNotEqual(output.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
+
+class IssueMeasureTest(unittest.TestCase):
+    """#612: issue de funcionalidade precisa de ## Como medir; correção de bug dispensa; a criação vira contagem."""
+
+    def test_hook_blocks_feature_issue_without_measure_and_counts_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def inspect(command):
+                output = yabook_hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": tmp}, {}, tmp)
+                return (output or {}).get("hookSpecificOutput", {}).get("permissionDecision")
+            base = "## Resumo rápido\n\n- Tarefa: x\n\n## Escopo\n\n- y\n\n## Critérios de aceite\n\n- z\n"
+            Path(tmp, "sem.md").write_text(base, encoding="utf-8")
+            Path(tmp, "com.md").write_text(base + "\n## Como medir\n\n% de lembretes concluídos.\n", encoding="utf-8")
+            Path(tmp, "vazio.md").write_text(base + "\n## Como medir\n\n", encoding="utf-8")
+            self.assertEqual(inspect('cd x && gh issue create --title T --body-file sem.md --label feature'), "deny")
+            self.assertEqual(inspect('gh issue create -t T -F vazio.md'), "deny")
+            self.assertIsNone(inspect('gh issue create --title T --body-file com.md --label feature'))
+            self.assertIsNone(inspect('gh issue create --title T --body-file sem.md --label=bug,backend'))
+            self.assertIsNone(inspect('gh issue create --title T --body-file inexistente.md'))  # sem corpo legível, não barra
+            self.assertIsNone(inspect('gh issue create --title T'))
+            self.assertEqual(issueflow.issue_create_measure(["gh", "issue", "create", "--body", base, "-l", "Bug"], tmp),
+                             dict(correcao=True, medir=False))
+
+    def test_created_issues_are_counted_in_the_summary_and_panel(self):
+        records = [dict(event="IssueCriada", medir=True, correcao=False), dict(event="IssueCriada", medir=False, correcao=False),
+                   dict(event="IssueCriada", medir=False, correcao=True), dict(event="IssueCriada", medir=True, correcao=False)]
+        hook, _, _ = metrics._hook(records)
+        self.assertEqual(hook["issues"], {"com_medir": 2, "sem_medir": 1, "correcao": 1})
+        data = panel.build([dict(dia="2026-12-12", maquina="casa", hook=hook)])
+        self.assertEqual(data["plugin"]["issues"], dict(com_medir=2, sem_medir=1, correcao=1, taxa_medir=0.67))
+        self.assertIn("2 com Como medir, 1 sem, 1 correções", panel.render(data))

@@ -6,6 +6,9 @@ SCOPE = "Escopo"
 ACCEPTANCE = "Critérios de aceite"
 NOTES = "Observações"
 AI_INFO = "Informações para IA"
+MEASURE = "Como medir"
+MEASURE_RULE = ("Issue de funcionalidade leva a seção ## Como medir com o indicador, em uma linha; se o dado ainda não é "
+                "coletado, o escopo inclui registrá-lo no resumo diário de métricas, só com contagens. Correção de bug dispensa.")
 
 SUMMARY_FIELDS = (
     ("Tarefa", "O que precisa ser feito."),
@@ -64,7 +67,7 @@ def description_model(*, package=False):
 def description_help():
     return ("Descrição de tarefas novas em Markdown. Substitua os exemplos por informações da tarefa.\n\n"
             "Modelo de issue:\n\n" + description_model() + "\n\n"
-            "Modelo de issue pacote:\n\n" + description_model(package=True))
+            "Modelo de issue pacote:\n\n" + description_model(package=True) + "\n\n" + MEASURE_RULE)
 
 
 def _sections(text):
@@ -123,3 +126,9 @@ def description_issues(text):
         elif fields and (missing := _missing_fields(body, fields)):
             issues.append(f"preencha em ## {title}: " + ", ".join(missing))
     return issues
+
+
+def measure_missing(text):
+    """Verdadeiro quando o corpo não tem a seção ## Como medir preenchida."""
+    body = _sections(text or "").get(MEASURE.casefold(), [])
+    return not any(_has_text(line) for line in body)

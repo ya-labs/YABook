@@ -90,7 +90,11 @@ Estrutura base:
 ## Critérios de aceite
 
 -
- 
+
+## Como medir
+
+Indicador em uma linha (correção de bug dispensa).
+
 ## Observações
 
 - 
