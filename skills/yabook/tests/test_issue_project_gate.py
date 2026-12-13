@@ -50,6 +50,34 @@ class IssueProjectGateTest(unittest.TestCase):
             self.assertNotEqual(output.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
 
 
+class ChainedProjectPreparationTest(unittest.TestCase):
+    """#696: Project e Size preparados antes, no mesmo comando encadeado por &&, liberam o develop."""
+
+    def test_develop_after_project_and_size_in_the_same_chain(self):
+        url = "https://github.com/ya-labs/YABook/issues/389"
+        add = f"I=$(gh project item-add 4 --owner ya-labs --url {url} --format json --jq .id)"
+        edit = "gh project item-edit --project-id P --id $I --field-id SIZE --single-select-option-id X"
+        develop = "gh issue develop 389 --repo ya-labs/YABook --name 389-x --base main"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(issueflow, "verify_project_size",
+                                                                 return_value="não está no GitHub Project") as check:
+            cfg = Path(tmp) / ".yabook/issue-project.json"
+            cfg.parent.mkdir()
+            cfg.write_text(json.dumps({"project_id": "correct"}), encoding="utf-8")
+
+            def decision(command):
+                output = yabook_hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": command}}, {}, tmp)
+                return output.get("hookSpecificOutput", {}).get("permissionDecision")
+
+            self.assertNotEqual(decision(f"{add} && {edit} && {develop}"), "deny")
+            check.assert_not_called()
+            for command in (develop, f"{add}; {edit}; {develop}", f"{develop} && {add} && {edit}",
+                            f"{add} && {develop}", f"{add.replace('389', '390')} && {edit} && {develop}"):
+                with self.subTest(command=command):
+                    self.assertEqual(decision(command), "deny")
+            message = yabook_hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": develop}}, {}, tmp)
+            self.assertIn("antes do gh issue develop", message["hookSpecificOutput"]["permissionDecisionReason"])
+
+
 class IssueMeasureTest(unittest.TestCase):
     """Issues com e sem ## Como medir passam pela criação e entram nas contagens."""
 
