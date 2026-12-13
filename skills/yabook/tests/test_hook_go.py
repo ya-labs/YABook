@@ -32,12 +32,33 @@ class GoTest(unittest.TestCase):
     def typed(self, prompt):
         return hook.prompt_grant(prompt, {}, self.tmp.name)
 
+    def test_host_recognizes_windows_codex_plugin_path_before_compatibility_alias(self):
+        location = r"C:\Users\agent\.codex\plugins\yabook\skills\yabook\scripts\yabook_hook.py"
+        with patch.object(hook, "__file__", location), patch.dict(
+                os.environ, {"CODEX_HOME": "", "CLAUDECODE": "", "CLAUDE_PLUGIN_ROOT": "plugin-root"}):
+            self.assertEqual(hook.host(), "codex")
+
     def test_next_step_is_the_last_one_in_the_answer(self):
         text = "Feito.\n\n**Próxima etapa:** antiga\n\nMais texto.\n\n**Próxima etapa:** `do dev ship 605`\n"
         self.assertEqual(hook.next_step(text), "`do dev ship 605`")
         self.assertEqual(hook.next_step("Próxima etapa\n\nimplementar a #12 com `do dev ship 12`."),
                          "implementar a #12 com `do dev ship 12`.")
         self.assertIsNone(hook.next_step("Sem etapa."))
+
+    def test_codex_stop_requests_one_continuation_when_next_step_is_missing(self):
+        event = dict(self.event, agent="codex", hook_event_name="Stop", stop_hook_active=False,
+                     last_assistant_message="A tarefa foi concluída.")
+        result = hook.run(event)
+        self.assertEqual(result["decision"], "block")
+        self.assertIn("seção final `Próxima etapa:`", result["reason"])
+
+        event.update(stop_hook_active=True)
+        self.assertNotEqual(hook.run(event).get("decision"), "block")
+
+    def test_codex_stop_accepts_answer_with_next_step(self):
+        result = hook.run(dict(self.event, agent="codex", hook_event_name="Stop", stop_hook_active=False,
+                               last_assistant_message="Pronto.\n\nPróxima etapa: fluxo concluído."))
+        self.assertNotEqual(result.get("decision"), "block")
 
     def test_go_grants_like_the_typed_command_and_only_once(self):
         self.answer("Issue aberta.\n\n**Próxima etapa:** implementar e entregar a #605 com `do dev ship 605`.")

@@ -122,10 +122,10 @@ def host(event=None):
     """Agente que executou o hook: o mesmo hooks.json serve Claude Code e Codex."""
     if event and event.get("agent"):
         return event["agent"]
-    location = str(Path(__file__).resolve())
+    location = str(Path(__file__).resolve()).replace("\\", "/").casefold()
     if "/.codex/" in location or os.environ.get("CODEX_HOME"):
         return "codex"
-    if "claude" in location or os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_PLUGIN_ROOT"):
+    if "/.claude/" in location or os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_PLUGIN_ROOT"):
         return "claude"
     return "unknown"
 
@@ -1537,13 +1537,21 @@ def run(event):
         return context(event_name, notices, parts=dict(tarefa=len(notices))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
-        step = next_step(event.get("last_assistant_message", ""))
+        message = event.get("last_assistant_message", "")
+        step = next_step(message)
         if step != state.get("proxima_etapa"):
             if step:
                 state["proxima_etapa"] = step
             else:
                 state.pop("proxima_etapa", None)
             write_json(path, state)
+        if host(event) == "codex" and not step and not event.get("stop_hook_active"):
+            reason = ("Sua resposta não termina com uma seção `Próxima etapa`. Continue a resposta com "
+                      "uma seção final `Próxima etapa:` e uma única ação útil compatível com o estado atual. "
+                      "Não repita o conteúdo anterior nem invente autorização ou decisão; se o fluxo terminou, "
+                      "informe que foi concluído.")
+            record_stats("Stop", len(reason), result="proxima_etapa_ausente")
+            return {"decision": "block", "reason": reason}
         if state.get("read_only"):
             return {}
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
