@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { test } = require('node:test');
-const { boardServing, stopBoard } = require('../lib/board-server');
+const { boardServing, listener, stopBoard } = require('../lib/board-server');
 
 const board = {
   pid: 123,
@@ -62,4 +62,17 @@ test('a sondagem identifica o estado do quadro e rejeita outra resposta HTTP 200
   assert.equal(await boardServing(server.address().port), true);
   state = { status: 'ok' };
   assert.equal(await boardServing(server.address().port), false);
+});
+
+test('identificação que expira informa o tempo esgotado em vez da linha de comando', async () => {
+  const timeout = Object.assign(new Error('Command failed: powershell.exe ...'), { killed: true, signal: 'SIGTERM' });
+  await assert.rejects(listener(8765, async (file, args, options) => {
+    assert.ok(options.timeout >= 20000);
+    throw timeout;
+  }), /porta 8765 excedeu 20 s/);
+});
+
+test('identificação preserva outros erros do comando', async () => {
+  const failure = Object.assign(new Error('Command failed: acesso negado'), { code: 5 });
+  await assert.rejects(listener(8765, async () => { throw failure; }), (error) => error === failure);
 });
