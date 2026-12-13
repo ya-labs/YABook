@@ -40,7 +40,18 @@ referências conforme a autorização ativa, sem criar vínculo fictício.
 ## Critérios de aceite
 
 -
+
+## Como medir
+
+Indicador em uma linha.
 ```
+
+`Como medir` é obrigatório em issue de funcionalidade, inclusive `Size 1`; correção
+de bug (label `bug`) dispensa. Meça só o que muda uma decisão e sai automático. Se
+o dado ainda não é coletado, inclua no `Escopo` o registro no resumo diário de
+métricas, só com contagens, e um critério de aceite de que o indicador aparece no
+`yabook metricas`; se já é coletado, a linha aponta a fonte. O hook barra
+`gh issue create` de funcionalidade sem a seção.
 
 Inclua sempre o bloco `Informações para IA` de `contratos.md`. Use-o somente
 para contexto factual que altere execução ou continuidade.

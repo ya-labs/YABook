@@ -795,6 +795,16 @@ def inspect_call(event, state, root):
                 segment.clear()
             else:
                 segment.append(token)
+    if "issue" in spaced and "create" in spaced:
+        from tasks_runtime.issueflow import create_measure_error
+        segment = []
+        for token in [*spaced, ";"]:
+            if token in ("&&", "||", ";", "|"):
+                if error := create_measure_error(segment, event.get("cwd") or root):
+                    return deny("YABook: " + error)
+                segment.clear()
+            else:
+                segment.append(token)
     for index in [i for i, token in enumerate(spaced) if Path(token).name == "git"]:
         segment = spaced[index:]
         for separator in ("&&", "||", ";", "|"):
@@ -1000,6 +1010,10 @@ def tasks_issue_flow(event, session):
             response = event.get("tool_response")
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
             created = list(dict.fromkeys(ISSUE_URL.findall(str(output or ""))))
+            measured = created and issueflow.issue_create_measure(
+                command_parts(re.sub(r"(&&|\|\||;|\|)", r" \1 ", command)) or [], cwd)
+            if measured:  # só contagens: se a issue criada trouxe Como medir ou é correção
+                record_stats("IssueCriada", 0, result="ok", **measured)
             # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
             single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
             for repo, number in created:

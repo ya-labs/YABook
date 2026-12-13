@@ -64,6 +64,7 @@ def _hook(records):
     latencia = defaultdict(list)
     componentes, sessoes = Counter(), set()
     memoria = Counter()
+    issues = Counter()
     origens = defaultdict(Counter)
     for item in records:
         name = item.get("event") or "?"
@@ -98,8 +99,10 @@ def _hook(records):
             memoria["usados"] += len(item.get("usados") or [])
             for signal, count in (item.get("sinais") or {}).items():
                 memoria["uso_" + signal] += count
+        elif name == "IssueCriada":  # #612: issues de funcionalidade com e sem Como medir; correção à parte
+            issues["correcao" if item.get("correcao") else "com_medir" if item.get("medir") else "sem_medir"] += 1
     hook = dict(eventos=dict(eventos), erros=dict(erros), bloqueios=dict(bloqueios), liberados=dict(liberados),
-                comandos=dict(comandos), atritos=dict(atritos), acoes_tasks={kind: dict(count) for kind, count in sorted(origens.items())},
+                comandos=dict(comandos), atritos=dict(atritos), issues=dict(issues), acoes_tasks={kind: dict(count) for kind, count in sorted(origens.items())},
                 latencia_ms={name: dict(p50=_percentile(values, .5), p95=_percentile(values, .95), n=len(values))
                              for name, values in sorted(latencia.items())})
     contexto = dict(tokens=sum(componentes.values()), componentes=dict(componentes), sessoes=len(sessoes))
