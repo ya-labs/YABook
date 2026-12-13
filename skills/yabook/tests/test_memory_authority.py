@@ -21,21 +21,11 @@ class AuthorityFactorTest(unittest.TestCase):
         preference = dict(id="p", state="confirmed", kind="preference")
         self.assertEqual(authority.factor(hypothesis, 0), 1.0)
         self.assertEqual(authority.factor(hypothesis, 1), 0.8)
-        self.assertEqual(authority.factor(preference, 1, {"p": 3}), round(1.1 * 1.18, 4))
-        self.assertEqual(authority.factor(preference, 1, {"p": 50}), round(1.1 * 1.3, 4))  # uso com teto de 5 dias
-        self.assertEqual(authority.factor(preference, 10, {"p": 5}), authority.HIGH)
+        self.assertEqual(authority.factor(preference, 1, {"p": 0.5}), 1.1)  # importância neutra
+        self.assertEqual(authority.factor(preference, 1, {"p": 1.0}), round(1.1 * 1.3, 4))
+        self.assertEqual(authority.factor(preference, 10, {"p": 1.0}), authority.HIGH)
         self.assertEqual(authority.factor(hypothesis, 10), authority.LOW)
-
-    def test_usage_counts_distinct_days(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "hook-stats.jsonl"
-            rows = [dict(ts="2026-12-10T10:00:00", event="MemoriaUso", usados=["a", "b"]),
-                    dict(ts="2026-12-10T11:00:00", event="MemoriaUso", usados=["a"]),
-                    dict(ts="2026-12-11T09:00:00", event="MemoriaUso", usados=["a"]),
-                    dict(ts="2026-12-11T09:00:00", event="UserPromptSubmit", ids=["c"])]
-            path.write_text("\n".join(json.dumps(r) for r in rows) + "\nnão é json\n", encoding="utf-8")
-            self.assertEqual(authority.usage_days(path), {"a": 2, "b": 1})
-            self.assertEqual(authority.usage_days(Path(tmp) / "ausente.jsonl"), {})
+        self.assertEqual(authority.factor(preference, 1, {"p": 0}), authority.LOW)  # marcado como errado (#600)
 
 
 class AuthorityRankingTest(unittest.TestCase):

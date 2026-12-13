@@ -3,6 +3,7 @@ import glob
 import re
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 
 from .core import read_json, snapshot_entries, stale_groups, write_json
 
@@ -102,12 +103,26 @@ def diagnose(vault, cfg):
         if any(not portable(e) for e in entry.get("evidence", [])):
             evidence.append(entry["id"])
     judgment = dict(old_proposals=sorted(proposals), old_hypotheses=sorted(hypotheses),
-                    single_word_triggers=sorted(triggers), evidence_elsewhere=sorted(evidence))
+                    single_word_triggers=sorted(triggers), evidence_elsewhere=sorted(evidence),
+                    **_feedback(vault))
     return dict(status(vault, cfg, snapshot),
                 totals={k: len(v) for k, v in dict(found, **judgment).items()},
                 # Mecânico: encaixar em grupo e revisar resumo. Julgamento: decidir antes de mudar.
                 mechanical={k: v[:LIMIT] for k, v in found.items()},
                 judgment={k: v[:LIMIT] for k, v in judgment.items()})
+
+
+RARELY_USEFUL, MIN_DELIVERIES = 0.2, 4
+
+
+def _feedback(vault, stats=None):
+    """Retorno de uso (#600): marcados como errado/desatualizado e entregues muito sem uso, para julgar."""
+    from . import importance
+    stats = stats or Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).parent / "hook-stats.jsonl"
+    rows = importance.table(vault, stats, limit=10**6)
+    return dict(marked_stale=sorted(r["id"] for r in rows if r["marca"] in importance.LOW_MARKS),
+                rarely_useful=sorted(r["id"] for r in rows if r["marca"] is None and r["importancia"] <= RARELY_USEFUL
+                                     and r["entregas"] >= MIN_DELIVERIES))
 
 
 LOCAL_REPORT = re.compile(r"rollout_summaries/|(?:^|/)sessions?/|\.jsonl\b|^(?:/home/|/Users/|/tmp/|~/|[A-Za-z]:\\)")
