@@ -14,13 +14,18 @@ from memory_runtime.search import search, export_vectors, import_vectors
 from memory_runtime.map import export_map, serve
 
 
-def _authority(weight=None):
-    """Peso do multiplicador de autoridade (#599): argumento, senão `memory_authority` da configuração; 0 é neutro."""
-    from memory_runtime.authority import usage_days
-    config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+def _stats_path():
+    return Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).parent / "hook-stats.jsonl"
+
+
+def _authority(vault, weight=None):
+    """Peso do multiplicador de autoridade (#599): argumento, senão `memory_authority` da configuração; 0 é neutro.
+    O fator de uso vem da importância de cada registro (#600)."""
+    from memory_runtime import importance
+    config = _stats_path().parent / "config.json"
     if weight is None:
         weight = (read_json(config) if config.exists() else {}).get("memory_authority", 0.0)
-    return dict(authority=float(weight or 0), usage=usage_days(config.parent / "hook-stats.jsonl") if weight else None)
+    return dict(authority=float(weight or 0), usage=importance.values(vault, _stats_path()) if weight else None)
 
 
 def main():
@@ -131,6 +136,12 @@ def main():
     ec = sub.add_parser("eval-compare", help="Compara duas saídas do eval: métricas por tipo e casos que mudaram")
     ec.add_argument("--antes", required=True)
     ec.add_argument("--depois", required=True)
+    imp = sub.add_parser("importancia", help="Importância por registro a partir das entregas, dos usos e das marcas de retorno")
+    imp.add_argument("ids", nargs="*")
+    imp.add_argument("--limite", type=int, default=20)
+    ret = sub.add_parser("retorno", help="Marca um registro como util, errado ou desatualizado (limpar remove a marca)")
+    ret.add_argument("id")
+    ret.add_argument("--marca", required=True, choices=["util", "errado", "desatualizado", "limpar"])
     us = sub.add_parser("usage", help="Taxa de uso e custo da memória injetada, do log local do hook")
     us.add_argument("--dias", type=int, default=7)
     contract = sub.add_parser("contract-review", help="Registros que citam trechos removidos de um contrato")
@@ -166,7 +177,7 @@ def main():
         if not cases:
             raise ValueError("Sem casos: informe --cases ou aprove candidatos com casos-aprovar")
         result = usage.evaluate(vault, cases, args.k, usage.FLOOR if args.floor is None else args.floor,
-                                **_authority(args.autoridade))
+                                **_authority(vault, args.autoridade))
     elif args.command == "casos":
         from memory_runtime import cases as harvested
         result = harvested.listing(vault.root)
@@ -176,6 +187,14 @@ def main():
     elif args.command == "casos-descartar":
         from memory_runtime import cases as harvested
         result = harvested.discard(vault.root, args.ids)
+    elif args.command == "importancia":
+        from memory_runtime import importance
+        result = dict(registros=importance.table(vault, _stats_path(), args.ids, args.limite))
+    elif args.command == "retorno":
+        from memory_runtime import importance
+        if not any(e.get("id") == args.id for e in all_entries(vault)):
+            raise ValueError("Registro inexistente: " + args.id)
+        result = importance.mark(vault, args.id, args.marca)
     elif args.command == "eval-compare":
         from memory_runtime import usage
         result = usage.compare(*(json.loads(Path(path).read_text(encoding="utf-8")) for path in (args.antes, args.depois)))
@@ -188,7 +207,7 @@ def main():
     elif args.command == "retrieve":
         from memory_runtime.retrieval import retrieve
         result = retrieve(vault, args.query, [s.split("/") for s in args.scope], args.budget,
-                          args.experiences, args.evidence, args.model, **_authority(args.autoridade))
+                          args.experiences, args.evidence, args.model, **_authority(vault, args.autoridade))
     elif args.command in ("clean-check", "clean-done"):
         from memory_runtime import maintenance
         config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
@@ -216,7 +235,7 @@ def main():
     elif args.command == "search":
         result = search(vault, args.query, includes=[s.split("/") for s in args.scope], limit=args.limit,
                         budget=args.budget, model=args.model, endpoint=args.embedding_url,
-                        kinds=args.kind, level=args.level, explain=args.explain, **_authority(args.autoridade))
+                        kinds=args.kind, level=args.level, explain=args.explain, **_authority(vault, args.autoridade))
     elif args.command == "vectors-export":
         result = export_vectors(vault, args.output)
     elif args.command == "vectors-import":

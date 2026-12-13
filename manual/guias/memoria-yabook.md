@@ -1298,13 +1298,22 @@ do título, que pode errar).
   diferença das métricas gerais e por tipo, da latência e dos tokens, e os casos
   que melhoraram ou pioraram. Use antes e depois de mudar a busca ou o ranking.
 - Multiplicador de autoridade: depois da fusão das buscas, o estado (hipótese
-  vale 0,8), o tipo (preferência 1,1; procedimento 1,05) e os dias distintos de
-  uso medido nesta máquina (6% por dia, até 5) viram um fator limitado a
+  vale 0,8), o tipo (preferência 1,1; procedimento 1,05) e a importância do
+  registro (0 → 0,7; neutra → 1; 1 → 1,3) viram um fator limitado a
   [0,55; 1,5], que também pesa na nota que ordena o `retrieve`; o piso de
-  injeção usa a nota bruta. O peso vem de `memory_authority` na configuração ou
+  injeção usa a nota bruta. Registro marcado como errado ou desatualizado vai
+  ao mínimo. O peso vem de `memory_authority` na configuração ou
   de `--autoridade` em `retrieve` e `eval`; o padrão `0` é neutro e mantém o
   ranking. Ligue só depois de o `eval-compare` mostrar ganho sem tipo pior.
   `search --explain` mostra a posição em cada busca, a fusão e o fator.
+- Importância por registro: `importancia [ids]` lista, dos menos aos mais
+  importantes, as entregas e os usos por leitura distinta (dia e host, no log
+  local do hook) e a importância `(usos + 1) / (entregas + 2)`; sem retorno,
+  vale 0,5. `retorno <id> --marca util|errado|desatualizado|limpar` grava a
+  marca só nesta máquina: `errado` e `desatualizado` levam ao mínimo, `util`
+  conta um uso. O `clean-check` lista para julgamento os marcados
+  (`marked_stale`) e os entregues 4 vezes ou mais com importância até 0,2
+  (`rarely_useful`); a detecção de uso é heurística, então nada sai sozinho.
 - O hook só injeta quando a melhor correspondência atinge a nota mínima
   (`usage.FLOOR`) ou quando um assunto casa por apelido ou gatilho; abaixo disso,
   nada é injetado.
