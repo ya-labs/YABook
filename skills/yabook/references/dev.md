@@ -16,6 +16,9 @@ Com YABook Tasks, rode `task start` ao mudar para outra demanda identificada (ge
 fica no épico); branch, PR e merge avançam a tarefa pelo hook, e sem PR use
 `task issue --fase revisao --registro <resumo>`.
 
+Em épicos ou sequências de issues, aplique [delegação a subagentes](subagentes.md)
+quando houver frentes independentes com paralelismo útil.
+
 Em `auto`, implemente, valide e organize commits sem `do` ou checkpoint aprovado.
 Escolha issue, pacote ou ajuste pontual documentado; este dispensa issue/branch.
 Operações remotas dependem do pedido. As travas abaixo valem fora de `auto`.

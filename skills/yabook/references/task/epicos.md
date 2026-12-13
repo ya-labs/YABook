@@ -1,5 +1,9 @@
 # YABook Tasks: contexto de épicos
 
+Para dividir execução entre agentes, siga o padrão de
+[delegação a subagentes](../subagentes.md), considerando dependências e
+conflitos de edição antes de paralelizar.
+
 Leia ao registrar uma decisão de negócio num épico, ao criar ou revisar o anexo
 de contexto e quando `task review` apontar contexto ausente ou antigo.
 

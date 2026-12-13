@@ -1,5 +1,9 @@
 # Modo auto
 
+Ao delegar partes do objetivo a subagentes, aplique os limites de
+[delegação](../subagentes.md): o modo e as autorizações só são herdados dentro
+do escopo delegado, sem alterar as permissões do ambiente.
+
 Ativação explícita: `$yabook mode: auto [objetivo]`. Sem objetivo anexado,
 ative o modo e aguarde uma demanda; a ativação não inicia trabalho por si só.
 Vale para a conversa no projeto atual até selecionar outro modo. Não persista

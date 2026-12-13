@@ -96,6 +96,12 @@ do projeto atual até outro modo, sem persistência ou transferência para sess�
 `mode: work` indica mentoria de implementação. Ele não é o mesmo que o comando
 operacional `$yabook dev`.
 
+Em épicos ou sequências de issues, delegue frentes independentes em paralelo e
+mantenha em sequência as que dependem de outra ou editam os mesmos arquivos.
+O agente principal coordena e revisa a integração. Consulte o [padrão de
+delegação a subagentes](../../skills/yabook/references/subagentes.md), inclusive
+os limites de autorização e de herança do modo `auto`.
+
 ## Rastreabilidade
 
 Toda mudança relevante deve se conectar ao fluxo:
