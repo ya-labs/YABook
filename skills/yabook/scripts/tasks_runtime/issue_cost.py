@@ -111,7 +111,7 @@ def by_issue(store, days=30, today=None):
         ids = _subtree(task, children)
         task_rounds = [item for identifier in ids for item in rounds.get(identifier, [])]
         rows.append(dict(
-            issue=task["issue"][0], numero=task.get("numero"), titulo=task.get("titulo"), size=task.get("size"),
+            id=task["id"], issue=task["issue"][0], numero=task.get("numero"), titulo=task.get("titulo"), size=task.get("size"),
             horas=round(task_hours(task, own_hours, children, set(), set()), 2),
             tokens=sum(tokens[identifier] for identifier in ids), saida=sum(output[identifier] for identifier in ids),
             rodadas=len(task_rounds), agentes=sorted({item.get("agente") for item in task_rounds if item.get("agente")}),
@@ -142,5 +142,5 @@ def summarize(rows):
         trocas=switches, retomadas=sum(row["retomadas"] for row in rows),
         trocas_so_aviso_pct=round(100 * only_notice / switches) if switches else None,
         tempos={name: _spread([(row.get("tempos") or {}).get(name) for row in rows]) for name, _, _ in STEPS},
-        mais_caras=[{key: row[key] for key in ("issue", "numero", "titulo", "horas", "tokens", "rodadas", "agentes", "trocas")}
+        mais_caras=[{key: row.get(key) for key in ("id", "issue", "numero", "titulo", "horas", "tokens", "rodadas", "agentes", "trocas")}
                     for row in sorted(rows, key=lambda row: -row["tokens"])[:TOP]])

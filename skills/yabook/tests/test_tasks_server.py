@@ -184,6 +184,25 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((data["tarefas"]["horas"], data["maquina"]), (2.0, "trabalho"))
         self.assertEqual(self.get_json("/api/metricas?dias=x")[0], 400)
 
+    def test_review_routes_list_and_link_issues_to_cards(self):
+        folder = self.store.root / "revisoes"
+        folder.mkdir()
+        (folder / "2026-12-12-retro.md").write_text("# Revisão de 12/12/2026\n", encoding="utf-8")
+        (folder / "2026-12-12-retro.json").write_text(json.dumps(dict(
+            data="2026-12-12", cobertura=dict(de_pr=390, ate_pr=560),
+            avaliadas=[dict(entrega="Agenda", avaliacao="parcial", issues=["org/app#12", "org/app#99"])],
+            propostas=[dict(titulo="Medir", issue="org/app#12")])), encoding="utf-8")
+        status, data = self.get_json("/api/revisoes")
+        self.assertEqual((status, [row["nome"] for row in data["revisoes"]]), (200, ["2026-12-12-retro"]))
+        self.assertEqual(data["revisoes"][0]["avaliacoes"], {"parcial": 1})
+        status, data = self.get_json("/api/revisao/2026-12-12-retro")
+        issues = data["registro"]["avaliadas"][0]["issues"]
+        self.assertEqual((issues[0]["tarefa"]["id"], issues[1]["tarefa"]), ("issue-agenda-script", None))
+        self.assertEqual(data["registro"]["propostas"][0]["tarefa"]["id"], "issue-agenda-script")
+        self.assertTrue(data["documento"].startswith("# Revisão"))
+        self.assertEqual(self.get_json("/api/revisao/..%2Fconfig")[0], 400)
+        self.assertEqual(self.get_json("/api/revisao/2026-01-01-retro")[0], 404)
+
     def test_rejected_post_reads_the_body_before_answering(self):
         # Fechar o socket com corpo não lido envia RST e o cliente perde o 403.
         body = {"texto": "a" * 500_000}

@@ -51,6 +51,11 @@ def build_parser():
     show.add_argument("id")
     chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
     chats.add_argument("--horas", type=int, default=12)
+    review = sub.add_parser("revisao", help="Revisões do YABook (plan retro) guardadas no Tasks para a tela Análises")
+    review.add_argument("acao", choices=["listar", "ver", "gravar"])
+    review.add_argument("nome", nargs="?", help="AAAA-MM-DD-retro, para ver")
+    review.add_argument("--documento", help="Markdown da revisão, o mesmo de produto/revisoes/")
+    review.add_argument("--registro", help="JSON com data, cobertura, avaliadas e propostas")
     metrics_cmd = sub.add_parser("metricas", help="Resumos diários de métricas por máquina, versionados no Tasks")
     metrics_cmd.add_argument("--dias", type=int, default=7)
     metrics_cmd.add_argument("--maquina", help="Só esta máquina; sem ela, todas")
@@ -299,6 +304,13 @@ def run(args):
     if args.command == "conversas":
         from tasks_runtime import rounds
         return dict(conversas=rounds.chats(store, hours=args.horas))
+    if args.command == "revisao":
+        from tasks_runtime import reviews
+        if args.acao == "gravar":
+            if not (args.documento and args.registro):
+                raise ValueError("Informe --documento e --registro")
+            return reviews.save(store, args.documento, args.registro)
+        return reviews.detail(store, args.nome) if args.acao == "ver" else reviews.listing(store)
     if args.command == "metricas":
         from tasks_runtime import metrics
         written = metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config), force=True,
@@ -548,7 +560,7 @@ def main(argv=None):
               "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar"}
     previews = {"capture", "retroativo", "clean", "dividir-issues"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
-    links_write = args.command == "memorias" and args.acao != "tarefas"
+    links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)

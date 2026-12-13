@@ -53,3 +53,7 @@ issues com o dado. O tempo da issue ao merge sai dos eventos do quadro, em
 minutos: da criação ao início (Em andamento), do início ao PR aberto (coluna de
 validação), do PR ao merge (Concluído) e o ciclo inteiro, com mediana e p90.
 Trecho de fase pulada fica fora da amostra.
+
+A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
+`plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
+lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.

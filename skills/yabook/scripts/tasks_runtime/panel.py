@@ -1,6 +1,6 @@
 """Painel de métricas: soma os resumos diários em Tarefas, Memória, Plugin, Tokens e Comandos.
 
-O mesmo agregado serve ao comando `yabook metricas` e à aba Métricas do quadro.
+O mesmo agregado serve ao comando `yabook metricas` e à aba Métricas da tela Análises.
 Só lê os resumos de `metricas/`; resumo de versão antiga sem um bloco conta como zero.
 """
 from collections import Counter

@@ -14,4 +14,4 @@ python <skill>/scripts/yabook_metricas.py [--dias 7] [--maquina M] [--atualizar]
   no máximo três observações que mudem uma decisão (ex.: latência alta, regra
   que bloqueia e é liberada, memória injetada e pouco usada).
 - Sem Tasks configurado, informe que as métricas dependem dele (`task init`).
-- A aba Métricas do quadro do Tasks mostra o mesmo agregado.
+- A aba Métricas da tela Análises do Tasks mostra o mesmo agregado; a aba Revisões mostra as `plan retro`.
