@@ -60,6 +60,14 @@ A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
 `plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
 lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.
 
+A aderência ao fluxo conta os PRs integrados no período nos repositórios das
+issues dos cards: fluxo completo quando o PR fecha issue com Size e card, sai de
+branch com o número da issue e entra por squash `Título (#PR)` ou merge commit.
+Passos pulados: PR sem issue, issue sem Size, issue sem card, branch sem o número
+da issue, merge fora do padrão e commit direto na branch principal; `bypass`
+conta à parte. O GitHub só é consultado no `--atualizar`, que grava o retrato
+incremental `metricas/fluxo.json` (números e marcas, sem títulos).
+
 Correções separam as apontadas pela pessoa (`correcao`) das reconhecidas pelo
 agente sem a pessoa ter apontado no turno (`autocorrecao`); a proporção de
 autocorreções mostra se o agente percebe os próprios erros.
