@@ -133,7 +133,7 @@ def pending(root):
     return [item for item in state(root).values() if not item["concluido"]]
 
 
-def _mark(root, machine, identifier, kind):
+def _mark(root, machine, identifier, kind, channel=None):
     items = state(root)
     if identifier not in items:
         raise ValueError("Lembrete inexistente: %s" % identifier)
@@ -143,16 +143,44 @@ def _mark(root, machine, identifier, kind):
     if item["concluido"] and kind == "lido":
         return dict(item, alterado=False)
     when = _now().isoformat(timespec="seconds")
-    _append(root, machine, dict(id=identifier, evento=kind, ts=when, maquina=_machine(machine)))
+    entry = dict(id=identifier, evento=kind, ts=when, maquina=_machine(machine))
+    if channel:
+        entry["canal"] = channel
+    _append(root, machine, entry)
     return dict(item, **{kind: when}, alterado=True)
 
 
-def read(root, machine, identifier):
-    return _mark(root, machine, identifier, "lido")
+def read(root, machine, identifier, channel=None):
+    return _mark(root, machine, identifier, "lido", channel)
 
 
-def conclude(root, machine, identifier):
-    return _mark(root, machine, identifier, "concluido")
+def conclude(root, machine, identifier, channel=None):
+    return _mark(root, machine, identifier, "concluido", channel)
+
+
+BOARD_ACTIONS = ("aviso", "sino", "notificacao_permitida", "notificacao_negada")
+
+
+def for_board(root, machine, today=None):
+    """Elegíveis para o quadro desta máquina: máquina (própria ou qualquer), tarefa, épico e agente.
+
+    Os exclusivos de conversa ficam fora do sino, do contador e das notificações."""
+    today = today or datetime.date.today()
+    own = _machine(machine)
+    return [item for item in pending(root) if _due(item, today) and item["destino"]["tipo"] != "conversa"
+            and (item["destino"]["tipo"] != "maquina" or item["destino"]["valor"] in (own, ANY_MACHINE))]
+
+
+def board_event(root, machine, action, ids=()):
+    """Contagem de uso do quadro; `aviso` também grava a primeira exibição dos lembretes avisados."""
+    if action not in BOARD_ACTIONS:
+        raise ValueError("Ação do quadro inválida")
+    if action == "aviso" and ids:
+        items = state(root)
+        record_shown(root, machine, [items[i] for i in ids if i in items])
+    _append(root, machine, dict(id="quadro", evento="quadro", acao=action,
+                                ts=_now().isoformat(timespec="seconds"), maquina=_machine(machine)))
+    return dict(acao=action, registrado=True)
 
 
 def _due(item, today):
@@ -220,7 +248,7 @@ def line(item, store=None):
 
 def counts(root, machine, day):
     """Só contagens do dia nesta máquina: criados por origem, exibidos, concluídos e horas até a conclusão."""
-    own, created, shown, done, hours = _machine(machine), {}, 0, 0, []
+    own, created, shown, done, hours, board = _machine(machine), {}, 0, 0, [], {}
     items = state(root)
     for event in _events(root):
         if event.get("maquina") != own or str(event.get("ts", ""))[:10] != day:
@@ -229,16 +257,20 @@ def counts(root, machine, day):
             created[event.get("origem") or "pedido"] = created.get(event.get("origem") or "pedido", 0) + 1
         elif event["evento"] == "exibido":
             shown += 1
+        elif event["evento"] == "quadro":
+            board[event.get("acao") or "?"] = board.get(event.get("acao") or "?", 0) + 1
         elif event["evento"] == "concluido":
             done += 1
+            if event.get("canal") == "quadro":
+                board["concluidos"] = board.get("concluidos", 0) + 1
             item = items.get(event["id"]) or {}
             start = item.get("exibido") or item.get("criado")
             if start:
                 delta = datetime.datetime.fromisoformat(event["ts"]) - datetime.datetime.fromisoformat(start)
                 hours.append(round(max(delta.total_seconds(), 0) / 3600, 1))
-    if not (created or shown or done):
+    if not (created or shown or done or board):
         return None
-    return dict(criados=created, exibidos=shown, concluidos=done,
+    return dict(criados=created, exibidos=shown, concluidos=done, quadro=board,
                 horas_ate_conclusao=sorted(hours)[len(hours) // 2] if hours else None,
                 concluidos_ate_2_dias=sum(1 for value in hours if value <= 48))
 
