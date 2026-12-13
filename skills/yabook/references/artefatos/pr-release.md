@@ -71,8 +71,19 @@ Merge pedido antes de o CI terminar ("PR e auto-merge", "merge quando passar")
 usa `gh pr merge <n> --auto` com o mesmo método, assunto e corpo, se o
 repositório tiver `allow_auto_merge` e a base exigir checks
 (`branches/<base>/protection`); o GitHub integra quando passarem. Sem isso, o
-`--auto` integraria na hora: avise e não integre sem confirmação. Não acompanhe
-o CI para mergear.
+`--auto` pode integrar na hora. Nessa situação, avise e obtenha autorização
+para integrar imediatamente antes de executar.
+
+Com auto-merge ativo, monitore em segundo plano se o host puder retomar ao
+término. Consulte o estado do PR e os checks obrigatórios da revisão atual em
+intervalos de ao menos um minuto. Checks verdes com PR aberto ainda são espera.
+Sem retomada automática no host, registre o PR e a ação autorizada no card.
+Consulte o estado no próximo turno e reaproveite o fechamento automático do Tasks.
+
+- **Integrado** — informe o commit e prossiga com as etapas já autorizadas
+  que dependem dele.
+- **Fechado sem integrar** — encerre a espera e informe o estado do PR.
+- **Check obrigatório falhou** — encerre a espera e informe o check e seu link.
 
 PR criado sem merge pedido termina com a integração como `Próxima etapa`:
 auto-merge enquanto o CI roda; merge quando já estiver liberado. Não encerre com
