@@ -36,7 +36,8 @@ humana ficam nas métricas de sessão do Tasks.
    sem card ou Size, commit direto) que viram candidatas a ajuste.
 4. Leia os `atritos` do período no painel: os tipos mais frequentes são as
    primeiras candidatas a ajuste na skill, nos contratos ou no plugin, e a
-   queda de um tipo depois do ajuste mostra que ele funcionou.
+   queda de um tipo depois do ajuste mostra que ele funcionou. Reincidências
+   apontam prevenções que não pegaram.
 5. Para cada melhoria entregue com efeito esperado, compare o pretendido com o
    observado e classifique: `funciona`, `parcial`, `sem efeito` ou `sem dados`.
    Correções (`fix`) valem pela reincidência nos mesmos arquivos.

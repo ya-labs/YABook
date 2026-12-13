@@ -1625,6 +1625,8 @@ def run(event):
             state["pedidos_tasks"] = task_asks(prompt)
             try:
                 friction_kinds = friction.from_prompt(prompt, state)
+                if "correcao" in friction_kinds:  # log local só com hashes, entre sessões
+                    friction_kinds += friction.from_correction(prompt, config_path().parent / "correcoes.jsonl")
             except Exception:  # medição nunca bloqueia o prompt
                 friction_kinds = []
             record_friction(friction_kinds)
