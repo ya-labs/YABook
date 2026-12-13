@@ -57,6 +57,7 @@ def build(rows):
     hook_events, errors, blocks, released = Counter(), Counter(), Counter(), Counter()
     frictions = Counter()
     issues = Counter()
+    cleanup = Counter()
     issue_size_sync = {}
     latency, context, reply = {}, Counter(), dict(n=0, mediana=0.0, p90=0.0)
     tokens, by_task, by_agent = Counter(), {}, {}
@@ -86,6 +87,7 @@ def build(rows):
             stale, stale_day = mem["propostas_antigas"], row.get("dia") or ""
         learned = mem.get("aprendizado") or {}
         _sum(learning, {key: learned.get(key) for key in ("aplicadas", "descartadas")})
+        _sum(cleanup, mem.get("faxina"))
         _sum(modes, learned.get("por_modo"))
         _sum(triggers, learned.get("por_gatilho"))
         _sum(hook_events, hook.get("eventos"))
@@ -136,7 +138,10 @@ def build(rows):
                      propostas_antigas=stale,
                      tokens_injetados=memory["tokens_injetados"],
                      aprendizado=dict(aplicadas=learning["aplicadas"], descartadas=learning["descartadas"],
-                                      por_modo=dict(modes), por_gatilho=dict(triggers))),
+                                      por_modo=dict(modes), por_gatilho=dict(triggers)),
+                     faxina=dict(sugeridos=cleanup["sugeridos"], arquivados=cleanup["arquivados"],
+                                 recusados=cleanup["recusados"], restaurados=cleanup["restaurados"],
+                                 taxa_aceite=_rate(cleanup["arquivados"], cleanup["sugeridos"]))),
         plugin=dict(eventos=sum(hook_events.values()), erros=sum(errors.values()),
                     bloqueios=_top(blocks), liberados=_top(released),
                     atritos=[dict(item, nome=LABELS.get(item["nome"], item["nome"]))
@@ -238,6 +243,8 @@ def render(panel):
         f"- Aprendido há 14 dias: {_quality_line(memory['qualidade'], memory['propostas_antigas'])}.",
         f"- Aprendizado: {learned['aplicadas']} aplicados, {learned['descartadas']} descartados; "
         f"modos {learned['por_modo'] or '—'}; gatilhos {learned['por_gatilho'] or '—'}.",
+        f"- Faxina: {memory['faxina']['sugeridos']} frios sugeridos para arquivar, {memory['faxina']['arquivados']} "
+        f"arquivados, {memory['faxina']['recusados']} recusados, {memory['faxina']['restaurados']} restaurados.",
         "",
         "**Plugin**",
         f"- {_number(plugin['eventos'])} eventos do hook, {plugin['erros']} erros; latência p95: {latency}.",

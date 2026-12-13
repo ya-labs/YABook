@@ -307,8 +307,8 @@ origem identificada; confirme fontes atuais antes de decisões críticas.
 `memory clean` roda `clean-check` somente leitura: diagnóstico com
 `mechanical` (resumos desatualizados, registros sem grupo) e `judgment` (propostas
 antigas, hipóteses paradas, gatilhos de uma palavra, evidência em relato de
-sessão ou caminho local sem `summary`), mais `contract-review` desde a última
-faxina. Esse comando sem `do` só apresenta diagnóstico/plano, mesmo em `auto`;
+sessão ou caminho local sem `summary`, frios por retenção em `cold`, que só se
+arquivam com aprovação), mais `contract-review` desde a última faxina. Esse comando sem `do` só apresenta diagnóstico/plano, mesmo em `auto`;
 não persista propostas, aprenda ou publique por causa da prévia. `do memory clean`
 ou pedido natural explícito ("faça a faxina") autoriza a aplicação no escopo.
 Executada, rode `clean-check --save-before` antes, aplique um lote por

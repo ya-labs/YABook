@@ -28,7 +28,7 @@ def _lines(path):
 
 
 def readings(stats_path):
-    """{id: {"entregas": n, "usos": m}} por leitura distinta, no log atual e no rotacionado."""
+    """{id: {"entregas": n, "usos": m, "ultimo_uso": dia}} por leitura distinta, no log atual e no rotacionado."""
     path = Path(stats_path)
     files = [path.with_suffix(".jsonl.1"), path]
     try:
@@ -51,10 +51,28 @@ def readings(stats_path):
             elif entry.get("event") == "MemoriaUso":
                 for identifier in entry.get("usados") or []:
                     used.setdefault(identifier, set()).add(reading)
-    result = {identifier: dict(entregas=len(delivered.get(identifier, ())), usos=len(used.get(identifier, ())))
+    result = {identifier: dict(entregas=len(delivered.get(identifier, ())), usos=len(used.get(identifier, ())),
+                               ultimo_uso=max((day for day, _ in used.get(identifier, ())), default=None))
               for identifier in set(delivered) | set(used)}
     _cache[path] = (stamp, result)
     return result
+
+
+def project_scopes(stats_path):
+    """Escopos de projeto das sessões nesta máquina (campo `escopo` do UserPromptSubmit, #601)."""
+    path = Path(stats_path)
+    found = set()
+    for file in (path.with_suffix(".jsonl.1"), path):
+        for line in _lines(file):
+            if '"escopo"' not in line:
+                continue
+            try:
+                value = json.loads(line).get("escopo")
+            except ValueError:
+                continue
+            if value:
+                found.add(tuple(str(value).split("/"))[:2])
+    return found
 
 
 def marks(vault):
@@ -100,7 +118,8 @@ def table(vault, stats_path, ids=(), limit=20):
     """Registros com retorno, dos menos aos mais importantes, para a revisão e a faxina."""
     counts, marked = readings(stats_path), marks(vault)
     rows = [dict(id=identifier, importancia=value(identifier, counts, marked),
-                 marca=(marked.get(identifier) or {}).get("marca"), **(counts.get(identifier) or dict(entregas=0, usos=0)))
+                 marca=(marked.get(identifier) or {}).get("marca"),
+                 **(counts.get(identifier) or dict(entregas=0, usos=0, ultimo_uso=None)))
             for identifier in (ids or set(counts) | set(marked))]
     rows.sort(key=lambda row: (row["importancia"], -row["entregas"], row["id"]))
     return rows if ids else rows[:limit]
