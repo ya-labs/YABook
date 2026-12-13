@@ -615,6 +615,9 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
     state = _read(path, {})
     chosen = current = state.get("ativa") or state.get("epico")
     lines = []
+    pending_registration = state.pop("registro_pendente", None)
+    if pending_registration:
+        lines.append("YABook Tasks: a mensagem anterior trouxe decisão, prazo, escopo ou entrega sem anotação/anexo em %s; registre a informação durável ou confirme que não cabe no card." % pending_registration)
     if state.get("retroativo_para") and tasks_cfg.get("policy") != "manual":
         result = retroactive(store, tasks_cfg, session, apply=True, when=when)
         notice = _retroactive_notice(result)
@@ -685,6 +688,11 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
             state["lembrete"], changed = start, True
             lines.append("YABook Tasks: a mensagem cita prazo, código, escopo, decisão ou entrega; ao responder, atualize a tarefa "
                          "correspondente conforme a política e revise o próximo passo se a ação mudou.")
+        if target and store.exists(target) and store.get(target)["data"].get("nivel") != "epico":
+            task = store.get(target)["data"]
+            state["registro_turno"] = dict(tarefa=target,
+                                            ref=("@%s" % task["numero"] if task.get("numero") else target),
+                                            registrado=False)
     answered = answer_candidates(store, text)
     if answered:
         lines.append("YABook Tasks: a mensagem pode responder pergunta aberta: " + "; ".join(answered)
@@ -695,6 +703,43 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
     if changed:
         _write_session(path, state)
     return "\n".join(lines)
+
+
+def mark_registration(cfg, session, identifier):
+    """Marca anotação/anexo no card sinalizado, sem reter conteúdo do comando."""
+    store, _ = open_store(cfg)
+    if store is None:
+        return False
+    try:
+        identifier = store.resolve(identifier)
+    except (KeyError, ValueError):
+        return False
+    with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        current = state.get("registro_turno")
+        if not current or current.get("tarefa") != identifier:
+            return False
+        current["registrado"] = True
+        _write_session(path, state)
+        return True
+
+
+def finish_registration(cfg, session):
+    """Agenda um único aviso no próximo prompt quando o sinal não gerou registro no card."""
+    store, _ = open_store(cfg)
+    if store is None:
+        return False
+    with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        current = state.pop("registro_turno", None)
+        if not current:
+            return False
+        if not current.get("registrado"):
+            state["registro_pendente"] = current.get("ref") or current["tarefa"]
+        _write_session(path, state)
+        return not current.get("registrado")
 
 
 def work(cfg, session, when=None):

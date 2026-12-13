@@ -276,6 +276,8 @@ def issue_lines(issues):
                       for size, group in issues["por_size"].items()) or "nenhuma"
     share = issues["trocas_so_aviso_pct"]
     memory_share = round(100 * issues.get("com_memoria", 0) / issues["issues"]) if issues.get("issues") else None
+    attachment_share = round(100 * issues.get("com_anexo", 0) / issues["issues"]) if issues.get("issues") else None
+    annotation_share = round(100 * issues.get("com_anotacao", 0) / issues["issues"]) if issues.get("issues") else None
     expensive = ", ".join(f"@{row['numero']} {_number(row['tokens'])} tokens, {row['rodadas']} rodadas"
                           for row in issues["mais_caras"]) or "nenhuma"
     steps = issues.get("tempos") or {}
@@ -289,4 +291,7 @@ def issue_lines(issues):
             + (f"; {share}% resolvidas só com o aviso." if share is not None else "."),
             f"- Memória vinculada: {issues.get('com_memoria', 0)} de {issues['issues']} issues concluídas"
             + (f" ({memory_share}%)." if memory_share is not None else "."),
+            f"- Cards com anexo: {issues.get('com_anexo', 0)} de {issues['issues']} issues concluídas"
+            + (f" ({attachment_share}%); com anotação: {issues.get('com_anotacao', 0)} de {issues['issues']}"
+               f" ({annotation_share}%)." if annotation_share is not None else "; sem issues concluídas."),
             f"- Mais caras: {expensive}."]
