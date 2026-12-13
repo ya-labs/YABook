@@ -243,10 +243,15 @@ def track_denial(event, state, result):
     state["negados"] = denied
 
 
+# Bloqueio é sinal para o agente rever a própria ação antes que a pessoa precise apontar.
+SELF_CHECK = (" Antes de responder, verifique se a causa é sua (comando, Próxima etapa ou pedido mal interpretado);"
+              " se for, reconheça o erro e proponha prevenção.")
+
+
 def deny(reason):
     record_stats("PreToolUse", 0, result="deny", reason=reason[:160])
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                    "permissionDecisionReason": reason}}
+                                    "permissionDecisionReason": reason + SELF_CHECK}}
 
 
 YABOOK_INVOCATION = r"(?:[$/]?yabook(?::yabook)?)"
@@ -515,6 +520,11 @@ def expand_go(prompt, state):
                     % (step or "nenhuma"))
     command = next((m[1] for code in re.findall(r"`([^`]+)`", step) if (m := STEP_COMMAND.match(code.strip()))), None)
     notice = "go: execute exatamente a Próxima etapa da resposta anterior, sem ampliar o objetivo: " + step
+    # Etapa em linguagem natural que pede execução ("abrir a issue e entregar pelo `dev ship`") é pedido
+    # explícito: o comando citado sem `do` é só referência, não pode rebaixar o `go` a prévia.
+    prose = re.sub(r"`[^`]*`", " ", step).strip()
+    if command and not re.match(r"(?:do|bypass)\b", command, re.I) and execution_request(prose):
+        return step, notice
     return ("$yabook " + command if command else step), notice
 
 
@@ -762,6 +772,8 @@ def preview_write(name, parts, command):
     """Mutações conhecidas: complementa a skill, sem interpretar shell arbitrário."""
     if name in ("apply_patch", "Edit", "Write", "MultiEdit", "NotebookEdit"):
         return True
+    if name.startswith("mcp__ccd_turn__"):
+        return False  # lista de tarefas e fechamento do turno no app, sem efeito no projeto
     if re.search(r"(?:^|_)(?:create|update|delete|remove|add|write|edit|send|publish|apply|set)(?:_|$)", name):
         return True
     memory = service_call(parts, "yabook_memory.py")
@@ -1413,6 +1425,7 @@ def run(event):
             except Exception:  # medição nunca bloqueia o prompt
                 friction_kinds = []
             record_friction(friction_kinds)
+            state["turno_correcao"] = "correcao" in friction_kinds
             state["turno_comandos"] = []
             state.pop("turno_acoes", None)
             state.pop("turno_memoria", None)
@@ -1543,6 +1556,10 @@ def run(event):
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
         message = event.get("last_assistant_message", "")
+        try:
+            record_friction(friction.self_correction(message, state))
+        except Exception:  # medição nunca bloqueia o turno
+            pass
         step = next_step(message)
         if step != state.get("proxima_etapa"):
             if step:

@@ -18,6 +18,8 @@ Feche com este cartão, uma linha por campo, sem repetir o que já foi dito:
 
 - **Resultado:** o que ficou pronto ou o que falhou.
 - **Mudou:** arquivos ou comportamentos, em uma linha.
+- **Prevenção:** só depois de erro seu, reconhecido por você ou apontado pela pessoa:
+  o mecanismo (código ou hook, contrato da skill, memória) e por que não um mais forte.
 - **Você decide:** só se houver decisão pendente; senão omita.
 - **Próxima etapa:** uma única ação.
 

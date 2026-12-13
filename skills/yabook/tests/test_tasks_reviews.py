@@ -42,6 +42,18 @@ class ReviewsTest(unittest.TestCase):
                 reviews.save(self.store, *self.write("r", meta))
         self.assertEqual(reviews.listing(self.store)["revisoes"], [])
 
+    def test_save_swaps_prs_for_closing_issues_and_warns_without_card(self):
+        from tasks_runtime.commands import Tasks
+        Tasks(self.store, dict(machine="casa")).add("issue", "Fatores do Size", issue=["org/app#411"])
+        meta = dict(data="2026-12-12", cobertura=dict(de_pr=1, ate_pr=2),
+                    avaliadas=[dict(entrega="#412 fatores", avaliacao="parcial", issues=["org/app#412", "org/app#9"])])
+        lookup = lambda ref: ["org/app#411"] if ref == "org/app#412" else None
+        result = reviews.save(self.store, *self.write("r", meta), lookup=lookup)
+        self.assertEqual(result["prs_trocados"], ["org/app#412 → org/app#411"])
+        self.assertIn("org/app#9", result["aviso"])
+        issues = reviews.detail(self.store, "2026-12-12-retro")["registro"]["avaliadas"][0]["issues"]
+        self.assertEqual([(i["issue"], bool(i["tarefa"])) for i in issues], [("org/app#411", True), ("org/app#9", False)])
+
     def test_handbook_reviews_have_a_valid_record(self):
         folder = ROOT / "produto" / "revisoes"
         for document in folder.glob("*-retro.md"):
