@@ -1,6 +1,7 @@
 # `$yabook plan start <versão>`
 
-Descubra primeiro documentos equivalentes de visão e versão. Conduza entrevista
+Em uma tarefa existente, carregue o [documento do Tasks](documento.md).
+Descubra documentos equivalentes de visão e versão. Conduza entrevista
 em blocos curtos; a versão identifica o recorte, mas não exige escopo decidido
 antes da conversa. Pergunte somente o que alterar materialmente o plano:
 
@@ -16,5 +17,6 @@ Não imponha arquitetura antes de entender o problema. Explique recomendação e
 custo das alternativas reais. Não consulte GitHub inteiro: use-o somente quando
 issues existentes ou compromissos afetarem a versão.
 
-Ao final, apresente proposta ainda não gravada. Se a versão estiver ambígua,
+Ao final, mantenha o documento da tarefa quando couber e apresente a proposta
+para aprovação antes de gravar no projeto. Se a versão estiver ambígua,
 peça a escolha antes de consolidar.

@@ -7,8 +7,9 @@ Use esta referência para `$yabook discuss <tema>`.
 Analisar uma ideia, decisão ou mudança antes de transformá-la em planejamento,
 documentação ou trabalho executável.
 
-`discuss` é somente leitura. O comando não altera arquivos, GitHub, Git ou o
-estado do projeto.
+`discuss` mantém o projeto em prévia. Quando ligado a uma tarefa de
+planejamento, leia antes de responder e mantenha o
+[documento compartilhado](planejamento/documento.md) conforme a política do Tasks.
 
 Uma discussão pode ser acompanhada por `steps` quando seu contexto já estiver
 inequívoco. Nesse caso, `dev step` pesquisa e conduz somente a análise atual;
