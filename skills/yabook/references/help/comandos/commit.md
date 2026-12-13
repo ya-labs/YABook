@@ -14,7 +14,7 @@ alterações atuais. Com `do commit`, cria o commit.
 `commit message` é somente leitura. `do commit` cria o commit depois de validar
 a mensagem, mas não faz push. Em `mode: auto` o objetivo delegado dispensa `do`.
 
-Tipos comuns: `feat`, `fix`, `docs`, `chore`, `refactor`. Quando houver corpo,
+Tipos comuns: `feat`, `fix`, `docs`, `chore`, `refactor`, `ci`. Quando houver corpo,
 a sugestão vem em dois blocos: `Mensagem` (assunto) e `Descrição` (motivo e
 alteração). O corpo é obrigatório em pacotes e ajustes via `bypass`; nos demais,
 aparece só quando ajuda a revisão. Validações ficam no relatório e no PR, não no commit.
@@ -44,7 +44,7 @@ $yabook do commit
 tipo: descrição curta
 ```
 
-Tipos comuns: `feat`, `fix`, `docs`, `chore`, `refactor`. Quando há corpo, a
+Tipos comuns: `feat`, `fix`, `docs`, `chore`, `refactor`, `ci`. Quando há corpo, a
 sugestão vem em dois blocos, **Mensagem** (assunto) e **Descrição** (corpo),
 gravados como uma só mensagem Git separada por linha em branco. Corpo é
 obrigatório em issue package e em ajuste via `bypass` (motivo e alteração) e

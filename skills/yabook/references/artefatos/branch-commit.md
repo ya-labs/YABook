@@ -27,7 +27,8 @@ Use:
 tipo: descrição curta
 ```
 
-Tipos comuns: `feat`, `fix`, `docs`, `chore`, `refactor`.
+Tipos comuns: `feat`, `fix`, `docs`, `chore`, `refactor`, `ci` (workflows e
+checks).
 
 Para sugerir a mensagem, use conversa, `git diff --stat` e `git diff` quando
 necessário. Não carregue Project, release ou corpos de issues sem relação.
