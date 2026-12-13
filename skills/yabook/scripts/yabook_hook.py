@@ -454,12 +454,18 @@ def prompt_grant(text, state, root):
     state["comandos"] = [command_name(command.strip()) for command in commands if command.strip()]
     if commands:
         state["previews"] = sorted(set(state["previews"]) - executions)
-    # Pedido de merge em qualquer forma ("faça o merge", "pode mergear") vale para a sessão.
+    # Pedido de merge em qualquer forma ("faça o merge", "pode mergear", "integrar", "PR e auto-merge") vale para a sessão.
     merge_text = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", "", clean).strip()
-    merge_request = re.match(r"(?:(?:por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*(?:merge|mergear)\b", merge_text, re.I)
+    merge_request = (re.match(r"(?:(?:por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*" + MERGE_WORD, merge_text, re.I)
+                     or MERGE_IN_LIST.search(merge_text))
     if not state.get("read_only") and merge_request:
         state["merge_requested"] = True
     return state
+
+
+MERGE_WORD = r"(?:auto-?merge|merge|mergear|integrar|integre|integra)\b"
+# Último item de uma lista de ações: "commit, PR e auto-merge", "PR e merge quando passar"; "sem merge" não conta.
+MERGE_IN_LIST = re.compile(r"(?:,|\be)\s+(?:o\s+)?(?:fazer\s+o\s+|faça\s+o\s+)?" + MERGE_WORD, re.I)
 
 
 NEXT_STEP = re.compile(r"Pr[oó]xima etapa\**\s*:?\s*\**\s*:?\s*", re.I)
@@ -590,6 +596,15 @@ def dangerous_git(segment, target, state, grant, auto):
         return "stash drop/clear apaga trabalho guardado; confirme com a pessoa."
     if sub in ("switch", "checkout") and dirty and "--" not in words and not any(w in ("-c", "-b", "-C", "-B") for w in words):
         return "worktree sujo; separe as alterações antes de trocar branch."
+    return None
+
+
+def dangerous_gh(segment, state, grant):
+    """`gh pr merge`, com ou sem --auto, integra como o git merge: exige o pedido da pessoa."""
+    merge = any(segment[i:i + 2] == ["pr", "merge"] for i in range(1, len(segment)))
+    if merge and "--disable-auto" not in segment:
+        if not (grant.get("kind") == "merge" or state.get("merge_requested")):
+            return "merge de PR exige pedido explícito da pessoa."
     return None
 
 
@@ -805,6 +820,14 @@ def inspect_call(event, state, root):
             target = project(segment[segment.index("-C") + 1])
         # Auto delega o objetivo inteiro: a rede de segurança vale só fora dele.
         risk = None if auto else dangerous_git(segment, target, state, grant, auto)
+        if risk:
+            return deny("YABook: " + risk)
+    for index in [i for i, token in enumerate(spaced) if Path(token).name in ("gh", "gh.exe")]:
+        segment = spaced[index:]
+        for separator in ("&&", "||", ";", "|"):
+            if separator in segment[1:]:
+                segment = segment[:segment.index(separator, 1)]
+        risk = None if auto else dangerous_gh(segment, state, grant)
         if risk:
             return deny("YABook: " + risk)
     # Reverter descarta trabalho local sem volta; o resto do SVN segue o julgamento do agente.

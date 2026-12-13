@@ -66,3 +66,10 @@ criar ou atualizar o Pull Request.
 
 No squash merge, defina o assunto do commit como `Título do PR (#PR)`.
 Inclua no corpo do commit o histórico da branch contra a base.
+
+Merge pedido antes de o CI terminar ("PR e auto-merge", "merge quando passar")
+usa `gh pr merge <n> --auto` com o mesmo método, assunto e corpo, se o
+repositório tiver `allow_auto_merge` e a base exigir checks
+(`branches/<base>/protection`); o GitHub integra quando passarem. Sem isso, o
+`--auto` integraria na hora: avise e não integre sem confirmação. Não acompanhe
+o CI para mergear.
