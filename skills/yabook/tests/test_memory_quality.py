@@ -17,6 +17,10 @@ ITEMS = [dict(id="proc-edita", title="Âncora com espaços no fim da linha",
 
 
 class UsageSignalsTest(unittest.TestCase):
+    def test_injected_memory_keeps_its_revision(self):
+        result = usage.injected(dict(knowledge=[dict(id="proc-x", revision=7, title="X", content="term")], topics=[]))
+        self.assertEqual(result[0]["revision"], 7)
+
     def test_terms_are_technical_names_of_the_content(self):
         self.assertEqual(ITEMS[0]["terms"], ["edita.py", "wpadco.p"])
 
