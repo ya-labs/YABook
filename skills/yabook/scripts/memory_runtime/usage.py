@@ -6,29 +6,71 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .search import STOPWORDS, fold
+from .search import STOPWORDS, fold, identifiers
 
 FLOOR = 3  # nota mínima da melhor correspondência para o hook injetar registros
+SIGNALS = ("citado", "consulta", "acao")
+QUALITY_DAYS = 14  # janela para o aprendido voltar a ser usado, corrigido ou removido
+STALE_PROPOSAL_DAYS = 7
+ACTION_LIMIT = 600
+MEMORY_CALL = re.compile(r"yabook_memory\.py\b")
+
+
+def _distinctive(text):
+    """Nomes técnicos do conteúdo (arquivo, comando, tabela): sinal de uso quando aparecem nas ações do turno."""
+    return sorted({fold(term) for term in identifiers(text or "")})[:12]
 
 
 def injected(result):
-    """Id e título do que o hook entregou, para marcar o uso no fim da resposta."""
-    return [dict(id=item["id"], title=item.get("title", "")) for item in result.get("knowledge", []) + result.get("topics", [])
-            if item.get("id")]
+    """Id, título e nomes técnicos do que o hook entregou, para marcar o uso no fim da resposta.
+
+    Fica só no estado local da sessão e sai dele no fim do turno."""
+    return [dict(id=item["id"], title=item.get("title", ""), terms=_distinctive(item.get("content") or item.get("summary") or ""))
+            for item in result.get("knowledge", []) + result.get("topics", []) if item.get("id")]
+
+
+def action_terms(state, *texts):
+    """Acumula no estado os termos das ações do turno (comandos, caminhos, trechos editados)."""
+    if not state.get("memory_injected"):
+        return
+    terms = set(state.get("turno_acoes") or [])
+    for text in texts:
+        if text:
+            terms.update(fold(term) for term in re.findall(r"[\w./-]{4,}", str(text)[:4000]))
+    state["turno_acoes"] = sorted(terms)[:ACTION_LIMIT]
+    calls = [str(text) for text in texts if text and MEMORY_CALL.search(str(text))]
+    if calls:
+        state["turno_memoria"] = (state.get("turno_memoria") or [])[-9:] + [call[:600] for call in calls]
+
+
+def _cited(text, item):
+    if fold(item["id"]) in text or (item.get("title") and fold(item["title"]) in text):
+        return True
+    terms = {t for t in re.findall(r"[\w-]+", fold(item.get("title", ""))) if len(t) > 3 and t not in STOPWORDS}
+    return len(terms) >= 2 and sum(1 for t in terms if re.search(r"\b" + re.escape(t) + r"\b", text)) >= max(2, int(len(terms) * 0.7 + 0.5))
+
+
+def used_by_signal(message, items, actions=(), memory_calls=()):
+    """Uso por sinal, do mais forte ao mais fraco: citado na resposta, consultado pelo id na CLI da memória
+    ou com dois nomes técnicos do conteúdo nas ações do turno."""
+    text = fold(message or "")
+    calls = fold(" ".join(memory_calls))
+    actions = set(actions)
+    found = {}
+    for item in items:
+        terms = item.get("terms") or []
+        if _cited(text, item):
+            found[item["id"]] = "citado"
+        elif fold(item["id"]) in calls:
+            found[item["id"]] = "consulta"
+        elif sum(1 for term in terms if term in actions) >= min(2, len(terms)) and terms:
+            found[item["id"]] = "acao"
+    return found
 
 
 def used(message, items):
-    """Heurística: o registro foi usado se a resposta cita o id, o título ou a maior parte dos termos do título."""
-    text = fold(message or "")
-    found = []
-    for item in items:
-        if fold(item["id"]) in text or (item.get("title") and fold(item["title"]) in text):
-            found.append(item["id"])
-            continue
-        terms = {t for t in re.findall(r"[\w-]+", fold(item.get("title", ""))) if len(t) > 3 and t not in STOPWORDS}
-        if len(terms) >= 2 and sum(1 for t in terms if re.search(r"\b" + re.escape(t) + r"\b", text)) >= max(2, int(len(terms) * 0.7 + 0.5)):
-            found.append(item["id"])
-    return found
+    """Heurística antiga, só pela resposta: o registro foi citado pelo id, pelo título ou pelos termos do título."""
+    return [item_id for item_id, signal in used_by_signal(message, items).items() if signal == "citado"]
 
 
 def report(stats_path, days=7):
@@ -98,6 +140,79 @@ def learning(root, first_day, last_day=None, machine=None):
                 por_maquina=count(lambda r: r.get("machine") or "sem registro"),
                 descartadas=len(discarded),
                 pendentes=len(list((root / ".yabook-local" / "proposals").glob("P-*.json"))))
+
+
+def _receipts(root):
+    """Recibos aplicados, lidos uma vez por processo enquanto a pasta não muda."""
+    folder = Path(root) / "history"
+    try:
+        stamp = (folder.stat().st_mtime_ns, sum(1 for _ in folder.glob("P-*.json")))
+    except OSError:
+        return []
+    cached = _RECEIPTS.get(str(folder))
+    if cached and cached[0] == stamp:
+        return cached[1]
+    receipts = []
+    for path in folder.glob("P-*.json"):
+        try:
+            receipts.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    receipts.sort(key=lambda receipt: str(receipt.get("created_at")))
+    _RECEIPTS[str(folder)] = (stamp, receipts)
+    return receipts
+
+
+_RECEIPTS = {}
+
+
+def quality(root, stats, day, machine=None, days=QUALITY_DAYS):
+    """Coorte do aprendizado de `day - days` nesta máquina: quantos registros novos foram injetados, usados,
+    corrigidos ou removidos nos `days` dias seguintes. Só contagens; `stats` é o log local do hook."""
+    cohort_day = (date.fromisoformat(day) - timedelta(days=days)).isoformat()
+    receipts = _receipts(root)
+    created = {}
+    for receipt in receipts:
+        if _local_day(receipt.get("created_at")) != cohort_day or (machine and receipt.get("machine") != machine):
+            continue
+        for change in receipt.get("changes") or []:
+            if change.get("collection") == "records" and change.get("before") is None and not change.get("delete"):
+                created[change["id"]] = receipt["created_at"]
+    if not created:
+        return dict(dia_coorte=cohort_day, criados=0)
+    changed, removed = set(), set()
+    for receipt in receipts:
+        when = _local_day(receipt.get("created_at"))
+        if not cohort_day <= when <= day:
+            continue
+        for change in receipt.get("changes") or []:
+            item = change.get("id")
+            if item not in created or str(receipt.get("created_at")) <= created[item]:
+                continue
+            if change.get("delete") or (change.get("after") or {}).get("status") in ("archived", "superseded"):
+                removed.add(item)
+            elif change.get("before") is not None:
+                changed.add(item)
+    injected_ids, used_ids = set(), set()
+    for entry in stats:
+        if not cohort_day <= str(entry.get("ts", ""))[:10] <= day:
+            continue
+        if entry.get("event") == "UserPromptSubmit":
+            injected_ids.update(entry.get("ids") or [])
+        elif entry.get("event") == "MemoriaUso":
+            used_ids.update(entry.get("usados") or [])
+    count = lambda ids: len(set(created) & ids)
+    return dict(dia_coorte=cohort_day, criados=len(created), injetados=count(injected_ids), usados=count(used_ids),
+                corrigidos=count(changed - removed), removidos=count(removed))
+
+
+def stale_proposals(root, today=None, days=STALE_PROPOSAL_DAYS):
+    """Propostas pendentes de revisão há mais de `days` dias."""
+    limit = time.time() - days * 86400
+    try:
+        return sum(1 for path in (Path(root) / ".yabook-local" / "proposals").glob("P-*.json") if path.stat().st_mtime < limit)
+    except OSError:
+        return 0
 
 
 def _local_day(stamp):

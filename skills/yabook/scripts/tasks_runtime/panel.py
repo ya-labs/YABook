@@ -43,6 +43,7 @@ def build(rows):
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
     epics, epics_day = None, ""
+    quality, stale, stale_day = Counter(), None, ""
     for row in rows:
         tasks = row.get("tarefas") or {}
         if tasks.get("epicos_contexto") and (row.get("dia") or "") >= epics_day:
@@ -55,7 +56,10 @@ def build(rows):
             _sum(origins.setdefault(kind, Counter()), values)
         mem = row.get("memoria") or {}
         _sum(memory, {key: mem.get(key) for key in ("prompts", "prompts_com_memoria", "injetados",
-                                                     "tokens_injetados", "usados")})
+                                                     "tokens_injetados", "usados", "uso_citado", "uso_consulta", "uso_acao")})
+        _sum(quality, {key: value for key, value in (mem.get("qualidade") or {}).items() if key != "dia_coorte"})
+        if mem.get("propostas_antigas") is not None and (row.get("dia") or "") >= stale_day:
+            stale, stale_day = mem["propostas_antigas"], row.get("dia") or ""
         learned = mem.get("aprendizado") or {}
         _sum(learning, {key: learned.get(key) for key in ("aplicadas", "descartadas")})
         _sum(modes, learned.get("por_modo"))
@@ -94,6 +98,11 @@ def build(rows):
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],
                      taxa_de_uso=_rate(memory["usados"], memory["injetados"]),
+                     uso_por_sinal=dict(citado=memory["uso_citado"], consulta=memory["uso_consulta"], acao=memory["uso_acao"]),
+                     qualidade=dict(criados=quality["criados"], injetados=quality["injetados"], usados=quality["usados"],
+                                    corrigidos=quality["corrigidos"], removidos=quality["removidos"],
+                                    reuso=_rate(quality["usados"], quality["criados"])),
+                     propostas_antigas=stale,
                      tokens_injetados=memory["tokens_injetados"],
                      aprendizado=dict(aplicadas=learning["aplicadas"], descartadas=learning["descartadas"],
                                       por_modo=dict(modes), por_gatilho=dict(triggers))),
@@ -138,6 +147,15 @@ def _epic_line(epics):
     return f"{epics['em_dia']} de {epics['elegiveis']} em dia" + (f" ({others})" if others else "")
 
 
+def _quality_line(quality, stale):
+    pending = f"; {stale} propostas pendentes há mais de 7 dias" if stale else ""
+    if not quality["criados"]:
+        return "sem registros novos nas coortes do período" + pending
+    reuse = f" ({round(quality['reuso'] * 100)}%)" if quality["reuso"] is not None else ""
+    return (f"{quality['criados']} registros, {quality['usados']} usados depois{reuse}, {quality['injetados']} injetados, "
+            f"{quality['corrigidos']} corrigidos, {quality['removidos']} removidos" + pending)
+
+
 def render(panel):
     """Texto curto em Markdown, para a resposta do agente ou o terminal."""
     if not panel["dias"]:
@@ -162,7 +180,10 @@ def render(panel):
         "**Memória**",
         f"- {memory['prompts']} prompts, {memory['prompts_com_memoria']} com memória; "
         f"{memory['injetados']} registros injetados, {memory['usados']} usados"
-        + (f" ({round(rate * 100)}%)." if rate is not None else "."),
+        + (f" ({round(rate * 100)}%)" if rate is not None else "")
+        + f": {memory['uso_por_sinal']['citado']} citados, {memory['uso_por_sinal']['consulta']} consultados, "
+        f"{memory['uso_por_sinal']['acao']} pelas ações.",
+        f"- Aprendido há 14 dias: {_quality_line(memory['qualidade'], memory['propostas_antigas'])}.",
         f"- Aprendizado: {learned['aplicadas']} aplicados, {learned['descartadas']} descartados; "
         f"modos {learned['por_modo'] or '—'}; gatilhos {learned['por_gatilho'] or '—'}.",
         "",

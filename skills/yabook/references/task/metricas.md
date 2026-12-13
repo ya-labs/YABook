@@ -23,9 +23,14 @@ memória:
   agente, por origem (`pedida` quando a mensagem do turno pediu, senão
   `espontanea`).
 - `contexto`: tokens estimados do contexto injetado, por componente, e sessões.
-- `memoria`: prompts, registros injetados e usados e `aprendizado` criado nesta
-  máquina (aplicado por agente, gatilho e modo automático ou pedido, descartado e
-  pendente).
+- `memoria`: prompts, registros injetados e usados, com o uso por sinal
+  (`uso_citado` na resposta, `uso_consulta` pelo id na CLI da memória e
+  `uso_acao` com dois nomes técnicos do conteúdo nos comandos, caminhos ou
+  trechos editados do turno), e `aprendizado` criado nesta máquina (aplicado por
+  agente, gatilho e modo automático ou pedido, descartado e pendente).
+  `qualidade` acompanha os registros criados 14 dias antes: quantos foram
+  injetados, usados, corrigidos ou removidos desde então. `propostas_antigas`
+  conta, só no resumo de hoje, as propostas pendentes há mais de 7 dias.
 - `tarefas`: eventos, minutos e rodadas do Tasks, e `epicos_contexto`: épicos
   elegíveis por estado do contexto (em dia, ausente, fora do padrão, sem data,
   desatualizado), só no resumo de hoje.
