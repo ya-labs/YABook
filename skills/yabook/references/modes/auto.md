@@ -1,9 +1,5 @@
 # Modo auto
 
-Ao delegar partes do objetivo a subagentes, aplique os limites de
-[delegação](../subagentes.md): o modo e as autorizações só são herdados dentro
-do escopo delegado, sem alterar as permissões do ambiente.
-
 Ativação explícita: `$yabook mode: auto [objetivo]`. Sem objetivo anexado,
 ative o modo e aguarde uma demanda; a ativação não inicia trabalho por si só.
 Vale para a conversa no projeto atual até selecionar outro modo. Não persista
@@ -38,7 +34,7 @@ em arquivo, definição por área, memória ou repasse para outra sessão.
   além da etapa solicitada nem mude decisões de produto unilateralmente.
 - Interrompa somente diante de decisão indispensável, risco concreto de perder
   trabalho ou aprovação exigida pelo ambiente. Explique o impedimento real.
-- As dispensas valem para travas do método YA LABS; permissões do ambiente,
-  proteções reais de branch e regras locais externas ao método continuam válidas.
+- Subagentes seguem a [delegação restrita](../subagentes.md); permissões e regras
+  externas continuam válidas.
 - Informe mudanças, validações e limitações. Se já houver commits, apresente-os;
   se houver alterações sem commit, sugira a mensagem correspondente.
