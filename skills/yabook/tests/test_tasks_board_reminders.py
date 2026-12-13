@@ -1,0 +1,89 @@
+import datetime
+import http.client
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from tasks_runtime import editing, panel, reminders, server
+from tasks_runtime.commands import Tasks
+from tasks_runtime.store import TaskStore, scaffold
+
+
+class BoardRemindersTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "dados"
+        scaffold(self.root)
+        self.store = TaskStore(self.root)
+        self.cfg = dict(machine="trabalho")
+        tasks = Tasks(self.store, self.cfg)
+        tasks.add("projeto", "Geral", projeto="9001", coluna="andamento", nivel="epico")
+        tasks.add("demanda", "Origem", demanda="1002", coluna="andamento")
+        self.server = server.make_server(self.store, self.cfg, port=0, poll_seconds=0.1, writer=editing.handle)
+        self.port = self.server.server_address[1]
+        self.token = self.server.RequestHandlerClass.token
+        server.start_background(self.server)
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        self.server.stopping = True
+        self.server.shutdown()
+        self.server.server_close()
+
+    def request(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"X-YABook-Token": self.token, "Content-Type": "application/json"} if data else {}
+        conn.request(method, path, body=data, headers=headers)
+        response = conn.getresponse()
+        payload = json.loads(response.read())
+        conn.close()
+        return response.status, payload
+
+    def test_bell_lists_only_eligible_context_and_keeps_conversation_out(self):
+        epic = reminders.create(self.root, "casa", "Aviso do planejamento", "epico:projeto-9001",
+                                task="demanda-1002", store=self.store)
+        reminders.create(self.root, "casa", "Para esta máquina", "maquina:trabalho")
+        reminders.create(self.root, "casa", "Para a casa", "maquina:casa")
+        reminders.create(self.root, "casa", "Só no chat", "conversa:claude:abc")
+        future = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
+        reminders.create(self.root, "casa", "Depois", "maquina:qualquer", due=future)
+        status, data = self.request("GET", "/api/lembretes")
+        self.assertEqual(status, 200)
+        self.assertEqual(sorted(item["texto"] for item in data["lembretes"]), ["Aviso do planejamento", "Para esta máquina"])
+        item = next(entry for entry in data["lembretes"] if entry["id"] == epic["id"])
+        self.assertEqual((item["item"]["id"], item["tarefa"]["id"]), ("projeto-9001", "demanda-1002"))
+
+    def test_read_keeps_pending_and_conclude_from_board_is_counted(self):
+        item = reminders.create(self.root, "casa", "Conferir base", "maquina:qualquer")
+        self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="aviso", ids=[item["id"]]))[0], 200)
+        self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="sino"))[0], 200)
+        self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="notificacao_permitida"))[0], 200)
+        self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="ler", id=item["id"]))[0], 200)
+        listed = self.request("GET", "/api/lembretes")[1]["lembretes"]
+        self.assertTrue(listed[0]["lido"])
+        self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="concluir", id=item["id"]))[0], 200)
+        self.assertEqual(self.request("GET", "/api/lembretes")[1]["lembretes"], [])
+        self.assertEqual(reminders.for_machine(self.root, "trabalho"), [])
+        self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="apagar"))[0], 400)
+        counts = reminders.counts(self.root, "trabalho", datetime.date.today().isoformat())
+        self.assertEqual(counts["quadro"], dict(aviso=1, sino=1, notificacao_permitida=1, concluidos=1))
+        self.assertEqual(counts["exibidos"], 1)
+        rendered = panel.render(panel.build([dict(dia=datetime.date.today().isoformat(), maquina="trabalho",
+                                                   tarefas=dict(lembretes=counts))]))
+        self.assertIn("1 aberturas pelo sino", rendered)
+        self.assertNotIn("Conferir base", json.dumps(counts, ensure_ascii=False))
+
+    def test_board_writes_need_token(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/api/lembretes", body=b"{}", headers={"Content-Type": "application/json"})
+        self.assertEqual(conn.getresponse().status, 403)
+        conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

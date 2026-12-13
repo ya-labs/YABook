@@ -62,6 +62,7 @@ function snapshotTask(id) {
 
 // Componentes compartilhados --------------------------------------------------
 const ICONS = {
+  sino: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   busca: '<circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   ajuda: '<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M6.3 5.7a1.8 1.8 0 0 1 3.5.6c0 1.4-1.8 1.4-1.8 2.8M8 11v1" stroke-linecap="round"/></g>',
   painel: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 2.5v10.5M3.5 5v6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
@@ -1339,6 +1340,7 @@ function taskMemories(detail) {
 }
 
 async function openTask(id, detail = null) {
+  app.painelLembretes = false;
   const panel = document.getElementById("painel");
   const request = beginPanel();
   if (!detail) {
@@ -1415,6 +1417,7 @@ async function openTask(id, detail = null) {
                 ? taskTextSection("relatorio-conclusao", "Relatório de conclusão", "fechado",
                     data.relatorio_conclusao, "Nenhum relatório registrado.") : null,
               data.proximo_passo ? h("div", { class: "proximo-destaque" }, h("h3", {}, icon("seta"), "Próximo passo"), h("p", {}, data.proximo_passo)) : null,
+              taskReminders(data.id),
               detail.body ? h("details", { class: "historico-agente" }, h("summary", {}, icon("historico"), "Histórico do agente"), h("div", { class: "markdown" }, taskDocument(detail.body))) : null)),
           data.tipo !== "pergunta" ? chatsSection(task, detail) : null,
           // Atalho fixo no rodapé enquanto a lista de filhas está fora da tela.
@@ -1482,6 +1485,159 @@ function watchChildList(panel) {
   if (!jump || !list || typeof IntersectionObserver !== "function") return;
   app.filhosObserver = new IntersectionObserver(([entry]) => jump.classList.toggle("oculto", entry.isIntersecting), { threshold: 0.05 });
   app.filhosObserver.observe(list);
+}
+
+// Lembretes (#610) ---------------------------------------------------------------
+// O registro vem da #609: aqui só o sino, o aviso ao abrir, a notificação e a lista.
+const REMINDER_GROUPS = [["maquina", "Esta máquina"], ["epico", "Épicos"], ["tarefa", "Tarefas"], ["agente", "Agentes"]];
+const REMINDERS_SEEN = "yabook.lembretes.vistos";
+
+function seenReminders() {
+  try { return new Set(JSON.parse(localStorage.getItem(REMINDERS_SEEN) || "[]")); } catch (e) { return new Set(); }
+}
+
+async function postReminder(body) {
+  const response = await fetch("/api/lembretes", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || response.statusText);
+  return result;
+}
+
+async function loadReminders() {
+  if (SNAPSHOT) return;
+  try {
+    app.lembretes = (await api("/api/lembretes")).lembretes || [];
+  } catch (error) {
+    return;
+  }
+  renderBell();
+  warnNewReminders();
+  const panel = document.getElementById("painel");
+  if (app.painelLembretes && !panel.hidden) openReminders(false);
+}
+
+function renderBell() {
+  const bell = document.getElementById("sino");
+  const counter = document.getElementById("sino-contador");
+  const total = (app.lembretes || []).length;
+  bell.hidden = SNAPSHOT || !TOKEN;
+  if (!bell.dataset.pronto) {
+    bell.dataset.pronto = "1";
+    bell.prepend(icon("sino"));
+    bell.addEventListener("click", () => openReminders(true));
+  }
+  counter.hidden = !total;
+  counter.textContent = total > 99 ? "99+" : String(total);
+  const label = total ? `Lembretes: ${total} pendente${total > 1 ? "s" : ""}` : "Lembretes: nenhum pendente";
+  bell.setAttribute("aria-label", label);
+  bell.title = label;
+  bell.classList.toggle("ativo", total > 0);
+}
+
+function warnNewReminders() {
+  const seen = seenReminders();
+  const fresh = (app.lembretes || []).filter((item) => !seen.has(item.id));
+  if (!fresh.length) return;
+  const keep = new Set((app.lembretes || []).map((item) => item.id));
+  const stored = [...seen].filter((id) => keep.has(id)).concat(fresh.map((item) => item.id));
+  try { localStorage.setItem(REMINDERS_SEEN, JSON.stringify(stored)); } catch (e) { /* sem armazenamento: avisa de novo */ }
+  const message = fresh.length === 1 ? "Novo lembrete: " + fresh[0].texto : `${fresh.length} lembretes novos neste quadro`;
+  showReminderToast(message, fresh.length);
+  postReminder({ acao: "aviso", ids: fresh.map((item) => item.id) }).catch(() => {});
+  if ("Notification" in window && Notification.permission === "granted") {
+    try { new Notification("YABook Tasks", { body: message, tag: "yabook-lembretes" }); } catch (e) { /* aviso na tela basta */ }
+  }
+}
+
+function showReminderToast(message, count) {
+  document.querySelector(".aviso-lembrete")?.remove();
+  const toast = h("div", { class: "aviso-lembrete", role: "alert" }, icon("sino"),
+    h("span", {}, message),
+    h("button", { class: "botao pequeno", type: "button", onclick: () => { toast.remove(); openReminders(true); } },
+      count > 1 ? "Ver lembretes" : "Abrir"),
+    h("button", { class: "botao-icone discreto", type: "button", "aria-label": "Dispensar aviso", title: "Dispensar",
+      onclick: () => toast.remove() }, icon("fechar")));
+  document.body.append(toast);
+}
+
+function reminderTarget(item) {
+  const target = item.destino || {};
+  if (item.item) {
+    const text = (item.item.numero ? `@${item.item.numero} ` : "") + (item.item.titulo || item.item.id);
+    return h("button", { class: "link", type: "button", onclick: () => openTask(item.item.id) }, text);
+  }
+  if (target.tipo === "maquina") return target.valor === "qualquer" ? "qualquer máquina" : "máquina " + target.valor;
+  return `${target.tipo} ${target.valor}`;
+}
+
+function reminderEntry(item, { compact = false } = {}) {
+  const act = async (action) => {
+    try {
+      await postReminder({ acao: action, id: item.id });
+      announce(action === "concluir" ? "Lembrete concluído" : "Lembrete marcado como lido; continua pendente até concluir");
+      await loadReminders();
+      if (!compact && app.painelLembretes) openReminders(false);
+      else if (compact && app.painelTarefa) openTask(app.painelTarefa);
+    } catch (error) {
+      announce("Falha no lembrete: " + error.message);
+    }
+  };
+  const origin = item.tarefa
+    ? ["de ", h("button", { class: "link", type: "button", onclick: () => openTask(item.tarefa.id) },
+        (item.tarefa.numero ? `@${item.tarefa.numero} ` : "") + (item.tarefa.titulo || item.tarefa.id))]
+    : null;
+  return h("li", { class: "lembrete" + (item.lido ? " lido" : "") },
+    h("p", { class: "lembrete-texto" }, item.texto),
+    h("p", { class: "lembrete-meta" },
+      compact ? null : ["Para ", reminderTarget(item), " · "],
+      origin, origin ? " · " : null,
+      `criado em ${item.origem_maquina || "?"}`, item.origem === "agente" ? " pelo agente" : "",
+      item.lido ? " · lido" : ""),
+    h("div", { class: "lembrete-acoes" },
+      item.lido ? null : h("button", { class: "botao pequeno", type: "button", onclick: () => act("ler") }, "Marcar como lido"),
+      h("button", { class: "botao pequeno", type: "button", onclick: () => act("concluir") }, icon("tarefa"), "Concluir")));
+}
+
+function taskReminders(id) {
+  app.painelTarefa = id;
+  const items = (app.lembretes || []).filter((item) => ["tarefa", "epico"].includes(item.destino?.tipo) && item.destino.valor === id);
+  if (!items.length) return null;
+  return h("section", { class: "lembretes-tarefa", "aria-label": "Lembretes deste item" },
+    h("h3", {}, icon("sino"), items.length > 1 ? `${items.length} lembretes` : "Lembrete"),
+    h("ul", { class: "lembretes-lista" }, items.map((item) => reminderEntry(item, { compact: true }))));
+}
+
+function notificationControl() {
+  if (!("Notification" in window)) return h("p", { class: "vazio" }, "Este navegador não oferece notificação do sistema; o aviso na tela continua.");
+  if (Notification.permission === "granted") return h("p", { class: "vazio" }, "Notificação do sistema ativada.");
+  if (Notification.permission === "denied") return h("p", { class: "vazio" }, "Notificação bloqueada no navegador; o aviso na tela continua.");
+  return h("button", { class: "botao pequeno", type: "button", onclick: async () => {
+    const result = await Notification.requestPermission().catch(() => "default");
+    if (result !== "default") postReminder({ acao: result === "granted" ? "notificacao_permitida" : "notificacao_negada" }).catch(() => {});
+    openReminders(false);
+  } }, icon("sino"), "Ativar notificação do sistema");
+}
+
+function openReminders(fromBell) {
+  const panel = document.getElementById("painel");
+  if (fromBell) {
+    beginPanel();
+    postReminder({ acao: "sino" }).catch(() => {});
+  }
+  app.painelLembretes = true;
+  app.painelTarefa = null;
+  const items = app.lembretes || [];
+  const groups = REMINDER_GROUPS.map(([kind, title]) => [title, items.filter((item) => item.destino?.tipo === kind)])
+    .filter(([, list]) => list.length);
+  fill(panel, panelHeader([icon("sino"), " Lembretes"]),
+    h("div", { class: "painel-corpo" },
+      items.length ? groups.map(([title, list]) => h("section", { class: "lembretes-grupo" },
+        h("h3", {}, `${title} (${list.length})`),
+        h("ul", { class: "lembretes-lista" }, list.map((item) => reminderEntry(item)))))
+        : emptyState("Nenhum lembrete pendente", "Os lembretes desta máquina, das tarefas, dos épicos e dos agentes aparecem aqui."),
+      h("div", { class: "lembretes-notificacao" }, notificationControl())));
+  if (fromBell) focusPanel();
 }
 
 function panelHeader(title, action = null) {
@@ -3289,6 +3445,7 @@ async function refresh() {
     document.getElementById("resumo").textContent = `${open} abertas · ${app.estado.epicos.length} épicos`;
     document.getElementById("resumo").title = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
     await render();
+    loadReminders();
   } catch (error) {
     if (request !== app.refreshRequest) return;
     const main = document.getElementById("conteudo");
@@ -3353,7 +3510,7 @@ function shortcutIconLegend() {
   const views = ORDER.map(name => [VIEWS[name].icone, VIEWS[name].titulo]);
   const actions = [
     ["busca", "Buscar"], ["filtro", "Filtros"], ["painel", "Abrir ou recolher a navegação"],
-    ["ajuda", "Atalhos e legenda"], ["editar", "Editar"], ["salvar", "Salvar"],
+    ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes"], ["editar", "Editar"], ["salvar", "Salvar"],
     ["desfazer", "Sair da edição ou descartar"], ["copiar", "Copiar"], ["check", "Aplicar ou confirmar"],
     ["campos", "Campos e metadados"], ["camadas", "Agrupamento ou rateio"], ["alvo", "Saldo ou calibração"],
     ["laptop", "Máquina ou horas extras"], ["mais", "Outras informações"], ["fechar", "Fechar"],

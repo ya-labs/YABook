@@ -1910,3 +1910,24 @@ button.metrica-nome { text-align: left; }
 .conversa-proxima { display: flex; align-items: flex-start; gap: 4px; margin-top: 2px; color: var(--texto-2); }
 .conversa-vazia { margin: 6px 0 0 13px; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .estado-trabalhando .agente-ponto { animation: none; } }
+
+/* Lembretes (#610): sino no cabeçalho, aviso ao abrir e lista no painel. */
+.projeto-acoes { display: flex; align-items: center; gap: 12px; flex: none; }
+.sino { position: relative; }
+.sino.ativo { color: var(--texto); }
+.sino-contador { position: absolute; top: 2px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px;
+  background: var(--primario); color: var(--primario-texto); font-size: 10px; font-weight: 750; line-height: 17px; text-align: center; }
+.aviso-lembrete { position: fixed; top: 72px; right: 24px; z-index: 45; display: flex; align-items: center; gap: 10px;
+  width: min(420px, calc(100% - 32px)); padding: 10px 12px; border: 1px solid var(--borda); border-radius: 10px;
+  background: var(--bg); color: var(--texto); box-shadow: var(--sombra-painel); font-size: 13px; }
+.aviso-lembrete > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.aviso-lembrete > svg, .aviso-lembrete > .icone { flex: none; width: 16px; height: 16px; }
+.lembretes-lista { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
+.lembrete { padding: 10px 12px; border: 1px solid var(--borda-suave); border-radius: 8px; }
+.lembrete.lido { opacity: .85; }
+.lembrete-texto { margin: 0; color: var(--texto); font-size: 13px; overflow-wrap: anywhere; }
+.lembrete-meta { margin: 4px 0 0; color: var(--texto-2); font-size: 12px; }
+.lembrete-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.lembretes-grupo + .lembretes-grupo, .lembretes-notificacao { margin-top: 18px; }
+.lembretes-grupo h3, .lembretes-tarefa h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
+.lembretes-tarefa { margin: 14px 0; }
