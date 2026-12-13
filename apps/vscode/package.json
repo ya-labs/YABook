@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -22,6 +22,7 @@
   "contributes": {
     "commands": [
       { "command": "yabook.tarefa.buscar", "title": "Buscar tarefas", "category": "YABook", "icon": "$(search)" },
+      { "command": "yabook.tasks.reiniciar", "title": "Reiniciar o quadro", "category": "YABook" },
       { "command": "yabook.tarefa.criar", "title": "Criar tarefa", "category": "YABook", "icon": "$(add)" },
       { "command": "yabook.tarefa.recentes", "title": "Ver tarefas recentes", "category": "YABook" },
       { "command": "yabook.tarefa.perguntas", "title": "Ver perguntas pendentes", "category": "YABook" },
@@ -254,6 +255,7 @@
         { "command": "yabook.tarefa.buscar", "when": "view == yabook.tarefa", "group": "navigation@0" },
         { "command": "yabook.tarefa.proximoPasso", "when": "view == yabook.tarefa", "group": "navigation@1" },
         { "command": "yabook.tarefa.criar", "when": "view == yabook.tarefa", "group": "2_tasks" },
+        { "command": "yabook.tasks.reiniciar", "when": "view == yabook.tarefa", "group": "2_tasks" },
         { "command": "yabook.tarefa.recentes", "when": "view == yabook.tarefa", "group": "2_tasks" },
         { "command": "yabook.tarefa.perguntas", "when": "view == yabook.tarefa", "group": "2_tasks" },
         { "command": "yabook.tarefa.responder", "when": "view == yabook.tarefa", "group": "2_tasks" },

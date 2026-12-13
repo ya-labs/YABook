@@ -5,6 +5,7 @@ const vscode = require('vscode');
 const sessions = require('./lib/sessions');
 const explain = require('./lib/explain');
 const yabook = require('./lib/yabook');
+const boardServer = require('./lib/board-server');
 const tasksLib = require('./lib/tasks');
 const agoraLib = require('./lib/agora');
 const reviewLib = require('./lib/review');
@@ -67,17 +68,17 @@ function configFile() {
 }
 
 // Servidor local em terminal próprio: fica visível e fecha com o terminal. Reaproveita o que já responde.
-async function openServer(name, port, args, suffix = '') {
+async function openServer(name, port, args, suffix = '', restartScripts = null) {
   const url = `http://127.0.0.1:${port}/${suffix}`;
-  if (!(await yabook.serving(port))) {
-    const scripts = scriptsDir();
+  if (restartScripts || !(await yabook.serving(port))) {
+    const scripts = restartScripts || scriptsDir();
     if (!scripts) return;
     let terminal = vscode.window.terminals.find((t) => t.name === name);
     if (terminal) terminal.dispose();
     terminal = vscode.window.createTerminal(yabook.serverTerminal(name, settings().get('python') || 'python3', args(scripts)));
     const ready = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `YABook: iniciando ${name}…` },
-      () => yabook.waitServing(port)
+      () => yabook.waitServing(port, 20, 300, restartScripts ? boardServer.boardServing : yabook.serving)
     );
     if (!ready) {
       terminal.show();
@@ -100,11 +101,44 @@ async function openMemoryMap() {
     (scripts) => [path.join(scripts, 'yabook_memory.py'), '--root', root, 'map', '--serve', '--port', String(port)]);
 }
 
+function tasksPort() {
+  return settings().get('tasksPort') || yabook.tasksPort(configFile());
+}
+
+function boardArgs(port) {
+  return (scripts) => [path.join(scripts, 'yabook_tasks.py'), 'board', '--serve', '--port', String(port)];
+}
+
+let restartingBoard;
+
 async function openTasks(suffix = '') {
   if (!(await ensureInitialSync('tasks'))) return;
-  const port = settings().get('tasksPort') || yabook.tasksPort(configFile());
-  return openServer('YABook Tasks', port,
-    (scripts) => [path.join(scripts, 'yabook_tasks.py'), 'board', '--serve', '--port', String(port)], typeof suffix === 'string' ? suffix : '');
+  await restartingBoard;
+  const port = tasksPort();
+  return openServer('YABook Tasks', port, boardArgs(port), typeof suffix === 'string' ? suffix : '');
+}
+
+function restartTasks() {
+  if (restartingBoard) return restartingBoard;
+  restartingBoard = (async () => {
+    if (!(await ensureInitialSync('tasks'))) return;
+    const port = tasksPort();
+    const configured = settings().get('scriptsDir');
+    const scripts = configured ? scriptsDir() : yabook.findSyncScripts() || scriptsDir();
+    if (!scripts) return;
+    await boardServer.stopBoard(port);
+    await openServer('YABook Tasks', port, boardArgs(port), '', scripts);
+  })().catch((error) => {
+    vscode.window.showErrorMessage(`YABook: não foi possível reiniciar o quadro. ${error.message}`);
+  }).finally(() => { restartingBoard = undefined; });
+  return restartingBoard;
+}
+
+async function offerBoardRestart() {
+  if (!(await boardServer.boardServing(tasksPort()))) return;
+  const action = 'Reiniciar o quadro';
+  const choice = await vscode.window.showInformationMessage('YABook: o quadro aberto pode estar usando o plugin anterior.', action);
+  if (choice === action) await restartTasks();
 }
 
 // Detalhes da tarefa pela CLI do YABook (`show`), sem reimplementar o formato do quadro.
@@ -639,7 +673,7 @@ function activate(context) {
   const initialScripts = yabook.findSyncScripts(settings().get('syncScriptsDir'));
   if (initialScripts) {
     let notifiedExtension;
-    let notifiedPlugin = false;
+    let notifiedPlugin;
     syncController = syncLib.createCoordinator(syncLib.createServices({
       python: settings().get('python') || 'python3', scriptsDir: initialScripts,
       memoryRoot: yabook.memoryRoot(configFile()), configFile: configFile(), updatePlugin: true,
@@ -662,9 +696,11 @@ function activate(context) {
         notifiedExtension = updated.version;
         vscode.window.showInformationMessage(`YABook: extensão ${updated.version} instalada. Recarregue a janela para ativá-la.`);
       }
-      if (state.plugin?.result?.restartRequired && !notifiedPlugin) {
-        notifiedPlugin = true;
+      const pluginResult = state.plugin?.result;
+      if (pluginResult?.restartRequired && pluginResult !== notifiedPlugin) {
+        notifiedPlugin = pluginResult;
         vscode.window.showInformationMessage('YABook: plugin atualizado. Recarregue o VS Code e abra nova sessão do agente para usar a atualização.');
+        void offerBoardRestart();
       }
     });
   }
@@ -926,6 +962,7 @@ function activate(context) {
     vscode.commands.registerCommand('yabook.ajuda.atualizar', () => commandsTree.refresh()),
     vscode.commands.registerCommand('yabook.memoria.mapa', openMemoryMap),
     vscode.commands.registerCommand('yabook.tasks.site', openTasks),
+    vscode.commands.registerCommand('yabook.tasks.reiniciar', restartTasks),
     vscode.commands.registerCommand('yabook.tasks.calibracao', () => openTasks('?calibracao=1#ficha')),
     comments,
     explanations,

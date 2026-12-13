@@ -129,9 +129,9 @@ function serverTerminal(name, python, shellArgs, home = os.homedir()) {
   return { name, cwd: home, shellPath: python, shellArgs };
 }
 
-async function waitServing(port, attempts = 20, delay = 300) {
+async function waitServing(port, attempts = 20, delay = 300, probe = serving) {
   for (let i = 0; i < attempts; i += 1) {
-    if (await serving(port)) return true;
+    if (await probe(port)) return true;
     await new Promise((done) => setTimeout(done, delay));
   }
   return false;

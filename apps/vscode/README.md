@@ -36,6 +36,10 @@ validação mantém o documento aberto para corrigir e tentar de novo. Edições
 a revisão lida e recusam a gravação se a tarefa mudou. O quadro completo continua
 em **Abrir no site do YABook Tasks**.
 
+Use **YABook: Reiniciar o quadro** na paleta de comandos ou no menu da visão
+**Tarefa ativa** para abrir o quadro com o plugin atual. Quando uma sincronização
+atualiza o plugin com o quadro no ar, a extensão oferece o reinício.
+
 ## Memória
 
 A visão **Memória** busca registros, navega pelo índice agrupado por tipo e abre
