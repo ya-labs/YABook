@@ -207,4 +207,20 @@ def render(panel):
         "**Comandos**",
         f"- {panel['comandos']['total']} usos: {_items(panel['comandos']['mais_usados'])}.",
     ]
+    if panel.get("issues"):
+        lines += ["", "**Issues entregues**"] + issue_lines(panel["issues"])
     return "\n".join(lines)
+
+
+def issue_lines(issues):
+    """Custo por issue concluída no período, de `issue_cost.by_issue`."""
+    sizes = "; ".join(f"Size {size}: {group['n']} issues, mediana {_number(group['horas_mediana'])} h e "
+                      f"{_number(group['tokens_mediana'])} tokens ({group['com_tokens']} com tokens)"
+                      for size, group in issues["por_size"].items()) or "nenhuma"
+    share = issues["trocas_so_aviso_pct"]
+    expensive = ", ".join(f"@{row['numero']} {_number(row['tokens'])} tokens, {row['rodadas']} rodadas"
+                          for row in issues["mais_caras"]) or "nenhuma"
+    return [f"- {issues['issues']} concluídas. {sizes}.",
+            f"- Trocas de agente: {issues['trocas']}, {issues['retomadas']} com `task retomar`"
+            + (f"; {share}% resolvidas só com o aviso." if share is not None else "."),
+            f"- Mais caras: {expensive}."]
