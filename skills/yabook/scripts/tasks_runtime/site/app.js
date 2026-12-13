@@ -2744,7 +2744,14 @@ const VIEWS = {
               bars("Por tarefa", tokens.por_tarefa.map((item) => ({ nome: (app.estado.tarefas.find((t) => t.id === item.nome) || {}).titulo || item.nome, total: item.total })))),
             card("Comandos", "editar",
               h("div", { class: "metrica-numeros" }, stat("usos", num(comandos.total))),
-              bars("Mais usados", comandos.mais_usados, "Nenhum comando $yabook no período."))));
+              bars("Mais usados", comandos.mais_usados, "Nenhum comando $yabook no período.")),
+            data.issues ? card("Issues entregues", "tarefa",
+              h("div", { class: "metrica-numeros" }, stat("concluídas", num(data.issues.issues)),
+                stat("trocas de agente", num(data.issues.trocas), `${num(data.issues.retomadas)} com task retomar`),
+                stat("só com o aviso", data.issues.trocas_so_aviso_pct == null ? "—" : data.issues.trocas_so_aviso_pct + "%", "Trocas em que o aviso de retomada bastou")),
+              h("div", { class: "metrica-numeros" }, ...Object.entries(data.issues.por_size).map(([size, g]) =>
+                stat(`Size ${size}`, g.horas_mediana == null ? "—" : fmtNum(g.horas_mediana) + " h", `${g.n} issues; mediana de ${g.tokens_mediana == null ? "—" : num(g.tokens_mediana)} tokens em ${g.com_tokens} com tokens`))),
+              bars("Mais caras (tokens)", data.issues.mais_caras.map((row) => ({ nome: `@${row.numero} ${row.titulo}`, total: row.tokens })), "Nenhuma issue concluída no período.")) : null));
     },
   },
 };

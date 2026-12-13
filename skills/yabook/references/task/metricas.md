@@ -42,3 +42,11 @@ memória:
 - `custo_ms`: custo do próprio cálculo.
 
 O log bruto (`hook-stats.jsonl`) continua só na máquina.
+
+`yabook metricas` e a aba Métricas também mostram as issues concluídas no
+período (último movimento para Concluído), calculadas na leitura a partir dos
+registros de todas as máquinas: horas, tokens e rodadas somados da árvore da
+issue, agentes e trocas de agente ou conversa entre rodadas seguidas. Cada
+`task retomar` conta como troca que o aviso não resolveu sozinho; o resto é a
+parcela de trocas resolvidas só com o aviso. As medianas por Size usam só as
+issues com o dado.

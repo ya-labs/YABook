@@ -307,7 +307,7 @@ def run(args):
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]
-        tasks._event("retomar", tarefa=args.id)
+        tasks._event("retomar", tarefa=data["id"])
         card = {key: data.get(key) for key in ("id", "numero", "titulo", "coluna", "proximo_passo", "aguardando", "issue")}
         return dict(tarefa=card, **rounds.resume(store, args.id, args.rodadas, args.mensagens))
     if args.command == "search":
