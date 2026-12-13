@@ -65,7 +65,7 @@ def _records(path, tail=TAIL_BYTES):
     return found
 
 
-def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None):
+def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None, commands=None):
     result, step = summarize(message)
     if not (result or step):
         return None
@@ -73,6 +73,8 @@ def record(store, machine, task_id, agent, conversation, transcript, message, wh
                  maquina=machine or "", transcricao=transcript or "", resultado=result, proxima_etapa=step)
     if epic:
         entry["epico"] = epic
+    if commands:
+        entry["comandos"] = list(dict.fromkeys(commands))[-40:]  # hashes curtos, para medir retrabalho após troca
     folder = _folder(store, task_id)
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / ((machine or "local") + ".jsonl"), "a", encoding="utf-8", newline="\n") as handle:

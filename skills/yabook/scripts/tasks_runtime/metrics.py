@@ -60,6 +60,7 @@ def _percentile(values, share):
 
 def _hook(records):
     eventos, erros, bloqueios, comandos, liberados = Counter(), Counter(), Counter(), Counter(), Counter()
+    atritos = Counter()
     latencia = defaultdict(list)
     componentes, sessoes = Counter(), set()
     memoria = Counter()
@@ -91,10 +92,12 @@ def _hook(records):
             origens[item.get("acao") or "?"][item.get("origem") or "?"] += 1
         elif name == "Comando":
             comandos.update(item.get("comandos") or [])
+        elif name == "Atrito":
+            atritos[item.get("tipo") or "?"] += 1
         elif name == "MemoriaUso":
             memoria["usados"] += len(item.get("usados") or [])
     hook = dict(eventos=dict(eventos), erros=dict(erros), bloqueios=dict(bloqueios), liberados=dict(liberados),
-                comandos=dict(comandos), acoes_tasks={kind: dict(count) for kind, count in sorted(origens.items())},
+                comandos=dict(comandos), atritos=dict(atritos), acoes_tasks={kind: dict(count) for kind, count in sorted(origens.items())},
                 latencia_ms={name: dict(p50=_percentile(values, .5), p95=_percentile(values, .95), n=len(values))
                              for name, values in sorted(latencia.items())})
     contexto = dict(tokens=sum(componentes.values()), componentes=dict(componentes), sessoes=len(sessoes))

@@ -15,10 +15,13 @@ de um plano.
 3. Rode `yabook_metricas.py --dias <dias desde a marca>`, com `--atualizar`, e
    as métricas da [linha de base](../../../../produto/planejamento/metricas.md)
    quando a melhoria comparar antes e depois.
-4. Para cada melhoria entregue com efeito esperado, compare o pretendido com o
+4. Leia os `atritos` do período no painel: os tipos mais frequentes são as
+   primeiras candidatas a ajuste na skill, nos contratos ou no plugin, e a
+   queda de um tipo depois do ajuste mostra que ele funcionou.
+5. Para cada melhoria entregue com efeito esperado, compare o pretendido com o
    observado e classifique: `funciona`, `parcial`, `sem efeito` ou `sem dados`.
    Correções (`fix`) valem pela reincidência nos mesmos arquivos.
-5. Proponha no máximo três alternativas para `parcial` ou `sem efeito`, cada uma
+6. Proponha no máximo três alternativas para `parcial` ou `sem efeito`, cada uma
    com a métrica que mostrará o resultado.
 
 Responda com a tabela do modelo, as propostas e a nova marca. Na prévia, não

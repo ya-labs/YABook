@@ -1,0 +1,109 @@
+"""Sinais de atrito registrados pelo hook para a `plan retro` (#597)."""
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import friction
+import yabook_hook as hook
+from tasks_runtime import capture, metrics, panel, rounds
+from test_hook_metrics import DENY
+from test_tasks_rounds import ANSWER, WHEN, RoundsTest
+
+
+class PromptSignalsTest(unittest.TestCase):
+    def test_corrections_and_confusion_from_the_person_text_only(self):
+        self.assertEqual(friction.from_prompt("não era isso, volta o filtro", {}), ["correcao"])
+        self.assertEqual(friction.from_prompt("aqui? n entendi", {}), ["confusao"])
+        self.assertEqual(friction.from_prompt("corrija o erro 500 do relatório", {}), [])
+        pasted = "<pasted_content id=1>o teste está errado e não funcionou</pasted_content> analise o log"
+        self.assertEqual(friction.from_prompt(pasted, {}), [])
+        skill = ("<command-message>yabook</command-message><command-name>/yabook</command-name>"
+                 "Ao detectar erro ou receber correção, na verdade...<command-args>do dev ship</command-args>")
+        self.assertEqual(friction.from_prompt(skill, {}), [])
+
+    def test_repeated_question_compares_hashes_only(self):
+        state = {}
+        question = "como configuro a calibração do size para incluir a máquina de casa?"
+        self.assertEqual(friction.from_prompt(question, state), [])
+        self.assertEqual(friction.from_prompt("como configuro a calibração do size para incluir a máquina de casa", state),
+                         ["pergunta_repetida"])
+        self.assertNotIn("calibra", json.dumps(state))
+        self.assertEqual(friction.from_prompt("prossiga", state), [])  # curta demais para comparar
+
+    def test_reflection_is_asked_only_after_a_correction(self):
+        self.assertIn("causa provável", friction.notice(["correcao"]))
+        self.assertEqual(friction.notice(["confusao", "pergunta_repetida"]), "")
+
+
+class HookSignalsTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        env = patch.dict(os.environ, YABOOK_CONFIG=str(self.home / "config.json"),
+                         YABOOK_STATE=str(self.home / "sessions"), YABOOK_QUEUE=str(self.home / "queue"))
+        env.start(); self.addCleanup(env.stop)
+
+    def kinds(self):
+        path = self.home / "hook-stats.jsonl"
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+        return [row["tipo"] for row in rows if row["event"] == "Atrito"]
+
+    def test_immediate_retry_and_repeated_rule(self):
+        state = {}
+        tests = dict(tool_name="Bash", tool_input=dict(command="python -m unittest"))
+        hook.track_denial(tests, state, {})
+        hook.track_denial(dict(tool_name="Edit", tool_input=dict(file_path="a.py")), state, {})
+        hook.track_denial(tests, state, {})
+        self.assertEqual(self.kinds(), [])  # edição entre as duas execuções: não é retentativa
+        hook.track_denial(tests, state, {})
+        self.assertEqual(self.kinds(), ["comando_refeito"])
+        merge = dict(tool_name="Bash", tool_input=dict(command="gh pr merge 12"))
+        hook.track_denial(merge, state, DENY)
+        hook.track_denial(merge, state, DENY)  # repetida depois de barrada conta como bloqueio, não retentativa
+        self.assertEqual(self.kinds(), ["comando_refeito", "bloqueio_repetido"])
+
+    def test_turn_keeps_only_action_command_hashes(self):
+        state = {}
+        hook.track_turn_command("cd repo && git status --short", state)
+        hook.track_turn_command("python -m unittest discover", state)
+        self.assertEqual(state["turno_comandos"], [friction.short_hash("python -m unittest discover")])
+
+    def test_daily_summary_and_panel_count_types(self):
+        stats = [dict(ts="2026-12-12T10:00:00", event="Atrito", tipo="correcao"),
+                 dict(ts="2026-12-12T10:01:00", event="Atrito", tipo="correcao"),
+                 dict(ts="2026-12-12T10:02:00", event="Atrito", tipo="retrabalho_pos_troca")]
+        summary = metrics.summarize(self.home / "dados", "casa", "2026-12-12", stats)
+        self.assertEqual(summary["hook"]["atritos"], {"correcao": 2, "retrabalho_pos_troca": 1})
+        built = panel.build([summary])
+        self.assertEqual(built["plugin"]["atritos"][0], dict(nome="correção", total=2))
+        self.assertIn("Atritos: correção (2), retrabalho após troca de agente (1).", panel.render(built))
+
+
+class SwitchReworkTest(unittest.TestCase):
+    setUp = RoundsTest.setUp
+
+    def test_commands_of_the_other_agent_repeated_after_switch(self):
+        build, deploy = friction.short_hash("npm run build"), friction.short_hash("npm run deploy")
+        capture.record_round(self.cfg, "codex-sessao", "codex", "conversa-codex", "", ANSWER, WHEN, [build, deploy])
+        self.assertEqual(rounds.latest(self.store, self.task)["comandos"], [build, deploy])
+        # Sem troca, repetir o próprio comando não conta.
+        capture.prompt(self.cfg, "codex-sessao", WHEN, "siga", "codex", "conversa-codex")
+        self.assertEqual(capture.record_round(self.cfg, "codex-sessao", "codex", "conversa-codex", "",
+                                              "Build de novo.", WHEN, [build]), "")
+        capture.prompt(self.cfg, "claude-sessao", WHEN, "continue", "claude", "conversa-claude")
+        self.assertEqual(capture.record_round(self.cfg, "claude-sessao", "claude", "conversa-claude", "",
+                                              "Rodei o build de novo.", WHEN, [build]), 1)
+
+    def test_concluded_task_receives_no_more_rounds(self):
+        self.tasks.move(self.task, "concluido")
+        capture.record_round(self.cfg, "s1", "claude", "conversa-1", "", ANSWER, WHEN)
+        self.assertEqual(rounds.history(self.store, self.task), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
