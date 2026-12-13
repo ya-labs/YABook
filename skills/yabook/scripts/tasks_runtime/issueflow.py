@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .commands import Tasks
 from .precommit_hook import find_terms
-from .store import atomic_write, now
+from .store import Conflict, atomic_write, now
 
 PHASES = ("inicio", "revisao", "integrado")
 _RANK = {"entrada": 0, "pronto": 1, "ativo": 2, "validacao": 3, "concluido": 4, "arquivado": 5}
@@ -103,6 +103,12 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
     task = find(store, ref)
     if task is None:
         return None
+    return _advance_task(store, cfg, task, fase, registro, pr, branch, session, relatorio,
+                         factors=factors, reason=reason, coverage=coverage)
+
+
+def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, session=None, relatorio=None,
+                  *, factors=None, reason=None, coverage=None):
     tasks = Tasks(store, cfg)
     roles = tasks.roles()
     data, role = task["data"], roles.get(task["data"].get("coluna"))
@@ -364,6 +370,48 @@ def merged_pr(cwd, number):
         return None
     ref = ref_from_branch(cwd, info.get("headRefName"))
     return (ref, _report_from_pr(info)) if ref else None
+
+
+_CLOSING_PRS_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){
+issue(number:$n){closedByPullRequestsReferences(last:20,includeClosedPrs:true){
+nodes{number url title body mergedAt}}}}}"""
+
+
+def _latest_merged_pr(ref):
+    match = _ISSUE_REF.fullmatch(ref)
+    if not match:
+        return None
+    repo, number = match.groups()
+    owner, name = repo.split("/")
+    result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSING_PRS_QUERY,
+                       "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=" + number])
+    result = result or {}
+    if result.get("errors"):
+        return None
+    repo_data = (result.get("data") or {}).get("repository") or {}
+    issue = repo_data.get("issue") or {}
+    prs = (issue.get("closedByPullRequestsReferences") or {}).get("nodes") or []
+    return max((pr for pr in prs if pr and pr.get("mergedAt")), key=lambda pr: pr["mergedAt"], default=None)
+
+
+def reconcile_merges(store, cfg):
+    """Conclui tarefas em Testes quando um PR vinculado fecha a issue."""
+    updated = False
+    for task in store.list():
+        data = task["data"]
+        if data.get("coluna") != "testes" or data.get("tipo") == "pergunta" or data.get("nivel") == "epico":
+            continue
+        for ref in data.get("issue", []):
+            info = _latest_merged_pr(ref)
+            if not info:
+                continue
+            try:
+                _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info))
+            except (Conflict, FileNotFoundError):
+                break  # Outra operação alterou ou removeu a tarefa durante a consulta.
+            updated = True
+            break
+    return updated
 
 
 _SIZE_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){

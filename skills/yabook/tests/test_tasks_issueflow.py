@@ -44,6 +44,44 @@ class IssueFlowTest(unittest.TestCase):
     def data(self):
         return self.store.get("issue-agenda")
 
+    def test_background_reconciles_after_merge_and_respects_validation_columns(self):
+        self.tasks.edit("issue-agenda", {"size": 2})
+        issueflow.advance(self.store, self.cfg, "org/app#12", "revisao")
+        board = self.root / "quadro.yml"
+        columns = board.read_text(encoding="utf-8")
+        for column, number in (("qa", 13), ("cliente", 14)):
+            columns += f"  - {{id: {column}, nome: {column}, papel: validacao}}\n"
+            board.write_text(columns, encoding="utf-8")
+            self.tasks.add("issue", column, coluna=column, issue=[f"org/app#{number}"])
+        self.tasks.add("tarefa", "Sem issue", coluna="testes")
+        pr = dict(number=42, url="https://github.com/org/app/pull/42", title="Agenda", body="Entrega")
+
+        def response(pr_info):
+            return dict(data=dict(repository=dict(issue=dict(closedByPullRequestsReferences=dict(nodes=[pr_info])))))
+
+        with patch.object(issueflow, "_gh_json", side_effect=[None, response(pr), response(dict(pr, mergedAt="2026-12-12"))]) as gh:
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertEqual(self.data()["data"]["coluna"], "testes")
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(gh.call_count, 3)
+        self.assertEqual(self.data()["data"]["coluna"], "concluido")
+        self.assertEqual(self.data()["data"]["relatorio_conclusao"], issueflow._report_from_pr(pr))
+        self.assertIn("Integrado no PR #42.", self.data()["body"])
+        self.assertIn("Sem horas elegíveis registradas para confirmar a cobertura.", self.data()["body"])
+
+    def test_session_schedules_merge_check_and_worker_throttles(self):
+        event = dict(hook_event_name="SessionStart", session_id="merge-check", cwd=str(self.repo), source="startup")
+        with patch.object(hook, "spawn_background") as spawn:
+            hook.run(event)
+        self.assertIn([sys.executable, str(Path(hook.__file__)), "--tasks-reconcile-merges"],
+                      [call.args[0] for call in spawn.call_args_list])
+        with patch.object(issueflow, "reconcile_merges", return_value=False) as reconcile:
+            hook.tasks_reconcile_merges()
+            hook.tasks_reconcile_merges()
+        reconcile.assert_called_once()
+
     def test_phases_move_forward_once_and_never_back(self):
         result = issueflow.advance(self.store, self.cfg, "org/app#12", "inicio", branch="12-agenda", session="s1")
         self.assertEqual((result["coluna"], result["movida"]), ("andamento", True))

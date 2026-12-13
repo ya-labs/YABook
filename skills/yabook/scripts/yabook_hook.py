@@ -973,6 +973,31 @@ def spawn_background(args):
     subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+TASKS_MERGE_CHECK_INTERVAL = 300
+
+
+def tasks_reconcile_merges():
+    from memory_runtime.file_lock import file_lock
+    from tasks_runtime import capture, issueflow, sync_worker
+
+    store, cfg = capture.open_store(config())
+    if store is None:
+        return
+    local = store.root / "local"
+    stamp = local / "merge-check"
+    try:
+        local.mkdir(exist_ok=True)
+        with (local / "merge-check.lock").open("a+", encoding="utf-8") as stream:
+            with file_lock(stream, blocking=False):
+                if stamp.exists() and time.time() - stamp.stat().st_mtime < TASKS_MERGE_CHECK_INTERVAL:
+                    return
+                stamp.touch()
+                if issueflow.reconcile_merges(store, cfg):
+                    sync_worker.schedule(cfg, config_path())
+    except OSError:
+        return
+
+
 TASK_WORK_COMMAND = re.compile(
     r"(?:^|[;&|]\s*)\s*(?:PYTHONDONTWRITEBYTECODE=1\s+)?"
     r"(?:pytest\b|python3?\s+-m\s+(?:unittest|pytest|compileall)\b|"
@@ -1289,6 +1314,11 @@ def run(event):
         state.setdefault("learned_head", git(root, "rev-parse", "HEAD"))
         write_json(path, state)
         cfg = config()
+        if cfg.get("tasks") and event.get("source") != "compact":
+            try:
+                spawn_background([sys.executable, str(Path(__file__)), "--tasks-reconcile-merges"])
+            except OSError:
+                pass
         text = METHOD
         text += "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
         tasks_text = tasks_capture("session_start", path.stem, event.get("source", "startup"))
@@ -1551,7 +1581,11 @@ def main(argv=None, stream=None):
         parser.add_argument("--format", choices=["native", "generic"], default="native")
         parser.add_argument("--tasks-created", help=argparse.SUPPRESS)
         parser.add_argument("--tasks-origin", help=argparse.SUPPRESS)
+        parser.add_argument("--tasks-reconcile-merges", action="store_true", help=argparse.SUPPRESS)
         args = parser.parse_args(argv)
+        if args.tasks_reconcile_merges:
+            tasks_reconcile_merges()
+            return 0
         if args.tasks_created:
             tasks_issue_created(args.tasks_created, args.tasks_origin)
             return 0
