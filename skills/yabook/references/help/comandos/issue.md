@@ -69,7 +69,7 @@ Corpo:
 
 ## Como medir
 
-Indicador em uma linha.
+Inclua quando um indicador automático orientar uma decisão. Registre a decisão e a fonte dos dados. Omita quando os critérios de aceite bastarem para validar a entrega.
 ```
 
 Toda issue termina com o bloco recolhido, só com fatos úteis para continuar o

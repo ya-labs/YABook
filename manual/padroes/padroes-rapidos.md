@@ -93,7 +93,7 @@ Estrutura base:
 
 ## Como medir
 
-Indicador em uma linha (correção de bug dispensa).
+Inclua quando um indicador automático orientar uma decisão e informe a fonte dos dados. Omita quando os critérios de aceite bastarem para validar a entrega.
 
 ## Observações
 
