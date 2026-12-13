@@ -376,6 +376,7 @@ class HelpTree {
       this.action('Ver alterações da última rodada', 'debug-step-over', 'yabook.diff.abrirRodada', 'O que o agente mudou desde a sua última mensagem'),
       this.action('Ver alterações da última sessão', 'diff-multiple', 'yabook.diff.abrir', 'Tudo o que o agente mudou na sessão'),
       this.action('Abrir YABook Tasks no navegador', 'checklist', 'yabook.tasks.site', 'Inicia o site do Tasks, se preciso'),
+      this.action('Reiniciar o quadro do Tasks', 'refresh', 'yabook.tasks.reiniciar', 'Reinicia o servidor do quadro com o plugin instalado'),
       this.action('Abrir mapa de memória no navegador', 'type-hierarchy', 'yabook.memoria.mapa', 'Inicia o mapa de memória, se preciso'),
       this.action('Abrir ajuda completa', 'book', 'yabook.ajuda.abrir', 'help.md da versão instalada'),
     ];

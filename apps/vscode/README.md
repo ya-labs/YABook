@@ -59,6 +59,8 @@ As visões **Ajuda e atalhos** (site do YABook Tasks, mapa de memória, ajuda
 completa e alterações do agente) e **Comandos** (os comandos do `$yabook`, com a
 página de cada um e o ícone que copia `$yabook <comando>`) continuam na barra
 lateral, recolhidas por padrão; abra-as quando precisar e feche para ocultar.
+Na visão **Ajuda e atalhos**, **Reiniciar o quadro do Tasks** reinicia o servidor
+com o plugin instalado.
 
 ## Alterações do agente
 
