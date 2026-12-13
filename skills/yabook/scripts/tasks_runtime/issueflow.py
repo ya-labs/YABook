@@ -543,8 +543,37 @@ def create_measure_error(command, cwd):
     return None
 
 
-def develop_project_error(command, root):
-    """Valida a criação de branch apenas nos repositórios com Project configurado."""
+def _gh_project_step(segment, action):
+    """Argumentos de `gh project <action>` no segmento, ou None."""
+    try:
+        # `I=$(gh project item-add ...)` chega como o token `I=$(gh`.
+        gh = next(index for index, part in enumerate(segment) if Path(part.split("$(")[-1]).name in ("gh", "gh.exe"))
+    except StopIteration:
+        return None
+    return segment[gh + 3:] if segment[gh + 1:gh + 3] == ["project", action] else None
+
+
+def prepared_in_chain(chain, ref):
+    """Segmentos anteriores ligados por `&&` já incluem a issue no Project e editam o Size (#696).
+
+    O hook decide antes de executar: confia só no que vem antes do `develop` encadeado por `&&`, porque uma
+    falha nesses passos impede o `develop` de rodar."""
+    owner_repo, number = _ISSUE_REF.fullmatch(ref).groups()
+    added = False
+    for segment in chain:
+        args = _gh_project_step(segment, "item-add")
+        if args is not None:
+            urls = [arg for arg in args if _ISSUE_URL.fullmatch(arg)]
+            added = added or any(_ISSUE_URL.fullmatch(url).groups() == (owner_repo, number) for url in urls)
+        elif added and _gh_project_step(segment, "item-edit") is not None:
+            return True
+    return False
+
+
+def develop_project_error(command, root, chain=()):
+    """Valida a criação de branch apenas nos repositórios com Project configurado.
+
+    `chain` são os segmentos anteriores do mesmo comando ligados por `&&`."""
     try:
         gh = next(index for index, part in enumerate(command) if Path(part).name in ("gh", "gh.exe"))
         issue = command.index("issue", gh + 1)
@@ -584,7 +613,13 @@ def develop_project_error(command, root):
         ref = f"{repository}#{identifier}" if repository else ""
     if not _ISSUE_REF.fullmatch(ref):
         return "Informe um número de issue e um repositório GitHub, ou a URL da issue."
-    return verify_project_size(ref, project_id)
+    if prepared_in_chain(chain, ref):
+        return None
+    error = verify_project_size(ref, project_id)
+    if error:
+        error += (" Inclua a issue no Project e preencha o Size antes, em comando separado ou encadeado por &&"
+                  " antes do gh issue develop.")
+    return error
 
 
 def sync_size(store, cfg, ref, size=None, *, cache=None):
