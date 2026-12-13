@@ -33,7 +33,8 @@ grave arquivos nem crie issues.
   marca de cobertura, e o registro `AAAA-MM-DD-retro.json` ao lado: `data`,
   `cobertura` (`de_pr`, `ate_pr`, `de`, `ate`), `maquinas`, `agente`, `como_foi`
   (uma frase sobre fontes e limites), `avaliadas` (`entrega`, `avaliacao`,
-  `issues` como `dono/repo#N`) e `propostas` (`titulo`, `issue`).
+  `issues` como `dono/repo#N`, a issue fechada pelo PR e não o número do PR,
+  para ligar ao card) e `propostas` (`titulo`, `issue`).
 - Copie os dois para o Tasks, que mostra a revisão na aba Revisões da tela
   Análises: `yabook_tasks.py revisao gravar --documento <md> --registro <json>`.
 - Crie issues só para as propostas aprovadas. Inclua `Como medir` quando houver um indicador automático que oriente uma decisão.
