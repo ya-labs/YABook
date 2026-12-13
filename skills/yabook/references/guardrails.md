@@ -58,7 +58,10 @@ ambíguo, pare sem escrever e informe a correção necessária.
   no objetivo sem pedido separado. Outro modo, projeto ou sessão encerra `auto`.
 - Encerre toda resposta operacional com `Próxima etapa`, indicando uma única
   ação útil e compatível com o estado atual. Quando não houver continuação,
-  informe que o fluxo foi concluído.
+  informe que o fluxo foi concluído. A pessoa pode responder só `go`: o hook
+  trata a mensagem como a etapa digitada, uma vez, com a mesma autorização.
+  Escreva o comando em crase; etapa da pessoa (decidir, escolher, aguardar) ou
+  fluxo concluído não executa nada.
 - Sempre que alterar arquivos, sugira uma mensagem de commit no formato
   `tipo: descrição curta`, baseada nas alterações reais. Após `bypass`, apresente
   `Mensagem` e `Descrição` em blocos separados, com motivo, alteração e exceção,
