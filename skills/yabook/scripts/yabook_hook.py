@@ -1663,6 +1663,8 @@ def run(event):
                 from memory_runtime.retrieval import delivered_levels, retrieve
                 from memory_runtime import usage
                 scope = project_scope(cfg, root) or []
+                if scope:  # #601: só o caminho do escopo, para a faxina saber que projetos esta máquina usa
+                    details["escopo"] = "/".join(scope)
                 vault = Vault(cfg["memory_root"])
                 scopes = [["Pessoa"]] + ([scope] if scope else [])
                 options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2, floor=usage.FLOOR)

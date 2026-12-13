@@ -7,7 +7,8 @@ from pathlib import Path
 
 from .core import read_json, snapshot_entries, stale_groups, write_json
 
-DEFAULTS = dict(days=14, changes=10, problems=10, max_days=30, proposal_days=14, hypothesis_days=60)
+DEFAULTS = dict(days=14, changes=10, problems=10, max_days=30, proposal_days=14, hypothesis_days=60,
+                retention_floor=0.15)
 LIMIT = 20  # itens listados por categoria; a contagem é sempre completa
 
 
@@ -78,7 +79,7 @@ def status(vault, cfg, snapshot=None):
                 orphans=len(found["orphans"]), reasons=reasons, last_cleanup=since.isoformat(timespec="seconds"))
 
 
-def diagnose(vault, cfg):
+def diagnose(vault, cfg, limit=LIMIT):
     """Diagnóstico somente leitura para `memory clean`: o que é mecânico e o que exige julgamento."""
     snapshot = vault.snapshot(read_only=True)
     limits = settings(cfg)
@@ -104,21 +105,32 @@ def diagnose(vault, cfg):
             evidence.append(entry["id"])
     judgment = dict(old_proposals=sorted(proposals), old_hypotheses=sorted(hypotheses),
                     single_word_triggers=sorted(triggers), evidence_elsewhere=sorted(evidence),
-                    **_feedback(vault))
+                    **_feedback(vault), cold=_cold(vault, entries, limits["retention_floor"]))
     return dict(status(vault, cfg, snapshot),
                 totals={k: len(v) for k, v in dict(found, **judgment).items()},
                 # Mecânico: encaixar em grupo e revisar resumo. Julgamento: decidir antes de mudar.
-                mechanical={k: v[:LIMIT] for k, v in found.items()},
-                judgment={k: v[:LIMIT] for k, v in judgment.items()})
+                mechanical={k: v[:limit] for k, v in found.items()},
+                judgment={k: v[:limit] for k, v in judgment.items()})
 
 
 RARELY_USEFUL, MIN_DELIVERIES = 0.2, 4
 
 
+def _stats():
+    return Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).parent / "hook-stats.jsonl"
+
+
+def _cold(vault, entries, floor, stats=None):
+    """Decaimento por tipo (#601): conhecimento e experiências frios, com nota e motivo, para arquivar com aprovação."""
+    from . import importance, retention
+    stats = stats or _stats()
+    return retention.cold(entries, importance.readings(stats), floor=floor, scopes=importance.project_scopes(stats))
+
+
 def _feedback(vault, stats=None):
     """Retorno de uso (#600): marcados como errado/desatualizado e entregues muito sem uso, para julgar."""
     from . import importance
-    stats = stats or Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).parent / "hook-stats.jsonl"
+    stats = stats or _stats()
     rows = importance.table(vault, stats, limit=10**6)
     return dict(marked_stale=sorted(r["id"] for r in rows if r["marca"] in importance.LOW_MARKS),
                 rarely_useful=sorted(r["id"] for r in rows if r["marca"] is None and r["importancia"] <= RARELY_USEFUL
@@ -137,7 +149,9 @@ def check(vault, cfg, save_before=False):
     """Consulta não persiste; a execução salva explicitamente o diagnóstico anterior."""
     report = diagnose(vault, cfg)
     if save_before:
-        write_json(vault.local / "clean-check.json", dict(at=now().isoformat(), totals=report["totals"]))
+        cold = diagnose(vault, cfg, limit=None)["judgment"]["cold"]  # todos os frios sugeridos, não só os listados
+        write_json(vault.local / "clean-check.json", dict(at=now().isoformat(), totals=report["totals"],
+                                                          cold=[row["id"] for row in cold]))
     return report
 
 
@@ -160,4 +174,29 @@ def done_change(vault, batches, note="", cfg=None):
     return dict(collection="metadata", id="memory", value=dict(maintenance=dict(
         last_cleanup=now().isoformat(), batches=batches, note=note[:200],
         before=before["totals"] if before else None, after=after["totals"],
-        kept={k: v for k, v in after["judgment"].items() if v})))
+        kept={k: v for k, v in after["judgment"].items() if v},
+        cold=_cold_outcome(snapshot, (before or {}).get("cold") or []))))
+
+
+def _cold_outcome(snapshot, suggested):
+    """#601: dos frios sugeridos no clean-check, quantos a faxina arquivou e quantos manteve; só ids e contagens."""
+    states = {e["id"]: e.get("state") for e in snapshot_entries(snapshot)}
+    archived = sorted(i for i in suggested if states.get(i) in ("archived", "superseded"))
+    return dict(sugeridos=len(suggested), arquivados=len(archived), recusados=len(suggested) - len(archived),
+                arquivados_ids=archived)
+
+
+def cleanup_counts(root, day):
+    """#601: frios sugeridos, arquivados e recusados na faxina concluída em `day` (dia local), e quantos
+    dos arquivados nela já voltaram ao estado ativo; None se a última faxina não foi nesse dia."""
+    from .core import Vault
+    snapshot = Vault(root).snapshot(read_only=True)
+    maintenance = snapshot["metadata"].get("maintenance") or {}
+    moment, cold = parse(maintenance.get("last_cleanup")), maintenance.get("cold")
+    if not moment or not cold or moment.astimezone().date().isoformat() != day:
+        return None
+    states = {e["id"]: e.get("state") for e in snapshot_entries(snapshot)}
+    restored = sum(1 for i in cold.get("arquivados_ids") or [] if states.get(i) not in ("archived", "superseded"))
+    return dict(sugeridos=cold.get("sugeridos", 0), arquivados=cold.get("arquivados", 0),
+                recusados=cold.get("recusados", 0), restaurados=restored)
+

@@ -172,6 +172,13 @@ def summarize(root, machine, day, stats, memory_root=None):
     if memory_root and Path(memory_root).expanduser().is_dir():
         from memory_runtime.usage import learning, quality, stale_proposals
         summary["memoria"]["aprendizado"] = learning(Path(memory_root).expanduser(), day, machine=machine)
+        from memory_runtime.maintenance import cleanup_counts
+        try:
+            cleanup = cleanup_counts(Path(memory_root).expanduser(), day)
+        except (OSError, ValueError, KeyError):
+            cleanup = None
+        if cleanup:  # #601: frios sugeridos, arquivados, recusados e restaurados na faxina do dia
+            summary["memoria"]["faxina"] = cleanup
         summary["memoria"]["qualidade"] = quality(Path(memory_root).expanduser(), stats, day, machine=machine)
         if day == date.today().isoformat():  # a fila só tem o estado atual
             summary["memoria"]["propostas_antigas"] = stale_proposals(Path(memory_root).expanduser())

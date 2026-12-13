@@ -30,8 +30,8 @@ class ImportanceTest(unittest.TestCase):
 
     def test_used_record_outranks_ignored_one_and_readings_are_distinct(self):
         counts = importance.readings(self.stats)
-        self.assertEqual(counts["usado"], dict(entregas=3, usos=3))
-        self.assertEqual(counts["ignorado"], dict(entregas=4, usos=0))
+        self.assertEqual(counts["usado"], dict(entregas=3, usos=3, ultimo_uso="2026-12-12"))
+        self.assertEqual(counts["ignorado"], dict(entregas=4, usos=0, ultimo_uso=None))
         values = importance.values(self.vault, self.stats)
         self.assertEqual(values["usado"], 0.8)
         self.assertEqual(values["ignorado"], round(1 / 6, 4))

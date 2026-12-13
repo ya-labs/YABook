@@ -1314,6 +1314,16 @@ do título, que pode errar).
   conta um uso. O `clean-check` lista para julgamento os marcados
   (`marked_stale`) e os entregues 4 vezes ou mais com importância até 0,2
   (`rarely_useful`); a detecção de uso é heurística, então nada sai sozinho.
+- Decaimento por tipo na faxina: o `clean-check` lista em `cold` o conhecimento e
+  as experiências com nota de retenção abaixo de `learning.cleanup.retention_floor`
+  (padrão 0,15), com a nota e o motivo. A nota é `e^(−λ·idade) + 0,5·ln(1+usos)·
+  e^(−μ·dias sem uso)`, com meia-vida de 35 dias; a idade conta da última
+  verificação ou evidência. Preferências, procedimentos e perfil nunca decaem.
+  Só entram `Pessoa` e os projetos das sessões desta máquina (campo `escopo` do
+  log do hook), porque o uso é medido por máquina. Arquivar é decisão da faxina
+  aprovada; o `clean-check --save-before` guarda os frios sugeridos e o
+  `clean-done` registra quantos foram arquivados e recusados, que o
+  `yabook metricas` mostra com os restaurados depois.
 - O hook só injeta quando a melhor correspondência atinge a nota mínima
   (`usage.FLOOR`) ou quando um assunto casa por apelido ou gatilho; abaixo disso,
   nada é injetado.
