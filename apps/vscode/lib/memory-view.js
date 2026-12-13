@@ -7,8 +7,9 @@ const execute = promisify(execFile);
 
 function createMemoryService({ python, scriptsDir, root, run = execute }) {
   async function cli(...args) {
-    if (!root || !scriptsDir) throw new Error('Memória ou scripts confiáveis não configurados');
-    const { stdout } = await run(python, ['-X', 'utf8', path.join(scriptsDir, 'yabook_memory.py'), '--root', root, ...args],
+    const dir = typeof scriptsDir === 'function' ? scriptsDir() : scriptsDir;  // resolvido a cada uso
+    if (!root || !dir) throw new Error('Memória ou scripts confiáveis não configurados');
+    const { stdout } = await run(python, ['-X', 'utf8', path.join(dir, 'yabook_memory.py'), '--root', root, ...args],
       { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true });
     return JSON.parse(stdout);
   }
