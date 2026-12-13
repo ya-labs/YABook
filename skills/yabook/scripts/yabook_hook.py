@@ -377,13 +377,14 @@ def prompt_grant(text, state, root):
         state.update(grant=None, merge_requested=False, read_only=True, previews=[])
     else:
         request = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", "", clean).strip()
-        if re.match(r"(?:como|qual|quais|por que|porque|o que|será que)\b", request, re.I):
+        if QUESTION_START.match(request):
             # Pergunta não concede execução, mas também não bloqueia a manutenção de tarefas.
             state.update(grant=None, merge_requested=False)
         elif execution_request(request):
             state.update(grant={"kind": "context", "root": root, "request": request},
                          read_only=False, previews=[], merge_requested=False)
     executions = set()
+    natural_requests = [] if commands else list(command_chain(clean))
     for command in commands:
         command = command.strip()
         if re.match(r"resume\b", command, re.I):
@@ -447,8 +448,11 @@ def prompt_grant(text, state, root):
         elif re.match(r"bypass\b", command, re.I):
             state["read_only"] = False
             state["grant"] = {"kind": "bypass", "root": root, "request": command[7:]}
-        elif execution_request(command) or LEASE_REQUEST.match(command) or MERGE_REQUEST.match(command):
+        elif re.match(r"merge\b", command, re.I):
+            state["previews"].append("merge")
+        elif execution_request(command) or LEASE_REQUEST.match(command):
             state.update(grant={"kind": "context", "root": root, "request": command}, read_only=False)
+            natural_requests.append(command)
         else:
             state["previews"].append((command.split(maxsplit=1) or ["help"])[0].rstrip(".!:,;").casefold())
     state["comandos"] = [command_name(command.strip()) for command in commands if command.strip()]
@@ -457,9 +461,9 @@ def prompt_grant(text, state, root):
     # As ações Git são cumulativas, independentes da última concessão de contexto.
     git_actions = executions & {"push", "merge"}
     if not state["read_only"]:
-        for part in commands or command_chain(clean):
+        for part in natural_requests:
             request = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", "", part).strip()
-            if request.endswith("?"):
+            if request.endswith("?") or QUESTION_START.match(request):
                 continue
             if LEASE_REQUEST.match(request):
                 git_actions.add("lease")
@@ -470,6 +474,7 @@ def prompt_grant(text, state, root):
     return state
 
 
+QUESTION_START = re.compile(r"(?:como|qual|quais|por que|porque|o que|será que)\b", re.I)
 MERGE_WORD = r"(?:auto-?merge|merge|mergear|integrar|integre|integra)\b"
 MERGE_REQUEST = re.compile(r"(?:(?:sim|por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*" + MERGE_WORD, re.I)
 LEASE_REQUEST = re.compile(

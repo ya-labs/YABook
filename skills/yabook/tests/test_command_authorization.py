@@ -162,10 +162,14 @@ class CommandAuthorizationTest(unittest.TestCase):
         state = self.state("$yabook do merge & faça uma issue sobre X")
         self.assertFalse(self.denied(state, "git merge other"))
         self.assertFalse(self.denied(state, "gh pr merge 624 --squash"))
+        state = self.state("$yabook do push & merge")
+        self.assertTrue(self.denied(state, "git merge other"))
+        self.assertTrue(self.denied(state, "gh pr merge 624 --squash"))
 
     def test_pr_merge_needs_request_and_accepts_list_and_integrate_forms(self):
         command = 'gh pr merge 618 --auto --squash --subject "chore: x (#618)"'
-        for prompt in ("Commit e PR", 'crie uma issue sobre "merge"', "abra o PR sem merge", "go"):
+        for prompt in ("Commit e PR", 'crie uma issue sobre "merge"', "abra o PR sem merge", "go",
+                       "como faço commit e merge", "pode fazer o merge?"):
             self.assertTrue(self.denied(self.state(prompt), command), prompt)
             self.assertTrue(self.denied(self.state(prompt), "gh -R org/repo pr merge 618 --squash"), prompt)
         for prompt in ("Commit, PR e auto-merge", "commit, PR e merge quando passar", "Integrar",
