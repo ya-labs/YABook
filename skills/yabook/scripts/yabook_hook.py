@@ -459,7 +459,7 @@ def prompt_grant(text, state, root):
             state["grant"] = {"kind": "bypass", "root": root, "request": command[7:]}
         elif re.match(r"merge\b", command, re.I):
             state["previews"].append("merge")
-        elif execution_request(command) or LEASE_REQUEST.match(command):
+        elif execution_request(command) or LEASE_REQUEST.match(command) or AUTO_MERGE_ON.match(command):
             state.update(grant={"kind": "context", "root": root, "request": command}, read_only=False)
             natural_requests.append(command)
         else:
@@ -476,7 +476,7 @@ def prompt_grant(text, state, root):
                 continue
             if LEASE_REQUEST.match(request):
                 git_actions.add("lease")
-            if MERGE_REQUEST.match(request) or MERGE_IN_LIST.search(request):
+            if MERGE_REQUEST.match(request) or MERGE_IN_LIST.search(request) or AUTO_MERGE_ON.match(request):
                 git_actions.add("merge")
     state["git_actions"] = {"root": root, "actions": sorted(git_actions)}
     state["merge_requested"] = "merge" in git_actions
@@ -486,6 +486,9 @@ def prompt_grant(text, state, root):
 QUESTION_START = re.compile(r"(?:como|qual|quais|por que|porque|o que|será que)\b", re.I)
 MERGE_WORD = r"(?:auto-?merge|merge|mergear|integrar|integre|integra)\b"
 MERGE_REQUEST = re.compile(r"(?:(?:sim|por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*" + MERGE_WORD, re.I)
+# "Ligue/ative o auto-merge": o verbo só conta com auto-merge, para não virar execução genérica.
+AUTO_MERGE_ON = re.compile(r"(?:(?:sim|por favor|você pode|pode)\W+)*(?:lig(?:ue|a|ar)|ativ(?:e|a|ar)|"
+                           r"habilit(?:e|a|ar))\s+(?:o\s+)?auto-?merge\b", re.I)
 LEASE_REQUEST = re.compile(
     r"(?:(?:sim|por favor)\W+)*(?:(?:você\s+)?pode\s+forçar\b|"
     r"(?:force|faça|envie|pode\s+(?:fazer|enviar))\s+(?:o\s+)?push\s+com\s+lease\b)", re.I)

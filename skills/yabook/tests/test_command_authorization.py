@@ -175,6 +175,12 @@ class CommandAuthorizationTest(unittest.TestCase):
         for prompt in ("Commit, PR e auto-merge", "commit, PR e merge quando passar", "Integrar",
                        "pode mergear", "auto-merge"):
             self.assertFalse(self.denied(self.state(prompt), command), prompt)
+        for prompt in ("Pode ligar o auto-merge", "Ligue o auto-merge", "Ative o auto-merge",
+                       "sim, pode ativar o automerge", "Habilite o auto-merge"):
+            self.assertFalse(self.denied(self.state(prompt), command), prompt)
+        for prompt in ("Ligar o auto-merge?", "Não ligue o auto-merge", "Pode ligar o Auto-fix",
+                       "ative o hook de merge"):
+            self.assertTrue(self.denied(self.state(prompt), command), prompt)
         self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr merge 618 --disable-auto"))
         self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr view 618"))
 
