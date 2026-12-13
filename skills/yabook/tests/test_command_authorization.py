@@ -139,6 +139,17 @@ class CommandAuthorizationTest(unittest.TestCase):
             self.assertTrue(self.denied(state, command), command)
         self.assertFalse(self.denied(self.state("pode fazer o merge da outra"), "git merge other"))
 
+    def test_pr_merge_needs_request_and_accepts_list_and_integrate_forms(self):
+        command = 'gh pr merge 618 --auto --squash --subject "chore: x (#618)"'
+        for prompt in ("Commit e PR", 'crie uma issue sobre "merge"', "abra o PR sem merge", "go"):
+            self.assertTrue(self.denied(self.state(prompt), command), prompt)
+            self.assertTrue(self.denied(self.state(prompt), "gh -R org/repo pr merge 618 --squash"), prompt)
+        for prompt in ("Commit, PR e auto-merge", "commit, PR e merge quando passar", "Integrar",
+                       "pode mergear", "auto-merge"):
+            self.assertFalse(self.denied(self.state(prompt), command), prompt)
+        self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr merge 618 --disable-auto"))
+        self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr view 618"))
+
     def test_windows_interpreter_still_hits_memory_guard(self):
         root = shlex.quote(str(self.memory))
         for python in ("python.exe", "PYTHON3.EXE", "C:/Python315/python.exe"):
