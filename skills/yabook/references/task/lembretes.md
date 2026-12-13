@@ -24,3 +24,13 @@ após o sync. `task lembrete list [--todos]` consulta.
 Os eventos ficam em `lembretes/<máquina>.jsonl` no repositório de tarefas, um
 arquivo por máquina, e chegam às outras pelo sync. As métricas guardam só
 contagens ([métricas](metricas.md)).
+
+## Quadro
+
+O sino no cabeçalho conta os lembretes elegíveis nesta máquina: os da máquina
+(própria ou qualquer), de tarefa, de épico e de agente; os exclusivos de conversa
+ficam fora. Lembrete novo gera aviso na tela ao abrir o quadro e, com permissão
+dada no próprio sino, notificação do sistema. A lista agrupa por destino, abre o
+item vinculado e permite marcar como lido ou concluir; o painel da tarefa ou do
+épico de destino mostra os seus. As métricas contam avisos, aberturas pelo sino,
+conclusões pelo quadro e a resposta à permissão.

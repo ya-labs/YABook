@@ -27,7 +27,7 @@ SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
 POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
-WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas")
+WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
@@ -208,6 +208,21 @@ class Board:
             entry["pendente"] = entry["id"] in pending
         return dict(total=len(entries), pendentes=len(pending), eventos=list(reversed(shown)))
 
+    def reminders(self):
+        """Lembretes elegíveis para o sino desta máquina, com destino, origem e item vinculado."""
+        from . import reminders
+        index = {t["data"]["id"]: t["data"] for t in self.store.list()}
+        label = lambda ident: dict(id=ident, numero=index[ident].get("numero"), titulo=index[ident].get("titulo")) \
+            if ident in index else None
+        items = []
+        for item in reminders.for_board(self.store.root, self.cfg.get("machine")):
+            target = item["destino"]
+            items.append(dict(id=item["id"], texto=item["texto"], destino=target, origem_maquina=item.get("maquina"),
+                              origem=item.get("origem"), data=item.get("data"), criado=item["criado"], lido=item["lido"],
+                              item=label(target["valor"]) if target["tipo"] in ("tarefa", "epico") else None,
+                              tarefa=label(item["tarefa"]) if item.get("tarefa") else None))
+        return dict(maquina=self.cfg.get("machine"), lembretes=sorted(items, key=lambda entry: entry["criado"]))
+
     def metrics(self, days=7, machine=None):
         """Agregado do painel de métricas (o mesmo do `yabook metricas`) e as máquinas com resumos."""
         from . import flow, issue_cost, metrics, panel
@@ -326,6 +341,8 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.state())
+            if url.path == "/api/lembretes":
+                return self._send(HTTPStatus.OK, self.board.reminders())
             if url.path == "/api/conversas":
                 return self._send(HTTPStatus.OK, self.board.activity())
             if url.path.startswith("/api/retomar/"):

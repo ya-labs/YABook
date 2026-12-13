@@ -32,11 +32,19 @@ def _rate(part, whole):
 
 def _reminder_line(data):
     created = data.get("criados") or {}
-    if not (created or data.get("exibidos") or data.get("concluidos")):
+    if not (created or data.get("exibidos") or data.get("concluidos") or data.get("quadro")):
         return "nenhum"
     return (f"{created.get('pedido', 0)} criados por pedido, {created.get('agente', 0)} pelo agente; "
             f"{data.get('exibidos', 0)} exibidos no destino, {data.get('concluidos', 0)} concluídos "
-            f"({data.get('concluidos_ate_2_dias', 0)} em até 2 dias)")
+            f"({data.get('concluidos_ate_2_dias', 0)} em até 2 dias)" + _board_line(data.get("quadro") or {}))
+
+
+def _board_line(board):
+    if not board:
+        return ""
+    return (f"; quadro: {board.get('aviso', 0)} avisos, {board.get('sino', 0)} aberturas pelo sino, "
+            f"{board.get('concluidos', 0)} concluídos, notificação permitida {board.get('notificacao_permitida', 0)}x"
+            f" e negada {board.get('notificacao_negada', 0)}x")
 
 
 def build(rows):
@@ -53,7 +61,7 @@ def build(rows):
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
     epics, epics_day = None, ""
-    reminders, reminder_created, reminder_fast = Counter(), Counter(), 0
+    reminders, reminder_created, reminder_board = Counter(), Counter(), Counter()
     quality, stale, stale_day = Counter(), None, ""
     for row in rows:
         tasks = row.get("tarefas") or {}
@@ -63,6 +71,7 @@ def build(rows):
         day_reminders = tasks.get("lembretes") or {}
         _sum(reminder_created, day_reminders.get("criados"))
         _sum(reminders, {key: day_reminders.get(key) for key in ("exibidos", "concluidos", "concluidos_ate_2_dias")})
+        _sum(reminder_board, day_reminders.get("quadro"))
         minutes += tasks.get("minutos") or 0
         rounds += tasks.get("rodadas") or 0
         hook = row.get("hook") or {}
@@ -112,7 +121,8 @@ def build(rows):
                      epicos_contexto=epics,
                      lembretes=dict(criados=dict(reminder_created), exibidos=reminders["exibidos"],
                                     concluidos=reminders["concluidos"],
-                                    concluidos_ate_2_dias=reminders["concluidos_ate_2_dias"])),
+                                    concluidos_ate_2_dias=reminders["concluidos_ate_2_dias"],
+                                    quadro=dict(reminder_board))),
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],
                      taxa_de_uso=_rate(memory["usados"], memory["injetados"]),
