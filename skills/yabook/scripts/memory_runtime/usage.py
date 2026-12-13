@@ -25,7 +25,8 @@ def injected(result):
     """Id, título e nomes técnicos do que o hook entregou, para marcar o uso no fim da resposta.
 
     Fica só no estado local da sessão e sai dele no fim do turno."""
-    return [dict(id=item["id"], title=item.get("title", ""), terms=_distinctive(item.get("content") or item.get("summary") or ""))
+    return [dict(id=item["id"], revision=item.get("revision"), title=item.get("title", ""),
+                 terms=_distinctive(item.get("content") or item.get("summary") or ""))
             for item in result.get("knowledge", []) + result.get("topics", []) if item.get("id")]
 
 

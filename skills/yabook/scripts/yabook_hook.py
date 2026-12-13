@@ -146,9 +146,36 @@ def mark_memory_use(state, path, event):
         message = event.get("last_assistant_message", "")
         found = usage.used_by_signal(message, items, actions, calls)
         signals = {signal: list(found.values()).count(signal) for signal in usage.SIGNALS if signal in found.values()}
-        record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals)
+        linked = link_used_memories(found, items, event)
+        record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals,
+                     vinculados=linked)
     except Exception:  # Medição nunca bloqueia o fim do turno.
         pass
+
+
+def link_used_memories(found, items, event):
+    """Vincula ao card ativo as referências de memória efetivamente usadas no turno."""
+    if not found:
+        return 0
+    try:
+        from tasks_runtime import capture, memory_links
+        store, cfg = tasks_store()
+        if store is None or not cfg.get("memory_root"):
+            return 0
+        task = capture.active(store, event.get("session_id", ""))
+        if not task or not store.exists(task):
+            return 0
+        linked = 0
+        for identifier in found:
+            if not any(item.get("id") == identifier for item in items if isinstance(item, dict)):
+                continue
+            current = store.get(task)
+            memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"])
+            linked += 1
+        return linked
+    except Exception as error:
+        record_stats("MemoriaVinculo", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        return 0
 
 
 RETRIEVE = re.compile(r"yabook_memory\.py\b.*\bretrieve\b")

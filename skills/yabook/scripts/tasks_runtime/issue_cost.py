@@ -78,10 +78,11 @@ def by_issue(store, days=30, today=None):
     root = Path(store.root)
     since = ((today or date.today()) - timedelta(days=days)).isoformat()
     roles = {column["id"]: column["papel"] for column in store.columns()}
-    data = [item["data"] for item in store.list()]
-    by_number = {"@%s" % task["numero"]: task["id"] for task in data if task.get("numero")}
-    children = children_by_parent(data)
+    tasks = [item["data"] for item in store.list()]
+    by_number = {"@%s" % task["numero"]: task["id"] for task in tasks if task.get("numero")}
+    children = children_by_parent(tasks)
     own_hours = hours_by_task(root)
+    memory_tasks = {task["id"] for task in tasks if task.get("memorias")}
     tokens, output = Counter(), Counter()
     for path in (root / "tokens").glob("*.jsonl"):
         for item in _lines(path):
@@ -104,7 +105,7 @@ def by_issue(store, days=30, today=None):
                     phase = started if role == "ativo" else review
                     phase[target] = min(phase.get(target) or when, when)
     rows = []
-    for task in data:
+    for task in tasks:
         if (not task.get("issue") or task.get("nivel") == "epico" or roles.get(task.get("coluna")) != "concluido"
                 or (concluded.get(task["id"]) or str(task.get("atualizada") or ""))[:10] < since):
             continue
@@ -112,6 +113,7 @@ def by_issue(store, days=30, today=None):
         task_rounds = [item for identifier in ids for item in rounds.get(identifier, [])]
         rows.append(dict(
             id=task["id"], issue=task["issue"][0], numero=task.get("numero"), titulo=task.get("titulo"), size=task.get("size"),
+            com_memoria=bool(set(_subtree(task, children)) & memory_tasks),
             horas=round(task_hours(task, own_hours, children, set(), set()), 2),
             tokens=sum(tokens[identifier] for identifier in ids), saida=sum(output[identifier] for identifier in ids),
             rodadas=len(task_rounds), agentes=sorted({item.get("agente") for item in task_rounds if item.get("agente")}),
@@ -134,6 +136,7 @@ def summarize(rows):
     only_notice = sum(max(0, row["trocas"] - row["retomadas"]) for row in rows)
     return dict(
         issues=len(rows),
+        com_memoria=sum(1 for row in rows if row.get("com_memoria")),
         # Medianas só das issues com o dado: tokens existem desde dez/2026 e horas dependem da captura.
         por_size={str(size): dict(n=len(group), horas_mediana=_median([row["horas"] for row in group if row["horas"]]),
                                   tokens_mediana=_whole(_median([row["tokens"] for row in group if row["tokens"]])),
