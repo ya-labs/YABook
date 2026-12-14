@@ -73,6 +73,14 @@ class AgentsTest(unittest.TestCase):
         _, listed = self.cli("agente", "lista")
         self.assertEqual([item["numero"] for item in listed["agentes"]], [1])
 
+    def test_conversations_list_the_agent_of_each_chat(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        capture.record_round(self.cfg, "codex-s", "codex", "chat-codex", "", "Comecei pelo Codex.", WHEN)
+        capture.mark_call(self.cfg, "codex-s", "codex", "chat-codex")
+        self.cli("agente", "vincular", "$1")
+        chats = rounds.chats(self.store, now=WHEN + datetime.timedelta(hours=1))
+        self.assertEqual({(chat["agente"], chat["agente_id"]) for chat in chats}, {("claude", 1), ("codex", 1)})
+
     def test_board_events_record_the_calling_agent_only_when_unambiguous(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
         capture.mark_call(self.cfg, "claude-s", "claude", "chat-claude")

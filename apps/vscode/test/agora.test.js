@@ -98,3 +98,16 @@ test('filtro oculta só conversas ligadas a chamados e o atalho recebe o número
   assert.equal(agora.demandNumber(demands.get('chamado')), 325827);
   assert.equal(agora.demandNumber({ demanda: '325827/2' }), null);
 });
+
+test('chats do mesmo agente $n em Claude e Codex aparecem juntos e com o número (#705)', () => {
+  const chats = [
+    { agente: 'claude', conversa: 'a', agente_id: 1, estado: 'terminou', numero: 358, titulo: 'Planejar agentes', ts: '2026-12-10T17:00:00-03:00' },
+    { agente: 'claude', conversa: 'b', estado: 'terminou', numero: 254, titulo: 'Avulso', ts: '2026-12-10T18:00:00-03:00' },
+    { agente: 'codex', conversa: 'c', agente_id: 1, estado: 'trabalhando', numero: 358, titulo: 'Planejar agentes', titulo_chat: 'Agentes', ts: '2026-12-10T18:58:00-03:00' },
+  ];
+  const sorted = agora.order(chats);
+  assert.deepEqual(sorted.map((chat) => chat.conversa), ['c', 'a', 'b']);
+  assert.equal(agora.describe(sorted[0], NOW).label, '$1 · Codex · @358 · Agentes');
+  assert.match(agora.describe(sorted[1], NOW).tooltip, /^\$1 · Claude/);
+  assert.equal(agora.describe(sorted[2], NOW).label, 'Claude · @254 · Conversa sem título');
+});
