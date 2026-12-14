@@ -18,16 +18,13 @@ O núcleo basta para manter tarefas; leia um complemento quando o assunto surgir
 - [card](task/card.md): ao registrar informação nova confirmada (anotação,
   anexo, link ou memória vinculada) e na edição pelo site.
 - [épicos](task/epicos.md): no anexo de contexto de épicos e nos avisos do review.
-- [lembretes](task/lembretes.md): em `task lembrete`.
-- [retomar](task/retomar.md): em `task retomar` e `task agente`, ao trocar de chat,
-  provedor ou máquina.
+- [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
+  `task retomar` e `task agente`.
 
 ## Inicialização
 
 - `task init` roda `init-plan --output <arquivo>` e mostra repositório, pasta,
-  máquina, operações e avisos, sem alterar nada. Opções: `--repository
-  dono/nome`, `--root`, `--machine`, `--confidential <pasta>`, `--terms
-  <arquivo>`.
+  máquina, operações e avisos, sem alterar nada. Opções em `init-plan --help`.
 - `do task init` roda `init-apply --plan <arquivo> --approval-hash <hash>` com o
   plano apresentado; plano, conta, remoto ou pasta alterados exigem novo plano.
 - Padrão: `YABook-task-<loginGitHub>`, o mesmo nas duas máquinas (a segunda
