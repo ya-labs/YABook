@@ -47,11 +47,12 @@ function describe(chat, now = Date.now(), seen = {}) {
   const task = chat.numero ? `@${chat.numero} ${chat.titulo || ''}`.trim() : chat.titulo || 'sem tarefa';
   const title = chat.titulo_chat || 'Conversa sem título';
   const unread = hasUnreadCompletion(chat, seen);
-  const tooltip = [`${agentName(chat.agente)} · ${status}`, unread && 'Conclusão ainda não aberta', title, task, chat.epico && `Épico: @${chat.epico}`,
+  const agent = chat.agente_id ? `$${chat.agente_id} · ` : '';
+  const tooltip = [`${agent}${agentName(chat.agente)} · ${status}`, unread && 'Conclusão ainda não aberta', title, task, chat.epico && `Épico: @${chat.epico}`,
     chat.resultado && `Resultado: ${chat.resultado}`, chat.proxima_etapa && `Próxima etapa: ${chat.proxima_etapa}`,
     chat.maquina && `Máquina: ${chat.maquina}`].filter(Boolean).join('\n');
   return {
-    label: `${agentName(chat.agente)} · ${chat.numero ? `@${chat.numero} · ` : ''}${clip(title, 55)}`,
+    label: `${agent}${agentName(chat.agente)} · ${chat.numero ? `@${chat.numero} · ` : ''}${clip(title, 55)}`,
     description: [status, ago(chat.ts, now)].filter(Boolean).join(' · '),
     tooltip, icon: unread ? 'circle-filled' : state.icon, unread, task: chat.tarefa || null,
   };
@@ -95,10 +96,18 @@ function demandNumber(task) {
   return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
 }
 
-// Turnos ativos primeiro, depois os concluídos mais recentes.
+// Turnos ativos primeiro, depois os concluídos mais recentes. Chats do mesmo agente `$n` (Claude e Codex)
+// ficam juntos, na posição do mais relevante deles (#705).
 function order(chats) {
   const active = (chat) => Number(chat.estado === 'trabalhando');
-  return [...chats].sort((a, b) => active(b) - active(a) || String(b.ts).localeCompare(String(a.ts)));
+  const compare = (a, b) => active(b) - active(a) || String(b.ts).localeCompare(String(a.ts));
+  const groups = new Map();
+  [...chats].sort(compare).forEach((chat, index) => {
+    const key = chat.agente_id ? `agente:${chat.agente_id}` : `chat:${index}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(chat);
+  });
+  return [...groups.values()].flat();
 }
 
 // Status bar: tarefa ativa e próximo passo; o sync só aparece em erro ou em andamento, o resto vai ao tooltip.

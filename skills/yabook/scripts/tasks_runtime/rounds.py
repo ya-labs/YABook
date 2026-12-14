@@ -264,6 +264,9 @@ def chats(store, now=None, hours=12):
                 and roles.get(data["coluna"]) not in CLOSED):
             recipients.setdefault(data["sobre"], []).append(data.get("destinatario") or DEFAULT_RECIPIENT)
     codex_titles = _codex_titles()
+    from .agents import all_agents
+    owners = {(chat.get("provedor"), chat.get("conversa")): agent["numero"] for agent in all_agents(store)
+              if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
     result = []
     for key, entry in found.items():
         task = index.get(entry.get("tarefa"), {})
@@ -283,6 +286,7 @@ def chats(store, now=None, hours=12):
         titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
         title = titles.get("custom") or titles.get("ai") or (codex_titles.get(key[1]) if key[0] == "codex" else None)
         result.append(dict(agente=key[0], conversa=key[1], maquina=entry.get("maquina", ""),
+                           agente_id=owners.get(key) or entry.get("agente_id"),  # `$n` do chat (#705)
                            ts=entry["ts"], estado=state, aguardando=waiting if state == "aguardando" else None,
                            tarefa=display.get("id"), numero=display.get("numero"),
                            titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),
