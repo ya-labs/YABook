@@ -223,6 +223,24 @@ def event_fields(store):
     return {key: value for key, value in fields.items() if value}
 
 
+TITLE_LIMIT = 40
+
+
+def title(store, data):
+    """Título do chat: `$n · <frente> (@n)` (#695)."""
+    label, number = "", None
+    try:
+        task = store.get(data["frente"])["data"]
+        label, number = task.get("titulo") or "", task.get("numero")
+    except (KeyError, TypeError):
+        pass
+    label = " ".join(label.split())
+    if len(label) > TITLE_LIMIT:
+        label = label[:TITLE_LIMIT - 1].rstrip() + "…"
+    text = "$%d" % data["numero"] + (" · " + label if label else "")
+    return text + (" (@%s)" % number if number else "")
+
+
 def resume(store, number, rounds_per_task=3):
     """Contexto para retomar a frente do agente em outro chat, sem transcrição."""
     from . import rounds

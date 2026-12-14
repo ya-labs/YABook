@@ -1366,6 +1366,58 @@ def merged_epic_notice(store, tasks_cfg, cwd, number):
     return epic_context.review_notice(task["data"], index, Tasks(store, tasks_cfg).roles())
 
 
+def codex_thread_name(thread):
+    """Último nome da conversa no índice do Codex."""
+    index = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "session_index.jsonl"
+    name = ""
+    try:
+        with index.open(encoding="utf-8") as stream:
+            for line in stream:
+                if thread in line:
+                    try:
+                        name = json.loads(line).get("thread_name") or name
+                    except ValueError:
+                        pass
+    except OSError:
+        return ""
+    return name
+
+
+def apply_chat_title(event, session, result):
+    """Título `$n · <frente> (@n)` no chat (#695): Claude pelo `sessionTitle`; Codex pelo app-server."""
+    agent, thread = host(event), event.get("session_id", "")
+    if agent == "claude":
+        current = event.get("session_title") or ""
+    elif agent == "codex":
+        current = codex_thread_name(thread)
+        current = current if current and not current.startswith("$") and tasks_title_applied(session) else ""
+    else:
+        return
+    title = tasks_capture("chat_title", session, agent, thread, current)
+    if not title:
+        return
+    if agent == "claude":
+        result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})["sessionTitle"] = title
+        return
+    try:  # Subir o app-server leva cerca de 1 s: roda separado, sem atrasar o prompt.
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen([sys.executable, str(Path(__file__).with_name("codex_title.py")), thread, title],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=flags if os.name == "nt" else 0, start_new_session=os.name != "nt")
+    except OSError as error:
+        record_stats("tasks.chat_title", 0, result="erro", error=str(error)[:160])
+
+
+def tasks_title_applied(session):
+    """Esta conversa já recebeu um título do YABook; um nome diferente depois disso veio da pessoa."""
+    try:
+        from tasks_runtime import capture
+        store, _ = capture.open_store(config())
+        return bool(store and capture._read(capture._session_file(store, session), {}).get("titulo_aplicado"))
+    except Exception:
+        return False
+
+
 def tasks_followed(command, session):
     """`task edit` em outro card pode avisar sem trocar a tarefa ativa."""
     if not TASK_START.search(command):
@@ -1745,7 +1797,10 @@ def run(event):
         if reflection := friction.notice(friction_kinds):
             text += "\n" + reflection
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
-        return context(event_name, text, parts=parts, **details)
+        result = context(event_name, text, parts=parts, **details)
+        if not state.get("read_only"):
+            apply_chat_title(event, path.stem, result)
+        return result
     if event_name == "PreToolUse":
         state["pretool_seen"] = True
         if COMMIT.search(shell_command(event)):

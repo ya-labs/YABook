@@ -554,6 +554,33 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
     return rework or ""
 
 
+def chat_title(cfg, session, agent="", conversation="", current=""):
+    """Título `$n · <frente> (@n)` a aplicar nesta conversa (#695).
+
+    Vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa (sem o prefixo `$`)."""
+    store, _ = open_store(cfg)
+    if store is None or not conversation:
+        return ""
+    with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        data = None
+        if state.get("agente_id"):
+            try:
+                data = agents.get(store, state["agente_id"])
+            except KeyError:
+                data = None
+        data = data or agents.find_chat(store, agent, conversation)
+        if not data or data.get("estado") == "mesclado":
+            return ""
+        desired = agents.title(store, data)
+        if state.get("titulo_aplicado") == desired or (current and not current.startswith("$")):
+            return ""
+        state.update(titulo_aplicado=desired, agente_id=data["numero"])
+        _write_session(path, state)
+        return desired
+
+
 def mark_call(cfg, session, agent="", conversation=""):
     """Antes de um comando do Tasks: registra a conversa que chamou, para a autoria dos eventos (#693)."""
     store, _ = open_store(cfg)

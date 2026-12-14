@@ -103,6 +103,39 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Conversa não identificada", error["error"])
 
+    def test_chat_title_is_applied_once_and_respects_a_name_given_by_the_person(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        expected = "$1 · Épico de agentes (@1)"
+        self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude"), expected)
+        self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected), "")
+        self.cli("agente", "frente", "$1", "--tarefa", "@2")
+        self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", "Meu nome"), "")
+        self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected),
+                         "$1 · Ajuste fora do épico (@2)")
+        self.assertEqual(capture.chat_title(self.cfg, "sem-agente", "claude", "outro"), "")
+
+    def test_hook_sets_the_claude_title_and_renames_codex_in_the_background(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        capture.mark_call(self.cfg, "codex-s", "codex", "chat-codex")
+        self.cli("agente", "vincular", "$1")
+        with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="claude"):
+            result = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
+            hook.apply_chat_title(dict(session_id="chat-claude"), "claude-s", result)
+        self.assertEqual(result["hookSpecificOutput"]["sessionTitle"], "$1 · Épico de agentes (@1)")
+        with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="codex"), \
+                patch.object(hook, "codex_thread_name", return_value="Nome gerado"), \
+                patch.object(hook.subprocess, "Popen") as spawn:
+            result = {"hookSpecificOutput": {}}
+            hook.apply_chat_title(dict(session_id="chat-codex"), "codex-s", result)
+            self.assertNotIn("sessionTitle", result["hookSpecificOutput"])
+            command = spawn.call_args.args[0]
+            self.assertEqual((Path(command[1]).name, command[2:]), ("codex_title.py", ["chat-codex", "$1 · Épico de agentes (@1)"]))
+            spawn.reset_mock()
+            self.cli("agente", "frente", "$1", "--tarefa", "@2")
+            with patch.object(hook, "codex_thread_name", return_value="Renomeado pela pessoa"):
+                hook.apply_chat_title(dict(session_id="chat-codex"), "codex-s", result)
+            spawn.assert_not_called()
+
     def test_hook_marks_the_conversation_before_a_tasks_command(self):
         with patch.object(hook, "tasks_capture") as capture_call:
             event = dict(hook_event_name="PreToolUse", session_id="sess", tool_name="Bash", cwd=str(self.base),
