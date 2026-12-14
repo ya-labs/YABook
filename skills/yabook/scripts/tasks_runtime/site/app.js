@@ -3033,6 +3033,8 @@ const VIEWS = {
                 stat("autocorreções", num(plugin.correcoes.agente), "Erros que o agente reconheceu antes de a pessoa apontar"),
                 stat("reconhecidas pelo agente", pct(plugin.correcoes.agente_pct)),
                 stat("correções por 100 mensagens", plugin.correcoes.por_100_mensagens == null ? "—" : fmtNum(plugin.correcoes.por_100_mensagens), "Intervenções da pessoa a cada 100 mensagens"),
+                stat("reflexão nas correções", pct(plugin.correcoes.reflexao_pct),
+                    `${num(plugin.correcoes.reflexoes ?? 0)} de ${num(plugin.correcoes.pessoa)} turnos com causa e ajuste`),
                 stat("reincidências", num(plugin.correcoes.reincidencias ?? 0), "Correções parecidas com outra dos últimos 30 dias"),
                 stat("taxa de reincidência", pct(plugin.correcoes.reincidencia_pct))) : null,
               plugin.issues ? h("div", { class: "metrica-numeros" },

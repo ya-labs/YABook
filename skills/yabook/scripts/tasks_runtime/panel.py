@@ -8,9 +8,10 @@ from collections import Counter
 from .tokens import FIELDS
 
 try:
-    from friction import LABELS  # nomes legíveis dos tipos de atrito, na pasta de scripts do plugin
+    from friction import LABELS, NOT_FRICTION  # nomes legíveis dos tipos de atrito, na pasta de scripts do plugin
 except ImportError:
     LABELS = {}
+    NOT_FRICTION = {"autocorrecao", "reincidencia", "reflexao_feita", "reflexao_ausente"}
 
 TOP = 5
 
@@ -145,8 +146,12 @@ def build(rows):
         plugin=dict(eventos=sum(hook_events.values()), erros=sum(errors.values()),
                     bloqueios=_top(blocks), liberados=_top(released),
                     atritos=[dict(item, nome=LABELS.get(item["nome"], item["nome"]))
-                             for item in _top(Counter({k: v for k, v in frictions.items() if k not in ("autocorrecao", "reincidencia")}), 6)],
+                             for item in _top(Counter({k: v for k, v in frictions.items() if k not in NOT_FRICTION}), 6)],
                     correcoes=dict(pessoa=frictions["correcao"], agente=frictions["autocorrecao"],
+                                   reflexoes=frictions["reflexao_feita"],
+                                   reflexoes_ausentes=frictions["reflexao_ausente"],
+                                   reflexao_pct=_rate(frictions["reflexao_feita"], frictions["correcao"])
+                                   if frictions["reflexao_feita"] + frictions["reflexao_ausente"] else None,
                                    reincidencias=frictions["reincidencia"],
                                    reincidencia_pct=_rate(frictions["reincidencia"], frictions["correcao"]),
                                    por_100_mensagens=round(frictions["correcao"] * 100 / hook_events["UserPromptSubmit"], 1)
@@ -255,6 +260,8 @@ def render(panel):
         f"{plugin['correcoes']['por_100_mensagens'] if plugin['correcoes']['por_100_mensagens'] is not None else '—'} por 100 mensagens; "
         f"{plugin['correcoes']['reincidencias']} reincidências "
         f"({'—' if plugin['correcoes']['reincidencia_pct'] is None else str(round(plugin['correcoes']['reincidencia_pct'] * 100)) + '%'}).",
+        f"- Reflexão em correções: {plugin['correcoes']['reflexoes']}/{plugin['correcoes']['pessoa']} turnos com causa e ajuste "
+        f"({'—' if plugin['correcoes']['reflexao_pct'] is None else str(round(plugin['correcoes']['reflexao_pct'] * 100)) + '%'}).",
         f"- Issues criadas: {plugin['issues']['com_medir']} com Como medir, {plugin['issues']['sem_medir']} sem, "
         f"{plugin['issues']['correcao']} correções.",
         f"- Sincronização de Size por caminho: {_issue_size_sync_line(plugin.get('issue_size_sync') or {})}.",
