@@ -501,8 +501,7 @@ function folders() {
 
 function workspaceSessions() {
   const all = sessions.listSessions(base());
-  const own = sessions.forWorkspace(all, folders());
-  return own.length || !folders().length ? own : [];
+  return sessions.forWorkspace(all, folders());
 }
 
 function emptyUri(rel) {
@@ -556,9 +555,8 @@ class SessionsTree {
         const item = new vscode.TreeItem(sessions.label(session), vscode.TreeItemCollapsibleState.Collapsed);
         const explained = explain.load(session);
         const named = Boolean(sessions.title(session));
-        const toReview = reviewLib.pending(reviewStore.get(), session).length;
         item.description = [named && sessions.when(session), session.agente,
-          explained && `${explained.blocos.length} explicação(ões)`, toReview && `${toReview} por revisar`].filter(Boolean).join(' · ');
+          explained && `${explained.blocos.length} explicação(ões)`].filter(Boolean).join(' · ');
         item.tooltip = `${sessions.label(session)}\n${session.projeto}\n${session.pasta}`;
         item.contextValue = 'sessao';
         item.iconPath = new vscode.ThemeIcon('history');
@@ -661,7 +659,7 @@ function activate(context) {
   const syncInfo = { syncing: false, problem: false, detail: '' };
   let activeCard = null;
   const renderStatus = () => {
-    const view = agoraLib.statusBar(activeCard, syncInfo, reviewLib.count(reviewStore.get(), workspaceSessions()));
+    const view = agoraLib.statusBar(activeCard, syncInfo);
     syncStatus.text = view.text;
     syncStatus.tooltip = view.tooltip;
   };
@@ -880,18 +878,9 @@ function activate(context) {
   reviewStore = { get: () => context.globalState.get('yabook.revisadas', {}),
     save: (state) => context.globalState.update('yabook.revisadas', state) };
   const sessionsView = vscode.window.createTreeView('yabook.sessoes', { treeDataProvider: tree });
-  onReviewChange = () => {
-    tree.refresh();
-    updateReviewBadge();
-    if (refreshStatus) refreshStatus();
-  };
-  const updateReviewBadge = () => {
-    const pending = reviewLib.count(reviewStore.get(), workspaceSessions());
-    sessionsView.badge = pending ? { value: pending, tooltip: `${pending} rodada(s) por revisar` } : undefined;
-  };
-  updateReviewBadge();
+  onReviewChange = () => tree.refresh();
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(base()), '**/manifest.json'));
-  const refresh = () => { tree.refresh(); updateReviewBadge(); if (refreshStatus) refreshStatus(); };
+  const refresh = () => tree.refresh();
   const explanations = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(base()), '**/explain.json'));
   comments = vscode.comments.createCommentController('yabook.explicacoes', 'YABook: explicações');
   const help = new HelpTree();
