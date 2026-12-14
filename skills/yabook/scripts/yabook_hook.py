@@ -431,7 +431,7 @@ def prompt_grant(text, state, root):
     # Concessões executivas valem para a mensagem que as emitiu; a próxima mensagem
     # precisa autorizar novamente. Isso evita tanto perder `dev ship` deste turno
     # quanto carregar merge autorizado para uma pergunta posterior.
-    state.update(grant=None, read_only=False, previews=[], git_actions={}, merge_requested=False)
+    state.update(grant=None, read_only=False, previews=[], git_actions={}, merge_requested=False, delivery_merge_requested=False)
     selector = re.search(r"<command-name>\s*/yabook(?::yabook)?\s*</command-name>.*?<command-args>(.*?)</command-args>",
                          text, re.S | re.I)
     if selector:  # seletor de skills: argumentos em bloco próprio
@@ -481,7 +481,7 @@ def prompt_grant(text, state, root):
         elif mode:
             state.update(auto=False, grant=None, read_only=False)
         elif re.match(r"do(?:\s+|:\s*)dev\s+ship(?=\s|[.!;,]*$)", command, re.I):
-            state.update(grant={"kind": "merge", "root": root}, read_only=False)
+            state.update(grant={"kind": "merge", "root": root}, read_only=False, delivery_merge_requested=True)
             executions.update(("issue", "branch", "commit", "pr", "push", "merge", "sync"))
         elif re.match(r"do\W+memory\b", command, re.I):
             state["read_only"] = False
@@ -1622,7 +1622,15 @@ def run(event):
     SESSION["id"] = hashlib.sha256(path.stem.encode("utf-8")).hexdigest()[:10]
     state = read_json(path) if path.exists() else {"auto": False, "project": root}
     if state.get("project") != root:
+        # A entrega explícita pode continuar em um checkout isolado. Preserve só
+        # a intenção de integrar, sem transferir auto ou concessões do projeto.
+        delivery_merge = state.get("delivery_merge_requested") and not state.get("read_only")
+        step = state.get("proxima_etapa")
         state = {"auto": False, "project": root}
+        if delivery_merge and event_name in ("PreToolUse", "PostToolUse"):
+            state.update(delivery_merge_requested=True, merge_requested=True)
+        if step and event_name == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
+            state["proxima_etapa"] = step
     if event_name == "SessionStart":
         if event.get("source") in ("startup", "clear"):
             state = {"auto": False, "project": root}
@@ -1702,7 +1710,8 @@ def run(event):
         state = prompt_grant(prompt, state, root)
         if go_notice.startswith("go: execute") and not state.get("read_only") and go_merges(prompt):
             actions = set(state.get("git_actions", {}).get("actions", [])) | {"merge"}
-            state.update(git_actions={"root": root, "actions": sorted(actions)}, merge_requested=True)
+            state.update(git_actions={"root": root, "actions": sorted(actions)},
+                         merge_requested=True, delivery_merge_requested=True)
         if state.get("comandos"):
             record_stats("Comando", 0, comandos=state["comandos"])
         friction_kinds = []

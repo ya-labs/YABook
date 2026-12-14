@@ -133,6 +133,21 @@ class GoTest(unittest.TestCase):
             self.answer("Pronto.\n\n**Próxima etapa:** " + step)
             self.assertFalse(self.say("go")[1].get("merge_requested"), step)
 
+    def test_go_integrates_pr_from_isolated_checkout(self):
+        checkout = str(Path(self.tmp.name) / "checkout")
+        self.answer("**Próxima etapa** · Integrar o PR #711 e sincronizar o plugin para aplicar a correção.")
+        _, state = self.say("go")
+        self.assertTrue(state["merge_requested"])
+        call = dict(self.event, hook_event_name="PreToolUse", cwd=checkout, tool_name="exec_command",
+                    tool_input={"cmd": "gh pr merge 711 --squash"})
+        self.assertNotEqual(hook.run(call).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+        self.assertFalse(self.say("go")[1].get("merge_requested"))
+
+    def test_go_recovers_last_step_when_prompt_workspace_changed(self):
+        self.answer("**Próxima etapa** · Integrar o PR #711 e sincronizar o plugin para aplicar a correção.")
+        self.event["cwd"] = str(Path(self.tmp.name) / "checkout")
+        self.assertTrue(self.say("go")[1]["merge_requested"])
+
     def test_natural_step_becomes_the_request(self):
         self.answer("**Próxima etapa:** corrigir o teste quebrado do quadro.")
         notice, state = self.say("go")

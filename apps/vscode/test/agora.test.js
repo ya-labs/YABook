@@ -1,6 +1,9 @@
 'use strict';
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const agora = require('../lib/agora');
 
 const NOW = Date.parse('2026-12-10T19:00:00-03:00');
@@ -52,26 +55,36 @@ test('marca a nova conclusão até abrir aquela versão do chat', () => {
   assert.equal(agora.describe({ ...chat, estado: 'trabalhando' }, NOW, seen).unread, false);
 });
 
-test('Claude abre na posição preferida e cai para a URI quando o comando falha', async () => {
+test('Claude abre na posição preferida e cai para a URI quando o comando falha', async (t) => {
   const conversa = 'cd40391b-cd53-4398-b6f7-0d21f4e7eb4a';
   const chat = { agente: 'claude', conversa };
+  const configDir = await fs.mkdtemp(path.join(os.tmpdir(), 'yabook-claude-'));
+  t.after(() => fs.rm(configDir, { recursive: true, force: true }));
+  const project = path.join(configDir, 'projects', 'workspace');
+  await fs.mkdir(project, { recursive: true });
   const calls = [];
+  const notices = [];
   const warnings = [];
   const vscode = {
     commands: { executeCommand: async (...args) => calls.push(args) },
+    window: { showWarningMessage: (message) => notices.push(message) },
     env: { uriScheme: 'vscode', openExternal: async (uri) => { calls.push(uri); return true; } },
     Uri: { parse: (uri) => ({ href: uri, authority: new URL(uri).host }) },
     extensions: { getExtension: (authority) => authority === 'anthropic.claude-code' },
   };
-  assert.equal(await agora.openConversation(vscode, chat), true);
+  assert.equal(await agora.openConversation(vscode, chat, undefined, configDir), false);
+  assert.deepEqual(calls, []);
+  assert.match(notices[0], /histórico.*não está disponível/);
+  await fs.writeFile(path.join(project, `${conversa}.jsonl`), '{}\n');
+  assert.equal(await agora.openConversation(vscode, chat, undefined, configDir), true);
   assert.deepEqual(calls, [['claude-vscode.editor.open', conversa, undefined, undefined, undefined, undefined,
     { programmatic: 'honor-preferred-location' }]]);
   vscode.commands.executeCommand = async () => { throw new Error('comando indisponível'); };
-  assert.equal(await agora.openConversation(vscode, chat, (message) => warnings.push(message)), true);
+  assert.equal(await agora.openConversation(vscode, chat, (message) => warnings.push(message), configDir), true);
   assert.equal(calls[1].href, `vscode://anthropic.claude-code/open?session=${conversa}`);
   assert.match(warnings[0], /comando indisponível/);
   vscode.env.openExternal = async () => false;
-  assert.equal(await agora.openConversation(vscode, chat, () => {}), false);
+  assert.equal(await agora.openConversation(vscode, chat, () => {}, configDir), false);
 });
 
 test('espera identifica o responsável sem realçar conclusão não lida', () => {

@@ -285,8 +285,11 @@ def chats(store, now=None, hours=12):
                 and roles.get(data["coluna"]) not in CLOSED):
             recipients.setdefault(data["sobre"], []).append(data.get("destinatario") or DEFAULT_RECIPIENT)
     codex_titles = _codex_titles()
-    from .agents import all_agents
-    owners = {(chat.get("provedor"), chat.get("conversa")): agent["numero"] for agent in all_agents(store)
+    from collections import Counter
+    from .agents import all_agents, reference
+    agents = all_agents(store)
+    counts = Counter(agent["numero"] for agent in agents)
+    owners = {(chat.get("provedor"), chat.get("conversa")): agent for agent in agents
               if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
     result = []
     for key, entry in found.items():
@@ -315,8 +318,12 @@ def chats(store, now=None, hours=12):
                  else "aguardando" if waiting else "terminou")
         titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
         title = titles.get("custom") or titles.get("ai") or (codex_titles.get(key[1]) if key[0] == "codex" else None)
+        owner = owners.get(key, {})
+        number = owner.get("numero") or entry.get("agente_id")
+        label = reference(owner) if owner and counts[number] > 1 else None
+        ambiguous = not owner and counts[number] > 1
         result.append(dict(agente=key[0], conversa=key[1], maquina=entry.get("maquina", ""),
-                           agente_id=owners.get(key) or entry.get("agente_id"),  # `$n` do chat (#705)
+                           agente_id=None if ambiguous else number, agente_chave=owner.get("_arquivo"), agente_rotulo=label,
                            ts=entry["ts"], estado=state, aguardando=waiting if state == "aguardando" else None,
                            tarefa=display.get("id"), numero=display.get("numero"),
                            titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),

@@ -314,7 +314,8 @@ def agent_command(args, store, cfg, tasks):
     if args.acao == "lista":
         return agents.listing(store, args.todos)
     origin = agents.caller(store)
-    number = args.numero or origin.get("agente_id")
+    current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
+    number = args.numero or (agents.reference(current) if current else origin.get("agente_id"))
     if args.acao == "atual":
         if not origin:
             raise ValueError("Conversa não identificada: rode pelo chat com o plugin YABook ativo")
@@ -337,14 +338,14 @@ def agent_command(args, store, cfg, tasks):
             session.parent.mkdir(parents=True, exist_ok=True)
             session.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
         tasks._event("agente_vincular", alvo=data["numero"])
-        result = dict(agente=data["numero"], frente=data.get("frente"), retomar=agents.resume(store, data["numero"]))
+        result = dict(agente=data["numero"], frente=data.get("frente"), retomar=agents.resume(store, agents.reference(data)))
         return dict(result, aviso=warning) if warning else result
     if not number:
         raise ValueError("Informe o $n do agente")
     if args.acao == "mostrar":
         return agents.get(store, number)
     if args.acao == "retomar":
-        tasks._event("retomar", alvo=agents.parse(number))
+        tasks._event("retomar", alvo=agents.get(store, number)["numero"])
         return agents.resume(store, number)
     task = store.resolve(args.tarefa) if args.tarefa else None
     if args.acao == "frente":

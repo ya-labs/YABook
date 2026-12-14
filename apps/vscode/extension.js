@@ -933,10 +933,7 @@ function activate(context) {
       }
     }),
     vscode.commands.registerCommand('yabook.agora.conversa', async (chat) => {
-      if (!await agoraLib.openConversation(vscode, chat)) {
-        vscode.window.showWarningMessage('Não foi possível abrir a conversa na extensão do agente.');
-        return;
-      }
+      if (!await agoraLib.openConversation(vscode, chat)) return;
       await completions.mark(chat);
       agoraTree.refresh();
     }),
