@@ -217,6 +217,26 @@ class CommandAuthorizationTest(unittest.TestCase):
                                    state, "feature")
         self.assertNotEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
 
+    def test_dev_ship_keeps_merge_intent_when_tool_uses_isolated_checkout(self):
+        prompt_dir = str(self.root / "workspace")
+        checkout = str(self.root / "checkout")
+        selected = "[$yabook:yabook](/home/user/.codex/plugins/cache/yabook/SKILL.md)"
+        prompt = dict(hook_event_name="UserPromptSubmit", session_id="ship-checkout",
+                      cwd=prompt_dir, prompt=selected + " do dev ship ")
+        call = dict(hook_event_name="PreToolUse", session_id=prompt["session_id"],
+                    cwd=checkout, tool_name="exec_command",
+                    tool_input={"cmd": "gh pr merge 711 --squash"})
+        with patch.object(hook, "project", side_effect=lambda cwd: cwd):
+            hook.run(prompt)
+            result = hook.run(call)
+            self.assertNotEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+            state = hook.read_json(hook.state_path(call))
+            self.assertFalse(state["auto"])
+            self.assertIsNone(state.get("grant"))
+            hook.run(dict(prompt, prompt=selected + " dev ship"))
+            result = hook.run(call)
+            self.assertEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
     def test_windows_interpreter_still_hits_memory_guard(self):
         root = shlex.quote(str(self.memory))
         for python in ("python.exe", "PYTHON3.EXE", "C:/Python315/python.exe"):
