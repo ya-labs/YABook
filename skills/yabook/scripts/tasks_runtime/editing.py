@@ -58,6 +58,9 @@ def handle(board, path, body):
             return HTTPStatus.OK, mark(board.store.root, machine, str(body.get("id") or ""), channel="quadro")
         return HTTPStatus.OK, reminders.board_event(board.store.root, machine, action,
                                                     [str(i) for i in body.get("ids") or []])
+    if path == "/api/filtros":
+        from . import saved_filters
+        return HTTPStatus.OK, saved_filters.handle(board.store, body)
     if path != "/api/salvar":
         return HTTPStatus.NOT_FOUND, dict(error="Rota de escrita desconhecida")
     try:
