@@ -98,12 +98,14 @@ o objetivo inteiro, com os passos necessários. Na dúvida sobre o que foi pedid
 pergunte; não amplie o objetivo por conta própria.
 
 O hook do plugin é rede de segurança, não gate: barra push forçado, push direto
-em `main`, `dev` ou release sem pedido, merge sem pedido, descarte de trabalho
+em `main`, `dev` ou release sem pedido, `gh pr merge --admin`, descarte de trabalho
 (`reset --hard` com alterações, `clean -f`, `stash drop`, `svn revert`) e troca
-de branch com worktree sujo.
+de branch com worktree sujo. Merge sem pedido não é barrado pelo hook: integrar só
+quando pedido é regra do agente. O pedido da conversa vale no repositório onde o
+comando roda.
 
 Em `auto`, a delegação substitui essas confirmações dentro do objetivo solicitado.
-O hook não barra nada em `auto`: push, merge de PR e branch protegida entram no
+O hook não barra nada em `auto`: push, `--admin` e branch protegida entram no
 objetivo sem pedido separado. O modo vale
 na conversa do projeto atual até outro modo; não persista nem transfira a
 ativação. Preserve trabalho existente, use isolamento quando necessário e faça

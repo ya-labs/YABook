@@ -115,38 +115,32 @@ class GoTest(unittest.TestCase):
         self.assertIn("go: execute exatamente", notice)
         self.assertIn("do dev ship 605", notice)
         typed = self.typed("$yabook do dev ship 605")
-        self.assertEqual((state.get("grant"), state.get("merge_requested")), (typed.get("grant"), typed.get("merge_requested")))
+        self.assertEqual((state.get("grant"), state.get("git_actions")), (typed.get("grant"), typed.get("git_actions")))
         self.assertIsNotNone(state.get("grant"))
         notice, state = self.say("Go!")  # já usado: não repete a etapa nem amplia o objetivo
         self.assertIn("não há Próxima etapa executável", notice)
         self.assertIsNone(state.get("grant"))
 
-    def test_go_on_delivery_step_grants_its_merge(self):
+    def test_go_on_delivery_step_runs_it(self):
         # #689: a etapa nomeia o merge, mesmo sem começar por um verbo reconhecido.
-        for step in ("fazer o squash do #688 e sincronizar o plugin.", "Squash do #688 e sync do plugin.",
-                     "sincronizar o plugin depois de integrar o #688.", "entregar a #599."):
+        for step in ("fazer o squash do #688 e sincronizar o plugin.", "entregar a #599."):
             self.answer("Pronto.\n\n**Próxima etapa:** " + step)
-            _, state = self.say("go")
-            self.assertTrue(state.get("merge_requested"), step)
-            self.assertIn("merge", state["git_actions"]["actions"], step)
-        for step in ("abrir o PR sem merge.", "revisar o PR #688.", "revisar com `dev ship 12` antes do merge."):
-            self.answer("Pronto.\n\n**Próxima etapa:** " + step)
-            self.assertFalse(self.say("go")[1].get("merge_requested"), step)
+            notice, state = self.say("go")
+            self.assertIn("go: execute", notice, step)
+            self.assertFalse(state["read_only"], step)
 
     def test_go_integrates_pr_from_isolated_checkout(self):
         checkout = str(Path(self.tmp.name) / "checkout")
         self.answer("**Próxima etapa** · Integrar o PR #711 e sincronizar o plugin para aplicar a correção.")
-        _, state = self.say("go")
-        self.assertTrue(state["merge_requested"])
+        self.say("go")
         call = dict(self.event, hook_event_name="PreToolUse", cwd=checkout, tool_name="exec_command",
                     tool_input={"cmd": "git merge origin/main && gh pr merge 711 --squash"})
         self.assertNotEqual(hook.run(call).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
-        self.assertFalse(self.say("go")[1].get("merge_requested"))
 
     def test_go_recovers_last_step_when_prompt_workspace_changed(self):
         self.answer("**Próxima etapa** · Integrar o PR #711 e sincronizar o plugin para aplicar a correção.")
         self.event["cwd"] = str(Path(self.tmp.name) / "checkout")
-        self.assertTrue(self.say("go")[1]["merge_requested"])
+        self.assertIn("go: execute", self.say("go")[0])
 
     def test_natural_step_becomes_the_request(self):
         self.answer("**Próxima etapa:** corrigir o teste quebrado do quadro.")

@@ -26,7 +26,7 @@ Comandos de prévia sem do são somente leitura, inclusive em auto; linguagem na
 Manter YABook Tasks (add, edit, start, ask, log, capture) na política automatic nunca exige do nem confirmação.
 dev é executivo: pode criar a issue necessária e preparar sua branch; termina antes de commit/PR.
 Fora de auto, edição e push em main/dev/release exigem exceção pedida e o hook barra force
-push, merge sem pedido, descarte de trabalho e troca de branch com worktree sujo.
+push, merge --admin, descarte de trabalho e troca de branch com worktree sujo.
 Auto libera essas travas no objetivo, só nesta sessão/projeto. Preserve trabalho alheio.
 Use a skill YABook e suas referências para formatos, limites e decisões.
 Termine toda resposta com Próxima etapa (ou fluxo concluído) e informe commits/validação.
@@ -431,7 +431,7 @@ def prompt_grant(text, state, root):
     # Concessões executivas valem para a mensagem que as emitiu; a próxima mensagem
     # precisa autorizar novamente. Isso evita tanto perder `dev ship` deste turno
     # quanto carregar merge autorizado para uma pergunta posterior.
-    state.update(grant=None, read_only=False, previews=[], git_actions={}, merge_requested=False, delivery_merge_requested=False)
+    state.update(grant=None, read_only=False, previews=[], git_actions={}, delivery_merge_requested=False)
     selector = re.search(r"<command-name>\s*/yabook(?::yabook)?\s*</command-name>.*?<command-args>(.*?)</command-args>",
                          text, re.S | re.I)
     if selector:  # seletor de skills: argumentos em bloco próprio
@@ -455,15 +455,15 @@ def prompt_grant(text, state, root):
                 break
     if commands:
         # Um novo comando não herda autorização de outro objetivo.
-        state.update(grant=None, merge_requested=False, read_only=True, previews=[])
+        state.update(grant=None, read_only=True, previews=[])
     else:
         request = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", "", clean).strip()
         if QUESTION_START.match(request):
             # Pergunta não concede execução, mas também não bloqueia a manutenção de tarefas.
-            state.update(grant=None, merge_requested=False)
+            state.update(grant=None)
         elif execution_request(request):
             state.update(grant={"kind": "context", "root": root, "request": request},
-                         read_only=False, previews=[], merge_requested=False)
+                         read_only=False, previews=[])
     executions = set()
     natural_requests = [] if commands else list(command_chain(clean))
     for command in commands:
@@ -531,7 +531,7 @@ def prompt_grant(text, state, root):
             state["grant"] = {"kind": "bypass", "root": root, "request": command[7:]}
         elif re.match(r"merge\b", command, re.I):
             state["previews"].append("merge")
-        elif execution_request(command) or LEASE_REQUEST.match(command) or AUTO_MERGE_ON.match(command):
+        elif execution_request(command) or LEASE_REQUEST.match(command):
             state.update(grant={"kind": "context", "root": root, "request": command}, read_only=False)
             natural_requests.append(command)
         else:
@@ -540,31 +540,23 @@ def prompt_grant(text, state, root):
     if commands:
         state["previews"] = sorted(set(state["previews"]) - executions)
     # As ações Git são cumulativas, independentes da última concessão de contexto.
-    git_actions = executions & {"push", "merge"}
+    # Merge não entra: o hook não trava integração por pedido (#727); a skill decide quando integrar.
+    git_actions = executions & {"push"}
     if not state["read_only"]:
         for part in natural_requests:
             for request in natural_items(part):
                 if LEASE_REQUEST.match(request):
                     git_actions.add("lease")
-                if MERGE_REQUEST.match(request) or MERGE_IN_LIST.search(request) or AUTO_MERGE_ON.match(request):
-                    git_actions.add("merge")
     state["git_actions"] = {"root": root, "actions": sorted(git_actions)}
-    state["merge_requested"] = "merge" in git_actions
     return state
 
 
 QUESTION_START = re.compile(r"(?:como|qual|quais|por que|porque|o que|será que)\b", re.I)
 # "Entregar" é a entrega completa do `dev ship`, merge incluído (#689).
 MERGE_WORD = r"(?:auto-?merge|merge|mergear|squash|integrar|integre|integra|entregar|entregue|entrega)\b"
-MERGE_REQUEST = re.compile(r"(?:(?:sim|por favor|você pode|pode|faça|faca|fazer|faz|o)\W+)*" + MERGE_WORD, re.I)
-# "Ligue/ative o auto-merge": o verbo só conta com auto-merge, para não virar execução genérica.
-AUTO_MERGE_ON = re.compile(r"(?:(?:sim|por favor|você pode|pode)\W+)*(?:lig(?:ue|a|ar)|ativ(?:e|a|ar)|"
-                           r"habilit(?:e|a|ar))\s+(?:o\s+)?auto-?merge\b", re.I)
 LEASE_REQUEST = re.compile(
     r"(?:(?:sim|por favor)\W+)*(?:(?:você\s+)?pode\s+forçar\b|"
     r"(?:force|faça|envie|pode\s+(?:fazer|enviar))\s+(?:o\s+)?push\s+com\s+lease\b)", re.I)
-# Último item de uma lista de ações: "commit, PR e auto-merge", "PR e merge quando passar"; "sem merge" não conta.
-MERGE_IN_LIST = re.compile(r"(?:,|\be)\s+(?:o\s+)?(?:fazer\s+o\s+|faça\s+o\s+)?" + MERGE_WORD, re.I)
 # Etapa que nomeia o merge em qualquer posição ("fazer o squash do #688"); "sem merge" não conta.
 STEP_MERGE = re.compile(r"(?<!\bsem\s)(?<!\bsem o\s)(?<!\bnão\s)\b" + MERGE_WORD, re.I)
 
@@ -713,15 +705,16 @@ PROTECTED = re.compile(r"^(?:main|master|dev|release.*)$")
 
 
 def dangerous_git(segment, target, state, grant, auto):
-    """Rede de segurança: o agente decide o Git pelo objetivo; aqui só o que perde trabalho,
-    reescreve histórico publicado ou integra sem pedido."""
+    """Rede de segurança: o agente decide o Git pelo objetivo; aqui só o que perde trabalho
+    ou reescreve histórico publicado. Merge não é travado (#727)."""
     words = segment[1:]
     if "-C" in words:
         words = words[:words.index("-C")] + words[words.index("-C") + 2:]
     sub = next((w for w in words if not w.startswith("-")), None)
     git_actions = state.get("git_actions", {})
-    actions = git_actions.get("actions", []) if git_actions.get("root") == target else []
-    explicit = "push" in actions or (grant.get("root") == target and grant.get("kind") not in (None, "dev", "context"))
+    # O pedido da conversa vale no repositório onde o comando roda, não só no do chat (#727).
+    actions = git_actions.get("actions", [])
+    explicit = "push" in actions or grant.get("kind") not in (None, "dev", "context")
     if sub == "push":
         if any(w in ("-f", "--force") or w.startswith("--force=") or w.startswith("+") for w in words):
             return "push --force reescreve histórico remoto; use --force-with-lease com pedido explícito."
@@ -730,9 +723,6 @@ def dangerous_git(segment, target, state, grant, auto):
         refs = [w.split(":")[-1] for w in words[words.index("push") + 1:] if not w.startswith("-")][1:]
         if any(PROTECTED.match(r) for r in refs or [git(target, "branch", "--show-current")]) and not (auto or explicit):
             return "push direto para branch protegida exige pedido explícito."
-    if sub == "merge" and not any(w in ("--abort", "--continue") for w in words):
-        if "merge" not in actions:
-            return "merge exige pedido explícito da pessoa."
     dirty = sub in ("reset", "switch", "checkout") and git(target, "status", "--porcelain")
     if sub == "reset" and "--hard" in words and dirty:
         return "reset --hard descartaria alterações não commitadas; faça stash ou commit antes."
@@ -746,11 +736,10 @@ def dangerous_git(segment, target, state, grant, auto):
 
 
 def dangerous_gh(segment, state, grant):
-    """`gh pr merge`, com ou sem --auto, integra como o git merge: exige o pedido da pessoa."""
+    """`gh pr merge --admin` integra sem esperar os checks nem as regras da branch (#727)."""
     merge = any(segment[i:i + 2] == ["pr", "merge"] for i in range(1, len(segment)))
-    if merge and "--disable-auto" not in segment:
-        if not (grant.get("kind") == "merge" or state.get("merge_requested")):
-            return "merge de PR exige pedido explícito da pessoa."
+    if merge and "--admin" in segment and not state.get("auto"):
+        return "gh pr merge --admin ignora os checks e as regras da branch; integre sem --admin ou peça à pessoa."
     return None
 
 
@@ -1655,9 +1644,8 @@ def run(event):
         state_actions = set(state.get("git_actions", {}).get("actions", []))
         state = {"auto": False, "project": root}
         if delivery_merge and event_name in ("PreToolUse", "PostToolUse"):
-            actions = state_actions & {"merge", "push"}
-            state.update(delivery_merge_requested=True, merge_requested="merge" in actions,
-                         git_actions={"root": root, "actions": sorted(actions)})
+            actions = state_actions & {"push"}
+            state.update(delivery_merge_requested=True, git_actions={"root": root, "actions": sorted(actions)})
         if step and event_name == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
             state["proxima_etapa"] = step
     if event_name == "SessionStart":
@@ -1739,14 +1727,11 @@ def run(event):
         state = prompt_grant(prompt, state, root)
         if go_notice.startswith("go: execute") and not state.get("read_only"):
             actions = set(state.get("git_actions", {}).get("actions", []))
-            if go_merges(prompt):
-                actions.add("merge")
             if any(re.search(r"(?:^|\be\s+)(?:(?:envie|enviar|faça|fazer)\s+(?:o\s+)?)?(?:push|publicar)\b",
                              item, re.I) for item in natural_items(prompt)):
                 actions.add("push")
             state.update(git_actions={"root": root, "actions": sorted(actions)},
-                         merge_requested="merge" in actions,
-                         delivery_merge_requested=bool(actions & {"merge", "push"}))
+                         delivery_merge_requested=bool(actions & {"push"}))
         if state.get("comandos"):
             record_stats("Comando", 0, comandos=state["comandos"])
         friction_kinds = []

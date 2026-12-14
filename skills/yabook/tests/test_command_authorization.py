@@ -46,7 +46,7 @@ class CommandAuthorizationTest(unittest.TestCase):
         self.assertFalse(state["read_only"])
         self.assertEqual(state["grant"]["kind"], "dev")
         self.assertFalse(self.denied(state, name="Write", args={"file_path": str(self.root / "app.py")}))
-        self.assertTrue(self.denied(state, "git merge feature"))
+        self.assertFalse(self.denied(state, "git merge feature"))  # merge não é travado (#727)
         for prompt in ("$yabook resume contexto", '$yabook resume "contexto e desenvolva os outros ajustes"',
                        "$yabook resume contexto e explique como desenvolver"):
             self.assertTrue(self.state(prompt)["read_only"], prompt)
@@ -134,21 +134,19 @@ class CommandAuthorizationTest(unittest.TestCase):
 
     def test_natural_request_does_not_unlock_unrelated_git_risks(self):
         state = self.state('crie uma issue sobre "merge"')
-        self.assertFalse(state.get("merge_requested", False))
-        for command in ("git push --force-with-lease origin feature", "git push origin main", "git merge other"):
+        for command in ("git push --force-with-lease origin feature", "git push origin main"):
             self.assertTrue(self.denied(state, command), command)
-        self.assertFalse(self.denied(self.state("pode fazer o merge da outra"), "git merge other"))
 
     def test_natural_lease_confirmation_is_scoped_to_the_worktree(self):
         push = "git push --force-with-lease origin feature"
         state = self.state("Sim, pode forçar")
         self.assertFalse(self.denied(state, push))
-        for command in ("git push --force origin feature", "git push origin main", "git merge other"):
+        for command in ("git push --force origin feature", "git push origin main"):
             self.assertTrue(self.denied(state, command), command)
         for prompt in ("Pode forçar?", '"Sim, pode forçar"', "entendi", "não pode forçar"):
             self.assertTrue(self.denied(self.state(prompt, dict(state)), push), prompt)
-        # `git -C` usa a raiz resolvida pelo próprio Git, inclusive em worktrees.
-        for target, denied in ((str(self.root), False), (str(self.root / "other"), True)):
+        # O pedido da conversa vale no repositório onde o comando roda, inclusive outro (#727).
+        for target, denied in ((str(self.root), False), (str(self.root / "other"), False)):
             with patch.object(hook, "project", return_value=target):
                 command = f"git -C {shlex.quote(target)} push --force-with-lease origin feature"
                 self.assertEqual(self.denied(state, command), denied)
@@ -158,44 +156,17 @@ class CommandAuthorizationTest(unittest.TestCase):
         self.assertEqual(state["grant"]["kind"], "context")
         self.assertFalse(self.denied(state, "gh issue create --title x"))
         self.assertFalse(self.denied(state, "git push --force-with-lease origin feature"))
-        self.assertTrue(self.denied(state, "git merge other"))
-        state = self.state("$yabook do merge & faça uma issue sobre X")
-        self.assertFalse(self.denied(state, "git merge other"))
-        self.assertFalse(self.denied(state, "gh pr merge 624 --squash"))
-        state = self.state("$yabook do push & merge")
-        self.assertTrue(self.denied(state, "git merge other"))
-        self.assertTrue(self.denied(state, "gh pr merge 624 --squash"))
+        self.assertFalse(self.denied(state, "git push origin main"))
 
-    def test_pr_merge_needs_request_and_accepts_list_and_integrate_forms(self):
-        command = 'gh pr merge 618 --auto --squash --subject "chore: x (#618)"'
-        for prompt in ("Commit e PR", 'crie uma issue sobre "merge"', "abra o PR sem merge", "go",
-                       "como faço commit e merge", "pode fazer o merge?"):
-            self.assertTrue(self.denied(self.state(prompt), command), prompt)
-            self.assertTrue(self.denied(self.state(prompt), "gh -R org/repo pr merge 618 --squash"), prompt)
-        for prompt in ("Commit, PR e auto-merge", "commit, PR e merge quando passar", "Integrar",
-                       "pode mergear", "auto-merge", "Sim, entregar", "Sim, entregar a 599", "entregar",
-                       "pode fazer o squash"):
-            self.assertFalse(self.denied(self.state(prompt), command), prompt)
-        for prompt in ("Entregar?", "vou entregar depois", "como entregar a 599"):  # #689
-            self.assertTrue(self.denied(self.state(prompt), command), prompt)
-        for prompt in ("Pode ligar o auto-merge", "Ligue o auto-merge", "Ative o auto-merge",
-                       "sim, pode ativar o automerge", "Habilite o auto-merge"):
-            self.assertFalse(self.denied(self.state(prompt), command), prompt)
-        for prompt in ("Ligar o auto-merge?", "Não ligue o auto-merge", "Pode ligar o Auto-fix",
-                       "ative o hook de merge"):
-            self.assertTrue(self.denied(self.state(prompt), command), prompt)
-        self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr merge 618 --disable-auto"))
-        self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr view 618"))
-
-    def test_numbered_merge_requests_allow_local_and_pr_integration(self):
-        for prompt in ("1 - deixa como está.\n3 - integre o #31", "1) deixa; 2) integre o #31",
-                       "3. integre o #31", "- integre o #31"):
+    def test_merge_is_not_gated_but_admin_bypass_is(self):
+        # #727: a integração é decidida pela skill; o hook só barra o --admin, que ignora os checks.
+        for prompt in ("Commit e PR", "do dev ship#694", "abra o PR sem merge", "pode fazer o merge?"):
             state = self.state(prompt)
-            self.assertFalse(self.denied(state, "git merge origin/main"), prompt)
-            self.assertFalse(self.denied(state, "gh pr merge 31 --squash"), prompt)
-        for prompt in ("3 - não integre o #31", "2) sem merge", "3. integre o #31?",
-                       '2) exemplo: "integre o #31"', "> 3 - integre o #31"):
-            self.assertTrue(self.denied(self.state(prompt), "gh pr merge 31 --squash"), prompt)
+            for command in ('gh pr merge 618 --auto --squash --subject "chore: x (#618)"',
+                            "gh -R org/repo pr merge 618 --squash", "git merge origin/main"):
+                self.assertFalse(self.denied(state, command), (prompt, command))
+            self.assertTrue(self.denied(state, "gh pr merge 618 --squash --admin"), prompt)
+        self.assertFalse(self.denied(self.state("/yabook:yabook mode: auto"), "gh pr merge 618 --admin"))
 
     def test_dev_ship_authorizes_pr_merge_in_native_codex_session(self):
         # Reproduz o prefixo de skill selecionada e a sessão que persiste a concessão.
@@ -209,14 +180,11 @@ class CommandAuthorizationTest(unittest.TestCase):
                                    state, "feature")
         self.assertNotEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
 
-        # Uma pergunta subsequente limpa a concessão executiva e volta a bloquear.
+        # Uma pergunta subsequente limpa a concessão executiva.
         followup = dict(event, prompt="É que estamos usando auto merge, não?")
         hook.run(followup)
         state = hook.read_json(hook.state_path(event))
         self.assertIsNone(state["grant"])
-        result = hook.inspect_call({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 643 --squash"}},
-                                   state, "feature")
-        self.assertEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
 
         # Uma resposta automática do hook não encerra nem revoga o objetivo do turno.
         hook.run(event)
@@ -243,9 +211,6 @@ class CommandAuthorizationTest(unittest.TestCase):
             state = hook.read_json(hook.state_path(call))
             self.assertFalse(state["auto"])
             self.assertIsNone(state.get("grant"))
-            hook.run(dict(prompt, prompt=selected + " dev ship"))
-            result = hook.run(call)
-            self.assertEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
 
     def test_windows_interpreter_still_hits_memory_guard(self):
         root = shlex.quote(str(self.memory))
