@@ -12,6 +12,7 @@ import json
 import re
 from pathlib import Path
 
+from . import tree
 from .store import atomic_write
 
 FOLDER = "agentes"
@@ -234,19 +235,24 @@ def event_fields(store):
 TITLE_LIMIT = 40
 
 
-def title(store, data):
-    """Título do chat: `$n · <frente> (@n)` (#695)."""
-    label, number = "", None
-    try:
-        task = store.get(data["frente"])["data"]
-        label, number = task.get("titulo") or "", task.get("numero")
-    except (KeyError, TypeError):
-        pass
-    label = " ".join(label.split())
+def title(store, data, epic_id=None):
+    """Título automático com a referência da frente ou do épico no início."""
+    index = tree.index_of(store.list())
+    front = index.get(data.get("frente"), {})
+    epic = index.get(epic_id, {})
+    if epic.get("nivel") != "epico":
+        epic = next((task for task in tree.chain(front, index) if task.get("nivel") == "epico"), {})
+    task = epic or front
+    number = task.get("numero")
+    code = tree.nearest_code(task, index) or tree.nearest_code(front, index)
+    label = " ".join((task.get("titulo") or "").split())
     if len(label) > TITLE_LIMIT:
         label = label[:TITLE_LIMIT - 1].rstrip() + "…"
-    text = "$%d" % data["numero"] + (" · " + label if label else "")
-    return text + (" (@%s)" % number if number else "")
+    agent = "$%d" % data["numero"]
+    if sum(item["numero"] == data["numero"] for item in all_agents(store)) > 1:
+        agent = reference(data)
+    return " ".join(filter(None, (agent, "@%s" % number if number else "",
+                                  str(code[1]) if code else "", label)))
 
 
 def resume(store, number, rounds_per_task=3):

@@ -50,13 +50,11 @@ function describe(chat, now = Date.now(), seen = {}) {
   const task = chat.numero ? `@${chat.numero} ${chat.titulo || ''}`.trim() : chat.titulo || 'sem tarefa';
   const title = chat.titulo_chat || 'Conversa sem título';
   const unread = hasUnreadCompletion(chat, seen);
-  const ref = chat.agente_rotulo || (chat.agente_id && `$${chat.agente_id}`);
-  const agent = ref ? `${ref} · ` : '';
-  const tooltip = [`${agent}${agentName(chat.agente)} · ${status}`, unread && 'Conclusão ainda não aberta', title, task, chat.epico && `Épico: @${chat.epico}`,
+  const tooltip = [`${agentName(chat.agente)} · ${status}`, unread && 'Conclusão ainda não aberta', title, task, chat.epico && `Épico: @${chat.epico}`,
     chat.resultado && `Resultado: ${chat.resultado}`, chat.proxima_etapa && `Próxima etapa: ${chat.proxima_etapa}`,
     chat.maquina && `Máquina: ${chat.maquina}`].filter(Boolean).join('\n');
   return {
-    label: `${agent}${agentName(chat.agente)} · ${chat.numero ? `@${chat.numero} · ` : ''}${clip(title, 55)}`,
+    label: `${agentName(chat.agente)} ${clip(title, 55)}`,
     description: [status, ago(chat.ts, now)].filter(Boolean).join(' · '),
     tooltip, icon: unread ? 'circle-filled' : state.icon, unread, task: chat.tarefa || null,
   };

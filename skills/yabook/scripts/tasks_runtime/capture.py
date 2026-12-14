@@ -555,7 +555,7 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
 
 
 def chat_title(cfg, session, agent="", conversation="", current=""):
-    """Título `$n · <frente> (@n)` a aplicar nesta conversa (#695).
+    """Título automático a aplicar nesta conversa.
 
     Vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa (sem o prefixo `$`)."""
     store, _ = open_store(cfg)
@@ -572,7 +572,7 @@ def chat_title(cfg, session, agent="", conversation="", current=""):
                 data = None
         if not data or data.get("estado") == "mesclado":
             return ""
-        desired = agents.title(store, data)
+        desired = agents.title(store, data, state.get("epico"))
         if state.get("titulo_aplicado") == desired or (current and not current.startswith("$")):
             return ""
         state.update(titulo_aplicado=desired, agente_id=data["numero"])

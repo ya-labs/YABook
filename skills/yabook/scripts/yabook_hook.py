@@ -1384,7 +1384,7 @@ def codex_thread_name(thread):
 
 
 def apply_chat_title(event, session, result):
-    """Título `$n · <frente> (@n)` no chat (#695): Claude pelo `sessionTitle`; Codex pelo app-server."""
+    """Título automático no chat: Claude pelo `sessionTitle`; Codex pelo app-server."""
     agent, thread = host(event), event.get("session_id", "")
     if agent == "claude":
         current = event.get("session_title") or ""

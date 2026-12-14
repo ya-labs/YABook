@@ -44,7 +44,7 @@ usam o mesmo `$n`; o provedor é só rótulo de cada chat.
 Ao trocar de provedor, rode `task agente lista`, abra um chat por agente ativo
 que vai continuar e rode `task agente vincular $n` em cada um.
 
-O título do chat segue o agente: `$n · <frente> (@n)`, aplicado no prompt
+O título do chat segue o agente: `$n @n <código> <atividade>`, priorizando o épico da conversa, aplicado no prompt
 seguinte à criação, ao vínculo ou à troca de frente. No Claude, pelo
 `sessionTitle` do hook; no Codex, pelo `thread/name/set` do app-server, em
 segundo plano. Nome dado pela pessoa (sem `$`) é preservado.
