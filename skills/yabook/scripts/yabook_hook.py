@@ -1760,6 +1760,8 @@ def run(event):
                 friction_kinds = []
             record_friction(friction_kinds)
             state["turno_correcao"] = "correcao" in friction_kinds
+            state["turno_cobranca"] = bool(friction.CHALLENGE.search(friction.fold(friction.own_text(prompt))))
+            state.pop("turno_reflexao_medida", None)
             state["turno_comandos"] = []
             state.pop("turno_acoes", None)
             state.pop("turno_memoria", None)
@@ -1931,7 +1933,13 @@ def run(event):
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
         message = event.get("last_assistant_message", "")
         try:
-            record_friction(friction.self_correction(message, state))
+            if message.strip() and not state.get("turno_reflexao_medida"):
+                kinds = friction.self_correction(message, state)
+                if state.get("turno_correcao") or "correcao" in kinds:
+                    kinds.append(friction.reflection(message))
+                record_friction(kinds)
+                state["turno_reflexao_medida"] = True
+                write_json(path, state)
         except Exception:  # medição nunca bloqueia o turno
             pass
         step = next_step(message)

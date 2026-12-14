@@ -42,6 +42,18 @@ class PromptSignalsTest(unittest.TestCase):
         self.assertEqual(friction.self_correction("Errei, você tem razão.", {"turno_correcao": True}), [])
         self.assertEqual(friction.self_correction("Corrigi o erro 500 do relatório.", {}), [])
 
+    def test_real_corrections_and_question_about_measurement(self):
+        examples = (
+            "voce errou",
+            "era pra voce ter conferido essa pref yabook erros ajustes skill, por que nao conferiu?",
+            "1 - deixa como ta. 2 - ta errado, go e proxima etapa sempre devem valer, é o contrario. 3 - integre o #31",
+            "a task @269 ja deveria ter sido fechada, nao? ai abrimos uma task para cada reuniao",
+            "pq vc nao colocou o link e o documento anexado nessa task",
+        )
+        for example in examples:
+            self.assertIn("correcao", friction.from_prompt(example, {}), example)
+        self.assertNotIn("correcao", friction.from_prompt("medir se a sua noção de que errou está funcionando", {}))
+
     def test_recurrence_compares_corrections_across_days_by_hashed_terms(self):
         import tempfile
         from datetime import date
@@ -73,6 +85,21 @@ class HookSignalsTest(unittest.TestCase):
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
         return [row["tipo"] for row in rows if row["event"] == "Atrito"]
 
+    def test_stop_measures_correction_once_and_keeps_spontaneous_admission_separate(self):
+        event = dict(session_id="reflection", cwd=str(self.home))
+        prompt = dict(event, hook_event_name="UserPromptSubmit")
+        stop = dict(event, hook_event_name="Stop")
+        hook.run(dict(prompt, prompt="pq vc nao colocou o documento?"))
+        response = dict(stop, last_assistant_message="Errei.\n**Causa:** Ignorei a regra do checklist.\n"
+                        "**Ajuste:** Adicionei a verificação de anexos no hook.")
+        hook.run(response)
+        hook.run(response)
+        hook.run(dict(prompt, prompt="cadê o link?"))
+        hook.run(dict(stop, last_assistant_message="Errei, ficou faltando."))
+        hook.run(dict(prompt, prompt="continue"))
+        hook.run(dict(stop, last_assistant_message="Errei ao contar os arquivos."))
+        self.assertEqual(self.kinds(), ["correcao", "reflexao_feita", "correcao", "reflexao_ausente", "autocorrecao"])
+
     def test_immediate_retry_and_repeated_rule(self):
         state = {}
         tests = dict(tool_name="Bash", tool_input=dict(command="python -m unittest"))
@@ -98,14 +125,18 @@ class HookSignalsTest(unittest.TestCase):
                  dict(ts="2026-12-12T10:01:00", event="Atrito", tipo="correcao"),
                  dict(ts="2026-12-12T10:02:00", event="Atrito", tipo="retrabalho_pos_troca"),
                  dict(ts="2026-12-12T10:03:00", event="Atrito", tipo="reincidencia")]
+        stats += [dict(ts="2026-12-12T10:04:00", event="Atrito", tipo=kind)
+                  for kind in ("reflexao_feita", "reflexao_ausente")]
         stats += [dict(ts="2026-12-12T10:00:00", event="UserPromptSubmit")] * 40
         summary = metrics.summarize(self.home / "dados", "casa", "2026-12-12", stats)
-        self.assertEqual(summary["hook"]["atritos"], {"correcao": 2, "reincidencia": 1, "retrabalho_pos_troca": 1})
+        self.assertEqual(summary["hook"]["atritos"], {"correcao": 2, "reincidencia": 1, "retrabalho_pos_troca": 1,
+                         "reflexao_feita": 1, "reflexao_ausente": 1})
         built = panel.build([summary])
         self.assertEqual(built["plugin"]["atritos"][0], dict(nome="correção", total=2))
         self.assertIn("Atritos: correção (2), retrabalho após troca de agente (1).", panel.render(built))
         fixes = built["plugin"]["correcoes"]
         self.assertEqual((fixes["reincidencias"], fixes["reincidencia_pct"], fixes["por_100_mensagens"]), (1, 0.5, 5.0))
+        self.assertEqual(fixes["reflexao_pct"], 0.5)
         self.assertIn("5.0 por 100 mensagens; 1 reincidências (50%)", panel.render(built))
 
 

@@ -10,22 +10,28 @@ import re
 import unicodedata
 
 TYPES = ("correcao", "confusao", "pergunta_repetida", "comando_refeito", "bloqueio_repetido", "retrabalho_pos_troca",
-         "autocorrecao", "reincidencia")
+         "autocorrecao", "reincidencia", "reflexao_feita", "reflexao_ausente")
 LABELS = dict(correcao="correção", confusao="explicação não entendida", pergunta_repetida="pergunta repetida",
               comando_refeito="comando refeito igual", bloqueio_repetido="bloqueio repetido",
               retrabalho_pos_troca="retrabalho após troca de agente", autocorrecao="autocorreção do agente",
               reincidencia="reincidência de erro corrigido")
 # Autocorreção não é atrito: o painel a compara com as correções apontadas pela pessoa.
-NOT_FRICTION = {"autocorrecao", "reincidencia"}  # fora da lista de atritos do painel; reincidência já é correção
+NOT_FRICTION = {"autocorrecao", "reincidencia", "reflexao_feita", "reflexao_ausente"}  # fora da lista de atritos do painel; reincidência já é correção
 
 # Frases da pessoa que apontam erro do agente; nomes técnicos ("erro 500") não contam.
 CORRECTION = re.compile(
-    r"(?:^|[\s,.;:!?(])(?:nao (?:era|e|foi) (?:isso|assim|o que)|ta errad|esta errad|voce errou|errou|"
+    r"(?:^|[\s,.;:!?(])(?:nao (?:era|e|foi) (?:isso|assim|o que)|ta errad|esta errad|voce errou\b|"
     r"na verdade|ja (?:falei|disse|pedi)|nao pedi|nao funcionou|continua (?:errad|quebrad|falhando|igual)|"
     r"ainda (?:nao funciona|esta errad|ta errad)|de novo isso|isso esta incorret|nao e bem isso|"
-    r"(?:esta|ta) errando|(?:foi|e) (?:mais )?um erro\b|isso (?:foi|e) (?:mais )?(?:um )?erro\b)")
+    r"(?:pq|por que|porque) (?:(?:voce|vc) )?nao \w+|era (?:pra|para) (?:(?:voce|vc) )?ter\b|"
+    r"(?:ja )?deveria ter\b|faltou\b|nao era (?:pra|para)\b|(?:esta|ta) errando|(?:foi|e) (?:mais )?um erro\b|isso (?:foi|e) (?:mais )?(?:um )?erro\b)")
 # Resposta do agente que reconhece erro próprio; conta como autocorreção só se a pessoa não corrigiu no turno.
 OWN_ERROR = re.compile(r"(?:^|[\s,.;:!?(])(?:(?:eu )?errei\b|erro meu|foi meu erro|reconheco o erro|me enganei)")
+# Sinal mais fraco: só vira correção da pessoa se a resposta admitir o erro.
+CHALLENGE = re.compile(r"^\s*(?:cade\b|e (?:o|a|os|as) .{1,120}\?|(?:voce|vc) esqueceu\b)")
+CAUSE = re.compile(r"^(?:causa(?: provavel)?\s*[:.-]|(?:o problema|a causa|o erro) (?:foi|e)\b)", re.M)
+ADJUSTMENT = re.compile(r"^(?:ajuste(?: sugerido)?\s*[:.-]|prevencao\s*[:.-]|(?:corrigi|ajustei|alterei|vou (?:corrigir|ajustar|alterar))\b)", re.M)
+LOCATION = re.compile(r"\b(?:hook|skill|plugin|contrato|instrucoes|documentacao|teste|arquivo|funcao|regra|fluxo|painel)\b|\w+\.(?:py|js|md|json|ya?ml)\b")
 CONFUSION = re.compile(r"(?:^|[\s,.;:!?(])(?:nao entendi|nao ficou claro|como assim|o que (?:isso )?quer dizer)")
 TAG = re.compile(r"<(pasted_content|system-reminder|command-message|task-notification)[^>]*>.*?</\1>", re.S)
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
@@ -60,6 +66,8 @@ def from_prompt(prompt, state):
     """Tipos de atrito da mensagem da pessoa; guarda só hashes das últimas mensagens para achar repetição."""
     text = fold(own_text(prompt))
     found = [kind for kind, pattern in (("correcao", CORRECTION), ("confusao", CONFUSION)) if pattern.search(text)]
+    if "correcao" not in found and re.match(r"^\s*errou\b", text):
+        found.append("correcao")
     terms = _terms(text)
     previous = state.get("atrito_prompts") or []
     if len(terms) >= 5:
@@ -120,15 +128,29 @@ def from_denial(rule, state):
 
 
 def self_correction(message, state):
-    """O agente reconheceu um erro próprio sem a pessoa ter apontado neste turno."""
+    """Distingue uma admissão espontânea de uma resposta à cobrança da pessoa."""
     if state.get("turno_correcao") or not OWN_ERROR.search(fold(message)):
         return []
-    return ["autocorrecao"]
+    return ["correcao" if state.get("turno_cobranca") else "autocorrecao"]
+
+
+def reflection(message):
+    text = fold(message).replace("**", "").replace("`", "")
+    text = "\n".join(line.lstrip(" #>-") for line in text.splitlines() if not line.lstrip().startswith(">"))
+    cause = CAUSE.search(text)
+    adjustment = ADJUSTMENT.search(text)
+    if cause and adjustment:
+        why = text[cause.end():].split("\n", 1)[0]
+        change = text[adjustment.end():].split("\n", 1)[0]
+        if len(why.split()) >= 3 and len(change.split()) >= 4 and LOCATION.search(change):
+            return "reflexao_feita"
+    return "reflexao_ausente"
 
 
 def notice(kinds):
-    """Pedido de reflexão de uma linha quando a pessoa corrigiu o agente; não bloqueia o turno."""
+    """Pedido de reflexão quando a pessoa corrigiu o agente."""
     if "correcao" in kinds:
-        return ("YABook: a mensagem parece corrigir o agente. Na resposta, indique em uma linha a causa provável e se "
-                "qual ajuste específico previne a repetição. Diga onde mudar e o que mudar nas instruções, na skill ou no plugin.")
+        return ("YABook: a mensagem parece corrigir o agente. Se o erro estiver claro, indique a causa provável e "
+                "o ajuste concreto para evitar repetição, com o local e o que deve mudar. Use Causa e Ajuste "
+                "na resposta. Se a correção for vaga, confirme qual foi o erro antes de generalizar uma regra.")
     return ""
