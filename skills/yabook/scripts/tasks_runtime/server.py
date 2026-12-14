@@ -20,14 +20,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import events, materials, rounds, sheet, tree
+from . import events, materials, rounds, saved_filters, sheet, tree
 from .commands import Tasks, today
 
 SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
 POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
-WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes")
+WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
@@ -137,6 +137,7 @@ class Board:
             rotulos=cfg.get("rotulos", {}), tarefas=items, epicos=summary["epicos"], ativa=active,
             prazos=summary["prazos"], perguntas=summary["perguntas"],
             eventos_pendentes=len(events.pending(self.store.root, months=2)),
+            filtros_salvos=saved_filters.listing(self.store),
         )
 
     def task(self, identifier):

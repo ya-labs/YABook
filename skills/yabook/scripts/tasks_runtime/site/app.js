@@ -1842,13 +1842,48 @@ function inBoardContext(task, context) {
   return !context || (context === "pessoal") === Boolean(task.pessoal);
 }
 
-// Filtros salvos: combinações nomeadas de filtros, contexto e busca, guardadas neste navegador.
-function savedBoardFilters() {
+// Filtros salvos: combinações nomeadas de filtros, contexto e busca, versionadas na base (`filtros/`).
+// Os gravados antes no navegador (`quadro.salvos`) seguem visíveis até a importação para a base.
+function localBoardFilters() {
   try {
     const value = JSON.parse(pref("quadro.salvos", "[]"));
     return Array.isArray(value) ? value.filter((item) => item && typeof item.nome === "string" && item.nome.trim()) : [];
   } catch {
     return [];
+  }
+}
+
+const filterKey = (nome) => nome.trim().toLocaleLowerCase("pt-BR");
+
+function savedBoardFilters() {
+  const base = Array.isArray(app.estado?.filtros_salvos) ? app.estado.filtros_salvos : [];
+  const names = new Set(base.map((item) => filterKey(item.nome)));
+  return [...base, ...localBoardFilters().filter((item) => !names.has(filterKey(item.nome)))];
+}
+
+async function postBoardFilters(body) {
+  if (SNAPSHOT) throw new Error("Indisponível na cópia estática");
+  const response = await fetch("/api/filtros", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || response.statusText);
+  if (app.estado) app.estado.filtros_salvos = result.filtros;
+  return result;
+}
+
+// Leva uma vez os filtros do navegador para a base; em falha, eles ficam e a próxima leitura tenta de novo.
+async function importLocalBoardFilters() {
+  const local = localBoardFilters();
+  if (SNAPSHOT || !local.length || app.importandoFiltros) return;
+  app.importandoFiltros = true;
+  try {
+    await postBoardFilters({ acao: "importar", filtros: local });
+    try { localStorage.removeItem("yabook.quadro.salvos"); } catch (error) { /* armazenamento indisponível */ }
+    render();
+  } catch (error) {
+    /* base indisponível: segue com a cópia do navegador */
+  } finally {
+    app.importandoFiltros = false;
   }
 }
 
@@ -1864,15 +1899,17 @@ function sameBoardFilter(saved, current) {
       (saved.filtros?.[name] ?? BOARD_FILTER_DEFAULTS[name]) === current.filtros[name]);
 }
 
-function storeBoardFilters(list) {
-  setPref("quadro.salvos", JSON.stringify(list));
-}
-
-function saveBoardFilter(name) {
+// Grava na base; com ela indisponível, avisa e não guarda nada só no navegador.
+async function saveBoardFilter(name) {
   const nome = String(name || "").trim().slice(0, 40);
   if (!nome) return false;
-  const others = savedBoardFilters().filter((item) => item.nome.toLocaleLowerCase("pt-BR") !== nome.toLocaleLowerCase("pt-BR"));
-  storeBoardFilters([...others, { nome, ...currentBoardFilter() }]);
+  try {
+    await postBoardFilters({ acao: "salvar", filtro: { nome, ...currentBoardFilter() } });
+  } catch (error) {
+    announce(`Filtro ${nome} não foi gravado: ${error.message}`);
+    return false;
+  }
+  announce(`Filtro ${nome} salvo.`);
   return true;
 }
 
@@ -1899,8 +1936,16 @@ function applySavedBoardFilter(saved) {
   searchBoard(saved.busca || "");
 }
 
-function removeSavedBoardFilter(nome) {
-  storeBoardFilters(savedBoardFilters().filter((item) => item.nome !== nome));
+async function removeSavedBoardFilter(nome) {
+  const local = localBoardFilters(), remaining = local.filter((item) => filterKey(item.nome) !== filterKey(nome));
+  if (remaining.length !== local.length) setPref("quadro.salvos", JSON.stringify(remaining));
+  if ((app.estado?.filtros_salvos || []).some((item) => filterKey(item.nome) === filterKey(nome))) {
+    try {
+      await postBoardFilters({ acao: "excluir", nome });
+    } catch (error) {
+      announce(`Filtro ${nome} não foi excluído: ${error.message}`);
+    }
+  }
   render();
 }
 
@@ -2039,9 +2084,9 @@ function savedFilterChips() {
 function saveFilterForm() {
   const input = h("input", { type: "text", name: "nome", maxlength: "40", placeholder: "Nome do filtro", "aria-label": "Nome do filtro salvo",
     value: savedBoardFilters().find((saved) => sameBoardFilter(saved, currentBoardFilter()))?.nome || "" });
-  return h("form", { class: "salvar-filtro", onsubmit: (event) => {
+  return h("form", { class: "salvar-filtro", onsubmit: async (event) => {
     event.preventDefault();
-    if (saveBoardFilter(input.value)) { announce(`Filtro ${input.value.trim()} salvo.`); render(); } else input.focus();
+    if (await saveBoardFilter(input.value)) render(); else input.focus();
   } }, input, h("button", { type: "submit", class: "botao pequeno" }, "Salvar filtro"));
 }
 
@@ -3466,6 +3511,7 @@ async function refresh() {
     document.getElementById("resumo").title = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
     await render();
     loadReminders();
+    importLocalBoardFilters();
   } catch (error) {
     if (request !== app.refreshRequest) return;
     const main = document.getElementById("conteudo");

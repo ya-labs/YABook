@@ -672,46 +672,68 @@ process.stdout.write(JSON.stringify(result));
     def test_board_context_and_saved_filters(self):
         script = r"""
 const fs = require("node:fs"), vm = require("node:vm");
-const store = {};
-const ctx = vm.createContext({window:{addEventListener(){}}, console, clearTimeout(){}, setTimeout(){},
-  localStorage:{getItem:k => k in store ? store[k] : null, setItem:(k, v) => { store[k] = String(v); }},
+const store = {"yabook.quadro.salvos": JSON.stringify([{nome: "Antigo", filtros: {}, contexto: "pessoal", busca: ""}])};
+let base = [], fail = false;
+const key = nome => nome.trim().toLowerCase();
+async function fetch(path, options) {  // servidor simulado: mesma regra de nome de saved_filters.py
+  const body = JSON.parse(options.body);
+  if (fail) return {ok: false, statusText: "erro", json: async () => ({error: "base indisponível"})};
+  if (body.acao === "salvar") base = [...base.filter(i => key(i.nome) !== key(body.filtro.nome)), body.filtro];
+  if (body.acao === "excluir") base = base.filter(i => key(i.nome) !== key(body.nome));
+  if (body.acao === "importar") base = [...base, ...body.filtros.filter(f => !base.some(i => key(i.nome) === key(f.nome)))];
+  return {ok: true, json: async () => ({filtros: base.map(i => ({...i}))})};
+}
+const ctx = vm.createContext({window:{addEventListener(){}}, console, clearTimeout(){}, setTimeout(){}, fetch,
+  localStorage:{getItem:k => k in store ? store[k] : null, setItem:(k, v) => { store[k] = String(v); }, removeItem:k => { delete store[k]; }},
   document:{querySelector(){return null;}, addEventListener(){}, getElementById(){return {value:""};},
     createElement(){return {style:{}, setAttribute(){}};}}});
 vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),ctx);
-vm.runInContext("render = () => {}; app.busca = '';", ctx);
+vm.runInContext("render = () => {}; app.busca = ''; app.estado = {filtros_salvos: []};", ctx);
 const run = code => vm.runInContext(code, ctx);
+(async () => {
 const result = {
   trabalho: run("inBoardContext({pessoal:true}, 'trabalho')") === false && run("inBoardContext({}, 'trabalho')"),
   pessoal: run("inBoardContext({pessoal:true}, 'pessoal')") && !run("inBoardContext({}, 'pessoal')"),
   tudo: run("inBoardContext({pessoal:true}, '') && inBoardContext({}, '')"),
   invalido: run("setPref('quadro.contexto', 'x'); boardContext()"),
 };
-run("setPref('quadro.contexto', 'trabalho'); setPref('quadro.aguardando', '1'); app.busca = '@291'; saveBoardFilter('  Esperando  ')");
-run("saveBoardFilter('esperando')");  // mesmo nome, sem diferença de caixa: regrava
+result.antesImportar = run("savedBoardFilters().map(item => item.nome)");
+await run("importLocalBoardFilters()");
+result.importado = [run("app.estado.filtros_salvos.map(item => item.nome)"), "yabook.quadro.salvos" in store];
+run("setPref('quadro.contexto', 'trabalho'); setPref('quadro.aguardando', '1'); app.busca = '@291'");
+result.gravou = await run("saveBoardFilter('  Esperando  ')");
+await run("saveBoardFilter('esperando')");  // mesmo nome, sem diferença de caixa: regrava
 run("setPref('quadro.contexto', ''); setPref('quadro.aguardando', '0'); app.busca = ''");
 result.salvos = run("savedBoardFilters().map(item => item.nome)");
-run("applySavedBoardFilter(savedBoardFilters()[0])");
+const esperando = "savedBoardFilters().find(item => item.nome === 'esperando')";
+run(`applySavedBoardFilter(${esperando})`);
 result.aplicado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("app.busca")];
-result.igual = run("sameBoardFilter(savedBoardFilters()[0], currentBoardFilter())");
+result.igual = run(`sameBoardFilter(${esperando}, currentBoardFilter())`);
 run("setPref('quadro.contexto', ''); setPref('quadro.aguardando', '0'); setPref('quadro.nivel', 'epico'); app.busca = ''");
-run("toggleSavedBoardFilter(savedBoardFilters()[0])");
+run(`toggleSavedBoardFilter(${esperando})`);
 result.ligado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("pref('quadro.nivel', '')")];
-run("toggleSavedBoardFilter(savedBoardFilters()[0])");
+run(`toggleSavedBoardFilter(${esperando})`);
 result.desligado = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("pref('quadro.nivel', '')"), run("app.busca")];
-run("app.filtroSalvoAnterior = null; applySavedBoardFilter(savedBoardFilters()[0]); toggleSavedBoardFilter(savedBoardFilters()[0])");
+run(`app.filtroSalvoAnterior = null; applySavedBoardFilter(${esperando}); toggleSavedBoardFilter(${esperando})`);
 result.semAnterior = [run("boardContext()"), run("pref('quadro.aguardando', '0')"), run("app.busca")];
-run("storeBoardFilters(savedBoardFilters().filter(item => item.nome !== 'esperando'))");
-result.vazio = run("savedBoardFilters().length");
+fail = true;
+result.falhou = [await run("saveBoardFilter('Novo')"), run("savedBoardFilters().map(item => item.nome)")];
+fail = false;
+await run("removeSavedBoardFilter('esperando')");
+result.excluido = run("savedBoardFilters().map(item => item.nome)");
 store["yabook.quadro.salvos"] = "não é json";
-result.corrompido = run("savedBoardFilters().length");
+result.corrompido = run("localBoardFilters().length");
 process.stdout.write(JSON.stringify(result));
+})();
 """
         result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), dict(
-            trabalho=True, pessoal=True, tudo=True, invalido="", salvos=["esperando"],
-            aplicado=["trabalho", "1", "@291"], igual=True, vazio=0, corrompido=0,
-            ligado=["trabalho", "1", ""], desligado=["", "0", "epico", ""], semAnterior=["trabalho", "0", ""]))
+            trabalho=True, pessoal=True, tudo=True, invalido="", antesImportar=["Antigo"],
+            importado=[["Antigo"], False], gravou=True, salvos=["Antigo", "esperando"],
+            aplicado=["trabalho", "1", "@291"], igual=True,
+            ligado=["trabalho", "1", ""], desligado=["", "0", "epico", ""], semAnterior=["trabalho", "0", ""],
+            falhou=[False, ["Antigo", "esperando"]], excluido=["Antigo"], corrompido=0))
 
     def test_attachment_draft_sends_edits_before_new_uploads(self):
         script = r"""
