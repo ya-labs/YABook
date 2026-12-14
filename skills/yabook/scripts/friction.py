@@ -151,6 +151,6 @@ def notice(kinds):
     """Pedido de reflexão quando a pessoa corrigiu o agente."""
     if "correcao" in kinds:
         return ("YABook: a mensagem parece corrigir o agente. Se o erro estiver claro, indique a causa provável e "
-                "o ajuste concreto para evitar repetição, com o local e o que deve mudar. Use Causa e Ajuste "
+                "o ajuste concreto para evitar repetição, indicando onde mudar e o que mudar. Use Causa e Ajuste "
                 "na resposta. Se a correção for vaga, confirme qual foi o erro antes de generalizar uma regra.")
     return ""
