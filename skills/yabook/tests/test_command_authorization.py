@@ -187,6 +187,16 @@ class CommandAuthorizationTest(unittest.TestCase):
         self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr merge 618 --disable-auto"))
         self.assertFalse(self.denied(self.state("Commit e PR"), "gh pr view 618"))
 
+    def test_numbered_merge_requests_allow_local_and_pr_integration(self):
+        for prompt in ("1 - deixa como está.\n3 - integre o #31", "1) deixa; 2) integre o #31",
+                       "3. integre o #31", "- integre o #31"):
+            state = self.state(prompt)
+            self.assertFalse(self.denied(state, "git merge origin/main"), prompt)
+            self.assertFalse(self.denied(state, "gh pr merge 31 --squash"), prompt)
+        for prompt in ("3 - não integre o #31", "2) sem merge", "3. integre o #31?",
+                       '2) exemplo: "integre o #31"', "> 3 - integre o #31"):
+            self.assertTrue(self.denied(self.state(prompt), "gh pr merge 31 --squash"), prompt)
+
     def test_dev_ship_authorizes_pr_merge_in_native_codex_session(self):
         # Reproduz o prefixo de skill selecionada e a sessão que persiste a concessão.
         selected = "[$yabook:yabook](C:\\Users\\yoriy\\.codex\\plugins\\cache\\yabook-local\\yabook\\0.22.2\\skills\\yabook\\SKILL.md)"
