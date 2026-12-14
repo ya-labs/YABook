@@ -217,6 +217,40 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         return _retroactive_notice(retroactive(store, cfg, session, apply=not manual, when=when), manual=manual)
 
 
+def return_to_epic(cfg, session):
+    """Retoma o épico quando a frente da própria sessão foi concluída."""
+    store, _ = open_store(cfg)
+    if store is None:
+        return ""
+    with store.lock():
+        return _return_to_epic(store, session)
+
+
+def _return_to_epic(store, session):
+    from . import tree
+    path = _session_file(store, session)
+    state = _read(path, {})
+    current = state.get("ativa")
+    if not current or state.get("sem_tarefa") or not store.exists(current):
+        return ""
+    task = store.get(current)["data"]
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    if roles.get(task["coluna"]) != "concluido":
+        return ""
+    index = tree.index_of(store.list())
+    epics = [item for item in tree.chain(task, index)[1:] if item.get("nivel") == "epico"
+             and roles.get(item.get("coluna")) not in ("concluido", "arquivado")]
+    epic = next((item for item in epics if item["id"] == state.get("epico")), epics[0] if epics else None)
+    if not epic:
+        return ""
+    state.pop("ativa", None)
+    state.update(epico=epic["id"], desde=now())
+    _write_session(path, state)
+    _update_turn_focus(store, session, state)
+    ref = "@%s" % epic["numero"] if epic.get("numero") else epic["id"]
+    return "YABook Tasks: sessão de volta ao épico %s." % ref
+
+
 def follow_edit(store, session, identifier):
     """Sinaliza uma edição em outro card mantendo a tarefa ativa e as colunas."""
     current = _read(_session_file(store, session), {}).get("ativa")
@@ -661,8 +695,11 @@ def _round_notice(store, state, task, agent, conversation):
 def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
     path = _session_file(store, session)
     state = _read(path, {})
+    returned = _return_to_epic(store, session)
+    if returned:
+        state = _read(path, {})
     chosen = current = state.get("ativa") or state.get("epico")
-    lines = []
+    lines = [returned] if returned else []
     pending_registration = state.pop("registro_pendente", None)
     if pending_registration:
         lines.append("YABook Tasks: a mensagem anterior trouxe decisão, prazo, escopo ou entrega sem anotação/anexo em %s; registre a informação durável ou confirme que não cabe no card." % pending_registration)

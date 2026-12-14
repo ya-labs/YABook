@@ -1588,7 +1588,8 @@ def tasks_bind(command, state, session):
         if after[1] != before[1] and "--sem-tarefa" in command:
             capture.set_without_task(store, session)
             return "YABook Tasks: sessão segue sem tarefa; edições liberadas sem atribuir horas."
-        identifier = json.loads((store.root / "local" / "ativa.json").read_text(encoding="utf-8")).get("id")
+        marker = json.loads((store.root / "local" / "ativa.json").read_text(encoding="utf-8"))
+        identifier = marker.get("id") or marker.get("epico")
         if after[0] != before[0] and identifier and re.search(r"\bstart\b", command) and store.exists(identifier):
             notice = capture.set_active(store, session, identifier, tasks_cfg)
             return notice or "YABook Tasks: tarefa ativa da sessão: %s." % identifier
@@ -1624,7 +1625,14 @@ def tasks_started(event, session):
         from tasks_runtime import capture
         store, cfg = capture.open_store(config())
         if store:
-            if action == "start" and (len(rest) < 2 or store.resolve(rest[1]) != identifier):
+            if action == "start":
+                marker = capture._read(store.root / "local" / "ativa.json", {})
+                if identifier != (marker.get("id") or marker.get("epico")):
+                    return ""
+                notice = capture.set_active(store, session, identifier, cfg)
+                state = capture._read(capture._session_file(store, session), {})
+                if identifier in (state.get("ativa"), state.get("epico")):
+                    return notice or "YABook Tasks: tarefa ativa da sessão: %s." % identifier
                 return ""
             return capture.set_active(store, session, identifier, cfg, only_first=action == "add")
     except Exception as error:
@@ -1892,10 +1900,22 @@ def run(event):
             tasks_work(event, path.stem, command)
         activated = tasks_started(event, path.stem)
         if "tasks_marks" in state:
-            bound = tasks_bind(command, state, path.stem)
+            if activated:
+                state.pop("tasks_marks", None)
+                bound = ""
+            else:
+                bound = tasks_bind(command, state, path.stem)
             write_json(path, state)
             activated = activated or bound
+        if not activated and re.search(r"\bstart\b", command) and TASK_START.search(command):
+            response = event.get("tool_response")
+            reply = task_tool_result(response)
+            failed = isinstance(response, dict) and (response.get("interrupted") or response.get("is_error")
+                                                      or response.get("exit_code", 0) not in (0, None))
+            if not failed and ("movida_para" in reply or not reply):
+                activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
         issue_notice = tasks_issue_flow(event, path.stem)
+        returned = "" if state.get("read_only") else tasks_capture("return_to_epic", path.stem)
         followed = tasks_followed(command, path.stem)
         learning = ""
         if LEARN.search(command):
@@ -1905,7 +1925,7 @@ def run(event):
                 state["learned"] = True
                 write_json(path, state)
             apply_learning_queue()
-        notices = "\n".join(line for line in (activated, issue_notice, followed, learning) if line)
+        notices = "\n".join(line for line in (activated, issue_notice, returned, followed, learning) if line)
         return context(event_name, notices, parts=dict(tarefa=len(notices))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
