@@ -1190,6 +1190,11 @@ def tasks_reconcile_merges():
                 stamp.touch()
                 if issueflow.reconcile_merges(store, cfg):
                     sync_worker.schedule(cfg, config_path())
+                try:  # o contador da próxima retro lê este retrato (#701)
+                    from tasks_runtime import flow
+                    flow.refresh(store)
+                except Exception:
+                    pass
     except OSError:
         return
 
@@ -1414,6 +1419,21 @@ def tasks_store():
 
 
 FLOW_DONE = re.compile(r"\bfluxo (?:foi |está |esta )?conclu", re.I)
+
+
+def retro_due():
+    """Gatilho da retro atingido: o "fluxo concluído" lembra a próxima revisão."""
+    try:
+        store, tasks_cfg = tasks_store()
+        if store is None:
+            return ""
+        from tasks_runtime import reviews
+        state = reviews.trigger(store, tasks_cfg)
+        if not state or not state["pronta"]:
+            return ""
+        return "YABook: " + reviews.trigger_line(state) + " Sugira `$yabook plan retro` na Próxima etapa."
+    except Exception:
+        return ""
 
 
 def pending_children(session, limit=5):
@@ -1798,7 +1818,7 @@ def run(event):
                 state.pop("proxima_etapa", None)
             write_json(path, state)
         if step and FLOW_DONE.search(step):
-            pending = pending_children(path.stem)
+            pending = pending_children(path.stem) or retro_due()
             if pending:  # aviso no próximo turno, sem travar esta resposta
                 state["filhas_pendentes"] = pending
                 write_json(path, state)

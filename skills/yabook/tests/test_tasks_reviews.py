@@ -33,6 +33,21 @@ class ReviewsTest(unittest.TestCase):
                          [("2026-12-20-retro", 2), ("2026-12-12-retro", 3)])
         self.assertEqual(reviews.detail(self.store, "2026-12-12-retro")["documento"], "# Nova\n")
 
+    def test_trigger_counts_prs_after_coverage_and_days_since_review(self):
+        from datetime import date
+        self.assertIsNone(reviews.trigger(self.store))
+        reviews.save(self.store, *self.write("r", dict(data="2026-12-12", cobertura=dict(de_pr=390, ate_pr=560))),
+                     lookup=lambda ref: [])
+        prs = [dict(numero=n, mergeado="2026-12-13") for n in range(550, 620)]
+        (self.base / "dados" / "metricas").mkdir(exist_ok=True)
+        (self.base / "dados" / "metricas" / "fluxo.json").write_text(json.dumps(dict(repos={
+            "ya-labs/YABook": dict(consultado="2026-12-13", prs=prs), "outra/app": dict(prs=prs)})), encoding="utf-8")
+        state = reviews.trigger(self.store, today=date(2026, 12, 14))
+        self.assertEqual((state["entregas"], state["dias"], state["pronta"]), (59, 2, False))
+        self.assertTrue(reviews.trigger(self.store, today=date(2026, 12, 15))["pronta"])
+        self.assertFalse(reviews.trigger(self.store, dict(retro=dict(entregas=60)), today=date(2026, 12, 15))["pronta"])
+        self.assertEqual(reviews.trigger_line(state), "59 entregas e 2 dias desde a retro 2026-12-12 (gatilho: 50 entregas e 3 dias).")
+
     def test_rejects_incomplete_record(self):
         bad = [dict(cobertura=dict(de_pr=1, ate_pr=2)), dict(data="2026-12-12", cobertura=dict(de_pr=1)),
                dict(data="2026-12-12", cobertura=dict(de_pr=1, ate_pr=2), avaliadas=[dict(entrega="x", avaliacao="ótimo")]),

@@ -1,9 +1,12 @@
 # `$yabook plan retro`
 
 Revisa se as melhorias do YABook funcionam como pretendido, a partir das
-métricas, e propõe alternativas ao que não funciona. Sem frequência fixa: roda
-quando a pessoa achar pertinente. `plan review` continua revisando a coerência
-de um plano.
+métricas, e propõe alternativas ao que não funciona. O gatilho é por entregas:
+50 PRs integrados depois da cobertura da última revisão e pelo menos 3 dias
+desde ela, para o efeito ter uso a medir. O painel mostra o contador e o
+"fluxo concluído" lembra quando os dois batem; os limites ficam em
+`tasks.retro` (`entregas`, `dias`, `repo`). Rodar antes continua permitido.
+`plan review` continua revisando a coerência de um plano.
 
 ## Prévia (`plan retro`)
 

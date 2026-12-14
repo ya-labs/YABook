@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from pathlib import Path
 
 from .store import atomic_write
@@ -15,6 +16,9 @@ from .store import atomic_write
 NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-retro$")
 REF = re.compile(r"^[\w.-]+/[\w.-]+#\d+$")
 GRADES = ("funciona", "parcial", "sem efeito", "não funciona", "sem dados")
+# Gatilho da próxima retro: por entregas, com piso de dias para o efeito ter uso a medir (#701).
+# Ajuste em `tasks.retro` da configuração da máquina.
+TRIGGER = dict(entregas=50, dias=3, repo="ya-labs/YABook")
 
 
 def _folder(store):
@@ -138,6 +142,31 @@ def listing(store):
                              como_foi=meta.get("como_foi"), avaliacoes=grades,
                              propostas=len(meta.get("propostas") or [])))
     return dict(revisoes=rows)
+
+
+def trigger(store, cfg=None, today=None):
+    """PRs integrados depois da cobertura da última revisão e dias desde ela, contra os limites do gatilho.
+
+    Lê o retrato `metricas/fluxo.json`, atualizado no início da sessão e no `metricas --atualizar`."""
+    limits = dict(TRIGGER, **((cfg or {}).get("retro") or {}))
+    last = next(iter(listing(store)["revisoes"]), None)
+    if not last:
+        return None
+    from . import flow
+    snapshot = flow.load(store.root).get("repos", {}).get(limits["repo"]) or {}
+    after = (last.get("cobertura") or {}).get("ate_pr", 0)
+    delivered = sum(1 for row in snapshot.get("prs", []) if row["numero"] > after)
+    days = ((today or date.today()) - date.fromisoformat(last["data"])).days
+    return dict(ultima=last["nome"], entregas=delivered, dias=days, minimo_entregas=int(limits["entregas"]),
+                minimo_dias=int(limits["dias"]), repo=limits["repo"], atualizado=snapshot.get("consultado"),
+                pronta=delivered >= int(limits["entregas"]) and days >= int(limits["dias"]))
+
+
+def trigger_line(state):
+    """Uma linha para o painel e o aviso do hook."""
+    return ("%d entregas e %d dias desde a retro %s (gatilho: %d entregas e %d dias)%s."
+            % (state["entregas"], state["dias"], state["ultima"][:10], state["minimo_entregas"], state["minimo_dias"],
+               "; retro pronta para rodar" if state["pronta"] else ""))
 
 
 def detail(store, name):

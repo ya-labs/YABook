@@ -3025,7 +3025,12 @@ const VIEWS = {
                 stat("PRs integrados", num(data.fluxo.entregas)),
                 stat("bypass", num(data.fluxo.bypass), "Ajustes pontuais via bypass; contam à parte, sem virar falha")),
               bars("Passos pulados", data.fluxo.pulados, "Nenhum passo pulado no período."),
-              h("p", { class: "vazio" }, `Retrato do GitHub de ${fmtDate(data.fluxo.atualizado)}; atualize com yabook metricas --atualizar.`)) : null));
+              h("p", { class: "vazio" }, `Retrato do GitHub de ${fmtDate(data.fluxo.atualizado)}; atualize com yabook metricas --atualizar.`)) : null,
+            data.retro ? card("Próxima retro", "check",
+              h("div", { class: "metrica-numeros" },
+                stat("entregas desde a última", `${num(data.retro.entregas)} de ${num(data.retro.minimo_entregas)}`, `PRs de ${data.retro.repo} integrados depois da cobertura da retro ${data.retro.ultima.slice(0, 10)}`),
+                stat("dias desde a última", `${num(data.retro.dias)} de ${num(data.retro.minimo_dias)}`),
+                stat("situação", data.retro.pronta ? "pronta" : "aguardando", "A retro fica pronta quando os dois mínimos são atingidos; rodar antes continua permitido"))) : null));
     },
   },
 };

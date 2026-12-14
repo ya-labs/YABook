@@ -82,6 +82,19 @@ class GoTest(unittest.TestCase):
             self.answer("Pronto.\n\n**Próxima etapa:** `do dev ship #2`.")
             self.assertNotIn("filhas em aberto", self.say("go")[0])
 
+    def test_flow_done_reminds_retro_when_trigger_is_met(self):
+        # #701: sem filhas pendentes, o "fluxo concluído" lembra a retro quando o gatilho bate.
+        from tasks_runtime import reviews
+        state = dict(ultima="2026-12-12-retro", entregas=68, dias=3, minimo_entregas=50, minimo_dias=3, pronta=True)
+        with patch.object(hook, "pending_children", return_value=""), \
+                patch.object(hook, "tasks_store", return_value=(object(), {})), \
+                patch.object(reviews, "trigger", return_value=state):
+            self.answer("Pronto.\n\n**Próxima etapa:** fluxo concluído.")
+            self.assertIn("retro pronta para rodar", self.say("ok")[0])
+            with patch.object(reviews, "trigger", return_value=dict(state, pronta=False)):
+                self.answer("Pronto.\n\n**Próxima etapa:** fluxo concluído.")
+                self.assertNotIn("retro pronta", self.say("ok")[0])
+
     def test_codex_stop_requests_one_continuation_when_next_step_is_missing(self):
         event = dict(self.event, agent="codex", hook_event_name="Stop", stop_hook_active=False,
                      last_assistant_message="A tarefa foi concluída.")
