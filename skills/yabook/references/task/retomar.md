@@ -37,8 +37,13 @@ usam o mesmo `$n`; o provedor é só rótulo de cada chat.
   usou `$n` nas últimas 2 horas.
 - `task retomar $n` (ou `task agente retomar $n`): frente, tarefas recentes,
   últimas linhas do Registro, rodadas e achados, sem depender da transcrição.
-- `task agente achado $n --texto ... [--tarefa @n]`: registra o que apareceu
-  fora da frente; vira tarefa só quando a pessoa decidir.
+- `task agente achado $n --texto ... [--tarefa @n] [--impacto ...] [--destino @n|nova]`:
+  registra o que apareceu fora da frente, com origem (a frente, por padrão),
+  impacto e destino sugerido. Vira tarefa só quando a pessoa decidir.
+- `task agente achados [$n]`: pendentes de triagem, de todos os agentes ativos
+  ou de um. `task agente triar $n --achado <id> --resultado tarefa|anexado|descartado
+  --motivo ... [--tarefa @n]` registra a decisão da pessoa; tarefa e anexado
+  exigem o item. O `retomar` mostra só os pendentes.
 - `task agente frente $n --tarefa @n` e `task agente concluir $n`.
 
 Ao trocar de provedor, rode `task agente lista`, abra um chat por agente ativo

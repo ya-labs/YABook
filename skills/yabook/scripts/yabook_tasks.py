@@ -111,10 +111,16 @@ def build_parser():
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
-    agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "concluir", "retomar"])
+    agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "achados", "triar",
+                                        "concluir", "retomar"])
     agent.add_argument("numero", nargs="?", help="$n do agente; sem ele, o agente desta conversa")
     agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente ou de origem do achado")
     agent.add_argument("--texto", help="Achado fora do escopo da frente, curto")
+    agent.add_argument("--impacto", help="O que o achado afeta")
+    agent.add_argument("--destino", help="Destino sugerido: @n de tarefa ou épico, ou nova")
+    agent.add_argument("--achado", help="Número do achado a triar")
+    agent.add_argument("--resultado", choices=["tarefa", "anexado", "descartado"], help="Decisão da triagem")
+    agent.add_argument("--motivo", help="Motivo da triagem")
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa, "
                                             "ou da frente de um agente com $n")
@@ -313,6 +319,8 @@ def agent_command(args, store, cfg, tasks):
     from tasks_runtime import agents
     if args.acao == "lista":
         return agents.listing(store, args.todos)
+    if args.acao == "achados" and not args.numero:
+        return dict(pendentes=agents.pending_findings(store))
     origin = agents.caller(store)
     current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
     number = args.numero or (agents.reference(current) if current else origin.get("agente_id"))
@@ -346,6 +354,8 @@ def agent_command(args, store, cfg, tasks):
         raise ValueError("Informe o $n do agente")
     if args.acao == "mostrar":
         return agents.get(store, number)
+    if args.acao == "achados":
+        return dict(pendentes=agents.pending_findings(store, number))
     if args.acao == "retomar":
         tasks._event("retomar", alvo=agents.get(store, number)["numero"])
         return agents.resume(store, number)
@@ -358,7 +368,14 @@ def agent_command(args, store, cfg, tasks):
     elif args.acao == "achado":
         if not args.texto:
             raise ValueError("Informe --texto com o achado")
-        result = agents.update(store, number, finding=args.texto, task=task)
+        target = args.destino if not args.destino or args.destino.casefold() == "nova" else store.resolve(args.destino)
+        author = origin.get("agente_id") or (current or {}).get("numero")
+        result = agents.update(store, number, finding=args.texto, task=task, impact=args.impacto, target=target,
+                               author=author if author and author != agents.get(store, number)["numero"] else None)
+    elif args.acao == "triar":
+        if not args.achado or not args.resultado:
+            raise ValueError("Informe --achado e --resultado")
+        result = agents.triage(store, number, args.achado, args.resultado, args.motivo, task)
     else:
         result = agents.update(store, number, conclude=True)
     tasks._event("agente_" + args.acao, alvo=result["numero"])
@@ -702,7 +719,7 @@ def main(argv=None):
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
-    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "concluir", "retomar"})
+    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)
