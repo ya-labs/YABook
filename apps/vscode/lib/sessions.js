@@ -53,6 +53,7 @@ function within(child, parent) {
 
 // Sessão pertence ao workspace quando o projeto contém a pasta aberta ou está dentro dela.
 function forWorkspace(sessions, folders) {
+  if (!folders.length) return sessions;
   return sessions.filter((s) => folders.some((f) => within(f, s.projeto) || within(s.projeto, f)));
 }
 

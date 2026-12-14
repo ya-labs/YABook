@@ -42,6 +42,7 @@ test('lista sessões da mais recente e filtra pelo workspace', () => {
   assert.deepEqual(all.map((s) => s.sessao), ['s1', 's0']);
   assert.deepEqual(sessions.forWorkspace(all, [path.join(project, 'src')]).map((s) => s.sessao), ['s1']);
   assert.deepEqual(sessions.forWorkspace(all, ['/sem-relacao']), []);
+  assert.deepEqual(sessions.forWorkspace(all, []), all);
 });
 
 test('changes ignora arquivo igual e classifica novo, removido e alterado', () => {

@@ -111,15 +111,14 @@ function order(chats) {
 }
 
 // Status bar: tarefa ativa e próximo passo; o sync só aparece em erro ou em andamento, o resto vai ao tooltip.
-function statusBar(task, sync = {}, toReview = 0) {
+function statusBar(task, sync = {}) {
   const base = task && task.titulo
     ? `${task.numero ? `@${task.numero} ` : ''}${clip(task.proximo_passo || task.titulo, 40)}`
     : 'YABook';
   const prefix = sync.syncing ? '$(sync~spin)' : sync.problem ? '$(warning)' : '$(tasklist)';
   const tooltip = [task && task.titulo && `${task.titulo}${task.proximo_passo ? `\nPróximo passo: ${task.proximo_passo}` : ''}`,
     sync.detail].filter(Boolean).join('\n\n') || 'Sincronizar memória e Tasks';
-  const review = toReview > 0 ? ` · ${toReview} por revisar` : '';
-  return { text: `${prefix} ${base}${review}`, tooltip: toReview > 0 ? `${tooltip}\n\n${toReview} rodada(s) de alterações do agente por revisar` : tooltip };
+  return { text: `${prefix} ${base}`, tooltip };
 }
 
 module.exports = { CENTRAL_COMMAND, openConversation, filterChats, demandNumber, completionKey, conversationUri, describe, order, statusBar, ago, clip, agentName };
