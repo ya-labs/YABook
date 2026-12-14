@@ -1568,7 +1568,22 @@ function reminderTarget(item) {
     return h("button", { class: "link", type: "button", onclick: () => openTask(item.item.id) }, text);
   }
   if (target.tipo === "maquina") return target.valor === "qualquer" ? "qualquer máquina" : "máquina " + target.valor;
+  if (item.agente) {
+    const front = item.agente.frente;
+    if (!front) return `$${item.agente.numero}`;
+    return [`$${item.agente.numero} · `, h("button", { class: "link", type: "button", onclick: () => openTask(front.id) },
+      (front.numero ? `@${front.numero} ` : "") + (front.titulo || front.id))];
+  }
   return `${target.tipo} ${target.valor}`;
+}
+
+// Lembrete por agente (#730): aguardando a próxima mensagem do chat do `$n` ou já entregue nele.
+function reminderDelivery(item) {
+  if (!("entrega" in item)) return null;
+  if (!item.entrega) return " · aguardando entrega no chat";
+  const when = new Date(item.entrega.ts);
+  const date = isNaN(when) ? "" : " em " + when.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  return ` · entregue no ${item.entrega.provedor || "chat"}${date}`;
 }
 
 function reminderEntry(item, { compact = false } = {}) {
@@ -1592,8 +1607,9 @@ function reminderEntry(item, { compact = false } = {}) {
     h("p", { class: "lembrete-meta" },
       compact ? null : ["Para ", reminderTarget(item), " · "],
       origin, origin ? " · " : null,
-      `criado em ${item.origem_maquina || "?"}`, item.origem === "agente" ? " pelo agente" : "",
-      item.lido ? " · lido" : ""),
+      `criado em ${item.origem_maquina || "?"}`,
+      item.autor?.agente_id ? ` por $${item.autor.agente_id}` : item.origem === "agente" ? " pelo agente" : "",
+      reminderDelivery(item), item.lido ? " · lido" : ""),
     h("div", { class: "lembrete-acoes" },
       item.lido ? null : h("button", { class: "botao pequeno", type: "button", onclick: () => act("ler") }, "Marcar como lido"),
       h("button", { class: "botao pequeno", type: "button", onclick: () => act("concluir") }, icon("tarefa"), "Concluir")));
