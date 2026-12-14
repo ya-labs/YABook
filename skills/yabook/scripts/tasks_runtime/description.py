@@ -57,7 +57,8 @@ def description_model(*, package=False):
         sections += [(SCOPE, "- Mudanças incluídas nesta tarefa."),
                      (ACCEPTANCE, "- Condições verificáveis para considerar a entrega concluída.")]
     if not package:
-        sections.append((MEASURE, "Inclua quando um indicador automático orientar uma decisão."))
+        sections.append((MEASURE, "Inclua quando um indicador automático orientar uma decisão. "
+                                  "Ao omitir, registre o motivo em `Informações para IA`."))
     sections.append((AI_INFO, AI_FIELDS))
     return "\n\n".join(
         f"## {title}\n\n" + (body if isinstance(body, str) else
