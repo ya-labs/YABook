@@ -10,6 +10,7 @@ import time
 from datetime import date
 from pathlib import Path
 from stdio_utf8 import utf8_stdio
+from tasks_runtime.reviews import TRIGGER
 
 INITIAL_MARKER = (390, "2026-12-03")
 METRICS_SCRIPT = Path(__file__).with_name("yabook_metricas.py")
@@ -107,7 +108,9 @@ def render_draft(repo, marker, prs, data, today, elapsed_seconds):
     lines = [f"# Rascunho da revisão de {today.strftime('%d/%m/%Y')}", "",
              f"Cobertura proposta: PR #{marker[0]} ({marker[1]}) até PR #{end_pr} ({end_date}).",
              f"Issue fechada pelo último PR listado: {end_issues}.",
-             f"Repositório: `{repo}`. Preparação automatizada em {elapsed_seconds:.1f} s.", "",
+             f"Repositório: `{repo}`. Preparação automatizada em {elapsed_seconds:.1f} s.",
+             f"Gatilho: {len(prs)} entregas e {(today - date.fromisoformat(marker[1])).days} dias desde a marca "
+             f"(mínimos de {TRIGGER['entregas']} entregas e {TRIGGER['dias']} dias; rodar antes continua permitido).", "",
              "Este arquivo é um rascunho. Confirme a cobertura, a linha de base e cada avaliação antes de promover para `AAAA-MM-DD-retro.md`.", "",
              "## PRs integrados desde a marca", ""]
     if prs:

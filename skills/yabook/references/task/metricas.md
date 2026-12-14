@@ -67,8 +67,10 @@ issues dos cards: fluxo completo quando o PR fecha issue com Size e card, sai de
 branch com o número da issue e entra por squash `Título (#PR)` ou merge commit.
 Passos pulados: PR sem issue, issue sem Size, issue sem card, branch sem o número
 da issue, merge fora do padrão e commit direto na branch principal; `bypass`
-conta à parte. O GitHub só é consultado no `--atualizar`, que grava o retrato
-incremental `metricas/fluxo.json` (números e marcas, sem títulos).
+conta à parte. O GitHub só é consultado no `--atualizar` e no início da sessão,
+em segundo plano, que gravam o retrato incremental `metricas/fluxo.json`
+(números e marcas, sem títulos). O bloco Próxima retro conta, nesse retrato, os
+PRs integrados depois da cobertura da última revisão.
 
 Correções separam as apontadas pela pessoa (`correcao`) das reconhecidas pelo
 agente sem a pessoa ter apontado no turno (`autocorrecao`); a proporção de

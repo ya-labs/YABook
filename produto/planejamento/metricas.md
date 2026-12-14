@@ -50,7 +50,8 @@ calibração do Size).
 - Memória: medir o aprendizado (propostas criadas, aplicadas e rejeitadas,
   automáticas ou pedidas), gravar máquina e host na proposta e melhorar a
   detecção de registro usado.
-- Revisão periódica com `$yabook plan retro`, sem frequência fixa. Cada revisão
+- Revisão com `$yabook plan retro` a cada 50 PRs integrados, com pelo menos 3
+  dias desde a anterior (#701). Cada revisão
   fica em `produto/revisoes/` com a marca de cobertura (última issue e data
   avaliadas); a próxima começa dela. A rota e o modelo foram definidos na onda
   2, e a [primeira revisão](../revisoes/2026-12-12-retro.md), de 12/12, cobriu

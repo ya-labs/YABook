@@ -278,6 +278,9 @@ def render(panel):
         lines += ["", "**Issues entregues**"] + issue_lines(panel["issues"])
     if panel.get("fluxo"):
         lines += ["", "**Aderência ao fluxo**"] + flow_lines(panel["fluxo"])
+    if panel.get("retro"):
+        from .reviews import trigger_line
+        lines += ["", "**Próxima retro**", "- " + trigger_line(panel["retro"])]
     return "\n".join(lines)
 
 
