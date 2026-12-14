@@ -1,4 +1,7 @@
 'use strict';
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 // Painel "Agora": conversas de agente recentes (`yabook_tasks.py conversas`) e texto da status bar.
 
 const STATES = {
@@ -47,7 +50,8 @@ function describe(chat, now = Date.now(), seen = {}) {
   const task = chat.numero ? `@${chat.numero} ${chat.titulo || ''}`.trim() : chat.titulo || 'sem tarefa';
   const title = chat.titulo_chat || 'Conversa sem título';
   const unread = hasUnreadCompletion(chat, seen);
-  const agent = chat.agente_id ? `$${chat.agente_id} · ` : '';
+  const ref = chat.agente_rotulo || (chat.agente_id && `$${chat.agente_id}`);
+  const agent = ref ? `${ref} · ` : '';
   const tooltip = [`${agent}${agentName(chat.agente)} · ${status}`, unread && 'Conclusão ainda não aberta', title, task, chat.epico && `Épico: @${chat.epico}`,
     chat.resultado && `Resultado: ${chat.resultado}`, chat.proxima_etapa && `Próxima etapa: ${chat.proxima_etapa}`,
     chat.maquina && `Máquina: ${chat.maquina}`].filter(Boolean).join('\n');
@@ -69,10 +73,25 @@ function conversationUri(chat, scheme) {
 
 const CENTRAL_COMMAND = 'agrosys.abrirChamado';
 
-async function openConversation(vscode, chat, warn = console.warn) {
+async function claudeSessionAvailable(id, configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')) {
+  const projects = path.join(configDir, 'projects');
+  const folders = await fs.readdir(projects, { withFileTypes: true }).catch(() => []);
+  for (const folder of folders) {
+    if (!folder.isDirectory() && !folder.isSymbolicLink()) continue;
+    const session = await fs.stat(path.join(projects, folder.name, `${id}.jsonl`)).catch(() => null);
+    if (session?.isFile() && session.size > 0) return true;
+  }
+  return false;
+}
+
+async function openConversation(vscode, chat, warn = console.warn, configDir) {
   const target = chat && conversationUri(chat, vscode.env.uriScheme);
   if (!target) return false;
   if (chat.agente === 'claude') {
+    if (!await claudeSessionAvailable(chat.conversa, configDir)) {
+      vscode.window.showWarningMessage('O histórico desta conversa do Claude não está disponível nesta máquina.');
+      return false;
+    }
     try {
       await vscode.commands.executeCommand('claude-vscode.editor.open',
         chat.conversa, undefined, undefined, undefined, undefined,
@@ -83,7 +102,9 @@ async function openConversation(vscode, chat, warn = console.warn) {
     }
   }
   const uri = vscode.Uri.parse(target);
-  return Boolean(vscode.extensions.getExtension(uri.authority) && await vscode.env.openExternal(uri));
+  if (vscode.extensions.getExtension(uri.authority) && await vscode.env.openExternal(uri)) return true;
+  vscode.window.showWarningMessage('Não foi possível abrir a conversa na extensão do agente.');
+  return false;
 }
 
 function filterChats(chats, tasks, hide) {
@@ -103,7 +124,8 @@ function order(chats) {
   const compare = (a, b) => active(b) - active(a) || String(b.ts).localeCompare(String(a.ts));
   const groups = new Map();
   [...chats].sort(compare).forEach((chat, index) => {
-    const key = chat.agente_id ? `agente:${chat.agente_id}` : `chat:${index}`;
+    const identity = chat.agente_chave || chat.agente_id;
+    const key = identity ? `agente:${identity}` : `chat:${index}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(chat);
   });

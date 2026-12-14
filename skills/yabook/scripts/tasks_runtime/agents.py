@@ -56,11 +56,19 @@ def all_agents(store):
     return sorted(found, key=lambda item: (item["numero"], item.get("criado", "")))
 
 
+def reference(data):
+    return "$%d@%s" % (data["numero"], _machine(data.get("maquina")))
+
+
 def get(store, number):
-    number = parse(number)
-    matches = [item for item in all_agents(store) if item["numero"] == number]
+    value, _, machine = str(number).strip().partition("@")
+    number = parse(value)
+    matches = [item for item in all_agents(store) if item["numero"] == number
+               and (not machine or _machine(item.get("maquina")) == machine)]
     if not matches:
         raise KeyError("Agente inexistente: $%d" % number)
+    if len(matches) > 1:
+        raise ValueError("Agente ambíguo: use " + " ou ".join(reference(item) for item in matches))
     return matches[0]
 
 
@@ -120,7 +128,7 @@ def bind(store, number, provider, machine, conversation, when=None):
     target = get(store, number)
     stamp = _now(when)
     previous = find_chat(store, provider, conversation)
-    if previous and previous["numero"] != target["numero"]:
+    if previous and previous["_arquivo"] != target["_arquivo"]:
         previous["chats"] = [chat for chat in previous.get("chats", [])
                              if not (chat.get("provedor") == provider and chat.get("conversa") == conversation)]
         if not previous["chats"] and not previous.get("achados"):

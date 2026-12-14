@@ -564,13 +564,12 @@ def chat_title(cfg, session, agent="", conversation="", current=""):
     with store.lock():
         path = _session_file(store, session)
         state = _read(path, {})
-        data = None
-        if state.get("agente_id"):
+        data = agents.find_chat(store, agent, conversation)
+        if not data and state.get("agente_id"):
             try:
                 data = agents.get(store, state["agente_id"])
-            except KeyError:
+            except (KeyError, ValueError):
                 data = None
-        data = data or agents.find_chat(store, agent, conversation)
         if not data or data.get("estado") == "mesclado":
             return ""
         desired = agents.title(store, data)
