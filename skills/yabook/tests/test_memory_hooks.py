@@ -26,6 +26,28 @@ class HooksTest(unittest.TestCase):
         self.git.start(); self.addCleanup(self.git.stop)
         self.event = dict(session_id="session1", cwd=self.tmp.name)
 
+    def test_correction_retrieves_the_original_prompt_and_error_preference(self):
+        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
+        preference = dict(id="pref-yabook-erros-ajuste-skill", content="Investigue a causa e previna a repetição.")
+        result = dict(knowledge=[], topics=[], already_delivered=0)
+        with patch.object(hook.Vault, "entries", return_value=[preference]), patch(
+                "memory_runtime.retrieval.retrieve", return_value=result) as retrieve:
+            response = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="você errou"))
+        self.assertEqual(retrieve.call_args.args[1], "você errou")
+        context = response["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(preference["content"], context)
+        self.assertIn("onde mudar e o que mudar", context)
+
+    def test_pending_learn_reports_proposal_without_claiming_update(self):
+        result = dict(status="pending_review", proposal="P-a12")
+        command = {"command": "python3 scripts/yabook_memory.py --root /m learn --input x.json"}
+        with patch.object(hook, "apply_learning_queue"):
+            response = hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash",
+                                     tool_input=command, tool_response={"stdout": json.dumps(result)}))
+        context = response["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("proposta P-a12 pendente", context)
+        self.assertNotIn("aprendizado aplicado", context)
+
     def test_used_memory_is_linked_to_active_task(self):
         data_root = Path(self.tmp.name) / "tasks"
         scaffold(data_root)
@@ -432,7 +454,8 @@ class HooksTest(unittest.TestCase):
         hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
         self.commit("c3")
         hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash",
-                      tool_input={"command": "python3 scripts/yabook_memory.py --root /m learn --input x.json"}))
+                      tool_input={"command": "python3 scripts/yabook_memory.py --root /m learn --input x.json"},
+                      tool_response={"stdout": json.dumps({"status": "memory_updated"})}))
         self.assertEqual(hook.run(stop), {})  # learn já chamado no turno
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic"}})
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="continue"))
