@@ -93,7 +93,7 @@ Estrutura base:
 
 ## Como medir
 
-Inclua quando um indicador automático orientar uma decisão e informe a fonte dos dados. Omita quando os critérios de aceite bastarem para validar a entrega.
+Inclua quando um indicador automático orientar uma decisão e informe a fonte dos dados. Omita quando os critérios de aceite bastarem para validar a entrega e registre o motivo em `Informações para IA` (`Como medir — omitido: <motivo>`), para a omissão ficar visível na revisão. Filha de épico ou de planejamento com decisão pendente de uso costuma ter indicador.
 
 ## Observações
 

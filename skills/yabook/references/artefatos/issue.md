@@ -47,7 +47,9 @@ Inclua `Como medir` quando um indicador automático puder orientar uma decisão.
 Registre o indicador, a decisão que ele orienta e a fonte dos dados. Se a fonte
 ainda não coletar esse dado, inclua a coleta no escopo e nos critérios de aceite.
 Quando os critérios de aceite bastarem para validar a entrega e não houver uma
-decisão que dependa de indicador, omita a seção.
+decisão que dependa de indicador, omita a seção e registre o motivo em
+`Informações para IA` (`Como medir — omitido: <motivo>`). Filha de épico ou de
+planejamento com decisão pendente de uso costuma ter indicador.
 
 Inclua sempre o bloco `Informações para IA` de `contratos.md`. Use-o somente
 para contexto factual que altere execução ou continuidade.

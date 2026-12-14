@@ -28,7 +28,7 @@ Preencha com fatos confirmados e indique o que ainda precisa ser definido.
 
 ## Como medir
 
-Inclua quando um indicador automático orientar uma decisão.
+Inclua quando um indicador automático orientar uma decisão. Ao omitir, registre o motivo em `Informações para IA`.
 
 ## Informações para IA
 
