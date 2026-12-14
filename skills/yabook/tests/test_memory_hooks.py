@@ -125,14 +125,13 @@ class HooksTest(unittest.TestCase):
         def denied(command):
             result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command}))
             return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
-        locked = ("git merge branch", "git push origin main", "git push --force", "git clean -fd", "git stash drop")
+        locked = ("gh pr merge 1 --admin", "git push origin main", "git push --force", "git clean -fd", "git stash drop")
         self.assertTrue(all(denied(c) for c in locked))
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="concordo. /yabook:yabook mode: auto pode prosseguir"))
         self.assertFalse(any(denied(c) for c in locked))
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook mode: work"))
-        self.assertTrue(denied("git merge branch"))
-        state = hook.prompt_grant("não faça merge; apenas prepare a revisão", {"auto": True}, self.tmp.name)
-        self.assertFalse(state.get("merge_requested", False))
+        self.assertTrue(denied("git push origin main"))
+        self.assertFalse(denied("git merge branch"))  # merge não é travado (#727)
 
     def test_quoted_command_is_not_grant(self):
         state = hook.prompt_grant('```\n$yabook mode: auto\n```', {}, self.tmp.name)
@@ -164,19 +163,13 @@ class HooksTest(unittest.TestCase):
         result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command":"rtk git push --force"}))
         self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
 
-    def test_chains_are_processed_in_order_and_keep_merge_protection(self):
+    def test_chains_are_processed_in_order(self):
         state = hook.prompt_grant("$yabook mode: auto & mode: work & do commit", {}, self.tmp.name)
         self.assertFalse(state["auto"])
         self.assertEqual(state["grant"]["kind"], "commit")
         state = hook.prompt_grant("/yabook:yabook mode: auto & /yabook do commit", {}, self.tmp.name)
         self.assertTrue(state["auto"])
         self.assertEqual(state["grant"]["kind"], "commit")
-        state = hook.prompt_grant("$yabook mode: work & do commit", {}, self.tmp.name)
-        result = hook.inspect_call(dict(tool_name="Bash",tool_input={"command":"git merge other"}), state, self.tmp.name)
-        self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
-        state = hook.prompt_grant("$yabook mode: auto & do merge", {}, self.tmp.name)
-        result=hook.inspect_call(dict(tool_name="Bash",tool_input={"command":"git merge other"}),state,self.tmp.name)
-        self.assertNotEqual(result.get("hookSpecificOutput",{}).get("permissionDecision"),"deny")
 
     def test_command_aliases_and_selected_skill_paths(self):
         for prefix in ("$yabook", "$yabook:yabook", "/yabook", "/yabook:yabook",
@@ -291,12 +284,12 @@ class HooksTest(unittest.TestCase):
         # Sem comando yabook: o agente decide pelo contexto.
         for command in ("cd /repo && git add x && git commit -m 'y'", "git fetch && git rebase origin/main && git push",
                         "git stash", "git reset --soft HEAD~1", "git switch -c nova", "git push -u origin feature",
-                        "git merge --abort", "svn commit -m x", "svn propset svn:ignore '*' nm", "svn update"):
+                        "git merge --abort", "git merge outra", "svn commit -m x", "svn propset svn:ignore '*' nm", "svn update"):
             self.assertFalse(denied(command), command)
-        # Rede de segurança: perda de trabalho, histórico reescrito, integração e branch protegida.
+        # Rede de segurança: perda de trabalho, histórico reescrito e branch protegida.
         for command in ("git push --force", "git push -f origin feature", "git push origin +feature",
                         "git push --force-with-lease", "git push origin main", "git push origin HEAD:release/1.0",
-                        "git merge outra", "git clean -fd", "git stash drop", "svn revert file.js"):
+                        "gh pr merge 3 --admin", "git clean -fd", "git stash drop", "svn revert file.js"):
             self.assertTrue(denied(command), command)
         worktree["status"] = "?? sujo.txt"
         self.assertTrue(denied("git switch main"))
