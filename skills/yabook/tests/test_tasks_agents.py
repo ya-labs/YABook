@@ -45,6 +45,21 @@ class AgentsTest(unittest.TestCase):
             code = yabook_tasks.main(["--config", str(self.config), *argv])
         return code, json.loads("".join(call.args[0] for call in out.write.call_args_list))
 
+    def test_same_number_on_two_machines_keeps_chat_ownership(self):
+        home = agents.create(self.store, "claude", "casa", "home", self.epic, WHEN)
+        work = {**home, "_arquivo": "trabalho-1.json", "maquina": "trabalho",
+                "chats": [dict(provedor="claude", conversa="work")]}
+        agents.save(self.store, work)
+        for machine, conversation in (("casa", "home"), ("trabalho", "work")):
+            rounds.record(self.store, machine, self.epic, "claude", conversation, "", ANSWER, WHEN)
+        chats = {item["conversa"]: item for item in rounds.chats(self.store, now=WHEN)}
+        self.assertEqual(chats["home"]["agente_rotulo"], "$1@casa")
+        self.assertEqual(chats["work"]["agente_rotulo"], "$1@trabalho")
+        self.assertNotEqual(chats["home"]["agente_chave"], chats["work"]["agente_chave"])
+        with self.assertRaisesRegex(ValueError, "ambíguo"):
+            agents.get(self.store, "$1")
+        self.assertEqual(agents.get(self.store, "$1@trabalho")["_arquivo"], "trabalho-1.json")
+
     def test_first_round_creates_the_agent_and_later_rounds_reuse_it(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
         capture.set_active(self.store, "claude-s", self.fix)  # ajuste pontual no mesmo chat
