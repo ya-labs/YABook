@@ -171,7 +171,7 @@ def resume(store, task_id, rounds=5, per_conversation=6, conversations=2):
 
 def _moment(value):
     try:
-        parsed = datetime.datetime.fromisoformat(value)
+        parsed = datetime.datetime.fromisoformat(value[:-1] + "+00:00" if isinstance(value, str) and value.endswith("Z") else value)
     except (TypeError, ValueError):
         return None
     return parsed if parsed.tzinfo else parsed.astimezone()
@@ -213,6 +213,27 @@ def _codex_turn_end(transcript, started):
     return None
 
 
+def _claude_recent_reply(transcript, since, now):
+    if not transcript:
+        return None
+    try:
+        if Path(transcript).stat().st_mtime < since.timestamp():
+            return None
+    except OSError:
+        return None
+    for line in reversed(_lines(transcript)):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("type") != "assistant":
+            continue
+        moment = _moment(item.get("timestamp"))
+        if moment and since <= moment <= now and _message(item):
+            return moment
+    return None
+
+
 def chats(store, now=None, hours=12):
     """Conversas de agente recentes: última rodada de cada uma e se há turno em andamento.
 
@@ -226,7 +247,7 @@ def chats(store, now=None, hours=12):
         for item in _records(path, 8192)[-3:]:
             moment = _moment(item["ts"])
             key = (item.get("agente"), item.get("conversa"))
-            if moment and moment >= since and (key not in found or item["ts"] > found[key]["ts"]):
+            if moment and (key not in found or moment > _moment(found[key]["ts"])):
                 found[key] = dict(item, tarefa=path.parent.name)
     working = set()
     for path in (root / "local" / "turnos").glob("*.json"):
@@ -242,7 +263,7 @@ def chats(store, now=None, hours=12):
         if entry is None:
             found[key] = entry = dict(ts=turn["desde"], agente=key[0], conversa=key[1], resultado="", proxima_etapa="",
                                       tarefa=turn.get("tarefa"), epico=turn.get("epico"))
-        elif entry["ts"] > turn["desde"]:
+        elif _moment(entry["ts"]) > started:
             continue
         entry.update(tarefa=turn.get("tarefa"), epico=turn.get("epico"),
                      transcricao=turn.get("transcricao") or entry.get("transcricao"),
@@ -270,6 +291,15 @@ def chats(store, now=None, hours=12):
     result = []
     for key, entry in found.items():
         task = index.get(entry.get("tarefa"), {})
+        moment = _moment(entry["ts"])
+        closed = roles.get(task.get("coluna")) in ("concluido", "arquivado")
+        if key[0] == "claude" and closed and key not in working:
+            reply = _claude_recent_reply(entry.get("transcricao"), max(since, moment), now)
+            if reply and reply > moment:
+                moment = reply
+                entry.update(ts=reply.isoformat(), resultado="", proxima_etapa="")
+        if key not in working and moment < since:
+            continue
         epic = index.get(entry.get("epico"), {})
         if not epic and task.get("nivel") == "epico":
             epic = task
@@ -279,8 +309,8 @@ def chats(store, now=None, hours=12):
                         and roles.get(item.get("coluna")) == "ativo" and item.get("nivel") != "epico"]
             if len(children) == 1:
                 display = children[0]
-        pending = recipients.get(task.get("id"), [])
-        waiting = pending[0] if pending else task.get("aguardando")
+        pending = [] if closed else recipients.get(task.get("id"), [])
+        waiting = pending[0] if pending else (None if closed else task.get("aguardando"))
         state = ("trabalhando" if key in working else "precisa de voce" if DEFAULT_RECIPIENT in pending
                  else "aguardando" if waiting else "terminou")
         titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
@@ -292,7 +322,7 @@ def chats(store, now=None, hours=12):
                            titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),
                            resultado=entry.get("resultado", ""), proxima_etapa=entry.get("proxima_etapa", ""),
                            turno_desde=entry.get("turno_desde") if key in working else None))
-    return sorted(result, key=lambda item: item["ts"], reverse=True)
+    return sorted(result, key=lambda item: _moment(item["ts"]), reverse=True)
 
 
 def signature(store):

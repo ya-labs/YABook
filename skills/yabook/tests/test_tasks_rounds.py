@@ -98,6 +98,23 @@ class RoundsTest(unittest.TestCase):
         rounds.record(self.store, "trabalho", self.task, "codex", "b", "", "Depois.", WHEN + datetime.timedelta(hours=1))
         self.assertEqual(rounds.latest(self.store, self.task)["maquina"], "trabalho")
 
+    def test_closed_task_chat_recovers_recent_claude_reply_without_a_round(self):
+        transcript = self.root / "chat.jsonl"
+        later = WHEN + datetime.timedelta(hours=20)
+        reply = json.loads(claude_line("assistant", "Voltei a conversar."))
+        reply["timestamp"] = later.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        transcript.write_text(json.dumps(reply) + "\n", encoding="utf-8")
+        os.utime(transcript, (later.timestamp(), later.timestamp()))
+        rounds.record(self.store, "casa", self.task, "claude", "chat", str(transcript), ANSWER, WHEN)
+        closed = next(c["id"] for c in self.store.columns() if c["papel"] == "concluido")
+        self.tasks.edit(self.task, dict(coluna=closed))
+        chat, = rounds.chats(self.store, later)
+        self.assertEqual((chat["tarefa"], chat["estado"], rounds._moment(chat["ts"])), (self.task, "terminou", later))
+        self.assertEqual(chat["resultado"], "")
+        self.assertEqual(len(rounds.history(self.store, self.task)), 1)
+        self.assertEqual(self.store.get(self.task)["data"]["coluna"], closed)
+        self.assertEqual(rounds.chats(self.store, later + datetime.timedelta(hours=13)), [])
+
     def test_chats_show_three_conversations_with_task_and_state(self):
         other = self.tasks.add("tarefa", "Outra tarefa", coluna="pronto")["id"]
         self.tasks.ask("Qual o prazo?", other)
