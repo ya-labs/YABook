@@ -543,13 +543,11 @@ def prompt_grant(text, state, root):
     git_actions = executions & {"push", "merge"}
     if not state["read_only"]:
         for part in natural_requests:
-            request = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", "", part).strip()
-            if request.endswith("?") or QUESTION_START.match(request):
-                continue
-            if LEASE_REQUEST.match(request):
-                git_actions.add("lease")
-            if MERGE_REQUEST.match(request) or MERGE_IN_LIST.search(request) or AUTO_MERGE_ON.match(request):
-                git_actions.add("merge")
+            for request in natural_items(part):
+                if LEASE_REQUEST.match(request):
+                    git_actions.add("lease")
+                if MERGE_REQUEST.match(request) or MERGE_IN_LIST.search(request) or AUTO_MERGE_ON.match(request):
+                    git_actions.add("merge")
     state["git_actions"] = {"root": root, "actions": sorted(git_actions)}
     state["merge_requested"] = "merge" in git_actions
     return state
@@ -571,9 +569,18 @@ MERGE_IN_LIST = re.compile(r"(?:,|\be)\s+(?:o\s+)?(?:fazer\s+o\s+|faça\s+o\s+)?
 STEP_MERGE = re.compile(r"(?<!\bsem\s)(?<!\bsem o\s)(?<!\bnão\s)\b" + MERGE_WORD, re.I)
 
 
+def natural_items(text):
+    """Itens de um pedido, sem verbos dentro de exemplos ou citações."""
+    visible = re.sub(r"`[^`]*`|\"[^\"]*\"|'[^']*'", " ", text)
+    for item in re.split(r"\n|;\s*(?=\d+[.)-]|\d+\s+-|[-*•]\s)", visible):
+        request = re.sub(r"^\s*(?:[·•*-]\s+|\d+\s*[.)-]\s*)", "", item).strip()
+        if request and not request.endswith("?") and not QUESTION_START.match(request):
+            yield request
+
+
 def go_merges(step):
     """`go` sobre uma Próxima etapa que nomeia merge, squash, integrar ou entregar concede o merge dela."""
-    return bool(STEP_MERGE.search(re.sub(r"`[^`]*`", " ", step or "")))
+    return any(STEP_MERGE.search(item) for item in natural_items(step or ""))
 
 
 NEXT_STEP = re.compile(r"Pr[oó]xima etapa\**\s*:?\s*\**\s*:?\s*", re.I)
@@ -598,7 +605,7 @@ def expand_go(prompt, state):
     if not GO.match(prompt or ""):
         return prompt, ""
     step = state.pop("proxima_etapa", None)
-    if not step or STEP_FOR_PERSON.search(step):
+    if not step or (STEP_FOR_PERSON.search(step) and not go_merges(step)):
         return "", ("go: não há Próxima etapa executável registrada (%s). Não execute nada; diga isso à pessoa."
                     % (step or "nenhuma"))
     command = next((m[1] for code in re.findall(r"`([^`]+)`", step) if (m := STEP_COMMAND.match(code.strip()))), None)
@@ -1626,9 +1633,12 @@ def run(event):
         # a intenção de integrar, sem transferir auto ou concessões do projeto.
         delivery_merge = state.get("delivery_merge_requested") and not state.get("read_only")
         step = state.get("proxima_etapa")
+        state_actions = set(state.get("git_actions", {}).get("actions", []))
         state = {"auto": False, "project": root}
         if delivery_merge and event_name in ("PreToolUse", "PostToolUse"):
-            state.update(delivery_merge_requested=True, merge_requested=True)
+            actions = state_actions & {"merge", "push"}
+            state.update(delivery_merge_requested=True, merge_requested="merge" in actions,
+                         git_actions={"root": root, "actions": sorted(actions)})
         if step and event_name == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
             state["proxima_etapa"] = step
     if event_name == "SessionStart":
@@ -1708,10 +1718,16 @@ def run(event):
     if event_name == "UserPromptSubmit":
         prompt, go_notice = expand_go(event.get("prompt", ""), state)
         state = prompt_grant(prompt, state, root)
-        if go_notice.startswith("go: execute") and not state.get("read_only") and go_merges(prompt):
-            actions = set(state.get("git_actions", {}).get("actions", [])) | {"merge"}
+        if go_notice.startswith("go: execute") and not state.get("read_only"):
+            actions = set(state.get("git_actions", {}).get("actions", []))
+            if go_merges(prompt):
+                actions.add("merge")
+            if any(re.search(r"(?:^|\be\s+)(?:(?:envie|enviar|faça|fazer)\s+(?:o\s+)?)?(?:push|publicar)\b",
+                             item, re.I) for item in natural_items(prompt)):
+                actions.add("push")
             state.update(git_actions={"root": root, "actions": sorted(actions)},
-                         merge_requested=True, delivery_merge_requested=True)
+                         merge_requested="merge" in actions,
+                         delivery_merge_requested=bool(actions & {"merge", "push"}))
         if state.get("comandos"):
             record_stats("Comando", 0, comandos=state["comandos"])
         friction_kinds = []

@@ -139,7 +139,7 @@ class GoTest(unittest.TestCase):
         _, state = self.say("go")
         self.assertTrue(state["merge_requested"])
         call = dict(self.event, hook_event_name="PreToolUse", cwd=checkout, tool_name="exec_command",
-                    tool_input={"cmd": "gh pr merge 711 --squash"})
+                    tool_input={"cmd": "git merge origin/main && gh pr merge 711 --squash"})
         self.assertNotEqual(hook.run(call).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
         self.assertFalse(self.say("go")[1].get("merge_requested"))
 
