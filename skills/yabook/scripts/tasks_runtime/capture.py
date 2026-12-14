@@ -16,7 +16,7 @@ import unicodedata
 import sys
 from pathlib import Path
 
-from . import epic_context, events, reminders, rounds, tokens
+from . import agents, epic_context, events, reminders, rounds, tokens
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
@@ -537,13 +537,35 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
         if rework is not None:
             _write_session(path, state)
         when = when or datetime.datetime.now().astimezone()
+        agent_id = None
+        if any(rounds.summarize(message)):
+            # A primeira rodada da conversa cria o agente `$n`, com a tarefa como frente (#693).
+            try:
+                agent_id = agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, current, when)["numero"]
+                state["agente_id"] = agent_id
+            except (OSError, ValueError):
+                agent_id = None
         if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
-                         epic=state.get("epico"), commands=commands):
+                         epic=state.get("epico"), commands=commands, agent_id=agent_id):
             state["ultima_rodada"] = key
             # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
             state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
             _write_session(path, state)
     return rework or ""
+
+
+def mark_call(cfg, session, agent="", conversation=""):
+    """Antes de um comando do Tasks: registra a conversa que chamou, para a autoria dos eventos (#693)."""
+    store, _ = open_store(cfg)
+    if store is None or not conversation:
+        return ""
+    with store.lock():
+        number = _read(_session_file(store, session), {}).get("agente_id")
+        if number is None:
+            found = agents.find_chat(store, agent, conversation)
+            number = found["numero"] if found else None
+        agents.mark_call(store, session, agent, conversation, number)
+    return ""
 
 
 SWITCH_TURNS = 3  # turnos depois da troca de agente em que a repetição conta como retrabalho

@@ -19,6 +19,8 @@ O núcleo basta para manter tarefas; leia um complemento quando o assunto surgir
   anexo, link ou memória vinculada) e na edição pelo site.
 - [épicos](task/epicos.md): no anexo de contexto de épicos e nos avisos do review.
 - [lembretes](task/lembretes.md): em `task lembrete`.
+- [retomar](task/retomar.md): em `task retomar` e `task agente`, ao trocar de chat,
+  provedor ou máquina.
 
 ## Inicialização
 

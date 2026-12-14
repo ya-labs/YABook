@@ -1,0 +1,111 @@
+"""#693: agentes `$n` como frente de trabalho do chat, compartilhados entre Claude e Codex."""
+import datetime
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import yabook_hook as hook
+import yabook_tasks
+from tasks_runtime import agents, capture, events, rounds
+from tasks_runtime.commands import Tasks
+from tasks_runtime.store import TaskStore, scaffold
+from test_tasks_store import GIT_ENV
+
+TZ = datetime.timezone(datetime.timedelta(hours=-3))
+WHEN = datetime.datetime(2026, 12, 10, 18, 40, tzinfo=TZ)
+ANSWER = "Implementei o registro.\n\n**Próxima etapa:** rodar a suíte."
+
+
+class AgentsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        env = patch.dict(os.environ, GIT_ENV)
+        env.start(); self.addCleanup(env.stop)
+        self.root = self.base / "dados"
+        scaffold(self.root)
+        self.store = TaskStore(self.root)
+        self.tasks = Tasks(self.store, dict(machine="casa"))
+        self.epic = self.tasks.add("tarefa", "Épico de agentes", coluna="pronto")["id"]
+        self.fix = self.tasks.add("tarefa", "Ajuste fora do épico", coluna="pronto")["id"]
+        self.cfg = dict(tasks=dict(root=str(self.root), machine="casa"))
+        self.config = self.base / "config.json"
+        self.config.write_text(json.dumps(self.cfg), encoding="utf-8")
+        for session in ("claude-s", "codex-s"):
+            capture.set_active(self.store, session, self.epic)
+
+    def cli(self, *argv):
+        with patch("tasks_runtime.sync_worker.schedule"), patch("sys.stdout") as out:
+            code = yabook_tasks.main(["--config", str(self.config), *argv])
+        return code, json.loads("".join(call.args[0] for call in out.write.call_args_list))
+
+    def test_first_round_creates_the_agent_and_later_rounds_reuse_it(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        capture.set_active(self.store, "claude-s", self.fix)  # ajuste pontual no mesmo chat
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", "Corrigi o ajuste.", WHEN)
+        found = agents.all_agents(self.store)
+        self.assertEqual([item["numero"] for item in found], [1])
+        self.assertEqual(found[0]["frente"], self.epic)
+        self.assertEqual(found[0]["tarefas"], [self.epic, self.fix])
+        self.assertEqual(rounds.history(self.store, self.fix)[0]["agente_id"], 1)
+
+    def test_codex_takes_over_the_claude_agent_and_resumes_without_transcript(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        capture.record_round(self.cfg, "codex-s", "codex", "chat-codex", "", "Comecei pelo Codex.", WHEN)
+        self.assertEqual([item["numero"] for item in agents.all_agents(self.store)], [1, 2])
+        capture.mark_call(self.cfg, "codex-s", "codex", "chat-codex")
+        code, result = self.cli("agente", "vincular", "$1")
+        self.assertEqual((code, result["agente"], result["frente"]), (0, 1, self.epic))
+        self.assertEqual(agents.get(self.store, 2)["estado"], "mesclado")
+        self.assertEqual([chat["provedor"] for chat in agents.get(self.store, 1)["chats"]], ["claude", "codex"])
+        capture.record_round(self.cfg, "codex-s", "codex", "chat-codex", "", "Segui do Codex.", WHEN)
+        self.assertEqual({item["agente_id"] for item in rounds.history(self.store, self.epic)}, {1, 2})
+        self.assertEqual(rounds.history(self.store, self.epic)[-1]["agente_id"], 1)
+        code, resumed = self.cli("retomar", "$1")
+        self.assertEqual(resumed["frente"]["id"], self.epic)
+        self.assertEqual(resumed["frente"]["rodadas"][-1]["agente"], "codex")
+        _, listed = self.cli("agente", "lista")
+        self.assertEqual([item["numero"] for item in listed["agentes"]], [1])
+
+    def test_board_events_record_the_calling_agent_only_when_unambiguous(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        capture.mark_call(self.cfg, "claude-s", "claude", "chat-claude")
+        self.tasks.edit(self.fix, dict(proximo_passo="testar"))
+        last = events.read_all(self.root)[-1]
+        self.assertEqual((last["agente_id"], last["provedor"], last["conversa"]), (1, "claude", "chat-claude"))
+        capture.mark_call(self.cfg, "codex-s", "codex", "chat-codex")
+        self.tasks.edit(self.fix, dict(proximo_passo="validar"))
+        self.assertNotIn("agente_id", events.read_all(self.root)[-1])
+
+    def test_findings_front_and_conclusion(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        self.cli("agente", "achado", "$1", "--texto", "hook lento ao iniciar", "--tarefa", "@2")
+        self.cli("agente", "frente", "$1", "--tarefa", "@2")
+        data = agents.get(self.store, 1)
+        self.assertEqual((data["frente"], data["achados"][0]["texto"]), (self.fix, "hook lento ao iniciar"))
+        self.cli("agente", "concluir", "$1")
+        self.assertEqual(self.cli("agente", "lista")[1]["agentes"], [])
+        code, error = self.cli("agente", "vincular", "$1")
+        self.assertEqual(code, 1)
+        self.assertIn("Conversa não identificada", error["error"])
+
+    def test_hook_marks_the_conversation_before_a_tasks_command(self):
+        with patch.object(hook, "tasks_capture") as capture_call:
+            event = dict(hook_event_name="PreToolUse", session_id="sess", tool_name="Bash", cwd=str(self.base),
+                         tool_input=dict(command="python yabook_tasks.py edit @1 --proximo-passo x"))
+            try:
+                hook.run(event)
+            except Exception:
+                pass
+        names = [call.args[0] for call in capture_call.call_args_list]
+        self.assertIn("mark_call", names)
+
+
+if __name__ == "__main__":
+    unittest.main()

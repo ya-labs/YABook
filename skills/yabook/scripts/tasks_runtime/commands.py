@@ -105,6 +105,12 @@ class Tasks:
 
     def _event(self, acao, **fields):
         """Ação do agente entra analisada; a do quadro fica pendente até `analyze`."""
+        if self.origem == "agente":
+            try:  # autoria: agente `$n`, provedor e conversa que chamaram a CLI (#693)
+                from .agents import event_fields
+                fields = {**event_fields(self.store), **fields}
+            except (OSError, ValueError):
+                pass
         return events.record(self.store.root, self.cfg.get("machine"), self.origem, acao, **fields)
 
     # Apoio ----------------------------------------------------------------

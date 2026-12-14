@@ -110,7 +110,14 @@ def build_parser():
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
-    resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa")
+    agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
+    agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "concluir", "retomar"])
+    agent.add_argument("numero", nargs="?", help="$n do agente; sem ele, o agente desta conversa")
+    agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente ou de origem do achado")
+    agent.add_argument("--texto", help="Achado fora do escopo da frente, curto")
+    agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
+    resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa, "
+                                            "ou da frente de um agente com $n")
     resume.add_argument("id")
     resume.add_argument("--rodadas", type=int, default=5)
     resume.add_argument("--mensagens", type=int, default=6, help="Últimas mensagens por conversa disponível nesta máquina")
@@ -301,6 +308,60 @@ def fields(args, existing=None):
     return result
 
 
+def agent_command(args, store, cfg, tasks):
+    """Agentes `$n` (#693): a conversa que chamou vem do hook, por `local/chamadas.jsonl`."""
+    from tasks_runtime import agents
+    if args.acao == "lista":
+        return agents.listing(store, args.todos)
+    origin = agents.caller(store)
+    number = args.numero or origin.get("agente_id")
+    if args.acao == "atual":
+        if not origin:
+            raise ValueError("Conversa não identificada: rode pelo chat com o plugin YABook ativo")
+        return dict(conversa=origin, agente=agents.get(store, number) if number else None)
+    if args.acao == "vincular":
+        if not args.numero:
+            raise ValueError("Informe o $n do agente a assumir")
+        if not origin.get("conversa"):
+            raise ValueError("Conversa não identificada: rode pelo chat com o plugin YABook ativo")
+        with store.lock():
+            data, warning = agents.bind(store, args.numero, origin["provedor"], cfg.get("machine"), origin["conversa"])
+            session = store.root / "local" / "sessoes" / (origin["sessao"] + ".json")
+            try:
+                state = json.loads(session.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = {}
+            state["agente_id"] = data["numero"]
+            if data.get("frente") and store.exists(data["frente"]) and not state.get("ativa"):
+                state["ativa"] = data["frente"]
+            session.parent.mkdir(parents=True, exist_ok=True)
+            session.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        tasks._event("agente_vincular", alvo=data["numero"])
+        result = dict(agente=data["numero"], frente=data.get("frente"), retomar=agents.resume(store, data["numero"]))
+        return dict(result, aviso=warning) if warning else result
+    if not number:
+        raise ValueError("Informe o $n do agente")
+    if args.acao == "mostrar":
+        return agents.get(store, number)
+    if args.acao == "retomar":
+        tasks._event("retomar", alvo=agents.parse(number))
+        return agents.resume(store, number)
+    task = store.resolve(args.tarefa) if args.tarefa else None
+    if args.acao == "frente":
+        if not task:
+            raise ValueError("Informe --tarefa com a nova frente")
+        store.get(task)
+        result = agents.update(store, number, front=task)
+    elif args.acao == "achado":
+        if not args.texto:
+            raise ValueError("Informe --texto com o achado")
+        result = agents.update(store, number, finding=args.texto, task=task)
+    else:
+        result = agents.update(store, number, conclude=True)
+    tasks._event("agente_" + args.acao, alvo=result["numero"])
+    return result
+
+
 def run(args):
     if args.command == "model":
         return dict(issue=description_model(), pacote=description_model(package=True))
@@ -333,6 +394,10 @@ def run(args):
             work(store, cfg["repository"])
         return {}
     tasks = Tasks(store, cfg)
+    if args.command == "retomar" and str(args.id).startswith("$"):
+        args.command, args.acao, args.numero, args.tarefa, args.texto, args.todos = "agente", "retomar", args.id, None, None, False
+    if args.command == "agente":
+        return agent_command(args, store, cfg, tasks)
     for key in ("id", "sobre", "pai"):  # `@n` vira o id da tarefa antes de qualquer serviço
         if isinstance(getattr(args, key, None), str):
             setattr(args, key, store.resolve(getattr(args, key)))
@@ -631,6 +696,7 @@ def main(argv=None):
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)
