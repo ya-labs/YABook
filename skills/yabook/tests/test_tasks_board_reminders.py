@@ -58,6 +58,23 @@ class BoardRemindersTest(unittest.TestCase):
         item = next(entry for entry in data["lembretes"] if entry["id"] == epic["id"])
         self.assertEqual((item["item"]["id"], item["tarefa"]["id"]), ("projeto-9001", "demanda-1002"))
 
+    def test_agent_reminder_shows_front_author_and_chat_delivery(self):
+        from tasks_runtime import agents
+        agents.create(self.store, "claude", "casa", "chat-1", "demanda-1002")
+        item = reminders.create(self.root, "casa", "Rever a janela", "agente:$1", store=self.store,
+                                author=dict(agente_id=2, provedor="codex"))
+        listed = self.request("GET", "/api/lembretes")[1]["lembretes"][0]
+        self.assertEqual((listed["agente"]["numero"], listed["agente"]["frente"]["id"]), (1, "demanda-1002"))
+        self.assertEqual((listed["entrega"], listed["autor"]["agente_id"]), (None, 2))
+        self.request("POST", "/api/lembretes", dict(acao="aviso", ids=[item["id"]]))  # o quadro exibe antes do chat
+        self.assertEqual(reminders.deliver(self.store, "trabalho", agent="claude", conversation="chat-1",
+                                           agent_id=1)[0]["id"], item["id"])
+        listed = self.request("GET", "/api/lembretes")[1]["lembretes"][0]
+        self.assertEqual((listed["entrega"]["agente_id"], listed["entrega"]["provedor"]), (1, "claude"))
+        plain = reminders.create(self.root, "casa", "Legado", "agente:claude")
+        legacy = next(e for e in self.request("GET", "/api/lembretes")[1]["lembretes"] if e["id"] == plain["id"])
+        self.assertNotIn("entrega", legacy)
+
     def test_read_keeps_pending_and_conclude_from_board_is_counted(self):
         item = reminders.create(self.root, "casa", "Conferir base", "maquina:qualquer")
         self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="aviso", ids=[item["id"]]))[0], 200)

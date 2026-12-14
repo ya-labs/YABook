@@ -210,18 +210,33 @@ class Board:
         return dict(total=len(entries), pendentes=len(pending), eventos=list(reversed(shown)))
 
     def reminders(self):
-        """Lembretes elegíveis para o sino desta máquina, com destino, origem e item vinculado."""
-        from . import reminders
+        """Lembretes elegíveis para o sino desta máquina, com destino, origem, item vinculado e,
+        nos de agente, a frente do `$n`, o autor e a entrega no chat (#730)."""
+        from . import agents, reminders
         index = {t["data"]["id"]: t["data"] for t in self.store.list()}
         label = lambda ident: dict(id=ident, numero=index[ident].get("numero"), titulo=index[ident].get("titulo")) \
             if ident in index else None
+
+        def agent(value):
+            try:
+                data = agents.get(self.store, value)
+            except (KeyError, ValueError):
+                return None
+            return dict(numero=data["numero"], frente=label(data["frente"]) if data.get("frente") else None)
+
         items = []
         for item in reminders.for_board(self.store.root, self.cfg.get("machine")):
             target = item["destino"]
-            items.append(dict(id=item["id"], texto=item["texto"], destino=target, origem_maquina=item.get("maquina"),
-                              origem=item.get("origem"), data=item.get("data"), criado=item["criado"], lido=item["lido"],
-                              item=label(target["valor"]) if target["tipo"] in ("tarefa", "epico") else None,
-                              tarefa=label(item["tarefa"]) if item.get("tarefa") else None))
+            entry = dict(id=item["id"], texto=item["texto"], destino=target, origem_maquina=item.get("maquina"),
+                         origem=item.get("origem"), data=item.get("data"), criado=item["criado"], lido=item["lido"],
+                         item=label(target["valor"]) if target["tipo"] in ("tarefa", "epico") else None,
+                         tarefa=label(item["tarefa"]) if item.get("tarefa") else None)
+            if target["tipo"] == "agente" and target["valor"].startswith("$"):
+                entry["agente"] = agent(target["valor"])
+                entry["entrega"] = dict(item["entregue_a"], ts=item["entregue"]) if item.get("entregue_a") else None
+            if item.get("autor"):
+                entry["autor"] = item["autor"]
+            items.append(entry)
         return dict(maquina=self.cfg.get("machine"), lembretes=sorted(items, key=lambda entry: entry["criado"]))
 
     def metrics(self, days=7, machine=None):

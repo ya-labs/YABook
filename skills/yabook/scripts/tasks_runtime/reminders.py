@@ -134,8 +134,9 @@ def state(root):
             continue
         if kind == "exibido" and not item["exibido"]:
             item["exibido"] = event["ts"]
-            if event.get("para"):
-                item["entregue_a"] = event["para"]
+        # Entrega no chat é independente da exibição no quadro; `exibido` com `para` é o formato da #694.
+        if kind in ("entregue", "exibido") and event.get("para") and not item.get("entregue_a"):
+            item["entregue_a"], item["entregue"] = event["para"], event["ts"]
         elif kind == "lido" and not item["lido"]:
             item["lido"] = event["ts"]
         elif kind == "concluido" and not item["concluido"]:
@@ -240,15 +241,17 @@ def for_agent(root, agent, conversation="", today=None, agent_id=None):
 def record_shown(root, machine, items, to=None):
     """Grava a primeira exibição de cada lembrete nesta máquina, para métricas e tempo até a conclusão.
 
-    `to` diz em qual chat foi entregue: agente `$n`, provedor e conversa (#694)."""
-    seen = {e["id"] for e in _events(root) if e["evento"] == "exibido" and e.get("maquina") == _machine(machine)}
+    `to` diz em qual chat foi entregue (agente `$n`, provedor e conversa) e grava a primeira entrega,
+    mesmo que o quadro já tenha exibido o lembrete (#730)."""
+    events = _events(root)
+    seen = {e["id"] for e in events if e["evento"] == "exibido" and e.get("maquina") == _machine(machine)}
+    delivered = {e["id"] for e in events if e["evento"] in ("entregue", "exibido") and e.get("para")}
     when = _now().isoformat(timespec="seconds")
     for item in items:
         if item["id"] not in seen:
-            entry = dict(id=item["id"], evento="exibido", ts=when, maquina=_machine(machine))
-            if to:
-                entry["para"] = to
-            _append(root, machine, entry)
+            _append(root, machine, dict(id=item["id"], evento="exibido", ts=when, maquina=_machine(machine)))
+        if to and item["id"] not in delivered:
+            _append(root, machine, dict(id=item["id"], evento="entregue", ts=when, maquina=_machine(machine), para=to))
 
 
 def line(item, store=None):
