@@ -118,6 +118,36 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Conversa não identificada", error["error"])
 
+    def test_findings_carry_origin_impact_and_target_until_the_person_triages_them(self):
+        capture.set_active(self.store, "outro-s", self.fix)
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        capture.record_round(self.cfg, "outro-s", "claude", "chat-outro", "", "Outra frente.", WHEN)
+        legacy = agents.get(self.store, 1)
+        legacy["achados"] = [dict(ts="2026-12-10T10:00:00-03:00", texto="achado antigo", tarefa=None)]
+        agents.save(self.store, legacy)
+        capture.mark_call(self.cfg, "outro-s", "claude", "chat-outro")
+        code, data = self.cli("agente", "achado", "$1", "--texto", "janela de 15 s curta", "--impacto", "autoria vazia",
+                              "--destino", "nova")
+        self.assertEqual(code, 0)
+        finding = data["achados"][-1]
+        self.assertEqual((finding["id"], finding["impacto"], finding["destino"], finding["por"], finding["estado"]),
+                         (2, "autoria vazia", "nova", 2, "pendente"))
+        pending = self.cli("agente", "achados")[1]["pendentes"]
+        self.assertEqual([(item["agente"], item["texto"]) for item in pending],
+                         [(1, "achado antigo"), (1, "janela de 15 s curta")])
+        code, error = self.cli("agente", "triar", "$1", "--achado", "2", "--resultado", "tarefa", "--motivo", "vale")
+        self.assertEqual(code, 1)
+        self.assertIn("--tarefa", error["error"])
+        self.cli("agente", "triar", "$1", "--achado", "2", "--resultado", "tarefa", "--motivo", "vale a issue",
+                 "--tarefa", "@2")
+        self.cli("agente", "triar", "$1", "--achado", "1", "--resultado", "descartado", "--motivo", "já resolvido")
+        self.assertEqual(self.cli("agente", "achados", "$1")[1]["pendentes"], [])
+        triaged = agents.get(self.store, 1)["achados"][1]["triagem"]
+        self.assertEqual((triaged["resultado"], triaged["tarefa"]), ("tarefa", self.fix))
+        self.assertEqual(agents.resume(self.store, 1)["achados"], [])
+        code, error = self.cli("agente", "triar", "$1", "--achado", "1", "--resultado", "descartado", "--motivo", "x")
+        self.assertIn("já triado", error["error"])
+
     def test_chat_title_is_applied_once_and_respects_a_name_given_by_the_person(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
         expected = "$1 @1 Épico de agentes"

@@ -163,7 +163,11 @@ def _recent(value, when, seconds):
     return (reference - moment).total_seconds() <= seconds
 
 
-def update(store, number, *, front=None, finding=None, task=None, conclude=False, when=None):
+TRIAGE = ("tarefa", "anexado", "descartado")
+
+
+def update(store, number, *, front=None, finding=None, task=None, conclude=False, when=None,
+           impact=None, target=None, author=None):
     data = get(store, number)
     stamp = _now(when)
     if front:
@@ -171,11 +175,55 @@ def update(store, number, *, front=None, finding=None, task=None, conclude=False
         if front not in data.setdefault("tarefas", []):
             data["tarefas"].append(front)
     if finding:
-        data.setdefault("achados", []).append(dict(ts=stamp, texto=finding, tarefa=task))
+        found = data.setdefault("achados", [])
+        entry = dict(id=max([item.get("id", 0) for item in found] + [len(found)]) + 1, ts=stamp, texto=finding,
+                     tarefa=task or data.get("frente"), estado="pendente")
+        for key, value in (("impacto", impact), ("destino", target), ("por", author)):
+            if value:
+                entry[key] = value
+        found.append(entry)
     if conclude:
         data["estado"] = "concluido"
     data["atualizado"] = stamp
     return save(store, data)
+
+
+def _numbered(findings):
+    """Achados antigos, sem id, recebem o número da posição; sem estado, estão pendentes."""
+    for position, item in enumerate(findings, 1):
+        item.setdefault("id", position)
+        item.setdefault("estado", "pendente")
+    return findings
+
+
+def triage(store, number, finding, result, reason, task=None, when=None):
+    """Registra a decisão da pessoa sobre um achado: virou tarefa, foi anexado a um item ou descartado (#729)."""
+    if result not in TRIAGE:
+        raise ValueError("Resultado inválido; use " + ", ".join(TRIAGE))
+    if not (reason or "").strip():
+        raise ValueError("Informe --motivo da triagem")
+    if result in ("tarefa", "anexado") and not task:
+        raise ValueError("Informe --tarefa com o item que recebeu o achado")
+    data = get(store, number)
+    item = next((entry for entry in _numbered(data.get("achados", [])) if str(entry["id"]) == str(finding)), None)
+    if item is None:
+        raise ValueError("Achado inexistente em $%s: %s" % (data["numero"], finding))
+    if item["estado"] != "pendente":
+        raise ValueError("Achado já triado em %s" % item["triagem"]["ts"])
+    item["estado"] = "triado"
+    item["triagem"] = dict(ts=_now(when), resultado=result, motivo=" ".join(reason.split()))
+    if task:
+        item["triagem"]["tarefa"] = task
+    data["atualizado"] = item["triagem"]["ts"]
+    return save(store, data)
+
+
+def pending_findings(store, number=None):
+    """Achados à espera de triagem, de um agente ou de todos os ativos, do mais antigo."""
+    agents = [get(store, number)] if number else [a for a in all_agents(store) if a.get("estado") == "ativo"]
+    found = [dict(item, agente=data["numero"]) for data in agents
+             for item in _numbered(data.get("achados", [])) if item["estado"] == "pendente"]
+    return sorted(found, key=lambda item: item.get("ts", ""))
 
 
 def listing(store, include_all=False):
@@ -282,4 +330,4 @@ def resume(store, number, rounds_per_task=3):
     return dict(agente={key: value for key, value in data.items() if key != "_arquivo"},
                 frente=card(data["frente"]) if data.get("frente") else None,
                 tarefas_recentes=[item for item in map(card, recent) if item],
-                achados=data.get("achados", [])[-10:])
+                achados=[item for item in _numbered(data.get("achados", [])) if item["estado"] == "pendente"][-10:])
