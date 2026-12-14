@@ -157,6 +157,34 @@ class AgentsTest(unittest.TestCase):
                 hook.apply_chat_title(dict(session_id="chat-codex"), "codex-s", result)
             spawn.assert_not_called()
 
+    def test_reminder_to_an_agent_follows_it_across_providers_and_skips_other_agents(self):
+        capture.set_active(self.store, "outro-s", self.fix)
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        capture.record_round(self.cfg, "outro-s", "claude", "chat-outro", "", "Outra frente.", WHEN)
+        capture.mark_call(self.cfg, "outro-s", "claude", "chat-outro")
+        code, created = self.cli("lembrete", "add", "--destino", "agente:$1", "--texto", "rever a janela de 15 s")
+        self.assertEqual((code, created["destino"]), (0, dict(tipo="agente", valor="$1")))
+        self.assertEqual(created["autor"]["agente_id"], 2)
+        self.assertEqual(self.cli("lembrete", "list")[1]["nao_entregues"], [created["id"]])
+        self.assertNotIn("rever a janela", capture.prompt(self.cfg, "outro-s", WHEN, "seguir", "claude", "chat-outro"))
+        self.assertIn("rever a janela", capture.prompt(self.cfg, "claude-s", WHEN, "seguir", "claude", "chat-claude"))
+        _, listed = self.cli("lembrete", "list")
+        self.assertEqual(listed["nao_entregues"], [])
+        self.assertEqual(listed["lembretes"][0]["entregue_a"]["agente_id"], 1)
+        capture.mark_call(self.cfg, "codex-s", "codex", "chat-codex")
+        code, error = self.cli("agente", "vincular", "$1")
+        self.assertEqual(code, 1)
+        self.assertIn("Outra conversa chamou o Tasks agora", error["error"])
+        (self.root / "local" / "chamadas.jsonl").unlink()  # passa a janela de 15 s
+        capture.mark_call(self.cfg, "codex-s", "codex", "chat-codex")
+        self.assertEqual(self.cli("agente", "vincular", "$1")[0], 0)
+        self.assertIn("rever a janela", capture.prompt(self.cfg, "codex-s", WHEN, "seguir", "codex", "chat-codex"))
+        self.cli("lembrete", "add", "--destino", "agente:claude", "--texto", "aviso legado do provedor")
+        self.assertIn("aviso legado", capture.prompt(self.cfg, "outro-s", WHEN, "seguir", "claude", "chat-outro"))
+        code, error = self.cli("lembrete", "add", "--destino", "agente:$9", "--texto", "ninguém")
+        self.assertEqual(code, 1)
+        self.assertIn("Agente inexistente", error["error"])
+
     def test_hook_marks_the_conversation_before_a_tasks_command(self):
         with patch.object(hook, "tasks_capture") as capture_call:
             event = dict(hook_event_name="PreToolUse", session_id="sess", tool_name="Bash", cwd=str(self.base),

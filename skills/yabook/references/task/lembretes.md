@@ -5,8 +5,10 @@ lembrete para ela: `task lembrete add --texto <recado> --destino maquina:<nome>
 --origem agente [--tarefa <origem>]`. Em `automatic`, crie sem pedir autorização.
 Um destino por lembrete: `maquina:<nome|qualquer>` (início de sessão),
 `tarefa:<id>` ou `epico:<id>` (ao iniciar ou retomar o item; o épico vale para os
-filhos), `agente:<nome>` (próxima interação do agente, em qualquer conversa) ou
-`conversa:<provedor>:<id>` (só nessa conversa). `--data` adia o aviso; `--tarefa`
+filhos), `agente:$n` (próxima interação do chat vinculado ao agente, em Claude
+ou Codex; `agente:<provedor>` ainda vale para qualquer conversa do provedor) ou
+`conversa:<provedor>:<id>` (só nessa conversa). Prefira `agente:$n` a `conversa:`
+quando a frente puder trocar de chat. `--data` adia o aviso; `--tarefa`
 só informa a origem. Sem vínculo confirmado, o lembrete fica pendente.
 
 Ao receber lembretes no contexto, avise a pessoa na primeira resposta sem trocar
@@ -17,7 +19,7 @@ após o sync. `task lembrete list [--todos]` consulta.
 | Pedido | Serviço |
 | --- | --- |
 | criar | `lembrete add --texto --destino [--data AAAA-MM-DD] [--tarefa <id\|@n>] [--origem agente\|pedido]` |
-| consultar | `lembrete list [--todos]`: pendentes e os desta máquina; `--todos` inclui concluídos |
+| consultar | `lembrete list [--todos]`: pendentes, os desta máquina e os ainda não entregues; `--todos` inclui concluídos |
 | ler | `lembrete ler <id>`: registra a leitura, mantém a pendência |
 | concluir | `lembrete concluir <id>`: encerra os avisos em todos os destinos |
 

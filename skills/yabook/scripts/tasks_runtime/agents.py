@@ -205,8 +205,8 @@ def mark_call(store, session, provider, conversation, number, when=None):
     atomic_write(path, "\n".join(lines) + "\n")
 
 
-def caller(store, when=None, window=CALL_WINDOW):
-    """Conversa que chamou a CLI: só quando uma única conversa chamou na janela."""
+def recent_callers(store, when=None, window=CALL_WINDOW):
+    """Conversas que chamaram a CLI na janela, por sessão."""
     try:
         lines = _calls(store).read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -219,6 +219,12 @@ def caller(store, when=None, window=CALL_WINDOW):
             continue
         if _recent(item.get("ts"), when, window):
             found[item.get("sessao")] = item
+    return found
+
+
+def caller(store, when=None, window=CALL_WINDOW):
+    """Conversa que chamou a CLI: só quando uma única conversa chamou na janela."""
+    found = recent_callers(store, when, window)
     if len(found) != 1:
         return {}
     item = next(iter(found.values()))

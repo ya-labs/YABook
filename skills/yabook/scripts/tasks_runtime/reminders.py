@@ -7,13 +7,15 @@ máquinas: ler não conclui, e concluir em qualquer máquina encerra os avisos e
 Destinos (um por lembrete):
 - `maquina:<nome>` ou `maquina:qualquer` — início de sessão da máquina, a partir da data;
 - `tarefa:<id>` e `epico:<id>` — ao iniciar ou retomar o item (o épico vale também para os filhos);
-- `agente:<nome>` — próxima interação do agente, em qualquer conversa;
+- `agente:$n` — próxima interação do chat vinculado ao agente `$n`, em Claude ou Codex (#694);
+  `agente:<provedor>` (legado) — qualquer conversa daquele provedor;
 - `conversa:<provedor>:<id>` — só nessa conversa exata.
 """
 import datetime
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from .events import _machine
@@ -22,6 +24,7 @@ KINDS = ("maquina", "tarefa", "epico", "agente", "conversa")
 ANY_MACHINE = "qualquer"
 ORIGINS = ("agente", "pedido")
 MAX_TEXT = 500
+_AGENT_ID = re.compile(r"^\$?(\d+)$")
 
 
 def _dir(root):
@@ -72,7 +75,14 @@ def parse_target(value, store=None):
             if (level == "epico") != (kind == "epico"):
                 raise ValueError("%s não é %s; use o destino %s" % (rest, kind, "epico" if level == "epico" else "tarefa"))
     elif kind == "agente":
-        rest = rest.lower()
+        number = _AGENT_ID.match(rest)
+        if number:
+            rest = "$%d" % int(number.group(1))
+            if store is not None:
+                from .agents import get
+                get(store, rest)  # agente inexistente não recebe lembrete
+        else:
+            rest = rest.lower()
     else:
         provider, sep2, conversation = rest.partition(":")
         if not sep2 or not provider.strip() or not conversation.strip():
@@ -81,7 +91,7 @@ def parse_target(value, store=None):
     return dict(tipo=kind, valor=rest)
 
 
-def create(root, machine, text, target, *, due=None, task=None, origin="pedido", store=None):
+def create(root, machine, text, target, *, due=None, task=None, origin="pedido", store=None, author=None):
     text = " ".join((text or "").split())
     if not text:
         raise ValueError("Informe o texto do lembrete")
@@ -103,6 +113,8 @@ def create(root, machine, text, target, *, due=None, task=None, origin="pedido",
         entry["data"] = due
     if task:
         entry["tarefa"] = task
+    if author:
+        entry["autor"] = author  # agente `$n`, provedor e conversa que criaram (#694)
     _append(root, machine, entry)
     return state(root)[identifier]
 
@@ -122,6 +134,8 @@ def state(root):
             continue
         if kind == "exibido" and not item["exibido"]:
             item["exibido"] = event["ts"]
+            if event.get("para"):
+                item["entregue_a"] = event["para"]
         elif kind == "lido" and not item["lido"]:
             item["lido"] = event["ts"]
         elif kind == "concluido" and not item["concluido"]:
@@ -210,25 +224,31 @@ def for_task(root, chain_ids, today=None):
     return found
 
 
-def for_agent(root, agent, conversation="", today=None):
-    """Pendentes do agente (qualquer conversa) e os exclusivos desta conversa exata."""
+def for_agent(root, agent, conversation="", today=None, agent_id=None):
+    """Pendentes do agente `$n` deste chat, do provedor (legado) e os exclusivos desta conversa exata."""
     today = today or datetime.date.today()
     agent = (agent or "").lower()
     if not agent or agent == "desconhecido":
         return []  # sem vínculo confirmado, fica pendente sem redirecionar
+    names = {agent} | ({"$%d" % agent_id} if agent_id else set())
     exact = "%s:%s" % (agent, conversation) if conversation else None
     return [item for item in pending(root) if _due(item, today) and (
-        (item["destino"]["tipo"] == "agente" and item["destino"]["valor"] == agent)
+        (item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in names)
         or (exact and item["destino"]["tipo"] == "conversa" and item["destino"]["valor"] == exact))]
 
 
-def record_shown(root, machine, items):
-    """Grava a primeira exibição de cada lembrete nesta máquina, para métricas e tempo até a conclusão."""
+def record_shown(root, machine, items, to=None):
+    """Grava a primeira exibição de cada lembrete nesta máquina, para métricas e tempo até a conclusão.
+
+    `to` diz em qual chat foi entregue: agente `$n`, provedor e conversa (#694)."""
     seen = {e["id"] for e in _events(root) if e["evento"] == "exibido" and e.get("maquina") == _machine(machine)}
     when = _now().isoformat(timespec="seconds")
     for item in items:
         if item["id"] not in seen:
-            _append(root, machine, dict(id=item["id"], evento="exibido", ts=when, maquina=_machine(machine)))
+            entry = dict(id=item["id"], evento="exibido", ts=when, maquina=_machine(machine))
+            if to:
+                entry["para"] = to
+            _append(root, machine, entry)
 
 
 def line(item, store=None):
@@ -284,18 +304,20 @@ def chain_ids(store, identifier):
     return [item["id"] for item in tree.chain(index[identifier], index)] if identifier in index else [identifier]
 
 
-def deliver(store, machine, *, task=None, agent="", conversation="", already=()):
+def deliver(store, machine, *, task=None, agent="", conversation="", already=(), agent_id=None):
     """Lembretes de tarefa/épico, agente e conversa ainda não avisados neste evento; grava a exibição."""
     if not any(item["destino"]["tipo"] != "maquina" for item in pending(store.root)):
         return []  # caminho de cada prompt: sem ler o quadro quando não há lembrete de contexto
-    found = for_task(store.root, chain_ids(store, task)) + for_agent(store.root, agent, conversation)
+    found = for_task(store.root, chain_ids(store, task)) + for_agent(store.root, agent, conversation,
+                                                                     agent_id=agent_id)
     fresh, seen = [], set(already)
     for item in found:
         if item["id"] not in seen:
             seen.add(item["id"])
             fresh.append(item)
     if fresh:
-        record_shown(store.root, machine, fresh)
+        to = {key: value for key, value in dict(agente_id=agent_id, provedor=agent, conversa=conversation).items() if value}
+        record_shown(store.root, machine, fresh, to or None)
     return fresh
 
 
