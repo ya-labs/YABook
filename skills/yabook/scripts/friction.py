@@ -130,5 +130,5 @@ def notice(kinds):
     """Pedido de reflexão de uma linha quando a pessoa corrigiu o agente; não bloqueia o turno."""
     if "correcao" in kinds:
         return ("YABook: a mensagem parece corrigir o agente. Na resposta, indique em uma linha a causa provável e se "
-                "pede ajuste na skill, nas instruções ou no plugin.")
+                "qual ajuste específico previne a repetição. Diga onde mudar e o que mudar nas instruções, na skill ou no plugin.")
     return ""

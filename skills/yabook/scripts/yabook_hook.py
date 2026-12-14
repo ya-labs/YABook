@@ -1464,6 +1464,17 @@ def task_tool_result(response):
     return {}
 
 
+def learn_notice(result):
+    status = result.get("status")
+    if status == "memory_updated":
+        return "YABook: aprendizado aplicado. Informe apenas Memória atualizada com o assunto ou arquivo."
+    if status == "pending_review":
+        proposal = result.get("proposal")
+        identifier = f" {proposal}" if isinstance(proposal, str) and re.fullmatch(r"P-[0-9a-f]+", proposal) else ""
+        return f"YABook: proposta{identifier} pendente de revisão. Informe a pendência; não anuncie Memória atualizada."
+    return "YABook: atualização da memória não confirmada. Só anuncie Memória atualizada se a saída indicar memory_updated."
+
+
 EDIT_TOOLS = ("apply_patch", "Edit", "Write", "MultiEdit", "NotebookEdit")
 TASK_MARKS = ("ativa.json", "sem-tarefa.json")
 
@@ -1747,7 +1758,8 @@ def run(event):
         recent_memory = state.get("recent_memory_query", {})
         if recent_memory.get("root") != root:
             recent_memory = {}
-        search_memory = needs_memory(prompt)
+        correction = "correcao" in friction_kinds
+        search_memory = correction or needs_memory(prompt)
         short_query = len(prompt.split()) <= 12
         if search_memory:
             state["recent_memory_query"] = {"root": root, "text": prompt[:600]}
@@ -1777,6 +1789,12 @@ def run(event):
                     details["escopo"] = "/".join(scope)
                 vault = Vault(cfg["memory_root"])
                 scopes = [["Pessoa"]] + ([scope] if scope else [])
+                if correction:
+                    preference = next((item for item in vault.entries()
+                                       if item["id"] == "pref-yabook-erros-ajuste-skill"), {})
+                    summary = preference.get("content") or preference.get("title")
+                    if summary:
+                        text += "\nPreferência para correções do agente: " + summary[:420]
                 options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2, floor=usage.FLOOR)
                 if cfg.get("memory_authority"):  # #599: multiplicador de autoridade, desligado por padrão
                     from memory_runtime import importance
@@ -1784,7 +1802,7 @@ def run(event):
                                    usage=importance.values(vault, config_path().parent / "hook-stats.jsonl"))
                 result = retrieve(vault, prompt, scopes, **options)
                 contextual = False
-                if short_query and len(result["knowledge"]) < 3 and recent_memory.get("text"):
+                if not correction and short_query and len(result["knowledge"]) < 3 and recent_memory.get("text"):
                     query = prompt + "\n" + recent_memory["text"]
                     retry = retrieve(vault, query, scopes, **options)
                     if retry["knowledge"] or (retry["already_delivered"] and not result["knowledge"]):
@@ -1879,11 +1897,15 @@ def run(event):
             activated = activated or bound
         issue_notice = tasks_issue_flow(event, path.stem)
         followed = tasks_followed(command, path.stem)
+        learning = ""
         if LEARN.search(command):
-            state["learned"] = True
-            write_json(path, state)
+            learned = task_tool_result(event.get("tool_response"))
+            learning = learn_notice(learned)
+            if learned.get("status") in ("memory_updated", "pending_review"):
+                state["learned"] = True
+                write_json(path, state)
             apply_learning_queue()
-        notices = "\n".join(line for line in (activated, issue_notice, followed) if line)
+        notices = "\n".join(line for line in (activated, issue_notice, followed, learning) if line)
         return context(event_name, notices, parts=dict(tarefa=len(notices))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
