@@ -1758,6 +1758,8 @@ def run(event):
             capture_diff(event, state, root, "before")
             if shell_command(event):
                 state["tasks_marks"] = tasks_marks()
+                if TASK_START.search(shell_command(event)):
+                    tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""))
                 track_turn_command(shell_command(event), state)
             tool_input = event.get("tool_input") or {}
             try:

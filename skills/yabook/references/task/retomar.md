@@ -21,3 +21,30 @@ No quadro, o card mostra o agente e o estado da conversa mais recente das
 tempo relativo. A ficha lista as rodadas por conversa e copia o mesmo contexto
 em Markdown. O estado "trabalhando" vem do turno local e só aparece na máquina
 do chat.
+
+## Agentes `$n`
+
+Um agente é a frente de trabalho de um chat: a primeira rodada de uma conversa
+cria o `$n` com a tarefa ativa como frente, e as rodadas seguintes acumulam as
+tarefas tocadas, inclusive ajustes fora da frente. O número é permanente e o
+registro fica em `agentes/<máquina>-<n>.json`, sincronizado. Claude e Codex
+usam o mesmo `$n`; o provedor é só rótulo de cada chat.
+
+- `task agente lista [--todos]`: agentes ativos, do mais recente; mostra números repetidos.
+- `task agente atual`: o agente desta conversa.
+- `task agente vincular $n`: este chat assume `$n`, com a frente como tarefa
+  ativa; o agente criado sozinho para o chat é mesclado. Avisa quando outro chat
+  usou `$n` nas últimas 2 horas.
+- `task retomar $n` (ou `task agente retomar $n`): frente, tarefas recentes,
+  últimas linhas do Registro, rodadas e achados, sem depender da transcrição.
+- `task agente achado $n --texto ... [--tarefa @n]`: registra o que apareceu
+  fora da frente; vira tarefa só quando a pessoa decidir.
+- `task agente frente $n --tarefa @n` e `task agente concluir $n`.
+
+Ao trocar de provedor, rode `task agente lista`, abra um chat por agente ativo
+que vai continuar e rode `task agente vincular $n` em cada um.
+
+Rodadas e eventos do quadro gravam `agente_id`; os eventos gravam também
+provedor e conversa. O hook registra em `local/chamadas.jsonl` a conversa logo
+antes de cada comando do Tasks; com duas conversas chamando no mesmo instante,
+o evento fica sem autoria em vez de ganhar a errada.

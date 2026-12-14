@@ -1,0 +1,247 @@
+"""Agentes `$n` do YABook Tasks (#693): a frente de trabalho de um chat, compartilhada entre provedores.
+
+- `agentes/<máquina>-<n>.json`, versionado. O nome do arquivo inclui a máquina para duas máquinas que criam o
+  mesmo número entre sincronizações não colidirem no Git; `lista` aponta números repetidos.
+- O agente nasce na primeira rodada de uma conversa sem agente, com a tarefa ativa como frente.
+- Claude e Codex se ligam ao mesmo `$n` com `agente vincular`; o agente guarda todos os chats, sem exclusividade.
+- `local/chamadas.jsonl` (não versionado) diz à CLI de qual conversa veio o comando: o hook grava a conversa
+  antes de cada chamada do Tasks. Com duas conversas na janela, a origem fica em branco, nunca errada.
+"""
+import datetime
+import json
+import re
+from pathlib import Path
+
+from .store import atomic_write
+
+FOLDER = "agentes"
+CALLS = ("local", "chamadas.jsonl")
+CALL_WINDOW = 15  # segundos entre o hook e a CLI
+CALLS_KEPT = 200
+RECENT_TASKS = 20
+_SAFE = re.compile(r"[^a-z0-9-]+")
+_NUMBER = re.compile(r"^\$?(\d+)$")
+
+
+def _now(when=None):
+    return (when or datetime.datetime.now().astimezone()).isoformat(timespec="seconds")
+
+
+def _machine(value):
+    return _SAFE.sub("-", (value or "local").lower()).strip("-") or "local"
+
+
+def parse(ref):
+    """`$3`, `3` ou 3 viram 3."""
+    match = _NUMBER.match(str(ref).strip())
+    if not match:
+        raise ValueError("Agente inválido: %r; use $n" % ref)
+    return int(match.group(1))
+
+
+def _files(store):
+    return sorted((Path(store.root) / FOLDER).glob("*.json"))
+
+
+def all_agents(store):
+    found = []
+    for path in _files(store):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("numero"), int):
+            data["_arquivo"] = path.name
+            found.append(data)
+    return sorted(found, key=lambda item: (item["numero"], item.get("criado", "")))
+
+
+def get(store, number):
+    number = parse(number)
+    matches = [item for item in all_agents(store) if item["numero"] == number]
+    if not matches:
+        raise KeyError("Agente inexistente: $%d" % number)
+    return matches[0]
+
+
+def save(store, data):
+    name = data.get("_arquivo") or "%s-%d.json" % (_machine(data.get("maquina")), data["numero"])
+    data = {key: value for key, value in data.items() if key != "_arquivo"}
+    atomic_write(Path(store.root) / FOLDER / name, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    data["_arquivo"] = name
+    return data
+
+
+def find_chat(store, provider, conversation):
+    """Agente ligado a esta conversa, ou None."""
+    if not conversation:
+        return None
+    for item in all_agents(store):
+        if item.get("estado") == "mesclado":
+            continue
+        if any(chat.get("provedor") == provider and chat.get("conversa") == conversation for chat in item.get("chats", [])):
+            return item
+    return None
+
+
+def create(store, provider, machine, conversation, front, when=None):
+    number = max((item["numero"] for item in all_agents(store)), default=0) + 1
+    stamp = _now(when)
+    data = dict(numero=number, estado="ativo", frente=front, maquina=machine or "", criado=stamp, atualizado=stamp,
+                tarefas=[front] if front else [], achados=[],
+                chats=[dict(provedor=provider or "desconhecido", maquina=machine or "", conversa=conversation,
+                            desde=stamp, ultimo=stamp)])
+    return save(store, data)
+
+
+def touch(store, data, provider, conversation, task, when=None):
+    """Atualiza o último uso do chat e a lista de tarefas recentes."""
+    stamp = _now(when)
+    for chat in data.get("chats", []):
+        if chat.get("provedor") == provider and chat.get("conversa") == conversation:
+            chat["ultimo"] = stamp
+    if task:
+        recent = [item for item in data.get("tarefas", []) if item != task] + [task]
+        data["tarefas"] = recent[-RECENT_TASKS:]
+    data["atualizado"] = stamp
+    return save(store, data)
+
+
+def ensure(store, provider, machine, conversation, task, when=None):
+    """Agente desta conversa; cria na primeira rodada, com a tarefa como frente."""
+    data = find_chat(store, provider, conversation)
+    if data is None:
+        return create(store, provider, machine, conversation, task, when)
+    return touch(store, data, provider, conversation, task, when)
+
+
+def bind(store, number, provider, machine, conversation, when=None):
+    """Liga esta conversa ao agente `$n`; o agente criado sozinho para ela é mesclado."""
+    target = get(store, number)
+    stamp = _now(when)
+    previous = find_chat(store, provider, conversation)
+    if previous and previous["numero"] != target["numero"]:
+        previous["chats"] = [chat for chat in previous.get("chats", [])
+                             if not (chat.get("provedor") == provider and chat.get("conversa") == conversation)]
+        if not previous["chats"] and not previous.get("achados"):
+            previous["estado"], previous["mesclado_em"] = "mesclado", target["numero"]
+        previous["atualizado"] = stamp
+        save(store, previous)
+        for task in previous.get("tarefas", []):
+            if task not in target.setdefault("tarefas", []):
+                target["tarefas"].append(task)
+    if not any(chat.get("provedor") == provider and chat.get("conversa") == conversation for chat in target.get("chats", [])):
+        target.setdefault("chats", []).append(dict(provedor=provider or "desconhecido", maquina=machine or "",
+                                                   conversa=conversation, desde=stamp, ultimo=stamp))
+    target["estado"], target["atualizado"] = "ativo", stamp
+    others = [chat for chat in target["chats"] if chat.get("conversa") != conversation and _recent(chat.get("ultimo"), when, 7200)]
+    saved = save(store, target)
+    aviso = None
+    if others:
+        aviso = "Outro chat usou $%d nas últimas 2 horas (%s); os dois podem editar as mesmas tarefas." % (
+            target["numero"], ", ".join(chat.get("provedor", "?") for chat in others))
+    return saved, aviso
+
+
+def _recent(value, when, seconds):
+    try:
+        moment = datetime.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return False
+    reference = when or datetime.datetime.now().astimezone()
+    if moment.tzinfo is None:
+        moment = moment.astimezone()
+    return (reference - moment).total_seconds() <= seconds
+
+
+def update(store, number, *, front=None, finding=None, task=None, conclude=False, when=None):
+    data = get(store, number)
+    stamp = _now(when)
+    if front:
+        data["frente"] = front
+        if front not in data.setdefault("tarefas", []):
+            data["tarefas"].append(front)
+    if finding:
+        data.setdefault("achados", []).append(dict(ts=stamp, texto=finding, tarefa=task))
+    if conclude:
+        data["estado"] = "concluido"
+    data["atualizado"] = stamp
+    return save(store, data)
+
+
+def listing(store, include_all=False):
+    items = [item for item in all_agents(store) if include_all or item.get("estado") == "ativo"]
+    counts = {}
+    for item in all_agents(store):
+        counts[item["numero"]] = counts.get(item["numero"], 0) + 1
+    return dict(agentes=sorted(items, key=lambda item: item.get("atualizado", ""), reverse=True),
+                numeros_repetidos=sorted(number for number, total in counts.items() if total > 1))
+
+
+# Origem das chamadas da CLI ------------------------------------------------
+def _calls(store):
+    return Path(store.root).joinpath(*CALLS)
+
+
+def mark_call(store, session, provider, conversation, number, when=None):
+    """O hook registra a conversa logo antes de um comando do Tasks."""
+    path = _calls(store)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()[-CALLS_KEPT:]
+    except OSError:
+        lines = []
+    lines.append(json.dumps(dict(ts=_now(when), sessao=session, provedor=provider, conversa=conversation,
+                                 agente_id=number), ensure_ascii=False))
+    atomic_write(path, "\n".join(lines) + "\n")
+
+
+def caller(store, when=None, window=CALL_WINDOW):
+    """Conversa que chamou a CLI: só quando uma única conversa chamou na janela."""
+    try:
+        lines = _calls(store).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    found = {}
+    for line in lines[-CALLS_KEPT:]:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if _recent(item.get("ts"), when, window):
+            found[item.get("sessao")] = item
+    if len(found) != 1:
+        return {}
+    item = next(iter(found.values()))
+    return {key: item.get(key) for key in ("sessao", "provedor", "conversa", "agente_id")}
+
+
+def event_fields(store):
+    """Campos de autoria para os eventos do quadro."""
+    origin = caller(store)
+    fields = dict(agente_id=origin.get("agente_id"), provedor=origin.get("provedor"), conversa=origin.get("conversa"))
+    return {key: value for key, value in fields.items() if value}
+
+
+def resume(store, number, rounds_per_task=3):
+    """Contexto para retomar a frente do agente em outro chat, sem transcrição."""
+    from . import rounds
+    data = get(store, number)
+
+    def card(task_id):
+        try:
+            task = store.get(task_id)
+        except KeyError:
+            return None
+        info = {key: task["data"].get(key) for key in ("id", "numero", "titulo", "coluna", "proximo_passo",
+                                                         "aguardando", "issue")}
+        info["registro"] = [line for line in task["body"].splitlines() if line.startswith("- ")][-5:]
+        info["rodadas"] = [{key: item.get(key) for key in ("ts", "agente", "agente_id", "resultado", "proxima_etapa")}
+                           for item in rounds.history(store, task_id, rounds_per_task)]
+        return info
+
+    recent = [task for task in reversed(data.get("tarefas", [])) if task != data.get("frente")][:5]
+    return dict(agente={key: value for key, value in data.items() if key != "_arquivo"},
+                frente=card(data["frente"]) if data.get("frente") else None,
+                tarefas_recentes=[item for item in map(card, recent) if item],
+                achados=data.get("achados", [])[-10:])
