@@ -275,6 +275,38 @@ class HookRoundsTest(unittest.TestCase):
         self.task = tasks.add("tarefa", "Implementar", coluna="pronto")["id"]
         tasks.start(self.task, self.root / "local" / "ativa.json")
 
+    def test_shell_variable_start_binds_epic_and_task_and_returns_after_conclusion(self):
+        store = TaskStore(self.root)
+        tasks = Tasks(store, dict(machine="casa"))
+        epic = tasks.add("tarefa", "Épico", coluna="pronto", nivel="epico")["id"]
+        tasks.edit(self.task, {"pai": epic})
+        event = dict(session_id="claude-epic", cwd=self.tmp.name, hook_event_name="PostToolUse",
+                     tool_name="Bash", tool_input={"command": 'python3 yabook_tasks.py start "$ID"'})
+        session = hook.state_path(event).stem
+        marker = self.root / "local" / "ativa.json"
+
+        def start(identifier):
+            response = tasks.start(identifier, marker)
+            return hook.run(dict(event, tool_response={"stdout": json.dumps(response)}))
+
+        start(epic)
+        self.assertEqual(capture._read(capture._session_file(store, session), {})["epico"], epic)
+        start(self.task)
+        self.assertEqual(capture.chosen(store, session), self.task)
+        closed = tasks.first_column("concluido")
+        tasks.edit(self.task, {"coluna": closed})
+        result = hook.run(dict(event, tool_input={"command": "python3 yabook_tasks.py edit @1 --coluna concluido"}))
+        self.assertIn("sessão de volta ao épico @2", result["hookSpecificOutput"]["additionalContext"])
+        self.assertIsNone(capture.chosen(store, session))
+        self.assertEqual(store.get(self.task)["data"]["coluna"], closed)
+
+    def test_unconfirmed_variable_start_warns(self):
+        event = dict(session_id="missing-start", cwd=self.tmp.name, hook_event_name="PostToolUse",
+                     tool_name="Bash", tool_input={"command": 'python3 yabook_tasks.py start "$ID"'},
+                     tool_response={"stdout": "saída truncada"})
+        result = hook.run(event)
+        self.assertIn("não foi possível confirmar o vínculo", result["hookSpecificOutput"]["additionalContext"])
+
     def test_stop_records_round_and_other_agent_prompt_sees_it(self):
         event = dict(session_id="codex-1", cwd=self.tmp.name, hook_event_name="Stop", last_assistant_message=ANSWER)
         capture.set_active(TaskStore(self.root), hook.state_path(event).stem, self.task)
