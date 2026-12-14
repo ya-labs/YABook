@@ -103,8 +103,8 @@ def build_parser():
     reminder.add_argument("acao", choices=["add", "list", "ler", "concluir"])
     reminder.add_argument("id", nargs="?", help="Id do lembrete, para ler ou concluir")
     reminder.add_argument("--texto", help="O recado, curto; detalhes ficam na tarefa")
-    reminder.add_argument("--destino", help="maquina:<nome|qualquer>, tarefa:<id|@n>, epico:<id|@n>, agente:<nome> "
-                                            "ou conversa:<provedor>:<id>")
+    reminder.add_argument("--destino", help="maquina:<nome|qualquer>, tarefa:<id|@n>, epico:<id|@n>, agente:$n "
+                                            "(ou agente:<provedor>) ou conversa:<provedor>:<id>")
     reminder.add_argument("--data", help="AAAA-MM-DD; o lembrete só aparece a partir dela")
     reminder.add_argument("--tarefa", help="Tarefa de origem, informativa")
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
@@ -324,6 +324,8 @@ def agent_command(args, store, cfg, tasks):
         if not args.numero:
             raise ValueError("Informe o $n do agente a assumir")
         if not origin.get("conversa"):
+            if len(agents.recent_callers(store)) > 1:
+                raise ValueError("Outra conversa chamou o Tasks agora; rode o vincular de novo em alguns segundos")
             raise ValueError("Conversa não identificada: rode pelo chat com o plugin YABook ativo")
         with store.lock():
             data, warning = agents.bind(store, args.numero, origin["provedor"], cfg.get("machine"), origin["conversa"])
@@ -442,15 +444,18 @@ def run(args):
         if args.acao == "add":
             if not args.destino:
                 raise ValueError("Informe --destino")
+            from tasks_runtime.agents import event_fields
             return reminders.create(store.root, machine, args.texto, args.destino, due=args.data,
-                                    task=args.tarefa, origin=args.origem, store=store)
+                                    task=args.tarefa, origin=args.origem, store=store,
+                                    author=event_fields(store) or None)
         if args.acao in ("ler", "concluir"):
             if not args.id:
                 raise ValueError("Informe o id do lembrete")
             return (reminders.read if args.acao == "ler" else reminders.conclude)(store.root, machine, args.id)
         items = list(reminders.state(store.root).values()) if args.todos else reminders.pending(store.root)
         return dict(maquina=machine, lembretes=sorted(items, key=lambda item: item["criado"]),
-                    nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)])
+                    nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)],
+                    nao_entregues=[item["id"] for item in items if not item["exibido"] and not item["concluido"]])
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]

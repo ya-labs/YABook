@@ -743,8 +743,12 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
             lines.append(notice)
     # Lembretes de tarefa/épico, agente e conversa: uma vez por sessão, até a conclusão (#609).
     shown = state.get("lembretes_avisados") or []
+    agent_id = state.get("agente_id")
+    if not agent_id and conversation:
+        found = agents.find_chat(store, agent, conversation)
+        agent_id = found["numero"] if found else None
     fresh = reminders.deliver(store, tasks_cfg.get("machine"), task=target if target and store.exists(target) else None,
-                              agent=agent, conversation=conversation, already=shown)
+                              agent=agent, conversation=conversation, already=shown, agent_id=agent_id)
     if fresh:
         state["lembretes_avisados"] = shown + [item["id"] for item in fresh]
         lines.append("YABook Tasks: lembretes para este contexto: %s. %s" % (
