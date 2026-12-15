@@ -3020,6 +3020,13 @@ const VIEWS = {
             card("Tarefas", "tarefa",
               h("div", { class: "metrica-numeros" }, stat("horas capturadas", fmtNum(tarefas.horas)), stat("rodadas", num(tarefas.rodadas))),
               bars("Ações no quadro", tarefas.acoes),
+              tarefas.lembretes?.agente && tarefas.achados ? h("div", { class: "metrica-numeros" },
+                stat("lembretes entregues ao $n", num(tarefas.lembretes.agente.entregues),
+                  tarefas.lembretes.agente.horas_ate_entrega == null ? "" : `mediana de ${fmtNum(tarefas.lembretes.agente.horas_ate_entrega)} h até a entrega`),
+                stat("sem entrega há 7 dias", num(tarefas.lembretes.agente.sem_entrega_7_dias)),
+                stat("achados registrados", num(tarefas.achados.registrados)),
+                stat("achados triados", num(Object.values(tarefas.achados.triados || {}).reduce((a, b) => a + b, 0)),
+                  `${tarefas.achados.triados?.tarefa || 0} viraram tarefa · ${tarefas.achados.triados?.anexado || 0} anexados · ${tarefas.achados.triados?.descartado || 0} descartados`)) : null,
               h("div", { class: "metrica-lista" }, h("h3", {}, "Pedidas × espontâneas"), origins.length
                 ? h("ul", {}, origins.map(([kind, values]) => h("li", {}, h("span", { class: "metrica-nome" }, kind),
                   h("span", { class: "metrica-valor" }, `${values.pedida || 0} pedidas · ${values.espontanea || 0} espontâneas`))))
