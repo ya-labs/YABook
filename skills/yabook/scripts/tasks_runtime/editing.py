@@ -38,8 +38,12 @@ def agent_action(board, body):
     """Ficha do agente (#738): `abrir` conta a abertura; `triar` registra a decisão da pessoa sobre um achado,
     com a mesma regra de `task agente triar`. Os eventos entram analisados: são ações da própria pessoa."""
     from . import agents, events
-    if not isinstance(body, dict) or body.get("acao") not in ("abrir", "triar"):
+    if not isinstance(body, dict) or body.get("acao") not in ("abrir", "triar", "lista"):
         raise ValueError("Ação de agente inválida")
+    if body["acao"] == "lista":  # #739: abertura da visão Agentes e o recorte usado
+        recorte = body.get("recorte") if body.get("recorte") in ("trabalho", "pessoal", "tudo", "epicos") else "tudo"
+        events.record(board.store.root, board.cfg.get("machine"), "quadro", "agente_lista", analisado=True, recorte=recorte)
+        return dict(registrado=True)
     data = agents.by_key(board.store, body.get("agente"))
     machine = board.cfg.get("machine")
     if body["acao"] == "abrir":

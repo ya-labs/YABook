@@ -84,6 +84,39 @@ def sheet(store, key, now=None):
                 aviso_concorrente=len(recent) > 1, lembretes=sorted(pending, key=lambda item: item["criado"]))
 
 
+def board_list(store, include_done=False):
+    """Agentes para a visão Agentes do quadro (#739): frente resolvida com `pessoal` e a cadeia de
+    ancestrais (para o recorte por épico), provedores, última atividade, achados pendentes e
+    lembretes `agente:$n` ainda não entregues. Ordem: última atividade primeiro."""
+    from . import reminders, tree
+    index = tree.index_of(store.list())
+    waiting = {}
+    for item in reminders.pending(root=store.root):
+        if item["destino"]["tipo"] == "agente" and not item.get("entregue_a"):
+            waiting[item["destino"]["valor"]] = waiting.get(item["destino"]["valor"], 0) + 1
+    numbers = {}
+    for data in all_agents(store):
+        numbers[data["numero"]] = numbers.get(data["numero"], 0) + 1
+    result = []
+    for data in all_agents(store):
+        if not include_done and data.get("estado") != "ativo":
+            continue
+        front = index.get(data.get("frente"))
+        chats = data.get("chats", [])
+        last = max([data.get("atualizado") or ""] + [chat.get("ultimo") or chat.get("desde") or "" for chat in chats])
+        result.append(dict(
+            chave=data.get("_arquivo"), numero=data["numero"], maquina=data.get("maquina"), estado=data.get("estado"),
+            referencia=reference(data) if numbers[data["numero"]] > 1 else "$%d" % data["numero"],
+            provedores=sorted({chat.get("provedor") for chat in chats if chat.get("provedor")}),
+            ultima_atividade=last or None,
+            frente=dict(id=front["id"], numero=front.get("numero"), titulo=front.get("titulo"),
+                        pessoal=tree.personal(front, index),
+                        cadeia=[item["id"] for item in tree.chain(front, index)]) if front else None,
+            achados_pendentes=sum(1 for item in _numbered(data.get("achados", [])) if item["estado"] == "pendente"),
+            lembretes_aguardando=waiting.get("$%d" % data["numero"], 0)))
+    return sorted(result, key=lambda item: item["ultima_atividade"] or "", reverse=True)
+
+
 def reference(data):
     return "$%d@%s" % (data["numero"], _machine(data.get("maquina")))
 

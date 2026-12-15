@@ -1908,6 +1908,10 @@ button.metrica-nome { text-align: left; }
 .ficha-agente .caixa { margin-bottom: 12px; }
 .ficha-agente .caixa > p, .ficha-agente .caixa > ul { margin: 8px 16px; }
 .agente-achado { padding: 8px 0; border-top: 1px solid var(--borda-suave); }
+.agentes-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.agente-item { padding: 10px 16px; }
+.agente-item p { margin: 4px 0 0; }
+.agente-item-topo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .agente-achado p { margin: 0 0 4px; overflow-wrap: anywhere; }
 .agente-triagem { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .agente-triagem input[type="text"] { min-width: 0; flex: 1 1 120px; }

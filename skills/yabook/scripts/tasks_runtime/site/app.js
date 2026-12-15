@@ -1764,6 +1764,37 @@ function findingEntry(key, item) {
       h("button", { class: "botao pequeno", type: "button", onclick: triage }, "Triar")));
 }
 
+// Recorte da visão Agentes (#739), pela frente do agente: Trabalho, Pessoal, Tudo ou épicos escolhidos.
+const AGENT_SCOPES = [["trabalho", "Trabalho"], ["pessoal", "Pessoal"], ["tudo", "Tudo"], ["epicos", "Épicos"]];
+
+function agentScope() {
+  const value = pref("agentes.recorte", "tudo");
+  return AGENT_SCOPES.some(([key]) => key === value) ? value : "tudo";
+}
+
+function agentScopeEpics() {
+  try {
+    const value = JSON.parse(pref("agentes.epicos", "[]"));
+    return Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function agentScopeControl() {
+  const current = agentScope();
+  return AGENT_SCOPES.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao",
+    "aria-pressed": String(key === current),
+    onclick: () => { setPref("agentes.recorte", key); render(); } }, label));
+}
+
+function filterAgents(items, scope, epics = []) {
+  if (scope === "trabalho") return items.filter((agent) => agent.frente && !agent.frente.pessoal);
+  if (scope === "pessoal") return items.filter((agent) => !agent.frente || agent.frente.pessoal);
+  if (scope === "epicos") return items.filter((agent) => agent.frente && agent.frente.cadeia.some((id) => epics.includes(id)));
+  return items;
+}
+
 function panelHeader(title, action = null) {
   const close = h("button", { class: "botao-icone discreto", type: "button", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"));
   return h("div", { class: "painel-topo" }, h("h2", { id: "painel-titulo", tabindex: "-1" }, title),
@@ -2760,6 +2791,51 @@ const VIEWS = {
         loose.length ? [h("h2", {}, "Sem épico"), h("div", { class: "cards" }, loose.map(card))] : null);
     },
   },
+  agentes: {
+    titulo: "Agentes",
+    descricao: "Agentes $n com frente, provedores, achados e lembretes, pelo recorte escolhido.",
+    icone: "usuario",
+    opcoes() {
+      const recorte = agentScope();
+      const epics = effectiveState().tarefas.filter((t) => t.nivel === "epico" && !CLOSED.includes(t.papel));
+      const chosen = agentScopeEpics();
+      return [
+        recorte === "epicos" ? h("select", { "aria-label": "Épicos do recorte", multiple: true, size: String(Math.min(4, Math.max(2, epics.length))),
+          onchange: (e) => { setPref("agentes.epicos", JSON.stringify([...e.target.selectedOptions].map((o) => o.value))); render(); } },
+          epics.map((epic) => h("option", { value: epic.id, selected: chosen.includes(epic.id) }, (epic.numero ? `@${epic.numero} ` : "") + epic.titulo))) : null,
+        switchInput("Incluir concluídos", pref("agentes.concluidos", "0") === "1",
+          (e) => { setPref("agentes.concluidos", e.target.checked ? "1" : "0"); render(); }),
+      ];
+    },
+    async render() {
+      const recorte = agentScope();
+      let data;
+      try {
+        data = await api("/api/agentes" + (pref("agentes.concluidos", "0") === "1" ? "?concluidos=1" : ""));
+      } catch (error) {
+        return emptyState("Agentes indisponíveis", error.message === "Indisponível na cópia estática"
+          ? "A lista de agentes aparece só no painel local do Tasks." : error.message);
+      }
+      if (app.agentesRecorteRegistrado !== recorte) {  // uma contagem por abertura ou troca de recorte
+        app.agentesRecorteRegistrado = recorte;
+        postAgent({ acao: "lista", recorte }).catch(() => {});
+      }
+      const rows = filterAgents(data.agentes || [], recorte, agentScopeEpics());
+      app.contagem = rows.length;
+      if (!rows.length) return emptyState("Nenhum agente neste recorte", "Os agentes aparecem aqui quando um chat trabalha numa tarefa.");
+      return h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item" },
+        h("div", { class: "agente-item-topo" },
+          h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
+            onclick: () => openAgent(agent.chave, "lista") }, agent.referencia),
+          h("span", {}, agent.provedores.map(agentName).join(" + ") || "—"),
+          agent.estado && agent.estado !== "ativo" ? h("span", { class: "selo neutro" }, agent.estado) : null,
+          agent.ultima_atividade ? h("span", { class: "vazio", title: when(agent.ultima_atividade) }, agentAgo(agent.ultima_atividade)) : null,
+          agent.frente?.pessoal ? h("span", { class: "selo cor-pink" }, "pessoal") : null),
+        h("p", {}, agent.frente ? h("button", { class: "link", type: "button", onclick: () => openTask(agent.frente.id) },
+          (agent.frente.numero ? `@${agent.frente.numero} ` : "") + (agent.frente.titulo || agent.frente.id)) : h("span", { class: "vazio" }, "Sem frente")),
+        h("p", { class: "vazio" }, `${agent.achados_pendentes} achado(s) pendente(s) · ${agent.lembretes_aguardando} lembrete(s) aguardando entrega`))));
+    },
+  },
   prazos: {
     titulo: "Calendário",
     descricao: "Calendário e agenda das tarefas com prazo.",
@@ -3216,6 +3292,7 @@ const NAV_GROUPS = [
   { titulo: "Trabalho", visoes: ["quadro", "epicos"] },
   { titulo: "Planejamento", visoes: ["prazos", "perguntas"] },
   { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico", "metricas"] },
+  { titulo: "Agentes", visoes: ["agentes"] },  // por último: as outras visões mantêm os atalhos (#739)
 ];
 const ORDER = NAV_GROUPS.flatMap((group) => group.visoes);
 
@@ -3496,8 +3573,9 @@ async function render() {
   }
   const context = document.getElementById("contexto"), saved = document.getElementById("filtros-salvos");
   if (context) {
-    context.hidden = name !== "quadro" && name !== "metricas";
-    fill(context, name === "quadro" ? boardContextControl() : name === "metricas" ? analysisTabsControl() : []);
+    context.hidden = !["quadro", "agentes", "metricas"].includes(name);
+    fill(context, name === "quadro" ? boardContextControl() : name === "agentes" ? agentScopeControl()
+      : name === "metricas" ? analysisTabsControl() : []);
   }
   const activeRow = document.getElementById("filtros-ativos");
   if (activeRow) {
@@ -3732,7 +3810,7 @@ function showShortcuts() {
   showPanel(h("h2", {}, "Atalhos de teclado"), h("p", { class: "vazio" }, "Disponíveis quando você não estiver preenchendo um campo."),
     h("dl", { class: "atalhos" },
       h("dt", {}, h("kbd", {}, "/")), h("dd", {}, "Focar o filtro da visão"),
-      h("dt", {}, h("kbd", {}, "Alt"), " + ", h("kbd", {}, "1–8")), h("dd", {}, "Trocar de visão na ordem do menu"),
+      h("dt", {}, h("kbd", {}, "Alt"), " + ", h("kbd", {}, "1–9")), h("dd", {}, "Trocar de visão na ordem do menu"),
       h("dt", {}, h("kbd", {}, "←"), " / ", h("kbd", {}, "→"), " / ", h("kbd", {}, "↑"), " / ", h("kbd", {}, "↓")), h("dd", {}, "Trocar de visão com o foco na navegação"),
       h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última visão"),
       h("dt", {}, h("kbd", {}, "Enter"), " / ", h("kbd", {}, "Espaço")), h("dd", {}, "Abrir o card em foco"),
@@ -3751,7 +3829,7 @@ document.addEventListener("keydown", (event) => {
   if (target && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
   if (event.ctrlKey || event.metaKey) return;
   if (event.altKey) {
-    if (!event.shiftKey && /^[1-8]$/.test(event.key)) {
+    if (!event.shiftKey && /^[1-9]$/.test(event.key)) {
       event.preventDefault(); setMenuOpen(false); closePanel(false); location.hash = ORDER[Number(event.key) - 1];
     }
     return;

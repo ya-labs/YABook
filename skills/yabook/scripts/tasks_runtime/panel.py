@@ -57,7 +57,7 @@ def _agent_line(data):
 
 def _finding_line(data):
     triaged = data.get("triados") or {}
-    if not (data.get("registrados") or triaged or data.get("fichas_abertas")):
+    if not (data.get("registrados") or triaged or data.get("fichas_abertas") or data.get("visao_agentes")):
         return "nenhum"
     hours = data.get("horas_ate_triagem")
     return (f"{data.get('registrados', 0)} registrados; {sum(triaged.values())} triados "
@@ -65,7 +65,9 @@ def _finding_line(data):
             f"{triaged.get('descartado', 0)} descartados)"
             + (f", mediana de {hours} h até a triagem" if hours is not None else "")
             + (f"; ficha do agente aberta {data.get('fichas_abertas', 0)} vezes, "
-               f"{data.get('triados_pelo_quadro', 0)} triados pelo quadro" if data.get("fichas_abertas") or data.get("triados_pelo_quadro") else ""))
+               f"{data.get('triados_pelo_quadro', 0)} triados pelo quadro" if data.get("fichas_abertas") or data.get("triados_pelo_quadro") else "")
+            + (f"; visão Agentes aberta {sum(view.values())} vezes ("
+               + ", ".join(f"{name} {count}" for name, count in sorted(view.items())) + ")" if (view := data.get("visao_agentes")) else ""))
 
 
 def _board_line(board):
@@ -94,6 +96,7 @@ def build(rows):
     epics, epics_day = None, ""
     reminders, reminder_created, reminder_board = Counter(), Counter(), Counter()
     reminder_agent, findings, finding_results = Counter(), Counter(), Counter()
+    agent_view = Counter()
     delivery_hours, triage_hours = [], []
     quality, stale, stale_day = Counter(), None, ""
     for row in rows:
@@ -112,6 +115,7 @@ def build(rows):
         if day_agent.get("horas_ate_entrega") is not None:
             delivery_hours.append(day_agent["horas_ate_entrega"])
         day_findings = tasks.get("achados") or {}
+        _sum(agent_view, tasks.get("visao_agentes"))  # #739: aberturas da visão Agentes por recorte
         day_events = tasks.get("eventos") or {}  # #738: ficha aberta e triagem feita pelo quadro
         _sum(findings, {"registrados": day_findings.get("registrados"), "fichas": day_events.get("agente_ficha"),
                         "pelo_quadro": day_events.get("agente_triar_quadro")})
@@ -177,6 +181,7 @@ def build(rows):
                                                 horas_ate_entrega=_median(delivery_hours))),
                      achados=dict(registrados=findings["registrados"], triados=dict(finding_results),
                                   fichas_abertas=findings["fichas"], triados_pelo_quadro=findings["pelo_quadro"],
+                                  visao_agentes=dict(agent_view),
                                   horas_ate_triagem=_median(triage_hours))),
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],

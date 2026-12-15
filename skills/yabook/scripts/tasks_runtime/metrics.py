@@ -114,8 +114,10 @@ def _hook(records):
 
 
 def _tasks(root, machine, day):
-    acoes = Counter(item.get("acao") or "?" for item in _lines(root / "eventos" / f"{day[:7]}-{machine}.jsonl")
-                    if _day(item.get("ts")) == day)
+    day_events = [item for item in _lines(root / "eventos" / f"{day[:7]}-{machine}.jsonl") if _day(item.get("ts")) == day]
+    acoes = Counter(item.get("acao") or "?" for item in day_events)
+    # #739: recorte usado em cada abertura da visão Agentes.
+    recortes = Counter(item.get("recorte") or "tudo" for item in day_events if item.get("acao") == "agente_lista")
     minutos = sum(item.get("minutos") or 0 for item in _lines(root / "horas" / f"{day[:7]}-{machine}.jsonl")
                   if item.get("data") == day)
     rodadas = sum(1 for path in (root / "rodadas").glob(f"*/{machine}.jsonl")
@@ -128,6 +130,8 @@ def _tasks(root, machine, day):
         result["lembretes"] = lembretes
     if achados := agents.finding_counts(root, machine, day):
         result["achados"] = achados
+    if recortes:
+        result["visao_agentes"] = dict(recortes)
     return result
 
 

@@ -42,7 +42,8 @@ memória:
   há mais de 7 dias. `achados`: registrados, triados por resultado e mediana de
   horas até a triagem, pela máquina do agente; só contagens. O painel soma as
   aberturas da ficha do agente e as triagens feitas pelo quadro (`agente_ficha`,
-  `agente_triar_quadro`), para comparar com as feitas pela CLI.
+  `agente_triar_quadro`), para comparar com as feitas pela CLI. `visao_agentes`:
+  aberturas da visão Agentes por recorte (`agente_lista`).
 - `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
   (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
   por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a

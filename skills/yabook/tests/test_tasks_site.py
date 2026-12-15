@@ -240,7 +240,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
         self.assertEqual(self.evaluate("ORDER", []),
-                         ["quadro", "epicos", "prazos", "perguntas", "semana", "ficha", "historico", "metricas"])
+                         ["quadro", "epicos", "prazos", "perguntas", "semana", "ficha", "historico", "metricas", "agentes"])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
@@ -520,6 +520,19 @@ process.stdout.write(JSON.stringify(result));
             [text[0].children[0], text[1], badge.children[2].children[0], agentBadge({id: "t2"})]
         """, [dict(id="t1")])
         self.assertEqual(badge, ["$1 · ", "Codex + Claude · trabalhando", "+1", None])
+
+    def test_agent_scope_filters_by_front_personal_flag_and_epic_chain(self):
+        # #739: recorte da visão Agentes; sem frente conta como pessoal.
+        result = self.evaluate("""
+            const items = [
+              {numero: 1, frente: {pessoal: false, cadeia: ["t1", "epico-a"]}},
+              {numero: 2, frente: {pessoal: true, cadeia: ["t2"]}},
+              {numero: 3, frente: null}];
+            const ids = (list) => list.map((item) => item.numero);
+            [ids(filterAgents(items, "trabalho")), ids(filterAgents(items, "pessoal")),
+             ids(filterAgents(items, "tudo")), ids(filterAgents(items, "epicos", ["epico-a"])), ids(filterAgents(items, "epicos", []))]
+        """, [])
+        self.assertEqual(result, [[1], [2, 3], [1, 2, 3], [1], []])
 
     def test_status_age_badge_uses_column_entry_and_skips_closed_cards(self):
         rows = self.evaluate("""
