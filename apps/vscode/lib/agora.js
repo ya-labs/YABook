@@ -119,7 +119,7 @@ function demandNumber(task) {
 // ficam juntos, na posição do mais relevante deles (#705).
 function order(chats) {
   const active = (chat) => Number(chat.estado === 'trabalhando');
-  const compare = (a, b) => active(b) - active(a) || String(b.ts).localeCompare(String(a.ts));
+  const compare = (a, b) => active(b) - active(a) || Date.parse(b.ts) - Date.parse(a.ts);
   const groups = new Map();
   [...chats].sort(compare).forEach((chat, index) => {
     const identity = chat.agente_chave || chat.agente_id;

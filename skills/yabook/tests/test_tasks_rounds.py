@@ -213,6 +213,32 @@ class RoundsTest(unittest.TestCase):
             handle.write(event("task_started", later))
         self.assertEqual(rounds.chats(self.store, later)[0]["estado"], "trabalhando")
 
+    def test_codex_chat_resumes_from_history_without_writing_to_closed_task(self):
+        home = self.base / "codex"
+        conversation = "12345678-1234-1234-1234-123456789abc"
+        path = home / "sessions" / f"rollout-2026-12-10T18-40-00-{conversation}.jsonl"
+        path.parent.mkdir(parents=True)
+        environment = patch.dict(os.environ, CODEX_HOME=str(home))
+        environment.start()
+        self.addCleanup(environment.stop)
+        later = WHEN + datetime.timedelta(days=8)
+        rounds.record(self.store, "casa", self.task, "codex", conversation, "", ANSWER, WHEN)
+        closed = next(c["id"] for c in self.store.columns() if c["papel"] == "concluido")
+        self.tasks.edit(self.task, dict(coluna=closed))
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        self.assertEqual(rounds.chats(self.store, later), [])
+        self.assertEqual(rounds._moment(rounds.chats(self.store, later, hours=0)[0]["ts"]), WHEN)
+        records = [
+            dict(type="event_msg", timestamp=later.isoformat(), payload=dict(type="user_message")),
+            dict(type="event_msg", timestamp=(later + datetime.timedelta(minutes=1)).isoformat(),
+                 payload=dict(type="token_count")),
+        ]
+        path.write_text("\n".join(map(json.dumps, records)) + "\n{", encoding="utf-8")
+        chat, = rounds.chats(self.store, later + datetime.timedelta(minutes=1))
+        self.assertEqual((chat["tarefa"], chat["estado"], rounds._moment(chat["ts"])), (self.task, "terminou", later))
+        self.assertEqual(chat["resultado"], "")
+        self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)
+
     def test_chats_ignore_old_rounds_and_stale_turns(self):
         rounds.record(self.store, "casa", self.task, "claude", "velha", "", ANSWER, WHEN)
         self.assertEqual(rounds.chats(self.store, WHEN + datetime.timedelta(hours=20)), [])

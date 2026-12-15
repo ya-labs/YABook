@@ -117,3 +117,11 @@ test('chats do mesmo agente $n em Claude e Codex aparecem juntos e usam o títul
   assert.equal(agora.describe(sorted[1], NOW).label, 'Claude Conversa sem título');
   assert.equal(agora.describe(sorted[2], NOW).label, 'Claude Conversa sem título');
 });
+
+test('ordena atividade do histórico e rodadas locais pelo instante real', () => {
+  const chats = [
+    { conversa: 'codex', ts: '2026-12-15T14:05:00Z' },
+    { conversa: 'claude', ts: '2026-12-15T11:06:00-03:00' },
+  ];
+  assert.deepEqual(agora.order(chats).map((chat) => chat.conversa), ['claude', 'codex']);
+});
