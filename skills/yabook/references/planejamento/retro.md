@@ -16,7 +16,7 @@ Para preparar um rascunho local com as fontes disponíveis, execute:
 python <skill>/scripts/yabook_plan_retro.py [--gravar-rascunho]
 ```
 
-Na raiz do YABook, rode sem opções para a prévia. Com autorização de escrita,
+Na raiz do YABook, sem opções, é a prévia. Com autorização de escrita,
 `--gravar-rascunho` cria `produto/revisoes/AAAA-MM-DD-retro-rascunho.md` sem
 sobrescrever arquivos. O gerador usa a última marca, PRs integrados e
 `yabook metricas --json`. As avaliações ficam pendentes de revisão humana.
@@ -45,7 +45,7 @@ humana ficam nas métricas de sessão do Tasks.
    observado e classifique: `funciona`, `parcial`, `sem efeito` ou `sem dados`.
    Correções (`fix`) valem pela reincidência nos mesmos arquivos.
 6. Proponha no máximo três alternativas para `parcial` ou `sem efeito`, cada uma
-   com a métrica que mostrará o resultado.
+   com métrica, como mecanismo e não texto; o resto, num épico.
 
 Responda com a tabela do modelo, as propostas e a nova marca. Na prévia, não
 grave arquivos nem crie issues.

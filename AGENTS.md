@@ -150,6 +150,14 @@ Ao alterar documentação:
 - corte trechos repetidos ou genéricos que não ajudem execução, revisão ou decisão;
 - não invente fluxos, contratos ou regras que ainda não foram definidos.
 
+## Mecanismo antes de instrução
+
+Comportamento esperado do agente vira, nesta ordem: automação (o sistema faz),
+validação sobre dado estruturado (o sistema barra ou corrige) ou retirada da
+regra. Texto na skill ou aviso do hook sozinho não conta como entrega. Travas
+usam token explícito (`do`, `go`), nunca regex sobre frase livre. Base: revisão
+de 14/12/2026 e épico #746.
+
 ## Regra principal
 
 A IA deve ajudar a YA LABS a manter rastreabilidade e consistência.

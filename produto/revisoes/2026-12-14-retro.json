@@ -640,5 +640,22 @@
    ]
   }
  ],
- "propostas": []
+ "propostas": [
+  {
+   "titulo": "Exigir prova no uso real antes de integrar mudança de comportamento",
+   "issue": "ya-labs/YABook#748"
+  },
+  {
+   "titulo": "Corrigir o vínculo automático da memória usada",
+   "issue": "ya-labs/YABook#749"
+  },
+  {
+   "titulo": "Injetar menos memória por prompt",
+   "issue": "ya-labs/YABook#750"
+  },
+  {
+   "titulo": "Criar a issue já no Project e com Size num único comando",
+   "issue": "ya-labs/YABook#751"
+  }
+ ]
 }
