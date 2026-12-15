@@ -12,6 +12,7 @@ PR #390, de 03/12/2026, início da análise que originou o ciclo de métricas.
 ## Revisões
 
 - [12/12/2026](2026-12-12-retro.md): do PR #390 ao #560.
+- [14/12/2026](2026-12-14-retro.md): do PR #560 ao #742.
 
 ## Modelo
 
