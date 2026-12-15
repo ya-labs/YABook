@@ -16,6 +16,13 @@ ou integrar um PR por si só não registra uma janela nova. A repartição prese
 o tempo total da janela, inclusive quando mais de uma issue foi trabalhada no
 mesmo turno. As horas históricas ficam onde foram registradas.
 
+Conclusões como `repassada` ou `cancelada` ficam fora da estimativa
+e das métricas de entrega, com as horas preservadas na ficha. Use
+`task edit @n --coluna concluido --motivo-conclusao repassada --repassada-para "Nome"`
+para repasses. Para cancelamento, use `--motivo-conclusao cancelada`.
+O padrão é `entregue`, inclusive na leitura de cartões antigos.
+A reabertura limpa o motivo e o destinatário.
+
 Antes de iniciar, use `task calibrar sugerir --escopo dono/repo --fator escopo-claro
 --fator validacao-direta`. Escopo também aceita `projeto:<código>`. Outros fatores
 são `investigacao`, `integracao`, `qa` e `dependencia-externa`. Considere o

@@ -288,6 +288,8 @@ def build_parser():
         command.add_argument("--motivo-size")
     for command in (edit, flow):
         command.add_argument("--cobertura-size", choices=["completa", "parcial"])
+    edit.add_argument("--motivo-conclusao", choices=["entregue", "repassada", "cancelada"])
+    edit.add_argument("--repassada-para", help="Pessoa que recebeu a tarefa repassada")
     edit.add_argument("--reestimar", help="Motivo para reestimar quando o escopo mudou")
 
     split = sub.add_parser("dividir-issues", help="Tarefa com várias issues vira mãe de uma tarefa por issue")
@@ -547,7 +549,7 @@ def run(args):
         for key in ("titulo", "tipo"):
             if getattr(args, key):
                 changes[key] = getattr(args, key)
-        for key in ("destinatario", "enviada_em"):
+        for key in ("destinatario", "enviada_em", "motivo_conclusao", "repassada_para"):
             if getattr(args, key) is not None:
                 changes[key] = getattr(args, key)
         result = tasks.edit(args.id, changes, args.unset, args.append, args.revision)

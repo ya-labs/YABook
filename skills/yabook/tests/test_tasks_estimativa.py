@@ -70,6 +70,24 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual((one["quantidade"], one["minimo"], one["maximo"]), (2, 0.33, 3.0))
         self.assertEqual([(r["id"], r["size_pelas_horas"]) for r in result["fora_da_faixa"]], [("tarefa-subestimada", 2)])
 
+    def test_non_delivery_is_excluded_and_reopening_clears_the_reason(self):
+        handed = self.tasks.add("tarefa", "Análise repassada", size=2)["id"]
+        canceled = self.tasks.add("tarefa", "Trabalho cancelado", size=2)["id"]
+        self.windows(handed, 2)
+        self.windows(canceled, 2)
+        with self.assertRaisesRegex(ValueError, "--repassada-para"):
+            self.tasks.edit(handed, dict(coluna="concluido", motivo_conclusao="repassada"))
+        self.tasks.edit(handed, dict(coluna="concluido", motivo_conclusao="repassada", repassada_para="Colega"))
+        self.tasks.edit(canceled, dict(coluna="concluido", motivo_conclusao="cancelada"))
+        self.assertEqual(estimate.compare(self.store)["amostra"], [])
+        self.assertEqual(self.store.get(handed)["data"]["repassada_para"], "Colega")
+        self.tasks.edit(handed, dict(coluna="andamento"))
+        self.assertNotIn("motivo_conclusao", self.store.get(handed)["data"])
+        self.assertNotIn("repassada_para", self.store.get(handed)["data"])
+        self.tasks.edit(handed, dict(coluna="concluido"))
+        self.assertEqual(self.store.get(handed)["data"]["motivo_conclusao"], "entregue")
+        self.assertEqual(len(estimate.compare(self.store)["amostra"]), 1)
+
     def test_story_sums_its_tasks(self):
         self.tasks.add("tarefa", "História", coluna="concluido", size=3, nivel="historia")
         self.tasks.add("tarefa", "Filha", coluna="concluido", pai="tarefa-historia")

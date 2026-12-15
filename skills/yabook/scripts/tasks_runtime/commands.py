@@ -130,7 +130,7 @@ class Tasks:
     def brief(self, task, index=None):
         data = task["data"]
         keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "projeto", "demanda", "issue", "size", "rodada", "prazo", "proximo_passo", "ficha",
-                "aguardando", "aguardando_desde", "dependencias")
+                "aguardando", "aguardando_desde", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
         if data.get("tipo") == "pergunta":
@@ -372,7 +372,14 @@ class Tasks:
             if "size" in unset:
                 data.pop("size_manual", None)
             roles = self.roles()
-            if (roles.get(data.get("coluna")) == "concluido" and roles.get(task["data"].get("coluna")) != "concluido"
+            reason = data.get("motivo_conclusao", "entregue")
+            if {"motivo_conclusao", "repassada_para"} & (changes or {}).keys():
+                if roles.get(data.get("coluna")) != "concluido":
+                    raise ValueError("Motivo de conclusão exige uma coluna concluída")
+                if reason != "repassada" and "repassada_para" not in changes:
+                    data.pop("repassada_para", None)
+            delivered = reason == "entregue"
+            if (delivered and roles.get(data.get("coluna")) == "concluido" and roles.get(task["data"].get("coluna")) != "concluido"
                     and (data.get("nivel") != "epico" or "nivel" in unset)
                     and data.get("issue") and not self.merge_confirmed):
                 for ref in data["issue"]:
@@ -402,7 +409,7 @@ class Tasks:
             closing = roles.get(data["coluna"]) == "concluido" and roles.get(task["data"]["coluna"]) != "concluido"
             confirming = (changes or {}).get("cobertura_estimativa") == "completa"
             warning = None
-            if (closing and data.get("size")) or confirming:
+            if delivered and ((closing and data.get("size")) or confirming):
                 from .calibration import coverage_review
                 if warning := coverage_review(self.store, data):
                     if data.get("cobertura_estimativa") == "completa":

@@ -47,6 +47,14 @@ class FlowTest(unittest.TestCase):
             return dict(repository=dict(defaultBranchRef=dict(target=dict(history=dict(page, nodes=nodes)))))
         return run
 
+    def test_excludes_pr_linked_only_to_a_handoff(self):
+        tasks = Tasks(self.store)
+        handoff = next(item["data"]["id"] for item in self.store.list() if item["data"]["issue"] == ["org/app#10"])
+        tasks.edit(handoff, dict(coluna="concluido", motivo_conclusao="repassada", repassada_para="Colega"))
+        prs = [pr(20, "10-ajuste", [10]), pr(21, "11-entrega", [11])]
+        flow.refresh(self.store, query=self.query(prs), today=TODAY)
+        self.assertEqual(flow.summarize(self.store, today=TODAY)["entregas"], 1)
+
     def test_counts_complete_flow_and_skipped_steps(self):
         prs = [pr(20, "10-feito", [10]), pr(21, "outra-branch", [11]), pr(22, "12-x", [12], size=None),
                pr(23, "ajuste"), pr(24, "13-sem-card", [13]), pr(25, "14-y", [14], message="Merge manual"),

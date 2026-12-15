@@ -155,7 +155,9 @@ def trigger(store, cfg=None, today=None):
     from . import flow
     snapshot = flow.load(store.root).get("repos", {}).get(limits["repo"]) or {}
     after = (last.get("cobertura") or {}).get("ate_pr", 0)
-    delivered = sum(1 for row in snapshot.get("prs", []) if row["numero"] > after)
+    non_delivery = flow.non_delivery_issues(store)
+    delivered = sum(1 for row in snapshot.get("prs", []) if row["numero"] > after
+                    and not (row.get("issues") and all(ref.lower() in non_delivery for ref in row["issues"])))
     days = ((today or date.today()) - date.fromisoformat(last["data"])).days
     return dict(ultima=last["nome"], entregas=delivered, dias=days, minimo_entregas=int(limits["entregas"]),
                 minimo_dias=int(limits["dias"]), repo=limits["repo"], atualizado=snapshot.get("consultado"),
