@@ -132,6 +132,17 @@ def _cards(store):
     return {str(ref).lower() for item in store.list() for ref in item["data"].get("issue") or []}
 
 
+def non_delivery_issues(store):
+    """Issues cujas tarefas registram encerramento sem entrega."""
+    cards = store.list()
+    delivery, other = set(), set()
+    for item in cards:
+        data = item["data"]
+        refs = other if data.get("motivo_conclusao", "entregue") != "entregue" else delivery
+        refs.update(str(ref).lower() for ref in data.get("issue") or [])
+    return other - delivery
+
+
 def summarize(store, days=7, bypass=0, today=None):
     """Entregas do período com o fluxo completo e os passos pulados por tipo; bypass conta à parte."""
     snapshot = load(store.root)
@@ -139,11 +150,12 @@ def summarize(store, days=7, bypass=0, today=None):
         return None
     since = ((today or date.today()) - timedelta(days=days)).isoformat()
     cards = _cards(store)
+    non_delivery = non_delivery_issues(store)
     skipped = dict.fromkeys(STEPS + ("commit_direto",), 0)
     total = complete = 0
     for repo in snapshot["repos"].values():
         for row in repo.get("prs") or []:
-            if row["mergeado"] < since:
+            if row["mergeado"] < since or (row["issues"] and all(ref.lower() in non_delivery for ref in row["issues"])):
                 continue
             total += 1
             misses = []

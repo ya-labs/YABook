@@ -580,9 +580,18 @@ function dependencyRows(task, tasks, goTo) {
   ];
 }
 
+function completionBadge(task) {
+  if (task.papel !== "concluido") return null;
+  const label = task.motivo_conclusao === "repassada" ? `Repassada · ${task.repassada_para}`
+    : task.motivo_conclusao === "cancelada" ? "Cancelada" : "";
+  return label ? h("span", { class: "selo neutro" }, label) : null;
+}
+
 function cardMeta(task, parent, options, demand = null, tasks = []) {
   const lines = [], selos = [], avisos = [];
   if (task.size) selos.push(sizeNumber(task, true));
+  const completion = completionBadge(task);
+  if (completion) selos.push(completion);
   for (const [amount, label, symbol] of [
     [task.anexos_total, "anexo", "clipe"], [task.links_total, "link", "corrente"],
   ]) {

@@ -14,6 +14,7 @@ from .precommit_hook import find_terms, load_terms
 
 FORMAT = 1
 TIPOS = ("demanda", "projeto", "especificacao", "issue", "tarefa", "pergunta")
+MOTIVOS_CONCLUSAO = ("entregue", "repassada", "cancelada")
 PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
@@ -355,6 +356,15 @@ class TaskStore:
             raise ValueError("Tarefa sem título")
         if data.get("coluna") not in self.column_ids():
             raise ValueError("Coluna inexistente no quadro: %r" % (data.get("coluna"),))
+        reason = data.get("motivo_conclusao")
+        recipient = data.get("repassada_para")
+        if reason is not None and (reason not in MOTIVOS_CONCLUSAO or data["coluna"] not in self.column_ids("concluido")):
+            raise ValueError("Motivo de conclusão exige uma coluna concluída e um motivo válido")
+        if reason == "repassada":
+            if not isinstance(recipient, str) or not recipient.strip():
+                raise ValueError("Informe --repassada-para ao concluir como repassada")
+        elif recipient is not None:
+            raise ValueError("Destinatário só pode ser informado ao concluir como repassada")
         if "numero" in data and (not isinstance(data["numero"], int) or data["numero"] < 1):
             raise ValueError("`numero` precisa ser inteiro positivo")
         if "ordem" in data and not isinstance(data["ordem"], int):
@@ -436,6 +446,12 @@ class TaskStore:
                 data["criada"] = fmt.split_frontmatter(current)[0].get("criada", data.get("criada", stamp))
             previous = fmt.split_frontmatter(current)[0] if current else {}
             data["atualizada"] = stamp if touch or not previous.get("atualizada") else previous["atualizada"]
+            completed = self.column_ids("concluido")
+            if data.get("coluna") in completed and previous.get("coluna") not in completed:
+                data.setdefault("motivo_conclusao", "entregue")
+            elif data.get("coluna") not in completed and previous.get("coluna") in completed:
+                data.pop("motivo_conclusao", None)
+                data.pop("repassada_para", None)
             # Espera: a data nasce quando o texto aparece ou muda e some junto com ele.
             if not data.get("aguardando") or data.get("coluna") in self.column_ids("validacao"):
                 data.pop("aguardando", None)

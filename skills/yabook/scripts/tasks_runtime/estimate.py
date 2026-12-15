@@ -23,7 +23,8 @@ def excluded_machines(store):
 
 def task_hours(task, own, children, excluded, visited):
     identifier = task["id"]
-    if identifier in visited or _machine(task.get("maquina")) in excluded:
+    if (identifier in visited or _machine(task.get("maquina")) in excluded
+            or task.get("motivo_conclusao", "entregue") != "entregue"):
         return 0
     return own.get(identifier, 0) + sum(
         task_hours(child, own, children, excluded, visited | {identifier}) for child in children.get(identifier, []))
@@ -55,7 +56,8 @@ def compare(store):
 
     rows, missing_size = [], 0
     for task in data:
-        if roles.get(task["coluna"]) != "concluido" or task["tipo"] == "pergunta" or task.get("nivel") == "epico":
+        if (roles.get(task["coluna"]) != "concluido" or task["tipo"] == "pergunta"
+                or task.get("nivel") == "epico" or task.get("motivo_conclusao", "entregue") != "entregue"):
             continue
         initial = task.get("estimativa") or {}
         size = initial.get("size", task.get("size"))
