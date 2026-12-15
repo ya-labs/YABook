@@ -75,6 +75,32 @@ class BoardRemindersTest(unittest.TestCase):
         legacy = next(e for e in self.request("GET", "/api/lembretes")[1]["lembretes"] if e["id"] == plain["id"])
         self.assertNotIn("entrega", legacy)
 
+    def test_agent_sheet_reads_context_and_triages_findings_from_the_board(self):
+        # #738: ficha do agente pela chave do quadro, triagem com a regra da CLI e abertura contada.
+        from tasks_runtime import agents, events
+        data = agents.create(self.store, "claude", "casa", "chat-1", "demanda-1002")
+        agents.update(self.store, 1, finding="hook lento", impact="latência")
+        reminders.create(self.root, "casa", "Rever a janela", "agente:$1", store=self.store)
+        status, sheet = self.request("GET", "/api/agente/casa-1.json")
+        self.assertEqual(status, 200)
+        self.assertEqual((sheet["chave"], sheet["frente"]["id"], sheet["achados"][0]["texto"]),
+                         ("casa-1.json", "demanda-1002", "hook lento"))
+        self.assertEqual([item["texto"] for item in sheet["lembretes"]], ["Rever a janela"])
+        self.assertEqual(self.request("GET", "/api/agente/%241")[1]["chave"], "casa-1.json")
+        self.assertEqual(self.request("POST", "/api/agente", dict(acao="abrir", agente="casa-1.json", origem="card"))[0], 200)
+        status, error = self.request("POST", "/api/agente", dict(acao="triar", agente="casa-1.json", achado=1,
+                                                                 resultado="tarefa", motivo="vale"))
+        self.assertEqual(status, 400)
+        self.assertIn("--tarefa", error["error"])
+        status, _ = self.request("POST", "/api/agente", dict(acao="triar", agente="casa-1.json", achado=1,
+                                                             resultado="anexado", motivo="cabe na demanda", tarefa="demanda-1002"))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request("GET", "/api/agente/casa-1.json")[1]["achados"], [])
+        actions = [(e["acao"], e.get("analisado")) for e in events.read_all(self.root) if e["acao"].startswith("agente_")]
+        self.assertEqual(actions, [("agente_ficha", True), ("agente_triar_quadro", True)])
+        self.assertEqual(self.request("GET", "/api/agente/casa-9.json")[0], 400)
+        self.assertEqual(data["numero"], 1)
+
     def test_read_keeps_pending_and_conclude_from_board_is_counted(self):
         item = reminders.create(self.root, "casa", "Conferir base", "maquina:qualquer")
         self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="aviso", ids=[item["id"]]))[0], 200)

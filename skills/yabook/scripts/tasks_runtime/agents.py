@@ -57,6 +57,33 @@ def all_agents(store):
     return sorted(found, key=lambda item: (item["numero"], item.get("criado", "")))
 
 
+def by_key(store, key):
+    """Agente pela chave do quadro: o arquivo (`casa-1.json`), que distingue números repetidos, ou `$n[@máquina]`."""
+    key = str(key or "").strip()
+    if key.endswith(".json"):
+        found = next((item for item in all_agents(store) if item.get("_arquivo") == key), None)
+        if found is None:
+            raise ValueError("Agente inexistente: %s" % key)
+        return found
+    return get(store, key)
+
+
+def sheet(store, key, now=None):
+    """Ficha do agente para o quadro (#738): o contexto do `retomar`, os chats com o aviso de uso
+    concorrente e os lembretes `agente:$n` ainda não concluídos."""
+    from . import reminders
+    data = by_key(store, key)
+    ref = reference(data)
+    result = resume(store, ref)
+    chats = sorted(data.get("chats", []), key=lambda chat: chat.get("ultimo") or chat.get("desde") or "", reverse=True)
+    recent = [chat for chat in chats if _recent(chat.get("ultimo") or chat.get("desde"), now, 7200)]
+    target = "$%d" % data["numero"]
+    pending = [item for item in reminders.pending(store.root)
+               if item["destino"]["tipo"] == "agente" and item["destino"]["valor"] == target]
+    return dict(result, chave=data.get("_arquivo"), referencia=ref, chats=chats,
+                aviso_concorrente=len(recent) > 1, lembretes=sorted(pending, key=lambda item: item["criado"]))
+
+
 def reference(data):
     return "$%d@%s" % (data["numero"], _machine(data.get("maquina")))
 

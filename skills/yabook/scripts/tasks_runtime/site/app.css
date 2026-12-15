@@ -1903,6 +1903,15 @@ button.metrica-nome { text-align: left; }
 .card-agente-texto { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card-agente-mais { color: var(--texto-2); font-size: 12px; }
 .agente-numero { font-weight: 600; color: var(--cor-agente, var(--texto)); }
+.card-selos > .card-agente.clicavel { cursor: pointer; }
+.card-selos > .card-agente.clicavel:hover, .card-selos > .card-agente.clicavel:focus-visible { outline: 1px solid var(--cor-agente, var(--borda)); }
+.ficha-agente .caixa { margin-bottom: 12px; }
+.ficha-agente .caixa > p, .ficha-agente .caixa > ul { margin: 8px 16px; }
+.agente-achado { padding: 8px 0; border-top: 1px solid var(--borda-suave); }
+.agente-achado p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.agente-triagem { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.agente-triagem input[type="text"] { min-width: 0; flex: 1 1 120px; }
+.ficha-agente .aviso { color: var(--texto); background: color-mix(in srgb, var(--amarelo, #d9a400) 14%, transparent); padding: 6px 8px; border-radius: 6px; }
 .conversas-agente .conversa-agente { padding: 10px 16px; }
 .conversas-agente > header + .conversa-agente, .conversa-agente + .conversa-agente { border-top: 1px solid var(--borda); }
 .conversa-cabecalho { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
