@@ -45,6 +45,32 @@ class AgentsTest(unittest.TestCase):
             code = yabook_tasks.main(["--config", str(self.config), *argv])
         return code, json.loads("".join(call.args[0] for call in out.write.call_args_list))
 
+    def test_metrics_count_agent_deliveries_and_findings_without_text(self):
+        from tasks_runtime import metrics, panel, reminders
+        today = datetime.date.today().isoformat()
+        agents.create(self.store, "claude", "casa", "chat-1", self.epic)
+        item = reminders.create(self.root, "casa", "rever a janela secreta", "agente:$1", store=self.store)
+        for _ in range(2):  # exibir de novo não conta outra entrega
+            reminders.deliver(self.store, "casa", agent="claude", conversation="chat-1", agent_id=1)
+        with patch.object(reminders, "_now", return_value=WHEN - datetime.timedelta(days=30)):
+            reminders.create(self.root, "casa", "esquecido", "agente:$1", store=self.store)
+        counts = reminders.counts(self.root, "casa", today)["agente"]
+        self.assertEqual((counts["entregues"], counts["sem_entrega_7_dias"]), (1, 1))
+        agents.update(self.store, 1, finding="achado secreto")
+        agents.update(self.store, 1, finding="outro")
+        agents.triage(self.store, 1, 1, "descartado", "já resolvido")
+        found = agents.finding_counts(self.root, "casa", today)
+        self.assertEqual((found["registrados"], found["triados"]), (2, dict(descartado=1)))
+        self.assertIsNone(agents.finding_counts(self.root, "trabalho", today))
+        day = metrics._tasks(self.root, "casa", today)
+        summary = panel.build([dict(dia=today, maquina="casa", tarefas=day)])
+        self.assertEqual(summary["tarefas"]["lembretes"]["agente"]["entregues"], 1)
+        self.assertEqual(summary["tarefas"]["achados"]["triados"], dict(descartado=1))
+        text = json.dumps(day, ensure_ascii=False) + panel.render(summary)
+        self.assertIn("1 descartados", text)
+        self.assertNotIn("secret", text)
+        self.assertEqual(item["destino"]["valor"], "$1")
+
     def test_same_number_on_two_machines_keeps_chat_ownership(self):
         home = agents.create(self.store, "claude", "casa", "home", self.epic, WHEN)
         work = {**home, "_arquivo": "trabalho-1.json", "maquina": "trabalho",

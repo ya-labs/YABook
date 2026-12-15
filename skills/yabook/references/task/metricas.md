@@ -37,7 +37,10 @@ memória:
   elegíveis por estado do contexto (em dia, ausente, fora do padrão, sem data,
   desatualizado), só no resumo de hoje. `lembretes`: criados por origem
   (agente ou pedido), exibidos no destino, concluídos, mediana de horas até a
-  conclusão e concluídos em até 2 dias da primeira exibição; só contagens.
+  conclusão e concluídos em até 2 dias da primeira exibição; em `agente`, os
+  `agente:$n` entregues no chat, mediana de horas até a entrega e os sem entrega
+  há mais de 7 dias. `achados`: registrados, triados por resultado e mediana de
+  horas até a triagem, pela máquina do agente; só contagens.
 - `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
   (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
   por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a

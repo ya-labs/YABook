@@ -243,7 +243,7 @@ def record_shown(root, machine, items, to=None):
 
     `to` diz em qual chat foi entregue (agente `$n`, provedor e conversa) e grava a primeira entrega,
     mesmo que o quadro já tenha exibido o lembrete (#730)."""
-    events = _events(root)
+    events = list(_events(root))  # gerador: é percorrido duas vezes
     seen = {e["id"] for e in events if e["evento"] == "exibido" and e.get("maquina") == _machine(machine)}
     delivered = {e["id"] for e in events if e["evento"] in ("entregue", "exibido") and e.get("para")}
     when = _now().isoformat(timespec="seconds")
@@ -270,12 +270,25 @@ def line(item, store=None):
 
 
 def counts(root, machine, day):
-    """Só contagens do dia nesta máquina: criados por origem, exibidos, concluídos e horas até a conclusão."""
+    """Só contagens do dia nesta máquina: criados por origem, exibidos, concluídos e horas até a conclusão;
+    nos de agente (#733), entregas no chat, horas até a entrega e os sem entrega há mais de 7 dias."""
     own, created, shown, done, hours, board = _machine(machine), {}, 0, 0, [], {}
+    delivered, to_delivery = 0, []
     items = state(root)
-    for event in _events(root):
+    events = list(_events(root))  # gerador: é percorrido duas vezes
+    first = {}
+    for event in events:  # primeira entrega de cada lembrete, em qualquer máquina
+        if event["evento"] in ("entregue", "exibido") and event.get("para"):
+            first.setdefault(event["id"], event)
+    for event in events:
         if event.get("maquina") != own or str(event.get("ts", ""))[:10] != day:
             continue
+        if event.get("para") and first.get(event["id"]) is event:
+            delivered += 1
+            start = (items.get(event["id"]) or {}).get("criado")
+            if start:
+                delta = datetime.datetime.fromisoformat(event["ts"]) - datetime.datetime.fromisoformat(start)
+                to_delivery.append(round(max(delta.total_seconds(), 0) / 3600, 1))
         if event["evento"] == "criado":
             created[event.get("origem") or "pedido"] = created.get(event.get("origem") or "pedido", 0) + 1
         elif event["evento"] == "exibido":
@@ -291,11 +304,17 @@ def counts(root, machine, day):
             if start:
                 delta = datetime.datetime.fromisoformat(event["ts"]) - datetime.datetime.fromisoformat(start)
                 hours.append(round(max(delta.total_seconds(), 0) / 3600, 1))
-    if not (created or shown or done or board):
+    limit = (datetime.date.fromisoformat(day) - datetime.timedelta(days=7)).isoformat()
+    stale = sum(1 for item in items.values() if item["destino"]["tipo"] == "agente"
+                and item["destino"]["valor"].startswith("$") and not item["concluido"]
+                and not item.get("entregue_a") and item.get("maquina") == own and item["criado"][:10] < limit)
+    if not (created or shown or done or board or delivered or stale):
         return None
     return dict(criados=created, exibidos=shown, concluidos=done, quadro=board,
                 horas_ate_conclusao=sorted(hours)[len(hours) // 2] if hours else None,
-                concluidos_ate_2_dias=sum(1 for value in hours if value <= 48))
+                concluidos_ate_2_dias=sum(1 for value in hours if value <= 48),
+                agente=dict(entregues=delivered, sem_entrega_7_dias=stale,
+                            horas_ate_entrega=sorted(to_delivery)[len(to_delivery) // 2] if to_delivery else None))
 
 
 def chain_ids(store, identifier):

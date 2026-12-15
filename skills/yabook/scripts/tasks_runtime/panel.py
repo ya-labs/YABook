@@ -31,13 +31,39 @@ def _rate(part, whole):
     return round(part / whole, 2) if whole else None
 
 
+def _median(values):
+    """Mediana das medianas diárias: aproximação estável para o período."""
+    return sorted(values)[len(values) // 2] if values else None
+
+
 def _reminder_line(data):
     created = data.get("criados") or {}
     if not (created or data.get("exibidos") or data.get("concluidos") or data.get("quadro")):
         return "nenhum"
     return (f"{created.get('pedido', 0)} criados por pedido, {created.get('agente', 0)} pelo agente; "
             f"{data.get('exibidos', 0)} exibidos no destino, {data.get('concluidos', 0)} concluídos "
-            f"({data.get('concluidos_ate_2_dias', 0)} em até 2 dias)" + _board_line(data.get("quadro") or {}))
+            f"({data.get('concluidos_ate_2_dias', 0)} em até 2 dias)" + _board_line(data.get("quadro") or {})
+            + _agent_line(data.get("agente") or {}))
+
+
+def _agent_line(data):
+    if not (data.get("entregues") or data.get("sem_entrega_7_dias")):
+        return ""
+    hours = data.get("horas_ate_entrega")
+    return (f"; por agente: {data.get('entregues', 0)} entregues no chat"
+            + (f" (mediana {hours} h)" if hours is not None else "")
+            + f", {data.get('sem_entrega_7_dias', 0)} sem entrega há mais de 7 dias")
+
+
+def _finding_line(data):
+    triaged = data.get("triados") or {}
+    if not (data.get("registrados") or triaged):
+        return "nenhum"
+    hours = data.get("horas_ate_triagem")
+    return (f"{data.get('registrados', 0)} registrados; {sum(triaged.values())} triados "
+            f"({triaged.get('tarefa', 0)} viraram tarefa, {triaged.get('anexado', 0)} anexados, "
+            f"{triaged.get('descartado', 0)} descartados)"
+            + (f", mediana de {hours} h até a triagem" if hours is not None else ""))
 
 
 def _board_line(board):
@@ -65,6 +91,8 @@ def build(rows):
     commands = Counter()
     epics, epics_day = None, ""
     reminders, reminder_created, reminder_board = Counter(), Counter(), Counter()
+    reminder_agent, findings, finding_results = Counter(), Counter(), Counter()
+    delivery_hours, triage_hours = [], []
     quality, stale, stale_day = Counter(), None, ""
     for row in rows:
         tasks = row.get("tarefas") or {}
@@ -75,6 +103,17 @@ def build(rows):
         _sum(reminder_created, day_reminders.get("criados"))
         _sum(reminders, {key: day_reminders.get(key) for key in ("exibidos", "concluidos", "concluidos_ate_2_dias")})
         _sum(reminder_board, day_reminders.get("quadro"))
+        day_agent = day_reminders.get("agente") or {}
+        _sum(reminder_agent, {"entregues": day_agent.get("entregues")})
+        if day_agent.get("sem_entrega_7_dias") is not None and (row.get("dia") or "") >= epics_day:
+            reminder_agent["sem_entrega_7_dias"] = day_agent["sem_entrega_7_dias"]  # estado: vale o dia mais recente
+        if day_agent.get("horas_ate_entrega") is not None:
+            delivery_hours.append(day_agent["horas_ate_entrega"])
+        day_findings = tasks.get("achados") or {}
+        _sum(findings, {"registrados": day_findings.get("registrados")})
+        _sum(finding_results, day_findings.get("triados"))
+        if day_findings.get("horas_ate_triagem") is not None:
+            triage_hours.append(day_findings["horas_ate_triagem"])
         minutes += tasks.get("minutos") or 0
         rounds += tasks.get("rodadas") or 0
         hook = row.get("hook") or {}
@@ -128,7 +167,12 @@ def build(rows):
                      lembretes=dict(criados=dict(reminder_created), exibidos=reminders["exibidos"],
                                     concluidos=reminders["concluidos"],
                                     concluidos_ate_2_dias=reminders["concluidos_ate_2_dias"],
-                                    quadro=dict(reminder_board))),
+                                    quadro=dict(reminder_board),
+                                    agente=dict(entregues=reminder_agent["entregues"],
+                                                sem_entrega_7_dias=reminder_agent["sem_entrega_7_dias"],
+                                                horas_ate_entrega=_median(delivery_hours))),
+                     achados=dict(registrados=findings["registrados"], triados=dict(finding_results),
+                                  horas_ate_triagem=_median(triage_hours))),
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],
                      taxa_de_uso=_rate(memory["usados"], memory["injetados"]),
@@ -238,6 +282,7 @@ def render(panel):
         f"- Anexos, anotações, links e reestimativas: {origin}.",
         f"- Épicos com contexto: {_epic_line(tasks['epicos_contexto'])}.",
         f"- Lembretes: {_reminder_line(tasks.get('lembretes') or {})}.",
+        f"- Achados dos agentes: {_finding_line(tasks.get('achados') or {})}.",
         "",
         "**Memória**",
         f"- {memory['prompts']} prompts, {memory['prompts_com_memoria']} com memória; "

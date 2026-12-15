@@ -226,6 +226,30 @@ def pending_findings(store, number=None):
     return sorted(found, key=lambda item: item.get("ts", ""))
 
 
+def finding_counts(root, machine, day):
+    """Contagens do dia dos achados dos agentes desta máquina (#733): registrados, triados por resultado e
+    horas até a triagem. Só números; o texto dos achados não entra nas métricas."""
+    own, registered, results, hours = _machine(machine), 0, {}, []
+    for data in all_agents(type("Raiz", (), {"root": root})):
+        if _machine(data.get("maquina")) != own:
+            continue
+        for item in _numbered(data.get("achados", [])):
+            if str(item.get("ts", ""))[:10] == day:
+                registered += 1
+            triaged = item.get("triagem") or {}
+            if str(triaged.get("ts", ""))[:10] == day:
+                results[triaged["resultado"]] = results.get(triaged["resultado"], 0) + 1
+                try:
+                    delta = datetime.datetime.fromisoformat(triaged["ts"]) - datetime.datetime.fromisoformat(item["ts"])
+                    hours.append(round(max(delta.total_seconds(), 0) / 3600, 1))
+                except (KeyError, ValueError):
+                    pass
+    if not (registered or results):
+        return None
+    return dict(registrados=registered, triados=results,
+                horas_ate_triagem=sorted(hours)[len(hours) // 2] if hours else None)
+
+
 def listing(store, include_all=False):
     items = [item for item in all_agents(store) if include_all or item.get("estado") == "ativo"]
     counts = {}
