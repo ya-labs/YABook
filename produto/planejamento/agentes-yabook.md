@@ -37,7 +37,9 @@ reexplicar o contexto, e enxergar no Tasks qual agente trabalha em quê.
 
 ## Entregas
 
-### Agora — identidade e retomada (épico #692)
+Toda a parte de agentes fica no épico #692, ciclo a ciclo.
+
+### Agora — identidade e retomada
 
 1. **Registro de agentes** (#693). `$n` no backend do Tasks com vínculo
    `{provedor, máquina, id}`; criar, vincular, trocar de chat e concluir; uma
@@ -53,15 +55,21 @@ reexplicar o contexto, e enxergar no Tasks qual agente trabalha em quê.
 4. **Painel Agora** (#705). A extensão do VS Code agrupa os chats por `$n`.
 5. **Achados** (#729). Origem, impacto, destino e triagem pela pessoa.
 
+### Visão Agentes
+
+1. **Selo no card** (#737). `$n` com os provedores da conversa no card e no
+   painel da tarefa.
+2. **Ficha do agente** (#738). Frente, tarefas recentes, achados pendentes com
+   triagem, chats e lembretes, aberta pelo selo.
+3. **Lista global** (#739). Agentes ativos com recorte Pessoal, Trabalho, Tudo
+   ou épicos, pela frente do agente; Pessoal segue a regra do quadro (marca
+   `pessoal` ou sem demanda e projeto na cadeia).
+
 ### Depois
 
-- **Visão Agentes.** Selo no card, ficha do agente e lista global respeitando o
-  recorte.
 - **Kanban.** Backlog para ideias, Pronto para dev com contexto e dependências
   resolvidas, esperas e repasses recolhidos com motivo e prazo. Exige migrar o
   estado das tarefas existentes.
-- **Avisos.** A base de lembretes e o sino já existem (#609, #610); falta o que
-  depende dos lembretes por agente.
 
 ### Futuro (não aprovado)
 

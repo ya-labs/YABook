@@ -326,23 +326,48 @@ function taskChats(task) {
   return (app.conversas || {})[task.id] || [];
 }
 
-// "Claude · trabalhando há 2 min"; com outras conversas na mesma tarefa, "+1".
+// `$n` da conversa (#737): rótulo com a máquina quando o número se repete entre máquinas.
+function agentRef(chat) {
+  return chat.agente_rotulo || (chat.agente_id ? `$${chat.agente_id}` : "");
+}
+
+// Chave do agente da conversa; sem `$n`, a própria conversa.
+function agentKey(chat) {
+  return chat.agente_chave || agentRef(chat) || `${chat.agente}:${chat.conversa}`;
+}
+
+// Conversas agrupadas por agente, na ordem do servidor (trabalhando primeiro), com os provedores de cada um.
+function chatAgents(chats) {
+  const groups = [];
+  for (const chat of chats) {
+    const key = agentKey(chat);
+    let group = groups.find((item) => item.chave === key);
+    if (!group) groups.push(group = { chave: key, ref: agentRef(chat), chat, provedores: [] });
+    const name = agentName(chat.agente);
+    if (!group.provedores.includes(name)) group.provedores.push(name);
+  }
+  return groups;
+}
+
+// "$1 · Claude + Codex · trabalhando há 2 min"; com outros agentes na mesma tarefa, "+1".
 function agentBadge(task) {
   const chats = taskChats(task);
   if (!chats.length) return null;
-  const chat = chats[0];  // o servidor põe as que estão trabalhando primeiro
+  const groups = chatAgents(chats);
+  const { chat, ref, provedores } = groups[0];  // o servidor põe as que estão trabalhando primeiro
   const timed = chat.estado === "trabalhando" || chat.estado === "terminou";
-  const title = chats.map((c) => [`${agentName(c.agente)} · ${agentState(c)} ${agentAgo(chatSince(c))}`.trim(),
+  const title = chats.map((c) => [`${[agentRef(c), agentName(c.agente)].filter(Boolean).join(" · ")} · ${agentState(c)} ${agentAgo(chatSince(c))}`.trim(),
     c.titulo_chat, c.resultado, c.proxima_etapa ? "Próxima etapa: " + c.proxima_etapa : null].filter(Boolean).join("\n")).join("\n\n");
   return h("span", { class: `card-agente ${stateClass(chat.estado)}`, title, role: "img", "aria-label": title },
     h("span", { class: "agente-ponto", "aria-hidden": "true" }),
-    h("span", { class: "card-agente-texto" }, `${agentName(chat.agente)} · ${agentState(chat)}`,
+    h("span", { class: "card-agente-texto" }, ref ? h("strong", { class: "agente-numero" }, ref + " · ") : null,
+      `${provedores.join(" + ")} · ${agentState(chat)}`,
       timed ? [" ", h("span", { "data-agente-ts": chatSince(chat) }, agentAgo(chatSince(chat)))] : null),
-    chats.length > 1 ? h("span", { class: "card-agente-mais" }, `+${chats.length - 1}`) : null);
+    groups.length > 1 ? h("span", { class: "card-agente-mais" }, `+${groups.length - 1}`) : null);
 }
 
 function activityKey(conversas) {
-  return JSON.stringify(Object.entries(conversas || {}).map(([id, chats]) => [id, chats.map((c) => [c.agente, c.conversa, c.estado, c.ts, c.aguardando])]));
+  return JSON.stringify(Object.entries(conversas || {}).map(([id, chats]) => [id, chats.map((c) => [c.agente, c.conversa, c.estado, c.ts, c.aguardando, agentRef(c)])]));
 }
 
 // Busca a atividade; redesenha só quando ela mudou e ninguém está editando.
@@ -390,6 +415,7 @@ function chatsSection(task, detail) {
       return h("div", { class: "conversa-agente" },
         h("div", { class: "conversa-cabecalho " + stateClass(chat.vivo?.estado) },
           h("span", { class: "agente-ponto", "aria-hidden": "true" }),
+          chat.vivo && agentRef(chat.vivo) ? h("strong", { class: "agente-numero" }, agentRef(chat.vivo)) : null,
           h("strong", {}, agentName(chat.agente)),
           h("span", {}, chat.vivo ? agentState(chat.vivo) : "trabalhou"),
           ts ? h("span", { class: "vazio", "data-agente-ts": ts, title: when(ts) }, agentAgo(ts)) : null,
