@@ -177,6 +177,11 @@ class Board:
     def resume(self, identifier):
         return dict(texto=rounds.resume_text(self.store, self.store.get(identifier)["data"]))
 
+    def agent_list(self, include_done=False):
+        """Visão Agentes (#739)."""
+        from . import agents
+        return dict(agentes=agents.board_list(self.store, include_done))
+
     def agent(self, key):
         """Ficha do agente `$n` (#738), pela chave do quadro."""
         from . import agents
@@ -371,6 +376,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 return self._send(HTTPStatus.OK, self.board.resume(unquote(url.path[len("/api/retomar/"):])))
+            if url.path == "/api/agentes":
+                return self._send(HTTPStatus.OK, self.board.agent_list(query.get("concluidos") == "1"))
             if url.path.startswith("/api/agente/"):
                 return self._send(HTTPStatus.OK, self.board.agent(unquote(url.path[len("/api/agente/"):])))
             if url.path.startswith("/api/tarefa/"):

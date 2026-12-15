@@ -101,6 +101,29 @@ class BoardRemindersTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/agente/casa-9.json")[0], 400)
         self.assertEqual(data["numero"], 1)
 
+    def test_agent_list_follows_the_front_scope_and_counts_openings_by_scope(self):
+        # #739: Trabalho pela demanda ou projeto da frente, Pessoal pelo restante, épicos pela cadeia.
+        from tasks_runtime import agents, events
+        tasks = Tasks(self.store, self.cfg)
+        child = tasks.add("tarefa", "Filha do épico", pai="projeto-9001", coluna="andamento")["id"]
+        own = tasks.add("tarefa", "Estudo próprio", coluna="andamento")["id"]
+        agents.create(self.store, "claude", "trabalho", "chat-1", child)
+        agents.create(self.store, "codex", "trabalho", "chat-2", own)
+        agents.update(self.store, 1, finding="ver o cache")
+        reminders.create(self.root, "trabalho", "Rever", "agente:$2", store=self.store)
+        items = {item["numero"]: item for item in self.request("GET", "/api/agentes")[1]["agentes"]}
+        self.assertEqual((items[1]["frente"]["pessoal"], items[2]["frente"]["pessoal"]), (False, True))
+        self.assertIn("projeto-9001", items[1]["frente"]["cadeia"])
+        self.assertEqual((items[1]["achados_pendentes"], items[2]["lembretes_aguardando"]), (1, 1))
+        self.assertEqual(items[2]["provedores"], ["codex"])
+        agents.update(self.store, 2, conclude=True)  # concluído só com a opção
+        self.assertEqual([item["numero"] for item in self.request("GET", "/api/agentes")[1]["agentes"]], [1])
+        self.assertEqual(len(self.request("GET", "/api/agentes?concluidos=1")[1]["agentes"]), 2)
+        self.request("POST", "/api/agente", dict(acao="lista", recorte="trabalho"))
+        self.request("POST", "/api/agente", dict(acao="lista", recorte="inventado"))
+        recortes = [e.get("recorte") for e in events.read_all(self.root) if e["acao"] == "agente_lista"]
+        self.assertEqual(recortes, ["trabalho", "tudo"])
+
     def test_read_keeps_pending_and_conclude_from_board_is_counted(self):
         item = reminders.create(self.root, "casa", "Conferir base", "maquina:qualquer")
         self.assertEqual(self.request("POST", "/api/lembretes", dict(acao="aviso", ids=[item["id"]]))[0], 200)
