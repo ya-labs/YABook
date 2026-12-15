@@ -358,7 +358,11 @@ function agentBadge(task) {
   const timed = chat.estado === "trabalhando" || chat.estado === "terminou";
   const title = chats.map((c) => [`${[agentRef(c), agentName(c.agente)].filter(Boolean).join(" · ")} · ${agentState(c)} ${agentAgo(chatSince(c))}`.trim(),
     c.titulo_chat, c.resultado, c.proxima_etapa ? "Próxima etapa: " + c.proxima_etapa : null].filter(Boolean).join("\n")).join("\n\n");
-  return h("span", { class: `card-agente ${stateClass(chat.estado)}`, title, role: "img", "aria-label": title },
+  const key = chat.agente_chave || (chat.agente_id ? `$${chat.agente_id}` : null);
+  const open = key && !SNAPSHOT ? (e) => { e.stopPropagation(); openAgent(key, "card"); } : null;
+  return h("span", { class: `card-agente ${stateClass(chat.estado)}` + (open ? " clicavel" : ""), title: open ? title + "\n\nClique para abrir a ficha do agente" : title,
+    role: open ? "button" : "img", tabindex: open ? "0" : null, "aria-label": title, onclick: open,
+    onkeydown: open ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(e); } } : null },
     h("span", { class: "agente-ponto", "aria-hidden": "true" }),
     h("span", { class: "card-agente-texto" }, ref ? h("strong", { class: "agente-numero" }, ref + " · ") : null,
       `${provedores.join(" + ")} · ${agentState(chat)}`,
@@ -415,7 +419,9 @@ function chatsSection(task, detail) {
       return h("div", { class: "conversa-agente" },
         h("div", { class: "conversa-cabecalho " + stateClass(chat.vivo?.estado) },
           h("span", { class: "agente-ponto", "aria-hidden": "true" }),
-          chat.vivo && agentRef(chat.vivo) ? h("strong", { class: "agente-numero" }, agentRef(chat.vivo)) : null,
+          chat.vivo && agentRef(chat.vivo) ? (SNAPSHOT ? h("strong", { class: "agente-numero" }, agentRef(chat.vivo))
+            : h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
+              onclick: () => openAgent(chat.vivo.agente_chave || `$${chat.vivo.agente_id}`, "tarefa") }, agentRef(chat.vivo))) : null,
           h("strong", {}, agentName(chat.agente)),
           h("span", {}, chat.vivo ? agentState(chat.vivo) : "trabalhou"),
           ts ? h("span", { class: "vazio", "data-agente-ts": ts, title: when(ts) }, agentAgo(ts)) : null,
@@ -1680,6 +1686,82 @@ function openReminders(fromBell) {
         : emptyState("Nenhum lembrete pendente", "Os lembretes desta máquina, das tarefas, dos épicos e dos agentes aparecem aqui."),
       h("div", { class: "lembretes-notificacao" }, notificationControl())));
   if (fromBell) focusPanel();
+}
+
+// Ficha do agente (#738): frente, tarefas recentes, chats, achados pendentes com triagem e lembretes.
+async function openAgent(key, origin = "") {
+  app.painelLembretes = false;
+  app.painelTarefa = null;
+  const panel = document.getElementById("painel");
+  const request = beginPanel();
+  fill(panel, panelHeader("Carregando agente…"), h("div", { class: "painel-corpo" }, loadingState()));
+  focusPanel();
+  let data;
+  try {
+    data = await api("/api/agente/" + encodeURIComponent(key));
+    postAgent({ acao: "abrir", agente: data.chave || key, origem: origin }).catch(() => {});
+  } catch (error) {
+    if (request === app.painelRequest) fill(panel, panelHeader("Agente"), h("div", { class: "painel-corpo" }, emptyState("Agente indisponível", error.message)));
+    return;
+  }
+  if (request !== app.painelRequest) return;
+  const agent = data.agente || {};
+  const taskLink = (item) => item ? h("button", { class: "link", type: "button", onclick: () => openTask(item.id) },
+    (item.numero ? `@${item.numero} ` : "") + (item.titulo || item.id)) : "—";
+  const front = data.frente;
+  const reminders = (app.lembretes || []).filter((item) => item.agente?.numero === agent.numero);
+  fill(panel, panelHeader([h("span", { class: "agente-numero" }, `$${agent.numero}`), " · ", front ? front.titulo : "Agente"]),
+    h("div", { class: "painel-corpo ficha-agente" },
+      h("section", { class: "caixa" }, h("header", {}, icon("tarefa"), h("h3", {}, "Frente")),
+        h("p", {}, taskLink(front), agent.estado && agent.estado !== "ativo" ? ` · ${agent.estado}` : ""),
+        front?.proximo_passo ? h("p", { class: "vazio" }, "Próximo passo: " + front.proximo_passo) : null,
+        front?.registro?.length ? h("ul", { class: "agente-registro" }, front.registro.map((line) => h("li", {}, line.replace(/^- /, "")))) : null),
+      data.tarefas_recentes?.length ? h("section", { class: "caixa" }, h("header", {}, icon("historico"), h("h3", {}, "Tarefas recentes")),
+        h("ul", {}, data.tarefas_recentes.map((item) => h("li", {}, taskLink(item))))) : null,
+      h("section", { class: "caixa" }, h("header", {}, icon("usuario"), h("h3", {}, "Chats")),
+        data.aviso_concorrente ? h("p", { class: "aviso" }, "Mais de um chat usou este agente nas últimas 2 horas.") : null,
+        (data.chats || []).length ? h("ul", {}, data.chats.map((chat) => h("li", {}, h("strong", {}, agentName(chat.provedor)),
+          ` · ${chat.maquina || "?"}`, chat.ultimo || chat.desde ? h("span", { class: "vazio", title: when(chat.ultimo || chat.desde) }, " · " + agentAgo(chat.ultimo || chat.desde)) : null)))
+          : h("p", { class: "vazio" }, "Nenhum chat vinculado.")),
+      h("section", { class: "caixa" }, h("header", {}, icon("alerta"), h("h3", {}, `Achados pendentes (${(data.achados || []).length})`)),
+        (data.achados || []).length ? h("ul", { class: "agente-achados" }, data.achados.map((item) => findingEntry(data.chave || key, item)))
+          : h("p", { class: "vazio" }, "Nenhum achado esperando triagem.")),
+      h("section", { class: "caixa" }, h("header", {}, icon("sino"), h("h3", {}, `Lembretes (${reminders.length})`)),
+        reminders.length ? h("ul", { class: "lembretes-lista" }, reminders.map((item) => reminderEntry(item, { compact: true })))
+          : h("p", { class: "vazio" }, "Nenhum lembrete para este agente."))));
+}
+
+async function postAgent(body) {
+  const response = await fetch("/api/agente", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+// Achado com a triagem da pessoa: resultado e motivo; tarefa e anexado pedem o item (@n).
+function findingEntry(key, item) {
+  const meta = [item.impacto ? "impacto: " + item.impacto : null, item.destino ? "destino: " + item.destino : null,
+    item.por ? `por $${item.por}` : null, item.ts ? when(item.ts) : null].filter(Boolean).join(" · ");
+  const result = h("select", { "aria-label": "Resultado da triagem" },
+    h("option", { value: "tarefa" }, "virou tarefa"), h("option", { value: "anexado" }, "anexado a um item"), h("option", { value: "descartado" }, "descartado"));
+  const target = h("input", { type: "text", placeholder: "@n", "aria-label": "Item que recebeu o achado", size: "6" });
+  const reason = h("input", { type: "text", placeholder: "Motivo", "aria-label": "Motivo da triagem" });
+  const triage = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await postAgent({ acao: "triar", agente: key, achado: item.id, resultado: result.value, motivo: reason.value, tarefa: target.value || null });
+      announce("Achado triado");
+      openAgent(key);
+    } catch (error) {
+      button.disabled = false;
+      announce("Falha na triagem: " + error.message);
+    }
+  };
+  return h("li", { class: "agente-achado" }, h("p", {}, `#${item.id} `, item.texto), meta ? h("p", { class: "vazio" }, meta) : null,
+    SNAPSHOT || !TOKEN ? null : h("div", { class: "agente-triagem" }, result, target, reason,
+      h("button", { class: "botao pequeno", type: "button", onclick: triage }, "Triar")));
 }
 
 function panelHeader(title, action = null) {

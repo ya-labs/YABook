@@ -34,6 +34,26 @@ class TermsFound(ValueError):
         self.hits = hits
 
 
+def agent_action(board, body):
+    """Ficha do agente (#738): `abrir` conta a abertura; `triar` registra a decisão da pessoa sobre um achado,
+    com a mesma regra de `task agente triar`. Os eventos entram analisados: são ações da própria pessoa."""
+    from . import agents, events
+    if not isinstance(body, dict) or body.get("acao") not in ("abrir", "triar"):
+        raise ValueError("Ação de agente inválida")
+    data = agents.by_key(board.store, body.get("agente"))
+    machine = board.cfg.get("machine")
+    if body["acao"] == "abrir":
+        events.record(board.store.root, machine, "quadro", "agente_ficha", analisado=True,
+                      alvo=data["numero"], origem_abertura=body.get("origem") or None)
+        return dict(registrado=True)
+    task = board.store.resolve(body["tarefa"]) if body.get("tarefa") else None
+    with board.store.lock():
+        result = agents.triage(board.store, agents.reference(data), str(body.get("achado") or ""),
+                               body.get("resultado"), body.get("motivo"), task)
+    events.record(board.store.root, machine, "quadro", "agente_triar_quadro", analisado=True, alvo=data["numero"])
+    return result
+
+
 def handle(board, path, body):
     """Despachante de escrita registrado no servidor."""
     if path == "/api/memorias":
@@ -58,6 +78,8 @@ def handle(board, path, body):
             return HTTPStatus.OK, mark(board.store.root, machine, str(body.get("id") or ""), channel="quadro")
         return HTTPStatus.OK, reminders.board_event(board.store.root, machine, action,
                                                     [str(i) for i in body.get("ids") or []])
+    if path == "/api/agente":
+        return HTTPStatus.OK, agent_action(board, body)
     if path == "/api/filtros":
         from . import saved_filters
         return HTTPStatus.OK, saved_filters.handle(board.store, body)

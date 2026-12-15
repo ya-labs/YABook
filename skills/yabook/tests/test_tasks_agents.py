@@ -62,12 +62,17 @@ class AgentsTest(unittest.TestCase):
         found = agents.finding_counts(self.root, "casa", today)
         self.assertEqual((found["registrados"], found["triados"]), (2, dict(descartado=1)))
         self.assertIsNone(agents.finding_counts(self.root, "trabalho", today))
+        from tasks_runtime import events  # #738: ficha aberta e triagem pelo quadro
+        events.record(self.root, "casa", "quadro", "agente_ficha", analisado=True, alvo=1)
+        events.record(self.root, "casa", "quadro", "agente_triar_quadro", analisado=True, alvo=1)
         day = metrics._tasks(self.root, "casa", today)
         summary = panel.build([dict(dia=today, maquina="casa", tarefas=day)])
+        self.assertEqual((summary["tarefas"]["achados"]["fichas_abertas"], summary["tarefas"]["achados"]["triados_pelo_quadro"]), (1, 1))
         self.assertEqual(summary["tarefas"]["lembretes"]["agente"]["entregues"], 1)
         self.assertEqual(summary["tarefas"]["achados"]["triados"], dict(descartado=1))
         text = json.dumps(day, ensure_ascii=False) + panel.render(summary)
         self.assertIn("1 descartados", text)
+        self.assertIn("ficha do agente aberta 1 vezes, 1 triados pelo quadro", text)
         self.assertNotIn("secret", text)
         self.assertEqual(item["destino"]["valor"], "$1")
 
