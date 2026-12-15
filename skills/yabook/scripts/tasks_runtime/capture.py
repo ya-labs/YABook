@@ -78,9 +78,12 @@ def active(store, session):
     return candidate
 
 
-def chosen(store, session):
-    """Tarefa escolhida pela própria sessão, sem a sugestão da máquina; épico não conta."""
-    candidate = _read(_session_file(store, session), {}).get("ativa")
+def chosen(store, session, *, include_epic=False):
+    """Escolha da própria sessão, sem a sugestão da máquina."""
+    state = _read(_session_file(store, session), {})
+    candidate = state.get("ativa")
+    if include_epic:
+        return candidate or state.get("epico")
     if candidate and store.exists(candidate) and store.get(candidate)["data"].get("nivel") == "epico":
         return None
     return candidate

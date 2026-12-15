@@ -1279,10 +1279,12 @@ def tasks_issue_flow(event, session):
             for repo, number in created:
                 # Só a escolha desta conversa: a sugestão da máquina pode ser de outra conversa paralela.
                 active = capture.chosen(store, session)
+                context = active or capture.chosen(store, session, include_epic=True)
                 ref = f"{repo}#{number}"
                 cache = {}
                 try:
-                    issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active, single=single)
+                    issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active, single=single,
+                                                session_context=context)
                 except ValueError as error:
                     notice = f"YABook Tasks: {ref}: {error}"
                     continue
@@ -1291,6 +1293,9 @@ def tasks_issue_flow(event, session):
                     notice = f"YABook Tasks: não foi possível consultar ou vincular a issue {ref}."
                     continue
                 notice = f"YABook Tasks: {ref} vinculada à tarefa @{task['data']['numero']}."
+                if cache.get("sem_pai_sessao"):
+                    notice += (f" A tarefa @{task['data']['numero']} ficou sem épico. "
+                               f"Indique a história com task edit @{task['data']['numero']} --pai <história>.")
                 if cache.get("duplicadas"):
                     notice += (" Tarefas abertas com o mesmo escopo: " + ", ".join(cache["duplicadas"]) +
                                "; vincule a certa com task edit --issue e arquive o card novo.")
@@ -1321,15 +1326,20 @@ def tasks_issue_flow(event, session):
             ref = cwd and issueflow.ref_from_branch(cwd, branch)
             if ref:
                 active = capture.chosen(store, session)
+                context = active or capture.chosen(store, session, include_epic=True)
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
-                created = None
+                created, cache = None, {}
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
-                    created = issueflow.create_from_issue(store, tasks_cfg, ref, active=active)
+                    created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active,
+                                                         session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
                 notice = " ".join((result or {}).get(key, "") for key in ("aviso_retroativo", "aviso_estimativa")).strip()
                 if created:
                     notice = ("YABook Tasks: tarefa %s criada a partir da issue %s e ativa na sessão. %s"
                               % (created, ref, notice)).strip()
+                if created and cache.get("sem_pai_sessao"):
+                    number = store.get(created)["data"]["numero"]
+                    notice += f" A tarefa @{number} ficou sem épico. Indique a história com task edit @{number} --pai <história>."
                 if result:  # completa Size e parentesco sem esperar a rede
                     parent = store.get(result["id"])["data"].get("pai")
                     if parent and (created or parent == active):

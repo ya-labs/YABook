@@ -299,6 +299,41 @@ class IssueFlowTest(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(state="OPEN", headRefName="12-agenda")), "")
             self.assertIsNone(issueflow.merged_pr(self.repo, 30))
 
+    def test_hook_inherits_story_of_repository_under_session_epic_and_reopens_it(self):
+        epic = self.tasks.add("tarefa", "Épico do produto", nivel="epico")["id"]
+        story = self.tasks.add("tarefa", "História do app", pai=epic)["id"]
+        other = self.tasks.add("tarefa", "História de outro repositório", pai=epic)["id"]
+        self.tasks.add("issue", "Issue anterior do app", pai=story, issue=["org/app#16"])
+        self.tasks.add("issue", "Issue de outro repositório", pai=other, issue=["org/other#16"])
+        self.tasks.edit(story, dict(coluna="concluido"))
+        capture.set_active(self.store, "s1", epic)
+        event = dict(cwd=str(self.repo), tool_name="Bash", tool_input=dict(command="gh issue create --title Nova"),
+                     tool_response=dict(stdout="https://github.com/org/app/issues/19"))
+        with patch.object(hook, "spawn_background"), patch.object(issueflow, "_gh_json", return_value=dict(title="Nova issue")):
+            notice = hook.tasks_issue_flow(event, "s1")
+        task = issueflow.find(self.store, "org/app#19")["data"]
+        self.assertEqual((task["pai"], task["nivel"], task["coluna"]), (story, "tarefa", "backlog"))
+        self.assertEqual(self.store.get(story)["data"]["coluna"], "andamento")
+        self.assertNotIn("sem épico", notice)
+
+    def test_hook_warns_when_multiple_stories_match_and_prefers_an_explicit_session_story(self):
+        epic = self.tasks.add("tarefa", "Épico do produto", nivel="epico")["id"]
+        stories = [self.tasks.add("tarefa", f"História {number}", pai=epic)["id"] for number in (16, 17)]
+        for number, story in zip((16, 17), stories):
+            self.tasks.add("issue", f"Issue anterior {number}", pai=story, issue=[f"org/app#{number}"])
+        capture.set_active(self.store, "s1", epic)
+        event = dict(cwd=str(self.repo), tool_name="Bash", tool_input=dict(command="gh issue create --title Nova"),
+                     tool_response=dict(stdout="https://github.com/org/app/issues/19"))
+        with patch.object(hook, "spawn_background"), patch.object(issueflow, "_gh_json", return_value=dict(title="Nova issue")):
+            notice = hook.tasks_issue_flow(event, "s1")
+            self.assertIn("ficou sem épico", notice)
+            self.assertIn("task edit @", notice)
+            capture.set_active(self.store, "s1", stories[0])
+            event["tool_response"]["stdout"] = "https://github.com/org/app/issues/20"
+            hook.tasks_issue_flow(event, "s1")
+        self.assertNotIn("pai", issueflow.find(self.store, "org/app#19")["data"])
+        self.assertEqual(issueflow.find(self.store, "org/app#20")["data"]["pai"], stories[0])
+
     def test_hook_creates_one_backlog_task_without_changing_focus_then_branch_advances_it(self):
         self.tasks.edit("issue-agenda", dict(nivel="epico"))
         self.tasks.start("issue-agenda", self.root / "local" / "ativa.json")

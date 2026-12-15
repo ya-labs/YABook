@@ -13,6 +13,7 @@ import subprocess
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from . import tree
 from .commands import Tasks
 from .precommit_hook import find_terms
 from .store import Conflict, atomic_write, now
@@ -241,6 +242,25 @@ def _linkable_active(data):
     return data.get("nivel") != "epico" and data["tipo"] not in ("projeto", "especificacao")
 
 
+def _session_story(data, index, roles, repository):
+    chain = tree.chain(data, index)
+    story = next((item for item in chain if item.get("nivel") == "historia"), None)
+    if story and roles.get(story["coluna"]) != "arquivado":
+        return story
+    epic = next((item for item in chain if item.get("nivel") == "epico"), None)
+    if not epic:
+        return None
+    candidates = set()
+    for item in index.values():
+        parent = index.get(item.get("pai"))
+        if (not parent or parent.get("nivel") != "historia" or parent.get("pai") != epic["id"]
+                or roles.get(parent["coluna"]) == "arquivado"):
+            continue
+        if any(ref.rsplit("#", 1)[0].casefold() == repository.casefold() for ref in item.get("issue", [])):
+            candidates.add(parent["id"])
+    return index[next(iter(candidates))] if len(candidates) == 1 else None
+
+
 def _similar_titles(entries, title, limit=3):
     wanted = _scope_text(title)
     found = []
@@ -252,15 +272,17 @@ def _similar_titles(entries, title, limit=3):
     return [f"@{entry['data'].get('numero')}" for _, entry in sorted(found, key=lambda item: -item[0])[:limit]]
 
 
-def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False):
+def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False, session_context=None):
     """Cria a tarefa no Backlog, abaixo da tarefa do épico para uma subissue.
 
     A ordem é: marcador de origem; tarefa ativa equivalente ou, com `single` (o comando criou uma issue só),
-    a tarefa ativa aberta sem issue que não seja épico, projeto nem especificação; `active` é a escolha da
+    a tarefa ativa aberta sem issue que não seja agrupadora, projeto nem especificação; `active` é a escolha da
     própria conversa, nunca a sugestão da máquina; a única tarefa aberta sem issue de
     mesmo título ou descrição. Com várias, cria o card e deixa as candidatas em cache["duplicadas"]; sem
     nenhuma, avisa as de título parecido em cache["parecidas"], sem vincular sozinho. A tarefa ativa que não
-    recebeu a issue fica em cache["ativa"]."""
+    recebeu a issue fica em cache["ativa"]. O pai explícito ou do GitHub prevalece.
+    Para um card novo sem pai explícito, a história da sessão ou a única história do
+    repositório dentro do épico da sessão define o vínculo."""
     if cache is None:
         cache = {}
     if not _ISSUE_REF.fullmatch(ref or "") or find(store, ref, cache=cache):
@@ -277,8 +299,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False)
     parent = None if reuse else issue_parent(store, owner, name, number)
     fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
     if parent:
-        parent_data = parent["data"]
-        fields.update(pai=parent_data["id"])
+        fields["pai"] = parent["data"]["id"]
     with store.lock():
         if find(store, ref, cache=cache) or (canonical != ref and find(store, canonical, cache=cache)):
             return None
@@ -297,19 +318,18 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False)
             tasks.edit(data["id"], {"issue": [canonical]}, expected_revision=origin["revision"])
             return None
         entries = store.list()
-        if active:
-            origin = next((entry for entry in entries if entry["data"]["id"] == active), None)
-            if origin and _reusable(tasks, origin["data"]):
-                data = origin["data"]
-                number = f"@{data.get('numero')}"
-                if (child and child[1] == number and not parent
-                        and data.get("nivel") in ("epico", "historia")):
-                    fields["pai"] = active
-                elif not child and not parent and (_same_scope(data, info["title"], fields["descricao"])
-                                                   or single and _linkable_active(data)):
-                    tasks.edit(active, {"issue": [canonical]}, expected_revision=origin["revision"])
+        index = tree.index_of(entries)
+        origin = index.get(active, {})
+        if origin and _reusable(tasks, origin):
+            number = f"@{origin.get('numero')}"
+            if child and child[1] == number and not parent and origin.get("nivel") in ("epico", "historia"):
+                fields["pai"] = active
+            elif not child and not parent:
+                if (_same_scope(origin, info["title"], fields["descricao"])
+                        or single and _linkable_active(origin) and origin.get("nivel") != "historia"):
+                    tasks.edit(active, {"issue": [canonical]})
                     return None
-                elif not child and not parent:
+                if origin.get("nivel") not in ("epico", "historia"):
                     cache["ativa"] = number
         if not child and not parent:
             matches = [entry for entry in entries if entry["data"]["id"] != active and _reusable(tasks, entry["data"])
@@ -321,7 +341,20 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False)
             if not matches:
                 candidates = [entry for entry in entries if entry["data"]["id"] != active and _reusable(tasks, entry["data"])]
                 cache["parecidas"] = _similar_titles(candidates, info["title"])
-        return tasks.add("issue", info["title"], **fields)["id"]
+        roles = tasks.roles()
+        inherited = None
+        context = index.get(session_context)
+        if not child and not fields.get("pai") and context:
+            inherited = _session_story(context, index, roles, repository)
+            if inherited:
+                fields["pai"] = inherited["id"]
+            elif any(item.get("nivel") in ("epico", "historia") for item in tree.chain(context, index)):
+                cache["sem_pai_sessao"] = True
+        created = tasks.add("issue", info["title"], **fields)["id"]
+        if inherited and roles.get(inherited["coluna"]) == "concluido":
+            tasks.edit(inherited["id"], {"coluna": tasks.first_column("ativo")},
+                       append="Retorno após conclusão: nova tarefa de issue vinculada à história.")
+        return created
 
 
 def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", terminal=False):
