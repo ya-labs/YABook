@@ -507,6 +507,20 @@ process.stdout.write(JSON.stringify(result));
         """, [dict(id="espera", size=3, papel="ativo", aguardando="Solicitante", aguardando_desde="2026-12-02")])
         self.assertEqual(rows, [["size-numero size-3", "card-espera longa"]])
 
+    def test_agent_badge_groups_providers_of_the_same_agent(self):
+        # #737: o mesmo `$1` no Claude e no Codex é um selo só; outro agente na tarefa vira "+1".
+        badge = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            app.conversas = { t1: [
+              {agente: "codex", conversa: "b", agente_id: 1, agente_chave: "casa-1.json", estado: "trabalhando", ts: "2026-12-14T10:00:00"},
+              {agente: "claude", conversa: "a", agente_id: 1, agente_chave: "casa-1.json", estado: "terminou", ts: "2026-12-14T09:00:00"},
+              {agente: "claude", conversa: "c", agente_id: 2, agente_chave: "casa-2.json", estado: "terminou", ts: "2026-12-14T08:00:00"}] };
+            const badge = agentBadge(tasks[0]);
+            const text = badge.children[1].children;
+            [text[0].children[0], text[1], badge.children[2].children[0], agentBadge({id: "t2"})]
+        """, [dict(id="t1")])
+        self.assertEqual(badge, ["$1 · ", "Codex + Claude · trabalhando", "+1", None])
+
     def test_status_age_badge_uses_column_entry_and_skips_closed_cards(self):
         rows = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, attrs, children});

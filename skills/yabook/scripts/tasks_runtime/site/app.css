@@ -1902,6 +1902,7 @@ button.metrica-nome { text-align: left; }
 }
 .card-agente-texto { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card-agente-mais { color: var(--texto-2); font-size: 12px; }
+.agente-numero { font-weight: 600; color: var(--cor-agente, var(--texto)); }
 .conversas-agente .conversa-agente { padding: 10px 16px; }
 .conversas-agente > header + .conversa-agente, .conversa-agente + .conversa-agente { border-top: 1px solid var(--borda); }
 .conversa-cabecalho { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
