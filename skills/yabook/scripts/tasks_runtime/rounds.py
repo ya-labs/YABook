@@ -45,12 +45,12 @@ def _lines(path, tail=TAIL_BYTES):
         with open(path, "rb") as handle:
             handle.seek(0, 2)
             size = handle.tell()
-            handle.seek(max(0, size - tail))
+            handle.seek(0 if tail is None else max(0, size - tail))
             data = handle.read().decode("utf-8", errors="replace")
     except OSError:
         return []
     rows = data.splitlines()
-    return rows[1:] if size > tail else rows  # A primeira linha pode ter sido cortada.
+    return rows[1:] if tail is not None and size > tail else rows  # A primeira linha pode ter sido cortada.
 
 
 def _records(path, tail=TAIL_BYTES):
@@ -235,16 +235,16 @@ def _claude_recent_reply(transcript, since, now):
 
 
 def chats(store, now=None, hours=12):
-    """Conversas de agente recentes: última rodada de cada uma e se há turno em andamento.
+    """Última rodada de cada conversa e turno em andamento. Com hours=0, inclui todo o histórico.
 
     Estado: trabalhando, precisa de você, aguardando outra pessoa ou terminou.
     """
     now = now or datetime.datetime.now().astimezone()
-    since = now - datetime.timedelta(hours=hours)
+    since = now - datetime.timedelta(hours=hours or 24 * 7)
     root = Path(store.root)
     found = {}
     for path in (root / "rodadas").glob("*/*.jsonl"):
-        for item in _records(path, 8192)[-3:]:
+        for item in (_records(path, 8192)[-3:] if hours else _records(path, None)):
             moment = _moment(item["ts"])
             key = (item.get("agente"), item.get("conversa"))
             if moment and (key not in found or moment > _moment(found[key]["ts"])):
@@ -301,7 +301,7 @@ def chats(store, now=None, hours=12):
             if reply and reply > moment:
                 moment = reply
                 entry.update(ts=reply.isoformat(), resultado="", proxima_etapa="")
-        if key not in working and moment < since:
+        if hours and key not in working and moment < since:
             continue
         epic = index.get(entry.get("epico"), {})
         if not epic and task.get("nivel") == "epico":

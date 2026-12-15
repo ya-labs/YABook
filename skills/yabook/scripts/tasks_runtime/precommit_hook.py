@@ -32,9 +32,9 @@ def _git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True).stdout
 
 
-def staged_hits(terms):
+def staged_hits(terms, git=_git):
     hits, current = [], None
-    diff = _git("diff", "--cached", "-U0", "--no-color", "--diff-filter=ACMR")
+    diff = git("diff", "--cached", "-U0", "--no-color", "--diff-filter=ACMR")
     for line in diff.splitlines():
         if line.startswith("+++ "):
             current = line[6:] if line.startswith("+++ b/") else line[4:]

@@ -6,6 +6,7 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 const release = require('./releases');
 const updater = require('./extension-updater');
+const { acquire } = require('./update-lock');
 
 const execute = promisify(execFile);
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -23,7 +24,7 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
     // A extensão carregada identifica a versão no perfil atual sem consultar o perfil padrão pela CLI.
     if (release.versionParts(loadedVersion)) {
       const plan = release.plan(loadedVersion, await listReleases());
-      if (['atualizada', 'versao_local_mais_recente'].includes(plan.status)) return plan;
+      if (['atualizada', 'versao_local_mais_recente'].includes(plan.status)) return { ...plan, loadedVersion };
     }
     return { status: 'revisao', reason: 'Confirme o perfil padrão do VS Code antes de atualizar a extensão' };
   }
@@ -31,12 +32,8 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
   const backupDir = path.join(home, '.local', 'share', 'yabook', 'backups', 'vscode');
   await fs.mkdir(lockDir, { recursive: true });
   const lockPath = path.join(lockDir, 'extension-update.lock');
-  let lock;
-  try { lock = await fs.open(lockPath, 'wx'); }
-  catch (error) {
-    if (error.code === 'EEXIST') return { status: 'revisao', reason: 'Atualização em andamento ou trava pendente' };
-    throw error;
-  }
+  const unlock = await acquire(python, lockPath);
+  if (!unlock) return { status: 'revisao', reason: 'Atualização em andamento' };
   let temporary;
   const files = new Set();
   try {
@@ -98,14 +95,13 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
       result.version = result.version || installedVersion;
       result.reloadRequired = true;
     }
-    return result;
+    return { ...result, loadedVersion, installedVersion: result.reloadRequired ? result.version : installedVersion };
   } finally {
     if (temporary) {
       for (const file of files) await fs.unlink(file).catch(() => {});
       await fs.rmdir(temporary).catch(() => {});
     }
-    await lock.close();
-    await fs.unlink(lockPath);
+    await unlock();
   }
 }
 

@@ -258,6 +258,7 @@ def publish(vault, paths=None, message=None):
             current = {p: digest((vault.root / p).read_bytes().hex()) if (vault.root / p).exists() else None for p in receipt["paths"]}
             if current != receipt.get("files"):
                 raise ValueError("Arquivos aprovados mudaram antes do commit; revisar publicação")
+            vault.validate(vault._snapshot())
             try:
                 git(vault.root, "add", "--", *receipt["paths"])
             except ValueError:

@@ -10,7 +10,7 @@ const tasksLib = require('./lib/tasks');
 const agoraLib = require('./lib/agora');
 const reviewLib = require('./lib/review');
 const syncLib = require('./lib/sync');
-const { SyncTree } = require('./lib/sync-tree');
+const { SyncTree, LABELS: syncLabels, STATUS: syncStatuses } = require('./lib/sync-tree');
 const { createMemoryPanel } = require('./lib/memory-panel');
 const { createMemoryService, MemoryTree } = require('./lib/memory-view');
 const { createTasksService, CREATE_TYPES } = require('./lib/tasks-service');
@@ -199,10 +199,10 @@ class AgoraTree {
   }
 
   async getChildren(node) {
-    if (node) return [];
+    if (node) return node.archivedChats || [];
     let chats;
     try {
-      chats = (await this.service().cli('conversas')).conversas || [];
+      chats = (await this.service().cli('conversas', '--horas', '0')).conversas || [];
     } catch (error) {
       const failed = new vscode.TreeItem('Conversas indisponíveis', vscode.TreeItemCollapsibleState.None);
       failed.description = String(error.message || error).slice(0, 80);
@@ -223,12 +223,15 @@ class AgoraTree {
     }
     const { visible, hidden } = agoraLib.filterChats(chats, demands, hide);
     if (!chats.length) {
-      const empty = new vscode.TreeItem('Nenhuma conversa recente', vscode.TreeItemCollapsibleState.None);
+      const empty = new vscode.TreeItem('Nenhuma conversa', vscode.TreeItemCollapsibleState.None);
       empty.iconPath = new vscode.ThemeIcon('circle-slash');
       return [empty];
     }
     const seen = this.completions.get();
-    const items = agoraLib.order(visible).map((chat) => {
+    const items = [];
+    const archived = [];
+    const now = Date.now();
+    for (const chat of agoraLib.order(visible)) {
       const view = agoraLib.describe(chat, Date.now(), seen);
       const item = new vscode.TreeItem(view.label, vscode.TreeItemCollapsibleState.None);
       item.description = view.description;
@@ -243,8 +246,17 @@ class AgoraTree {
       const uri = agoraLib.conversationUri(chat, vscode.env.uriScheme);
       if (uri) item.command = { command: 'yabook.agora.conversa', title: 'Abrir conversa', arguments: [chat] };
       else if (view.task) item.command = { command: 'yabook.agora.abrir', title: 'Abrir a tarefa no site', arguments: [item] };
-      return item;
-    });
+      item.id = JSON.stringify([chat.agente, chat.conversa]);
+      const expired = chat.estado !== 'trabalhando' && now - Date.parse(chat.ts) > 7 * 86400000;
+      (expired ? archived : items).push(item);
+    }
+    if (archived.length) {
+      const section = new vscode.TreeItem('Arquivados', vscode.TreeItemCollapsibleState.Collapsed);
+      section.id = 'yabook-agora-archived';
+      section.archivedChats = archived;
+      section.description = String(archived.length);
+      items.push(section);
+    }
     if (hidden) {
       const caption = hidden === 1 ? '1 chamado oculto' : `${hidden} chamados ocultos`;
       items.push(new vscode.TreeItem(caption, vscode.TreeItemCollapsibleState.None));
@@ -654,7 +666,7 @@ function activate(context) {
     }
   };
   const syncStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-  syncStatus.command = 'yabook.sync.executar';
+  syncStatus.command = 'yabook.sincronizacao.focus';
   // Status bar: tarefa ativa e próximo passo; o sync só aparece em erro ou andamento (detalhe no tooltip).
   const syncInfo = { syncing: false, problem: false, detail: '' };
   let activeCard = null;
@@ -687,8 +699,7 @@ function activate(context) {
       syncInfo.syncing = entries.some((entry) => entry.status === 'sincronizando');
       syncInfo.problem = entries.some((entry) => ['erro', 'revisao'].includes(entry.status));
       syncInfo.detail = Object.entries(state).map(([name, entry]) => {
-        const reason = entry.error || entry.result?.detail?.reason;
-        return `${name}: ${entry.status}${reason ? ` (${reason})` : ''}`;
+        return `${syncLabels[name]} · ${syncStatuses[entry.status]}`;
       }).join('\n');
       renderStatus();
       const updated = state.extensao?.result?.detail;
@@ -736,6 +747,7 @@ function activate(context) {
     await syncInitial;
   };
   context.subscriptions.push(syncStatus, syncTree.changed,
+    vscode.window.registerTreeDataProvider('yabook.sincronizacao', syncTree),
     memoryTree.changed, vscode.window.registerTreeDataProvider('yabook.memoria', memoryTree),
     vscode.commands.registerCommand('yabook.memoria.buscar', async () => {
       const query = await vscode.window.showInputBox({ prompt: 'Buscar na memória' });
@@ -853,6 +865,13 @@ function activate(context) {
         }
       } catch (error) {
         vscode.window.showErrorMessage(`YABook: alteração de status: ${error.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('yabook.sync.corrigir', async (item) => {
+      const prompt = syncTree.repairPrompt(item?.component);
+      if (prompt) {
+        await vscode.env.clipboard.writeText(prompt);
+        vscode.window.showInformationMessage('Prompt copiado');
       }
     }),
     vscode.commands.registerCommand('yabook.sync.executar', () => runSync()),

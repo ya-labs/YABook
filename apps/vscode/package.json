@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.16.3",
+  "version": "0.17.0",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -21,6 +21,7 @@
   ],
   "contributes": {
     "commands": [
+      { "command": "yabook.sync.corrigir", "title": "Corrigir com IA", "icon": "$(wrench)" },
       { "command": "yabook.tarefa.buscar", "title": "Buscar tarefas", "category": "YABook", "icon": "$(search)" },
       { "command": "yabook.tasks.reiniciar", "title": "Reiniciar o quadro", "category": "YABook" },
       { "command": "yabook.tarefa.criar", "title": "Criar tarefa", "category": "YABook", "icon": "$(add)" },
@@ -44,7 +45,7 @@
       },
       {
         "command": "yabook.sync.componente",
-        "title": "Sincronizar componente",
+        "title": "Tentar novamente",
         "category": "YABook",
         "icon": "$(sync)"
       },
@@ -219,6 +220,7 @@
     ],
     "menus": {
       "commandPalette": [
+        { "command": "yabook.sync.corrigir", "when": "false" },
         { "command": "yabook.agora.abrirNaCentral", "when": "false" },
         { "command": "yabook.agora.abrir", "when": "false" },
         { "command": "yabook.agora.conversa", "when": "false" },
@@ -247,6 +249,7 @@
         }
       ],
       "view/title": [
+        { "command": "yabook.sync.executar", "when": "view == yabook.sincronizacao", "group": "navigation" },
         { "command": "yabook.agora.ocultarChamados", "when": "view == yabook.agora && !yabook.agora.ocultarChamados", "group": "navigation@1" },
         { "command": "yabook.agora.mostrarChamados", "when": "view == yabook.agora && yabook.agora.ocultarChamados", "group": "navigation@1" },
         { "command": "yabook.agora.atualizar", "when": "view == yabook.agora", "group": "navigation@0" },
@@ -312,6 +315,8 @@
         }
       ],
       "view/item/context": [
+        { "command": "yabook.sync.componente", "when": "view == yabook.sincronizacao && viewItem =~ /^sync-(component|failed)$/", "group": "inline" },
+        { "command": "yabook.sync.corrigir", "when": "view == yabook.sincronizacao && viewItem == sync-failed", "group": "inline" },
         {
           "command": "yabook.agora.abrirNaCentral",
           "when": "view == yabook.agora && viewItem == conversa-com-chamado"
@@ -354,6 +359,7 @@
     "views": {
       "yabook": [
         { "id": "yabook.agora", "name": "Agora" },
+        { "id": "yabook.sincronizacao", "name": "Sincronização" },
         { "id": "yabook.memoria", "name": "Memória" },
         {
           "id": "yabook.tarefa",

@@ -109,7 +109,12 @@ function createCoordinator(services, onChange = () => {}) {
       update(name, { status: 'sincronizando' });
       const promise = Promise.resolve().then(() => services[name]()).then(
         (result) => update(name, { status: result.status, result }),
-        (error) => update(name, { status: 'erro', error: String(error.message || error) }),
+        (error) => {
+          let output;
+          try { output = JSON.parse(error.stdout); } catch { output = {}; }
+          const code = ['conflito', 'validacao'].includes(output?.codigo) ? output.codigo : 'indisponivel';
+          update(name, { status: 'erro', error: code });
+        },
       ).then(() => ({ ...state[name] }));
       return [name, promise];
     }));
