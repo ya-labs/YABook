@@ -20,6 +20,8 @@ test('painel apresenta componentes e registra apenas metadados no histórico', a
   assert.equal(JSON.stringify(saved).includes('conteúdo privado'), false);
   tree.observe({ memoria: entry });
   assert.equal(tree.history.length, 1);
+  assert.match(tree.repairPrompt("memoria"), /Memória/);
+  assert.doesNotMatch(tree.repairPrompt("memoria"), /conteúdo privado/);
 });
 
 test('painel sinaliza modo offline e necessidade de recarga por componente', () => {
@@ -34,7 +36,7 @@ test('painel sinaliza modo offline e necessidade de recarga por componente', () 
   }), storage);
   const items = tree.getChildren();
   assert.equal(items[1].description, 'Atualizado · recarregar');
-  assert.equal(items[3].description, 'Erro · offline');
+  assert.equal(items[3].description, 'Não foi possível sincronizar · offline');
   assert.equal(items[2].description, 'Não verificado');
   assert.equal(items[0].description, 'Versão local mais recente');
 });

@@ -98,6 +98,20 @@ class RoundsTest(unittest.TestCase):
         rounds.record(self.store, "trabalho", self.task, "codex", "b", "", "Depois.", WHEN + datetime.timedelta(hours=1))
         self.assertEqual(rounds.latest(self.store, self.task)["maquina"], "trabalho")
 
+    def test_history_keeps_old_chat_and_deduplicates_on_resume(self):
+        rounds.record(self.store, "casa", self.task, "claude", "antiga", "", "Primeiro.", WHEN)
+        for offset in range(1, 5):
+            rounds.record(self.store, "casa", self.task, "codex", "outra", "", "Outra.",
+                          WHEN + datetime.timedelta(minutes=offset))
+        now = WHEN + datetime.timedelta(days=8)
+        self.assertEqual(rounds.chats(self.store, now=now), [])
+        history = rounds.chats(self.store, now=now, hours=0)
+        self.assertEqual({chat["conversa"] for chat in history}, {"antiga", "outra"})
+        rounds.record(self.store, "trabalho", self.task, "claude", "antiga", "", "Retomei.", now)
+        history = rounds.chats(self.store, now=now, hours=0)
+        self.assertEqual([chat["conversa"] for chat in history], ["antiga", "outra"])
+        self.assertEqual(history[0]["ts"], now.isoformat())
+
     def test_closed_task_chat_recovers_recent_claude_reply_without_a_round(self):
         transcript = self.root / "chat.jsonl"
         later = WHEN + datetime.timedelta(hours=20)

@@ -51,7 +51,7 @@ def schedule(cfg, config_path=None):
     return True
 
 
-def _drain(store, local, repository):
+def _drain(store, local, repository, confidential=None):
     delay_index = 0
     while True:
         request = _read(local, REQUEST)
@@ -67,7 +67,7 @@ def _drain(store, local, repository):
 
         report("sincronizando")
         try:
-            sync(store.root, repository=repository)
+            sync(store.root, repository=repository, confidential=confidential)
         except SyncConflict:
             report("revisao")
             return request
@@ -80,13 +80,13 @@ def _drain(store, local, repository):
             delay_index = 0
 
 
-def work(store, repository):
+def work(store, repository, confidential=None):
     local = store.root / "local"
     while True:
         with (local / "sync-worker.lock").open("a+", encoding="utf-8") as stream:
             try:
                 with file_lock(stream, blocking=False):
-                    done = _drain(store, local, repository)
+                    done = _drain(store, local, repository, confidential)
             except BlockingIOError:
                 return
         # Cobre um pedido publicado enquanto o processo anterior soltava a trava.

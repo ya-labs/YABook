@@ -209,6 +209,38 @@ class CliAndSyncTest(unittest.TestCase):
             code = yabook_tasks.main(["--config", str(config), *argv])
         return code, json.loads(out.getvalue())
 
+    def test_sync_protects_round_and_publishes_independent_changes(self):
+        terms = self.base / "terms.txt"
+        terms.write_text("TermoReservado\n", encoding="utf-8")
+        self.git(self.work, "config", "yabook.terms", str(terms))
+        confidential = self.base / "confidential"
+        confidential.mkdir()
+        log = self.work / "rodadas" / "tarefa-exemplo" / "trabalho.jsonl"
+        log.parent.mkdir(parents=True)
+        round_data = dict(ts="2026-12-15T11:00:00-03:00", resultado="TermoReservado no resultado",
+                          proxima_etapa="Aguardar validação")
+        log.write_text(json.dumps(round_data) + "\n", encoding="utf-8")
+        (self.work / "independente.txt").write_text("Alteração independente\n", encoding="utf-8")
+        self.assertTrue(sync(self.work, confidential=str(confidential))["pushed"])
+        self.git(self.home, "pull", "--ff-only")
+        shared = json.loads((self.home / log.relative_to(self.work)).read_text(encoding="utf-8"))
+        self.assertTrue(shared["resultado"].startswith("confidencial:rodada-"))
+        self.assertEqual(shared["proxima_etapa"], round_data["proxima_etapa"])
+        self.assertTrue((self.home / "independente.txt").is_file())
+        retained, = (confidential / "tarefas" / "rodadas").glob("*.json")
+        self.assertEqual(json.loads(retained.read_text(encoding="utf-8"))["resultado"], round_data["resultado"])
+
+    def test_sync_combines_concurrent_round_appends_on_same_log(self):
+        relative = Path("rodadas") / "tarefa-exemplo" / "trabalho.jsonl"
+        for root, conversation in ((self.work, "a"), (self.home, "b")):
+            path = root / relative
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(dict(ts="2026-12-15T11:00:00-03:00", agente="codex",
+                                            conversa=conversation, maquina="trabalho")) + "\n", encoding="utf-8")
+            self.assertTrue(sync(root)["pushed"])
+        rows = (self.home / relative).read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(line)["conversa"] for line in rows], ["a", "b"])
+
     def test_cli_flow_and_sync_between_machines(self):
         code, added = self.cli(self.work, "add", "--tipo", "demanda", "--titulo", "Ajustar limite",
                                "--descricao", description_model(), "--size", "1",

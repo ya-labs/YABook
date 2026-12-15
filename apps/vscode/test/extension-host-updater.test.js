@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { acquire } = require('../lib/update-lock');
 const { updateExtension } = require('../lib/extension-host-updater');
 
 function release(version) {
@@ -31,7 +32,7 @@ test('baixa releases verificadas, preserva backup e confirma versão instalada',
       fs.writeFileSync(path.join(dir, name), name.slice(7, -5));
       return { stdout: '' };
     }
-    if (exe === 'python') {
+    if (exe === 'python3') {
       if (args.includes('match')) return { stdout: JSON.stringify({ matches: true }) };
       const version = fs.readFileSync(args.at(-1), 'utf8');
       return { stdout: JSON.stringify({ publisher: 'yalabs', name: 'yabook', version, engines: { vscode: '^1.90.0' } }) };
@@ -43,14 +44,14 @@ test('baixa releases verificadas, preserva backup e confirma versão instalada',
     }
     throw new Error('Comando inesperado');
   };
-  const result = await updateExtension({ python: 'python', editorVersion: '1.95.0', codeExecutable: 'code', appRoot: '/app', installedPath: '/installed', profile: 'padrao', home, run });
+  const result = await updateExtension({ python: 'python3', editorVersion: '1.95.0', codeExecutable: 'code', appRoot: '/app', installedPath: '/installed', profile: 'padrao', home, run });
   assert.equal(result.version, '0.9.0');
   assert.equal(installed, '0.9.0');
   assert.equal(fs.readFileSync(result.backup, 'utf8'), '0.8.0');
   assert.equal(calls.filter(([, args]) => args.includes('--install-extension')).length, 1);
   assert.equal(calls.find(([, args]) => args.includes('--install-extension'))[2].timeout, undefined);
   assert.equal(calls.find(([exe]) => exe === 'gh')[2].timeout, 120000);
-  assert.equal(fs.existsSync(path.join(home, '.local', 'share', 'yabook', 'locks', 'extension-update.lock')), false);
+  assert.equal(fs.existsSync(path.join(home, '.local', 'share', 'yabook', 'locks', 'extension-update.lock')), true);
 });
 
 test('verifica versão no perfil atual sem autorizar instalação', async (t) => {
@@ -75,4 +76,19 @@ test('pede confirmação do perfil quando a versão carregada é desconhecida', 
   const result = await updateExtension({ run: async () => { calls++; } });
   assert.equal(result.status, 'revisao');
   assert.equal(calls, 0);
+});
+
+test('trava abandonada permite nova atualização e exclui uma concorrente', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yabook-lock-test-'));
+  t.after(() => fs.rmSync(home, { recursive: true }));
+  const lock = path.join(home, 'extension-update.lock');
+  fs.writeFileSync(lock, '');
+  const release = await acquire('python3', lock);
+  try {
+    assert.equal(await acquire('python3', lock), null);
+  } finally {
+    await release();
+  }
+  const reacquired = await acquire('python3', lock);
+  await reacquired();
 });

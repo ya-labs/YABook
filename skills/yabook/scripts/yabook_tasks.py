@@ -89,7 +89,7 @@ def build_parser():
     show = sub.add_parser("show")
     show.add_argument("id")
     chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
-    chats.add_argument("--horas", type=int, default=12)
+    chats.add_argument("--horas", type=int, default=12, help="Janela recente em horas; 0 inclui o histórico")
     review = sub.add_parser("revisao", help="Revisões do YABook (plan retro) guardadas no Tasks para a tela Análises")
     review.add_argument("acao", choices=["listar", "ver", "gravar"])
     review.add_argument("nome", nargs="?", help="AAAA-MM-DD-retro, para ver")
@@ -411,7 +411,7 @@ def run(args):
     if args.command == "sync-background":
         from tasks_runtime.sync_worker import work
         if cfg.get("repository") and cfg.get("sync_automatico") is not False:
-            work(store, cfg["repository"])
+            work(store, cfg["repository"], cfg.get("confidential"))
         return {}
     tasks = Tasks(store, cfg)
     if args.command == "retomar" and str(args.id).startswith("$"):
@@ -623,7 +623,7 @@ def run(args):
     if args.command == "log":
         return tasks.log(args.id, args.horas, args.observacao or args.obs, args.data, inicio=args.inicio, fim=args.fim)
     if args.command == "sync":
-        return sync(store.root)
+        return sync(store.root, confidential=cfg.get("confidential"))
     if args.command == "sheet":
         from tasks_runtime import sheet
         from tasks_runtime.commands import parse_date, today
@@ -711,7 +711,10 @@ def main(argv=None):
     try:
         result = run(args)
     except (ValueError, KeyError) as exc:
-        print(json.dumps(dict(error=str(exc).strip("'\"")), ensure_ascii=False))
+        payload = dict(error=str(exc).strip("'\""))
+        if args.command == "sync":
+            payload["codigo"] = getattr(exc, "code", "indisponivel")
+        print(json.dumps(payload, ensure_ascii=False))
         return 1
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
               "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar"}

@@ -24,7 +24,7 @@ class SyncWorkerTest(unittest.TestCase):
     def test_retry_preserves_pending_state_and_confirms_only_after_success(self):
         seen = []
 
-        def sync(root, *, repository):
+        def sync(root, *, repository, confidential=None):
             seen.append(sync_worker.status(self.store))
             if len(seen) == 1:
                 raise ValueError("offline")

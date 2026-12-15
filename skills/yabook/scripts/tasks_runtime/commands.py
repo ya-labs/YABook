@@ -722,15 +722,20 @@ def _append_log(body, text):
 class SyncConflict(ValueError):
     """A integração requer revisão antes de uma nova tentativa."""
 
+    def __init__(self, message, code="validacao"):
+        super().__init__(message)
+        self.code = code
 
-def sync(root, message="chore: atualiza tarefas", *, repository=None):
+
+def sync(root, message="chore: atualiza tarefas", *, repository=None, confidential=None):
     """Commit local, pull com rebase e push; conflito aborta sem descartar nada."""
     from .store import TaskStore
     with TaskStore(root).lock():
-        return _sync(root, message, repository=repository)
+        return _sync(root, message, repository=repository, confidential=confidential)
 
 
-def _sync(root, message, *, repository=None):
+def _sync(root, message, *, repository=None, confidential=None):
+    from . import precommit_hook, sync_data
     git = lambda *a, check=True: remote.git(root, *a, check=check)
     if repository:
         expected = remote.url(repository)
@@ -749,7 +754,13 @@ def _sync(root, message, *, repository=None):
         location = Path(git("rev-parse", "--git-path", operation).stdout.strip())
         if (Path(root) / location).exists():
             raise SyncConflict("Há uma integração Git em andamento no Tasks")
+    terms = precommit_hook.load_terms(git("config", "--get", "yabook.terms", check=False).stdout.strip())
+    held = sync_data.protect_rounds(root, git, confidential, terms)
+    if held:
+        raise SyncConflict("Rodadas com conteúdo restrito aguardam um complemento confidencial", "validacao")
     git("add", "-A")
+    if terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout):
+        raise SyncConflict("Há conteúdo restrito aguardando revisão no Tasks", "validacao")
     committed = None
     if git("diff", "--cached", "--name-only").stdout.strip():
         git("commit", "-q", "-m", message)
@@ -764,9 +775,13 @@ def _sync(root, message, *, repository=None):
         pulled = git("rebase", "-q", "origin/main", check=False)
     else:
         pulled = git("pull", "--rebase", "-q", check=False)
+    while pulled.returncode and sync_data.merge_appends(root, git):
+        if terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout):
+            break
+        pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
     if pulled.returncode:
         git("rebase", "--abort", check=False)
-        raise SyncConflict("Conflito ao integrar o remoto; nada foi descartado. Resolva no repositório de dados: " + str(root))
+        raise SyncConflict("Conflito ao integrar o remoto. Alterações locais preservadas.", "conflito")
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
         target = ("origin", "HEAD:refs/heads/main") if repository else ()
