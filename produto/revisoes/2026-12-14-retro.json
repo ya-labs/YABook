@@ -1,0 +1,166 @@
+{
+ "data": "2026-12-14",
+ "cobertura": {
+  "de_pr": 560,
+  "ate_pr": 742,
+  "de": "2026-12-12",
+  "ate": "2026-12-14"
+ },
+ "maquinas": [
+  "casa",
+  "trabalho"
+ ],
+ "agente": "claude",
+ "como_foi": "Rascunho automático com 90 PRs, métricas de 3 dias da casa e 1 da trabalho, retrato do fluxo e cards do Tasks; rodada antes do piso de 3 dias, então entregas recentes ficaram sem dados.",
+ "avaliadas": [
+  {
+   "entrega": "#565 calibrar o Size pelas horas reais",
+   "avaliacao": "não funciona",
+   "issues": [
+    "ya-labs/YABook#565"
+   ]
+  },
+  {
+   "entrega": "#566 latência dos hooks",
+   "avaliacao": "parcial",
+   "issues": [
+    "ya-labs/YABook#566"
+   ]
+  },
+  {
+   "entrega": "#567 e #578 resposta curta",
+   "avaliacao": "sem efeito",
+   "issues": [
+    "ya-labs/YABook#567",
+    "ya-labs/YABook#578"
+   ]
+  },
+  {
+   "entrega": "#568, #561 e #563 card da issue e contexto dos épicos",
+   "avaliacao": "parcial",
+   "issues": [
+    "ya-labs/YABook#568",
+    "ya-labs/YABook#561",
+    "ya-labs/YABook#563"
+   ]
+  },
+  {
+   "entrega": "#593, #594 e #595 medidores por issue e de fluxo",
+   "avaliacao": "funciona",
+   "issues": [
+    "ya-labs/YABook#593",
+    "ya-labs/YABook#594",
+    "ya-labs/YABook#595"
+   ]
+  },
+  {
+   "entrega": "#597, #652 e #724 atritos e autocorreção",
+   "avaliacao": "parcial",
+   "issues": [
+    "ya-labs/YABook#597",
+    "ya-labs/YABook#652",
+    "ya-labs/YABook#724"
+   ]
+  },
+  {
+   "entrega": "#686 reincidência",
+   "avaliacao": "sem dados",
+   "issues": [
+    "ya-labs/YABook#686"
+   ]
+  },
+  {
+   "entrega": "#673 memória vinculada",
+   "avaliacao": "não funciona",
+   "issues": [
+    "ya-labs/YABook#673"
+   ]
+  },
+  {
+   "entrega": "#679 lembrar de registrar no card",
+   "avaliacao": "sem efeito",
+   "issues": [
+    "ya-labs/YABook#679"
+   ]
+  },
+  {
+   "entrega": "#681 rascunho da retro",
+   "avaliacao": "funciona",
+   "issues": [
+    "ya-labs/YABook#681"
+   ]
+  },
+  {
+   "entrega": "#596, #603 e #604 aprendizado e avaliador da memória",
+   "avaliacao": "parcial",
+   "issues": [
+    "ya-labs/YABook#596",
+    "ya-labs/YABook#603",
+    "ya-labs/YABook#604"
+   ]
+  },
+  {
+   "entrega": "#599, #600 e #601 ranking e faxina da memória",
+   "avaliacao": "sem dados",
+   "issues": [
+    "ya-labs/YABook#599",
+    "ya-labs/YABook#600",
+    "ya-labs/YABook#601"
+   ]
+  },
+  {
+   "entrega": "#612, #629 e #734 Como medir",
+   "avaliacao": "sem efeito",
+   "issues": [
+    "ya-labs/YABook#612",
+    "ya-labs/YABook#629",
+    "ya-labs/YABook#734"
+   ]
+  },
+  {
+   "entrega": "#589, #616, #619 e #621 CI e merge",
+   "avaliacao": "funciona",
+   "issues": [
+    "ya-labs/YABook#589",
+    "ya-labs/YABook#616",
+    "ya-labs/YABook#619",
+    "ya-labs/YABook#621"
+   ]
+  },
+  {
+   "entrega": "#605, #689, #718 e #727 go e trava de merge",
+   "avaliacao": "sem dados",
+   "issues": [
+    "ya-labs/YABook#605",
+    "ya-labs/YABook#689",
+    "ya-labs/YABook#718",
+    "ya-labs/YABook#727"
+   ]
+  },
+  {
+   "entrega": "#609, #610, #694 e #730 lembretes",
+   "avaliacao": "funciona",
+   "issues": [
+    "ya-labs/YABook#609",
+    "ya-labs/YABook#610",
+    "ya-labs/YABook#694",
+    "ya-labs/YABook#730"
+   ]
+  },
+  {
+   "entrega": "#608, #690 e #693 a #739 agentes",
+   "avaliacao": "sem dados",
+   "issues": [
+    "ya-labs/YABook#608",
+    "ya-labs/YABook#690",
+    "ya-labs/YABook#693",
+    "ya-labs/YABook#729",
+    "ya-labs/YABook#733",
+    "ya-labs/YABook#737",
+    "ya-labs/YABook#738",
+    "ya-labs/YABook#739"
+   ]
+  }
+ ],
+ "propostas": []
+}
