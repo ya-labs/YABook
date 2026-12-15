@@ -255,7 +255,7 @@ def _claude_recent_reply(transcript, since, now):
     return None
 
 
-def chats(store, now=None, hours=12):
+def chats(store, now=None, hours=12, *, machine=None):
     """Última rodada de cada conversa e turno em andamento. Com hours=0, inclui todo o histórico.
 
     Estado: trabalhando, precisa de você, aguardando outra pessoa ou terminou.
@@ -266,6 +266,8 @@ def chats(store, now=None, hours=12):
     found = {}
     for path in (root / "rodadas").glob("*/*.jsonl"):
         for item in (_records(path, 8192)[-3:] if hours else _records(path, None)):
+            if machine is not None and (item.get("maquina") or path.stem) != machine:
+                continue
             moment = _moment(item["ts"])
             key = (item.get("agente"), item.get("conversa"))
             if moment and (key not in found or moment > _moment(found[key]["ts"])):
@@ -278,6 +280,8 @@ def chats(store, now=None, hours=12):
             continue
         started = _moment(turn.get("desde") if isinstance(turn, dict) else None)
         if not started or now - started > datetime.timedelta(minutes=TURN_MINUTES):
+            continue
+        if machine is not None and (turn.get("maquina") or machine) != machine:
             continue
         key = (turn.get("agente"), turn.get("conversa"))
         entry = found.get(key)
@@ -356,6 +360,7 @@ def chats(store, now=None, hours=12):
                            agente_id=None if ambiguous else number, agente_chave=owner.get("_arquivo"), agente_rotulo=label,
                            ts=entry["ts"], estado=state, aguardando=waiting if state == "aguardando" else None,
                            tarefa=display.get("id"), numero=display.get("numero"),
+                           demanda=tree.inherited(display, index, "demanda"),
                            titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),
                            resultado=entry.get("resultado", ""), proxima_etapa=entry.get("proxima_etapa", ""),
                            turno_desde=entry.get("turno_desde") if key in working else None))

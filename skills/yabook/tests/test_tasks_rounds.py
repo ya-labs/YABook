@@ -239,6 +239,18 @@ class RoundsTest(unittest.TestCase):
         self.assertEqual(chat["resultado"], "")
         self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)
 
+    def test_local_chats_keep_local_activity_when_same_chat_has_a_newer_remote_round(self):
+        later = WHEN + datetime.timedelta(minutes=5)
+        demand = self.tasks.add("demanda", "Chamado de teste", demanda="325827", nivel="epico")["id"]
+        child = self.tasks.add("tarefa", "Validação do chamado", pai=demand, nivel="historia")["id"]
+        rounds.record(self.store, "casa", child, "claude", "compartilhada", "", ANSWER, WHEN)
+        rounds.record(self.store, "trabalho", child, "claude", "compartilhada", "", ANSWER, later)
+        rounds.record(self.store, "trabalho", child, "codex", "remota", "", ANSWER, later)
+        chat, = rounds.chats(self.store, later, hours=0, machine="casa")
+        self.assertEqual((chat["conversa"], chat["maquina"], chat["demanda"]), ("compartilhada", "casa", "325827"))
+        self.assertEqual(rounds._moment(chat["ts"]), WHEN)
+        self.assertEqual(len(rounds.chats(self.store, later, hours=0)), 2)
+
     def test_chats_ignore_old_rounds_and_stale_turns(self):
         rounds.record(self.store, "casa", self.task, "claude", "velha", "", ANSWER, WHEN)
         self.assertEqual(rounds.chats(self.store, WHEN + datetime.timedelta(hours=20)), [])

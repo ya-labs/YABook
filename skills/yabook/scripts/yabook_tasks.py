@@ -89,6 +89,7 @@ def build_parser():
     show = sub.add_parser("show")
     show.add_argument("id")
     chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
+    chats.add_argument("--desta-maquina", action="store_true", help="Mostra só atividade desta máquina")
     chats.add_argument("--horas", type=int, default=12, help="Janela recente em horas; 0 inclui o histórico")
     review = sub.add_parser("revisao", help="Revisões do YABook (plan retro) guardadas no Tasks para a tela Análises")
     review.add_argument("acao", choices=["listar", "ver", "gravar"])
@@ -438,7 +439,8 @@ def run(args):
         return tasks.show(args.id)
     if args.command == "conversas":
         from tasks_runtime import rounds
-        return dict(conversas=rounds.chats(store, hours=args.horas))
+        machine = (cfg.get("machine") or "local") if args.desta_maquina else None
+        return dict(conversas=rounds.chats(store, hours=args.horas, machine=machine))
     if args.command == "revisao":
         from tasks_runtime import reviews
         if args.acao == "gravar":
