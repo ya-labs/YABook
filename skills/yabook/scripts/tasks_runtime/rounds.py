@@ -15,6 +15,7 @@ TEXT_LIMIT = 240
 TAIL_BYTES = 512 * 1024
 TURN_MINUTES = 45  # turno sem fim registrado por mais tempo que isso deixa de contar como em andamento
 MESSAGE_LIMIT = 1500
+CODEX_SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
 NEXT_STEP = re.compile(r"^\W*(?:pr[oó]xima\s+etapa|pr[oó]ximo\s+passo|next\s+step)\W*:?\W*(.*)$", re.I)
 
 
@@ -190,11 +191,9 @@ def _codex_titles():
     return titles
 
 
-def _codex_turn_end(transcript, started):
-    """Reconcilia o marcador local com o último evento de ciclo do Codex."""
+def _codex_events(transcript, kinds):
     if not transcript:
-        return None
-    lifecycle = {"task_started", "task_complete", "turn_aborted"}
+        return
     for line in reversed(_lines(transcript)):
         try:
             event = json.loads(line)
@@ -204,13 +203,35 @@ def _codex_turn_end(transcript, started):
             continue
         payload = event.get("payload")
         kind = payload.get("type") if isinstance(payload, dict) else None
-        if kind not in lifecycle:
+        if kind not in kinds:
             continue
         timestamp = _moment(event.get("timestamp"))
-        if timestamp is None:
-            continue
+        if timestamp is not None:
+            yield kind, timestamp
+
+
+def _codex_turn_end(transcript, started):
+    """Reconcilia o marcador local com o último evento de ciclo do Codex."""
+    lifecycle = {"task_started", "task_complete", "turn_aborted"}
+    for kind, timestamp in _codex_events(transcript, lifecycle):
         return timestamp if timestamp >= started and kind != "task_started" else None
     return None
+
+
+def _codex_recent_activity(transcript, since, now):
+    kinds = {"user_message", "agent_message", "task_complete", "turn_aborted"}
+    return next((stamp for _, stamp in _codex_events(transcript, kinds) if since < stamp <= now), None)
+
+
+def _codex_transcripts():
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    files = {}
+    for folder in ("sessions", "archived_sessions"):
+        for path in (home / folder).rglob("rollout-*.jsonl"):
+            identifier = CODEX_SESSION_ID.search(path.stem)
+            if identifier:
+                files.setdefault(identifier.group().lower(), path)
+    return files
 
 
 def _claude_recent_reply(transcript, since, now):
@@ -292,15 +313,24 @@ def chats(store, now=None, hours=12):
     owners = {(chat.get("provedor"), chat.get("conversa")): agent for agent in agents
               if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
     result = []
+    codex_transcripts = None
     for key, entry in found.items():
         task = index.get(entry.get("tarefa"), {})
         moment = _moment(entry["ts"])
         closed = roles.get(task.get("coluna")) in ("concluido", "arquivado")
-        if key[0] == "claude" and closed and key not in working:
-            reply = _claude_recent_reply(entry.get("transcricao"), max(since, moment), now)
-            if reply and reply > moment:
-                moment = reply
-                entry.update(ts=reply.isoformat(), resultado="", proxima_etapa="")
+        activity = None
+        if key[0] == "codex":
+            transcript = entry.get("transcricao")
+            if CODEX_SESSION_ID.fullmatch(key[1] or "") and (not transcript or not Path(transcript).is_file()):
+                if codex_transcripts is None:
+                    codex_transcripts = _codex_transcripts()
+                transcript = codex_transcripts.get(key[1].lower())
+            activity = _codex_recent_activity(transcript, moment, now)
+        elif key[0] == "claude" and closed and key not in working:
+            activity = _claude_recent_reply(entry.get("transcricao"), max(since, moment), now)
+        if activity and activity > moment:
+            moment = activity
+            entry.update(ts=activity.isoformat(), resultado="", proxima_etapa="")
         if hours and key not in working and moment < since:
             continue
         epic = index.get(entry.get("epico"), {})
