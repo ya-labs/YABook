@@ -105,8 +105,8 @@ async function openConversation(vscode, chat, warn = console.warn, configDir) {
   return false;
 }
 
-function filterChats(chats, tasks, hide) {
-  const visible = hide ? chats.filter((chat) => !tasks.has(chat.tarefa)) : chats;
+function filterChats(chats, hide) {
+  const visible = hide ? chats.filter((chat) => !demandNumber(chat)) : chats;
   return { visible, hidden: chats.length - visible.length };
 }
 

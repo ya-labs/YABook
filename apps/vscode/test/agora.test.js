@@ -97,11 +97,10 @@ test('espera identifica o responsável sem realçar conclusão não lida', () =>
 });
 
 test('filtro oculta só conversas ligadas a chamados e o atalho recebe o número', () => {
-  const chats = [{ tarefa: 'chamado' }, { tarefa: 'projeto' }, {}];
-  const demands = new Map([['chamado', { demanda: '325827' }]]);
-  assert.deepEqual(agora.filterChats(chats, demands, true), { visible: chats.slice(1), hidden: 1 });
-  assert.deepEqual(agora.filterChats(chats, demands, false), { visible: chats, hidden: 0 });
-  assert.equal(agora.demandNumber(demands.get('chamado')), 325827);
+  const chats = [{ tarefa: 'chamado', demanda: '325827' }, { tarefa: 'projeto', projeto: '6549' }, {}];
+  assert.deepEqual(agora.filterChats(chats, true), { visible: chats.slice(1), hidden: 1 });
+  assert.deepEqual(agora.filterChats(chats, false), { visible: chats, hidden: 0 });
+  assert.equal(agora.demandNumber(chats[0]), 325827);
   assert.equal(agora.demandNumber({ demanda: '325827/2' }), null);
 });
 

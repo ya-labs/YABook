@@ -202,26 +202,16 @@ class AgoraTree {
     if (node) return node.archivedChats || [];
     let chats;
     try {
-      chats = (await this.service().cli('conversas', '--horas', '0')).conversas || [];
+      chats = (await this.service().cli('conversas', '--horas', '0', '--desta-maquina')).conversas || [];
     } catch (error) {
       const failed = new vscode.TreeItem('Conversas indisponíveis', vscode.TreeItemCollapsibleState.None);
       failed.description = String(error.message || error).slice(0, 80);
       failed.iconPath = new vscode.ThemeIcon('warning');
       return [failed];
     }
-    const hide = this.hideDemands();
-    const hasCentral = chats.some((chat) => chat.tarefa)
+    const hasCentral = chats.some(agoraLib.demandNumber)
       && (await vscode.commands.getCommands(true)).includes(agoraLib.CENTRAL_COMMAND);
-    const demands = new Map();
-    if (chats.some((chat) => chat.tarefa) && (hide || hasCentral)) {
-      try {
-        const { tarefas } = await this.service().cli('search', '--tipo', 'demanda', '--limit', '2147483647');
-        for (const task of tarefas) demands.set(task.id, task);
-      } catch (error) {
-        console.warn(`[YABook] Não foi possível identificar os chamados do Agora: ${error.message || error}`);
-      }
-    }
-    const { visible, hidden } = agoraLib.filterChats(chats, demands, hide);
+    const { visible, hidden } = agoraLib.filterChats(chats, hasCentral && this.hideDemands());
     if (!chats.length) {
       const empty = new vscode.TreeItem('Nenhuma conversa', vscode.TreeItemCollapsibleState.None);
       empty.iconPath = new vscode.ThemeIcon('circle-slash');
@@ -240,7 +230,7 @@ class AgoraTree {
         ? new vscode.ThemeIcon(view.icon, new vscode.ThemeColor('charts.orange'))
         : new vscode.ThemeIcon(view.icon);
       item.task = view.task;
-      const number = hasCentral ? agoraLib.demandNumber(demands.get(chat.tarefa)) : null;
+      const number = hasCentral ? agoraLib.demandNumber(chat) : null;
       if (number) item.demandNumber = number;
       if (view.task) item.contextValue = number ? 'conversa-com-chamado' : 'conversa-com-tarefa';
       const uri = agoraLib.conversationUri(chat, vscode.env.uriScheme);
@@ -913,7 +903,7 @@ function activate(context) {
     },
   };
   const hideDemandsKey = 'yabook.agora.ocultarChamados';
-  const hideDemands = () => context.globalState.get(hideDemandsKey, false);
+  const hideDemands = () => context.globalState.get(hideDemandsKey, true);
   const reflectFilter = () => vscode.commands.executeCommand('setContext', hideDemandsKey, hideDemands());
   void reflectFilter();
   const agoraTree = new AgoraTree(() => taskService, completions, hideDemands);
