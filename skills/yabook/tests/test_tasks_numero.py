@@ -60,10 +60,15 @@ class NumberTest(unittest.TestCase):
         nova = self.store.get("tarefa-nova")
         self.store.save(dict(nova["data"], numero=1), nova["body"], nova["revision"])  # repetido vindo de outra máquina
         self.assertEqual(self.cli("validate")[1]["numeros_repetidos"], {"1": ["tarefa-antiga", "tarefa-nova"]})
+        code, refused = self.cli("edit", "@1", "--proximo-passo", "errado")
+        self.assertEqual(code, 1)
+        for text in ("tarefa-antiga (Antiga)", "tarefa-nova (Nova)"):
+            self.assertIn(text, refused["error"])
+        self.assertFalse(any(t["data"].get("proximo_passo") for t in self.store.list()))
         stamp = self.store.get("tarefa-nova")["data"]["atualizada"]
         fixed = self.cli("numerar", "--corrigir")[1]["numeradas"]
         self.assertEqual(self.store.get("tarefa-nova")["data"]["atualizada"], stamp)
-        self.assertEqual(fixed, [dict(id="tarefa-nova", numero=3)])
+        self.assertEqual(fixed, [dict(id="tarefa-nova", numero=3, anterior=1)])
         self.assertEqual(self.store.duplicate_numbers(), {})
         self.assertEqual(self.store.get("tarefa-antiga")["data"]["numero"], 1)
 

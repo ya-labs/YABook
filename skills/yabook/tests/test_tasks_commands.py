@@ -241,6 +241,24 @@ class CliAndSyncTest(unittest.TestCase):
         rows = (self.home / relative).read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.loads(line)["conversa"] for line in rows], ["a", "b"])
 
+    def test_sync_renumbers_cards_created_apart(self):
+        sync(self.work)
+        for root, title, stamp in ((self.work, "Do trabalho", "16:29"), (self.home, "De casa", "22:04")):
+            with patch("tasks_runtime.store.now", lambda s=stamp: "2026-12-14T" + s + ":00-03:00"):
+                Tasks(TaskStore(root), dict(machine=root.name)).add("tarefa", title, nivel="epico")
+        home = TaskStore(self.home)
+        epic = home.get("tarefa-de-casa")
+        anexo = dict(id="a" * 64, nome="contexto-1.md", local=False, tamanho=1, alterado_em="2026-12-14T22:05:00-03:00")
+        home.save(dict(epic["data"], anexos=[anexo]), epic["body"], epic["revision"])
+        self.assertNotIn("renumeradas", sync(self.work))
+        self.assertEqual(sync(self.home)["renumeradas"], [dict(id="tarefa-de-casa", numero=2, anterior=1)])
+        self.assertNotIn("renumeradas", sync(self.work))
+        for root in (self.work, self.home):
+            store = TaskStore(root)
+            self.assertEqual((store.resolve("@1"), store.resolve("@2")), ("tarefa-do-trabalho", "tarefa-de-casa"))
+            self.assertEqual(store.get("@2")["data"]["anexos"][0]["nome"], "contexto-2.md")
+            self.assertEqual(self.git(root, "status", "--porcelain").stdout, "")
+
     def test_cli_flow_and_sync_between_machines(self):
         code, added = self.cli(self.work, "add", "--tipo", "demanda", "--titulo", "Ajustar limite",
                                "--descricao", description_model(), "--size", "1",
