@@ -313,9 +313,11 @@ def chats(store, now=None, hours=12, *, machine=None):
     from collections import Counter
     from .agents import all_agents, reference
     agents = all_agents(store)
-    counts = Counter(agent["numero"] for agent in agents)
     owners = {(chat.get("provedor"), chat.get("conversa")): agent for agent in agents
               if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
+    if machine is not None:  # #805: número repetido só em outra máquina não é ambíguo nesta lista
+        agents = {owners[key]["_arquivo"]: owners[key] for key in found if key in owners}.values()
+    counts = Counter(agent["numero"] for agent in agents)
     result = []
     codex_transcripts = None
     for key, entry in found.items():
