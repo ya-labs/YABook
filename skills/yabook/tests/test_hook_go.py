@@ -204,6 +204,47 @@ class GoTest(unittest.TestCase):
         self.assertNotIn("go:", notice)
         self.assertEqual(state.get("proxima_etapa"), "`do dev ship 605`")
 
+    NOTICE = "<system-reminder>\nThe branch changed. Run `$yabook do push` or say go.\n</system-reminder>\n\n"
+
+    def test_go_after_host_notice_executes_the_step(self):
+        # #779: o app põe avisos antes da mensagem; a pessoa digitou só `go`.
+        for notices in (self.NOTICE, self.NOTICE * 2):
+            with self.subTest(avisos=notices.count("</")):
+                self.answer("Pronto.\n\n**Próxima etapa:** gravar a preferência.")
+                notice, state = self.say(notices + "go")
+                self.assertIn("go: execute", notice)
+                self.assertEqual(state["grant"]["request"], "gravar a preferência.")
+                self.assertEqual(state["git_actions"]["actions"], [])  # o comando citado no aviso não vale
+
+    def test_go_after_host_notice_survives_project_change(self):
+        self.answer("**Próxima etapa:** gravar a preferência.")
+        other = tempfile.TemporaryDirectory(); self.addCleanup(other.cleanup)
+        self.event["cwd"] = other.name
+        self.assertIn("go: execute", self.say(self.NOTICE + "go")[0])
+
+    def test_notice_alone_neither_grants_nor_ends_the_turn(self):
+        self.answer("**Próxima etapa:** gravar a preferência.")
+        notice, state = self.say(self.NOTICE)
+        self.assertNotIn("go:", notice)
+        self.assertIsNone(state.get("grant"))
+        self.assertFalse(state.get("git_actions", {}).get("actions"))
+        self.assertEqual(state["proxima_etapa"], "gravar a preferência.")
+        self.say("go")
+        self.assertEqual(self.say(self.NOTICE)[1]["grant"]["kind"], "context")
+        self.assertFalse(hook.needs_memory(self.NOTICE))
+
+    def test_notice_before_other_text_keeps_the_usual_reading(self):
+        self.answer("**Próxima etapa:** `do dev ship 605`")
+        notice, state = self.say(self.NOTICE + "go, mas sem merge")
+        self.assertNotIn("go:", notice)
+        self.assertEqual(state.get("proxima_etapa"), "`do dev ship 605`")
+        self.assertEqual(self.say(self.NOTICE + "relatório de comissão diverge")[1]["recent_memory_query"]["text"],
+                         "relatório de comissão diverge")
+
+    def test_only_closed_notices_at_the_start_are_removed(self):
+        for text in ("<system-reminder>\nsem fechamento\n\ngo", "go\n" + self.NOTICE.strip(), "go", ""):
+            self.assertEqual(hook.own_prompt(text), text)
+
 
 if __name__ == "__main__":
     unittest.main()
