@@ -57,7 +57,7 @@ function page() {
     .title, .detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .title { font-size: .96em; font-weight: 600; line-height: 1.35; }
     .detail { font-size: .94em; color: var(--vscode-descriptionForeground); margin-top: 2px; }
-    .status { display: inline-block; width: 1.3em; }
+    .status { display: inline-block; width: 1.2em; font-size: 1.25em; line-height: 1; }
     .unread { color: var(--vscode-charts-orange); }
     .actions { position: absolute; right: 2px; bottom: 3px; opacity: 0; }
     .chat:hover .actions, .chat:focus-within .actions { opacity: 1; background: var(--vscode-sideBar-background); }
