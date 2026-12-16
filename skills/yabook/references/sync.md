@@ -69,6 +69,10 @@ O adaptador `claude` gerencia o marketplace local `yabook-local` em
 substitui o pacote com recuperação, adota instalação manual válida e registra ou
 atualiza pelos comandos `claude plugin` (binário no PATH ou da extensão do VS Code).
 Com Codex e Claude instalados, `do sync` atualiza os dois destinos.
+No Claude, passe esse caminho em `--installed`, nunca `~/.claude/plugins/cache`:
+o `--apply` recusa o cache. Depois de aplicar, o adaptador confere a pasta que o
+Claude informa carregar (`active`). `registration` iniciado por `pending` é sync
+incompleto: informe o motivo e o comando indicado, sem declarar sucesso.
 
 O adaptador `codex` usa o instalador do Codex. O adaptador `directory` funciona
 com qualquer agente que consiga carregar o pacote de um diretório próprio:
