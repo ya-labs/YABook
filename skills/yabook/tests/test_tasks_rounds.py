@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 import yabook_tasks
-from tasks_runtime import capture, rounds
+from tasks_runtime import agents, capture, rounds
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -250,6 +250,23 @@ class RoundsTest(unittest.TestCase):
         self.assertEqual((chat["conversa"], chat["maquina"], chat["demanda"]), ("compartilhada", "casa", "325827"))
         self.assertEqual(rounds._moment(chat["ts"]), WHEN)
         self.assertEqual(len(rounds.chats(self.store, later, hours=0)), 2)
+
+    def test_local_chats_show_the_machine_only_when_the_number_repeats_among_them(self):
+        home = agents.create(self.store, "claude", "casa", "chat-casa", self.task, WHEN)
+        work = {**home, "_arquivo": "trabalho-1.json", "maquina": "trabalho",
+                "chats": [dict(provedor="claude", conversa="chat-trabalho")]}
+        agents.save(self.store, work)
+        rounds.record(self.store, "casa", self.task, "claude", "chat-casa", "", ANSWER, WHEN)
+        rounds.record(self.store, "trabalho", self.task, "claude", "chat-trabalho", "", ANSWER, WHEN)
+
+        def labels(**options):
+            return {chat["conversa"]: (chat["agente_id"], chat["agente_rotulo"])
+                    for chat in rounds.chats(self.store, WHEN, hours=0, **options)}
+        self.assertEqual(labels(machine="trabalho"), {"chat-trabalho": (1, None)})
+        self.assertEqual(labels(), {"chat-casa": (1, "$1@casa"), "chat-trabalho": (1, "$1@trabalho")})
+        rounds.record(self.store, "trabalho", self.task, "claude", "chat-casa", "", ANSWER, WHEN)
+        self.assertEqual(labels(machine="trabalho"),
+                         {"chat-casa": (1, "$1@casa"), "chat-trabalho": (1, "$1@trabalho")})
 
     def test_chats_ignore_old_rounds_and_stale_turns(self):
         rounds.record(self.store, "casa", self.task, "claude", "velha", "", ANSWER, WHEN)
