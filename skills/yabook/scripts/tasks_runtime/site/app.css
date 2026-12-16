@@ -1318,11 +1318,6 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .barra-progresso { flex: 1; min-width: 60px; height: 6px; border-radius: 999px; background: var(--borda-suave); overflow: hidden; }
 .barra-progresso > i { display: block; height: 100%; border-radius: inherit; background: var(--link); }
 
-/* Épicos concluídos recolhidos, em linhas baixas. */
-.epicos-concluidos > summary { padding: var(--esp-3); cursor: pointer; color: var(--texto-2); font-size: 13px; }
-.epicos-concluidos[open] > summary { margin-bottom: var(--esp-2); }
-.epico-concluido { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(120px, 200px); align-items: center; gap: var(--esp-2); }
-.epico-concluido .link { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Detalhes técnicos do painel. */
 .detalhes-tecnicos { display: inline-block; margin-left: var(--esp-2); font-size: 12px; color: var(--texto-2); }
@@ -1342,8 +1337,6 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
   .resumo-dia .resumo-trabalho { order: 2; }
   .alternar-filtros:not([hidden]) { display: inline-flex; min-height: 44px; }
   .atencao-item { min-height: 44px; }
-  .epico-concluido { grid-template-columns: auto minmax(0, 1fr); }
-  .epico-concluido .progresso { grid-column: 2; }
 }
 
 /* Revisão #248 (P2/P3). */
@@ -1487,12 +1480,6 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 /* Visão geral: blocos vazios compactos e "Ver todas". */
 .resumo-secao .resumo-vazio { margin: 0; padding: var(--esp-2) var(--esp-3); }
 .ver-todas { display: block; padding: var(--esp-2) var(--esp-3); font-size: 12px; }
-/* Épicos: resumo recolhível com progresso e status. */
-.epico-ativo > summary { display: flex; align-items: center; gap: var(--esp-2); padding: var(--esp-3); cursor: pointer; list-style: none; }
-.epico-ativo > summary::-webkit-details-marker { display: none; }
-.epico-ativo > summary h3 { margin: 0; font-size: 15px; }
-.epico-ativo > summary .direita { margin-left: auto; display: flex; align-items: center; gap: var(--esp-3); min-width: 280px; }
-.epico-ativo > summary .direita .progresso { flex: 1; }
 /* Perguntas: grupos por tarefa; respondidas em segundo plano. */
 .perguntas-grupo { margin-bottom: var(--esp-4); }
 .perguntas-grupo-titulo { display: flex; align-items: center; gap: var(--esp-2); font-size: 13px; color: var(--texto-2); margin: 0 0 var(--esp-2); }
@@ -1500,8 +1487,6 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 @media (max-width: 760px) {
   .barra-filtro { flex-wrap: wrap; }
   .semana-resumo { grid-template-columns: 1fr; }
-  .epico-ativo > summary { flex-wrap: wrap; }
-  .epico-ativo > summary .direita { min-width: 0; width: 100%; }
 }
 .dia-card > p.vazio { margin: 0; font-size: 12px; }
 /* Materiais consultados e editados no painel da tarefa. */
@@ -1945,3 +1930,21 @@ button.metrica-nome { text-align: left; }
 .lembretes-grupo + .lembretes-grupo, .lembretes-notificacao { margin-top: 18px; }
 .lembretes-grupo h3, .lembretes-tarefa h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
 .lembretes-tarefa { margin: 14px 0; }
+/* Anotações (#778): lista e editor lado a lado; empilhados no celular. */
+.anotacoes { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 16px; align-items: start; max-width: 1180px; }
+.anotacoes-lista { display: grid; gap: 10px; min-width: 0; }
+.anotacoes-itens { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.anotacao-item { display: grid; gap: 4px; width: 100%; padding: 10px 12px; text-align: left; border: 1px solid var(--borda-suave); border-radius: 8px; background: var(--bg); cursor: pointer; }
+.anotacao-item strong { overflow-wrap: anywhere; font-size: 13px; }
+.anotacao-item .vazio { font-size: 12px; }
+.anotacao-item:hover { background: var(--bg-hover); }
+.anotacao-item[aria-current="true"] { border-color: var(--link); }
+.anotacao-editor { padding: 16px; margin: 0; }
+.anotacao-editor form { display: grid; gap: 14px; }
+.anotacao-editor textarea { min-height: 240px; resize: vertical; line-height: 1.6; }
+.anotacao-acoes { display: flex; gap: 8px; }
+.anotacao-versoes h3 { margin: 22px 0 8px; font-size: 15px; }
+.anotacao-versoes > .anotacao-versao > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.anotacao-versao > pre { margin: 10px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.6; }
+.anotacao-versao > p, .anotacao-versao > .botao { margin: 10px 16px; }
+@media (max-width: 760px) { .anotacoes { grid-template-columns: minmax(0, 1fr); } }

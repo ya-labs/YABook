@@ -20,14 +20,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import events, materials, rounds, saved_filters, sheet, tree
+from . import events, materials, notes, rounds, saved_filters, sheet, tree
 from .commands import Tasks, today
 
 SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
 POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
-WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros")
+WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
@@ -370,6 +370,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, self.board.state())
             if url.path == "/api/lembretes":
                 return self._send(HTTPStatus.OK, self.board.reminders())
+            if url.path == "/api/anotacoes":
+                return self._send(HTTPStatus.OK, dict(anotacoes=notes.listing(self.board.store)))
+            if url.path.startswith("/api/anotacao/"):
+                return self._send(HTTPStatus.OK, notes.get(self.board.store, unquote(url.path[len("/api/anotacao/"):])))
             if url.path == "/api/conversas":
                 return self._send(HTTPStatus.OK, self.board.activity())
             if url.path.startswith("/api/retomar/"):
