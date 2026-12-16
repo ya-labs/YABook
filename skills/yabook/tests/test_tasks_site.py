@@ -49,20 +49,6 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertEqual(result[:2], ["filho", ["filho", "raiz"]])
         self.assertEqual(result[2], "1 de 1 tarefas concluídas")
 
-    def test_epics_view_nests_child_in_parent_details(self):
-        result = self.evaluate("""
-            h = (tag, attrs, ...children) => ({tag, attrs, children});
-            badges = () => [];
-            const rows = tasks.map(t => ({...t, titulo: t.id, tipo: "projeto", nivel: "epico",
-              coluna: "andamento", papel: "ativo", historias: 0, concluidas: 0}));
-            const view = VIEWS.epicos.render({tarefas: rows, epicos: rows});
-            const flatten = x => Array.isArray(x) ? x.flatMap(flatten)
-              : x?.children ? [x, ...flatten(x.children)] : [];
-            const panels = flatten(view).filter(n => n.tag === "details" && n.attrs.class === "caixa epico-ativo");
-            [panels.length, flatten(panels[0].children).includes(panels[1])]
-        """, [dict(id="pai"), dict(id="filho", pai="pai")])
-        self.assertEqual(result, [2, True])
-
     def test_shortcuts_explain_icons_used_by_the_site(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
@@ -240,9 +226,9 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
         self.assertEqual(self.evaluate("ORDER", []),
-                         ["quadro", "epicos", "prazos", "perguntas", "semana", "ficha", "historico", "metricas", "agentes"])
+                         ["quadro", "agentes", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas"])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"),
-                             ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
+                             ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
                 expression = 'globalThis.location = {hash: ' + json.dumps("#" + route) + '}; VIEWS[currentView()].titulo'
                 self.assertEqual(self.evaluate(expression, []), title)

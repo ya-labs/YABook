@@ -87,6 +87,12 @@ def handle(board, path, body):
     if path == "/api/filtros":
         from . import saved_filters
         return HTTPStatus.OK, saved_filters.handle(board.store, body)
+    if path == "/api/anotacoes":
+        from . import notes
+        try:
+            return HTTPStatus.OK, notes.handle(board.store, board.cfg.get("machine"), body)
+        except Conflict as error:
+            return HTTPStatus.CONFLICT, dict(error=str(error))
     if path != "/api/salvar":
         return HTTPStatus.NOT_FOUND, dict(error="Rota de escrita desconhecida")
     try:

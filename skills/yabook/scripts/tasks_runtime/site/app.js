@@ -97,6 +97,7 @@ const ICONS = {
   hoje: '<circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   quadro: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 2.75v10.5M10 2.75v10.5" stroke="currentColor" stroke-width="1.5"/>',
   epicos: '<path d="M2.5 3.5h11M5 8h8.5M7.5 12.5h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="2.75" cy="8" r=".9" fill="currentColor"/><circle cx="5.25" cy="12.5" r=".9" fill="currentColor"/>',
+  anotacao: '<path d="M3 2h7l3 3v9H3zM10 2v3h3M5.5 8h5M5.5 11h3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   prazos: '<rect x="1.75" y="2.75" width="12.5" height="11.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M1.75 6.25h12.5M5 1v3M11 1v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   semana: '<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M1.75 6h12.5M6 6v8.25" stroke="currentColor" stroke-width="1.5"/>',
   ficha: '<circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
@@ -2746,60 +2747,6 @@ const VIEWS = {
       }), epicColumn);
     },
   },
-  epicos: {
-    titulo: "Épicos",
-    descricao: "Acompanhe as histórias e o progresso de cada iniciativa.",
-    icone: "epicos",
-    render(estado) {
-      const tasks = work(estado);
-      const children = (id) => tasks.filter((t) => t.pai === id)
-        .sort((a, b) => ROLE_ORDER.indexOf(a.papel) - ROLE_ORDER.indexOf(b.papel) || byRecent(a, b));
-      const text = (app.busca || "").toLowerCase();
-      const matches = (t) => !text || [t.titulo, t.codigo, t.id].join(" ").toLowerCase().includes(text);
-      const epicIds = new Set(estado.epicos.map((e) => e.id));
-      const nested = (id) => estado.epicos.filter((e) => e.pai === id);
-      const matching = (epic) => matches(epic) || children(epic.id).some(matches)
-        || nested(epic.id).some((child) => children(child.id).some(matches));
-      const all = estado.epicos.filter((e) => (!epicIds.has(e.pai) || e.pai === e.id) && matching(e));
-      const finished = (e) => CLOSED.includes(roleOf(e.coluna));
-      const epics = all.filter((e) => !finished(e));  // ativos primeiro; concluídos ficam recolhidos no fim
-      const done = all.filter(finished);
-      const loose = filtered(tasks.filter((t) => !t.pai && t.nivel !== "epico" && !CLOSED.includes(t.papel))).sort(byRecent);
-      app.contagem = all.length;
-      const storyRow = (story, sub) => h("div", { class: "linha-caixa" + (sub ? " sub" : "") }, stateIcon(story), titleLink(story),
-        badges(story, { semNivel: true, semPai: true, semPessoal: true, semData: true }),
-        h("span", { class: "selo neutro" }, h("span", { class: `status papel-${story.papel}` }), columnName(story.coluna)));
-      const doneRow = (epic) => h("div", { class: "linha-caixa epico-concluido" }, stateIcon(tasks.find((t) => t.id === epic.id) || epic),
-        h("button", { class: "link", type: "button", onclick: () => openTask(epic.id) }, epic.titulo), segments(epic.concluidas, epic.historias));
-      const epicBlock = (epic, parents = new Set()) => {
-          const visited = new Set([...parents, epic.id]);
-          const full = tasks.find((t) => t.id === epic.id) || epic;
-          const stories = children(epic.id).filter((t) => t.nivel !== "epico");
-          const open = stories.filter((s) => !CLOSED.includes(s.papel));
-          const closed = stories.filter((s) => CLOSED.includes(s.papel));
-          const withTasks = (story) => [storyRow(story), children(story.id).map((sub) => storyRow(sub, true))];
-          // Cada épico ativo é recolhível; o resumo mostra título, status, prazo e progresso.
-          const collapsed = (app.epicosRecolhidos || {})[epic.id];
-          return h("details", { class: "caixa epico-ativo", open: collapsed ? null : true,
-            ontoggle: (e) => { app.epicosRecolhidos = { ...(app.epicosRecolhidos || {}), [epic.id]: !e.currentTarget.open }; } },
-            h("summary", { class: "epico-resumo" }, stateIcon(full),
-              h("button", { class: "link", type: "button", onclick: (e) => { e.preventDefault(); openTask(epic.id); } }, h("h3", {}, epic.titulo)),
-              h("span", { class: "rotulos" }, badges(full, { semNivel: true })),
-              h("span", { class: "direita" }, segments(epic.concluidas, epic.historias),
-                h("span", { class: "selo neutro" }, h("span", { class: `status papel-${roleOf(epic.coluna)}` }), columnName(epic.coluna)))),
-            epic.proximo_passo ? h("div", { class: "corpo" }, h("div", { class: "card-passo" }, epic.proximo_passo)) : null,
-            nested(epic.id).filter((child) => !visited.has(child.id) && matching(child)).map((child) => epicBlock(child, visited)),
-            open.map(withTasks),
-            closed.length ? h("details", {}, h("summary", {}, `${closed.length} concluída(s) ou arquivada(s)`), closed.map(withTasks)) : null);
-      };
-      return h("section", {},
-        !epics.length && done.length && !app.busca ? h("p", { class: "resumo-vazio" }, "Nenhum épico ativo.") : null,
-        epics.length || done.length ? epics.map((epic) => epicBlock(epic)) : emptyState(app.busca ? "Nenhum épico com esse filtro" : "Nenhum épico", "Os épicos reúnem histórias e mostram o progresso da iniciativa."),
-        done.length ? h("details", { class: "caixa epicos-concluidos", open: app.busca ? true : null },
-          h("summary", {}, `Concluídos (${done.length})`), done.map((epic) => nested(epic.id).length ? epicBlock(epic) : doneRow(epic))) : null,
-        loose.length ? [h("h2", {}, "Sem épico"), h("div", { class: "cards" }, loose.map(card))] : null);
-    },
-  },
   agentes: {
     titulo: "Agentes",
     descricao: "Agentes $n com frente, provedores, achados e lembretes, pelo recorte escolhido.",
@@ -2843,6 +2790,19 @@ const VIEWS = {
         h("p", {}, agent.frente ? h("button", { class: "link", type: "button", onclick: () => openTask(agent.frente.id) },
           (agent.frente.numero ? `@${agent.frente.numero} ` : "") + (agent.frente.titulo || agent.frente.id)) : h("span", { class: "vazio" }, "Sem frente")),
         h("p", { class: "vazio" }, `${agent.achados_pendentes} achado(s) pendente(s) · ${agent.lembretes_aguardando} lembrete(s) aguardando entrega`))));
+    },
+  },
+  anotacoes: {
+    titulo: "Anotações",
+    descricao: "Textos livres com nome e versões.",
+    icone: "anotacao",
+    // Devolve sempre o mesmo nó: atualização automática não apaga nem tira o foco do texto em edição.
+    render() {
+      if (SNAPSHOT) return emptyState("Anotações indisponíveis", "As anotações aparecem só no painel local do Tasks.");
+      if (!app.notas) createNotes();
+      drawNotesList();
+      loadNotes().catch((error) => announce("Não foi possível carregar as anotações: " + error.message));
+      return app.notas.node;
     },
   },
   prazos: {
@@ -3297,11 +3257,158 @@ const VIEWS = {
     },
   },
 };
+// Anotações (#778): lista à esquerda e uma anotação aberta; cada salvamento vira uma versão na base (`anotacoes/`).
+function createNotes() {
+  const list = h("ul", { class: "anotacoes-itens" });
+  const editor = h("div", { class: "caixa anotacao-editor" });
+  app.notas = { itens: [], aberta: null, lista: list, editor, node: h("section", { class: "anotacoes" },
+    h("div", { class: "anotacoes-lista" },
+      h("button", { class: "botao", type: "button", onclick: () => { if (leaveNote()) { editNote(null); app.notas.nome.focus(); } } }, "Nova anotação"), list),
+    editor) };
+  editNote(null);
+}
+
+async function postNote(body) {
+  const response = await fetch("/api/anotacoes", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error || response.statusText), { status: response.status });
+  return result;
+}
+
+function noteDirty() {
+  const notes = app.notas;
+  return Boolean(notes) && (notes.nome.value !== (notes.aberta?.nome || "") || notes.texto.value !== (notes.aberta?.texto || ""));
+}
+
+function leaveNote() {
+  return !noteDirty() || window.confirm("Descartar o texto não salvo desta anotação?");
+}
+
+async function loadNotes() {
+  const notes = app.notas;
+  const request = notes.pedido = (notes.pedido || 0) + 1;
+  const items = (await api("/api/anotacoes")).anotacoes;
+  if (notes !== app.notas || request !== notes.pedido) return;
+  notes.itens = items;
+  drawNotesList();
+  if (currentView() === "anotacoes") document.getElementById("contagem").textContent = String(app.contagem);
+  // Alterada ou excluída em outra aba ou máquina: acompanha, menos com texto pendente.
+  const open = notes.aberta, current = open && items.find((item) => item.id === open.id);
+  if (!open || notes.salvando || current?.revisao === open.revisao || noteDirty()) return;
+  if (current) await openNote(open.id);
+  else editNote(null);
+}
+
+function drawNotesList() {
+  const notes = app.notas;
+  const search = (app.busca || "").trim().toLocaleLowerCase("pt-BR");
+  const rows = notes.itens.filter((item) => !search || `${item.nome}\n${item.texto}`.toLocaleLowerCase("pt-BR").includes(search));
+  app.contagem = rows.length;
+  fill(notes.lista, rows.length ? rows.map((item) => h("li", {},
+    h("button", { class: "anotacao-item", type: "button", "aria-current": item.id === notes.aberta?.id ? "true" : null,
+      onclick: () => { if (leaveNote()) openNote(item.id).catch((error) => announce(error.message)); } },
+      h("strong", {}, item.nome),
+      h("span", { class: "vazio" }, `${when(item.atualizada)} · ${item.versoes} ${item.versoes === 1 ? "versão" : "versões"}`))))
+    : h("li", { class: "vazio" }, search ? "Nenhuma anotação com essa busca." : "Nenhuma anotação ainda."));
+}
+
+async function openNote(id) {
+  const notes = app.notas;
+  const request = notes.abertura = (notes.abertura || 0) + 1;
+  const typed = [notes.nome.value, notes.texto.value];
+  const note = await api("/api/anotacao/" + encodeURIComponent(id));
+  // Outra anotação pedida, ou texto digitado durante a leitura: mantém o que está na tela.
+  if (request !== notes.abertura || notes.nome.value !== typed[0] || notes.texto.value !== typed[1]) return;
+  editNote(note);
+}
+
+function editNote(note) {
+  const notes = app.notas;
+  notes.abertura = (notes.abertura || 0) + 1;
+  notes.aberta = note;
+  notes.nome = h("input", { type: "text", maxlength: "80", required: true, autocomplete: "off", oninput: noteChanged });
+  notes.texto = h("textarea", { rows: "16", maxlength: "100000", required: true, oninput: noteChanged });
+  notes.nome.value = note?.nome || "";
+  notes.texto.value = note?.texto || "";
+  notes.salvar = h("button", { class: "botao primario", type: "submit" }, icon("salvar"), "Salvar");
+  notes.excluir = h("button", { class: "botao", type: "button", onclick: removeNote }, "Excluir");
+  notes.versoes = h("div", { class: "anotacao-versoes" });
+  fill(notes.editor, h("form", { onsubmit: (event) => { event.preventDefault(); saveNote(notes.nome.value, notes.texto.value); } },
+    h("label", { class: "campo" }, "Nome", notes.nome),
+    h("label", { class: "campo" }, "Texto", notes.texto),
+    h("div", { class: "anotacao-acoes" }, notes.salvar, notes.excluir)), notes.versoes);
+  noteSaved();
+}
+
+function noteChanged() {
+  app.notas.salvar.disabled = Boolean(app.notas.salvando) || !noteDirty();
+}
+
+// Atualiza o que depende da versão gravada sem recriar os campos em edição.
+function noteSaved() {
+  const notes = app.notas, versions = notes.aberta?.versoes || [];
+  notes.excluir.hidden = !notes.aberta;
+  fill(notes.versoes, versions.length ? h("h3", {}, "Versões") : null, versions.map((version, index) => {
+    const current = index === versions.length - 1;
+    return h("details", { class: "anotacao-versao" },
+      h("summary", {}, `Versão ${index + 1}`, h("span", { class: "vazio" }, [when(version.ts), version.maquina].filter(Boolean).join(" · ")),
+        current ? h("span", { class: "selo neutro" }, "atual") : null),
+      version.nome !== notes.aberta.nome ? h("p", { class: "vazio" }, "Nome: " + version.nome) : null,
+      h("pre", {}, version.texto),
+      current ? null : h("button", { class: "botao pequeno", type: "button",
+        onclick: () => { if (leaveNote()) saveNote(notes.aberta.nome, version.texto, true); } }, "Restaurar esta versão"));
+  }).reverse());
+  noteChanged();
+  drawNotesList();
+}
+
+async function saveNote(nome, texto, restore = false) {
+  const notes = app.notas, open = notes.aberta, fields = notes.texto;
+  if (notes.salvando) return;
+  notes.salvando = true;
+  noteChanged();
+  try {
+    const typed = [notes.nome.value, notes.texto.value];
+    const saved = await postNote({ acao: "salvar", id: open?.id, revisao: open?.revisao, nome, texto });
+    if (notes.texto === fields) {  // a mesma anotação continua aberta
+      notes.aberta = saved;
+      // O que foi digitado durante a gravação fica na tela, ainda por salvar.
+      if (notes.nome.value === typed[0]) notes.nome.value = saved.nome;
+      if (restore && notes.texto.value === typed[1]) notes.texto.value = saved.texto;
+    }
+    announce(restore ? "Versão restaurada." : "Anotação salva.");
+  } catch (error) {
+    if (error.status === 409 && notes.texto === fields) {
+      const latest = await api("/api/anotacao/" + encodeURIComponent(open.id)).catch(() => null);
+      if (latest && notes.texto === fields) notes.aberta = latest;
+      announce("A anotação mudou em outro lugar. Salve de novo para criar uma versão com o seu texto; a outra fica em Versões.");
+    } else announce("Anotação não salva: " + error.message);
+  } finally {
+    notes.salvando = false;
+    noteSaved();
+  }
+  loadNotes().catch(() => {});
+}
+
+async function removeNote() {
+  const notes = app.notas, open = notes.aberta;
+  if (notes.salvando || !window.confirm(`Excluir a anotação "${open.nome}" e todas as versões?`)) return;
+  try {
+    await postNote({ acao: "excluir", id: open.id, revisao: open.revisao });
+  } catch (error) {
+    announce("Anotação não excluída: " + error.message);
+    return;
+  }
+  if (notes.aberta?.id === open.id) editNote(null);
+  announce("Anotação excluída.");
+  loadNotes().catch(() => {});
+}
+
 const NAV_GROUPS = [
-  { titulo: "Trabalho", visoes: ["quadro", "epicos"] },
+  { titulo: "Trabalho", visoes: ["quadro", "agentes", "anotacoes"] },
   { titulo: "Planejamento", visoes: ["prazos", "perguntas"] },
   { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico", "metricas"] },
-  { titulo: "Agentes", visoes: ["agentes"] },  // por último: as outras visões mantêm os atalhos (#739)
 ];
 const ORDER = NAV_GROUPS.flatMap((group) => group.visoes);
 
@@ -3614,7 +3721,7 @@ async function render() {
     boardShortcutObserver?.disconnect();
     boardShortcutObserver = null;
     document.getElementById("menu-codigo-tarefa")?.remove();
-    fill(main, node);
+    if (main.childNodes.length !== 1 || main.firstChild !== node) fill(main, node);  // mesmo nó: preserva foco e seleção
     const board = main.querySelector(".quadro");
     if (scroll) {
       if (board) {
@@ -3899,7 +4006,7 @@ document.addEventListener("DOMContentLoaded", () => {
   filter.addEventListener("input", () => { app.busca = filter.value; clearTimeout(app.buscaTimer); app.buscaTimer = setTimeout(render, 150); });
   app.rascunho = loadDraft();
   window.addEventListener("beforeunload", event => {
-    if (!Object.keys(app.anexosRascunho).length) return;
+    if (!Object.keys(app.anexosRascunho).length && !noteDirty()) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -4256,7 +4363,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : currentView() === "anotacoes" ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   bar.replaceChildren(...items.filter(Boolean));
 }
 
