@@ -77,7 +77,10 @@ def process_locks_off(root):
     if not path.is_file():
         return False
     try:
-        return process_lock_key(root) in read_json(path).get("desligadas", [])
+        data = read_json(path)
+        if "global_off" in data:
+            return data["global_off"] is True
+        return process_lock_key(root) in data.get("desligadas", [])
     except (OSError, ValueError, AttributeError, TypeError):
         return False
 
@@ -89,27 +92,18 @@ def user_process_locks(prompt, root):
     match = re.fullmatch(r"travas(?:\s+(on|off))?", command, re.I)
     if not match:
         return None
-    key = process_lock_key(root)
-    if not key:
-        return "YABook: abra um checkout Git para consultar ou mudar as travas."
     action = (match[1] or "").lower()
     if action:
         from memory_runtime.file_lock import file_lock
         path = process_locks_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.with_suffix(".lock").open("a", encoding="utf-8") as stream, file_lock(stream):
-            data = read_json(path) if path.is_file() else {}
-            disabled = set(data.get("desligadas", []))
-            if action == "off":
-                disabled.add(key)
-            else:
-                disabled.discard(key)
-            write_json(path, {"desligadas": sorted(disabled)})
+            write_json(path, {"global_off": action == "off"})
     if process_locks_off(root):
-        return ("YABook: travas de processo desligadas neste repositório. Ajustes pequenos podem seguir na branch principal. "
+        return ("YABook: travas de processo desligadas. Ajustes pequenos podem seguir na branch principal. "
                 "Ofereça issue para ideias e recomende issue para mudanças grandes, citando o número no commit. "
                 "Peça autorização para operações Git conforme o pedido. As proteções contra perda de trabalho continuam ativas.")
-    return "YABook: travas de processo ligadas neste repositório."
+    return "YABook: travas de processo ligadas."
 
 
 def state_path(event):
