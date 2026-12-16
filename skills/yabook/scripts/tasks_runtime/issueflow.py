@@ -13,7 +13,7 @@ import subprocess
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import tree
+from . import gitea, tree
 from .commands import Tasks
 from .precommit_hook import find_terms
 from .store import Conflict, atomic_write, now
@@ -43,7 +43,12 @@ def ref_from_branch(cwd, branch=None):
     branch = branch or _git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
     match = _BRANCH.match(branch or "")
     repo = repo_of(cwd) if match else None
-    return "%s#%s" % (repo, match.group(1)) if match and repo else None
+    if not match:
+        return None
+    if repo:
+        return f"{repo}#{match[1]}"
+    forge = gitea.repo_from_remote(_git(cwd, "remote", "get-url", "origin"))
+    return f"{forge[0]}/{forge[1]}/issues/{match[1]}" if forge else None
 
 
 _ISSUE_REF = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)")
@@ -56,7 +61,7 @@ def _issue_info(ref, cache):
     if key not in cache:
         match = _ISSUE_REF.fullmatch(ref)
         cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body"])
-                      if match else None)
+                      if match else gitea.issue(ref))
     return cache[key] or {}
 
 
@@ -285,18 +290,19 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
     repositório dentro do épico da sessão define o vínculo."""
     if cache is None:
         cache = {}
-    if not _ISSUE_REF.fullmatch(ref or "") or find(store, ref, cache=cache):
+    forge = gitea.parse_issue(ref)
+    if not (forge or _ISSUE_REF.fullmatch(ref or "")) or find(store, ref, cache=cache):
         return None
     info = _issue_info(ref, cache)
     if not info.get("title"):
         return None
     canonical = _canonical_ref(info) or ref
-    repository, number = _ISSUE_REF.fullmatch(canonical).groups()
+    repository, number = forge[1:] if forge else _ISSUE_REF.fullmatch(canonical).groups()
     owner, name = repository.split("/")
     body = info.get("body") or ""
     child = re.search(r"^YABook-Tasks-Pai:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
     reuse = re.search(r"^YABook-Tasks-Origem:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
-    parent = None if reuse else issue_parent(store, owner, name, number)
+    parent = None if reuse or forge else issue_parent(store, owner, name, number)
     fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
     if parent:
         fields["pai"] = parent["data"]["id"]
@@ -366,7 +372,7 @@ def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", t
     if task is None:
         raise ValueError("O GitHub não retornou a issue " + ref)
     data = task["data"]
-    if not created and data["tipo"] == "issue" and not any(data.get(key) for key in ("pai", "nivel")):
+    if not gitea.parse_issue(canonical) and not created and data["tipo"] == "issue" and not any(data.get(key) for key in ("pai", "nivel")):
         owner, name, number = re.fullmatch(r"([^/#]+)/([^/#]+)#(\d+)", canonical).groups()
         parent = issue_parent(store, owner, name, number)
         if parent:
@@ -389,6 +395,10 @@ def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", t
 
 
 def size_sync_message(status, reason, ref):
+    if gitea.parse_issue(ref):
+        if status == "sincronizado":
+            return f"Size da etiqueta do Gitea confirmado no card de {ref}."
+        return f"Size de {ref} ainda não confirmado. Confira a etiqueta exclusiva size/1 a size/5 e o Size do card."
     causes = {
         "size_indisponivel": "o Size não está disponível ou o Project não pôde ser consultado",
         "size_manual_divergente": "o Size escolhido manualmente no card difere do Project; alinhe os valores",
@@ -442,6 +452,19 @@ def _report_from_pr(info):
 
 def merged_pr(cwd, number):
     """Referência da issue e relatório de um PR integrado; None se não integrado."""
+    if not repo_of(cwd):
+        forge = gitea.repo_from_remote(_git(cwd, "remote", "get-url", "origin"))
+        if forge and str(number).isdigit():
+            origin, repository = forge
+            info = gitea.request(origin, f"/repos/{repository}/pulls/{number}")
+            if not info or not info.get("merged"):
+                return None
+            body = info.get("body") or ""
+            match = re.search(r"(?im)^\s*closes\s+#([1-9][0-9]*)\b", body)
+            ref = (f"{origin}/{repository}/issues/{match[1]}" if match
+                   else ref_from_branch(cwd, (info.get("head") or {}).get("ref")))
+            report = dict(number=number, url=info.get("html_url"), title=info.get("title"), body=body)
+            return (ref, _report_from_pr(report)) if ref and report["url"] and report["title"] else None
     try:
         result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,url,number,title,body"],
                                 cwd=str(cwd), capture_output=True, text=True, timeout=20)
@@ -462,6 +485,13 @@ nodes{number url title body mergedAt}}}}}"""
 
 
 def _latest_merged_pr(ref):
+    if gitea.parse_issue(ref):
+        pulls = gitea.issue_pulls(ref)
+        pull = max((item for item in (pulls or []) if item.get("merged") and item.get("merged_at")),
+                   key=lambda item: item["merged_at"], default=None)
+        if pull:
+            return dict(pull, url=pull.get("html_url"), mergedAt=pull["merged_at"])
+        return None
     match = _ISSUE_REF.fullmatch(ref)
     if not match:
         return None
@@ -528,6 +558,8 @@ def item_size(node):
 
 def issue_size(ref):
     """Size da issue no Project, quando disponível para o espelhamento."""
+    if gitea.parse_issue(ref):
+        return gitea.size(gitea.issue(ref) or {})
     return next((size for node in (issue_project_items(ref) or []) if (size := item_size(node))), None)
 
 

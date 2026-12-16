@@ -664,6 +664,43 @@ class IssueFlowTest(unittest.TestCase):
             self.assertEqual(different["id"], different["criada"])
             self.assertNotEqual(different["id"], legacy["id"])
 
+    def test_gitea_issue_is_linked_once_and_size_is_read_from_labels(self):
+        from tasks_runtime import gitea
+        ref = "https://forge.example.test/team/app/issues/42"
+        issue = dict(id=42, title="Entrega Gitea", body="", labels=[dict(name="size/2")])
+        with patch.object(gitea, "issue", return_value=issue):
+            first = issueflow.register_issue(self.store, self.cfg, ref)
+            second = issueflow.register_issue(self.store, self.cfg, ref)
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(self.store.get(first["id"])["data"]["size"], 2)
+        self.assertEqual(self.store.get(first["id"])["data"]["issue"], [ref])
+
+    def test_gitea_hook_uses_the_issue_url_from_tea(self):
+        from tasks_runtime import gitea
+        ref = "https://forge.example.test/team/app/issues/42"
+        event = dict(cwd=str(self.repo), tool_name="Bash", tool_input=dict(command="tea issues create --title Ajuste"),
+                     tool_response=dict(stdout=ref))
+        with patch.object(gitea, "issue", return_value=dict(title="Ajuste Gitea")), patch.object(hook, "spawn_background"):
+            notice = hook.tasks_issue_flow(event, "sessao")
+        self.assertIn("vinculada", notice)
+        self.assertEqual(issueflow.find(self.store, ref)["data"]["issue"], [ref])
+
+    def test_gitea_metadata_moves_project_on_supported_server(self):
+        from tasks_runtime import gitea
+        ref = "https://forge.example.test/team/app/issues/42"
+        project = dict(id=3, colunas={"andamento": 5})
+        labels = [dict(id=1, name="estado/andamento", exclusive=True), dict(id=2, name="size/2", exclusive=True)]
+        for version, status in (("1.27.3", "somente_etiquetas"), ("28.4.0", "atualizado")):
+            with self.subTest(version=version), patch.object(gitea, "issue", return_value=dict(id=99)):
+                responses = [labels, labels, dict(version=version)]
+                if status == "atualizado":
+                    responses.extend([dict(id=5), {}])
+                with patch.object(gitea, "request", side_effect=responses) as api:
+                    result = gitea.update_issue_metadata(ref, state="andamento", issue_size=2, project=project)
+                self.assertEqual(result, dict(etiquetas=["estado/andamento", "size/2"], quadro=status))
+                if status == "atualizado":
+                    self.assertEqual(api.call_args.args[1], "/repos/team/app/projects/3/columns/5/issues/99")
+
     def test_gh_json_requests_utf8_for_issue_text(self):
         issue = {"title": "Correção da memória", "body": "Descrição com acentuação"}
         response = subprocess.CompletedProcess([], 0, json.dumps(issue, ensure_ascii=False), "")

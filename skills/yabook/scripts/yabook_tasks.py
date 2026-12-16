@@ -260,7 +260,9 @@ def build_parser():
     board.add_argument("--port", type=int, help="Porta; padrão `tasks.port` ou 8765")
     board.add_argument("--output", help="Arquivo ou pasta da cópia estática somente leitura")
     flow = sub.add_parser("issue", help="Avança a tarefa da issue: inicio, revisao ou integrado")
-    flow.add_argument("--ref", help="dono/repo#n; padrão: branch atual e remoto origin")
+    flow.add_argument("--ref", help="dono/repo#n ou URL da issue do Gitea; padrão: branch atual e remoto origin")
+    flow.add_argument("--gitea-estado", choices=["backlog", "andamento", "testes", "concluido"])
+    flow.add_argument("--gitea-size", type=int, choices=range(1, 6))
     flow.add_argument("--fase", choices=["inicio", "revisao", "integrado"])
     flow.add_argument("--registro", help="Texto do registro; padrão conforme a fase")
     flow.add_argument("--pr", help="Número ou URL do PR")
@@ -673,6 +675,17 @@ def run(args):
             return issueflow.advance(store, cfg, ref, "integrado", args.registro, "#%s" % args.pr,
                                      relatorio=report, coverage=args.cobertura_size) or dict(id=None, ref=ref)
         ref = args.ref or issueflow.ref_from_branch(args.repo_dir)
+        if args.gitea_estado or args.gitea_size:
+            from tasks_runtime import gitea
+            if not gitea.parse_issue(ref):
+                raise ValueError("Informe a referência da issue do Gitea.")
+            project_path = Path(args.repo_dir) / ".yabook" / "issue-project.json"
+            project = json.loads(project_path.read_text(encoding="utf-8")).get("gitea") if project_path.is_file() else None
+            if project and args.gitea_estado and args.gitea_estado not in project.get("colunas", {}):
+                raise ValueError("Configure a coluna do estado no projeto do Gitea.")
+            result = gitea.update_issue_metadata(ref, state=args.gitea_estado, issue_size=args.gitea_size, project=project)
+            result["tasks"] = issueflow.register_issue(store, cfg, ref)
+            return result
         if ref and args.criar and not args.fase:
             return register_issue_with_size_retry(args, store, cfg, issueflow, ref)
         if ref and args.size_da_issue:

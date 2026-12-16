@@ -24,6 +24,7 @@ import re
 import subprocess
 import unicodedata
 
+from . import gitea
 from .store import atomic_write
 
 WINDOW_DAYS = 14  # tarefas atualizadas há mais tempo não são republicadas
@@ -141,9 +142,35 @@ def run(store, cfg, dry_run=False, graphql=gh_graphql, today=None):
     for data, ref, role, size in pending(store, state, roles, today):
         match = _REF.fullmatch(ref)
         entry = dict(id=data["id"], ref=ref, papel=role, size=size, alteracoes=[])
-        if not match:
+        target = gitea.parse_issue(ref)
+        if not match and not target:
             continue
         try:
+            if target:
+                origin, repository, _ = target
+                board = ((cfg or {}).get("espelho") or {}).get("gitea") or {}
+                project = board.get(f"{origin}/{repository}")
+                labels = gitea.issue(ref)
+                if labels is None:
+                    raise ValueError("Não foi possível consultar a issue do Gitea.")
+                current = next((label["name"].split("/", 1)[1] for label in labels.get("labels", [])
+                                if label.get("name", "").startswith("estado/")), None)
+                status = {"entrada": "backlog", "pronto": "backlog", "ativo": "andamento",
+                          "validacao": "testes", "concluido": "concluido"}.get(role)
+                ranking = {"backlog": 0, "andamento": 1, "testes": 2, "concluido": 3}
+                status = status if status and (current is None or ranking.get(current, 99) < ranking[status]
+                                               or project and current == status) else None
+                wanted_size = size if size and gitea.size(labels) != size else None
+                if status or wanted_size:
+                    if not dry_run:
+                        change = gitea.update_issue_metadata(ref, state=status, issue_size=wanted_size, project=project)
+                        if change["quadro"] in ("api_indisponivel", "revisao_pendente"):
+                            raise ValueError("O Gitea não confirmou o movimento no quadro.")
+                    entry["alteracoes"] = ([f"Estado: {status}"] if status else []) + ([f"Size: {wanted_size}"] if wanted_size else [])
+                if not dry_run:
+                    state[ref] = [role, size]
+                report.append(entry)
+                continue
             nodes = (((graphql(_QUERY, o=match.group(1), r=match.group(2), n=int(match.group(3)))
                        .get("repository") or {}).get("issue") or {}).get("projectItems") or {}).get("nodes") or []
             for node in nodes:
