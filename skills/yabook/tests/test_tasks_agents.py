@@ -181,20 +181,33 @@ class AgentsTest(unittest.TestCase):
 
     def test_chat_title_is_applied_once_and_respects_a_name_given_by_the_person(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
-        expected = "$1 @1 Épico de agentes"
+        expected = "Épico de agentes"
         self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude"), expected)
         self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected), "")
-        self.cli("agente", "frente", "$1", "--tarefa", "@2")
+        capture.set_active(self.store, "claude-s", self.fix)  # a frente do agente continua na primeira tarefa
         self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", "Meu nome"), "")
         self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected),
-                         "$1 @2 Ajuste fora do épico")
+                         "Ajuste fora do épico")
+        # A renomeação anterior falhou e o chat ficou com um título automático mais antigo: ainda não é nome da pessoa.
+        capture.set_active(self.store, "claude-s", self.epic)
+        self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected), expected)
         self.assertEqual(capture.chat_title(self.cfg, "sem-agente", "claude", "outro"), "")
 
-    def test_chat_title_prioritizes_the_epic_through_the_task_hierarchy(self):
+    def test_chat_title_is_the_inherited_code_and_the_current_task(self):
         self.tasks.edit(self.epic, dict(nivel="epico", projeto="6549"))
         self.tasks.edit(self.fix, dict(pai=self.epic))
         data = agents.create(self.store, "claude", "casa", "chat-claude", self.fix, WHEN)
-        self.assertEqual(agents.title(self.store, data), "$1 @1 6549 Épico de agentes")
+        self.assertEqual(agents.title(self.store, data), "6549 Ajuste fora do épico")
+        self.assertEqual(agents.title(self.store, data, self.epic), "6549 Épico de agentes")
+
+    def test_old_chat_title_is_updated_to_the_current_format(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        for old in ("$1 @1 Épico de agentes", "$1@casa @1 Épico de agentes", "$1 · Épico de agentes (@1)"):
+            path = capture._session_file(self.store, "claude-s")
+            capture._write_session(path, dict(capture._read(path, {}), titulo_aplicado=old))
+            self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", old), "Épico de agentes")
+        capture.set_active(self.store, "claude-s", self.fix)
+        self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", "$100 de desconto"), "")
 
     def test_hook_sets_the_claude_title_and_renames_codex_in_the_background(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
@@ -203,7 +216,7 @@ class AgentsTest(unittest.TestCase):
         with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="claude"):
             result = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
             hook.apply_chat_title(dict(session_id="chat-claude"), "claude-s", result)
-        self.assertEqual(result["hookSpecificOutput"]["sessionTitle"], "$1 @1 Épico de agentes")
+        self.assertEqual(result["hookSpecificOutput"]["sessionTitle"], "Épico de agentes")
         with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="codex"), \
                 patch.object(hook, "codex_thread_name", return_value="Nome gerado"), \
                 patch.object(hook.subprocess, "Popen") as spawn:
@@ -211,9 +224,9 @@ class AgentsTest(unittest.TestCase):
             hook.apply_chat_title(dict(session_id="chat-codex"), "codex-s", result)
             self.assertNotIn("sessionTitle", result["hookSpecificOutput"])
             command = spawn.call_args.args[0]
-            self.assertEqual((Path(command[1]).name, command[2:]), ("codex_title.py", ["chat-codex", "$1 @1 Épico de agentes"]))
+            self.assertEqual((Path(command[1]).name, command[2:]), ("codex_title.py", ["chat-codex", "Épico de agentes"]))
             spawn.reset_mock()
-            self.cli("agente", "frente", "$1", "--tarefa", "@2")
+            capture.set_active(self.store, "codex-s", self.fix)
             with patch.object(hook, "codex_thread_name", return_value="Renomeado pela pessoa"):
                 hook.apply_chat_title(dict(session_id="chat-codex"), "codex-s", result)
             spawn.assert_not_called()
