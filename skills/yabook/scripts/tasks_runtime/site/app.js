@@ -146,8 +146,12 @@ function switchInput(text, checked, onchange) {
 function issueRef(task) {
   const first = (task.issue || [])[0];
   if (!first) return null;
-  const [repo, number] = first.split("#");
-  return { repo: repo.split("/").pop(), number, full: first };
+  const forge = /^(https?:\/\/[\w.-]+(?::\d+)?(?:\/[\w.-]+)+)\/issues\/(\d+)$/.exec(first);
+  if (forge) return { repo: forge[1].split("/").pop(), repository: forge[1], number: forge[2], full: first, url: first };
+  const [repository, number] = first.split("#");
+  const url = /^[\w.-]+\/[\w.-]+$/.test(repository) && /^\d+$/.test(number)
+    ? `https://github.com/${repository}/issues/${number}` : null;
+  return { repo: repository.split("/").pop(), repository, number, full: first, url };
 }
 
 function stateIcon(task) {
@@ -523,20 +527,18 @@ function cardKey(task, ref, demand) {
   const number = task.numero ? `@${task.numero}` : null;
   if (app.view === "quadro") {
     if (ref?.number) {
-      const [repository, issue] = ref.full.split("#");
+      const { repository, number: issue, url } = ref;
       const repo = repository.toLowerCase();
       const active = pref("quadro.repositorio", "") === repo;
       const repoButton = boardHideAction("card-codigo",
         active ? `Remover filtro do repositório ${repository}` : `Filtrar repositório ${repository} com as filhas`,
         () => applyBoardFilter("repositorio", active ? "" : repo),
-        compactGithubCode(repository), "repositoriosOcultos", repo);
+        repository.startsWith("http") ? ref.repo : compactGithubCode(repository), "repositoriosOcultos", repo);
       repoButton.setAttribute("aria-pressed", String(active));
-      const url = /^[\w.-]+\/[\w.-]+$/.test(repository) && /^\d+$/.test(issue)
-        ? `https://github.com/${repository}/issues/${issue}` : null;
       return [
         h("span", { class: "card-repositorio" }, repoButton,
           url ? h("a", { class: "card-issue", href: url, target: "_blank", rel: "noopener noreferrer",
-            title: `Abrir ${ref.full} no GitHub`, "aria-label": `Abrir ${ref.full} no GitHub`,
+            title: `Abrir ${ref.full}`, "aria-label": `Abrir ${ref.full}`,
             onclick: (event) => event.stopPropagation(), onkeydown: (event) => event.stopPropagation() }, "#" + issue)
             : h("span", { class: "card-issue" }, "#" + issue)),
         number ? boardCodeAction(task, "card-numero", number, number) : null,
@@ -2473,8 +2475,8 @@ function searchBoard(value) {
 
 function taskRepositories(task) {
   return (task.issue || []).flatMap((ref) => {
-    const match = /^([\w.-]+\/[\w.-]+)#\d+$/.exec(ref);
-    return match ? [match[1].toLowerCase()] : [];
+    const issue = issueRef({ issue: [ref] });
+    return issue?.url ? [issue.repository.toLowerCase()] : [];
   });
 }
 

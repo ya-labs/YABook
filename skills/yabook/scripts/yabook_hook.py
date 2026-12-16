@@ -1090,12 +1090,12 @@ GIT_BRANCH = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout)\b"
 # Worktree novo da branch da issue também é início (#590): a branch é lida na pasta criada.
 WORKTREE_ADD = re.compile(r"\bgit\b((?:\s+-C\s+\S+)?)\s+worktree\s+add\b([^;&|]*)")
 WORKTREE_VALUE_OPTIONS = {"-b", "-B", "--reason"}
-ISSUE_CREATE = re.compile(r"\bgh\s+issue\s+create\b")
+ISSUE_CREATE = re.compile(r"\b(?:gh\s+issue|tea\s+issues?)\s+create\b")
 # Em qualquer posição da linha: laços costumam imprimir texto junto da URL (#568).
 ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)(?![\w/#?-])")
 SIZE_RETRIES = (30, 90, 180)  # segundos até o Size chegar ao Project depois da criação
-PR_CREATE = re.compile(r"\bgh\s+pr\s+create\b")
-PR_MERGE = re.compile(r"\bgh\s+pr\s+merge\s+(?:\S*/pull/)?(\d+)")
+PR_CREATE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+create\b")
+PR_MERGE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+merge\s+(?:\S*/pull/)?(\d+)")
 
 
 def shell_path(value, base=None, windows=None):
@@ -1281,18 +1281,22 @@ def tasks_issue_flow(event, session):
         if ISSUE_CREATE.search(command):
             response = event.get("tool_response")
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
-            created = list(dict.fromkeys(ISSUE_URL.findall(str(output or ""))))
+            from tasks_runtime import gitea
+            output = str(output or "")
+            refs = [f"{repo}#{number}" for repo, number in ISSUE_URL.findall(output)]
+            if re.search(r"\btea\s+issues?\s+create\b", command):
+                refs.extend(url for url in gitea.ISSUE_URL.findall(output) if gitea.parse_issue(url))
+            created = list(dict.fromkeys(refs))
             measured = created and issueflow.issue_create_measure(
                 command_parts(re.sub(r"(&&|\|\||;|\|)", r" \1 ", command)) or [], cwd)
             if measured:  # só contagens: se a issue criada trouxe Como medir ou é correção
                 record_stats("IssueCriada", 0, result="ok", **measured)
             # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
             single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
-            for repo, number in created:
+            for ref in created:
                 # Só a escolha desta conversa: a sugestão da máquina pode ser de outra conversa paralela.
                 active = capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
-                ref = f"{repo}#{number}"
                 cache = {}
                 try:
                     issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active, single=single,
@@ -1305,6 +1309,8 @@ def tasks_issue_flow(event, session):
                     notice = f"YABook Tasks: não foi possível consultar ou vincular a issue {ref}."
                     continue
                 notice = f"YABook Tasks: {ref} vinculada à tarefa @{task['data']['numero']}."
+                if gitea.parse_issue(ref) and not task["data"].get("size"):
+                    notice += " No Gitea, use a etiqueta size/1 a size/5 para espelhar o Size no Tasks."
                 if cache.get("sem_pai_sessao"):
                     notice += (f" A tarefa @{task['data']['numero']} ficou sem épico. "
                                f"Indique a história com task edit @{task['data']['numero']} --pai <história>.")
@@ -1327,10 +1333,14 @@ def tasks_issue_flow(event, session):
             notice = merged_epic_notice(store, tasks_cfg, cwd, merge.group(1))
         if PR_CREATE.search(command):
             output = str((event.get("tool_response") or {}).get("stdout", "")) if isinstance(event.get("tool_response"), dict) else ""
-            url = re.search(r"https://github\.com/\S+/pull/\d+", output)
             ref = issueflow.ref_from_branch(cwd)
-            if ref and url:
-                issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0))
+            if ref:
+                from tasks_runtime import gitea
+                prefix = (ref.rsplit("/issues/", 1)[0] + "/pulls/" if gitea.parse_issue(ref)
+                          else f"https://github.com/{ref.rsplit('#', 1)[0]}/pull/")
+                url = re.search(re.escape(prefix) + r"\d+", output, re.I)
+                if url:
+                    issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0))
         elif GIT_BRANCH.search(command) or (WORKTREE_ADD.search(command) and worktree_target(command, cwd)):
             # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
             cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, cwd)

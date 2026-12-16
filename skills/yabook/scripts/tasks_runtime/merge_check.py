@@ -11,6 +11,8 @@ import json
 import re
 import subprocess
 
+from . import gitea
+
 _REF = re.compile(r"([^/]+)/([^#]+)#(\d+)")
 _QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){
 linkedBranches(first:5){totalCount}
@@ -34,6 +36,19 @@ def evaluate(issue):
 
 
 def can_conclude(ref, timeout=20):
+    if target := gitea.parse_issue(ref):
+        origin, repository, number = target
+        pulls = gitea.issue_pulls(ref, timeout=timeout)
+        if pulls is None:
+            return None
+        if pulls:
+            return any(pull.get("merged") for pull in pulls)
+        branches = gitea.request(origin, f"/repos/{repository}/branches?limit=50&page=1", timeout=timeout)
+        if not isinstance(branches, list):
+            return None
+        if any(branch.get("name", "").startswith(number + "-") for branch in branches):
+            return False
+        return True if len(branches) < 50 else None
     match = _REF.fullmatch(ref or "")
     if not match:
         return None

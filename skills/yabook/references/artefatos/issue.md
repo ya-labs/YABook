@@ -115,3 +115,5 @@ do mesmo repositório. Uma história concluída é reaberta. Sem candidata únic
 o hook cria a tarefa sem pai e informa como vinculá-la.
 A saída de `task review` inclui pares similares do mesmo dia em
 `possiveis_duplicatas`.
+
+Em remotos Gitea, consulte o [fluxo Gitea](../git/gitea.md).
