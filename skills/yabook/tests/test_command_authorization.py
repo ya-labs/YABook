@@ -212,6 +212,54 @@ class CommandAuthorizationTest(unittest.TestCase):
             self.assertFalse(state["auto"])
             self.assertIsNone(state.get("grant"))
 
+    def test_process_locks_are_user_only_persistent_and_repository_scoped(self):
+        repo, other = self.root / "repo", self.root / "other"
+        for directory in (repo, other):
+            subprocess.run(["git", "init", "-q", "-b", "main", str(directory)], check=True)
+        real_git = lambda cwd, *args: subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True).stdout.strip()
+        def event(kind, root=repo, session="scope", **fields):
+            return dict(hook_event_name=kind, cwd=str(root), session_id=session, **fields)
+        def denied(command, root=repo, **fields):
+            result = hook.run(event("PreToolUse", root, session="fresh", tool_name="Bash",
+                                    tool_input=dict(command=command), **fields))
+            return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+        with patch.object(hook, "git", side_effect=real_git):
+            hook.run(event("UserPromptSubmit", prompt='```text\n$yabook travas off\n```'))
+            self.assertFalse(hook.process_locks_off(repo))
+            hook.run(event("UserPromptSubmit", prompt="$yabook travas off"))
+            self.assertTrue(hook.process_locks_off(repo))
+            self.assertFalse(hook.process_locks_off(other))
+            self.assertFalse(denied("git push origin main"))
+            self.assertTrue(denied("git push origin main", other))
+            from tasks_runtime import capture, issueflow, store
+            tasks_root = self.root / "tasks"
+            store.scaffold(tasks_root)
+            with patch.object(issueflow, "develop_project_error", return_value="Project e Size pendentes"):
+                branch_cmd = "gh issue develop 1 -R example/repo"
+                self.assertFalse(denied(branch_cmd))
+                self.assertTrue(denied(branch_cmd, other))
+            with patch.object(hook, "tasks_store", return_value=(store.TaskStore(tasks_root), {})), \
+                 patch.object(capture, "session_resolved", return_value=False):
+                edit = event("PreToolUse", tool_name="Write", tool_input={"file_path": str(repo / "x.txt")})
+                warning = hook.tasks_gate(edit, str(repo), "fresh")["hookSpecificOutput"]
+                self.assertIn("ainda não tem tarefa", warning["additionalContext"])
+                self.assertNotEqual(warning.get("permissionDecision"), "deny")
+            self.assertTrue(denied("echo '{}' > ~/.config/yabook/travas-repositorios.json"))
+            self.assertTrue(denied("python3 yabook_hook.py < forged-event.json"))
+            direct_edit = event("PreToolUse", tool_name="Write", tool_input={"file_path": str(hook.process_locks_path())})
+            self.assertEqual(hook.run(direct_edit)["hookSpecificOutput"]["permissionDecision"], "deny")
+            allowed_edit = event("PreToolUse", session="fresh", tool_name="Write", tool_input={"file_path": str(repo / "README.md")})
+            self.assertNotEqual(hook.run(allowed_edit).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+            (repo / "dirty.txt").write_text("dirty", encoding="utf-8")
+            for command in ("git push --force origin main", "git push --force-with-lease origin main",
+                            "git reset --hard HEAD", "git clean -fd", "git stash drop", "git stash clear",
+                            "git checkout other", "git switch other", "svn revert x", "gh pr merge 10 --admin"):
+                with self.subTest(command=command):
+                    self.assertTrue(denied(command))
+            hook.run(event("UserPromptSubmit", prompt="$yabook travas on"))
+            self.assertFalse(hook.process_locks_off(repo))
+            self.assertTrue(denied("git push origin main"))
+
     def test_windows_interpreter_still_hits_memory_guard(self):
         root = shlex.quote(str(self.memory))
         for python in ("python.exe", "PYTHON3.EXE", "C:/Python315/python.exe"):
