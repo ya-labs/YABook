@@ -247,13 +247,16 @@ class TaskStore:
 
     # Tarefas -----------------------------------------------------------
     def resolve(self, identifier):
-        """`@n` vira o id da tarefa de número n; ids seguem como estão."""
+        """`@n` vira o id da tarefa de número n; ids seguem como estão. Número repetido é recusado."""
         if isinstance(identifier, str) and identifier.startswith("@") and identifier[1:].isdigit():
             number = int(identifier[1:])
-            found = next((t["data"]["id"] for t in self.list() if t["data"].get("numero") == number), None)
-            if found is None:
+            found = [t["data"] for t in self.list() if t["data"].get("numero") == number]
+            if not found:
                 raise KeyError("Tarefa inexistente: " + identifier)
-            return found
+            if len(found) > 1:
+                raise ValueError("%s está repetido; use o id da tarefa: %s" % (
+                    identifier, "; ".join("%s (%s)" % (data["id"], data["titulo"]) for data in found)))
+            return found[0]["id"]
         return identifier
 
     def next_number(self):
@@ -261,7 +264,7 @@ class TaskStore:
 
     def number_all(self, fix_duplicates=False):
         """Numera as tarefas sem número pela ordem de criação; com `fix_duplicates`, renumera as repetidas
-        (a mais antiga mantém o número)."""
+        (a mais antiga mantém o número) e acompanha o nome do anexo de contexto do épico."""
         with self.lock():
             tasks = sorted(self.list(), key=lambda t: (t["data"].get("criada") or "", t["data"]["id"]))
             top = max((t["data"].get("numero") or 0 for t in tasks), default=0)
@@ -272,8 +275,16 @@ class TaskStore:
                     seen.add(number)
                     continue
                 top += 1
-                self.save(dict(task["data"], numero=top), task["body"], task["revision"], touch=False)
-                changed.append(dict(id=task["data"]["id"], numero=top))
+                data = dict(task["data"], numero=top)
+                change = dict(id=data["id"], numero=top)
+                if number:
+                    change["anterior"] = number
+                    old, new = "contexto-%s.md" % number, "contexto-%s.md" % top
+                    if data.get("anexos"):
+                        data["anexos"] = [dict(item, nome=new) if item["nome"].casefold() == old else item
+                                          for item in data["anexos"]]
+                self.save(data, task["body"], task["revision"], touch=False)
+                changed.append(change)
             return changed
 
     def duplicate_numbers(self):

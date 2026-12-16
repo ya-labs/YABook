@@ -124,7 +124,7 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task issue --criar --ref dono/repo#n` | cria no Backlog sem ativar; se já existe, só completa Size e parentesco disponíveis |
 | `task espelhar` | `espelhar [--simular]`: Status/Size no Project da issue, só avança (`tasks.espelho.status`) |
 | `task estimativa` | `estimativa`: horas das concluídas por `size`, com as fora da faixa |
-| `task sync` | `sync`: commit local, pull com rebase e push; conflito aborta sem descartar |
+| `task sync` | `sync`: commit, pull com rebase, corrige `@n` repetido e push; conflito aborta sem descartar |
 | `task clean` | `clean [--days] [--apply]`: concluídas antigas e duplicatas |
 | `task sheet [dia\|semana]` | `sheet [--data] [--semana]`: sugestão diária ou semanal |
 | `task events` / `task analyze` | `events [--pending] [--limit]`; `analyze --id <evento> --resultado <texto>` |

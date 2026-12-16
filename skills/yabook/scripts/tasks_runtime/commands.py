@@ -737,11 +737,22 @@ class SyncConflict(ValueError):
 def sync(root, message="chore: atualiza tarefas", *, repository=None, confidential=None):
     """Commit local, pull com rebase e push; conflito aborta sem descartar nada."""
     from .store import TaskStore
-    with TaskStore(root).lock():
-        return _sync(root, message, repository=repository, confidential=confidential)
+    store = TaskStore(root)
+    with store.lock():
+        return _sync(store, root, message, repository=repository, confidential=confidential)
 
 
-def _sync(root, message, *, repository=None, confidential=None):
+def _fix_numbers(store, git):
+    """Máquinas que numeraram sem se ver repetem `@n`: corrige antes de publicar."""
+    if not store.duplicate_numbers():
+        return []
+    changed = store.number_all(fix_duplicates=True)
+    git("add", "--", *["tarefas/%s.md" % item["id"] for item in changed])
+    git("commit", "-q", "-m", "chore: renumera tarefas com número repetido")
+    return changed
+
+
+def _sync(store, root, message, *, repository=None, confidential=None):
     from . import precommit_hook, sync_data
     git = lambda *a, check=True: remote.git(root, *a, check=check)
     if repository:
@@ -789,11 +800,13 @@ def _sync(root, message, *, repository=None, confidential=None):
     if pulled.returncode:
         git("rebase", "--abort", check=False)
         raise SyncConflict("Conflito ao integrar o remoto. Alterações locais preservadas.", "conflito")
+    renumbered = _fix_numbers(store, git)
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
         target = ("origin", "HEAD:refs/heads/main") if repository else ()
         git("push", "-q", *target)
-    return dict(commit=committed, pulled=True, pushed=ahead != "0")
+    result = dict(commit=committed, pulled=True, pushed=ahead != "0")
+    return dict(result, renumeradas=renumbered) if renumbered else result
 
 
 def set_policy(config_path, mode):
