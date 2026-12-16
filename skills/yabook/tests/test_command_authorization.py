@@ -212,7 +212,7 @@ class CommandAuthorizationTest(unittest.TestCase):
             self.assertFalse(state["auto"])
             self.assertIsNone(state.get("grant"))
 
-    def test_process_locks_are_user_only_persistent_and_repository_scoped(self):
+    def test_process_locks_are_user_only_persistent_and_user_scoped(self):
         repo, other = self.root / "repo", self.root / "other"
         for directory in (repo, other):
             subprocess.run(["git", "init", "-q", "-b", "main", str(directory)], check=True)
@@ -226,18 +226,24 @@ class CommandAuthorizationTest(unittest.TestCase):
         with patch.object(hook, "git", side_effect=real_git):
             hook.run(event("UserPromptSubmit", prompt='```text\n$yabook travas off\n```'))
             self.assertFalse(hook.process_locks_off(repo))
-            hook.run(event("UserPromptSubmit", prompt="$yabook travas off"))
+            hook.write_json(hook.process_locks_path(), {"desligadas": [hook.process_lock_key(repo)]})
             self.assertTrue(hook.process_locks_off(repo))
             self.assertFalse(hook.process_locks_off(other))
+            hook.run(event("UserPromptSubmit", self.root, prompt="$yabook travas off"))
+            self.assertTrue(hook.process_locks_off(repo))
+            self.assertTrue(hook.process_locks_off(other))
+            with patch.object(hook, "config_path", return_value=self.root / "other-user" / "config.json"):
+                self.assertFalse(hook.process_locks_off(repo))
+                self.assertTrue(denied("git push origin main"))
             self.assertFalse(denied("git push origin main"))
-            self.assertTrue(denied("git push origin main", other))
+            self.assertFalse(denied("git push origin main", other))
             from tasks_runtime import capture, issueflow, store
             tasks_root = self.root / "tasks"
             store.scaffold(tasks_root)
             with patch.object(issueflow, "develop_project_error", return_value="Project e Size pendentes"):
                 branch_cmd = "gh issue develop 1 -R example/repo"
                 self.assertFalse(denied(branch_cmd))
-                self.assertTrue(denied(branch_cmd, other))
+                self.assertFalse(denied(branch_cmd, other))
             with patch.object(hook, "tasks_store", return_value=(store.TaskStore(tasks_root), {})), \
                  patch.object(capture, "session_resolved", return_value=False):
                 edit = event("PreToolUse", tool_name="Write", tool_input={"file_path": str(repo / "x.txt")})
@@ -259,6 +265,7 @@ class CommandAuthorizationTest(unittest.TestCase):
             hook.run(event("UserPromptSubmit", prompt="$yabook travas on"))
             self.assertFalse(hook.process_locks_off(repo))
             self.assertTrue(denied("git push origin main"))
+            self.assertTrue(denied("git push origin main", other))
 
     def test_windows_interpreter_still_hits_memory_guard(self):
         root = shlex.quote(str(self.memory))

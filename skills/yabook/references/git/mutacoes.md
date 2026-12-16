@@ -66,5 +66,5 @@ divergente do contexto confirmado, interrompa antes da mutação. Não reescreva
 decisões de conteúdo para fazer o artefato passar na validação.
 
 
-O comando [travas](travas.md) ajusta por repositório as exigências locais do
+O comando [travas](travas.md) ajusta para todos os repositórios da pessoa as exigências do
 processo, com uma escolha persistente da pessoa.
