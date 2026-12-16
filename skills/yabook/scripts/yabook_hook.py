@@ -223,7 +223,7 @@ def needs_memory(prompt):
     """Continuações curtas ("prossiga", "pode implementar") não trazem assunto novo para buscar."""
     from memory_runtime.search import STOPWORDS, identifiers
     # Avisos do host (tarefa em segundo plano concluída) não são pedido da pessoa.
-    if re.match(r"\s*(?:<task-notification>|\[SYSTEM NOTIFICATION)", prompt):
+    if SYSTEM_TURN.match(prompt):
         return False
     terms = {t.casefold() for t in re.findall(r"[\w-]+", prompt)} - STOPWORDS - CONTINUATION
     # Um nome técnico sozinho (ex.: lnws_gvintegra.p) já é assunto suficiente para buscar.
@@ -236,7 +236,15 @@ TASK_ASKS = dict(anexo=r"\banex", anotacao=r"\banota", link=r"\b(link|url|refere
                  reestimativa=r"\b(size|reestim|estimativa|tamanho)")
 TASK_ACTIONS = dict(anexo=r"\banexar\b", anotacao=r"\banotacao\s+\S+\s+criar\b", link=r"\bedit\b.*\s--ref\b",
                     memoria=r"\bmemorias\s+vincular\b", reestimativa=r"\bedit\b.*\s--size\b")
-SYSTEM_TURN = re.compile(r"^\s*(<task-notification|<side-sessions-event|<ci-monitor-event|\[SYSTEM NOTIFICATION)")
+HOST_NOTICE = r"\s*<system-reminder>.*?</system-reminder>"
+SYSTEM_TURN = re.compile(r"^\s*(<task-notification|<side-sessions-event|<ci-monitor-event|\[SYSTEM NOTIFICATION)"
+                         r"|^(?:" + HOST_NOTICE + r")+\s*$", re.S)
+
+
+def own_prompt(prompt):
+    """Mensagem sem os avisos que o app põe antes dela (#779); só com avisos, fica inteira e conta como SYSTEM_TURN."""
+    own = re.sub(r"^(?:" + HOST_NOTICE + r")+\s*", "", prompt or "", flags=re.S)
+    return own or prompt or ""
 
 
 def task_asks(prompt):
@@ -1642,6 +1650,8 @@ def tasks_started(event, session):
 
 def run(event):
     event_name = event["hook_event_name"]
+    if event_name == "UserPromptSubmit":
+        event = dict(event, prompt=own_prompt(event.get("prompt")))
     cwd = event.get("cwd", os.getcwd())
     root = project(cwd)
     path = state_path(event)
