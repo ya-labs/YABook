@@ -627,7 +627,11 @@ def run(args):
     if args.command == "log":
         return tasks.log(args.id, args.horas, args.observacao or args.obs, args.data, inicio=args.inicio, fim=args.fim)
     if args.command == "sync":
-        return sync(store.root, confidential=cfg.get("confidential"))
+        from tasks_runtime import sync_worker
+        request = sync_worker._read(store.root / "local", sync_worker.REQUEST)
+        result = sync(store.root, confidential=cfg.get("confidential"))
+        sync_worker.settle(store, request)
+        return result
     if args.command == "sheet":
         from tasks_runtime import sheet
         from tasks_runtime.commands import parse_date, today

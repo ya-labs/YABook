@@ -17,6 +17,7 @@ from pathlib import Path
 
 import friction
 from diff_runtime import capture as diff_capture
+from background import launch
 from memory_runtime.core import Vault, digest, project_scope, read_json, write_json
 
 METHOD = """YABook ativo. Aplique o método YA LABS no projeto conforme AGENTS.md local.
@@ -1050,9 +1051,12 @@ def inspect_call(event, state, root):
                     return deny("YABook: proposta diferente da apresentada.")
     # Shell composto, scripts e MCP exigem análise pela skill; não afirmar cobertura completa.
     if edit or "Bash" == name:
+        status = git(root, "status", "--short")
+        # `git diff` ignora GIT_OPTIONAL_LOCKS: sem esta opção ele regrava o índice do projeto.
+        unstaged = git(root, "-c", "diff.autoRefreshIndex=false", "diff", "--stat") if status else ""
         text = "Estado YABook: " + json.dumps({"branch": branch,
-            "status": git(root, "status", "--short")[:1000], "staged": git(root, "diff", "--cached", "--stat")[:600],
-            "unstaged": git(root, "diff", "--stat")[:600], "last_commit": git(root, "log", "-1", "--oneline")}, ensure_ascii=False)
+            "status": status[:1000], "staged": git(root, "diff", "--cached", "--stat")[:600],
+            "unstaged": unstaged[:600], "last_commit": git(root, "log", "-1", "--oneline")}, ensure_ascii=False)
         # Estado igual ao já entregue na sessão não é reenviado: cada repetição fica no histórico.
         if state.get("git_context") == digest(text):
             return {}
@@ -1170,8 +1174,7 @@ def worktree_target(command, cwd):
 
 
 def spawn_background(args, env=None):
-    subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, env=env)
+    launch(args, env=env)
 
 
 TASKS_MERGE_CHECK_INTERVAL = 300
@@ -1687,6 +1690,9 @@ def run(event):
                 pass
         text = METHOD
         text += "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
+        sync_notice = tasks_capture("sync_notice")
+        if sync_notice:
+            text += "\n" + sync_notice
         tasks_text = tasks_capture("session_start", path.stem, event.get("source", "startup"))
         if tasks_text:
             text += "\n" + tasks_text
@@ -1742,7 +1748,8 @@ def run(event):
         if before_memory is not None:
             parts["memoria"] = max(0, len(text) - before_memory)
         parts["regras"] = max(0, len(text) - sum(parts.values()))
-        return context(event_name, text, parts=parts)
+        output = context(event_name, text, parts=parts)
+        return dict(output, systemMessage=sync_notice) if sync_notice else output  # a pessoa vê, não só o agente
     if event_name == "UserPromptSubmit":
         prompt, go_notice = expand_go(event.get("prompt", ""), state)
         from_go = go_notice.startswith("go: execute")
@@ -2012,6 +2019,7 @@ def run(event):
 
 def main(argv=None, stream=None):
     event = None
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # leitura do Git no hook não cria index.lock; o host pode encerrá-lo
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--format", choices=["native", "generic"], default="native")

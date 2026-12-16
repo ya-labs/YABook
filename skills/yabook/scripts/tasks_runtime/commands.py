@@ -6,7 +6,10 @@ estruturados; datas relativas são resolvidas aqui para não depender do modelo.
 import datetime
 from difflib import SequenceMatcher
 import json
+import os
 import re
+import subprocess
+import time
 import unicodedata
 from pathlib import Path
 
@@ -739,7 +742,40 @@ def sync(root, message="chore: atualiza tarefas", *, repository=None, confidenti
     from .store import TaskStore
     store = TaskStore(root)
     with store.lock():
-        return _sync(store, root, message, repository=repository, confidential=confidential)
+        unlocked = _clear_stale_lock(root)
+        result = _sync(store, root, message, repository=repository, confidential=confidential)
+        return dict(result, trava_removida=True) if unlocked else result
+
+
+STALE_LOCK_SECONDS = 600
+
+
+def _git_running():
+    """True também na dúvida: sem confirmar que não há Git rodando, a trava fica."""
+    command = (["tasklist", "/FI", "IMAGENAME eq git.exe", "/FO", "CSV", "/NH"] if os.name == "nt"
+               else ["pgrep", "-x", "git"])
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10, encoding="utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    if os.name == "nt":
+        return bool(result.returncode) or "git.exe" in result.stdout.lower()
+    return result.returncode != 1
+
+
+def _clear_stale_lock(root):
+    """Remove o `index.lock` de um Git encerrado no meio da gravação; sem isso, toda sincronização falha."""
+    lock = Path(root) / ".git" / "index.lock"
+    try:
+        before = lock.stat()
+        if time.time() - before.st_mtime < STALE_LOCK_SECONDS or _git_running():
+            return False
+        if lock.stat().st_mtime_ns != before.st_mtime_ns:
+            return False
+        lock.unlink()
+        return True
+    except OSError:
+        return False
 
 
 def _fix_numbers(store, git):

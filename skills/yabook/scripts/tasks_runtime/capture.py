@@ -16,6 +16,7 @@ import unicodedata
 import sys
 from pathlib import Path
 
+from background import launch
 from . import agents, epic_context, events, reminders, rounds, tokens
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
@@ -896,10 +897,13 @@ def mark(store, machine, identifier, when, *, minutes=WINDOW_MINUTES):
 
 
 def stop(cfg, config_path=None, spawn=True):
-    store, _ = open_store(cfg)
+    store, tasks_cfg = open_store(cfg)
     if store is None:
         return dict(commit=None, push=False)
     commit = None
+    # Com fila, só o processo separado grava no Git: o host pode encerrar o hook no meio do
+    # commit e deixar um `index.lock` órfão.
+    queued = bool(spawn and tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False)
     with store.lock():
         if _git(store.root, "rev-parse", "--is-inside-work-tree").returncode:
             return dict(commit=None, push=False)
@@ -910,24 +914,33 @@ def stop(cfg, config_path=None, spawn=True):
                                 memory_root=cfg.get("memory_root"))
             except Exception:
                 pass
-        if _git(store.root, "status", "--porcelain").stdout.strip():
+        changed = bool(_git(store.root, "status", "--porcelain").stdout.strip())
+        if changed and not queued:
             _git(store.root, "add", "-A")
             if _git(store.root, "diff", "--cached", "--quiet").returncode:
                 result = _git(store.root, "commit", "-q", "-m", COMMIT_MESSAGE)
                 if not result.returncode:
                     commit = _git(store.root, "rev-parse", "--short", "HEAD").stdout.strip()
     ahead = _git(store.root, "rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
-    due = bool(commit or ahead not in ("", "0"))
+    due = bool(commit or (queued and changed) or ahead not in ("", "0"))
     if due and spawn:
         from .sync_worker import schedule
         due = schedule(cfg["tasks"], config_path)
-    mirrored = bool(commit and spawn and (cfg.get("tasks") or {}).get("espelho", {}) is not False)
+    mirrored = bool((commit or (queued and changed)) and spawn and (cfg.get("tasks") or {}).get("espelho", {}) is not False)
     if mirrored:  # Status e Size no GitHub Project, sem o turno esperar a rede
         script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"
         command = [sys.executable, str(script)] + (["--config", str(config_path)] if config_path else []) + ["espelhar"]
-        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True, env=_GIT_ENV)
+        launch(command, env=_GIT_ENV)
     return dict(commit=commit, push=bool(due and spawn), espelho=mirrored)
+
+
+def sync_notice(cfg):
+    """Espera longa pela sincronização; consulte antes de session_start, que abre novo pedido."""
+    store, tasks_cfg = open_store(cfg)
+    if store is None or not tasks_cfg.get("repository") or tasks_cfg.get("sync_automatico") is False:
+        return ""
+    from .sync_worker import overdue
+    return overdue(store)
 
 
 def _start_sync(store, tasks_cfg):
