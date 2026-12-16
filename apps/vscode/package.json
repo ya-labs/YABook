@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -318,14 +318,6 @@
         { "command": "yabook.sync.componente", "when": "view == yabook.sincronizacao && viewItem =~ /^sync-(component|failed)$/", "group": "inline" },
         { "command": "yabook.sync.corrigir", "when": "view == yabook.sincronizacao && viewItem == sync-failed", "group": "inline" },
         {
-          "command": "yabook.agora.abrirNaCentral",
-          "when": "view == yabook.agora && viewItem == conversa-com-chamado"
-        },
-        {
-          "command": "yabook.agora.abrir",
-          "when": "view == yabook.agora && viewItem =~ /^conversa-com-(tarefa|chamado)$/"
-        },
-        {
           "command": "yabook.diff.abrirSessao",
           "when": "view == yabook.sessoes && viewItem == sessao",
           "group": "inline"
@@ -358,7 +350,7 @@
     },
     "views": {
       "yabook": [
-        { "id": "yabook.agora", "name": "Agora" },
+        { "id": "yabook.agora", "name": "Agora", "type": "webview" },
         { "id": "yabook.sincronizacao", "name": "Sincronização" },
         { "id": "yabook.memoria", "name": "Memória" },
         {

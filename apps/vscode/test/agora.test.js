@@ -124,3 +124,16 @@ test('ordena atividade do histórico e rodadas locais pelo instante real', () =>
   ];
   assert.deepEqual(agora.order(chats).map((chat) => chat.conversa), ['claude', 'codex']);
 });
+
+test('Agora mostra título e referências em linhas distintas', () => {
+  const { conversationLabel, chatRow } = require('../lib/agora-view');
+  const chat = { agente: 'claude', agente_id: 9, agente_rotulo: '$9@trabalho', numero: 224,
+    titulo_chat: '$9@trabalho @224 Ferramentas <Agrosys>', tarefa: 'task' };
+  assert.deepEqual(conversationLabel(chat), {
+    title: 'Ferramentas <Agrosys>', detail: 'Claude $9@trabalho · @224',
+  });
+  const markup = chatRow(chat, 'key', { now: NOW, seen: {}, scheme: 'vscode', hasCentral: false });
+  assert.match(markup, /class="title">Ferramentas &lt;Agrosys&gt;<\/span>\s*<span class="detail">/);
+  assert.doesNotMatch(markup, /<Agrosys>/);
+  assert.equal(conversationLabel({ agente: 'codex', titulo: 'Filtros do Agora' }).title, 'Filtros do Agora');
+});

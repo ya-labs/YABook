@@ -8,6 +8,7 @@ const yabook = require('./lib/yabook');
 const boardServer = require('./lib/board-server');
 const tasksLib = require('./lib/tasks');
 const agoraLib = require('./lib/agora');
+const agoraViewLib = require('./lib/agora-view');
 const reviewLib = require('./lib/review');
 const syncLib = require('./lib/sync');
 const { SyncTree, LABELS: syncLabels, STATUS: syncStatuses } = require('./lib/sync-tree');
@@ -181,77 +182,80 @@ function workspaceBranch() {
 }
 
 // Conversas de Claude e Codex em andamento ou recentes, com tarefa e estado (CLI `conversas`).
-class AgoraTree {
+class AgoraView {
   constructor(service, completions, hideDemands) {
     this.service = service;
     this.completions = completions;
     this.hideDemands = hideDemands;
-    this.changed = new vscode.EventEmitter();
-    this.onDidChangeTreeData = this.changed.event;
+    this.chats = new Map();
+    this.request = 0;
   }
 
-  refresh() {
-    this.changed.fire();
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: true, localResourceRoots: [] };
+    view.webview.onDidReceiveMessage((message) => this.handle(message));
+    view.onDidChangeVisibility(() => this.refresh());
+    view.onDidDispose(() => {
+      if (this.view === view) this.view = undefined;
+    });
+    view.webview.html = agoraViewLib.page();
   }
 
-  getTreeItem(node) {
-    return node;
+  async handle(message) {
+    if (message?.action === 'ready') return this.refresh();
+    const chat = this.chats.get(message?.key);
+    if (!chat) return;
+    if (message.action === 'open') {
+      if (agoraLib.conversationUri(chat, vscode.env.uriScheme)) {
+        return vscode.commands.executeCommand('yabook.agora.conversa', chat);
+      }
+      if (chat.tarefa) return vscode.commands.executeCommand('yabook.agora.abrir', { task: chat.tarefa });
+    }
+    if (message.action !== 'actions') return;
+    const choices = [];
+    if (chat.tarefa) choices.push({ label: 'Abrir tarefa no YABook Tasks', command: 'yabook.agora.abrir',
+      item: { task: chat.tarefa } });
+    const number = agoraLib.demandNumber(chat);
+    if (number && (await vscode.commands.getCommands(true)).includes(agoraLib.CENTRAL_COMMAND)) {
+      choices.push({ label: 'Abrir na Central de chamados', command: 'yabook.agora.abrirNaCentral',
+        item: { demandNumber: number } });
+    }
+    if (!choices.length) return;
+    const choice = await vscode.window.showQuickPick(choices);
+    if (choice) await vscode.commands.executeCommand(choice.command, choice.item);
   }
 
-  async getChildren(node) {
-    if (node) return node.archivedChats || [];
-    let chats;
+  async refresh() {
+    const view = this.view;
+    if (!view?.visible) return;
+    const request = ++this.request;
+    let chats, hasCentral;
     try {
       chats = (await this.service().cli('conversas', '--horas', '0', '--desta-maquina')).conversas || [];
-    } catch (error) {
-      const failed = new vscode.TreeItem('Conversas indisponíveis', vscode.TreeItemCollapsibleState.None);
-      failed.description = String(error.message || error).slice(0, 80);
-      failed.iconPath = new vscode.ThemeIcon('warning');
-      return [failed];
+      hasCentral = chats.some(agoraLib.demandNumber)
+        && (await vscode.commands.getCommands(true)).includes(agoraLib.CENTRAL_COMMAND);
+    } catch {
+      if (request === this.request && view === this.view) {
+        this.chats.clear();
+        await view.webview.postMessage({ recent: '<p class="notice">Conversas indisponíveis</p>', archived: '', hidden: 0 });
+      }
+      return;
     }
-    const hasCentral = chats.some(agoraLib.demandNumber)
-      && (await vscode.commands.getCommands(true)).includes(agoraLib.CENTRAL_COMMAND);
+    if (request !== this.request || view !== this.view) return;
     const { visible, hidden } = agoraLib.filterChats(chats, hasCentral && this.hideDemands());
-    if (!chats.length) {
-      const empty = new vscode.TreeItem('Nenhuma conversa', vscode.TreeItemCollapsibleState.None);
-      empty.iconPath = new vscode.ThemeIcon('circle-slash');
-      return [empty];
-    }
-    const seen = this.completions.get();
-    const items = [];
-    const archived = [];
+    const recent = [], archived = [];
     const now = Date.now();
+    const options = { now, seen: this.completions.get(), scheme: vscode.env.uriScheme, hasCentral };
+    this.chats = new Map();
     for (const chat of agoraLib.order(visible)) {
-      const view = agoraLib.describe(chat, Date.now(), seen);
-      const item = new vscode.TreeItem(view.label, vscode.TreeItemCollapsibleState.None);
-      item.description = view.description;
-      item.tooltip = view.tooltip;
-      item.iconPath = view.unread
-        ? new vscode.ThemeIcon(view.icon, new vscode.ThemeColor('charts.orange'))
-        : new vscode.ThemeIcon(view.icon);
-      item.task = view.task;
-      const number = hasCentral ? agoraLib.demandNumber(chat) : null;
-      if (number) item.demandNumber = number;
-      if (view.task) item.contextValue = number ? 'conversa-com-chamado' : 'conversa-com-tarefa';
-      const uri = agoraLib.conversationUri(chat, vscode.env.uriScheme);
-      if (uri) item.command = { command: 'yabook.agora.conversa', title: 'Abrir conversa', arguments: [chat] };
-      else if (view.task) item.command = { command: 'yabook.agora.abrir', title: 'Abrir a tarefa no site', arguments: [item] };
-      item.id = JSON.stringify([chat.agente, chat.conversa]);
+      const key = JSON.stringify([chat.agente, chat.conversa]);
+      this.chats.set(key, chat);
       const expired = chat.estado !== 'trabalhando' && now - Date.parse(chat.ts) > 7 * 86400000;
-      (expired ? archived : items).push(item);
+      (expired ? archived : recent).push(agoraViewLib.chatRow(chat, key, options));
     }
-    if (archived.length) {
-      const section = new vscode.TreeItem('Arquivados', vscode.TreeItemCollapsibleState.Collapsed);
-      section.id = 'yabook-agora-archived';
-      section.archivedChats = archived;
-      section.description = String(archived.length);
-      items.push(section);
-    }
-    if (hidden) {
-      const caption = hidden === 1 ? '1 chamado oculto' : `${hidden} chamados ocultos`;
-      items.push(new vscode.TreeItem(caption, vscode.TreeItemCollapsibleState.None));
-    }
-    return items;
+    await view.webview.postMessage({ recent: chats.length ? recent.join('') : '<p class="notice">Nenhuma conversa</p>',
+      archived: archived.join(''), archivedCount: archived.length, hidden });
   }
 }
 
@@ -906,18 +910,18 @@ function activate(context) {
   const hideDemands = () => context.globalState.get(hideDemandsKey, true);
   const reflectFilter = () => vscode.commands.executeCommand('setContext', hideDemandsKey, hideDemands());
   void reflectFilter();
-  const agoraTree = new AgoraTree(() => taskService, completions, hideDemands);
-  const agoraView = vscode.window.createTreeView('yabook.agora', { treeDataProvider: agoraTree });
+  const agoraView = new AgoraView(() => taskService, completions, hideDemands);
+  const agoraRegistration = vscode.window.registerWebviewViewProvider('yabook.agora', agoraView);
   // O Codex pode gravar o fim apenas na transcrição, fora da pasta observada.
-  const agoraTimer = setInterval(() => { if (agoraView.visible) agoraTree.refresh(); }, 10000);
-  context.subscriptions.push(agoraView, { dispose: () => clearInterval(agoraTimer) });
+  const agoraTimer = setInterval(() => { void agoraView.refresh(); }, 10000);
+  context.subscriptions.push(agoraRegistration, { dispose: () => clearInterval(agoraTimer) });
   const tasksRoot = tasksLib.tasksRoot(configFile());
   if (tasksRoot) {
     const taskWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(tasksRoot), '{local/ativa.json,local/sessoes/*,local/turnos/*.json,tarefas/*,rodadas/**}'));
     let pending = null;
     const refreshTask = () => {  // junta rajadas de eventos de arquivo numa única atualização
       clearTimeout(pending);
-      pending = setTimeout(() => { taskTree.refresh(); agoraTree.refresh(); if (refreshStatus) refreshStatus(); }, 400);
+      pending = setTimeout(() => { taskTree.refresh(); agoraView.refresh(); if (refreshStatus) refreshStatus(); }, 400);
     };
     context.subscriptions.push(taskWatcher, taskWatcher.onDidCreate(refreshTask), taskWatcher.onDidChange(refreshTask), taskWatcher.onDidDelete(refreshTask));
   }
@@ -926,7 +930,7 @@ function activate(context) {
     vscode.window.registerTreeDataProvider('yabook.ajuda', help),
     vscode.window.registerTreeDataProvider('yabook.comandos', commandsTree),
     vscode.window.registerTreeDataProvider('yabook.tarefa', taskTree),
-    vscode.commands.registerCommand('yabook.agora.atualizar', () => { agoraTree.refresh(); if (refreshStatus) refreshStatus(); }),
+    vscode.commands.registerCommand('yabook.agora.atualizar', () => { agoraView.refresh(); if (refreshStatus) refreshStatus(); }),
     vscode.commands.registerCommand('yabook.agora.abrir', (item) => {
       if (item?.task) return openTasks(`?tarefa=${encodeURIComponent(item.task)}`);
     }),
@@ -934,7 +938,7 @@ function activate(context) {
       vscode.commands.registerCommand(`yabook.agora.${action}`, async () => {
         await context.globalState.update(hideDemandsKey, action === 'ocultarChamados');
         await reflectFilter();
-        agoraTree.refresh();
+        agoraView.refresh();
       })),
     vscode.commands.registerCommand('yabook.agora.abrirNaCentral', async (item) => {
       if (item?.demandNumber && (await vscode.commands.getCommands(true)).includes(agoraLib.CENTRAL_COMMAND)) {
@@ -944,7 +948,7 @@ function activate(context) {
     vscode.commands.registerCommand('yabook.agora.conversa', async (chat) => {
       if (!await agoraLib.openConversation(vscode, chat)) return;
       await completions.mark(chat);
-      agoraTree.refresh();
+      agoraView.refresh();
     }),
     vscode.commands.registerCommand('yabook.tarefa.detalhes', openTaskDetails),
     vscode.commands.registerCommand('yabook.tarefa.site', () => {

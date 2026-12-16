@@ -20,7 +20,7 @@ test('atalho aguarda sincronização e exige escolha explícita para operar offl
     workspace: { getConfiguration: () => settings, createFileSystemWatcher: watcher,
       registerTextDocumentContentProvider: disposable, workspaceFolders: [] },
     window: { createStatusBarItem: () => ({ ...disposable(), show() {} }),
-      registerTreeDataProvider: disposable, createTreeView: () => ({ ...disposable(), badge: undefined }), registerUriHandler: disposable,
+      registerTreeDataProvider: disposable, registerWebviewViewProvider: disposable, createTreeView: () => ({ ...disposable(), badge: undefined }), registerUriHandler: disposable,
       showWarningMessage: async () => choice },
     commands: { executeCommand: async () => {}, registerCommand: (name, fn) => { commands.set(name, fn); return disposable(); } },
     comments: { createCommentController: disposable },
