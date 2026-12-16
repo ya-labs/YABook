@@ -60,6 +60,58 @@ def project(cwd):
     return git(cwd, "rev-parse", "--show-toplevel") or str(Path(cwd).resolve())
 
 
+PROCESS_LOCKS_FILE = "travas-repositorios.json"
+
+
+def process_locks_path():
+    return config_path().parent / PROCESS_LOCKS_FILE
+
+
+def process_lock_key(root):
+    directory = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return str(Path(directory).resolve()) if directory else None
+
+
+def process_locks_off(root):
+    path = process_locks_path()
+    if not path.is_file():
+        return False
+    try:
+        return process_lock_key(root) in read_json(path).get("desligadas", [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def user_process_locks(prompt, root):
+    selector = re.fullmatch(r"\s*<command-name>\s*/yabook(?::yabook)?\s*</command-name>\s*"
+                            r"<command-args>(.*?)</command-args>\s*", prompt, re.S | re.I)
+    command = selector[1].strip() if selector else YABOOK_PREFIX.sub("", prompt.strip(), count=1)
+    match = re.fullmatch(r"travas(?:\s+(on|off))?", command, re.I)
+    if not match:
+        return None
+    key = process_lock_key(root)
+    if not key:
+        return "YABook: abra um checkout Git para consultar ou mudar as travas."
+    action = (match[1] or "").lower()
+    if action:
+        from memory_runtime.file_lock import file_lock
+        path = process_locks_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.with_suffix(".lock").open("a", encoding="utf-8") as stream, file_lock(stream):
+            data = read_json(path) if path.is_file() else {}
+            disabled = set(data.get("desligadas", []))
+            if action == "off":
+                disabled.add(key)
+            else:
+                disabled.discard(key)
+            write_json(path, {"desligadas": sorted(disabled)})
+    if process_locks_off(root):
+        return ("YABook: travas de processo desligadas neste repositório. Ajustes pequenos podem seguir na branch principal. "
+                "Ofereça issue para ideias e recomende issue para mudanças grandes, citando o número no commit. "
+                "Peça autorização para operações Git conforme o pedido. As proteções contra perda de trabalho continuam ativas.")
+    return "YABook: travas de processo ligadas neste repositório."
+
+
 def state_path(event):
     session = event.get("session_id")
     if not isinstance(session, str) or not session:
@@ -358,7 +410,7 @@ SUBCOMMANDS = {
 
 COMMANDS = {"help", "metricas", "mode", "steps", "discuss", "resume", "issue", "branch", "commit", "pr", "push", "merge", "release",
             "publish", "dev", "sync", "apk", "diff", "rebase", "init", "docs", "configure", "guardrails",
-            "bypass", "check", "review", "memory", "task", "plan", "diagnose", "load"}
+            "bypass", "check", "review", "memory", "task", "plan", "diagnose", "load", "travas"}
 
 
 def command_name(command):
@@ -714,7 +766,7 @@ LEARN = re.compile(r"yabook_memory\.py\b.*\blearn\b")
 PROTECTED = re.compile(r"^(?:main|master|dev|release.*)$")
 
 
-def dangerous_git(segment, target, state, grant, auto):
+def dangerous_git(segment, target, state, grant, auto, *, process_off=False):
     """Rede de segurança: o agente decide o Git pelo objetivo; aqui só o que perde trabalho
     ou reescreve histórico publicado. Merge não é travado (#727)."""
     words = segment[1:]
@@ -731,7 +783,7 @@ def dangerous_git(segment, target, state, grant, auto):
         if any(w.startswith("--force-with-lease") for w in words) and not (auto or {"push", "lease"}.intersection(actions)):
             return "push --force-with-lease reescreve a branch remota; confirme com a pessoa."
         refs = [w.split(":")[-1] for w in words[words.index("push") + 1:] if not w.startswith("-")][1:]
-        if any(PROTECTED.match(r) for r in refs or [git(target, "branch", "--show-current")]) and not (auto or explicit):
+        if any(PROTECTED.match(r) for r in refs or [git(target, "branch", "--show-current")]) and not (auto or explicit or process_off):
             return "push direto para branch protegida exige pedido explícito."
     dirty = sub in ("reset", "switch", "checkout") and git(target, "status", "--porcelain")
     if sub == "reset" and "--hard" in words and dirty:
@@ -925,7 +977,8 @@ def inspect_call(event, state, root):
     name = event.get("tool_name", "").split(".")[-1]
     args = event.get("tool_input", {})
     command = args.get("command", args.get("cmd", "")) if isinstance(args, dict) else ""
-    command = strip_heredocs(command) if isinstance(command, str) else command
+    raw_command = command if isinstance(command, str) else ""
+    command = strip_heredocs(raw_command)
     parts = command_parts(command)
     grant = state.get("grant") or {}
     authorized = grant.get("root") == root
@@ -942,9 +995,15 @@ def inspect_call(event, state, root):
     branch = git(root, "branch", "--show-current")
     protected = branch in ("main", "dev") or branch.startswith("release")
     targets = edit_targets(args, root) if edit else None
+    if (re.search(r"travas-repositorios\.(?:json|lock)|\bimport\s+yabook_hook\b", raw_command, re.I)
+            or service_call(parts, "yabook_hook.py")
+            or any(Path(target).name in (PROCESS_LOCKS_FILE, "travas-repositorios.lock") for target in (targets or []))):
+        return deny("YABook: só a pessoa muda a preferência pelo comando travas on ou travas off no chat.")
+    disabled = process_locks_off(root)
+    warnings = []
     # Arquivo fora do repositório (ex.: lote de curadoria em /tmp) não é edição da branch protegida.
     outside = targets is not None and not any(inside(t, root) for t in targets)
-    if edit and protected and not outside and not (auto or (authorized and grant.get("kind") == "bypass")):
+    if edit and protected and not outside and not (disabled or auto or (authorized and grant.get("kind") == "bypass")):
         return deny("YABook: edição direta em branch protegida exige exceção limitada ou branch de issue.")
     # Git em qualquer posição do comando (ex.: cd x && git commit), não só na primeira palavra.
     spaced = command_parts(re.sub(r"(&&|\|\||;|\|)", r" \1 ", command)) or parts
@@ -954,7 +1013,9 @@ def inspect_call(event, state, root):
         for token in [*spaced, ";"]:
             if token in ("&&", "||", ";", "|"):
                 if error := develop_project_error(segment, root, chain):
-                    return deny("YABook: " + error)
+                    if not process_locks_off(project(command_dir(command, event.get("cwd") or root) or root)):
+                        return deny("YABook: " + error)
+                    warnings.append("YABook: " + error)
                 # Só `&&` garante que os passos anteriores rodaram antes do develop (#696).
                 chain = chain + [list(segment)] if token == "&&" else []
                 segment = []
@@ -966,7 +1027,9 @@ def inspect_call(event, state, root):
         for token in [*spaced, ";"]:
             if token in ("&&", "||", ";", "|"):
                 if error := create_measure_error(segment, event.get("cwd") or root):
-                    return deny("YABook: " + error)
+                    if not process_locks_off(project(command_dir(command, event.get("cwd") or root) or root)):
+                        return deny("YABook: " + error)
+                    warnings.append("YABook: " + error)
                 segment.clear()
             else:
                 segment.append(token)
@@ -986,7 +1049,8 @@ def inspect_call(event, state, root):
                 base = str(shell_path(segment[pos + 1], base))
         target = project(base) if base != root else root
         # Auto delega o objetivo inteiro: a rede de segurança vale só fora dele.
-        risk = None if auto else dangerous_git(segment, target, state, grant, auto)
+        target_off = disabled if target == root else process_locks_off(target)
+        risk = None if auto and not target_off else dangerous_git(segment, target, state, grant, False, process_off=target_off)
         if risk:
             return deny("YABook: " + risk)
     for index in [i for i, token in enumerate(spaced) if Path(token).name in ("gh", "gh.exe")]:
@@ -994,11 +1058,11 @@ def inspect_call(event, state, root):
         for separator in ("&&", "||", ";", "|"):
             if separator in segment[1:]:
                 segment = segment[:segment.index(separator, 1)]
-        risk = None if auto else dangerous_gh(segment, state, grant)
+        risk = None if auto and not disabled else dangerous_gh(segment, dict(state, auto=False), grant)
         if risk:
             return deny("YABook: " + risk)
     # Reverter descarta trabalho local sem volta; o resto do SVN segue o julgamento do agente.
-    if svn_mutation(spaced) == "revert" and not (auto or authorized and grant.get("kind") in ("revert", "bypass")):
+    if svn_mutation(spaced) == "revert" and (disabled or not (auto or authorized and grant.get("kind") in ("revert", "bypass"))):
         return deny("YABook: svn revert descarta alterações locais; confirme com a pessoa antes.")
     memory = service_call(parts, "yabook_memory.py")
     if memory:
@@ -1058,11 +1122,10 @@ def inspect_call(event, state, root):
             "status": status[:1000], "staged": git(root, "diff", "--cached", "--stat")[:600],
             "unstaged": unstaged[:600], "last_commit": git(root, "log", "-1", "--oneline")}, ensure_ascii=False)
         # Estado igual ao já entregue na sessão não é reenviado: cada repetição fica no histórico.
-        if state.get("git_context") == digest(text):
-            return {}
-        state["git_context"] = digest(text)
-        return context("PreToolUse", text, parts=dict(git=len(text)))
-    return {}
+        if state.get("git_context") != digest(text):
+            state["git_context"] = digest(text)
+            warnings.insert(0, text)
+    return context("PreToolUse", "\n".join(warnings)) if warnings else {}
 
 
 TASK_START = re.compile(r"yabook_tasks\.py\b")
@@ -1576,6 +1639,8 @@ def tasks_gate(event, root, session):
             return None
         suggestion = capture.active(store, session)
         hint = " Sugestão da máquina: %s." % suggestion if suggestion else ""
+        if process_locks_off(root):
+            return context("PreToolUse", "YABook Tasks: esta sessão ainda não tem tarefa." + hint)
         return deny("YABook Tasks: esta sessão ainda não tem tarefa. Antes de editar, rode `yabook_tasks.py start <id>`"
                     " (ou crie com task add/capture); para seguir sem tarefa, `yabook_tasks.py start --sem-tarefa`." + hint)
     except Exception as error:
@@ -1699,6 +1764,8 @@ def run(event):
             except OSError:
                 pass
         text = METHOD
+        if process_locks_off(root):
+            text += "\n" + user_process_locks("travas", root)
         text += "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
         sync_notice = tasks_capture("sync_notice")
         if sync_notice:
@@ -1761,6 +1828,14 @@ def run(event):
         output = context(event_name, text, parts=parts)
         return dict(output, systemMessage=sync_notice) if sync_notice else output  # a pessoa vê, não só o agente
     if event_name == "UserPromptSubmit":
+        try:
+            locks_notice = user_process_locks(event.get("prompt", ""), root)
+        except (OSError, ValueError, AttributeError, TypeError):
+            locks_notice = "YABook: não foi possível gravar as travas. Confira a configuração local."
+        if locks_notice:
+            state = prompt_grant("$yabook travas", state, root)
+            write_json(path, state)
+            return context(event_name, locks_notice)
         prompt, go_notice = expand_go(event.get("prompt", ""), state)
         from_go = go_notice.startswith("go: execute")
         state = prompt_grant(prompt, state, root, from_go=from_go)
@@ -1884,7 +1959,13 @@ def run(event):
             state["pre_commit_head"] = git(root, "rev-parse", "HEAD")
         result = inspect_call(event, state, root)
         if result.get("hookSpecificOutput", {}).get("permissionDecision") != "deny":
-            result = tasks_gate(event, root, path.stem) or result
+            task_warning = tasks_gate(event, root, path.stem)
+            if task_warning:
+                if task_warning.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
+                    result = task_warning
+                else:
+                    parts = [item.get("hookSpecificOutput", {}).get("additionalContext", "") for item in (result, task_warning)]
+                    result = context(event_name, "\n".join(filter(None, parts)))
         track_denial(event, state, result)
         if result.get("hookSpecificOutput", {}).get("permissionDecision") != "deny":
             capture_diff(event, state, root, "before")
