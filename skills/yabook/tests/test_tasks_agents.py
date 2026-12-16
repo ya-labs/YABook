@@ -193,6 +193,35 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected), expected)
         self.assertEqual(capture.chat_title(self.cfg, "sem-agente", "claude", "outro"), "")
 
+    def test_ticket_chat_keeps_its_title_while_other_tasks_become_active(self):
+        ticket = self.tasks.add("demanda", "Comissão por produto", coluna="pronto", demanda="101")["id"]
+        other = self.tasks.add("demanda", "Romaneio por placa", coluna="pronto", demanda="202")["id"]
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        title = lambda current="": capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", current)
+        expected = "101 Comissão por produto"
+        capture.set_active(self.store, "claude-s", ticket)
+        self.assertEqual(title(), expected)
+        for task in (self.fix, self.epic):  # issue criada no meio do chamado e volta ao épico depois do merge
+            capture.set_active(self.store, "claude-s", task)
+            self.assertEqual(title(expected), "")
+        self.assertEqual(title("Meu nome"), expected)
+        self.assertEqual(title(expected), "")
+        capture.set_active(self.store, "claude-s", other)
+        self.assertEqual(title(expected), "202 Romaneio por placa")
+
+    def test_chat_already_on_a_ticket_starts_keeping_its_title_without_a_new_start(self):
+        ticket = self.tasks.add("demanda", "Comissão por produto", coluna="pronto", demanda="101")["id"]
+        capture.set_active(self.store, "claude-s", ticket)
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        path = capture._session_file(self.store, "claude-s")
+        expected = "101 Comissão por produto"
+        state = dict(capture._read(path, {}), titulo_aplicado=expected)
+        state.pop("chamado")  # sessão aberta antes da #804, já com o título do chamado
+        capture._write_session(path, state)
+        self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected), "")
+        capture.set_active(self.store, "claude-s", self.fix)
+        self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected), "")
+
     def test_chat_title_is_the_inherited_code_and_the_current_task(self):
         self.tasks.edit(self.epic, dict(nivel="epico", projeto="6549"))
         self.tasks.edit(self.fix, dict(pai=self.epic))

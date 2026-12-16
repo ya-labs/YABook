@@ -55,6 +55,10 @@ seguinte à criação, ao vínculo ou à troca de tarefa. No Claude, pelo
 `sessionTitle` do hook; no Codex, pelo `thread/name/set` do app-server, em
 segundo plano. Nome dado pela pessoa é preservado.
 
+Conversa que assume tarefa com demanda própria fica com o título desse chamado
+até assumir outro: issue, branch, merge ou volta ao épico não o mudam, e um chat
+renomeado volta ao nome do chamado no prompt seguinte.
+
 Rodadas e eventos do quadro gravam `agente_id`; os eventos gravam também
 provedor e conversa. O hook registra em `local/chamadas.jsonl` a conversa logo
 antes de cada comando do Tasks; com duas conversas chamando no mesmo instante,
