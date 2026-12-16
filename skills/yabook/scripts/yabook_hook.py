@@ -422,7 +422,8 @@ def command_chain(command):
     yield command[start:].strip()
 
 
-def prompt_grant(text, state, root):
+def prompt_grant(text, state, root, from_go=False):
+    """from_go: o texto é a Próxima etapa que a pessoa aprovou com `go`, qualquer que seja o verbo (#775)."""
     # Só comandos explícitos fora de exemplos/citações; memória nunca passa aqui.
     # Mensagens internas do host não iniciam um novo pedido nem encerram a autorização do turno.
     if SYSTEM_TURN.match(text or ""):
@@ -461,7 +462,7 @@ def prompt_grant(text, state, root):
         if QUESTION_START.match(request):
             # Pergunta não concede execução, mas também não bloqueia a manutenção de tarefas.
             state.update(grant=None)
-        elif execution_request(request):
+        elif (from_go and request) or execution_request(request):
             state.update(grant={"kind": "context", "root": root, "request": request},
                          read_only=False, previews=[])
     executions = set()
@@ -1734,8 +1735,9 @@ def run(event):
         return context(event_name, text, parts=parts)
     if event_name == "UserPromptSubmit":
         prompt, go_notice = expand_go(event.get("prompt", ""), state)
-        state = prompt_grant(prompt, state, root)
-        if go_notice.startswith("go: execute") and not state.get("read_only"):
+        from_go = go_notice.startswith("go: execute")
+        state = prompt_grant(prompt, state, root, from_go=from_go)
+        if from_go and not state.get("read_only"):
             actions = set(state.get("git_actions", {}).get("actions", []))
             if any(re.search(r"(?:^|\be\s+)(?:(?:envie|enviar|faça|fazer)\s+(?:o\s+)?)?(?:push|publicar)\b",
                              item, re.I) for item in natural_items(prompt)):

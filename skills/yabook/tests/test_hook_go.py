@@ -148,8 +148,44 @@ class GoTest(unittest.TestCase):
         self.assertIn("corrigir o teste quebrado", notice)
         self.assertEqual(state["grant"]["kind"], "context")
 
+    def test_go_grants_the_step_whatever_its_verb(self):
+        # #775: a lista de verbos vale para mensagem livre; o `go` aprova a etapa inteira.
+        for step in ("gravar a preferência na memória.", "remover o trecho do `CLAUDE.md`.", "registrar a tarefa.",
+                     "rodar os testes.", "instalar o plugin.", "sua confirmação para aplicar a proposta."):
+            with self.subTest(step=step):
+                self.assertIsNone(self.typed(step).get("grant"))
+                self.answer("Pronto.\n\n**Próxima etapa:** " + step)
+                self.assertEqual(self.say("go")[1]["grant"]["kind"], "context")
+                self.assertIsNone(self.say("e o outro arquivo?")[1].get("grant"))
+
+    def test_go_allows_memory_write_only_in_its_turn(self):
+        root = Path(self.tmp.name, "vault").as_posix()
+        hook.write_json(hook.config_path(), {"memory_root": root})
+        proposal = patch.object(hook.Vault, "proposal", return_value=dict(id="P-1a", approval_hash="abc"))
+        proposal.start(); self.addCleanup(proposal.stop)
+
+        def decision(approval="abc"):
+            command = "python3 yabook_memory.py --root '%s' apply P-1a --approval-hash %s" % (root, approval)
+            call = dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command})
+            return hook.run(call).get("hookSpecificOutput", {}).get("permissionDecision")
+        self.answer("Pronto.\n\n**Próxima etapa:** gravar a proposta `P-1a` na memória YABook.")
+        self.assertEqual(decision(), "deny")
+        self.say("go")
+        self.assertNotEqual(decision(), "deny")
+        self.assertEqual(decision("outro"), "deny")  # a conferência de ID e hash continua
+        self.say("obrigado")
+        self.assertEqual(decision(), "deny")
+
+    def test_go_keeps_the_safety_net(self):
+        self.answer("Pronto.\n\n**Próxima etapa:** remover os arquivos soltos.")
+        self.say("go")
+        call = dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
+                    tool_input={"command": "git push --force origin main"})
+        self.assertEqual(hook.run(call)["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_person_step_or_finished_flow_grants_nothing(self):
-        for step in ("decidir em qual tarefa lançar as horas.", "fluxo concluído; reinicie a sessão."):
+        for step in ("decidir em qual tarefa lançar as horas.", "escolher entre as duas opções.",
+                     "aguardar o retorno do QA.", "fluxo concluído; reinicie a sessão."):
             self.answer("Pronto.\n\n**Próxima etapa:** " + step)
             notice, state = self.say("go")
             self.assertIn("não há Próxima etapa executável", notice)
