@@ -55,8 +55,8 @@ function page() {
     .conversation:disabled { cursor: default; }
     .conversation:not(:disabled):hover, .actions:hover { background: var(--vscode-list-hoverBackground); }
     .title, .detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .title { font-weight: 600; line-height: 1.35; }
-    .detail { font-size: .9em; color: var(--vscode-descriptionForeground); margin-top: 2px; }
+    .title { font-size: .96em; font-weight: 600; line-height: 1.35; }
+    .detail { font-size: .94em; color: var(--vscode-descriptionForeground); margin-top: 2px; }
     .status { display: inline-block; width: 1.3em; }
     .unread { color: var(--vscode-charts-orange); }
     .actions { position: absolute; right: 2px; bottom: 3px; opacity: 0; }
