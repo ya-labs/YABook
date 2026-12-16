@@ -1,3 +1,5 @@
+import json
+import os
 import shutil
 import sys
 import tempfile
@@ -21,10 +23,59 @@ class ClaudeAdapterTest(unittest.TestCase):
         self.source = build(self.home / "source")
         self.installed = marketplace_root(self.home) / "plugins/yabook"
         self.calls = []
+        self.listing = ""
 
     def runner(self, arguments):
+        if arguments[0] == "list":  # só leitura: conferência da pasta ativa
+            return self.listing
         self.calls.append(arguments[:2])
         return ""
+
+    def listed(self, **entry):
+        self.listing = json.dumps([dict(id="outro@x", installPath="C:/outro"), dict(id="yabook@yabook-local", **entry)])
+
+    def stale_cache(self):
+        """Cache com o pacote anterior, como fica quando a versão não muda."""
+        sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        cache = self.home / ".claude/plugins/cache/yabook-local/yabook/1"
+        shutil.copytree(self.installed, cache)
+        (self.source / "assets/yabook-icon.png").write_bytes(b"novo")
+        return cache
+
+    def test_stale_cache_is_harmless_when_claude_reads_the_marketplace(self):
+        cache = self.stale_cache()
+        self.listed(installPath=str(cache), readFromFolder=str(self.installed))
+        result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        self.assertEqual((result["status"], result["registration"], result["active"]),
+                         ("updated", "updated", str(self.installed)))
+
+    def test_stale_active_cache_is_reported_until_reinstalled(self):
+        cache = self.stale_cache()
+        self.listed(installPath=str(cache))  # versões sem readFromFolder carregam do cache
+        for status in ("updated", "synchronized"):  # também com o marketplace já atual
+            result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+            self.assertEqual(result["status"], status)
+            self.assertTrue(result["registration"].startswith("pending"))
+            self.assertIn("--keep-data", result["registration"])
+        shutil.rmtree(cache)
+        shutil.copytree(self.installed, cache)
+        result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        self.assertNotIn("registration", result)
+
+    def test_unreadable_listing_does_not_break_the_sync(self):
+        for self.listing in ("", "{}", "[]", "[1]"):
+            result = sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+            self.assertNotIn("active", result)
+
+    def test_cache_is_refused_as_destination(self):
+        cache = self.stale_cache()
+        before = (cache / "assets/yabook-icon.png").read_bytes()
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=""):
+            for adapter in ("auto", "directory"):
+                with self.assertRaisesRegex(ValueError, "claude-marketplace"):
+                    sync_plugin(self.source, cache, self.home, apply=True, adapter=adapter)
+            self.assertEqual(sync_plugin(self.source, cache, self.home)["status"], "outdated")  # comparar pode
+        self.assertEqual((cache / "assets/yabook-icon.png").read_bytes(), before)
 
     def test_fresh_install_registers_marketplace_and_plugin(self):
         self.assertEqual(sync_claude(self.source, self.installed, self.home)["status"], "not_installed")

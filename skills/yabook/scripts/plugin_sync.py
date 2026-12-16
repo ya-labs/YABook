@@ -131,6 +131,10 @@ def sync_plugin(source, installed, home, apply=False, adapter="auto"):
 
     if not apply:
         return dispatch()
+    from host_claude import inside_cache, marketplace_root
+    if inside_cache(installed, home):
+        raise ValueError("O cache do Claude não é destino do sync; use --installed "
+                         + str(marketplace_root(home) / "plugins/yabook"))
     from memory_runtime.file_lock import file_lock
     lock = Path(home).expanduser().resolve() / '.local/share/yabook/locks/plugin-update.lock'
     lock.parent.mkdir(parents=True, exist_ok=True)

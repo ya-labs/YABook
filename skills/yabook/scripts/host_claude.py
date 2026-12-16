@@ -26,6 +26,22 @@ def owns_destination(installed, home):
     return Path(installed).expanduser().resolve() == marketplace_root(home) / "plugins/yabook"
 
 
+def inside_cache(installed, home):
+    """O cache é do Claude: escrever nele deixa o marketplace antigo (#780)."""
+    base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(home).expanduser() / ".claude")
+    return (base / "plugins/cache").resolve() in Path(installed).expanduser().resolve().parents
+
+
+def active_folder(runner):
+    """Pasta de onde o Claude carrega o plugin: o marketplace (readFromFolder) ou, em versões sem o campo, o cache."""
+    try:
+        entries = json.loads(runner(["list", "--json"]))
+        entry = next(p for p in entries if p.get("id") == SELECTOR)
+        return entry.get("readFromFolder") or entry.get("installPath")
+    except (OSError, ValueError, TypeError, AttributeError, StopIteration, subprocess.SubprocessError):
+        return None  # sem resposta não há o que conferir; o pacote do marketplace já foi validado
+
+
 def extension_version(path):
     """Versão numérica da pasta da extensão: 2.1.337 vem depois de 2.1.99."""
     match = re.search(r"anthropic\.claude-code-(\d+(?:\.\d+)*)", Path(path).as_posix())
@@ -129,6 +145,15 @@ def sync_claude(source, installed, home, apply=False, runner=run_claude):
             runner(["marketplace", "update", MARKETPLACE])
             runner(["update", SELECTOR, "--scope", "user"])
             report["registration"] = "updated"
+        active = active_folder(runner)
+        if active:
+            report["active"] = str(active)
+            # `claude plugin update` não renova o cache quando a versão não muda.
+            if compare(source, active)["status"] != "synchronized":
+                report["registration"] = (
+                    "pending: o Claude carrega o plugin de " + str(active) + ", que continua antigo; reinstale com "
+                    f"`claude plugin uninstall {SELECTOR} --scope user --keep-data` e "
+                    f"`claude plugin install {SELECTOR} --scope user`")
     except FileNotFoundError:
         report["registration"] = "pending: Claude Code não encontrado; o pacote vale em nova sessão"
     report["restart_required"] = report["status"] != "synchronized"
