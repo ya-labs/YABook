@@ -1474,8 +1474,7 @@ def apply_chat_title(event, session, result):
     if agent == "claude":
         current = event.get("session_title") or ""
     elif agent == "codex":
-        current = codex_thread_name(thread)
-        current = current if current and not current.startswith("$") and tasks_title_applied(session) else ""
+        current = codex_thread_name(thread) if tasks_title_applied(session) else ""
     else:
         return
     title = tasks_capture("chat_title", session, agent, thread, current)

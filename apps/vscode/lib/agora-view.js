@@ -14,7 +14,7 @@ function conversationLabel(chat) {
   const reference = /^(?:\$\d+(?:@[\w-]+)?\s+)?@\d+(?=\s|$)\s*/;
   const withoutReference = raw.replace(reference, '');
   const code = String(chat.demanda ?? '');
-  const title = (reference.test(raw) && code && withoutReference.startsWith(code + ' ')
+  const title = (code && withoutReference.startsWith(code + ' ')
     ? withoutReference.slice(code.length + 1) : withoutReference)
     || agora.clip(chat.titulo, Infinity) || 'Conversa sem título';
   const agent = [agora.agentName(chat.agente), chat.agente_rotulo || (chat.agente_id && `$${chat.agente_id}`)];
@@ -25,8 +25,8 @@ function conversationLabel(chat) {
 function chatRow(chat, key, { now, seen, scheme, hasCentral }) {
   const view = agora.describe(chat, now, seen);
   const { title, detail } = conversationLabel(chat);
-  const status = view.description.split(' · ')[0];
-  const symbol = view.unread ? '●' : chat.estado === 'trabalhando' ? '◌'
+  const status = view.unread ? 'conclusão ainda não aberta' : view.description.split(' · ')[0];
+  const symbol = chat.estado === 'trabalhando' ? '⟳'
     : chat.estado === 'aguardando' ? '◷' : '✓';
   const uri = agora.conversationUri(chat, scheme);
   const canOpen = uri || view.task;
@@ -58,7 +58,7 @@ function page() {
     .title { font-size: .96em; font-weight: 600; line-height: 1.35; }
     .detail { font-size: .94em; color: var(--vscode-descriptionForeground); margin-top: 2px; }
     .status { display: inline-block; width: 1.2em; font-size: 1.25em; line-height: 1; }
-    .unread { color: var(--vscode-charts-orange); }
+    .unread { color: var(--vscode-charts-orange, #d18616); }
     .actions { position: absolute; right: 2px; bottom: 3px; opacity: 0; }
     .chat:hover .actions, .chat:focus-within .actions { opacity: 1; background: var(--vscode-sideBar-background); }
     .chat:hover:has(.actions) .detail, .chat:focus-within:has(.actions) .detail { padding-right: 21px; }

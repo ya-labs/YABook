@@ -595,7 +595,8 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
 def chat_title(cfg, session, agent="", conversation="", current=""):
     """Título automático a aplicar nesta conversa.
 
-    Vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa (sem o prefixo `$`)."""
+    Vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa: fora dos últimos títulos
+    aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`."""
     store, _ = open_store(cfg)
     if store is None or not conversation:
         return ""
@@ -610,10 +611,12 @@ def chat_title(cfg, session, agent="", conversation="", current=""):
                 data = None
         if not data or data.get("estado") == "mesclado":
             return ""
-        desired = agents.title(store, data, state.get("epico"))
-        if state.get("titulo_aplicado") == desired or (current and not current.startswith("$")):
+        desired = agents.title(store, data, state.get("ativa") or state.get("epico"))
+        applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
+        named = current and current not in applied and not agents.OLD_TITLE.match(current)
+        if not desired or state.get("titulo_aplicado") == desired or named:
             return ""
-        state.update(titulo_aplicado=desired, agente_id=data["numero"])
+        state.update(titulo_aplicado=desired, titulos_anteriores=applied[:5], agente_id=data["numero"])
         _write_session(path, state)
         return desired
 
