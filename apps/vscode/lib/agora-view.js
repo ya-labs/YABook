@@ -14,7 +14,7 @@ function conversationLabel(chat) {
   const reference = /^(?:\$\d+(?:@[\w-]+)?\s+)?@\d+(?=\s|$)\s*/;
   const withoutReference = raw.replace(reference, '');
   const code = String(chat.demanda ?? '');
-  const title = (reference.test(raw) && code && withoutReference.startsWith(code + ' ')
+  const title = (code && withoutReference.startsWith(code + ' ')
     ? withoutReference.slice(code.length + 1) : withoutReference)
     || agora.clip(chat.titulo, Infinity) || 'Conversa sem título';
   const agent = [agora.agentName(chat.agente), chat.agente_rotulo || (chat.agente_id && `$${chat.agente_id}`)];

@@ -371,26 +371,18 @@ def event_fields(store):
 
 
 TITLE_LIMIT = 40
+OLD_TITLE = re.compile(r"^\$\d+(?:@[\w-]+)? (?:@\d+|·)(?:\s|$)")  # até a 0.33.0: `$n @n ...` ou `$n · ...`
 
 
-def title(store, data, epic_id=None):
-    """Título automático com a referência da frente ou do épico no início."""
+def title(store, data, task_id=None):
+    """Título automático do chat: `<código> <atividade>` da tarefa em andamento; sem ela, da frente."""
     index = tree.index_of(store.list())
-    front = index.get(data.get("frente"), {})
-    epic = index.get(epic_id, {})
-    if epic.get("nivel") != "epico":
-        epic = next((task for task in tree.chain(front, index) if task.get("nivel") == "epico"), {})
-    task = epic or front
-    number = task.get("numero")
-    code = tree.nearest_code(task, index) or tree.nearest_code(front, index)
+    task = index.get(task_id) or index.get(data.get("frente"), {})
+    code = tree.nearest_code(task, index)
     label = " ".join((task.get("titulo") or "").split())
     if len(label) > TITLE_LIMIT:
         label = label[:TITLE_LIMIT - 1].rstrip() + "…"
-    agent = "$%d" % data["numero"]
-    if sum(item["numero"] == data["numero"] for item in all_agents(store)) > 1:
-        agent = reference(data)
-    return " ".join(filter(None, (agent, "@%s" % number if number else "",
-                                  str(code[1]) if code else "", label)))
+    return " ".join(filter(None, (str(code[1]) if code else "", label)))
 
 
 def resume(store, number, rounds_per_task=3):
