@@ -19,6 +19,7 @@ import friction
 from diff_runtime import capture as diff_capture
 from background import launch
 from memory_runtime.core import Vault, digest, project_scope, read_json, write_json
+from session_state import SessionState
 
 METHOD = """YABook ativo. Aplique o método YA LABS no projeto conforme AGENTS.md local.
 Antes de editar confira branch, worktree, staged/unstaged e último commit.
@@ -177,7 +178,7 @@ def host(event=None):
     return "unknown"
 
 
-def mark_memory_use(state, path, event):
+def mark_memory_use(state, session, event):
     """Fim da resposta: marca quais registros injetados no prompt foram usados, por sinal (heurística):
     citados na resposta, consultados pelo id na CLI da memória ou com nomes técnicos nas ações do turno."""
     items = state.pop("memory_injected", None)
@@ -185,9 +186,9 @@ def mark_memory_use(state, path, event):
     actions, calls = state.pop("turno_acoes", None) or [], state.pop("turno_memoria", None) or []
     if not items:
         if question:
-            write_json(path, state)
+            session.save(state)
         return
-    write_json(path, state)
+    session.save(state)
     try:
         from memory_runtime import usage
         message = event.get("last_assistant_message", "")
@@ -1719,6 +1720,26 @@ def tasks_started(event, session):
     return ""
 
 
+def follow_project(state, event, root):
+    """Estado lido de outro projeto não transfere auto nem concessões; vale também para o que
+    outro hook gravar antes desta gravação."""
+    if state.get("project") == root:
+        return state
+    # A entrega explícita pode continuar em um checkout isolado. Preserve só
+    # a intenção de integrar, sem transferir auto ou concessões do projeto.
+    event_name = event["hook_event_name"]
+    delivery_merge = state.get("delivery_merge_requested") and not state.get("read_only")
+    step = state.get("proxima_etapa")
+    state_actions = set(state.get("git_actions", {}).get("actions", []))
+    state = {"auto": False, "project": root}
+    if delivery_merge and event_name in ("PreToolUse", "PostToolUse"):
+        actions = state_actions & {"push"}
+        state.update(delivery_merge_requested=True, git_actions={"root": root, "actions": sorted(actions)})
+    if step and event_name == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
+        state["proxima_etapa"] = step
+    return state
+
+
 def run(event):
     event_name = event["hook_event_name"]
     if event_name == "UserPromptSubmit":
@@ -1727,19 +1748,10 @@ def run(event):
     root = project(cwd)
     path = state_path(event)
     SESSION["id"] = hashlib.sha256(path.stem.encode("utf-8")).hexdigest()[:10]
-    state = read_json(path) if path.exists() else {"auto": False, "project": root}
-    if state.get("project") != root:
-        # A entrega explícita pode continuar em um checkout isolado. Preserve só
-        # a intenção de integrar, sem transferir auto ou concessões do projeto.
-        delivery_merge = state.get("delivery_merge_requested") and not state.get("read_only")
-        step = state.get("proxima_etapa")
-        state_actions = set(state.get("git_actions", {}).get("actions", []))
-        state = {"auto": False, "project": root}
-        if delivery_merge and event_name in ("PreToolUse", "PostToolUse"):
-            actions = state_actions & {"push"}
-            state.update(delivery_merge_requested=True, git_actions={"root": root, "actions": sorted(actions)})
-        if step and event_name == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
-            state["proxima_etapa"] = step
+    session = SessionState(path, lambda found: follow_project(found, event, root),
+                           lambda **details: record_stats("EstadoSessao", 0, evento=event_name, **details),
+                           urgent=event_name in ("SessionStart", "UserPromptSubmit"))
+    state = session.load()
     if event_name == "SessionStart":
         if event.get("source") in ("startup", "clear"):
             state = {"auto": False, "project": root}
@@ -1749,7 +1761,7 @@ def run(event):
         state.pop("git_context", None)
         state["startup_seen"] = True
         state.setdefault("learned_head", git(root, "rev-parse", "HEAD"))
-        write_json(path, state)
+        session.save(state)
         cfg = config()
         if cfg.get("tasks") and event.get("source") != "compact":
             try:
@@ -1796,7 +1808,7 @@ def run(event):
                 from memory_runtime.retrieval import delivered_levels
                 memory = session_context(vault, scope, budget=4200)
                 remember_delivery(state, delivered_levels(memory))
-                write_json(path, state)
+                session.save(state)
                 try:
                     from memory_runtime.maintenance import status
                     cleanup = status(vault, cfg)
@@ -1826,12 +1838,13 @@ def run(event):
         except (OSError, ValueError, AttributeError, TypeError):
             locks_notice = "YABook: não foi possível gravar as travas. Confira a configuração local."
         if locks_notice:
-            state = prompt_grant("$yabook travas", state, root)
-            write_json(path, state)
+            session.impose(state, prompt_grant("$yabook travas", {}, root))
+            session.save(state)
             return context(event_name, locks_notice)
         prompt, go_notice = expand_go(event.get("prompt", ""), state)
         from_go = go_notice.startswith("go: execute")
-        state = prompt_grant(prompt, state, root, from_go=from_go)
+        # Só o que este pedido concede ou revoga se impõe; o resto da sessão segue o que outro hook gravou.
+        session.impose(state, prompt_grant(prompt, {}, root, from_go=from_go))
         if from_go and not state.get("read_only"):
             actions = set(state.get("git_actions", {}).get("actions", []))
             if any(re.search(r"(?:^|\be\s+)(?:(?:envie|enviar|faça|fazer)\s+(?:o\s+)?)?(?:push|publicar)\b",
@@ -1870,8 +1883,11 @@ def run(event):
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
         state["learned"] = False  # learn dispensa o pedido do Stop só no próprio turno
         pending = state.pop("filhas_pendentes", None)  # aviso do Stop anterior vale uma vez
-        write_json(path, state)
+        saved = session.save(state)
         text = "Estado operacional YABook atualizado; não confundir memória com autorização."
+        if not saved:
+            text = ("Estado da sessão YABook inacessível: concessões e revogações deste pedido não foram gravadas;"
+                    " peça à pessoa para repetir a autorização se uma ação for barrada.")
         if go_notice:
             text += "\n" + go_notice
         if pending:
@@ -1911,13 +1927,13 @@ def run(event):
                         result = retry
                         contextual = True
                 remember_delivery(state, delivered_levels(result))
-                write_json(path, state)
+                session.save(state)
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
                                repeated=result["already_delivered"])
                 state["memory_injected"] = usage.injected(result)
                 state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
-                write_json(path, state)
+                session.save(state)
                 if result["topics"] or result["knowledge"]:
                     details["result"] = "pistas"
                     details["ids"] = [item["id"] for item in state["memory_injected"]]
@@ -1974,26 +1990,26 @@ def run(event):
                                    tool_input.get("new_string") or tool_input.get("content"))
             except Exception:  # medição nunca bloqueia a ferramenta
                 pass
-        write_json(path, state)
+        session.save(state)
         return result
     if event_name == "PostToolUse":
         command = shell_command(event)
         harvest_case(event, state, command)
         if diff_capture.STARTED in state or diff_capture.GIT_SNAPSHOT in state:
             capture_diff(event, state, root, "after")
-            write_json(path, state)
+            session.save(state)
         # Edição por ferramenta nativa ou por comando configurado (ex.: script que preserva encoding).
         patterns = config().get("learning", {}).get("edit_commands", [])
         if event.get("tool_name") in ("apply_patch", "Edit", "Write", "MultiEdit") or any(
                 isinstance(p, str) and p and p in command for p in patterns):
             state["edited"] = True
-            write_json(path, state)
+            session.save(state)
         # Commit da própria sessão confirmado pelo HEAD; tentativa bloqueada ou falha não conta.
         if COMMIT.search(command):
             head = git(root, "rev-parse", "HEAD")
             if head and head != state.pop("pre_commit_head", None):
                 state["committed"] = True
-            write_json(path, state)
+            session.save(state)
         track_task_origin(command, state)
         track_task_registration(command, path.stem)
         if not state.get("read_only"):
@@ -2005,7 +2021,7 @@ def run(event):
                 bound = ""
             else:
                 bound = tasks_bind(command, state, path.stem)
-            write_json(path, state)
+            session.save(state)
             activated = activated or bound
         if not activated and re.search(r"\bstart\b", command) and TASK_START.search(command):
             response = event.get("tool_response")
@@ -2023,7 +2039,7 @@ def run(event):
             learning = learn_notice(learned)
             if learned.get("status") in ("memory_updated", "pending_review"):
                 state["learned"] = True
-                write_json(path, state)
+                session.save(state)
             apply_learning_queue()
         notices = "\n".join(line for line in (activated, issue_notice, returned, followed, learning) if line)
         return context(event_name, notices, parts=dict(tarefa=len(notices))) if notices else {}
@@ -2037,7 +2053,7 @@ def run(event):
                     kinds.append(friction.reflection(message))
                 record_friction(kinds)
                 state["turno_reflexao_medida"] = True
-                write_json(path, state)
+                session.save(state)
         except Exception:  # medição nunca bloqueia o turno
             pass
         step = next_step(message)
@@ -2046,12 +2062,12 @@ def run(event):
                 state["proxima_etapa"] = step
             else:
                 state.pop("proxima_etapa", None)
-            write_json(path, state)
+            session.save(state)
         if step and FLOW_DONE.search(step):
             pending = pending_children(path.stem) or retro_due()
             if pending:  # aviso no próximo turno, sem travar esta resposta
                 state["filhas_pendentes"] = pending
-                write_json(path, state)
+                session.save(state)
         if state.get("read_only"):
             return {}
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
@@ -2060,8 +2076,8 @@ def run(event):
                                state.pop("turno_comandos", None))
         if isinstance(rework, int) and rework:
             record_friction(["retrabalho_pos_troca"] * rework)
-        write_json(path, state)
-        mark_memory_use(state, path, event)
+        session.save(state)
+        mark_memory_use(state, session, event)
         apply_learning_queue()
         publish_automatic(config())
         tasks_capture("end_turn", path.stem)
@@ -2073,13 +2089,13 @@ def run(event):
         if cfg.get("learning", {}).get("checkpoint", "agent") != "hook" or state.get("learned"):
             # Modo agent: o agente julga; learn já chamado no turno dispensa novo pedido.
             state.update(edited=False, committed=False, learned=False, learned_head=head)
-            write_json(path, state)
+            session.save(state)
             return {}
         if head:
             # Com Git, entrega consolidada = commit da própria sessão; edição isolada não basta.
             if not state.get("committed") or head == state.get("learned_head", head):
                 state.setdefault("learned_head", head)
-                write_json(path, state)
+                session.save(state)
                 return {}
         else:
             # Sem Git (ex.: controle de fontes próprio), a entrega é o turno com edições,
@@ -2088,7 +2104,7 @@ def run(event):
             if time.time() - state.get("last_checkpoint_at", 0) < cooldown:
                 return {}
         state.update(edited=False, committed=False, learned_head=head, last_checkpoint_at=time.time())
-        write_json(path, state)
+        session.save(state)
         if not cfg.get("memory_root"):
             return {}
         automatic = cfg.get("learning", {}).get("mode") == "automatic"
