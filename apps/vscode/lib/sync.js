@@ -5,6 +5,16 @@ const path = require('path');
 const { promisify } = require('util');
 const runFile = promisify(execFile);
 
+// Última linha do stderr, sem URLs, credenciais nem caminhos locais, para o diagnóstico do painel.
+function failureReason(stderr) {
+  const line = String(stderr || '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean).pop();
+  if (!line) return undefined;
+  return line.replace(/https?:\/\/[^\s"'<>]+/g, '[URL]')
+    .replace(/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, '[credencial]')
+    .replace(/(?:[A-Za-z]:)?(?:[\\/][^\s"'\\/:]+)+[\\/]([^\s"'\\/]+)/g, '<…>/$1')
+    .slice(0, 300);
+}
+
 function isSynchronized(state) {
   const entries = Object.values(state);
   return entries.length > 0 && entries.every((entry) => ['sincronizada', 'versao_local_mais_recente'].includes(entry.status));
@@ -113,7 +123,8 @@ function createCoordinator(services, onChange = () => {}) {
           let output;
           try { output = JSON.parse(error.stdout); } catch { output = {}; }
           const code = ['conflito', 'validacao'].includes(output?.codigo) ? output.codigo : 'indisponivel';
-          update(name, { status: 'erro', error: code });
+          const reason = failureReason(error.stderr);
+          update(name, { status: 'erro', error: code, ...(reason && { reason }) });
         },
       ).then(() => ({ ...state[name] }));
       return [name, promise];
@@ -130,4 +141,4 @@ function createCoordinator(services, onChange = () => {}) {
   return { sync, snapshot, wait };
 }
 
-module.exports = { createCoordinator, createServices, memoryStatus, isSynchronized, guardInitial };
+module.exports = { failureReason, createCoordinator, createServices, memoryStatus, isSynchronized, guardInitial };
