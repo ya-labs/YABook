@@ -18,7 +18,7 @@ from pathlib import Path
 import friction
 from diff_runtime import capture as diff_capture
 from background import launch
-from memory_runtime.core import Vault, digest, project_scope, read_json, write_json
+from memory_runtime.core import Vault, project_scope, read_json, write_json
 from session_state import SessionState
 
 METHOD = """YABook ativo. Aplique o método YA LABS no projeto conforme AGENTS.md local.
@@ -94,10 +94,9 @@ def normalize_event(event, protocol="native"):
 def event_response(output, protocol="native"):
     if protocol == "native":
         return output
-    # Só o Stop pede continuação; o valor "deny" do protocolo neutro é o que os adaptadores já leem.
-    blocked = output.get("decision") == "block"
+    # Nenhum evento recusa ação nem pede continuação; os campos ficam para os adaptadores existentes.
     return dict(context=output.get("hookSpecificOutput", {}).get("additionalContext", ""),
-                decision="deny" if blocked else "observe", reason=output.get("reason", ""))
+                decision="observe", reason="")
 
 
 SESSION = {"id": ""}
@@ -115,7 +114,7 @@ def context(event_name, text, parts=None, **details):
     details["sessao"] = SESSION["id"]
     details["tokens_total"] = tokens_of(len(text))
     record_stats(event_name, len(text), **details)
-    return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}}
+    return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
 
 
 def host(event=None):
@@ -224,12 +223,11 @@ CONTINUATION = frozenset("ok certo sim beleza prossiga prossegue continue contin
 
 
 def needs_memory(prompt):
-    """Continuações curtas ("prossiga", "pode implementar") não trazem assunto novo para buscar."""
-    from memory_runtime.search import STOPWORDS, identifiers
-    # Avisos do host (tarefa em segundo plano concluída) não são pedido da pessoa.
-    if SYSTEM_TURN.match(prompt):
-        return False
+    """Continuações curtas ("prossiga", "1 - pode. 2 - pode") não trazem assunto novo para buscar."""
+    from memory_runtime.search import STOPWORDS, identifiers, trivial
+    prompt = own_prompt(prompt)  # aviso automático não é pedido da pessoa
     terms = {t.casefold() for t in re.findall(r"[\w-]+", prompt)} - STOPWORDS - CONTINUATION
+    terms = {t for t in terms if not trivial(t)}
     # Um nome técnico sozinho (ex.: lnws_gvintegra.p) já é assunto suficiente para buscar.
     return len(terms) >= 2 or bool(identifiers(prompt))
 
@@ -241,14 +239,20 @@ TASK_ASKS = dict(anexo=r"\banex", anotacao=r"\banota", link=r"\b(link|url|refere
 TASK_ACTIONS = dict(anexo=r"\banexar\b", anotacao=r"\banotacao\s+\S+\s+criar\b", link=r"\bedit\b.*\s--ref\b",
                     memoria=r"\bmemorias\s+vincular\b", reestimativa=r"\bedit\b.*\s--size\b")
 HOST_NOTICE = r"\s*<system-reminder>.*?</system-reminder>"
-SYSTEM_TURN = re.compile(r"^\s*(<task-notification|<side-sessions-event|<ci-monitor-event|\[SYSTEM NOTIFICATION)"
-                         r"|^(?:" + HOST_NOTICE + r")+\s*$", re.S)
+# Avisos de tarefa em segundo plano, de subagente e de outra sessão, em qualquer linha da mensagem (#841).
+# Começam no início da linha; sem fechamento, vão até o fim. A linha que o host põe depois do relatório também sai.
+AUTOMATIC = re.compile(
+    r"^(?:Another Claude session sent a message:\s*)?"
+    r"<(task-notification|side-sessions-event|ci-monitor-event|agent-message|cross-session-message)\b[^>]*>"
+    r".*?(?:</\1>|\Z)(?:\s*\n(?:That \"other Claude session\"|This came from another Claude session)[^\n]*)?"
+    r"|^(?:<system-reminder>\s*)?\[SYSTEM NOTIFICATION\b.*?(?:</system-reminder>|\Z)", re.S | re.M)
 
 
 def own_prompt(prompt):
-    """Mensagem sem os avisos que o app põe antes dela (#779); só com avisos, fica inteira e conta como SYSTEM_TURN."""
+    """Só o que a pessoa escreveu: sem os avisos que o app põe antes (#779) nem avisos automáticos (#841).
+    Mensagem só de avisos fica vazia."""
     own = re.sub(r"^(?:" + HOST_NOTICE + r")+\s*", "", prompt or "", flags=re.S)
-    return own or prompt or ""
+    return AUTOMATIC.sub("", own).strip()
 
 
 def task_asks(prompt):
@@ -265,26 +269,6 @@ def track_task_origin(command, state):
     for kind, pattern in TASK_ACTIONS.items():
         if re.search(pattern, command):
             record_stats("TarefaAcao", 0, acao=kind, origem="pedida" if kind in asked else "espontanea")
-
-
-def track_task_registration(command, session):
-    """Só anota ou anexa ao card sinalizado encerra a pendência local do turno."""
-    if "yabook_tasks" not in command:
-        return False
-    match = re.search(r"\b(?:anexar|anotacao)\s+([@\w-]+)\b", command)
-    if not match:
-        match = re.search(r"\bedit\s+([@\w-]+)\b.*\s--append(?:\s|=)", command)
-    if not match:
-        return False
-    return bool(tasks_capture("mark_registration", session, match.group(1)))
-
-
-def track_pending_task_registration(session):
-    """Conta localmente o sinal sem registro no card, sem guardar tarefa ou conteúdo."""
-    if tasks_capture("finish_registration", session):
-        record_stats("RegistroPendente", 0, quantidade=1)
-        return True
-    return False
 
 
 def record_friction(kinds):
@@ -409,8 +393,6 @@ def command_chain(command):
 
 def yabook_commands(text):
     """Comandos `$yabook` da mensagem, fora de exemplos e citações; só alimentam a métrica de uso."""
-    if SYSTEM_TURN.match(text or ""):
-        return []
     clean = unquoted_prompt(text)
     selector = re.search(r"<command-name>\s*/yabook(?::yabook)?\s*</command-name>.*?<command-args>(.*?)</command-args>",
                          text, re.S | re.I)
@@ -539,10 +521,6 @@ def sandbox_warning(cfg):
             + blocked["config"] + " com " + blocked["suggestion"].replace("\n", " ") + ". Não edite sem autorização.")
 
 
-COMMIT = re.compile(r"\bgit\b[^;&|\n]*\bcommit\b")
-LEARN = re.compile(r"yabook_memory\.py\b.*\blearn\b")
-
-
 def shell_command(event):
     """Comando de shell da ferramenta; conteúdo de edições não é comando executado."""
     if event.get("tool_name") in ("apply_patch", "Edit", "Write", "MultiEdit"):
@@ -628,23 +606,6 @@ def cli_service(arguments):
         else:
             return token
     return ""
-
-
-def git_state(event, state, root):
-    """Estado do Git antes de editar ou rodar comando, só quando mudou na sessão."""
-    if event.get("tool_name", "").split(".")[-1] not in ("apply_patch", "Edit", "Write", "MultiEdit", "Bash"):
-        return {}
-    status = git(root, "status", "--short")
-    # `git diff` ignora GIT_OPTIONAL_LOCKS: sem esta opção ele regrava o índice do projeto.
-    unstaged = git(root, "-c", "diff.autoRefreshIndex=false", "diff", "--stat") if status else ""
-    text = "Estado YABook: " + json.dumps({"branch": git(root, "branch", "--show-current"),
-        "status": status[:1000], "staged": git(root, "diff", "--cached", "--stat")[:600],
-        "unstaged": unstaged[:600], "last_commit": git(root, "log", "-1", "--oneline")}, ensure_ascii=False)
-    # Estado igual ao já entregue na sessão não é reenviado: cada repetição fica no histórico.
-    if state.get("git_context") == digest(text):
-        return {}
-    state["git_context"] = digest(text)
-    return context("PreToolUse", text)
 
 
 TASK_START = re.compile(r"yabook_tasks\.py\b")
@@ -913,7 +874,6 @@ def tasks_issue_flow(event, session):
             script = Path(__file__).with_name("yabook_tasks.py")
             spawn_background([sys.executable, str(script), "--config", str(config_path()), "issue", "--pr", merge.group(1),
                               "--repo-dir", cwd])
-            notice = merged_epic_notice(store, tasks_cfg, cwd, merge.group(1))
         if PR_CREATE.search(command):
             output = str((event.get("tool_response") or {}).get("stdout", "")) if isinstance(event.get("tool_response"), dict) else ""
             ref = issueflow.ref_from_branch(cwd)
@@ -938,7 +898,8 @@ def tasks_issue_flow(event, session):
                     created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active,
                                                          session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
-                notice = " ".join((result or {}).get(key, "") for key in ("aviso_retroativo", "aviso_estimativa")).strip()
+                # O resultado do vínculo informa; a cobrança de fatores da estimativa não vai ao agente (#841).
+                notice = (result or {}).get("aviso_retroativo", "")
                 if created:
                     notice = ("YABook Tasks: tarefa %s criada a partir da issue %s e ativa na sessão. %s"
                               % (created, ref, notice)).strip()
@@ -959,22 +920,6 @@ def tasks_issue_flow(event, session):
         record_stats("tasks.issue", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return "YABook Tasks: falha ao processar a issue; confira a configuração e os registros antes de continuar."
     return notice
-
-
-def merged_epic_notice(store, tasks_cfg, cwd, number):
-    """Lembra de revisar o contexto do épico quando a tarefa do PR integrado é filha de um épico."""
-    from tasks_runtime import epic_context, issueflow
-    from tasks_runtime.commands import Tasks
-    ref = issueflow.ref_from_branch(cwd)
-    task = issueflow.find(store, ref) if ref else None
-    if task is None:
-        repo = issueflow.repo_of(cwd)
-        marker = re.compile(r"github\.com/%s/pull/%s\b" % (re.escape(repo), number), re.I) if repo else None
-        task = next((item for item in store.list() if marker and marker.search(item["body"])), None)
-    if task is None:
-        return ""
-    index = {item["data"]["id"]: item["data"] for item in store.list()}
-    return epic_context.review_notice(task["data"], index, Tasks(store, tasks_cfg).roles())
 
 
 def codex_thread_name(thread):
@@ -1028,27 +973,6 @@ def tasks_title_applied(session):
         return False
 
 
-def tasks_followed(command, session):
-    """`task edit` em outro card pode avisar sem trocar a tarefa ativa."""
-    if not TASK_START.search(command):
-        return ""
-    try:
-        parts = shlex.split(command)
-        script = next((i for i, p in enumerate(parts) if Path(p).name == "yabook_tasks.py"), None)
-        rest = parts[script + 1:] if script is not None else []
-        if "edit" not in rest or rest.index("edit") + 1 >= len(rest):
-            return ""
-        from tasks_runtime import capture
-        cfg = config()
-        store, _ = capture.open_store(cfg)
-        if store is None:
-            return ""
-        return capture.follow_edit(store, session, store.resolve(rest[rest.index("edit") + 1]))
-    except Exception as error:
-        record_stats("tasks.follow", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
-        return ""
-
-
 def task_tool_result(response):
     if isinstance(response, dict):
         if (response.get("interrupted") or response.get("is_error") or
@@ -1067,15 +991,49 @@ def task_tool_result(response):
     return {}
 
 
+def runs_learn(command):
+    """Só o comando que executa a CLI da memória com `learn`; script que a chama por dentro ou texto que cita não."""
+    for chunk in re.split(r"&&|\|\||[;|\n]", command or ""):
+        parts = command_parts(chunk)
+        while parts and re.match(r"^[A-Za-z_]\w*=", parts[0]):  # VAR=valor antes do interpretador
+            parts = parts[1:]
+        if cli_service(service_call(parts, "yabook_memory.py")) == "learn":
+            return True
+    return False
+
+
+def learn_result(response):
+    """Último objeto JSON com `status` ou `error` na saída do learn, com texto antes e depois; {} sem JSON."""
+    if isinstance(response, dict):
+        response = "\n".join(str(response.get(key) or "") for key in ("stdout", "output", "stderr"))
+    if not isinstance(response, str):
+        return {}
+    decoder, found, index = json.JSONDecoder(), {}, response.find("{")
+    while index != -1:
+        try:
+            value, end = decoder.raw_decode(response, index)
+        except ValueError:
+            index = response.find("{", index + 1)
+            continue
+        if isinstance(value, dict) and ("status" in value or "error" in value):
+            found = value
+        index = response.find("{", end)
+    return found
+
+
 def learn_notice(result):
+    """Avisa só o que o agente precisa saber: falha devolvida, proposta pendente e registro parecido."""
+    if result.get("error"):
+        return "YABook: o learn falhou e a memória não mudou: " + str(result["error"])[:200]
     status = result.get("status")
-    if status == "memory_updated":
-        return "YABook: aprendizado aplicado. Informe apenas Memória atualizada com o assunto ou arquivo."
     if status == "pending_review":
         proposal = result.get("proposal")
         identifier = f" {proposal}" if isinstance(proposal, str) and re.fullmatch(r"P-[0-9a-f]+", proposal) else ""
         return f"YABook: proposta{identifier} pendente de revisão. Informe a pendência; não anuncie Memória atualizada."
-    return "YABook: atualização da memória não confirmada. Só anuncie Memória atualizada se a saída indicar memory_updated."
+    if status == "similar_found":
+        return ("YABook: o learn achou registro parecido e não gravou. Mesmo assunto: atualize o existente; "
+                "outro assunto: repita com learning.distinct.")
+    return ""
 
 
 TASK_MARKS = ("ativa.json", "sem-tarefa.json")
@@ -1232,7 +1190,12 @@ def follow_project(state, event, root):
 def run(event):
     event_name = event["hook_event_name"]
     if event_name == "UserPromptSubmit":
-        event = dict(event, prompt=own_prompt(event.get("prompt")))
+        prompt = own_prompt(event.get("prompt"))
+        if not prompt and (event.get("prompt") or "").strip():
+            # Aviso automático não abre turno: sem busca, título, atrito nem rodada do diff (#841).
+            record_stats(event_name, 0, result="aviso_automatico")
+            return {}
+        event = dict(event, prompt=prompt)
     cwd = event.get("cwd", os.getcwd())
     root = project(cwd)
     path = state_path(event)
@@ -1246,9 +1209,7 @@ def run(event):
             state = {"project": root}
         if event.get("source") == "compact":  # compactação descarta o contexto entregue
             state.pop("delivered", None)
-        state.pop("git_context", None)
         state["startup_seen"] = True
-        state.setdefault("learned_head", git(root, "rev-parse", "HEAD"))
         session.save(state)
         cfg = config()
         if cfg.get("tasks") and event.get("source") != "compact":
@@ -1323,61 +1284,45 @@ def run(event):
         commands = yabook_commands(prompt)
         if commands:
             record_stats("Comando", 0, comandos=[command_name(command) for command in commands])
-        friction_kinds = []
-        if not SYSTEM_TURN.match(prompt):  # aviso automático não é pedido nem encerra o pedido do turno
-            state["pedidos_tasks"] = task_asks(prompt)
-            try:
-                friction_kinds = friction.from_prompt(prompt, state)
-                if "correcao" in friction_kinds:  # log local só com hashes, entre sessões
-                    friction_kinds += friction.from_correction(prompt, config_path().parent / "correcoes.jsonl")
-            except Exception:  # medição nunca bloqueia o prompt
-                friction_kinds = []
-            record_friction(friction_kinds)
-            state["turno_correcao"] = "correcao" in friction_kinds
-            state["turno_cobranca"] = bool(friction.CHALLENGE.search(friction.fold(friction.own_text(prompt))))
-            state.pop("turno_reflexao_medida", None)
-            state["turno_comandos"] = []
-            state.pop("turno_acoes", None)
-            state.pop("turno_memoria", None)
+        state["pedidos_tasks"] = task_asks(prompt)
+        try:
+            friction_kinds = friction.from_prompt(prompt, state)
+            if "correcao" in friction_kinds:  # log local só com hashes, entre sessões
+                friction_kinds += friction.from_correction(prompt, config_path().parent / "correcoes.jsonl")
+        except Exception:  # medição nunca bloqueia o prompt
+            friction_kinds = []
+        record_friction(friction_kinds)
+        state["turno_correcao"] = "correcao" in friction_kinds
+        state["turno_cobranca"] = bool(friction.CHALLENGE.search(friction.fold(friction.own_text(prompt))))
+        state.pop("turno_reflexao_medida", None)
+        state["turno_comandos"] = []
+        state.pop("turno_acoes", None)
+        state.pop("turno_memoria", None)
         recent_memory = state.get("recent_memory_query", {})
         if recent_memory.get("root") != root:
             recent_memory = {}
         correction = "correcao" in friction_kinds
         search_memory = correction or needs_memory(prompt)
-        short_query = len(prompt.split()) <= 12
         if search_memory:
             state["recent_memory_query"] = {"root": root, "text": prompt[:600]}
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
-        state["learned"] = False  # learn dispensa o pedido do Stop só no próprio turno
         pending = state.pop("filhas_pendentes", None)  # aviso do Stop anterior vale uma vez
-        saved = session.save(state)
-        text = "Estado operacional YABook atualizado; não confundir memória com autorização."
-        if not saved:
-            text = "Estado da sessão YABook inacessível: o registro deste pedido não foi gravado."
-        if go_notice:
-            text += "\n" + go_notice
-        if pending:
-            text += "\n" + pending
+        lines = [] if session.save(state) else ["Estado da sessão YABook inacessível: o registro deste pedido não foi gravado."]
+        lines += [notice for notice in (go_notice, pending) if notice]
         cfg = config()
         details = dict(result="sem_busca")
-        rules_len = len(text)
+        rules_len = len("\n".join(lines))
         if cfg.get("memory_root") and search_memory:
             try:
-                from memory_runtime.retrieval import delivered_levels, retrieve
+                from memory_runtime.retrieval import CLUE_MIN, delivered_levels, retrieve, with_recent
                 from memory_runtime import usage
                 scope = project_scope(cfg, root) or []
                 if scope:  # #601: só o caminho do escopo, para a faxina saber que projetos esta máquina usa
                     details["escopo"] = "/".join(scope)
                 vault = Vault(cfg["memory_root"])
                 scopes = [["Pessoa"]] + ([scope] if scope else [])
-                if correction:
-                    preference = next((item for item in vault.entries()
-                                       if item["id"] == "pref-yabook-erros-ajuste-skill"), {})
-                    summary = preference.get("content") or preference.get("title")
-                    if summary:
-                        text += "\nPreferência para correções do agente: " + summary[:420]
                 options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2, floor=usage.FLOOR)
                 if cfg.get("memory_authority"):  # #599: multiplicador de autoridade, desligado por padrão
                     from memory_runtime import importance
@@ -1385,14 +1330,11 @@ def run(event):
                                    usage=importance.values(vault, config_path().parent / "hook-stats.jsonl"))
                 result = retrieve(vault, prompt, scopes, **options)
                 contextual = False
-                if not correction and short_query and len(result["knowledge"]) < 3 and recent_memory.get("text"):
-                    query = prompt + "\n" + recent_memory["text"]
-                    retry = retrieve(vault, query, scopes, **options)
-                    if retry["knowledge"] or (retry["already_delivered"] and not result["knowledge"]):
-                        result = retry
-                        contextual = True
+                if not correction:
+                    result, contextual = with_recent(prompt, result, recent_memory.get("text"),
+                                                     lambda query: retrieve(vault, query, scopes, **options))
+                weak = result.pop("strength", 0) < CLUE_MIN  # a força decide; não vai ao agente
                 remember_delivery(state, delivered_levels(result))
-                session.save(state)
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
                                repeated=result["already_delivered"])
@@ -1403,34 +1345,30 @@ def run(event):
                     details["result"] = "pistas"
                     details["ids"] = [item["id"] for item in state["memory_injected"]]
                     details["tokens"] = len(json.dumps(result, ensure_ascii=False)) // 4
-                    text += "\nPistas de memória para esta tarefa (confirmar condições e fontes atuais): " + json.dumps(result, ensure_ascii=False)
+                    lines.append("Pistas de memória para esta tarefa (confirmar condições e fontes atuais): "
+                                 + json.dumps(result, ensure_ascii=False))
                 elif result["already_delivered"]:
                     details["result"] = "ja_entregue"
-                    text += "\nMemórias relacionadas já entregues nesta sessão; use retrieve para aprofundar."
-                if len(result["knowledge"]) < 3 and not result["already_delivered"] and not contextual:
+                    lines.append("Memórias relacionadas já entregues nesta sessão; use retrieve para aprofundar.")
+                if weak and not result["already_delivered"] and not contextual:
                     # Busca textual não entende sinônimos; o agente reformula e ensina a frase à memória.
-                    text += ("\nPistas fracas: antes de investigar do zero, tente retrieve com termos técnicos e sinônimos"
-                             " (tabelas, telas, fontes). Se achar o registro certo, use learn-triggers com a frase da pessoa.")
+                    lines.append("Pistas fracas: antes de investigar do zero, tente retrieve com termos técnicos e sinônimos"
+                                 " (tabelas, telas, fontes). Se achar o registro certo, use learn-triggers com a frase da pessoa.")
             except Exception as error:  # Leitura de memória degrada sem bloquear o prompt.
                 # O tipo e a mensagem do erro ficam no log local para diagnóstico.
                 details = dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
-                text += "\nBusca de memória indisponível; use fontes atuais do projeto."
-        memory_len = len(text) - rules_len
+                lines.append("Busca de memória indisponível; use fontes atuais do projeto.")
+        memory_len = len("\n".join(lines)) - rules_len
         tasks_text = tasks_capture("prompt", path.stem, None, event.get("prompt", ""),
                                    host(event), event.get("session_id", ""), event.get("transcript_path", ""))
         if tasks_text:
-            text += "\n" + tasks_text
-        if reflection := friction.notice(friction_kinds):
-            text += "\n" + reflection
+            lines.append(tasks_text)
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
-        result = context(event_name, text, parts=parts, **details)
+        result = context(event_name, "\n".join(lines), parts=parts, **details)
         apply_chat_title(event, path.stem, result)
         return result
     if event_name == "PreToolUse":
         state["pretool_seen"] = True
-        if COMMIT.search(shell_command(event)):
-            state["pre_commit_head"] = git(root, "rev-parse", "HEAD")
-        result = git_state(event, state, root)
         track_call(event, state)
         capture_diff(event, state, root, "before")
         if shell_command(event):
@@ -1446,27 +1384,14 @@ def run(event):
         except Exception:  # medição nunca interfere na ferramenta
             pass
         session.save(state)
-        return result
+        return {}  # só registra: o agente não recebe texto antes da ferramenta (#841)
     if event_name == "PostToolUse":
         command = shell_command(event)
         harvest_case(event, state, command)
         if diff_capture.STARTED in state or diff_capture.GIT_SNAPSHOT in state:
             capture_diff(event, state, root, "after")
             session.save(state)
-        # Edição por ferramenta nativa ou por comando configurado (ex.: script que preserva encoding).
-        patterns = config().get("learning", {}).get("edit_commands", [])
-        if event.get("tool_name") in ("apply_patch", "Edit", "Write", "MultiEdit") or any(
-                isinstance(p, str) and p and p in command for p in patterns):
-            state["edited"] = True
-            session.save(state)
-        # Commit da própria sessão confirmado pelo HEAD; tentativa bloqueada ou falha não conta.
-        if COMMIT.search(command):
-            head = git(root, "rev-parse", "HEAD")
-            if head and head != state.pop("pre_commit_head", None):
-                state["committed"] = True
-            session.save(state)
         track_task_origin(command, state)
-        track_task_registration(command, path.stem)
         tasks_work(event, path.stem, command)
         activated = tasks_started(event, path.stem)
         if "tasks_marks" in state:
@@ -1485,17 +1410,13 @@ def run(event):
             if not failed and ("movida_para" in reply or not reply):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
         issue_notice = tasks_issue_flow(event, path.stem)
-        returned = tasks_capture("return_to_epic", path.stem)
-        followed = tasks_followed(command, path.stem)
+        tasks_capture("return_to_epic", path.stem)  # a volta ao épico é registro; o agente não é avisado
         learning = ""
-        if LEARN.search(command):
-            learned = task_tool_result(event.get("tool_response"))
-            learning = learn_notice(learned)
-            if learned.get("status") in ("memory_updated", "pending_review"):
-                state["learned"] = True
-                session.save(state)
+        if runs_learn(command):
+            learning = learn_notice(learn_result(event.get("tool_response")))
             apply_learning_queue()
-        notices = "\n".join(line for line in (activated, issue_notice, returned, followed, learning) if line)
+        # Só resultado que o agente não vê na saída: vínculo da tarefa ou da issue e o learn que não gravou.
+        notices = "\n".join(line for line in (activated, issue_notice, learning) if line)
         return context(event_name, notices, parts=dict(tarefa=len(notices))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
@@ -1533,39 +1454,7 @@ def run(event):
         apply_learning_queue()
         publish_automatic(config())
         tasks_capture("end_turn", path.stem)
-        track_pending_task_registration(path.stem)
         tasks_capture("stop", config_path())
-    if event_name == "Stop" and state.get("edited") and not event.get("stop_hook_active"):
-        cfg = config()
-        head = git(root, "rev-parse", "HEAD")
-        if cfg.get("learning", {}).get("checkpoint", "agent") != "hook" or state.get("learned"):
-            # Modo agent: o agente julga; learn já chamado no turno dispensa novo pedido.
-            state.update(edited=False, committed=False, learned=False, learned_head=head)
-            session.save(state)
-            return {}
-        if head:
-            # Com Git, entrega consolidada = commit da própria sessão; edição isolada não basta.
-            if not state.get("committed") or head == state.get("learned_head", head):
-                state.setdefault("learned_head", head)
-                session.save(state)
-                return {}
-        else:
-            # Sem Git (ex.: controle de fontes próprio), a entrega é o turno com edições,
-            # limitado por intervalo para não pedir curadoria a cada turno.
-            cooldown = 60 * cfg.get("learning", {}).get("checkpoint_cooldown_minutes", 30)
-            if time.time() - state.get("last_checkpoint_at", 0) < cooldown:
-                return {}
-        state.update(edited=False, committed=False, learned_head=head, last_checkpoint_at=time.time())
-        session.save(state)
-        if not cfg.get("memory_root"):
-            return {}
-        automatic = cfg.get("learning", {}).get("mode") == "automatic"
-        instruction = ("Use learn para aplicar um único lote curado de descobertas comprovadas, sem conflitos, no escopo configurado. Não peça do memory para esse lote. Use learning.trigger hook. Informe apenas Memória atualizada: <assunto/arquivo>; hipóteses, inferências e conflitos ficam pendentes."
-                       if automatic else "Prepare uma proposta apenas se houver aprendizado útil; a política manual exige do memory antes de aplicar.")
-        reason = ("Avalie uma vez o aprendizado desta etapa conforme memory.md, consultando apenas memórias relacionadas. "
-                  + instruction + " Não grave sem novidade útil, não refaça o desenvolvimento e não reinjete o histórico na conversa.")
-        record_stats("Stop", len(reason), result="curadoria", git=bool(head))
-        return {"decision": "block", "reason": reason}
     return {}
 
 

@@ -24,27 +24,45 @@ class HooksTest(unittest.TestCase):
         self.git.start(); self.addCleanup(self.git.stop)
         self.event = dict(session_id="session1", cwd=self.tmp.name)
 
-    def test_correction_retrieves_the_original_prompt_and_error_preference(self):
+    def test_correction_searches_the_prompt_without_asking_for_reflection(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         preference = dict(id="pref-yabook-erros-ajuste-skill", content="Investigue a causa e previna a repetição.")
-        result = dict(knowledge=[], topics=[], already_delivered=0)
+        result = dict(knowledge=[], topics=[], already_delivered=0, strength=0)
         with patch.object(hook.Vault, "entries", return_value=[preference]), patch(
                 "memory_runtime.retrieval.retrieve", return_value=result) as retrieve:
             response = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="você errou"))
         self.assertEqual(retrieve.call_args.args[1], "você errou")
         context = response["hookSpecificOutput"]["additionalContext"]
-        self.assertIn(preference["content"], context)
-        self.assertIn("onde mudar e o que mudar", context)
+        self.assertNotIn(preference["content"], context)
+        self.assertNotIn("Causa", context)
+
+    def learn(self, stdout, command="python3 scripts/yabook_memory.py --root /m learn --input x.json", **response):
+        with patch.object(hook, "apply_learning_queue") as queue:
+            result = hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash",
+                                   tool_input={"command": command}, tool_response=dict(response, stdout=stdout)))
+        return result.get("hookSpecificOutput", {}).get("additionalContext", ""), queue.called
 
     def test_pending_learn_reports_proposal_without_claiming_update(self):
-        result = dict(status="pending_review", proposal="P-a12")
-        command = {"command": "python3 scripts/yabook_memory.py --root /m learn --input x.json"}
-        with patch.object(hook, "apply_learning_queue"):
-            response = hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash",
-                                     tool_input=command, tool_response={"stdout": json.dumps(result)}))
-        context = response["hookSpecificOutput"]["additionalContext"]
+        context, _ = self.learn(json.dumps(dict(status="pending_review", proposal="P-a12")))
         self.assertIn("proposta P-a12 pendente", context)
-        self.assertNotIn("aprendizado aplicado", context)
+
+    def test_learn_warns_only_on_failure_pending_or_similar(self):
+        updated = json.dumps(dict(status="memory_updated", changed=True), indent=2)
+        self.assertEqual(self.learn(updated), ("", True))
+        self.assertEqual(self.learn("Lote aplicado.\n" + updated + "\nfim"), ("", True))  # texto antes e depois
+        self.assertEqual(self.learn("sem json na saída"), ("", True))
+        self.assertIn("falhou", self.learn("", stderr=json.dumps(dict(error="Base mudou")))[0])
+        similar = self.learn('{"aviso": 1}\n' + json.dumps(dict(status="similar_found", similar=["kn-a"])))[0]
+        self.assertIn("learning.distinct", similar)
+
+    def test_only_a_real_learn_call_is_read(self):
+        failed = json.dumps(dict(error="x"))
+        for command in ("python3 ferramenta.py  # roda o learn por dentro", "rg 'yabook_memory.py.*learn' scripts",
+                        "cat references/memory.md | grep learn", "python3 yabook_memory.py --root /m retrieve learn"):
+            self.assertEqual(self.learn(failed, command), ("", False), command)
+        for command in ("cd /x && PYTHONUTF8=1 python3 -B scripts/yabook_memory.py --root /m learn --input y",
+                        "rtk proxy python3 yabook_memory.py learn --input y"):
+            self.assertIn("falhou", self.learn(failed, command)[0], command)
 
     def memory_and_tasks(self, tasks=True):
         """Configuração no formato real, gravada pelo mesmo leitor do `task init`: memory_root na raiz."""
@@ -172,35 +190,44 @@ class HooksTest(unittest.TestCase):
         self.head = head
         hook.run(dict(call, hook_event_name="PostToolUse"))
 
-    def test_stop_does_not_loop(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"checkpoint": "hook"}})
+    def test_tools_and_stop_return_no_text(self):
+        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic", "checkpoint": "hook"}})
         hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
-        hook.run(dict(self.event,hook_event_name="PostToolUse",tool_name="Edit"))
-        event = dict(self.event,hook_event_name="Stop",stop_hook_active=False,
-                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
+        hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
         self.commit("c2")
-        self.assertEqual(hook.run(event)["decision"],"block")
-        self.assertEqual(hook.run(event),{})
+        for name, tool in (("PreToolUse", "Bash"), ("PreToolUse", "Edit"), ("PostToolUse", "Bash")):
+            self.assertEqual(hook.run(dict(self.event, hook_event_name=name, tool_name=tool,
+                                           tool_input={"command": "ls"}, tool_response={"stdout": "a"})), {})
+        stop = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
+                    last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
+        self.assertEqual(hook.run(stop), {})  # a curadoria por continuação saiu (#841)
+        stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn('"Stop"', stats)
 
-    def test_git_state_injected_only_when_changed_and_stats_recorded(self):
-        event = dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "ls"})
-        self.git.stop()
-        status = {"value": ""}
-        with patch.object(hook, "git", side_effect=lambda cwd, *args: "feature" if args == ("branch", "--show-current")
-                          else status["value"] if args == ("status", "--short") else ""):
-            self.assertIn("additionalContext", hook.run(event)["hookSpecificOutput"])
-            self.assertEqual(hook.run(event), {})
-            status["value"] = " M app.js"
-            self.assertIn("app.js", hook.run(event)["hookSpecificOutput"]["additionalContext"])
-            hook.run(dict(self.event, hook_event_name="SessionStart", source="compact"))
-            self.assertIn("additionalContext", hook.run(event)["hookSpecificOutput"])
-        self.git.start()
-        stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()
-        self.assertTrue(any('"PreToolUse"' in line for line in stats))
+    def test_prompt_without_clues_injects_nothing(self):
+        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
+        strong = dict(knowledge=[], topics=[], already_delivered=0, strength=9)
+        with patch("memory_runtime.retrieval.retrieve", return_value=strong) as retrieve:
+            self.assertEqual(hook.run(dict(self.event, hook_event_name="UserPromptSubmit",
+                                           prompt="o checklist não chega no supervisor")), {})
+            self.assertEqual(hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="1 - pode. 2 - pode")), {})
+        self.assertEqual(retrieve.call_count, 1)  # confirmação não gera busca própria
+
+    def test_weak_clues_are_decided_by_strength_not_count(self):
+        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
+        three = [{"id": "a%d" % n, "revision": 1} for n in range(3)]
+        weak = dict(knowledge=three, topics=[], already_delivered=0, strength=1)
+        with patch("memory_runtime.retrieval.retrieve", return_value=weak):
+            context = hook.run(dict(self.event, hook_event_name="UserPromptSubmit",
+                                    prompt="o checklist não chega no supervisor depois da sincronização"))
+        context = context["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Pistas fracas", context)
+        self.assertNotIn("strength", context)
 
     def test_short_continuation_skips_memory_lookup(self):
         self.assertFalse(hook.needs_memory("pode implementar"))
         self.assertFalse(hook.needs_memory("certo, prossiga"))
+        self.assertFalse(hook.needs_memory("1 - pode. 2 - pode"))
         self.assertTrue(hook.needs_memory("o checklist não chega no supervisor"))
 
     def test_internal_error_never_blocks(self):
@@ -220,77 +247,6 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(hook.intended_mode("mode: auto - faça x"), ("auto", "faça x"))
         for text in ("veja: yabook mode auto", "use `/yabook:yabook mode auto` depois", "veja em a/yabook mode auto"):
             self.assertEqual(names(text), [], text)
-    def test_automatic_checkpoint_once_and_unconfigured_skips(self):
-        event = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
-                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
-        hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
-        hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
-        self.commit("c2")
-        self.assertEqual(hook.run(event), {})
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic", "checkpoint": "hook"}})
-        hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
-        self.commit("c3")
-        self.assertIn("Não peça do memory", hook.run(event)["reason"])
-        self.assertEqual(hook.run(event), {})
-
-    def test_checkpoint_requires_consolidated_delivery(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic", "checkpoint": "hook"}})
-        hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
-        event = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
-                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
-        for _ in range(3):
-            hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
-            self.assertEqual(hook.run(event), {})
-        # HEAD movido por outro agente no mesmo checkout não é entrega desta sessão.
-        self.head = "c2"
-        self.assertEqual(hook.run(event), {})
-        self.commit("c3")
-        self.assertEqual(hook.run(event)["decision"], "block")
-        self.assertEqual(hook.run(event), {})
-
-    def test_checkpoint_ignores_patch_text_failed_commit_learned_turn_and_agent_mode(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic", "checkpoint": "hook"}})
-        hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
-        stop = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
-                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
-        hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="apply_patch",
-                      tool_input={"command": "+ rtk git commit -m 'exemplo em teste'"}))
-        self.head = "c2"
-        self.assertEqual(hook.run(stop), {})  # texto de patch não é commit
-        hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "git commit -m x"}))
-        hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash", tool_input={"command": "git commit -m x"}))
-        self.assertEqual(hook.run(stop), {})  # HEAD inalterado: commit falhou ou foi bloqueado
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="continue"))
-        hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
-        self.commit("c3")
-        hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash",
-                      tool_input={"command": "python3 scripts/yabook_memory.py --root /m learn --input x.json"},
-                      tool_response={"stdout": json.dumps({"status": "memory_updated"})}))
-        self.assertEqual(hook.run(stop), {})  # learn já chamado no turno
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic"}})
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="continue"))
-        hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Edit"))
-        self.commit("c4")
-        self.assertEqual(hook.run(stop), {})  # padrão agent: sem pedido
-
-    def test_checkpoint_without_git_uses_configured_edit_commands_and_cooldown(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {
-            "mode": "automatic", "checkpoint": "hook", "edit_commands": ["edita.py"]}})
-        self.head = ""  # workspace sem Git, como um controle de fontes próprio
-        hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
-        stop = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
-                     last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
-        bash = lambda command: hook.run(dict(self.event, hook_event_name="PostToolUse", tool_name="Bash",
-                                             tool_input={"command": command}))
-        bash("ls backup/")
-        self.assertEqual(hook.run(stop), {})  # sem edição, sem pedido
-        bash("python3 ~/.claude/edita.py wad821c03.p --anchor x")
-        self.assertEqual(hook.run(stop)["decision"], "block")
-        bash("python3 ~/.claude/edita.py wad821c04.p --anchor y")
-        self.assertEqual(hook.run(stop), {})  # dentro do intervalo
-        with patch.object(hook.time, "time", return_value=hook.time.time() + 31 * 60):
-            self.assertEqual(hook.run(stop)["decision"], "block")
-
     def test_memory_failure_degrades(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         import sqlite3

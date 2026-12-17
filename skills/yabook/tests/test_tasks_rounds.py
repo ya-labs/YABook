@@ -561,8 +561,9 @@ class HookRoundsTest(unittest.TestCase):
         closed = tasks.first_column("concluido")
         tasks.edit(self.task, {"coluna": closed})
         result = hook.run(dict(event, tool_input={"command": "python3 yabook_tasks.py edit @1 --coluna concluido"}))
-        self.assertIn("sessão de volta ao épico @2", result["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(result, {})  # a volta ao épico é registrada sem texto ao agente (#841)
         self.assertIsNone(capture.chosen(store, session))
+        self.assertEqual(capture._read(capture._session_file(store, session), {})["epico"], epic)
         self.assertEqual(store.get(self.task)["data"]["coluna"], closed)
 
     def test_unconfirmed_variable_start_warns(self):

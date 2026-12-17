@@ -97,12 +97,12 @@ class PortabilityTest(unittest.TestCase):
             run(event)
             self.assertNotIn("proxima_etapa", json.loads(state_path(event).read_text(encoding="utf-8")))
 
-    def test_generic_edit_mapping_and_stop_translation(self):
+    def test_generic_edit_mapping_and_neutral_response(self):
         event = normalize_event(dict(event="tool.before", session="s", agent="a",
                                       tool=dict(kind="edit", input={})), "generic")
         self.assertEqual(event["tool_name"], "Edit")
-        response = event_response({"decision": "block", "reason": "curadoria"}, "generic")
-        self.assertEqual((response["decision"], response["reason"]), ("deny", "curadoria"))
+        response = event_response({}, "generic")
+        self.assertEqual((response["decision"], response["reason"]), ("observe", ""))
         response = event_response({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}}, "generic")
         self.assertEqual((response["decision"], response["context"]), ("observe", "x"))
 

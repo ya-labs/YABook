@@ -45,27 +45,6 @@ class TaskActionOriginTest(unittest.TestCase):
                                           ("link", "espontanea"), ("reestimativa", "espontanea"),
                                           ("memoria", "espontanea")])
 
-    def test_card_registration_action_is_forwarded_without_content(self):
-        for command in ("anotacao @12 criar --titulo Decisão --texto segredo",
-                        "edit @12 --append 'Decisão registrada'"):
-            with patch.object(hook, "tasks_capture", return_value=True) as capture_call:
-                self.assertTrue(hook.track_task_registration(TASKS + command, "sessao"))
-            capture_call.assert_called_once_with("mark_registration", "sessao", "@12")
-        with patch.object(hook, "tasks_capture") as capture_call:
-            self.assertFalse(hook.track_task_registration("git status", "sessao"))
-        capture_call.assert_not_called()
-
-    def test_unregistered_signal_increments_local_count_only(self):
-        with patch.object(hook, "tasks_capture", return_value=True) as capture_call, \
-                patch.object(hook, "record_stats") as stats:
-            self.assertTrue(hook.track_pending_task_registration("sessao"))
-        capture_call.assert_called_once_with("finish_registration", "sessao")
-        stats.assert_called_once_with("RegistroPendente", 0, quantidade=1)
-
-    def test_system_notification_keeps_the_turn_request(self):
-        self.assertTrue(hook.SYSTEM_TURN.match("<task-notification>\n<task-id>x</task-id>"))
-        self.assertFalse(hook.SYSTEM_TURN.match("anexa o log"))
-
     def test_summary_counts_actions_by_origin(self):
         stats = [dict(ts="2026-12-11T10:00:00", event="TarefaAcao", acao="anexo", origem="pedida"),
                  dict(ts="2026-12-11T10:01:00", event="TarefaAcao", acao="anexo", origem="espontanea"),

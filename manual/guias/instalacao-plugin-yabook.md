@@ -280,9 +280,8 @@ sem `do memory` individual. Configurações existentes sem esse campo continuam
 manuais; use `$yabook do memory policy automatic` uma vez para habilitar, ou
 `$yabook do memory policy manual` para desabilitar. A política pertence à máquina,
 é independente do modo operacional `auto` e não autoriza migração ou fontes.
-O hook de encerramento solicita a curadoria uma vez após edições seguidas de novo
-commit; o agente aplica via `learn`
-e emite apenas um aviso curto. Ainda não há trabalhador independente em segundo plano.
+O agente avalia o aprendizado ao concluir uma etapa e aplica via `learn`, com
+apenas um aviso curto; o hook não pede essa avaliação. Ainda não há trabalhador independente em segundo plano.
 
 O hook resolve a raiz Git do projeto e carrega um mapa compacto desse escopo.
 Sem projeto configurado, usa o escopo `Pessoa`; não adivinha a organização pelo
@@ -341,7 +340,7 @@ repositório remoto é uma operação separada.
 | Sintoma | Verificação |
 | --- | --- |
 | Skill aparece, memória não carrega | Confirmar hooks e nova sessão; presença da skill não prova execução de `SessionStart` |
-| Hook retorna erro | Conferir Python, JSON de configuração, paths e log do host; o stderr informa a classe e a mensagem do erro. Só `PreToolUse` (ou evento ilegível) falha fechado; nos demais eventos o erro não descarta o prompt nem a sessão |
+| Hook retorna erro | Conferir Python, JSON de configuração, paths e log do host; o stderr informa a classe e a mensagem do erro. Nenhum evento falha fechado: o erro não descarta o prompt, a ferramenta nem a sessão |
 | Mapa traz só memórias pessoais | Cadastrar raiz Git exata em `projects` |
 | Fonte conectada está desatualizada | Executar sync aprovado; verificar intervalo, acesso GitHub e cache |
 | Publicação pendente | Corrigir rede/autenticação e repetir `publish` autorizado; não reaplicar a proposta |
@@ -430,16 +429,15 @@ Envie um objeto JSON pela entrada padrão:
 | --- | --- | --- |
 | `session.start` | `source`: `startup`, `resume` ou `compact` | Injetar `context` antes do trabalho |
 | `user.prompt` | `message`: mensagem real do usuário | Injetar `context` no turno |
-| `tool.before` | `tool`: `name`, `kind` e `input` | Injetar `context`; a ferramenta segue |
+| `tool.before` | `tool`: `name`, `kind` e `input` | Só registro; a ferramenta segue |
 | `tool.after` | Mesmo objeto `tool` | Registrar edição realizada |
-| `session.stop` | `stop_active`: evita repetição | Entregar avaliação de memória quando solicitada |
+| `session.stop` | `stop_active`: evita repetição | Nada a injetar; registra a rodada |
 
 `tool.kind` pode ser `edit` ou `shell`; comandos ficam em `tool.input.command`
 ou `tool.input.cmd`. Outros tipos mantêm o nome fornecido e precisam de análise
 pela skill. A resposta neutra contém `context`, `decision` (`deny` ou `observe`)
-e `reason`. `deny` só aparece em `session.stop` e pede ao agente a avaliação de
-memória em `reason`; nos demais eventos a resposta é `observe`, que não concede
-autorização nem certifica segurança.
+e `reason`. A decisão é sempre `observe`, que não concede autorização nem certifica
+segurança; `reason` fica vazio.
 
 Os identificadores de agente e sessão isolam o estado operacional. Use nomes
 estáveis e não reutilize uma sessão encerrada para uma conversa nova. Ao iniciar
