@@ -108,7 +108,7 @@ class PortabilityTest(unittest.TestCase):
     def test_generic_protected_edit_is_denied_by_runtime(self):
         event = normalize_event(dict(event="tool.before", agent="agent-c", session="s",
                                      workspace=str(self.home), tool=dict(kind="edit", input={})), "generic")
-        settings = {"YABOOK_STATE": str(self.home / "sessions")}
+        settings = {"YABOOK_CONFIG": str(self.home / "config.json"), "YABOOK_STATE": str(self.home / "sessions")}
 
         def git_result(cwd, *arguments):
             if arguments == ("rev-parse", "--show-toplevel"): return str(self.home)

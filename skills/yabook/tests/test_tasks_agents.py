@@ -26,7 +26,7 @@ class AgentsTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
-        env = patch.dict(os.environ, GIT_ENV)
+        env = patch.dict(os.environ, dict(GIT_ENV, YABOOK_CONFIG=str(self.base / "config.json")))
         env.start(); self.addCleanup(env.stop)
         self.root = self.base / "dados"
         scaffold(self.root)
