@@ -86,14 +86,11 @@ carregar o diretório; instalar arquivos não registra hooks no host.
 Sem adaptador nativo, prefira o diretório gerenciado e informe requisitos
 de carregamento/reinício do host. Não invente comandos de instalação.
 
-O adaptador `kilo` instala um plugin local de JS no diretório global de plugins
-do Kilo (`~/.config/kilo/plugin`). Use `--source <pacote-YABook>` e
-`--installed <diretório-de-plugins-do-Kilo> --adapter kilo`; o marcador
-`.yabook-kilo.json` registra a origem, o hook e o fingerprint, e o plugin gerado
-aponta para eles. Ele só altera o plugin do Kilo, com backup/rollback; não
-atualiza o pacote usado por Codex/Claude. A prévia não escreve; `--apply`
-atualiza e exige nova sessão. Um plugin independente sem marcador não é
-substituído.
+O adaptador `kilo` instala um plugin local no diretório global de plugins do
+Kilo (`~/.config/kilo/plugin`) e registra a origem, o hook e o fingerprint em
+`.yabook-kilo.json`. Só altera o plugin do Kilo, com backup/rollback; não
+atualiza o pacote usado por Codex/Claude. Veja a instalação para o comando e
+o comportamento de prévia/apply.
 
 Após sucesso, informe versão/hash e necessidade de abrir nova sessão para usar
 os hooks atualizados. A sessão atual mantém instruções já carregadas. Se o
