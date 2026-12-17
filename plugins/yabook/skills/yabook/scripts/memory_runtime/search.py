@@ -39,6 +39,16 @@ def identifiers(text_value):
     return [m.group(0).strip("./-") for m in IDENTIFIER.finditer(text_value) if len(m.group(0)) >= 4]
 
 
+def remainder(text_value):
+    """A frase sem os nomes técnicos: o assunto que acompanha o nome de um fonte."""
+    return IDENTIFIER.sub(lambda m: " " if len(m.group(0)) >= 4 else m.group(0), text_value)
+
+
+def trivial(term):
+    """Letra solta ou número curto (extensão `.p`, item "1 - pode") casa com quase tudo e não indica assunto."""
+    return len(term) < 2 or term.isdigit() and len(term) <= 2
+
+
 def uid(entry):
     return entry.get("source", "own") + ":" + entry["id"]
 
