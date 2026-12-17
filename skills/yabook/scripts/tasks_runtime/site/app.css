@@ -1295,7 +1295,6 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
 .card-selos > .prioridade-1 { font-weight: 700 !important; }
 .card-selos > .card-prioridade-editar { width: auto; padding-right: 22px; cursor: pointer; }
 .card-selos > .card-prioridade-editar option { color: var(--texto); background: var(--bg); }
-.card.card-p1 { box-shadow: inset 4px 0 0 rgb(var(--c-red)); }
 .card-selos > * > span { font-weight: inherit !important; }
 .card-selos > * > .icone { color: color-mix(in srgb, var(--cor-selo) 80%, var(--texto)); }
 .card-selos .icone svg { width: 14px; height: 14px; }

@@ -74,19 +74,24 @@ class PriorityTest(unittest.TestCase):
             self.cli("edit", task, "--prioridade", "6")
 
     def test_queue_orders_and_skips_what_cannot_start(self):
+        ticks = iter("2026-12-01T08:%02d:00-03:00" % n for n in range(60))
+        clock = patch("tasks_runtime.store.now", lambda: next(ticks))
+        clock.start()
+        self.addCleanup(clock.stop)
         base = self.add("Base pendente", coluna="andamento")
         self.add("Sem nada")
         self.add("Três", prioridade=3, size=1)
-        self.add("Dois grande", prioridade=2, size=4)
-        self.add("Dois pequena", prioridade=2, size=1)
-        self.add("Dois com prazo", prioridade=2, size=5, prazo="2026-12-30")
+        self.add("Dois com prazo", prioridade=2, size=1, prazo="2026-12-30")
+        edited = self.add("Dois alterada", prioridade=2)
+        self.add("Dois nova", prioridade=2)
+        self.tasks.edit(edited, dict(proximo_passo="Retomar"))
         self.add("Aguardando", prioridade=1, aguardando="Infra")
         blocked = self.add("Bloqueada", prioridade=1)
         self.tasks.edit(blocked, dict(dependencias=[base]))
         self.tasks.add("projeto", "Épico", projeto="5723", nivel="epico", prioridade=1)
         self.add("Em andamento", prioridade=1, coluna="andamento")
         queue = self.tasks.queue(limit=4)
-        self.assertEqual([t["titulo"] for t in queue["tarefas"]], ["Dois com prazo", "Dois pequena", "Dois grande", "Três"])
+        self.assertEqual([t["titulo"] for t in queue["tarefas"]], ["Dois alterada", "Dois nova", "Dois com prazo", "Três"])
         self.assertEqual((queue["total"], queue["sem_prioridade"]), (5, 1))
         self.assertEqual(self.tasks.queue()["tarefas"][-1]["titulo"], "Sem nada")
         self.tasks.edit(base, dict(coluna="concluido"))
@@ -119,8 +124,9 @@ class PrioritySiteTest(unittest.TestCase):
         pick = random.Random(819)
         tasks = []
         for n in range(60):
-            task = dict(id="t%02d" % n, papel="entrada", titulo="T", criada="2026-12-%02dT08:00:00-03:00" % pick.randint(1, 9))
-            for key, values in (("prioridade", (1, 2, 5, None)), ("prazo", ("2026-12-20", "2027-01-05", None)), ("size", (1, 3, None))):
+            task = dict(id="t%02d" % n, papel="entrada", titulo="T", ordem=n, criada="2026-12-%02dT08:00:00-03:00" % pick.randint(1, 9))
+            for key, values in (("prioridade", (1, 2, 5, None)), ("prazo", ("2026-12-20", None)),
+                                ("atualizada", ("2026-12-10T08:00:00-03:00", "2026-12-10T10:30:00+00:00", None))):
                 if value := pick.choice(values):
                     task[key] = value
             tasks.append(task)
@@ -138,7 +144,7 @@ class PrioritySiteTest(unittest.TestCase):
         self.assertEqual(self.evaluate(order % "null", tasks), ["nova", "antiga"])
         self.assertEqual(self.evaluate(order % '"prioridade"', tasks), ["antiga", "nova"])
 
-    def test_badge_comes_first_and_only_open_p1_gets_the_stripe(self):
+    def test_badge_comes_first_and_does_not_change_the_card(self):
         tasks = [dict(id="a", papel="entrada", coluna="backlog", titulo="A", tipo="tarefa", prioridade=1, size=3),
                  dict(id="b", papel="concluido", coluna="concluido", titulo="B", tipo="tarefa", prioridade=1),
                  dict(id="c", papel="entrada", coluna="backlog", titulo="C", tipo="tarefa", prioridade=2),
@@ -149,11 +155,11 @@ class PrioritySiteTest(unittest.TestCase):
             const find = (node, name) => !node?.attrs ? [] : [...(String(node.attrs.class || "").includes(name) ? [node] : []),
               ...node.children.flatMap(child => find(child, name))];
             const cards = tasks.map(task => card(task));
-            [cards.map(c => c.attrs.class.includes("card-p1")),
+            [cards.map(c => c.attrs.class.trim()),
              cards.map(c => find(c, "card-prioridade")[0]?.attrs["aria-label"] || null),
              find(cards[0], "card-selos")[0].children.map(c => c.attrs.class)]
         """, tasks)
-        self.assertEqual(result[0], [True, False, False, False])
+        self.assertEqual(result[0], ["card papel-entrada", "card papel-concluido", "card papel-entrada", "card papel-entrada"])
         self.assertEqual(result[1], ["Prioridade 1, mais urgente", "Prioridade 1, mais urgente", "Prioridade 2", None])
         self.assertEqual(result[2], ["card-prioridade prioridade-1", "size-numero size-3"])
 

@@ -17,8 +17,10 @@ herdado do épico e não vai para o GitHub Project.
 com papel `entrada` e `pronto`. Use quando a pessoa perguntar qual é a próxima
 tarefa ou o que fazer agora.
 
-- Ordem: prioridade, prazo mais próximo, menor Size, mais antiga. Quem não tem o
-  campo fica depois de quem tem. O quadro repete essa ordem em **Ordem por prioridade**.
+- Ordem: prioridade e, em seguida, a última alteração, da mais recente para a mais
+  antiga. Sem prioridade fica por último. O quadro repete essa ordem em
+  **Ordenar: prioridade**.
+- Prazo não entra na ordem: confira `prazo` nos itens antes de sugerir o primeiro.
 - Ficam de fora épicos, perguntas, tarefas com `aguardando` e tarefas com
   dependência não concluída.
 - `sem_prioridade` conta quantas da fila ainda não foram marcadas. Se forem

@@ -46,12 +46,13 @@ def validate_task_details(fields, *, required=False, location=""):
 
 
 def priority_key(data):
-    """Ordem por prioridade, prazo, Size e criação; o que falta vai para o fim.
+    """Ordem por prioridade e, em seguida, pela última alteração; sem prioridade vai para o fim.
 
     O quadro repete esta ordem em `byPriority` (site/app.js).
     """
-    return (data.get("prioridade") or 9, data.get("prazo") or "9999", data.get("size") or 9,
-            data.get("criada") or "9999", data["id"])
+    changed = data.get("atualizada") or data.get("criada")
+    recent = -datetime.datetime.fromisoformat(changed).timestamp() if changed else float("inf")
+    return data.get("prioridade") or 9, recent, data.get("ordem") or 0, data["titulo"].casefold()
 
 
 def question_recipient(value):
