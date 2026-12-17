@@ -4,6 +4,8 @@ on:
   # Todo PR roda os jobs, porque a main exige os checks; sem código, eles terminam em segundos (job `mudancas`).
   pull_request:
     branches: [main]
+    # `edited`: corrigir só o corpo do PR roda de novo a conferência da Prova real.
+    types: [opened, synchronize, reopened, edited]
   # A matriz completa roda todo dia (06:00 em Brasília) e sob demanda; o PR já testou o que entra na main.
   # O release-please dispara por workflow_dispatch no PR de release, que o token padrão não dispara como PR.
   schedule:
@@ -26,16 +28,21 @@ jobs:
     timeout-minutes: 5
     outputs:
       codigo: ${{ steps.filtro.outputs.codigo }}
+      scripts: ${{ steps.filtro.outputs.scripts }}
     steps:
       - id: filtro
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          if [ -z "$PR" ]; then echo "codigo=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -z "$PR" ]; then echo "codigo=true" >> "$GITHUB_OUTPUT"; echo "scripts=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' > arquivos.txt
           codigo=false
+          scripts=false
           while IFS= read -r arquivo; do
+            case "$arquivo" in
+              skills/yabook/scripts/*) scripts=true ;;
+            esac
             case "$arquivo" in
               skills/*|.github/*) codigo=true ;;
               manual/*|produto/*|*.md) ;;
@@ -43,6 +50,7 @@ jobs:
             esac
           done < arquivos.txt
           echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
+          echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
           echo "Mudança de código: $codigo ($(wc -l < arquivos.txt) arquivo(s))" >> "$GITHUB_STEP_SUMMARY"
 
   testes:
@@ -52,6 +60,7 @@ jobs:
     timeout-minutes: 20
     env:
       CODIGO: ${{ needs.mudancas.outputs.codigo }}
+      SCRIPTS: ${{ needs.mudancas.outputs.scripts }}
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +70,12 @@ jobs:
     steps:
       - if: env.CODIGO == 'true'
         uses: actions/checkout@v7
+
+      # Mudança de comportamento (#748): o PR traz o comando rodado na máquina real e o resultado observado.
+      # Fica no job exigido pela main; o PR de release-please roda por workflow_dispatch e não passa aqui.
+      - if: github.event_name == 'pull_request' && env.SCRIPTS == 'true' && !startsWith(github.head_ref, 'release-please--')
+        name: Prova real no PR
+        run: python3 .github/scripts/prova_real.py
 
       - if: env.CODIGO == 'true'
         uses: actions/setup-python@v7
