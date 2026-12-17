@@ -3,11 +3,11 @@
 Este documento registra a sequência aprovada para o ciclo atual. O estado
 operacional de cada entrega permanece no GitHub.
 
-## Ciclo da equipe (proposta)
+## Ciclo da equipe (planejado)
 
-Proposto em 17/12/2026 ([épico #834](https://github.com/ya-labs/YABook/issues/834),
+Planejado em 17/12/2026 ([épico #834](https://github.com/ya-labs/YABook/issues/834),
 [sessão](../sessoes/2026-12-17-yabook-para-equipe.md)). Objetivo: um YABook estável que a
-equipe use em partes separadas. Plano, medições e decisões pendentes em
+equipe use em partes separadas. Plano, medições e decisões em
 [YABook para uso pela equipe](yabook-para-equipe.md).
 
 1. Parar de atrapalhar: retirar as travas e limpar a medição.
@@ -16,7 +16,7 @@ equipe use em partes separadas. Plano, medições e decisões pendentes em
 4. Método e Tasks separados.
 5. Abertura para a equipe.
 
-Confirmado o plano, os ciclos abaixo ficam suspensos até a quarta etapa.
+As funções novas dos ciclos abaixo ficam suspensas até a quarta etapa.
 
 ## Ciclo de agentes (planejado)
 

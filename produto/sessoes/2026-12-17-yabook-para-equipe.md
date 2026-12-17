@@ -16,11 +16,15 @@ do que ajudam. A maior parte da equipe usa só o Claude.
 
 - Separar as funções é a primeira prioridade; mudar os hooks é a segunda.
 - O trabalho fica em um épico documentado, com análise do YABook inteiro.
+- Três plugins no mesmo repositório: memória, método e Tasks.
+- Retirar as travas do hook, em vez de deixá-las desligadas.
+- Congelar Codex e Kilo: o que funciona fica, sem função nova.
+- Por enquanto, só registrar e criar as issues; o desenvolvimento não começou.
 
 ## Pendências
 
-- Formato da separação, destino das travas, base de memória da equipe e suporte a Codex e
-  Kilo. As opções e a recomendação estão em
+- Onde fica a memória da equipe ([#844](https://github.com/ya-labs/YABook/issues/844)). A pessoa quer pensar mais e trabalhar antes na
+  própria memória. As opções estão em
   [YABook para uso pela equipe](../planejamento/yabook-para-equipe.md#decisões).
 - Perguntar ao colega o que exatamente foi barrado.
 

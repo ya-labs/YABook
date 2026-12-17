@@ -1,14 +1,14 @@
 # YABook para uso pela equipe
 
 Planejado em 17/12/2026 ([épico #834](https://github.com/ya-labs/YABook/issues/834),
-[issue #835](https://github.com/ya-labs/YABook/issues/835)). **Estado: proposta.** As quatro
-decisões da seção [Decisões](#decisões) ainda precisam da confirmação da pessoa. O andamento
-fica no GitHub.
+[issue #835](https://github.com/ya-labs/YABook/issues/835)). **Estado: direção aprovada,
+desenvolvimento não iniciado.** Falta definir onde fica a memória da equipe (seção
+[Decisões](#decisões)). O andamento fica no GitHub.
 
 ## Resumo
 
 O YABook cresceu para atender uma pessoa que dividia o trabalho entre Claude e Codex. Para
-servir à equipe, a proposta é:
+servir à equipe, a direção é:
 
 1. **Separar em três plugins:** memória, método e Tasks. Cada um com seu contexto, seus hooks
    e sua versão.
@@ -121,7 +121,7 @@ dependência de outro, que é instalado junto
 
 ### O que acontece com cada função do hook
 
-| Função hoje | Destino proposto | Motivo |
+| Função hoje | Destino | Motivo |
 |---|---|---|
 | Travas de Git e de edição em branch protegida | Retirar | O GitHub protege a `main`; regra de permissão do Claude Code cobre o resto, para quem quiser |
 | Exigir Project e Size antes da branch | Retirar | A criação da issue num comando só resolve na origem |
@@ -136,6 +136,8 @@ dependência de outro, que é instalado junto
 | Correções, atritos e cobrança de reflexão | Retirar do uso comum | Sem efeito na revisão de 14/12 |
 
 ### Memória da equipe
+
+Proposta ainda em aberto, a definir na [#844](https://github.com/ya-labs/YABook/issues/844).
 
 - **Duas bases:** a pessoal continua privada e a da equipe fica em repositório próprio, com os
   projetos compartilhados. A consulta lê as duas; a gravação escolhe pelo projeto.
@@ -165,7 +167,7 @@ Cada fase só começa com o critério de saída da anterior cumprido.
 | Fase | Entrega | Critério de saída |
 |---|---|---|
 | **0. Parar de atrapalhar** | Testes sem gravar na telemetria real. Travas retiradas. Estado do Git e cobranças fora do contexto. Release do plugin funcionando | Uma semana de uso sem bloqueio do YABook |
-| **1. Memória separada** | Plugin `yabook-memoria`, base da equipe, guia de instalação e piloto com um colega no Sales Mobile | Colega usa por duas semanas sem desligar, e a instalação leva um comando e um guia curto |
+| **1. Memória separada** | Plugin `yabook-memoria`, definição da memória da equipe, guia de instalação e piloto com um colega no Sales Mobile | Colega usa por duas semanas sem desligar, e a instalação leva um comando e um guia curto |
 | **2. Provar a memória** | Comparação nas quatro condições e ajuste do que ficar ligado por padrão | Resultado escrito, com decisão de seguir, reduzir ou parar |
 | **3. Método e Tasks separados** | Plugins `yabook` e `yabook-tasks`, com hooks em segundo plano e contexto inicial reduzido | Cada parte instala e remove sem afetar as outras |
 | **4. Equipe** | Segunda e terceira pessoas, canal de dúvidas, versão estável e política de mudança | Critérios de aceite do épico #834 |
@@ -173,12 +175,21 @@ Cada fase só começa com o critério de saída da anterior cumprido.
 A fase 1 cria o hook da memória do zero, em vez de recortar o atual. Assim o colega não herda
 travas, e o uso da pessoa não muda até a fase 3.
 
-### Primeiras entregas da fase 0
+### Entregas registradas
 
-1. Isolar a telemetria dos testes que gravam na configuração real.
-2. Retirar do hook as travas e a leitura do pedido da pessoa.
-3. Retirar o estado do Git e as cobranças do contexto.
-4. Liberar o release do plugin e alinhar a versão registrada.
+| Fase | Issue | Entrega | Depende de |
+|---|---|---|---|
+| 0 | [#839](https://github.com/ya-labs/YABook/issues/839) | Isolar a telemetria real da suíte de testes | |
+| 0 | [#840](https://github.com/ya-labs/YABook/issues/840) | Retirar do hook as travas e a leitura do pedido | [#839](https://github.com/ya-labs/YABook/issues/839) |
+| 0 | [#841](https://github.com/ya-labs/YABook/issues/841) | Retirar do contexto o estado do Git e as cobranças | [#839](https://github.com/ya-labs/YABook/issues/839) |
+| 0 | [#842](https://github.com/ya-labs/YABook/issues/842) | Fazer a publicação do plugin funcionar | Permissão do GitHub Actions |
+| 1 | [#843](https://github.com/ya-labs/YABook/issues/843) | Separar a memória em um plugin próprio | [#842](https://github.com/ya-labs/YABook/issues/842) |
+| 1 | [#844](https://github.com/ya-labs/YABook/issues/844) | Definir como a equipe compartilha a memória | Decisão 3 |
+| 1 | [#845](https://github.com/ya-labs/YABook/issues/845) | Testar a memória separada com um colega | [#843](https://github.com/ya-labs/YABook/issues/843) e [#844](https://github.com/ya-labs/YABook/issues/844) |
+| 2 | [#846](https://github.com/ya-labs/YABook/issues/846) | Comparar a memória com as alternativas | Fase 1 |
+| 3 | [#847](https://github.com/ya-labs/YABook/issues/847) | Separar o método e o Tasks em plugins próprios | [#846](https://github.com/ya-labs/YABook/issues/846) |
+
+A fase 4 será detalhada depois do piloto.
 
 ## Indicadores
 
@@ -200,29 +211,33 @@ Os alvos são propostas e serão revistos com a medição da fase 0.
 - O primeiro uso fora do autor é só com a memória, no Sales Mobile.
 - O Claude é o host principal da equipe.
 
-### Aguardando confirmação
+### Confirmadas em 17/12/2026
 
-| # | Pergunta | Recomendação | Alternativa |
+| # | Tema | Decisão | Alternativa recusada |
 |---|---|---|---|
-| 1 | Como separar? | Três plugins no mesmo repositório. Plugin ausente não gasta contexto nem roda hook | Um plugin com chaves. Menos mudança, mas os hooks continuam rodando para sair sem fazer nada; o Claude Code não desliga só os hooks de um plugin |
-| 2 | O que fazer com as travas? | Retirar | Manter desligadas por padrão. Preserva o código e a manutenção dele |
-| 3 | Onde fica a memória da equipe? | Repositório próprio, com revisão na entrada | Ligar a base pessoal como fonte. Pronto hoje, mas expõe a base inteira |
-| 4 | O que fazer com Codex e Kilo? | Congelar os dois: o que funciona fica, sem função nova. No período, 11% das mensagens vieram do Codex | Manter o Codex em paridade |
+| 1 | Separação | Três plugins no mesmo repositório. Plugin ausente não gasta contexto nem roda hook | Um plugin com chaves, porque os hooks continuariam rodando para sair sem fazer nada |
+| 2 | Travas | Retirar | Manter desligadas por padrão, o que preserva o código e a manutenção dele |
+| 4 | Codex e Kilo | Congelar os dois: o que funciona fica, sem função nova. No período, 11% das mensagens vieram do Codex | Manter o Codex em paridade |
+
+### Em aberto
+
+| # | Pergunta | Recomendação | Situação |
+|---|---|---|---|
+| 3 | Onde fica a memória da equipe? | Repositório próprio, com revisão na entrada. Ligar a base pessoal como fonte está pronto hoje, mas expõe a base inteira | A pessoa quer pensar mais e trabalhar antes na própria memória ([#844](https://github.com/ya-labs/YABook/issues/844)) |
+
+O desenvolvimento ainda não foi autorizado: por enquanto o trabalho é só de registro.
 
 ### Efeito nas issues abertas
 
-Se as recomendações forem aceitas:
-
-- **Deixam de fazer sentido:** [#710](https://github.com/ya-labs/YABook/issues/710) e
-  [#762](https://github.com/ya-labs/YABook/issues/762), porque tratam de travas retiradas.
-- **Entram neste épico:** [#750](https://github.com/ya-labs/YABook/issues/750) (injetar menos
-  memória) e [#759](https://github.com/ya-labs/YABook/issues/759) (avaliar mudança na busca).
-- **Ficam suspensas até a fase 3:** as funções novas dos épicos
-  [#692](https://github.com/ya-labs/YABook/issues/692) e
-  [#746](https://github.com/ya-labs/YABook/issues/746), e as issues
-  [#815](https://github.com/ya-labs/YABook/issues/815),
-  [#816](https://github.com/ya-labs/YABook/issues/816) e
-  [#818](https://github.com/ya-labs/YABook/issues/818).
+- **Encerram com a retirada das travas ([#840](https://github.com/ya-labs/YABook/issues/840)):** [#710](https://github.com/ya-labs/YABook/issues/710) e [#762](https://github.com/ya-labs/YABook/issues/762).
+- **Encerram ou são revistas com a [#841](https://github.com/ya-labs/YABook/issues/841):** [#757](https://github.com/ya-labs/YABook/issues/757), já incluída no escopo, e [#756](https://github.com/ya-labs/YABook/issues/756), que pede
+  uma cobrança nova.
+- **Vieram para este épico:** [#750](https://github.com/ya-labs/YABook/issues/750) (injetar menos memória) e [#759](https://github.com/ya-labs/YABook/issues/759) (avaliar mudança na
+  busca).
+- **A reavaliar:** [#751](https://github.com/ya-labs/YABook/issues/751), justificada por números contaminados pela suíte.
+- **Suspensas até a fase 3:** as funções novas dos épicos [#692](https://github.com/ya-labs/YABook/issues/692) e [#746](https://github.com/ya-labs/YABook/issues/746), e as issues
+  [#815](https://github.com/ya-labs/YABook/issues/815) e [#818](https://github.com/ya-labs/YABook/issues/818).
+- **Suspensa pelo congelamento do Kilo:** [#816](https://github.com/ya-labs/YABook/issues/816).
 
 ## Riscos e o que falta verificar
 
