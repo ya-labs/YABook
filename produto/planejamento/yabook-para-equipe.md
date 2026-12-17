@@ -183,7 +183,7 @@ travas, e o uso da pessoa não muda até a fase 3.
 | 0 | [#839](https://github.com/ya-labs/YABook/issues/839) | Isolar a telemetria real da suíte de testes | |
 | 0 | [#840](https://github.com/ya-labs/YABook/issues/840) | Retirar do hook as travas e a leitura do pedido | [#839](https://github.com/ya-labs/YABook/issues/839) |
 | 0 | [#841](https://github.com/ya-labs/YABook/issues/841) | Retirar do contexto o estado do Git e as cobranças | [#839](https://github.com/ya-labs/YABook/issues/839) |
-| 0 | [#842](https://github.com/ya-labs/YABook/issues/842) | Fazer a publicação do plugin funcionar | Permissão do GitHub Actions |
+| 0 | [#842](https://github.com/ya-labs/YABook/issues/842) | Fazer a publicação do plugin funcionar | |
 | 1 | [#843](https://github.com/ya-labs/YABook/issues/843) | Separar a memória em um plugin próprio | [#842](https://github.com/ya-labs/YABook/issues/842) |
 | 1 | [#848](https://github.com/ya-labs/YABook/issues/848) | Entregar a pista da memória na hora do erro | [#843](https://github.com/ya-labs/YABook/issues/843) |
 | 1 | [#849](https://github.com/ya-labs/YABook/issues/849) | Evitar que a busca esconda o registro certo | |

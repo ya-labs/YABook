@@ -78,7 +78,6 @@ Decisões da triagem:
 
 Pendências do ciclo:
 
-- Ligar em Settings → Actions → General a criação de Pull Requests pelo GitHub Actions; sem isso o release-please não abre o PR de release.
 - Decidir os `network.hosts` do `plugin.json` apontados por `claude plugin validate --strict`.
 - Conferir no VS Code o painel Agora, o contador de revisão e o consumo de RAM da extensão.
 
