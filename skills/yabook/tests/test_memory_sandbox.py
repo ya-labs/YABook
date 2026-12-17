@@ -79,6 +79,23 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(list((self.root / "queue").glob("*.json")), [])
         self.assertEqual(pending_notices(), [])
 
+    def test_similar_record_is_pointed_before_queue_and_after_it(self):
+        from memory_runtime.queue import apply_queue, enqueue, pending_notices
+        vault, config, payload = self.read_only_setup()
+        payload["changes"][0]["value"].update(title="Relatório de estoque mostra saldo negativo no fechamento do mês",
+                                              triggers=["saldo negativo no relatório de estoque"])
+        self.assertEqual(learn(vault, payload, "test", config, self.root)["status"], "memory_updated")
+        payload["changes"][0]["id"] = "R2"
+        payload["changes"][0]["value"]["triggers"] = ["fechamento do mês com saldo negativo"]
+        with read_only(vault):
+            self.assertEqual(learn(vault, payload, "test", config, self.root)["status"], "similar_found")
+        self.assertFalse((self.root / "queue").exists() and list((self.root / "queue").glob("*.json")))
+        # Registro parecido gravado entre o enfileiramento e a aplicação: o lote não entra e o aviso aparece.
+        enqueue(vault.root, payload, "test", config, self.root)
+        self.assertEqual([r["status"] for r in apply_queue(config)], ["similar_found"])
+        self.assertNotIn("R2", vault.snapshot()["records"])
+        self.assertEqual([n["status"] for n in pending_notices()], ["similar_found"])
+
     def test_queue_rejects_other_base_and_tampering(self):
         from memory_runtime.queue import apply_queue, enqueue, pending_notices
         vault, config, payload = self.read_only_setup()
