@@ -229,6 +229,21 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(agents.title(self.store, data), "6549 Ajuste fora do épico")
         self.assertEqual(agents.title(self.store, data, self.epic), "6549 Épico de agentes")
 
+    def test_closed_front_suggests_the_change_only_once(self):
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
+        capture.set_active(self.store, "claude-s", self.fix)
+        ask = lambda: capture.prompt(self.cfg, "claude-s", WHEN, "siga", "claude", "chat-claude")
+        self.assertNotIn("frente do agente", ask())  # frente ainda aberta
+        self.tasks.edit(self.epic, dict(coluna=self.tasks.first_column("concluido")))
+        first = ask()
+        self.assertIn("a frente do agente $1 (@1 Épico de agentes) já foi concluída", first)
+        self.assertIn("task agente frente 1@casa --tarefa @2", first)
+        self.assertNotIn("frente do agente", ask())
+        self.assertEqual(agents.get(self.store, 1)["frente"], self.epic)  # só sugere
+        capture.set_active(self.store, "outra-sessao", self.fix)
+        self.assertNotIn("frente do agente", capture.prompt(self.cfg, "outra-sessao", WHEN, "siga", "claude", "chat-claude"))
+        self.assertEqual(self.cli("agente", "frente", "1@casa", "--tarefa", "@2")[1]["frente"], self.fix)
+
     def test_old_chat_title_is_updated_to_the_current_format(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
         for old in ("$1 @1 Épico de agentes", "$1@casa @1 Épico de agentes", "$1 · Épico de agentes (@1)"):

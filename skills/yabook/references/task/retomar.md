@@ -44,7 +44,11 @@ usam o mesmo `$n`; o provedor é só rótulo de cada chat.
   ou de um. `task agente triar $n --achado <id> --resultado tarefa|anexado|descartado
   --motivo ... [--tarefa @n]` registra a decisão da pessoa; tarefa e anexado
   exigem o item. O `retomar` mostra só os pendentes.
-- `task agente frente $n --tarefa @n` e `task agente concluir $n`.
+- `task agente frente $n --tarefa @n` e `task agente concluir $n`. Com a frente
+  concluída, o hook sugere a troca uma vez; só a pessoa decide.
+
+Ao concluir a tarefa ativa, a conversa volta ao épico em que estava; se ele
+fechou ou não havia, segue para o épico da tarefa.
 
 Ao trocar de provedor, rode `task agente lista`, abra um chat por agente ativo
 que vai continuar e rode `task agente vincular $n` em cada um.

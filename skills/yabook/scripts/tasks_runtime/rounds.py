@@ -318,7 +318,7 @@ def chats(store, now=None, hours=12, *, machine=None):
     if machine is not None:  # #805: número repetido só em outra máquina não é ambíguo nesta lista
         agents = {owners[key]["_arquivo"]: owners[key] for key in found if key in owners}.values()
     counts = Counter(agent["numero"] for agent in agents)
-    result = []
+    result, workers = [], {}
     codex_transcripts = None
     for key, entry in found.items():
         task = index.get(entry.get("tarefa"), {})
@@ -346,8 +346,14 @@ def chats(store, now=None, hours=12, *, machine=None):
         if task == epic and epic:
             children = [item for item in index.values() if item.get("pai") == epic["id"]
                         and roles.get(item.get("coluna")) == "ativo" and item.get("nivel") != "epico"]
+            # A única filha ativa só representa a conversa que já trabalhou nela (#799).
             if len(children) == 1:
-                display = children[0]
+                child = children[0]["id"]
+                if child not in workers:
+                    workers[child] = {(item.get("agente"), item.get("conversa"))
+                                      for path in _folder(store, child).glob("*.jsonl") for item in _records(path, None)}
+                if key in workers[child]:
+                    display = children[0]
         pending = [] if closed else recipients.get(task.get("id"), [])
         waiting = pending[0] if pending else (None if closed else task.get("aguardando"))
         state = ("trabalhando" if key in working else "precisa de voce" if DEFAULT_RECIPIENT in pending
