@@ -69,8 +69,16 @@ Os 45 bloqueios reais:
   41 de 90 PRs tocaram o `yabook_hook.py`.
 - A `main` deste repositório já recusa force push e exige os checks, sem depender do hook.
 
-Dois arquivos de teste (`test_issue_project_gate.py` e `test_agent_portability.py`) gravam
-bloqueios falsos na telemetria real, 8 por execução da suíte. O maior bloqueio apontado na
+Até a [#839](https://github.com/ya-labs/YABook/issues/839), dois arquivos de teste
+(`test_issue_project_gate.py` e `test_agent_portability.py`) gravavam bloqueios falsos na
+telemetria real, 8 por execução da suíte. Nas leituras do `hook-stats.jsonl` gravado antes dela,
+cada execução é uma rajada de negações a menos de 10 s uma da outra: 1 de edição em branch
+protegida e, segundos depois, todas no mesmo segundo, 6 de issue fora do Project e 1 de Size
+ausente. A rajada inteira sai da contagem, com as linhas `PreToolUse` de 92 caracteres gravadas
+nesse segundo. Negação fora desse formato conta como real, mesmo com o mesmo motivo. O critério
+vale na análise, sem filtro no código: o arquivo e o formato não mudam, e as linhas falsas saem
+do log bruto com a rotação. Os resumos diários de `metricas/` desses dias já as somaram em
+`bloqueios`; nas comparações, desconte 8 por rajada. O maior bloqueio apontado na
 [revisão de 14/12](../revisoes/2026-12-14-retro.md), 102 casos de issue fora do Project, é
 compatível com 17 execuções da suíte. É uma hipótese, mas a proposta baseada nesse número
 ([#751](https://github.com/ya-labs/YABook/issues/751)) precisa ser reavaliada.
