@@ -1,0 +1,1016 @@
+"""Captura do YABook Tasks pelos hooks do plugin (Claude Code e Codex).
+
+- SessionStart: pull rápido, tarefa ativa sugerida, perguntas, prazos e eventos.
+- UserPromptSubmit: marca a janela de 30 minutos, pendente até a primeira tarefa da sessão.
+- Stop: commit local idempotente; push em lote, em segundo plano.
+
+Nada aqui pode bloquear o prompt: o despachante captura qualquer erro.
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import subprocess
+import unicodedata
+import sys
+from pathlib import Path
+
+from background import launch
+from . import agents, epic_context, events, reminders, rounds, tokens
+from .description import SESSION_RULE
+from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
+from .store import TaskStore, atomic_write, now
+
+MAX_EVENTS = 3
+REASK_AFTER = 8
+RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
+         "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
+         "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
+         "O que começar: task fila. Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
+         "--aguardando só fora do papel validacao, até o retorno. Atualize descrição, anotação ou anexo com fatos novos. "
+         "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. "
+         "Pendência que depende de arquivo, base ou ambiente de outra máquina vira task lembrete add --destino maquina:<nome> --origem agente. "
+         + SESSION_RULE + " " + epic_context.GUIDANCE)
+SIGNAL = re.compile(r"#\d+|\b(prazo|entrega|amanha|segunda|terca|quarta|quinta|sexta|\d{1,2}/\d{1,2}"
+                    r"|(chamado|projeto|demanda|issue|pr) ?#?\d{2,}"
+                    r"|termin\w*|conclu\w*|finaliz\w*|resolv\w*|pendente|pendencia|bloquead\w*|aguardando|aguardo|esperando|escopo|decidimos|ficou definido|lista de fontes|inventario|anexo)\b")
+QUESTION_REQUEST = re.compile(
+    r"\b(?:pergunt\w*|quest(?:ao|oes))\b.*\b(?:mand\w*|envi\w*|respost\w*|retorno|pra|para)\b"
+    r"|\b(?:mand\w*|envi\w*|ped\w*)\b.*\b(?:pergunt\w*|respost\w*|retorno)\b")
+COMMIT_MESSAGE = "chore: registra atividade do YABook Tasks"
+_GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")
+
+
+def _git(root, *args, timeout=8):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout, env=_GIT_ENV, encoding="utf-8", errors="replace")
+
+
+def _read(path, default):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _session_file(store, session):
+    return store.root / "local" / "sessoes" / (session + ".json")
+
+
+def _turn_file(store, session):
+    return store.root / "local" / "turnos" / (session + ".json")
+
+
+def open_store(cfg):
+    tasks = (cfg or {}).get("tasks") or {}
+    if not tasks.get("root") or not Path(tasks["root"], "quadro.yml").is_file():
+        return None, tasks
+    return TaskStore(tasks["root"], tasks.get("terms")), tasks
+
+
+def active(store, session):
+    """Tarefa ativa da sessão; sem escolha na sessão, a última iniciada na máquina."""
+    state = _read(_session_file(store, session), {})
+    if state.get("epico") and not state.get("ativa"):
+        return None
+    candidate = state.get("ativa") or _read(store.root / "local" / "ativa.json", {}).get("id")
+    if candidate and store.exists(candidate) and store.get(candidate)["data"].get("nivel") == "epico":
+        return None
+    return candidate
+
+
+def chosen(store, session, *, include_epic=False):
+    """Escolha da própria sessão, sem a sugestão da máquina."""
+    state = _read(_session_file(store, session), {})
+    candidate = state.get("ativa")
+    if include_epic:
+        return candidate or state.get("epico")
+    if candidate and store.exists(candidate) and store.get(candidate)["data"].get("nivel") == "epico":
+        return None
+    return candidate
+
+
+def _write_session(path, state):
+    atomic_write(path, json.dumps(state, ensure_ascii=False) + "\n")
+
+
+def session_resolved(store, session):
+    """A sessão escolheu uma tarefa ou decidiu seguir sem tarefa (a sugestão da máquina não conta)."""
+    state = _read(_session_file(store, session), {})
+    return bool(state.get("ativa") or state.get("epico") or state.get("sem_tarefa"))
+
+
+def set_without_task(store, session):
+    """Registra na sessão a decisão explícita de trabalhar sem tarefa."""
+    path = _session_file(store, session)
+    with store.lock():
+        state = _read(path, {})
+        state.update(sem_tarefa=now())
+        _write_session(path, state)
+        _update_turn_focus(store, session, state)
+
+
+def _pending_today(state, when):
+    day = window(when)[0]
+    pending = {}
+    for date, start, *duration in state.get("pendentes", []):
+        if date == day:
+            minutes = duration[0] if duration else LEGACY_WINDOW_MINUTES
+            pending[start] = max(pending.get(start, 0), minutes)
+    return sorted(pending.items())
+
+
+def _retroactive_notice(plan, *, manual=False):
+    starts = plan["janelas"] if manual else plan["atribuidas"]
+    if not starts:
+        return ""
+    interval = starts[0] if len(starts) == 1 else starts[0] + "–" + starts[-1]
+    if manual:
+        return ("YABook Tasks: %d janela(s) anterior(es) desta sessão (%s) pendente(s) para %s. "
+                "Mostre a prévia com task retroativo --sessao %s e só aplique após do task retroativo."
+                % (len(starts), interval, plan["tarefa"], plan["sessao"]))
+    return ("YABook Tasks: %d janela(s) anterior(es) desta sessão (%s) atribuída(s) a %s. "
+            "Informe a pessoa. As janelas aparecem como Capturado na Ficha."
+            % (len(starts), interval, plan["tarefa"]))
+
+
+def retroactive(store, cfg, session, *, apply=False, approval_hash=None, when=None):
+    """Prévia ou atribuição das janelas guardadas para a primeira escolha."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", session):
+        raise ValueError("Identificador de sessão inválido")
+    when = when or datetime.datetime.now().astimezone()
+    path = _session_file(store, session)
+    with store.lock():
+        state = _read(path, {})
+        target = state.get("retroativo_para")
+        enabled = cfg.get("retroativo", True)
+        pending = _pending_today(state, when) if target and enabled else []
+        plan = dict(sessao=session, tarefa=target, data=window(when)[0], janelas=[start for start, _ in pending])
+        expected = hashlib.sha256(json.dumps(dict(plan, minutos=dict(pending)), sort_keys=True).encode()).hexdigest()
+        if not apply:
+            return dict(plan, approval_hash=expected)
+        if cfg.get("policy") == "manual" and not approval_hash:
+            raise ValueError("Política manual: apresente a prévia e aplique com --approval-hash após do task retroativo")
+        if approval_hash is not None and approval_hash != expected:
+            raise ValueError("Prévia desatualizada. Confira novamente as janelas pendentes.")
+        attributed = []
+        if pending:
+            store.get(target)
+            day = plan["data"]
+            existing = {(row["janela"], row.get("origem", row["tarefa"])): row["minutos"]
+                        for row in window_records(store.root, day)[0]}
+            for start, minutes in pending:
+                if existing.get((start, target), 0) < minutes:
+                    moment = datetime.datetime.fromisoformat(day + "T" + start)
+                    if mark(store, cfg.get("machine"), target, moment, minutes=minutes):
+                        attributed.append(start)
+        if target:
+            state.pop("pendentes", None)
+            state.pop("retroativo_para", None)
+            _write_session(path, state)
+        return dict(plan, atribuidas=attributed)
+
+
+def _update_turn_focus(store, session, state):
+    path = _turn_file(store, session)
+    turn = _read(path, {})
+    if turn:
+        task = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
+        turn.update(tarefa=task, epico=state.get("epico") if task else None)
+        _write_session(path, turn)
+
+
+def set_active(store, session, identifier, cfg=None, *, when=None, only_first=False):
+    cfg = cfg or {}
+    when = when or datetime.datetime.now().astimezone()
+    path = _session_file(store, session)
+    with store.lock():
+        state = _read(path, {})
+        first = not (state.get("ativa") or state.get("epico"))
+        if only_first and not first:
+            return ""
+        task = store.get(identifier)["data"]
+        closed = {column["id"] for column in store.columns() if column["papel"] in ("concluido", "arquivado")}
+        if task["tipo"] == "pergunta" or task["coluna"] in closed:
+            return ""
+        if task.get("demanda"):
+            state["chamado"] = identifier
+        if task.get("nivel") == "epico":
+            for key in ("ativa", "pendentes", "retroativo_para", "sem_tarefa", "epico_anterior"):
+                state.pop(key, None)
+            state.update(epico=identifier, desde=now())
+            _write_session(path, state)
+            _update_turn_focus(store, session, state)
+            return "YABook Tasks: trabalho geral registrado no épico %s." % identifier
+        from . import tree
+        index = tree.index_of(store.list())
+        # A passagem por tarefa de outro épico guarda o da conversa, para a volta na conclusão (#799).
+        previous = state.pop("epico_anterior", None)
+        previous = state.pop("epico", None) or previous
+        if previous:
+            inside = previous in {item["id"] for item in tree.chain(task, index)}
+            state["epico" if inside else "epico_anterior"] = previous
+        state.pop("sem_tarefa", None)
+        if first:
+            pending = _pending_today(state, when) if cfg.get("retroativo", True) else []
+            state.pop("pendentes", None)
+            if pending:
+                day = window(when)[0]
+                state["pendentes"] = [[day, start, minutes] for start, minutes in pending]
+                state["retroativo_para"] = identifier
+        state.update(ativa=identifier, desde=now())
+        _write_session(path, state)
+        _update_turn_focus(store, session, state)
+        if not first or not state.get("retroativo_para"):
+            return ""
+        manual = cfg.get("policy") == "manual"
+        return _retroactive_notice(retroactive(store, cfg, session, apply=not manual, when=when), manual=manual)
+
+
+def return_to_epic(cfg, session):
+    """Retoma o épico em que a conversa estava quando a tarefa ativa dela foi concluída."""
+    store, _ = open_store(cfg)
+    if store is None:
+        return ""
+    with store.lock():
+        return _return_to_epic(store, session)
+
+
+def _return_to_epic(store, session):
+    from . import tree
+    path = _session_file(store, session)
+    state = _read(path, {})
+    current = state.get("ativa")
+    if not current or state.get("sem_tarefa") or not store.exists(current):
+        return ""
+    task = store.get(current)["data"]
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    if roles.get(task["coluna"]) != "concluido":
+        return ""
+    index = tree.index_of(store.list())
+    previous = index.get(state.get("epico_anterior"))
+    epics = [item for item in ([previous] if previous else []) + tree.chain(task, index)[1:]
+             if item.get("nivel") == "epico" and roles.get(item.get("coluna")) not in ("concluido", "arquivado")]
+    wanted = (state.get("epico_anterior"), state.get("epico"))
+    epic = next((item for item in epics if item["id"] in wanted), epics[0] if epics else None)
+    if not epic:
+        return ""
+    for key in ("ativa", "epico_anterior"):
+        state.pop(key, None)
+    state.update(epico=epic["id"], desde=now())
+    _write_session(path, state)
+    _update_turn_focus(store, session, state)
+    ref = "@%s" % epic["numero"] if epic.get("numero") else epic["id"]
+    return "YABook Tasks: sessão de volta ao épico %s." % ref
+
+
+def follow_edit(store, session, identifier):
+    """Sinaliza uma edição em outro card mantendo a tarefa ativa e as colunas."""
+    current = _read(_session_file(store, session), {}).get("ativa")
+    if not current or not identifier or identifier == current or not store.exists(current):
+        return ""
+    index = {t["data"]["id"]: t["data"] for t in store.list()}
+    task = index.get(identifier)
+    if not task or task.get("tipo") == "pergunta":
+        return ""
+
+    def chain(start):
+        seen, node = [], index.get(start, {}).get("pai")
+        while node and node not in seen:
+            seen.append(node)
+            node = index.get(node, {}).get("pai")
+        return seen
+
+    if identifier in chain(current):
+        return ""  # registro no épico ou história acima da ativa é resumo, não troca de trabalho
+    return ("YABook Tasks: aviso: a tarefa ativa da sessão é %s, não %s. Se o trabalho mudou, rode task start %s."
+            % (current, identifier, identifier))
+
+
+def suggest(store, session):
+    roles = {c["id"]: c["papel"] for c in store.columns()}
+    tasks = {t["data"]["id"]: t["data"] for t in store.list() if t["data"].get("tipo") != "pergunta" and t["data"].get("nivel") != "epico"}
+    current = active(store, session)
+    if current in tasks and roles.get(tasks[current].get("coluna")) in ("ativo", "pronto", "validacao"):
+        return tasks[current]
+    for papel in ("ativo", "pronto"):
+        candidates = sorted((t for t in tasks.values() if roles.get(t.get("coluna")) == papel),
+                            key=lambda t: (t.get("ordem", 0), t["id"]))
+        if candidates:
+            return candidates[0]
+    return None
+
+
+SESSION_LIMIT = 2500  # as regras fixas ocupam cerca de 1.100 caracteres
+MORE = " (+%d em task review)"
+MORE_RE = re.compile(r" \(\+(\d+) em task review\)$")
+CONTEXT_STATES = {"ausente": "ausente", "sem_data": "sem data", "desatualizado": "desatualizado",
+                  "fora_do_padrao": "renomeie para contexto-<N>.md"}
+
+
+def _short(task):
+    """Rótulo compacto para listas: número do card e título curto."""
+    if not task.get("numero"):
+        return _label(task)
+    title = _clip(task["titulo"], 60)
+    codes = [task[k] for k in ("demanda", "projeto") if task.get(k)]
+    return "@%s %s%s" % (task["numero"], title, (" [" + "/".join(codes) + "]") if codes else "")
+
+
+def _clip(text, size):
+    return text if len(text) <= size else text[:size - 1].rstrip() + "…"
+
+
+def _context_label(epic):
+    state = CONTEXT_STATES.get(epic["estado"], epic["estado"])
+    if epic.get("dias"):
+        state += " %dd" % epic["dias"]
+    return "%s (%s)" % (_short(epic), state)
+
+
+def _listing(prefix, items, label, limit=8):
+    extra = MORE % (len(items) - limit) if len(items) > limit else ""
+    return prefix + "; ".join(label(item) for item in items[:limit]) + extra
+
+
+def _fit(lines, rules, limit):
+    """Monta o contexto dentro do limite sem cortar item no meio; as regras ficam sempre."""
+    budget, kept = limit - len(rules) - 1, []
+    for line in lines:
+        size = len(line) + 1
+        if size <= budget:
+            kept.append(line)
+            budget -= size
+            continue
+        head, sep, rest = line.partition(": ")
+        more = MORE_RE.search(rest)
+        already = int(more[1]) if more else 0
+        items, shown = (rest[:more.start()] if more else rest).split("; ") if sep else [], []
+        for item in items:
+            candidate = head + sep + "; ".join(shown + [item]) + MORE % (len(items) - len(shown) - 1 + already)
+            if len(candidate) + 1 > budget:
+                break
+            shown.append(item)
+        if shown:
+            hidden = len(items) - len(shown) + already
+            line = head + sep + "; ".join(shown) + (MORE % hidden if hidden else "")
+            kept.append(line)
+            budget -= len(line) + 1
+    return "\n".join(kept + [rules])
+
+
+def _label(task):
+    codes = [task[k] for k in ("demanda", "projeto") if task.get(k)]
+    return "%s — %s%s" % (task["id"], task["titulo"], (" [" + "/".join(codes) + "]") if codes else "")
+
+
+def _event_line(entry):
+    detail = entry.get("tarefa") or entry.get("coluna") or ""
+    move = " %s→%s" % (entry["de"], entry["para"]) if entry.get("de") and entry.get("para") else ""
+    return "%s %s %s%s" % (entry["id"], entry["acao"], detail, move)
+
+
+def _pending_notice(store):
+    waiting = events.pending(store.root)
+    if not waiting:
+        return ""
+    shown = "; ".join(_event_line(event) for event in waiting[:MAX_EVENTS])
+    return (f"Ações do quadro pendentes ({len(waiting)}): {shown}. "
+            "Leia o estado atual dos cards. Considere as alterações no trabalho e registre com task analyze "
+            "apenas os eventos analisados. Se forem de outro assunto, analise após o pedido atual.")
+
+
+def session_start(cfg, session, source="startup"):
+    store, tasks_cfg = open_store(cfg)
+    if store is None:
+        return ""
+    pulled = _start_sync(store, tasks_cfg)
+    from .commands import DEFAULT_RECIPIENT, Tasks
+    tasks = Tasks(store, tasks_cfg)
+    review = tasks.review()
+    lines = ["YABook Tasks:"]
+    if notice := _pending_notice(store):
+        lines.append(notice)
+    machine_reminders = reminders.for_machine(store.root, tasks_cfg.get("machine"))
+    if machine_reminders:
+        reminders.record_shown(store.root, tasks_cfg.get("machine"), machine_reminders)
+        lines.append("Lembretes nesta máquina (%d): %s. %s" % (
+            len(machine_reminders), "; ".join(_clip(reminders.line(item, store), 160) for item in machine_reminders[:5]),
+            reminders.NOTICE))
+    current = suggest(store, session)
+    epic = (_read(_session_file(store, session), {}).get("epico")
+            or _read(store.root / "local" / "ativa.json", {}).get("epico"))
+    if epic and store.exists(epic):
+        lines.append("Trabalho geral no épico %s. Para trabalhar numa entrega, rode task start na história ou tarefa." % epic)
+    elif current:
+        lines.append("Tarefa ativa sugerida: %s. Confirme com a pessoa uma vez nesta sessão; após a resposta, "
+                     "rode task start com a escolhida." % _label(current))
+    else:
+        lines.append("Sem tarefa ativa; pergunte uma vez se a sessão pertence a alguma tarefa (task start ou task add).")
+    index = {t["data"]["id"]: t["data"] for t in store.list()}
+    focused = tasks.focused_questions(current["id"], review["perguntas"], index) if current and current["id"] in index else []
+    if focused:
+        questions = sorted(focused, key=lambda q: -q["dias"])[:3]
+        lines.append("Perguntas abertas deste trabalho: " + "; ".join(
+            f"{_label(q)[:108]} (aguardando {q['destinatario']}, {q['dias']}d)" for q in questions
+        ))
+    personal = [q for q in review["perguntas"] if q["destinatario"] == DEFAULT_RECIPIENT and q not in focused]
+    if personal:
+        lines.append("Perguntas abertas para a pessoa: " + "; ".join(_label(q) for q in personal[:5]))
+    due = review["atrasadas"] + review["proximas"]
+    if due:
+        lines.append("Prazos: " + "; ".join("%s (%s)" % (_short(t), t["prazo"]) for t in due[:5]))
+    listed = {t["id"] for t in due[:5]}
+    if urgent := [t for t in review["urgentes"] if t["id"] not in listed]:
+        lines.append(_listing("Urgentes (P1): ", urgent, _short, limit=5))
+    if review["aguardando"]:
+        lines.append("Aguardando terceiros: " + "; ".join("%s (%s, %dd)" % (_short(t), _clip(t["aguardando"], 50), t["dias"])
+                                                         for t in review["aguardando"][:5]))
+    if review["sem_size"]:
+        lines.append(_listing("Sem size (estime e grave com task edit --size): ", review["sem_size"], _short))
+    if review.get("contexto_epicos"):
+        lines.append(_listing("Contexto de épico (anexe ou revise conforme task/epicos.md): ",
+                              review["contexto_epicos"], _context_label))
+    if not pulled:
+        lines.append("Pull do repositório de tarefas não concluído; dados podem estar atrasados.")
+    return _fit(lines, RULES, SESSION_LIMIT)
+
+
+def _plain(text):
+    return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+
+
+# Somente comandos inequivocamente administrativos são ignorados. Mensagens
+# mistas ou desconhecidas continuam elegíveis após a escolha na sessão.
+ADMIN_COMMAND = re.compile(r"^\s*(?:\$?yabook(?:[:/]yabook)?\s+)?(?:commit\s+(?:msg|mensagem)|(?:do\s+)?task\s+"
+                           r"(?:review|show|search|recent|fila|board|summary|edit|move|analyze|sync|events|sheet|start|ask|answer|"
+                           r"capture|retroativo|retomar|log|add|forget|clean|policy|anotacao|anexar|baixar-anexo))\b", re.I)
+ADMIN_NATURAL = re.compile(r"^\s*(?:pode\s+)?(?:consulte|consultar|mostre|mostrar|revise|revisar|atualize|atualizar|registre|registrar|mova|mover)\b.*\b(?:quadro|tarefas?|registros?|qa|ficha)\b", re.I)
+WORK_REQUEST = re.compile(r"\b(?:implemente|implementar|desenvolva|desenvolver|corrija|corrigir|altere|alterar|crie|criar|teste|testar|investigue|investigar)\b", re.I)
+
+
+def administrative(text):
+    clean = _plain(text).strip()
+    if not clean:
+        return False
+    if ADMIN_COMMAND.search(clean):
+        return not (re.search(r"(?:&|\be depois\b)", clean) and WORK_REQUEST.search(clean))
+    return bool(not WORK_REQUEST.search(clean) and ADMIN_NATURAL.search(clean))
+
+
+# Só um pedido direto de trabalho é seletor. Menções no corpo, citações,
+# perguntas de status e comandos de manutenção não escolhem outra tarefa.
+FOCUS_REQUEST = re.compile(
+    r"^\s*(?:(?:por favor|vamos|agora|pode|quero)\s+)*(?:implemente|implementar|desenvolva|desenvolver|"
+    r"corrija|corrigir|teste|testar|investigue|investigar|retome|retomar|trabalhar)\s+"
+    r"(?:(?:no|na|o|a|em)\s+)?(?P<target>(?:chamado|demanda|projeto|issue)\s+#?\d+|@\d+|[\w.-]+/[\w.-]+#\d+)"
+    r"(?=$|[\s,.:;])", re.I)
+FOCUS_REF = re.compile(r"\b(chamado|demanda|projeto|issue)\s+#?(\d+)\b|@(\d+)\b|([\w.-]+/[\w.-]+#\d+)", re.I)
+
+
+def prompt_focus(store, text):
+    """Resolve apenas seletores explícitos; sem inferência por título ou histórico."""
+    clean = _plain(text)
+    if administrative(text) or not FOCUS_REQUEST.search(clean):
+        return None, False
+    tasks = [item["data"] for item in store.list() if item["data"].get("tipo") != "pergunta"]
+    roles = {c["id"]: c["papel"] for c in store.columns()}
+    selected = set()
+    # Mais de uma referência precisa ser resolvida pelo agente; não escolha pela ordem.
+    refs = list(FOCUS_REF.finditer(clean))
+    if len(refs) != 1:
+        return None, True
+    kind, code, number, issue = refs[0].groups()
+    for task in tasks:
+        if number:
+            matches = str(task.get("numero")) == number
+        elif issue:
+            matches = issue in [v.lower() for v in task.get("issue", [])]
+        elif kind == "issue":
+            matches = any(v.rsplit("#", 1)[-1] == code for v in task.get("issue", []))
+        else:
+            matches = str(task.get("projeto" if kind == "projeto" else "demanda")) == code
+        if matches:
+            selected.add(task["id"])
+    # Um código herdado em filhos não deve tirar a seleção do proprietário.
+    selected -= {t["id"] for t in tasks if t["id"] in selected and t.get("pai") in selected}
+    if len(selected) != 1:
+        return None, True
+    identifier = selected.pop()
+    task = next(t for t in tasks if t["id"] == identifier)
+    if roles.get(task.get("coluna")) in ("concluido", "arquivado"):
+        return None, True
+    return identifier, False
+
+
+_WORD = re.compile(r"[a-z0-9_]{4,}")
+_STOP = {"para", "como", "qual", "quando", "onde", "isso", "esse", "essa", "este", "esta", "pela", "pelo", "mais", "hoje",
+         "fica", "vale", "sobre", "analista", "proposta", "tarefa", "pergunta", "perguntas"}
+
+
+def answer_candidates(store, text, limit=3):
+    """Perguntas abertas que a mensagem parece responder: cita o @n ou repete termos específicos dela.
+
+    Só aponta candidatas; decidir se é resposta e gravar com `task answer` cabe ao agente."""
+    if not text or administrative(text):
+        return []
+    plain = _plain(text)
+    numbers = set(re.findall(r"@(\d+)", plain))
+    words = set(_WORD.findall(plain)) - _STOP
+    roles = {c["id"]: c["papel"] for c in store.columns()}
+    found = []
+    for task in store.list():
+        data = task["data"]
+        if data.get("tipo") != "pergunta" or data.get("resposta") or roles.get(data.get("coluna")) in ("concluido", "arquivado"):
+            continue
+        shared = words & (set(_WORD.findall(_plain(data.get("titulo", "")))) - _STOP)
+        if str(data.get("numero")) in numbers or len(shared) >= 3:
+            label = ("@%s " % data["numero"] if data.get("numero") else "") + data["id"]
+            found.append(label + " — " + data.get("titulo", "")[:60])
+    return found[:limit]
+
+
+def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript=""):
+    store, tasks_cfg = open_store(cfg)
+    if store is None:
+        return ""
+    when = when or datetime.datetime.now().astimezone()
+    with store.lock():
+        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation)
+        # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
+        # Arquivo próprio e escrita simples (sem fsync): este caminho roda a cada prompt.
+        state = _read(_session_file(store, session), {})
+        selected = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
+        turn = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
+                    tarefa=selected, epico=state.get("epico") if selected else None,
+                    transcricao=transcript, maquina=tasks_cfg.get("machine", ""), inicio=tokens.offset(transcript))
+        try:
+            marker = _turn_file(store, session)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(json.dumps(turn, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+        return reply
+
+
+def record_round(cfg, session, agent="", conversation="", transcript="", message="", when=None, commands=None):
+    """Fim de resposta: grava resultado e próxima etapa na tarefa ativa, sem gastar tokens.
+
+    `commands` são hashes curtos dos comandos do turno, nunca o texto. Devolve quantos deles repetem os
+    da rodada de outro agente logo depois de uma troca (retrabalho após troca)."""
+    store, tasks_cfg = open_store(cfg)
+    if store is None:
+        return ""
+    with store.lock():
+        marker = _turn_file(store, session)
+        turn = _read(marker, {})
+        try:
+            marker.unlink()  # fim do turno, com ou sem tarefa ativa; o Stop repetido não conta de novo
+        except OSError:
+            pass
+        message = message or (rounds.last_assistant(transcript) if transcript else "")
+        _record_tokens(store, tasks_cfg, session, turn, when, reply=message)
+        path = _session_file(store, session)
+        state = _read(path, {})
+        current = state.get("ativa") or state.get("epico")
+        if state.get("sem_tarefa") or not current or not store.exists(current):
+            return ""
+        # Tarefa já integrada não recebe os turnos seguintes da conversa (#597).
+        roles = {column["id"]: column["papel"] for column in store.columns()}
+        if roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
+            return ""
+        # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
+        key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
+        if not message or state.get("ultima_rodada") == key:
+            return ""
+        rework = _rework(state, current, commands or [])
+        if rework is not None:
+            _write_session(path, state)
+        when = when or datetime.datetime.now().astimezone()
+        agent_id = None
+        if any(rounds.summarize(message)):
+            # A primeira rodada da conversa cria o agente `$n`, com a tarefa como frente (#693).
+            try:
+                agent_id = agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, current, when)["numero"]
+                state["agente_id"] = agent_id
+            except (OSError, ValueError):
+                agent_id = None
+        if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
+                         epic=state.get("epico"), commands=commands, agent_id=agent_id):
+            state["ultima_rodada"] = key
+            # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
+            state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
+            _write_session(path, state)
+    return rework or ""
+
+
+def chat_title(cfg, session, agent="", conversation="", current=""):
+    """Título automático a aplicar nesta conversa.
+
+    Conversa que assumiu um chamado mantém o título dele, mesmo com outra tarefa ativa ou renomeada (#804).
+    Nas demais, vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa: fora dos últimos títulos
+    aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`."""
+    store, _ = open_store(cfg)
+    if store is None or not conversation:
+        return ""
+    with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        data = agents.find_chat(store, agent, conversation)
+        if not data and state.get("agente_id"):
+            try:
+                data = agents.get(store, state["agente_id"])
+            except (KeyError, ValueError):
+                data = None
+        if not data or data.get("estado") == "mesclado":
+            return ""
+        task = state.get("ativa") or state.get("epico")
+        ticket = next((item for item in (state.get("chamado"), task)
+                       if item and store.exists(item) and store.get(item)["data"].get("demanda")), None)
+        if ticket and state.get("chamado") != ticket:
+            state["chamado"] = ticket
+            _write_session(path, state)
+        desired = agents.title(store, data, ticket or task)
+        applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
+        named = not ticket and current and current not in applied and not agents.OLD_TITLE.match(current)
+        renamed = ticket and current and current != desired
+        if not desired or named or (state.get("titulo_aplicado") == desired and not renamed):
+            return ""
+        state.update(titulo_aplicado=desired, titulos_anteriores=applied[:5], agente_id=data["numero"])
+        _write_session(path, state)
+        return desired
+
+
+def mark_call(cfg, session, agent="", conversation=""):
+    """Antes de um comando do Tasks: registra a conversa que chamou, para a autoria dos eventos (#693)."""
+    store, _ = open_store(cfg)
+    if store is None or not conversation:
+        return ""
+    with store.lock():
+        number = _read(_session_file(store, session), {}).get("agente_id")
+        if number is None:
+            found = agents.find_chat(store, agent, conversation)
+            number = found["numero"] if found else None
+        agents.mark_call(store, session, agent, conversation, number)
+    return ""
+
+
+SWITCH_TURNS = 3  # turnos depois da troca de agente em que a repetição conta como retrabalho
+
+
+def _rework(state, current, commands):
+    """Comandos da rodada do outro agente repetidos nos primeiros turnos depois do aviso de troca."""
+    switch = state.get("troca")
+    if not switch or switch.get("tarefa") != current:
+        return None
+    repeated = len(set(commands) & set(switch.get("comandos") or []))
+    switch["turnos"] = switch.get("turnos", SWITCH_TURNS) - 1
+    if switch["turnos"] <= 0:
+        state.pop("troca", None)
+    return repeated
+
+
+def _record_tokens(store, tasks_cfg, session, turn, when=None, reply=""):
+    """Tokens reais do turno em `tokens/AAAA-MM-<maquina>.jsonl`, só contagens, atribuídos à tarefa do turno.
+
+    Da resposta final grava só o número de caracteres, nunca o texto."""
+    if not turn.get("transcricao") or "inicio" not in turn:
+        return  # turno aberto por versão anterior: sem o início, o transcript inteiro seria contado
+    try:
+        counts = tokens.turn(turn["transcricao"], turn.get("inicio") or 0)
+        if not counts["requisicoes"]:
+            return
+        when = when or datetime.datetime.now().astimezone()
+        entry = dict(ts=when.isoformat(timespec="seconds"), desde=turn.get("desde"), sessao=session,
+                     agente=turn.get("agente"), tarefa=turn.get("tarefa"), resposta_chars=len(reply or ""), **counts)
+        path = store.root / "tokens" / ("%s-%s.jsonl" % (when.strftime("%Y-%m"), events._machine(tasks_cfg.get("machine"))))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+    except (OSError, ValueError):
+        pass  # medição nunca atrapalha o fim do turno
+
+
+def _round_key(item):
+    item = item or {}
+    raw = "|".join(str(item.get(k) or "") for k in ("ts", "agente", "conversa", "resultado", "proxima_etapa"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _round_notice(store, state, task, agent, conversation):
+    """Aviso único quando a última rodada da tarefa veio de outra conversa ou agente."""
+    last = rounds.latest(store, task["id"])
+    if not last or (last.get("agente") == agent and (last.get("conversa") or "") == (conversation or "")):
+        return ""
+    if not agent and not conversation:
+        return ""
+    key = _round_key(last)
+    seen = state.setdefault("rodada_vista", {})
+    if seen.get(task["id"]) == key:
+        return ""
+    seen[task["id"]] = key
+    state["troca"] = dict(tarefa=task["id"], comandos=last.get("comandos") or [], turnos=SWITCH_TURNS)
+    ref = "@%s" % task["numero"] if task.get("numero") else task["id"]
+    when = last["ts"][8:10] + "/" + last["ts"][5:7] + " " + last["ts"][11:16]
+    details = "; ".join(part for part in (last.get("resultado") and "resultado: " + last["resultado"],
+                                          last.get("proxima_etapa") and "próxima etapa: " + last["proxima_etapa"]) if part)
+    return ("YABook Tasks: %s teve rodada em outra conversa (%s, %s, %s)%s. Se precisar do contexto dessa conversa, "
+            "rode task retomar %s." % (ref, last.get("agente"), last.get("maquina") or "?", when,
+                                       (": " + details) if details else "", ref))
+
+
+def _front_notice(store, current, agent, conversation):
+    """Sugestão única de nova frente quando a do agente desta conversa já foi concluída (#799)."""
+    data = agents.find_chat(store, agent, conversation)
+    front = data.get("frente") if data and data.get("estado") == "ativo" else None
+    if not front or front == current or data.get("frente_avisada") == front or not store.exists(front):
+        return ""
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    done, task = store.get(front)["data"], store.get(current)["data"]
+    if roles.get(done.get("coluna")) not in ("concluido", "arquivado"):
+        return ""
+    data["frente_avisada"] = front
+    try:
+        agents.save(store, data)
+    except OSError:
+        return ""  # sem gravar o aviso, ele se repetiria a cada mensagem
+    number = agents.reference(data).lstrip("$")
+    target = "@%s" % task["numero"] if task.get("numero") else task["id"]
+    return ("YABook Tasks: a frente do agente $%d (%s) já foi concluída. Sugira à pessoa trocar para %s e, se ela "
+            "concordar, rode task agente frente %s --tarefa %s."
+            % (data["numero"], _short(done), _short(task), number, target))
+
+
+def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
+    path = _session_file(store, session)
+    state = _read(path, {})
+    returned = _return_to_epic(store, session)
+    if returned:
+        state = _read(path, {})
+    chosen = current = state.get("ativa") or state.get("epico")
+    lines = [returned] if returned else []
+    pending_registration = state.pop("registro_pendente", None)
+    if pending_registration:
+        lines.append("YABook Tasks: a mensagem anterior trouxe decisão, prazo, escopo ou entrega sem anotação/anexo em %s; registre a informação durável ou confirme que não cabe no card." % pending_registration)
+    if state.get("retroativo_para") and tasks_cfg.get("policy") != "manual":
+        result = retroactive(store, tasks_cfg, session, apply=True, when=when)
+        notice = _retroactive_notice(result)
+        if notice:
+            lines.append(notice)
+        state = _read(path, {})
+    admin = administrative(text)
+    blocked = False
+    if chosen:
+        target, blocked = prompt_focus(store, text)
+        if target and target != current:
+            set_active(store, session, target, tasks_cfg, when=when)
+            current = chosen = target
+            state = _read(path, {})
+            if state.get("epico") == target:
+                lines.append("YABook Tasks: trabalho geral direcionado ao épico %s antes da captura." % target)
+            else:
+                lines.append("YABook Tasks: tarefa ativa da sessão alterada para %s antes da captura." % target)
+        elif blocked:
+            lines.append("YABook Tasks: pedido com referência ambígua, ausente ou encerrada; "
+                         "não foi capturada janela. Resolva a tarefa e rode task start antes de trabalhar.")
+    eligible = bool((text or "").strip() and not admin and not blocked and not state.get("sem_tarefa"))
+    state["turno_trabalho"] = when.isoformat() if eligible else ""
+    if current and store.exists(current):
+        task = store.get(current)["data"]
+        roles = {c["id"]: c["papel"] for c in store.columns()}
+        if roles.get(task.get("coluna")) in ("concluido", "arquivado"):
+            current = None
+        elif not blocked and not admin and tasks_cfg.get("capturar_horas") is not False:
+            mark(store, tasks_cfg.get("machine"), current, when)
+    else:
+        current = None
+    # Sem escolha na sessão, a tarefa sugerida da máquina também avisa: é a candidata a retomar.
+    target = current or (None if blocked or state.get("sem_tarefa") else active(store, session))
+    if target and store.exists(target):
+        notice = _round_notice(store, state, store.get(target)["data"], agent, conversation)
+        if notice:
+            lines.append(notice)
+    if current and conversation and not state.get("sem_tarefa"):
+        if notice := _front_notice(store, current, agent, conversation):
+            lines.append(notice)
+    # Lembretes de tarefa/épico, agente e conversa: uma vez por sessão, até a conclusão (#609).
+    shown = state.get("lembretes_avisados") or []
+    agent_id = state.get("agente_id")
+    if not agent_id and conversation:
+        found = agents.find_chat(store, agent, conversation)
+        agent_id = found["numero"] if found else None
+    fresh = reminders.deliver(store, tasks_cfg.get("machine"), task=target if target and store.exists(target) else None,
+                              agent=agent, conversation=conversation, already=shown, agent_id=agent_id, now=when)
+    if fresh:
+        state["lembretes_avisados"] = shown + [item["id"] for item in fresh]
+        lines.append("YABook Tasks: lembretes para este contexto: %s. %s" % (
+            "; ".join(_clip(reminders.line(item, store), 200) for item in fresh[:5]), reminders.NOTICE))
+    changed = True
+    if not chosen and (text or "").strip() and not admin and tasks_cfg.get("retroativo", True) and tasks_cfg.get("capturar_horas") is not False:
+        day, start = window(when)
+        durations = dict(_pending_today(state, when))
+        durations[start] = WINDOW_MINUTES
+        pending = [[day, slot, minutes] for slot, minutes in sorted(durations.items())]
+        if pending != state.get("pendentes"):
+            state["pendentes"], changed = pending, True
+    if current is None and not state.get("sem_tarefa"):
+        # Sem escolha na sessão: pergunta de novo uma vez, depois de algumas mensagens.
+        state["sem_ativa"] = state.get("sem_ativa", 0) + 1
+        changed = True
+        if state["sem_ativa"] == REASK_AFTER:
+            lines.append("YABook Tasks: sessão ainda sem tarefa ativa e as horas ainda não foram atribuídas; pergunte de novo "
+                         "a qual tarefa ela pertence (task start, task add ou task capture).")
+    if text and QUESTION_REQUEST.search(_plain(text)):
+        lines.append("YABook Tasks: se a resposta de outra pessoa for necessária para avançar, registre antes de responder "
+                     "com task ask --sobre <tarefa> --destinatario <pessoa>. A espera é aplicada automaticamente.")
+    if text and SIGNAL.search(_plain(text)):
+        start = window(when)[1]
+        if state.get("lembrete") != start:
+            state["lembrete"], changed = start, True
+            lines.append("YABook Tasks: a mensagem cita prazo, código, escopo, decisão ou entrega; ao responder, atualize a tarefa "
+                         "correspondente conforme a política e revise o próximo passo se a ação mudou.")
+        if target and store.exists(target) and store.get(target)["data"].get("nivel") != "epico":
+            task = store.get(target)["data"]
+            state["registro_turno"] = dict(tarefa=target,
+                                            ref=("@%s" % task["numero"] if task.get("numero") else target),
+                                            registrado=False)
+    answered = answer_candidates(store, text)
+    if answered:
+        lines.append("YABook Tasks: a mensagem pode responder pergunta aberta: " + "; ".join(answered)
+                     + ". Se responder, grave com task answer <id> <resposta>. "
+                     "Use --proximo-passo quando a resposta definir uma nova ação na tarefa vinculada.")
+    if notice := _pending_notice(store):
+        lines.append(notice)
+    if changed:
+        _write_session(path, state)
+    return "\n".join(lines)
+
+
+def mark_registration(cfg, session, identifier):
+    """Marca anotação/anexo no card sinalizado, sem reter conteúdo do comando."""
+    store, _ = open_store(cfg)
+    if store is None:
+        return False
+    try:
+        identifier = store.resolve(identifier)
+    except (KeyError, ValueError):
+        return False
+    with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        current = state.get("registro_turno")
+        if not current or current.get("tarefa") != identifier:
+            return False
+        current["registrado"] = True
+        _write_session(path, state)
+        return True
+
+
+def finish_registration(cfg, session):
+    """Agenda um único aviso no próximo prompt quando o sinal não gerou registro no card."""
+    store, _ = open_store(cfg)
+    if store is None:
+        return False
+    with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        current = state.pop("registro_turno", None)
+        if not current:
+            return False
+        if not current.get("registrado"):
+            state["registro_pendente"] = current.get("ref") or current["tarefa"]
+        _write_session(path, state)
+        return not current.get("registrado")
+
+
+def work(cfg, session, when=None):
+    """Registra edição ou teste do turno na tarefa que estava ativa durante a ação."""
+    store, tasks_cfg = open_store(cfg)
+    if not store or tasks_cfg.get("capturar_horas") is False:
+        return False
+    when = when or datetime.datetime.now().astimezone()
+    with store.lock():
+        state = _read(_session_file(store, session), {})
+        target = state.get("ativa") or state.get("epico")
+        started = state.get("turno_trabalho")
+        if not started or not target or state.get("sem_tarefa") or not store.exists(target):
+            return False
+        elapsed = (when - datetime.datetime.fromisoformat(started)).total_seconds()
+        if not 0 <= elapsed < 4 * 3600:
+            return False
+        data = store.get(target)["data"]
+        closed = {c["id"] for c in store.columns() if c["papel"] in ("arquivado", "concluido")}
+        if data["coluna"] in closed or data["tipo"] == "pergunta":
+            return False
+        return mark(store, tasks_cfg.get("machine"), target, when)
+
+
+def end_turn(cfg, session):
+    store, _ = open_store(cfg)
+    if store:
+        with store.lock():
+            path = _session_file(store, session)
+            state = _read(path, {})
+            if "turno_trabalho" in state:
+                del state["turno_trabalho"]
+                _write_session(path, state)
+
+
+def window(when, minutes=WINDOW_MINUTES):
+    minute = when.minute - when.minute % minutes
+    return when.strftime("%Y-%m-%d"), "%02d:%02d" % (when.hour, minute)
+
+
+def mark(store, machine, identifier, when, *, minutes=WINDOW_MINUTES):
+    """Marca a janela uma vez por tarefa e duração."""
+    day, start = window(when, minutes)
+    cache = store.root / "local" / "janelas.json"
+    with store.lock():
+        seen = _read(cache, {})
+        if seen.get("data") != day:
+            seen = dict(data=day, marcas=[])
+        legacy_key = start + " " + identifier
+        key = f"{legacy_key} {minutes}"
+        if key in seen["marcas"] or (minutes == LEGACY_WINDOW_MINUTES and legacy_key in seen["marcas"]):
+            return False
+        machine = events._machine(machine)
+        path = store.root / "horas" / ("%s-%s.jsonl" % (day[:7], machine))
+        path.parent.mkdir(exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(dict(tipo="janela", data=day, janela=start, minutos=minutes, tarefa=identifier),
+                                    ensure_ascii=False, separators=(",", ":")) + "\n")
+        seen["marcas"].append(key)
+        atomic_write(cache, json.dumps(seen, ensure_ascii=False) + "\n")
+        return True
+
+
+def stop(cfg, config_path=None, spawn=True):
+    store, tasks_cfg = open_store(cfg)
+    if store is None:
+        return dict(commit=None, push=False)
+    commit = None
+    # Com fila, só o processo separado grava no Git: o host pode encerrar o hook no meio do
+    # commit e deixar um `index.lock` órfão.
+    queued = bool(spawn and tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False)
+    with store.lock():
+        if _git(store.root, "rev-parse", "--is-inside-work-tree").returncode:
+            return dict(commit=None, push=False)
+        if config_path:  # resumo diário de métricas no mesmo commit; falha nunca atrasa o turno
+            try:
+                from . import metrics
+                metrics.refresh(store.root, (cfg.get("tasks") or {}).get("machine"), metrics.stats_path(config_path),
+                                memory_root=cfg.get("memory_root"))
+            except Exception:
+                pass
+        changed = bool(_git(store.root, "status", "--porcelain").stdout.strip())
+        if changed and not queued:
+            _git(store.root, "add", "-A")
+            if _git(store.root, "diff", "--cached", "--quiet").returncode:
+                result = _git(store.root, "commit", "-q", "-m", COMMIT_MESSAGE)
+                if not result.returncode:
+                    commit = _git(store.root, "rev-parse", "--short", "HEAD").stdout.strip()
+    ahead = _git(store.root, "rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
+    due = bool(commit or (queued and changed) or ahead not in ("", "0"))
+    if due and spawn:
+        from .sync_worker import schedule
+        due = schedule(cfg["tasks"], config_path)
+    mirrored = bool((commit or (queued and changed)) and spawn and (cfg.get("tasks") or {}).get("espelho", {}) is not False)
+    if mirrored:  # Status e Size no GitHub Project, sem o turno esperar a rede
+        script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"
+        command = [sys.executable, str(script)] + (["--config", str(config_path)] if config_path else []) + ["espelhar"]
+        launch(command, env=_GIT_ENV)
+    return dict(commit=commit, push=bool(due and spawn), espelho=mirrored)
+
+
+def sync_notice(cfg):
+    """Espera longa pela sincronização; consulte antes de session_start, que abre novo pedido."""
+    store, tasks_cfg = open_store(cfg)
+    if store is None or not tasks_cfg.get("repository") or tasks_cfg.get("sync_automatico") is False:
+        return ""
+    from .sync_worker import overdue
+    return overdue(store)
+
+
+def _start_sync(store, tasks_cfg):
+    """Com repositório configurado, o pull vai para a fila em segundo plano: o início da sessão
+    não espera a rede e usa os dados locais. Sem ele, mantém o pull curto."""
+    if tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False:
+        from .sync_worker import schedule
+        if schedule(dict(tasks_cfg, root=str(store.root))):
+            return True
+    return _pull(store)
+
+
+def _pull(store):
+    """Pull curto; falha de rede ou conflito não bloqueia a sessão."""
+    try:
+        with store.lock():
+            if _git(store.root, "rev-parse", "--abbrev-ref", "@{upstream}", timeout=3).returncode:
+                return True
+            result = _git(store.root, "-c", "rebase.autoStash=true", "pull", "--rebase", "-q", timeout=4)
+            if result.returncode:
+                _git(store.root, "rebase", "--abort", timeout=3)
+                return False
+            return True
+    except (subprocess.TimeoutExpired, OSError):
+        return False

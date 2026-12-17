@@ -1,0 +1,41 @@
+# YABook Tasks: card, anotações e anexos
+
+Leia ao registrar informação nova e confirmada numa tarefa (anotação, anexo,
+link ou memória vinculada) e ao orientar a edição pelo site.
+
+## Comandos
+
+| Pedido | Serviço |
+| --- | --- |
+| `task anotacao <id> <ação>` | `anotacao <id> <ação> [--numero N] [--titulo ... --texto ...] [--revision ...]` |
+| `task anexar <id> <arquivo>` | `anexar <id> <arquivo> --local\|--compartilhado [--nome ...] [--revision ...]` |
+| `task editar-anexo <id> <chave>` | `editar-anexo <id> <chave> --revision ... --nome ...\|--arquivo ...\|--excluir` |
+| `task baixar-anexo <id> <chave>` | `baixar-anexo <id> <chave> --output <arquivo-novo>` |
+| `task memorias` | `memorias tarefas ID_DA_MEMORIA`, `memorias vincular @N --memoria ID --revision REVISAO` e `memorias desvincular` com os mesmos argumentos |
+
+No site, `task forget` equivale a Arquivar no card em modo Editar: informe o
+motivo e salve o rascunho.
+
+## Informações da tarefa
+
+- A máquina de origem aparece em **Campos** ao abrir o card. O filtro **Máquina** no Quadro vale para as
+  apresentações Quadro e Lista e pode ser combinado com os demais filtros.
+
+- Use **Editar** no cabeçalho do card aberto para ativar o rascunho. **Sair** ou **Descartar** no mesmo lugar volta à leitura do card.
+- Anotações têm número por tarefa, título e texto. O site aplica criar, editar e excluir no rascunho e grava em Salvar. Número excluído não é reutilizado.
+- Ao receber informação nova e confirmada, abra a tarefa por `task show` e use a revisão lida. Se enriquecer uma nota do mesmo assunto, edite-a por número preservando o conteúdo válido. Se for assunto novo, crie uma nota. Exclua apenas a pedido da pessoa.
+- Quando mudar o escopo, atualize a descrição e registre a mudança e a origem em `edit --append`. Atualize o próximo passo se a decisão afetar a execução. Se o inventário estiver pendente, aguarde a fonte confirmada.
+- Anexe o arquivo real quando recebido ou localizado e relevante. Use `--local` para material interno ou confidencial e um nome genérico no card. Use `--compartilhado` para arquivo aprovado para o repositório privado de tarefas. A cópia estática não inclui anexos. Cada documento tem até 1 MB. Arquivos pendentes no site ficam na aba até salvar, e as notas usam o rascunho persistente existente.
+- Abaixo de **Relacionamentos** no painel da tarefa ficam **Anexos**, **Links** e **Anotações**. Use **Editar → Links → Adicionar link** para incluir endereços HTTP ou HTTPS. O nome é opcional e pode ser adicionado ou alterado em **Editar nome**. As mudanças entram no rascunho e são gravadas ao usar **Salvar** no quadro. Os links ficam no repositório privado de tarefas e aparecem no painel ao vivo.
+- Na política automática, use esses comandos quando a tarefa e a evidência forem claras. Se houver conflito com decisão anterior ou dúvida sobre o destino/sigilo, resolva antes de gravar.
+
+## Memórias relacionadas
+
+No card aberto no quadro, use **Vincular memória** para selecionar um registro
+da base local. A edição do vínculo é salva na hora e usa a revisão do card.
+O mapa mostra **Tarefas de origem** em cada memória vinculada. Na extensão,
+abra a memória pela **Tarefa ativa** e volte ao card pelo painel de leitura.
+
+O vínculo persiste só no card, pelo ID canônico da memória própria. Uma memória
+ausente na máquina aparece como indisponível no quadro e pode ser desvinculada.
+Para automação, use os comandos `memorias` da tabela acima.

@@ -1,0 +1,86 @@
+# Métricas do YABook Tasks
+
+`task metricas [--dias N] [--maquina M] [--atualizar]` lista os resumos diários
+de `metricas/AAAA-MM-<máquina>.jsonl`, de todas as máquinas ou de uma.
+`--atualizar` recalcula antes os dias recentes desta máquina.
+
+Ao fim de cada turno, no mesmo commit do Tasks, o hook atualiza o resumo de
+hoje e dos 7 dias anteriores com atividade, no máximo a cada 10 minutos. Cada
+máquina grava só o próprio arquivo, então o sync não gera conflito e qualquer
+máquina lê as métricas das outras.
+
+Cada linha traz só contagens de um dia, nunca texto de prompt, resposta ou
+memória:
+
+- `hook`: eventos, erros, latência p50/p95 de cada hook, bloqueios por regra e
+  `liberados` (a mesma chamada liberada até 1 h depois, sinal de trava que
+  atrapalhou); comandos `$yabook` usados (modificador, comando e subcomando,
+  nunca os argumentos; pedido livre conta como `texto livre`); `atritos` por
+  tipo: correção da pessoa, explicação não entendida, pergunta repetida, comando
+  refeito igual em seguida, a mesma regra barrando de novo na sessão e comando
+  da rodada de outro agente repetido até 3 turnos depois da troca; `acoes_tasks`:
+  anexos, anotações, links, vínculos de memória e reestimativas feitos pelo
+  agente, por origem (`pedida` quando a mensagem do turno pediu, senão
+  `espontanea`); `issue_size_sync`: tentativas de copiar o Size do GitHub Project
+  para o card, por caminho de criação (`hook_issue_create`, `branch` ou
+  `cli_issue_create`) e desfecho (`pendente`, `sincronizado`, `falhou` ou `erro`).
+- `contexto`: tokens estimados do contexto injetado, por componente, e sessões.
+- `memoria`: prompts, registros injetados e usados, com o uso por sinal
+  (`uso_citado` na resposta, `uso_consulta` pelo id na CLI da memória e
+  `uso_acao` com dois nomes técnicos do conteúdo nos comandos, caminhos ou
+  trechos editados do turno), e `aprendizado` criado nesta máquina (aplicado por
+  agente, gatilho e modo automático ou pedido, descartado e pendente).
+  `qualidade` acompanha os registros criados 14 dias antes: quantos foram
+  injetados, usados, corrigidos ou removidos desde então. `propostas_antigas`
+  conta, só no resumo de hoje, as propostas pendentes há mais de 7 dias.
+- `tarefas`: eventos, minutos e rodadas do Tasks, e `epicos_contexto`: épicos
+  elegíveis por estado do contexto (em dia, ausente, fora do padrão, sem data,
+  desatualizado), só no resumo de hoje. `lembretes`: criados por origem
+  (agente ou pedido), exibidos no destino, concluídos, mediana de horas até a
+  conclusão e concluídos em até 2 dias da primeira exibição; em `agente`, os
+  `agente:$n` entregues no chat, mediana de horas até a entrega e os sem entrega
+  há mais de 7 dias. `achados`: registrados, triados por resultado e mediana de
+  horas até a triagem, pela máquina do agente; só contagens. O painel soma as
+  aberturas da ficha do agente e as triagens feitas pelo quadro (`agente_ficha`,
+  `agente_triar_quadro`), para comparar com as feitas pela CLI. `visao_agentes`:
+  aberturas da visão Agentes por recorte (`agente_lista`).
+- `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
+  (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
+  por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a
+  entrada, e `resposta`: mediana e p90 de caracteres da resposta final. Cada
+  turno fica em `tokens/AAAA-MM-<máquina>.jsonl`, só com contagens.
+- `custo_ms`: custo do próprio cálculo.
+
+O log bruto (`hook-stats.jsonl`) continua só na máquina.
+
+`yabook metricas` e a aba Métricas também mostram as issues concluídas no
+período (último movimento para Concluído), calculadas na leitura a partir dos
+registros de todas as máquinas: horas, tokens e rodadas somados da árvore da
+issue, agentes e trocas de agente ou conversa entre rodadas seguidas. Cada
+`task retomar` conta como troca que o aviso não resolveu sozinho; o resto é a
+parcela de trocas resolvidas só com o aviso. As medianas por Size usam só as
+issues com o dado. O tempo da issue ao merge sai dos eventos do quadro, em
+minutos: da criação ao início (Em andamento), do início ao PR aberto (coluna de
+validação), do PR ao merge (Concluído) e o ciclo inteiro, com mediana e p90.
+Trecho de fase pulada fica fora da amostra.
+
+A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
+`plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
+lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.
+
+A aderência ao fluxo conta os PRs integrados no período nos repositórios das
+issues dos cards: fluxo completo quando o PR fecha issue com Size e card, sai de
+branch com o número da issue e entra por squash `Título (#PR)` ou merge commit.
+Passos pulados: PR sem issue, issue sem Size, issue sem card, branch sem o número
+da issue, merge fora do padrão e commit direto na branch principal; `bypass`
+conta à parte. O GitHub só é consultado no `--atualizar` e no início da sessão,
+em segundo plano, que gravam o retrato incremental `metricas/fluxo.json`
+(números e marcas, sem títulos). O bloco Próxima retro conta, nesse retrato, os
+PRs integrados depois da cobertura da última revisão.
+
+Correções separam as apontadas pela pessoa (`correcao`) das reconhecidas pelo
+agente sem a pessoa ter apontado no turno (`autocorrecao`); a proporção de
+autocorreções mostra se o agente percebe os próprios erros. Correções por 100
+mensagens medem a intervenção da pessoa. Reincidência é a correção parecida com
+outra dos últimos 30 dias, em qualquer sessão, comparada por termos com hash no
+log local `correcoes.jsonl`; reincidência alta indica prevenção que não pegou.

@@ -1,0 +1,14 @@
+{
+  "name": "ya-labs",
+  "owner": {
+    "name": "YA LABS"
+  },
+  "description": "Plugins do Método YA LABS.",
+  "plugins": [
+    {
+      "name": "yabook",
+      "source": "./plugins/yabook",
+      "description": "Método YA LABS e memória própria rastreável para agentes de desenvolvimento."
+    }
+  ]
+}

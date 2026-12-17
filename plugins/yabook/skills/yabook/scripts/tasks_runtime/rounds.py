@@ -1,0 +1,516 @@
+"""Rodadas de agente por tarefa: o que cada conversa fez, para outra conversa retomar.
+
+Cada fim de resposta grava uma linha em `rodadas/<tarefa>/<máquina>.jsonl`, sincronizada com as
+tarefas. Um arquivo por máquina evita conflito de merge entre casa e trabalho. O caminho da
+transcrição só vale na máquina de origem; resultado e próxima etapa viajam no próprio registro.
+"""
+
+import datetime
+import json
+import os
+import re
+from pathlib import Path
+
+TEXT_LIMIT = 240
+TAIL_BYTES = 512 * 1024
+TURN_MINUTES = 45  # turno sem fim registrado por mais tempo que isso deixa de contar como em andamento
+MESSAGE_LIMIT = 1500
+LIMIT_TAIL = 64 * 1024  # no Codex, depois do fim de turno pelo limite só vêm linhas curtas de estado
+LIMIT_WAIT = "limite de uso"
+CODEX_LIMIT = "usage_limit_exceeded"
+CODEX_SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
+NEXT_STEP = re.compile(r"^\W*(?:pr[oó]xima\s+etapa|pr[oó]ximo\s+passo|next\s+step)\W*:?\W*(.*)$", re.I)
+
+
+def _clean(line):
+    line = re.sub(r"^[\s#>*\-•|]+", "", line or "")
+    line = re.sub(r"[*_`]+", "", line).strip()
+    return line if len(line) <= TEXT_LIMIT else line[:TEXT_LIMIT - 1].rstrip() + "…"
+
+
+def summarize(message):
+    """Resultado = primeira linha com conteúdo; próxima etapa = linha marcada como tal."""
+    lines = [line for line in (message or "").splitlines() if line.strip()]
+    result = next((_clean(line) for line in lines if _clean(line) and not NEXT_STEP.match(_clean(line))), "")
+    step = ""
+    for index, line in enumerate(lines):
+        match = NEXT_STEP.match(_clean(line))
+        if match:
+            step = _clean(match.group(1)) or (_clean(lines[index + 1]) if index + 1 < len(lines) else "")
+    return result, step
+
+
+def _folder(store, task_id):
+    return Path(store.root) / "rodadas" / task_id
+
+
+def _lines(path, tail=TAIL_BYTES):
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(0 if tail is None else max(0, size - tail))
+            data = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return []
+    rows = data.splitlines()
+    return rows[1:] if tail is not None and size > tail else rows  # A primeira linha pode ter sido cortada.
+
+
+def _records(path, tail=TAIL_BYTES):
+    found = []
+    for row in _lines(path, tail):
+        try:
+            item = json.loads(row)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and item.get("ts"):
+            found.append(item)
+    return found
+
+
+def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None, commands=None,
+           agent_id=None):
+    result, step = summarize(message)
+    if not (result or step):
+        return None
+    entry = dict(ts=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
+                 maquina=machine or "", transcricao=transcript or "", resultado=result, proxima_etapa=step)
+    if epic:
+        entry["epico"] = epic
+    if agent_id:
+        entry["agente_id"] = agent_id  # `$n` da frente (#693)
+    if commands:
+        entry["comandos"] = list(dict.fromkeys(commands))[-40:]  # hashes curtos, para medir retrabalho após troca
+    folder = _folder(store, task_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ((machine or "local") + ".jsonl"), "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return entry
+
+
+def history(store, task_id, limit=None):
+    items = []
+    for path in sorted(_folder(store, task_id).glob("*.jsonl")):
+        items.extend(_records(path))
+    items.sort(key=lambda item: item["ts"])
+    return items[-limit:] if limit else items
+
+
+def latest(store, task_id):
+    """Último registro entre as máquinas, lendo só o fim de cada arquivo."""
+    candidates = [rows[-1] for path in _folder(store, task_id).glob("*.jsonl") if (rows := _records(path, 4096))]
+    return max(candidates, key=lambda item: item["ts"]) if candidates else None
+
+
+def _text(content, kinds):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(part.get("text", "") for part in content
+                         if isinstance(part, dict) and part.get("type") in kinds and part.get("text"))
+    return ""
+
+
+def _message(item):
+    """(papel, texto) de uma linha de transcrição do Claude ou do Codex; None quando não é fala."""
+    if item.get("type") in ("user", "assistant") and isinstance(item.get("message"), dict):
+        if item.get("isMeta") or item.get("isSidechain"):
+            return None
+        role = item["message"].get("role") or item["type"]
+        text = _text(item["message"].get("content"), ("text",))
+    elif item.get("type") == "response_item" and isinstance(item.get("payload"), dict):
+        payload = item["payload"]
+        if payload.get("type") != "message" or payload.get("role") not in ("user", "assistant"):
+            return None
+        role, text = payload["role"], _text(payload.get("content"), ("input_text", "output_text", "text"))
+    else:
+        return None
+    text = (text or "").strip()
+    # Contexto injetado por hooks e pelo host não é fala da pessoa.
+    if not text or text.startswith(("<system-reminder", "<environment_context", "<user_instructions", "<command-")):
+        return None
+    return role, text
+
+
+def messages(transcript, limit=6):
+    found = []
+    for row in _lines(transcript):
+        try:
+            item = json.loads(row)
+        except ValueError:
+            continue
+        message = _message(item) if isinstance(item, dict) else None
+        if message:
+            found.append(message)
+    return found[-limit:] if limit else found
+
+
+def last_assistant(transcript):
+    for role, text in reversed(messages(transcript, None)):
+        if role == "assistant":
+            return text
+    return ""
+
+
+def resume(store, task_id, rounds=5, per_conversation=6, conversations=2):
+    """Contexto para outro agente: rodadas recentes e o fim das conversas disponíveis nesta máquina."""
+    recent = history(store, task_id, rounds)
+    seen, chats = set(), []
+    for item in reversed(history(store, task_id)):
+        key = (item.get("agente"), item.get("conversa"))
+        if key in seen:
+            continue
+        seen.add(key)
+        path = item.get("transcricao") or ""
+        available = bool(path) and Path(path).is_file()
+        chats.append(dict(agente=item.get("agente"), conversa=item.get("conversa"), maquina=item.get("maquina"),
+                          ultima_rodada=item["ts"], transcricao=path, disponivel=available,
+                          mensagens=[dict(papel=role, texto=text if len(text) <= MESSAGE_LIMIT else text[:MESSAGE_LIMIT] + "…")
+                                     for role, text in (messages(path, per_conversation) if available else [])]))
+        if len(chats) >= conversations:
+            break
+    return dict(rodadas=recent, conversas=chats)
+
+
+def _moment(value):
+    try:
+        parsed = datetime.datetime.fromisoformat(value[:-1] + "+00:00" if isinstance(value, str) and value.endswith("Z") else value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.astimezone()
+
+
+def _codex_titles():
+    path = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "session_index.jsonl"
+    titles = {}
+    for line in _lines(path):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("thread_name"), str):
+            titles[item["id"]] = item["thread_name"]
+    return titles
+
+
+def _codex_events(transcript, kinds, tail=TAIL_BYTES):
+    if not transcript:
+        return
+    for line in reversed(_lines(transcript, tail)):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "event_msg":
+            continue
+        payload = event.get("payload")
+        kind = payload.get("type") if isinstance(payload, dict) else None
+        if kind not in kinds:
+            continue
+        timestamp = _moment(event.get("timestamp"))
+        if timestamp is not None:
+            yield kind, timestamp, payload
+
+
+def _codex_turn_end(transcript, started):
+    """Reconcilia o marcador local com o último evento de ciclo do Codex."""
+    lifecycle = {"task_started", "task_complete", "turn_aborted"}
+    for kind, timestamp, _ in _codex_events(transcript, lifecycle):
+        return timestamp if timestamp >= started and kind != "task_started" else None
+    return None
+
+
+def _codex_recent_activity(transcript, since, now):
+    kinds = {"user_message", "agent_message", "task_complete", "turn_aborted"}
+    return next((stamp for _, stamp, _ in _codex_events(transcript, kinds) if since < stamp <= now), None)
+
+
+def _limit_reached(limits):
+    """Leitura de limites do `token_count` do Codex já no teto."""
+    if not isinstance(limits, dict):
+        return False
+    windows = [limits.get(name) for name in ("primary", "secondary")]
+    return bool(limits.get("rate_limit_reached_type")) or any(
+        isinstance(window, dict) and (window.get("used_percent") or 0) >= 100 for window in windows)
+
+
+def _codex_limit(transcript, since):
+    """Momento do fim de turno do Codex parado pelo limite de uso, quando é o último ciclo e veio depois de `since`.
+
+    O `task_complete` traz `error.codex_error_info`. Sem erro nem resposta, vale a última leitura de limites do turno."""
+    ended = None
+    kinds = {"task_started", "task_complete", "turn_aborted", "token_count"}
+    for kind, timestamp, payload in _codex_events(transcript, kinds, LIMIT_TAIL):
+        if ended is None:
+            if kind == "token_count":
+                continue
+            if kind != "task_complete" or timestamp < since:
+                return None
+            error = payload.get("error")
+            if isinstance(error, dict) or payload.get("last_agent_message") is not None:
+                return timestamp if isinstance(error, dict) and error.get("codex_error_info") == CODEX_LIMIT else None
+            ended = timestamp
+        elif kind == "token_count":
+            return ended if _limit_reached(payload.get("rate_limits")) else None
+        else:
+            return None
+    return None
+
+
+def _claude_limit(transcript, since):
+    """Momento do erro de limite de uso do Claude (`error: rate_limit`), quando é a última resposta da conversa
+    principal e veio depois de `since`. Uma nova tentativa grava outra resposta ou abre outro turno.
+
+    Só turnos com o marcador aberto passam por aqui: nesse erro não há fim de turno registrado."""
+    for line in reversed(_lines(transcript) if transcript else []):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("type") != "assistant" or item.get("isSidechain"):
+            continue
+        moment = _moment(item.get("timestamp"))
+        limited = item.get("isApiErrorMessage") is True and item.get("error") == "rate_limit"
+        return moment if limited and moment and moment >= since else None
+    return None
+
+
+def _usage_limit(agent, transcript, since):
+    if agent == "claude":
+        return _claude_limit(transcript, since)
+    return _codex_limit(transcript, since) if agent == "codex" else None
+
+
+def _codex_transcripts():
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    files = {}
+    for folder in ("sessions", "archived_sessions"):
+        for path in (home / folder).rglob("rollout-*.jsonl"):
+            identifier = CODEX_SESSION_ID.search(path.stem)
+            if identifier:
+                files.setdefault(identifier.group().lower(), path)
+    return files
+
+
+def _claude_recent_reply(transcript, since, now):
+    if not transcript:
+        return None
+    try:
+        if Path(transcript).stat().st_mtime < since.timestamp():
+            return None
+    except OSError:
+        return None
+    for line in reversed(_lines(transcript)):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("type") != "assistant":
+            continue
+        moment = _moment(item.get("timestamp"))
+        if moment and since <= moment <= now and _message(item):
+            return moment
+    return None
+
+
+def chats(store, now=None, hours=12, *, machine=None):
+    """Última rodada de cada conversa e turno em andamento. Com hours=0, inclui todo o histórico.
+
+    Estado: trabalhando, precisa de você, aguardando outra pessoa ou o limite de uso, ou terminou.
+    """
+    now = now or datetime.datetime.now().astimezone()
+    since = now - datetime.timedelta(hours=hours or 24 * 7)
+    root = Path(store.root)
+    found = {}
+    for path in (root / "rodadas").glob("*/*.jsonl"):
+        for item in (_records(path, 8192)[-3:] if hours else _records(path, None)):
+            if machine is not None and (item.get("maquina") or path.stem) != machine:
+                continue
+            moment = _moment(item["ts"])
+            key = (item.get("agente"), item.get("conversa"))
+            if moment and (key not in found or moment > _moment(found[key]["ts"])):
+                found[key] = dict(item, tarefa=path.parent.name)
+    working = set()
+    for path in (root / "local" / "turnos").glob("*.json"):
+        try:
+            turn = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        started = _moment(turn.get("desde") if isinstance(turn, dict) else None)
+        if not started:
+            continue
+        # Turno parado pelo limite de uso continua na lista depois do prazo do turno.
+        if (now - started > datetime.timedelta(minutes=TURN_MINUTES)
+                and not _usage_limit(turn.get("agente"), turn.get("transcricao"), started)):
+            continue
+        if machine is not None and (turn.get("maquina") or machine) != machine:
+            continue
+        key = (turn.get("agente"), turn.get("conversa"))
+        entry = found.get(key)
+        if entry is None:
+            found[key] = entry = dict(ts=turn["desde"], agente=key[0], conversa=key[1], resultado="", proxima_etapa="",
+                                      tarefa=turn.get("tarefa"), epico=turn.get("epico"))
+        elif _moment(entry["ts"]) > started:
+            continue
+        entry.update(tarefa=turn.get("tarefa"), epico=turn.get("epico"),
+                     transcricao=turn.get("transcricao") or entry.get("transcricao"),
+                     maquina=turn.get("maquina") or entry.get("maquina"))
+        ended = _codex_turn_end(entry.get("transcricao"), started) if key[0] == "codex" else None
+        if ended:
+            entry["ts"] = ended.isoformat(timespec="seconds")
+        else:
+            working.add(key)
+            entry["turno_desde"] = turn["desde"]
+    from diff_runtime.capture import chat_titles
+    from . import tree
+    from .commands import CLOSED, DEFAULT_RECIPIENT
+    index = tree.index_of(store.list())
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    recipients = {}
+    for data in sorted(index.values(), key=lambda item: (item.get("criada", ""), item.get("numero", 0))):
+        if (data.get("tipo") == "pergunta" and data.get("sobre") and not data.get("resposta")
+                and roles.get(data["coluna"]) not in CLOSED):
+            recipients.setdefault(data["sobre"], []).append(data.get("destinatario") or DEFAULT_RECIPIENT)
+    codex_titles = _codex_titles()
+    from collections import Counter
+    from .agents import all_agents, reference
+    agents = all_agents(store)
+    owners = {(chat.get("provedor"), chat.get("conversa")): agent for agent in agents
+              if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
+    if machine is not None:  # #805: número repetido só em outra máquina não é ambíguo nesta lista
+        agents = {owners[key]["_arquivo"]: owners[key] for key in found if key in owners}.values()
+    counts = Counter(agent["numero"] for agent in agents)
+    result, workers = [], {}
+    codex_transcripts = None
+    for key, entry in found.items():
+        task = index.get(entry.get("tarefa"), {})
+        moment = _moment(entry["ts"])
+        closed = roles.get(task.get("coluna")) in ("concluido", "arquivado")
+        activity, transcript = None, entry.get("transcricao")
+        if key[0] == "codex":
+            if CODEX_SESSION_ID.fullmatch(key[1] or "") and (not transcript or not Path(transcript).is_file()):
+                if codex_transcripts is None:
+                    codex_transcripts = _codex_transcripts()
+                transcript = codex_transcripts.get(key[1].lower())
+            activity = _codex_recent_activity(transcript, moment, now)
+        elif key[0] == "claude" and closed and key not in working:
+            activity = _claude_recent_reply(transcript, max(since, moment), now)
+        if activity and activity > moment:
+            moment = activity
+            entry.update(ts=activity.isoformat(), resultado="", proxima_etapa="")
+        started = _moment(entry.get("turno_desde")) if key in working else None
+        limited = _usage_limit(key[0], transcript, started or moment) if key[0] == "codex" or started else None
+        if limited:
+            working.discard(key)
+            moment = max(moment, limited)
+            entry["ts"] = moment.isoformat()
+        elif started and started > moment:
+            # A posição no painel segue a última atividade; no turno em andamento, o início dele.
+            moment = started
+            entry["ts"] = entry["turno_desde"]
+        if hours and key not in working and moment < since:
+            continue
+        epic = index.get(entry.get("epico"), {})
+        if not epic and task.get("nivel") == "epico":
+            epic = task
+        display = task
+        if task == epic and epic:
+            children = [item for item in index.values() if item.get("pai") == epic["id"]
+                        and roles.get(item.get("coluna")) == "ativo" and item.get("nivel") != "epico"]
+            # A única filha ativa só representa a conversa que já trabalhou nela (#799).
+            if len(children) == 1:
+                child = children[0]["id"]
+                if child not in workers:
+                    workers[child] = {(item.get("agente"), item.get("conversa"))
+                                      for path in _folder(store, child).glob("*.jsonl") for item in _records(path, None)}
+                if key in workers[child]:
+                    display = children[0]
+        pending = [] if closed else recipients.get(task.get("id"), [])
+        waiting = LIMIT_WAIT if limited else pending[0] if pending else (None if closed else task.get("aguardando"))
+        state = ("trabalhando" if key in working else "aguardando" if limited
+                 else "precisa de voce" if DEFAULT_RECIPIENT in pending else "aguardando" if waiting else "terminou")
+        titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
+        title = titles.get("custom") or titles.get("ai") or (codex_titles.get(key[1]) if key[0] == "codex" else None)
+        owner = owners.get(key, {})
+        number = owner.get("numero") or entry.get("agente_id")
+        label = reference(owner) if owner and counts[number] > 1 else None
+        ambiguous = not owner and counts[number] > 1
+        result.append(dict(agente=key[0], conversa=key[1], maquina=entry.get("maquina", ""),
+                           agente_id=None if ambiguous else number, agente_chave=owner.get("_arquivo"), agente_rotulo=label,
+                           ts=entry["ts"], estado=state, aguardando=waiting if state == "aguardando" else None,
+                           tarefa=display.get("id"), numero=display.get("numero"),
+                           demanda=tree.inherited(display, index, "demanda"),
+                           titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),
+                           resultado=entry.get("resultado", ""), proxima_etapa=entry.get("proxima_etapa", ""),
+                           turno_desde=entry.get("turno_desde") if key in working else None))
+    return sorted(result, key=lambda item: _moment(item["ts"]), reverse=True)
+
+
+def signature(store):
+    """Marca de mudança das rodadas e dos turnos abertos, para o quadro atualizar só a atividade."""
+    root, parts = Path(store.root), []
+    for pattern in ("rodadas/*/*.jsonl", "local/turnos/*.json"):
+        for path in root.glob(pattern):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            parts.append("%s %d %d" % (path.relative_to(root).as_posix(), stat.st_mtime_ns, stat.st_size))
+    return "\n".join(sorted(parts))
+
+
+def by_task(store, now=None, hours=12):
+    """Conversas recentes agrupadas pela tarefa exibida: as que estão trabalhando primeiro, depois a mais recente."""
+    grouped = {}
+    ordered = sorted(chats(store, now, hours), key=lambda chat: (chat["estado"] == "trabalhando", chat.get("turno_desde") or chat["ts"]),
+                     reverse=True)
+    for chat in ordered:
+        if chat.get("tarefa"):
+            grouped.setdefault(chat["tarefa"], []).append(chat)
+    return grouped
+
+
+def task_conversations(store, task_id, per_conversation=3, conversations=3):
+    """Rodadas da tarefa por conversa, para a ficha: as conversas mais recentes primeiro."""
+    groups = {}
+    for item in history(store, task_id):
+        key = (item.get("agente"), item.get("conversa"))
+        groups.setdefault(key, []).append(item)
+    ordered = sorted(groups.items(), key=lambda pair: pair[1][-1]["ts"], reverse=True)[:conversations]
+    return [dict(agente=agent, conversa=conversation, maquina=items[-1].get("maquina", ""), ultima_rodada=items[-1]["ts"],
+                 rodadas=[dict(ts=item["ts"], resultado=item.get("resultado", ""), proxima_etapa=item.get("proxima_etapa", ""))
+                          for item in reversed(items[-per_conversation:])])
+            for (agent, conversation), items in ordered]
+
+
+AGENT_NAMES = {"claude": "Claude", "codex": "Codex"}
+
+
+def resume_text(store, data, rounds=5, per_conversation=6, conversations=2):
+    """Contexto de retomada em Markdown, pronto para colar em outro agente."""
+    context = resume(store, data["id"], rounds, per_conversation, conversations)
+    head = "@%s " % data["numero"] if data.get("numero") else ""
+    lines = ["# Retomar %s%s" % (head, data.get("titulo", "")), ""]
+    issues = data.get("issue") or []
+    for label, value in (("Issue", ", ".join(issues) if isinstance(issues, list) else issues),
+                         ("Coluna", data.get("coluna")), ("Próximo passo", data.get("proximo_passo")),
+                         ("Aguardando", data.get("aguardando"))):
+        if value:
+            lines.append("- %s: %s" % (label, value))
+    lines.append("- Tarefa no YABook Tasks: `%s` (`task retomar %s` traz o mesmo contexto)" % (data["id"], head.strip() or data["id"]))
+    if context["rodadas"]:
+        lines += ["", "## Rodadas recentes", ""]
+        for item in reversed(context["rodadas"]):
+            text = item.get("resultado") or "(sem resultado)"
+            if item.get("proxima_etapa"):
+                text += " Próxima etapa: " + item["proxima_etapa"]
+            lines.append("- %s · %s (%s): %s" % (item["ts"][:16].replace("T", " "), AGENT_NAMES.get(item.get("agente"), item.get("agente")),
+                                                  item.get("maquina") or "?", text))
+    for chat in context["conversas"]:
+        if not chat["mensagens"]:
+            continue
+        lines += ["", "## Fim da conversa %s (%s)" % (AGENT_NAMES.get(chat["agente"], chat["agente"]), chat["ultima_rodada"][:16].replace("T", " ")), ""]
+        for message in chat["mensagens"]:
+            lines += ["**%s:** %s" % ("Pessoa" if message["papel"] == "user" else "Agente", message["texto"]), ""]
+    return "\n".join(lines).rstrip() + "\n"

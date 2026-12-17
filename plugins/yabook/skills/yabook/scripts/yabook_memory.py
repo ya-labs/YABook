@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""CLI de serviços; o agente YABook faz curadoria conforme a política aprovada."""
+import argparse
+import json
+import os
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from memory_runtime.core import Vault, read_json
+from memory_runtime.gitstore import apply_and_publish, init_plan, init_apply, inventory, publish
+from memory_runtime.sources import source_add, refresh, sync, sync_apply, all_entries
+from memory_runtime.search import search, export_vectors, import_vectors
+from memory_runtime.map import export_map, serve
+
+
+def _stats_path():
+    return Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).parent / "hook-stats.jsonl"
+
+
+def _authority(vault, weight=None):
+    """Peso do multiplicador de autoridade (#599): argumento, senão `memory_authority` da configuração; 0 é neutro.
+    O fator de uso vem da importância de cada registro (#600)."""
+    from memory_runtime import importance
+    config = _stats_path().parent / "config.json"
+    if weight is None:
+        weight = (read_json(config) if config.exists() else {}).get("memory_authority", 0.0)
+    return dict(authority=float(weight or 0), usage=importance.values(vault, _stats_path()) if weight else None)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", required=True, help="Base local da memória")
+    sub = parser.add_subparsers(dest="command", required=True)
+    bootstrap = sub.add_parser("bootstrap")
+    bootstrap.add_argument("--owner", required=True)
+    sub.add_parser("list")
+    show = sub.add_parser("show")
+    show.add_argument("id")
+    prepare = sub.add_parser("prepare")
+    prepare.add_argument("--input", required=True)
+    prepare.add_argument("--actor", required=True)
+    learning = sub.add_parser("learn", help="Aplica um lote curado pela política de aprendizado")
+    learning.add_argument("--input", required=True)
+    learning.add_argument("--actor", required=True)
+    learning.add_argument("--workspace", default=os.getcwd())
+    learning.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+    triggers = sub.add_parser("learn-triggers", help="Acrescenta a frase da pessoa como gatilho de um registro")
+    triggers.add_argument("--id", required=True)
+    triggers.add_argument("--phrase", action="append", required=True)
+    triggers.add_argument("--actor", required=True)
+    triggers.add_argument("--workspace", default=os.getcwd())
+    triggers.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+    policy = sub.add_parser("learning-policy")
+    policy.add_argument("--mode", required=True, choices=["automatic", "manual"])
+    policy.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+    recent = sub.add_parser("recent")
+    recent.add_argument("--limit", type=int, default=10)
+    dc = sub.add_parser("discard", help="Descarta proposta pendente sem alterar a base")
+    dc.add_argument("id")
+    pending = sub.add_parser("pending")
+    pending.add_argument("id", nargs="?")
+    apply = sub.add_parser("apply")
+    apply.add_argument("id")
+    apply.add_argument("--approval-hash", required=True)
+    sub.add_parser("review")
+    sub.add_parser("recover")
+    inv = sub.add_parser("inventory")
+    inv.add_argument("--agent", required=True, help="Nome do agente de origem, sem lista fechada")
+    inv.add_argument("--source", required=True)
+    ini = sub.add_parser("init-plan")
+    ini.add_argument("--agent", required=True, help="Nome do agente de origem")
+    ini.add_argument("--source", required=True)
+    ini.add_argument("--curated")
+    ini.add_argument("--repository", help="Repositório privado existente proprietário/nome; padrão usa o login autenticado")
+    ini.add_argument("--migration", help="Checkpoint completo da migração detalhada")
+    ini.add_argument("--output", required=True)
+    ms = sub.add_parser("migration-start", help="Inventaria ou retoma a leitura integral da origem")
+    ms.add_argument("--agent", required=True)
+    ms.add_argument("--source", required=True)
+    ms.add_argument("--output", required=True)
+    ms.add_argument("--block-lines", type=int, default=200)
+    mb = sub.add_parser("migration-block", help="Lê um bloco completo, sem truncar o conteúdo")
+    mb.add_argument("--state", required=True)
+    mb.add_argument("--id")
+    mc = sub.add_parser("migration-checkpoint", help="Registra as avaliações e referências dos blocos")
+    mc.add_argument("--state", required=True)
+    mc.add_argument("--input", required=True)
+    mr = sub.add_parser("migration-report", help="Relatório de cobertura e pendências")
+    mr.add_argument("--state", required=True)
+    ai = sub.add_parser("init-apply")
+    ai.add_argument("--plan", required=True)
+    ai.add_argument("--curated", required=True)
+    ai.add_argument("--approval-hash", required=True)
+    ai.add_argument("--config", required=True)
+    sub.add_parser("publish")
+    sub.add_parser("publish-background", help=argparse.SUPPRESS)
+    source = sub.add_parser("source-add")
+    source.add_argument("--input", required=True)
+    sub.add_parser("sync", help="Sincroniza a base e prepara novidades externas para curadoria")
+    incorporation = sub.add_parser("sync-apply", help="Incorpora um lote externo curado pelo agente")
+    incorporation.add_argument("--input", required=True)
+    incorporation.add_argument("--actor", required=True)
+    lookup = sub.add_parser("search")
+    lookup.add_argument("query")
+    lookup.add_argument("--scope", action="append", default=[], help="Componentes separados por /")
+    lookup.add_argument("--limit", type=int, default=8)
+    lookup.add_argument("--budget", type=int, default=6000)
+    lookup.add_argument("--model")
+    lookup.add_argument("--kind", action="append", default=[])
+    lookup.add_argument("--level", choices=["all", "index", "knowledge", "experience"], default="all")
+    lookup.add_argument("--embedding-url", default="http://127.0.0.1:11434/api/embed")
+    lookup.add_argument("--explain", action="store_true", help="Posição em cada busca, fusão, fator de autoridade e campos casados")
+    lookup.add_argument("--autoridade", type=float, help="Peso do multiplicador de autoridade (0 = neutro; padrão da configuração)")
+    index = sub.add_parser("index", help="Índice por tipo, projeto e assunto")
+    index.add_argument("--scope", action="append", default=[])
+    context = sub.add_parser("context", help="Perfil, preferências explícitas e índice inicial")
+    context.add_argument("--scope", default="")
+    context.add_argument("--budget", type=int, default=4500)
+    retrieve = sub.add_parser("retrieve", help="Recuperação em camadas")
+    retrieve.add_argument("query"); retrieve.add_argument("--scope", action="append", default=[])
+    retrieve.add_argument("--budget", type=int, default=6000)
+    retrieve.add_argument("--experiences", action="store_true")
+    retrieve.add_argument("--autoridade", type=float, help="Peso do multiplicador de autoridade (0 = neutro; padrão da configuração)")
+    retrieve.add_argument("--evidence", action="store_true")
+    retrieve.add_argument("--model")
+    ev = sub.add_parser("eval", help="Avalia a recuperação do hook com um conjunto de casos (prompt e ids esperados)")
+    ev.add_argument("--cases", help="JSON: lista de {prompt, esperados, proibidos, escopo, tipo}; "
+                                     "sem ele, os casos aprovados da base (avaliacao/casos.json)")
+    sub.add_parser("casos", help="Candidatos a caso do avaliador colhidos do uso e total de casos aprovados")
+    for name, text in (("casos-aprovar", "Aprova candidatos para os casos do avaliador e publica"),
+                       ("casos-descartar", "Descarta candidatos a caso do avaliador")):
+        sub.add_parser(name, help=text).add_argument("ids", nargs="+")
+    ev.add_argument("--k", type=int, default=3)
+    ev.add_argument("--floor", type=int)
+    ev.add_argument("--autoridade", type=float, help="Peso do multiplicador de autoridade (0 = neutro; padrão da configuração)")
+    ec = sub.add_parser("eval-compare", help="Compara duas saídas do eval: métricas por tipo e casos que mudaram")
+    ec.add_argument("--antes", required=True)
+    ec.add_argument("--depois", required=True)
+    imp = sub.add_parser("importancia", help="Importância por registro a partir das entregas, dos usos e das marcas de retorno")
+    imp.add_argument("ids", nargs="*")
+    imp.add_argument("--limite", type=int, default=20)
+    ret = sub.add_parser("retorno", help="Marca um registro como util, errado ou desatualizado (limpar remove a marca)")
+    ret.add_argument("id")
+    ret.add_argument("--marca", required=True, choices=["util", "errado", "desatualizado", "limpar"])
+    us = sub.add_parser("usage", help="Taxa de uso e custo da memória injetada, do log local do hook")
+    us.add_argument("--dias", type=int, default=7)
+    contract = sub.add_parser("contract-review", help="Registros que citam trechos removidos de um contrato")
+    contract.add_argument("--repo", help="Repositório do contrato (diff da documentação)")
+    contract.add_argument("--base", help="Referência anterior à mudança, ex.: main ou o commit de base do PR")
+    contract.add_argument("--head", default="HEAD")
+    contract.add_argument("--term", action="append", default=[], help="Termo extra, repetível")
+    clean = sub.add_parser("clean-check", help="Diagnóstico da faxina (somente leitura por padrão)")
+    clean.add_argument("--save-before", action="store_true", help="Salva o diagnóstico anterior na execução autorizada")
+    done = sub.add_parser("clean-done", help="Registra a faxina concluída na base")
+    done.add_argument("--batches", type=int, required=True, help="Lotes aplicados na faxina")
+    done.add_argument("--note", default="")
+    done.add_argument("--actor", required=True)
+    ve = sub.add_parser("vectors-export"); ve.add_argument("--output", required=True)
+    vi = sub.add_parser("vectors-import"); vi.add_argument("--input", required=True)
+    visual = sub.add_parser("map")
+    visual.add_argument("--output")
+    visual.add_argument("--serve", action="store_true")
+    visual.add_argument("--port", type=int, default=8765)
+    visual.add_argument("--scope", action="append", default=[])
+    args = parser.parse_args()
+    vault = Vault(args.root)
+    if args.command == "index":
+        from memory_runtime.views import overview
+        result = overview(all_entries(vault, [s.split("/") for s in args.scope]))
+    elif args.command == "context":
+        from memory_runtime.views import session_context
+        result = session_context(vault, args.scope.split("/") if args.scope else [], args.budget)
+    elif args.command == "eval":
+        from memory_runtime import usage
+        from memory_runtime import cases as harvested
+        cases = json.loads(Path(args.cases).read_text(encoding="utf-8")) if args.cases else harvested.cases(vault.root)
+        if not cases:
+            raise ValueError("Sem casos: informe --cases ou aprove candidatos com casos-aprovar")
+        result = usage.evaluate(vault, cases, args.k, usage.FLOOR if args.floor is None else args.floor,
+                                **_authority(vault, args.autoridade))
+    elif args.command == "casos":
+        from memory_runtime import cases as harvested
+        result = harvested.listing(vault.root)
+    elif args.command == "casos-aprovar":
+        from memory_runtime import cases as harvested
+        result = harvested.approve(vault, args.ids)
+    elif args.command == "casos-descartar":
+        from memory_runtime import cases as harvested
+        result = harvested.discard(vault.root, args.ids)
+    elif args.command == "importancia":
+        from memory_runtime import importance
+        result = dict(registros=importance.table(vault, _stats_path(), args.ids, args.limite))
+    elif args.command == "retorno":
+        from memory_runtime import importance
+        if not any(e.get("id") == args.id for e in all_entries(vault)):
+            raise ValueError("Registro inexistente: " + args.id)
+        result = importance.mark(vault, args.id, args.marca)
+    elif args.command == "eval-compare":
+        from memory_runtime import usage
+        result = usage.compare(*(json.loads(Path(path).read_text(encoding="utf-8")) for path in (args.antes, args.depois)))
+    elif args.command == "usage":
+        from memory_runtime import usage
+        config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+        result = usage.report(config.parent / "hook-stats.jsonl", args.dias)
+        result["aprendizado"] = usage.learning(vault.root, (date.today() - timedelta(days=args.dias - 1)).isoformat(),
+                                               date.today().isoformat())
+    elif args.command == "retrieve":
+        from memory_runtime.retrieval import retrieve
+        result = retrieve(vault, args.query, [s.split("/") for s in args.scope], args.budget,
+                          args.experiences, args.evidence, args.model, **_authority(vault, args.autoridade))
+    elif args.command in ("clean-check", "clean-done"):
+        from memory_runtime import maintenance
+        config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+        cfg = read_json(config) if config.exists() else {}
+        if args.command == "clean-check":
+            result = maintenance.check(vault, cfg, save_before=args.save_before)
+        else:
+            assessment = dict(verdict="update", reason="Faxina da memória concluída", utility="Base a recomendar a próxima faxina",
+                              application="Manutenção periódica", evidence_status="Lotes aplicados: %d" % args.batches)
+            proposal = vault.prepare([maintenance.done_change(vault, args.batches, args.note, cfg)], assessment, args.actor)
+            result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"])
+    elif args.command == "contract-review":
+        from memory_runtime.contract import removed_terms, review
+        if bool(args.repo) != bool(args.base): raise ValueError("Informe --repo e --base juntos")
+        terms = removed_terms(args.repo, args.base, args.head) if args.repo else dict(gone=[], changed=[])
+        terms["gone"] += args.term  # termo informado à mão é tratado como extinto
+        if not terms["gone"] + terms["changed"]: raise ValueError("Nenhum termo removido; informe --term")
+        result = review(vault, terms["gone"], terms["changed"])
+    elif args.command == "map":
+        scopes=[s.split("/") for s in args.scope]
+        if args.serve:
+            serve(vault,args.port,scopes,os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))); return
+        if not args.output: raise ValueError("Informe --output ou --serve")
+        result=export_map(vault,args.output,scopes)
+    elif args.command == "search":
+        result = search(vault, args.query, includes=[s.split("/") for s in args.scope], limit=args.limit,
+                        budget=args.budget, model=args.model, endpoint=args.embedding_url,
+                        kinds=args.kind, level=args.level, explain=args.explain, **_authority(vault, args.autoridade))
+    elif args.command == "vectors-export":
+        result = export_vectors(vault, args.output)
+    elif args.command == "vectors-import":
+        result = import_vectors(vault, read_json(args.input))
+    elif args.command == "source-add":
+        result = source_add(vault, read_json(args.input))
+    elif args.command == "sync":
+        result = sync(vault)
+    elif args.command == "sync-apply":
+        result = sync_apply(vault, read_json(args.input), args.actor)
+    elif args.command == "inventory":
+        result = inventory(args.agent, args.source)
+    elif args.command == "init-plan":
+        from memory_runtime.core import write_json
+        result = init_plan(args.root, args.agent, args.source, read_json(args.curated) if args.curated else None,
+                           args.repository, read_json(args.migration) if args.migration else None)
+        write_json(args.output, result)
+        # O plano integral fica no arquivo; não reinjetar toda a base no contexto.
+        result = {k: v for k, v in result.items() if k not in {"baseline", "inventory", "migration"}}
+        result["output"] = str(Path(args.output).expanduser().resolve())
+    elif args.command.startswith("migration-"):
+        from memory_runtime.migration import start, block, checkpoint, coverage
+        if args.command == "migration-start":
+            result = start(args.agent, args.source, args.output, args.block_lines)
+        elif args.command == "migration-block":
+            result = block(read_json(args.state), args.id)
+        elif args.command == "migration-checkpoint":
+            result = checkpoint(args.state, read_json(args.input))
+        else:
+            state = read_json(args.state)
+            result = dict(coverage(state), details=state["blocks"])
+    elif args.command == "init-apply":
+        result = init_apply(read_json(args.plan), args.approval_hash, read_json(args.curated), args.config)
+    elif args.command == "publish":
+        result = publish(vault)
+    elif args.command == "publish-background":
+        from memory_runtime.publish_worker import work
+        work(args.root)
+        result = {}
+    elif args.command == "bootstrap":
+        result = vault.bootstrap(args.owner)
+    elif args.command == "learn":
+        from memory_runtime.learning import learn
+        result = learn(vault, read_json(args.input), args.actor, args.config, args.workspace)
+    elif args.command == "discard":
+        result = vault.discard(args.id)
+    elif args.command == "learn-triggers":
+        from memory_runtime.learning import learn_triggers
+        result = learn_triggers(vault, args.id, args.phrase, args.actor, args.config, args.workspace)
+    elif args.command == "learning-policy":
+        from memory_runtime.learning import set_policy
+        result = set_policy(args.config, vault.root, args.mode)
+    elif args.command == "recent":
+        from memory_runtime.learning import recent
+        result = recent(vault, args.limit)
+    elif args.command == "prepare":
+        payload = read_json(args.input)
+        result = vault.prepare(payload["changes"], payload["assessment"], args.actor)
+    elif args.command == "pending":
+        result = vault.proposal(args.id)
+    elif args.command == "apply":
+        result = apply_and_publish(vault, args.id, args.approval_hash)
+    elif args.command == "recover":
+        result = vault.recover()
+    elif args.command == "review":
+        result = vault.review()
+    else:
+        entries = list(vault.entries(include_archived=True)) if args.command == "show" else all_entries(vault)
+        result = next((x for x in entries if x["id"] == args.id), None) if args.command == "show" else entries
+        if result is None:
+            raise ValueError("Registro não encontrado")
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    from stdio_utf8 import utf8_stdio
+    utf8_stdio()
+    try:
+        main()
+    except (ValueError, KeyError, OSError) as exc:
+        from memory_runtime.sandbox import hint, is_read_only
+        report = {"error": str(exc)}
+        if is_read_only(exc) and "--root" in sys.argv:
+            report["sandbox"] = hint(sys.argv[sys.argv.index("--root") + 1])
+        print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)

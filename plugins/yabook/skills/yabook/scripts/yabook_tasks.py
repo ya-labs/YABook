@@ -1,0 +1,766 @@
+#!/usr/bin/env python3
+"""CLI do YABook Tasks; o agente interpreta o pedido e chama os serviços."""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from tasks_runtime import epic_context, init as task_init
+from tasks_runtime.description import TITLE_RULE, description_help, description_model
+from tasks_runtime.store import TaskStore, atomic_write, now
+
+CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
+
+
+def machine_config(config_path):
+    cfg = task_init.read_config(config_path).get("tasks")
+    if not cfg or not cfg.get("root"):
+        raise ValueError("YABook Tasks não configurado nesta máquina; rode task init")
+    return cfg
+
+
+def open_store(config_path):
+    cfg = dict(machine_config(config_path), memory_root=task_init.read_config(config_path).get("memory_root"))
+    return TaskStore(cfg["root"], cfg.get("terms")), cfg
+
+
+def register_issue_with_size_retry(args, store, cfg, issueflow, ref):
+    """A criação pela CLI só declara conclusão depois que o Size aparece no card."""
+    source = "cli_issue_create"
+    result = issueflow.register_issue(store, cfg, ref, source=source)
+    from yabook_hook import record_stats, spawn_background
+    config_file = str(Path(args.config).expanduser().resolve())
+    previous_config = os.environ.get("YABOOK_CONFIG")
+    os.environ["YABOOK_CONFIG"] = config_file
+    try:
+        if result.get("status") != "pendente":
+            record_stats("IssueSizeSync", 0, source=source, status=result.get("status"),
+                         reason=result.get("motivo"), attempts=1)
+        if result.get("status") == "pendente":
+            script = Path(__file__).with_name("yabook_hook.py")
+            environment = dict(os.environ, YABOOK_CONFIG=config_file, GIT_TERMINAL_PROMPT="0",
+                               GIT_ASKPASS="true")
+            try:
+                spawn_background([sys.executable, str(script), "--tasks-created", ref,
+                                  "--tasks-source", source], env=environment)
+            except OSError:
+                result.update(status="falhou", concluido=False, motivo="worker_indisponivel")
+                result["mensagem"] = issueflow.size_sync_message("falhou", "worker_indisponivel", ref)
+                issueflow.record_size_sync(store, cfg, ref, source, result)
+                record_stats("IssueSizeSync", 0, source=source, status="falhou",
+                             reason="worker_indisponivel", attempts=1)
+            else:
+                result["worker_agendado"] = True
+                result["mensagem"] = (issueflow.size_sync_message("pendente", result.get("motivo"), ref)
+                                      + " O worker repetirá a consulta no mesmo card.")
+        elif result.get("status") == "falhou":
+            result["concluido"] = False
+        return result
+    finally:
+        if previous_config is None:
+            os.environ.pop("YABOOK_CONFIG", None)
+        else:
+            os.environ["YABOOK_CONFIG"] = previous_config
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default=CONFIG)
+    sub = parser.add_subparsers(dest="command", required=True)
+    plan = sub.add_parser("init-plan", help="Prévia do task init, sem alterar nada")
+    plan.add_argument("--repository", help="proprietário/nome; padrão YABook-task-<login>")
+    plan.add_argument("--root", help="Pasta local do repositório de dados")
+    plan.add_argument("--machine", help="Nome desta máquina nos arquivos por máquina")
+    plan.add_argument("--confidential", help="Pasta da base confidencial local")
+    plan.add_argument("--terms", help="Arquivo local de termos proibidos")
+    plan.add_argument("--output", required=True)
+    apply = sub.add_parser("init-apply", help="Aplica o plano aprovado (do task init)")
+    apply.add_argument("--plan", required=True)
+    apply.add_argument("--approval-hash", required=True)
+    sub.add_parser("validate", help="Valida quadro, configuração e todas as tarefas")
+    sub.add_parser("summary", help="Resumo: ativas, prazos, perguntas e colunas")
+    sub.add_parser("model", help="Modelos de descrição de tarefa nova, em JSON")
+    links = sub.add_parser("memorias", help="Consultar ou editar vínculos de memória")
+    links.add_argument("acao", choices=("tarefas", "vincular", "desvincular"))
+    links.add_argument("id")
+    links.add_argument("--memoria")
+    links.add_argument("--revision")
+    show = sub.add_parser("show")
+    show.add_argument("id")
+    chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
+    chats.add_argument("--desta-maquina", action="store_true", help="Mostra só atividade desta máquina")
+    chats.add_argument("--horas", type=int, default=12, help="Janela recente em horas; 0 inclui o histórico")
+    review = sub.add_parser("revisao", help="Revisões do YABook (plan retro) guardadas no Tasks para a tela Análises")
+    review.add_argument("acao", choices=["listar", "ver", "gravar"])
+    review.add_argument("nome", nargs="?", help="AAAA-MM-DD-retro, para ver")
+    review.add_argument("--documento", help="Markdown da revisão, o mesmo de produto/revisoes/")
+    review.add_argument("--registro", help="JSON com data, cobertura, avaliadas e propostas")
+    metrics_cmd = sub.add_parser("metricas", help="Resumos diários de métricas por máquina, versionados no Tasks")
+    metrics_cmd.add_argument("--dias", type=int, default=7)
+    metrics_cmd.add_argument("--maquina", help="Só esta máquina; sem ela, todas")
+    metrics_cmd.add_argument("--atualizar", action="store_true", help="Recalcula os dias recentes desta máquina antes")
+    reminder = sub.add_parser("lembrete", help="Lembretes para máquina, tarefa, épico, agente ou conversa")
+    reminder.add_argument("acao", choices=["add", "list", "ler", "concluir"])
+    reminder.add_argument("id", nargs="?", help="Id do lembrete, para ler ou concluir")
+    reminder.add_argument("--texto", help="O recado, curto; detalhes ficam na tarefa")
+    reminder.add_argument("--destino", help="maquina:<nome|qualquer>, tarefa:<id|@n>, epico:<id|@n>, agente:$n[@máquina] "
+                                            "(ou agente:<provedor>) ou conversa:<provedor>:<id>")
+    reminder.add_argument("--data", help="AAAA-MM-DD ou \"AAAA-MM-DD HH:MM\", no fuso desta máquina; "
+                                         "o lembrete só aparece a partir dela")
+    reminder.add_argument("--tarefa", help="Tarefa de origem, informativa")
+    reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
+                          help="agente quando criado sem pedido da pessoa")
+    reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
+    agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
+    agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "achados", "triar",
+                                        "concluir", "retomar"])
+    agent.add_argument("numero", nargs="?", help="$n do agente; sem ele, o agente desta conversa")
+    agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente ou de origem do achado")
+    agent.add_argument("--texto", help="Achado fora do escopo da frente, curto")
+    agent.add_argument("--impacto", help="O que o achado afeta")
+    agent.add_argument("--destino", help="Destino sugerido: @n de tarefa ou épico, ou nova")
+    agent.add_argument("--achado", help="Número do achado a triar")
+    agent.add_argument("--resultado", choices=["tarefa", "anexado", "descartado"], help="Decisão da triagem")
+    agent.add_argument("--motivo", help="Motivo da triagem")
+    agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
+    resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa, "
+                                            "ou da frente de um agente com $n")
+    resume.add_argument("id")
+    resume.add_argument("--rodadas", type=int, default=5)
+    resume.add_argument("--mensagens", type=int, default=6, help="Últimas mensagens por conversa disponível nesta máquina")
+    search = sub.add_parser("search")
+    search.add_argument("query", nargs="?", default="")
+    search.add_argument("--tipo")
+    search.add_argument("--coluna")
+    search.add_argument("--projeto", help="Inclui as tarefas que herdam o projeto pelo pai")
+    search.add_argument("--nivel", choices=["epico", "historia", "tarefa"])
+    search.add_argument("--pai")
+    search.add_argument("--limit", type=int, default=20)
+    recent = sub.add_parser("recent")
+    recent.add_argument("--limit", type=int, default=10)
+    queue = sub.add_parser("fila", help="Próximas tarefas a começar: prioridade e última alteração")
+    queue.add_argument("--limit", type=int, default=5)
+    queue.add_argument("--recorte", choices=["trabalho", "pessoal"])
+    review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
+    review.add_argument("--sobre", help="Mostra as perguntas abertas ligadas à tarefa e à sua hierarquia")
+    add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
+                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + epic_context.GUIDANCE)
+    add.add_argument("--tipo", required=True)
+    add.add_argument("--titulo", required=True, help=TITLE_RULE)
+    edit = sub.add_parser("edit", epilog=epic_context.GUIDANCE)
+    edit.add_argument("id")
+    edit.add_argument("--titulo", help=TITLE_RULE)
+    edit.add_argument("--tipo")
+    edit.add_argument("--unset", action="append", default=[], help="Remove o campo")
+    edit.add_argument("--append", help="Acrescenta linha ao registro da tarefa")
+    edit.add_argument("--revision", help="Revisão lida; recusa se a tarefa mudou")
+    edit.add_argument("--remover-dependencia", action="append", default=[], metavar="TAREFA",
+                      help="Remove uma dependência por id ou @n, repetível. --unset dependencias remove todas.")
+    for command in (add, edit):
+        command.add_argument("--contexto-epico-decisao", action="store_true", default=None,
+                             help="Indica que o épico já tem uma decisão de negócio registrada")
+        command.add_argument("--depende-de", action="append", default=[], metavar="TAREFA",
+                             help="Acrescenta dependência por id ou @n, repetível")
+        command.add_argument("--coluna")
+        command.add_argument("--prazo", help="AAAA-MM-DD, DD/MM, hoje, amanhã, +Nd ou dia da semana")
+        command.add_argument("--projeto", help="Código de projeto da empresa (ex.: 6549); tira a tarefa do trabalho pessoal. "
+                             "Tarefas do YABook e outras pessoais não usam: o vínculo vem de --issue")
+        command.add_argument("--demanda")
+        command.add_argument("--issue", action="append", help="dono/repo#n, repetível")
+        command.add_argument("--ref", action="append", help="confidencial:|yabook:|github:, repetível")
+        command.add_argument("--proximo-passo")
+        command.add_argument("--descricao", help=("Descrição no contrato Markdown da tarefa nova (veja os modelos abaixo)"
+                                                  if command is add else "Objetivo e escopo vigente em Markdown"))
+        command.add_argument("--relatorio-conclusao", help="Resumo da entrega, mudanças e validações em Markdown")
+        command.add_argument("--prioridade", type=int, choices=range(1, 6), metavar="1-5",
+                             help="Prioridade pedida ou confirmada pela pessoa; 1 é a mais urgente")
+        command.add_argument("--size", type=int, choices=range(1, 6), metavar="1-5",
+                             help="Tamanho na escala de Size das issues (entrega com agentes)")
+        command.add_argument("--ficha", help="Texto curto do item na observação da ficha de horas")
+        command.add_argument("--aguardando", help="De quem ou do quê a tarefa espera; --unset aguardando encerra")
+        command.add_argument("--sobre")
+        command.add_argument("--ordem", type=int)
+        command.add_argument("--nivel", choices=["epico", "historia", "tarefa"])
+        command.add_argument("--pai", help="Id do épico ou da história acima")
+        command.add_argument("--pessoal", choices=["sim", "nao"], help="Sem a opção, vem calculado; --unset pessoal volta ao cálculo")
+    add.add_argument("--body", default="")
+    annotations = sub.add_parser("anotacao", help="Cria, edita ou exclui uma anotação numerada")
+    annotations.add_argument("id")
+    annotations.add_argument("acao", choices=("criar", "editar", "excluir"))
+    annotations.add_argument("--numero", type=int)
+    annotations.add_argument("--titulo")
+    annotations.add_argument("--texto")
+    annotations.add_argument("--revision", help="Revisão lida com task show")
+    attach = sub.add_parser("anexar", help="Anexa arquivo de até 1 MB à tarefa",
+                            epilog=epic_context.GUIDANCE)
+    attach.add_argument("id")
+    attach.add_argument("arquivo")
+    attach.add_argument("--nome", help="Nome apresentado no card")
+    visibility = attach.add_mutually_exclusive_group(required=True)
+    visibility.add_argument("--local", action="store_true", help="Guarda na base confidencial local")
+    visibility.add_argument("--compartilhado", action="store_true", help="Versiona no repositório privado de tarefas")
+    attach.add_argument("--revision", help="Revisão lida com task show")
+    edit_file = sub.add_parser("editar-anexo", help="Renomeia, substitui ou exclui um anexo da tarefa")
+    edit_file.add_argument("id")
+    edit_file.add_argument("anexo", help="Chave do anexo (task show)")
+    edit_file.add_argument("--nome", help="Nome novo, com a mesma extensão")
+    edit_file.add_argument("--arquivo", help="Arquivo que substitui o conteúdo")
+    edit_file.add_argument("--excluir", action="store_true", help="Remove o anexo e o arquivo guardado")
+    edit_file.add_argument("--revision", required=True, help="Revisão lida com task show")
+    download = sub.add_parser("baixar-anexo", help="Copia um anexo para um caminho novo")
+    download.add_argument("id")
+    download.add_argument("anexo")
+    download.add_argument("--output", required=True)
+    forget = sub.add_parser("forget", help="Arquiva sem apagar")
+    forget.add_argument("id")
+    forget.add_argument("--motivo")
+    start = sub.add_parser("start", help="Define a tarefa ativa")
+    start.add_argument("id", nargs="?")
+    start.add_argument("--sem-tarefa", action="store_true",
+                       help="Segue esta sessão sem tarefa: libera as edições sem atribuir horas")
+    ask = sub.add_parser("ask", help="Registra pergunta pendente do agente")
+    ask.add_argument("pergunta")
+    ask.add_argument("--sobre")
+    for command in (ask, edit):
+        command.add_argument("--destinatario", help="Você (padrão) ou nome de quem deve responder")
+        command.add_argument("--enviada-em", help="Data em que a pessoa enviou a pergunta")
+    answer = sub.add_parser("answer")
+    answer.add_argument("id")
+    answer.add_argument("resposta")
+    answer.add_argument("--revision", help="Revisão lida; recusa se a pergunta mudou")
+    answer.add_argument("--proximo-passo", help="Atualiza a próxima ação confirmada da tarefa vinculada")
+    log = sub.add_parser("log", help="Lança horas manuais")
+    log.add_argument("id")
+    log.add_argument("horas", nargs="?")
+    log.add_argument("obs", nargs="?")
+    log.add_argument("--data")
+    log.add_argument("--inicio", help="Início do intervalo em HH:MM")
+    log.add_argument("--fim", help="Fim do intervalo em HH:MM")
+    log.add_argument("--observacao", help="Observação para lançamento com horário")
+    sub.add_parser("sync", help="Commit local, pull com rebase e push")
+    sub.add_parser("sync-background", help="Processa a fila local de sincronização do Tasks")
+    clean = sub.add_parser("clean", help="Faxina: concluídas antigas e duplicatas")
+    clean.add_argument("--days", type=int, default=30)
+    clean.add_argument("--apply", action="store_true")
+    sheet = sub.add_parser("sheet", help="Ficha de horas sugerida do dia ou da semana")
+    sheet.add_argument("--data", help="Dia de referência; padrão hoje")
+    sheet.add_argument("--semana", action="store_true")
+    history = sub.add_parser("events", help="Histórico de ações")
+    history.add_argument("--pending", action="store_true", help="Só ações do quadro não analisadas")
+    history.add_argument("--limit", type=int, default=30)
+    analyze = sub.add_parser("analyze", help="Registra a análise de ações do quadro")
+    analyze.add_argument("--id", action="append", required=True)
+    analyze.add_argument("--resultado", required=True)
+    capture = sub.add_parser("capture", help="Cria ou atualiza em lote as tarefas levantadas de uma conversa",
+                             formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help())
+    capture.add_argument("--input", required=True, help="JSON com itens, perguntas, ativa e horas")
+    capture.add_argument("--apply", action="store_true", help="Grava; na política manual exige --approval-hash")
+    capture.add_argument("--approval-hash", help="Hash da prévia apresentada")
+    retroactive = sub.add_parser("retroativo", help="Consulta ou atribui janelas anteriores à primeira escolha da sessão")
+    retroactive.add_argument("--sessao", required=True, help="Identificador da sessão no aviso do hook")
+    retroactive.add_argument("--apply", action="store_true", help="Atribui as janelas pendentes na Ficha")
+    retroactive.add_argument("--approval-hash", help="Hash da prévia aprovada na política manual")
+    board = sub.add_parser("board", help="Site local: --serve inicia o servidor; --output gera cópia estática")
+    board.add_argument("--serve", action="store_true", help="Serve em 127.0.0.1 até Ctrl+C")
+    board.add_argument("--port", type=int, help="Porta; padrão `tasks.port` ou 8765")
+    board.add_argument("--output", help="Arquivo ou pasta da cópia estática somente leitura")
+    flow = sub.add_parser("issue", help="Avança a tarefa da issue: inicio, revisao ou integrado")
+    flow.add_argument("--ref", help="dono/repo#n ou URL da issue do Gitea; padrão: branch atual e remoto origin")
+    flow.add_argument("--gitea-estado", choices=["backlog", "andamento", "testes", "concluido"])
+    flow.add_argument("--gitea-size", type=int, choices=range(1, 6))
+    flow.add_argument("--fase", choices=["inicio", "revisao", "integrado"])
+    flow.add_argument("--registro", help="Texto do registro; padrão conforme a fase")
+    flow.add_argument("--pr", help="Número ou URL do PR")
+    flow.add_argument("--repo-dir", default=os.getcwd(), help="Checkout usado para branch, remoto e gh")
+    flow.add_argument("--size-da-issue", action="store_true", help="Copia o Size da issue no Project para a tarefa")
+    flow.add_argument("--criar", action="store_true", help="Garante a tarefa da issue. Sem fase, cria no Backlog sem ativar")
+    mirror = sub.add_parser("espelhar", help="Publica papel e size das tarefas no GitHub Project da issue")
+    mirror.add_argument("--simular", action="store_true", help="Mostra o que mudaria, sem gravar no Project")
+    hours = sub.add_parser("horas", help="Corrige horas capturadas: mover janelas de um dia entre tarefas")
+    hours.add_argument("acao", choices=["mover"])
+    hours.add_argument("--data", required=True, help="AAAA-MM-DD, DD/MM ou hoje")
+    hours.add_argument("--de", required=True, help="Tarefa de origem (id ou @n)")
+    hours.add_argument("--para", required=True, help="Tarefa de destino (id ou @n)")
+    hours.add_argument("--janelas", help="Inícios separados por vírgula (ex.: 09:00,09:15); padrão: todas do dia")
+    sub.add_parser("estimativa", help="Size das tarefas concluídas comparado às horas registradas")
+    calibrar = sub.add_parser("calibrar", help="Consultar sugestões, aprender por escopo e propor mudança de contrato")
+    calibrar.add_argument("acao", choices=["sugerir", "regras", "definir", "delegar", "desativar", "reverter", "propor-contrato"])
+    calibrar.add_argument("--escopo", help="dono/repositório ou projeto:código")
+    from tasks_runtime.calibration import FACTORS
+    calibrar.add_argument("--fator", action="append", choices=FACTORS, default=[])
+    calibrar.add_argument("--size", type=int)
+    calibrar.add_argument("--motivo")
+    for command in (add, edit, start, flow):
+        command.add_argument("--fator-size", action="append", choices=FACTORS)
+        command.add_argument("--motivo-size")
+    for command in (edit, flow):
+        command.add_argument("--cobertura-size", choices=["completa", "parcial"])
+    edit.add_argument("--motivo-conclusao", choices=["entregue", "repassada", "cancelada"])
+    edit.add_argument("--repassada-para", help="Pessoa que recebeu a tarefa repassada")
+    edit.add_argument("--reestimar", help="Motivo para reestimar quando o escopo mudou")
+
+    split = sub.add_parser("dividir-issues", help="Tarefa com várias issues vira mãe de uma tarefa por issue")
+    split.add_argument("--apply", action="store_true", help="Grava a divisão; sem a opção, só mostra a prévia")
+    number = sub.add_parser("numerar", help="Numera (@n) as tarefas sem número pela ordem de criação")
+    number.add_argument("--corrigir", action="store_true", help="Renumera também os números repetidos")
+    policy = sub.add_parser("policy")
+    policy.add_argument("mode", choices=["automatic", "manual"])
+    return parser
+
+
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
+
+
+def fields(args, existing=None):
+    result = {k: getattr(args, k) for k in FIELDS if getattr(args, k, None) is not None}
+    if getattr(args, "pessoal", None) is not None:
+        result["pessoal"] = args.pessoal == "sim"
+    if getattr(args, "proximo_passo", None) is not None:
+        result["proximo_passo"] = args.proximo_passo
+    for key, flag in (("issue", "issue"), ("refs", "ref")):
+        values = getattr(args, flag, None)
+        if values:
+            result[key] = list(dict.fromkeys((existing or {}).get(key, []) + values))
+    return result
+
+
+def agent_command(args, store, cfg, tasks):
+    """Agentes `$n` (#693): a conversa que chamou vem do hook, por `local/chamadas.jsonl`."""
+    from tasks_runtime import agents
+    if args.acao == "lista":
+        return agents.listing(store, args.todos)
+    if args.acao == "achados" and not args.numero:
+        return dict(pendentes=agents.pending_findings(store))
+    origin = agents.caller(store)
+    current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
+    number = args.numero or (agents.reference(current) if current else origin.get("agente_id"))
+    if args.acao == "atual":
+        if not origin:
+            raise ValueError("Conversa não identificada: rode pelo chat com o plugin YABook ativo")
+        return dict(conversa=origin, agente=agents.get(store, number) if number else None)
+    if args.acao == "vincular":
+        if not args.numero:
+            raise ValueError("Informe o $n do agente a assumir")
+        if not origin.get("conversa"):
+            if len(agents.recent_callers(store)) > 1:
+                raise ValueError("Outra conversa chamou o Tasks agora; rode o vincular de novo em alguns segundos")
+            raise ValueError("Conversa não identificada: rode pelo chat com o plugin YABook ativo")
+        with store.lock():
+            data, warning = agents.bind(store, args.numero, origin["provedor"], cfg.get("machine"), origin["conversa"])
+            session = store.root / "local" / "sessoes" / (origin["sessao"] + ".json")
+            try:
+                state = json.loads(session.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = {}
+            state["agente_id"] = data["numero"]
+            if data.get("frente") and store.exists(data["frente"]) and not state.get("ativa"):
+                state["ativa"] = data["frente"]
+            session.parent.mkdir(parents=True, exist_ok=True)
+            session.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        tasks._event("agente_vincular", alvo=data["numero"])
+        result = dict(agente=data["numero"], frente=data.get("frente"), retomar=agents.resume(store, agents.reference(data)))
+        return dict(result, aviso=warning) if warning else result
+    if not number:
+        raise ValueError("Informe o $n do agente")
+    if args.acao == "mostrar":
+        return agents.get(store, number)
+    if args.acao == "achados":
+        return dict(pendentes=agents.pending_findings(store, number))
+    if args.acao == "retomar":
+        tasks._event("retomar", alvo=agents.get(store, number)["numero"])
+        return agents.resume(store, number)
+    task = store.resolve(args.tarefa) if args.tarefa else None
+    if args.acao == "frente":
+        if not task:
+            raise ValueError("Informe --tarefa com a nova frente")
+        store.get(task)
+        result = agents.update(store, number, front=task)
+    elif args.acao == "achado":
+        if not args.texto:
+            raise ValueError("Informe --texto com o achado")
+        target = args.destino if not args.destino or args.destino.casefold() == "nova" else store.resolve(args.destino)
+        author = origin.get("agente_id") or (current or {}).get("numero")
+        result = agents.update(store, number, finding=args.texto, task=task, impact=args.impacto, target=target,
+                               author=author if author and author != agents.get(store, number)["numero"] else None)
+    elif args.acao == "triar":
+        if not args.achado or not args.resultado:
+            raise ValueError("Informe --achado e --resultado")
+        result = agents.triage(store, number, args.achado, args.resultado, args.motivo, task)
+    else:
+        result = agents.update(store, number, conclude=True)
+    tasks._event("agente_" + args.acao, alvo=result["numero"])
+    return result
+
+
+def run(args):
+    if args.command == "model":
+        return dict(issue=description_model(), pacote=description_model(package=True))
+    if args.command == "init-plan":
+        result = task_init.init_plan(args.config, args.repository, args.root, args.machine, args.confidential, args.terms)
+        task_init.write_config(args.output, result)
+        return dict(result, output=str(Path(args.output).expanduser().resolve()))
+    if args.command == "init-apply":
+        plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+        return task_init.init_apply(plan, args.approval_hash, args.config)
+    if args.command == "validate":
+        store, _ = open_store(args.config)
+        store.config()
+        errors = []
+        tasks = store.list()
+        for task in tasks:
+            try:
+                store.validate(store.normalize(task["data"]))
+            except ValueError as exc:
+                errors.append(dict(id=task["data"].get("id"), error=str(exc)))
+        return dict(ok=not errors, tasks=len(tasks), errors=errors, numeros_repetidos=store.duplicate_numbers())
+    if args.command == "policy":
+        from tasks_runtime.commands import set_policy
+        return set_policy(args.config, args.mode)
+    from tasks_runtime.commands import Tasks, sync, validate_task_details
+    store, cfg = open_store(args.config)
+    if args.command == "sync-background":
+        from tasks_runtime.sync_worker import work
+        if cfg.get("repository") and cfg.get("sync_automatico") is not False:
+            work(store, cfg["repository"], cfg.get("confidential"))
+        return {}
+    tasks = Tasks(store, cfg)
+    if args.command == "retomar" and str(args.id).startswith("$"):
+        args.command, args.acao, args.numero, args.tarefa, args.texto, args.todos = "agente", "retomar", args.id, None, None, False
+    if args.command == "agente":
+        return agent_command(args, store, cfg, tasks)
+    for key in ("id", "sobre", "pai"):  # `@n` vira o id da tarefa antes de qualquer serviço
+        if isinstance(getattr(args, key, None), str):
+            setattr(args, key, store.resolve(getattr(args, key)))
+    for key in ("depende_de", "remover_dependencia"):
+        if hasattr(args, key):
+            setattr(args, key, [store.resolve(ref) for ref in getattr(args, key)])
+    if args.command == "numerar":
+        return dict(numeradas=store.number_all(args.corrigir))
+    state = store.root / "local" / "ativa.json"
+    if args.command == "summary":
+        return tasks.summary(json.loads(state.read_text(encoding="utf-8")) if state.exists() else None)
+    if args.command == "memorias":
+        from tasks_runtime import memory_links
+        if args.acao == "tarefas":
+            return memory_links.origins(store).get(args.id, [])
+        return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
+    if args.command == "show":
+        return tasks.show(args.id)
+    if args.command == "conversas":
+        from tasks_runtime import rounds
+        machine = (cfg.get("machine") or "local") if args.desta_maquina else None
+        return dict(conversas=rounds.chats(store, hours=args.horas, machine=machine))
+    if args.command == "revisao":
+        from tasks_runtime import reviews
+        if args.acao == "gravar":
+            if not (args.documento and args.registro):
+                raise ValueError("Informe --documento e --registro")
+            return reviews.save(store, args.documento, args.registro)
+        return reviews.detail(store, args.nome) if args.acao == "ver" else reviews.listing(store)
+    if args.command == "metricas":
+        from tasks_runtime import metrics
+        written = metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config), force=True,
+                                  memory_root=cfg.get("memory_root")) if args.atualizar else []
+        result = dict(atualizados=written, resumos=metrics.read(store.root, args.dias, args.maquina))
+        if args.atualizar:
+            from tasks_runtime import flow
+            result["fluxo"] = flow.refresh(store)
+        return result
+    if args.command == "lembrete":
+        from tasks_runtime import reminders
+        machine = cfg.get("machine")
+        if args.acao == "add":
+            if not args.destino:
+                raise ValueError("Informe --destino")
+            from tasks_runtime.agents import event_fields
+            return reminders.create(store.root, machine, args.texto, args.destino, due=args.data,
+                                    task=args.tarefa, origin=args.origem, store=store,
+                                    author=event_fields(store) or None)
+        if args.acao in ("ler", "concluir"):
+            if not args.id:
+                raise ValueError("Informe o id do lembrete")
+            return (reminders.read if args.acao == "ler" else reminders.conclude)(store.root, machine, args.id)
+        items = list(reminders.state(store.root).values()) if args.todos else reminders.pending(store.root)
+        return dict(maquina=machine, lembretes=sorted(items, key=lambda item: item["criado"]),
+                    nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)],
+                    nao_entregues=[item["id"] for item in items if not item["exibido"] and not item["concluido"]])
+    if args.command == "retomar":
+        from tasks_runtime import rounds
+        data = store.get(args.id)["data"]
+        tasks._event("retomar", tarefa=data["id"])
+        card = {key: data.get(key) for key in ("id", "numero", "titulo", "coluna", "proximo_passo", "aguardando", "issue")}
+        return dict(tarefa=card, **rounds.resume(store, args.id, args.rodadas, args.mensagens))
+    if args.command == "search":
+        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai)
+    if args.command == "recent":
+        return tasks.recent(args.limit)
+    if args.command == "fila":
+        return tasks.queue(args.limit, args.recorte)
+    if args.command == "review":
+        from tasks_runtime import events
+        from tasks_runtime.commands import group_questions
+        review = tasks.review()
+        if args.sobre:
+            questions = tasks.focused_questions(args.sobre, review["perguntas"])
+            index = {task["data"]["id"]: task["data"] for task in store.list()}
+            target = store.resolve(args.sobre)
+            context = epic_context.for_task(index.get(target, {}), index)
+            result = dict(perguntas=questions, perguntas_por_destinatario=group_questions(questions))
+            if context:
+                result["contexto_epico"] = context
+            return result
+        return dict(review, eventos_pendentes=events.pending(store.root))
+    if args.command == "calibrar":
+        from tasks_runtime import calibration
+        if args.acao == "regras":
+            return dict(regras=calibration.rules(store), por_size=calibration.size_rules(store))
+        if args.acao == "propor-contrato":
+            return dict(propostas=calibration.proposal(store))
+        if not args.escopo:
+            raise ValueError("Informe --escopo e --fator")
+        if args.acao == "sugerir":
+            return calibration.suggest(store, args.escopo, args.fator)
+        return calibration.update_rule(store, args.acao, args.escopo, args.fator, size=args.size, reason=args.motivo)
+    if args.command == "add":
+        values = fields(args)
+        if args.fator_size:
+            values["fatores_estimativa"] = args.fator_size
+        if args.motivo_size:
+            values["motivo_estimativa"] = args.motivo_size
+        if args.depende_de:
+            values["dependencias"] = list(dict.fromkeys(args.depende_de))
+        if args.tipo != "pergunta":
+            validate_task_details(values, required=True)
+        added = tasks.add(args.tipo, args.titulo, body=args.body, **values)
+        from tasks_runtime import tree
+        warning = tree.mixed_code_warning(store.get(added["id"])["data"])
+        return dict(added, aviso=warning) if warning else added
+    if args.command == "edit":
+        task = store.get(args.id)
+        current = task["data"]
+        changes = fields(args, current)
+        for arg, field in (("fator_size", "fatores_estimativa"), ("motivo_size", "motivo_estimativa"),
+                           ("cobertura_size", "cobertura_estimativa")):
+            if getattr(args, arg) is not None:
+                changes[field] = getattr(args, arg)
+        if args.reestimar is not None:
+            if not args.reestimar.strip() or not (changes.get("size") or current.get("size")):
+                raise ValueError("Informe um motivo e um Size para a reestimativa")
+            changes["reestimativas"] = [*current.get("reestimativas", []),
+                                        dict(size=changes.get("size") or current.get("size"), motivo=args.reestimar, em=now())]
+            args.revision = args.revision or task["revision"]
+        if args.depende_de or args.remover_dependencia:
+            if "dependencias" in args.unset:
+                raise ValueError("Use --unset dependencias sozinho para apagar todas as dependências")
+            args.revision = args.revision or task["revision"]
+            changes["dependencias"] = list(dict.fromkeys(
+                [ref for ref in current.get("dependencias", []) if ref not in args.remover_dependencia] + args.depende_de))
+        for key in ("titulo", "tipo"):
+            if getattr(args, key):
+                changes[key] = getattr(args, key)
+        for key in ("destinatario", "enviada_em", "motivo_conclusao", "repassada_para"):
+            if getattr(args, key) is not None:
+                changes[key] = getattr(args, key)
+        result = tasks.edit(args.id, changes, args.unset, args.append, args.revision)
+        roles = tasks.roles()
+        if "coluna" in changes and roles.get(changes["coluna"]) == "concluido" and roles.get(current.get("coluna")) != "concluido":
+            index = {item["data"]["id"]: item["data"] for item in store.list()}
+            if notice := epic_context.review_notice(index[current["id"]], index, roles):
+                result["aviso_contexto_epico"] = notice
+        return result
+    if args.command == "anotacao":
+        if args.acao != "criar" and not args.revision:
+            raise ValueError("Leia a anotação com task show e informe a revisão com --revision")
+        op = dict(acao=args.acao, numero=args.numero, titulo=args.titulo, texto=args.texto)
+        return tasks.update_materials(args.id, operations=[op], expected_revision=args.revision)
+    if args.command == "anexar":
+        import base64
+        from tasks_runtime.materials import MAX_FILE
+
+        path = Path(args.arquivo).expanduser()
+        if not path.is_file():
+            raise ValueError("Anexo precisa ser um arquivo")
+        with path.open("rb") as file:
+            raw = file.read(MAX_FILE + 1)
+        if len(raw) > MAX_FILE:
+            raise ValueError("Cada anexo pode ter até 1 MB")
+        name = args.nome or ("Documento confidencial" + path.suffix if args.local else path.name)
+        item = dict(nome=name, local=args.local, base64=base64.b64encode(raw).decode("ascii"))
+        return tasks.update_materials(args.id, uploads=[item], expected_revision=args.revision)
+    if args.command == "editar-anexo":
+        import base64
+        from tasks_runtime.materials import MAX_FILE
+
+        if args.excluir == bool(args.nome or args.arquivo):
+            raise ValueError("Use --excluir sozinho ou informe --nome e/ou --arquivo")
+        op = dict(acao="excluir" if args.excluir else "editar", id=args.anexo)
+        if args.nome:
+            op["nome"] = args.nome
+        if args.arquivo:
+            path = Path(args.arquivo).expanduser()
+            if not path.is_file():
+                raise ValueError("Anexo precisa ser um arquivo")
+            with path.open("rb") as file:
+                raw = file.read(MAX_FILE + 1)
+            if len(raw) > MAX_FILE:
+                raise ValueError("Cada anexo pode ter até 1 MB")
+            op["base64"] = base64.b64encode(raw).decode("ascii")
+        return tasks.update_materials(args.id, uploads=[op], expected_revision=args.revision)
+    if args.command == "baixar-anexo":
+        from tasks_runtime.materials import read_attachment
+
+        item, raw = read_attachment(store, cfg, args.id, args.anexo)
+        path = Path(args.output).expanduser()
+        try:
+            with path.open("xb") as file:
+                file.write(raw)
+        except FileExistsError as error:
+            raise ValueError("O caminho de saída já existe") from error
+        return dict(arquivo=str(path.resolve()), nome=item["nome"])
+    if args.command == "forget":
+        return tasks.forget(args.id, args.motivo)
+    if args.command == "start":
+        if args.sem_tarefa == bool(args.id):
+            raise ValueError("Informe a tarefa ou --sem-tarefa")
+        if args.sem_tarefa and (args.fator_size or args.motivo_size is not None):
+            raise ValueError("Informe uma tarefa para registrar fatores do Size")
+        if args.sem_tarefa:  # o hook liga a decisão à sessão ao ver este marcador mudar
+            atomic_write(store.root / "local" / "sem-tarefa.json", json.dumps(dict(desde=now()), ensure_ascii=False) + "\n")
+            return dict(sem_tarefa=True)
+        return tasks.start(args.id, state, factors=args.fator_size, reason=args.motivo_size)
+    if args.command == "ask":
+        options = {"recipient": args.destinatario} if args.destinatario is not None else {}
+        return tasks.ask(args.pergunta, args.sobre, sent=args.enviada_em, **options)
+    if args.command == "answer":
+        return tasks.answer(args.id, args.resposta, next_step=args.proximo_passo, expected_revision=args.revision)
+    if args.command == "log":
+        return tasks.log(args.id, args.horas, args.observacao or args.obs, args.data, inicio=args.inicio, fim=args.fim)
+    if args.command == "sync":
+        from tasks_runtime import sync_worker
+        request = sync_worker._read(store.root / "local", sync_worker.REQUEST)
+        result = sync(store.root, confidential=cfg.get("confidential"))
+        sync_worker.settle(store, request)
+        return result
+    if args.command == "sheet":
+        from tasks_runtime import sheet
+        from tasks_runtime.commands import parse_date, today
+        day = parse_date(args.data) if args.data else today().isoformat()
+        build = sheet.week_sheet if args.semana else sheet.day_sheet
+        return build(store, day, tasks.complement)
+    if args.command == "events":
+        from tasks_runtime import events
+        entries = events.pending(store.root) if args.pending else events.read_all(store.root)
+        return dict(total=len(entries), eventos=entries[-args.limit:])
+    if args.command == "analyze":
+        from tasks_runtime import events
+        if tasks.find_terms_in(args.resultado):
+            raise ValueError("Resultado com termo confidencial")
+        return events.analyze(store.root, cfg.get("machine"), args.id, args.resultado)
+    if args.command == "board":
+        from tasks_runtime import server
+        if args.output:
+            return server.Board(store, cfg).export(args.output)
+        if not args.serve:
+            raise ValueError("Use --serve para iniciar o site ou --output para a cópia estática")
+        from tasks_runtime import editing
+        from functools import partial
+        from tasks_runtime.sync_worker import schedule
+        return server.serve(store, cfg, args.port, writer=editing.handle,
+                            schedule_sync=partial(schedule, cfg, args.config))
+    if args.command == "issue":
+        from tasks_runtime import issueflow
+        if (args.fator_size or args.motivo_size is not None) and args.fase != "inicio":
+            raise ValueError("Informe fatores do Size na fase início")
+        if args.cobertura_size and (args.fase != "integrado" and not (args.pr and not args.fase)
+                                    or args.size_da_issue or (args.criar and not args.fase)):
+            raise ValueError("Informe a cobertura no fechamento da tarefa")
+        if args.pr and not args.fase:  # PR integrado: confere no GitHub antes de concluir
+            merged = issueflow.merged_pr(args.repo_dir, args.pr)
+            if not merged:
+                return dict(id=None, motivo="PR não integrado ou sem issue na branch")
+            ref, report = merged
+            return issueflow.advance(store, cfg, ref, "integrado", args.registro, "#%s" % args.pr,
+                                     relatorio=report, coverage=args.cobertura_size) or dict(id=None, ref=ref)
+        ref = args.ref or issueflow.ref_from_branch(args.repo_dir)
+        if args.gitea_estado or args.gitea_size:
+            from tasks_runtime import gitea
+            if not gitea.parse_issue(ref):
+                raise ValueError("Informe a referência da issue do Gitea.")
+            project_path = Path(args.repo_dir) / ".yabook" / "issue-project.json"
+            project = json.loads(project_path.read_text(encoding="utf-8")).get("gitea") if project_path.is_file() else None
+            project = project or gitea.board_of(ref, (cfg.get("espelho") or {}).get("gitea"))
+            if project and args.gitea_estado and args.gitea_estado not in project.get("colunas", {}):
+                raise ValueError("Configure a coluna do estado no projeto do Gitea.")
+            result = gitea.update_issue_metadata(ref, state=args.gitea_estado, issue_size=args.gitea_size, project=project)
+            result["tasks"] = issueflow.register_issue(store, cfg, ref)
+            return result
+        if ref and args.criar and not args.fase:
+            return register_issue_with_size_retry(args, store, cfg, issueflow, ref)
+        if ref and args.size_da_issue:
+            return issueflow.sync_size(store, cfg, ref)
+        if not ref or not args.fase:
+            raise ValueError("Informe --fase e --ref (ou rode na branch n-descricao de um repositório do GitHub)")
+        created = issueflow.create_from_issue(store, cfg, ref) if args.criar else None
+        result = issueflow.advance(store, cfg, ref, args.fase, args.registro, args.pr, factors=args.fator_size,
+                                   reason=args.motivo_size, coverage=args.cobertura_size) or dict(id=None, ref=ref, motivo="Sem tarefa para a issue")
+        return dict(result, criada=created) if created else result
+    if args.command == "espelhar":
+        from tasks_runtime import mirror
+        return mirror.run(store, cfg, args.simular)
+    if args.command == "horas":
+        from tasks_runtime import sheet
+        from tasks_runtime.commands import parse_date
+        starts = {s.strip() for s in args.janelas.split(",") if s.strip()} if args.janelas else None
+        return sheet.move_windows(store, cfg.get("machine"), parse_date(args.data),
+                                  store.resolve(args.de), store.resolve(args.para), starts)
+    if args.command == "dividir-issues":
+        return tasks.split_issues(args.apply)
+    if args.command == "estimativa":
+        from tasks_runtime import estimate
+        return estimate.compare(store)
+    if args.command == "capture":
+        from tasks_runtime.batch import Capture
+        batch = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        capture = Capture(store, cfg)
+        if not args.apply:
+            return dict(capture.plan(batch), politica=cfg.get("policy", "automatic"))
+        if cfg.get("policy") == "manual" and not args.approval_hash:
+            raise ValueError("Política manual: apresente a prévia e aplique com --approval-hash após do task capture")
+        return capture.apply(batch, args.approval_hash)
+    if args.command == "retroativo":
+        from tasks_runtime import capture
+        return capture.retroactive(store, cfg, args.sessao, apply=args.apply, approval_hash=args.approval_hash)
+    if args.command == "clean":
+        return tasks.clean(args.days, args.apply)
+    raise ValueError("Comando desconhecido: " + args.command)
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        result = run(args)
+    except (ValueError, KeyError) as exc:
+        payload = dict(error=str(exc).strip("'\""))
+        if args.command == "sync":
+            payload["codigo"] = getattr(exc, "code", "indisponivel")
+        print(json.dumps(payload, ensure_ascii=False))
+        return 1
+    writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
+              "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar"}
+    previews = {"capture", "retroativo", "clean", "dividir-issues"}
+    rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
+    links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
+    links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
+    if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
+        from tasks_runtime.sync_worker import schedule
+        schedule(machine_config(args.config), args.config)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    from stdio_utf8 import utf8_stdio
+    utf8_stdio()
+    sys.exit(main())

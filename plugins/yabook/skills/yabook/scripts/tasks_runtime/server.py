@@ -1,0 +1,534 @@
+"""Site local do YABook Tasks: `task board --serve` e `task board --output`.
+
+Servidor só com biblioteca padrão, escutando em 127.0.0.1. A página recebe o
+estado por `/api/estado` e é avisada de mudanças por SSE a partir da verificação
+periódica dos arquivos do repositório de dados. Requisições com Host diferente
+de 127.0.0.1/localhost são recusadas (proteção contra DNS rebinding); escrita
+exige o token da página e a mesma origem.
+"""
+import base64
+import datetime
+import hashlib
+import json
+import mimetypes
+import os
+import secrets
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+from . import events, materials, notes, rounds, saved_filters, sheet, tree
+from .commands import Tasks, today
+
+SITE = Path(__file__).resolve().parent / "site"
+DEFAULT_PORT = 8765
+POLL_SECONDS = 2.0
+PING_SECONDS = 15.0
+WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes")
+WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
+ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
+MAX_REF_BYTES = 20000
+MAX_BODY = 2_000_000
+SHELL = ("index.html", "app.css", "app.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
+
+
+class Board:
+    """Leitura do repositório de dados para o site; a escrita entra pelo mesmo `Tasks` do agente."""
+
+    def __init__(self, store, cfg=None):
+        self.store, self.cfg = store, cfg or {}
+        self.tasks = Tasks(store, self.cfg)
+
+    # Mudanças ---------------------------------------------------------------
+    def fingerprint(self):
+        digest = hashlib.sha256()
+        root = self.store.root
+        for name in WATCHED_DIRS:
+            folder = root / name
+            if not folder.is_dir():
+                continue
+            for entry in sorted(os.scandir(folder), key=lambda e: e.name):
+                stat = entry.stat()
+                digest.update(("%s/%s %d %d\n" % (name, entry.name, stat.st_mtime_ns, stat.st_size)).encode())
+        for name in WATCHED_FILES:
+            path = root / name
+            if path.is_file():
+                stat = path.stat()
+                digest.update(("%s %d %d\n" % (name, stat.st_mtime_ns, stat.st_size)).encode())
+        return digest.hexdigest()[:16]
+
+    # Leitura ----------------------------------------------------------------
+    def base(self):
+        value = self.cfg.get("confidential")
+        return Path(value).expanduser() if value and Path(value).expanduser().is_dir() else None
+
+    def _ref_path(self, target):
+        base = self.base()
+        if base is None:
+            return None
+        base = base.resolve()
+        targets = [Path(target)]
+        # Algumas referências incluem o nome da própria pasta da base.
+        if targets[0].parts and targets[0].parts[0] == base.name:
+            targets.append(Path(*targets[0].parts[1:]))
+        for relative in targets:
+            candidate = base / relative
+            for path in (candidate, candidate.with_name(candidate.name + ".md")):
+                resolved = path.resolve()
+                if base not in resolved.parents:
+                    continue  # inclusive links simbólicos e o fallback com .md
+                if resolved.is_file():
+                    return resolved
+        return None
+
+    def confidential_state(self, data):
+        refs = [r.split(":", 1)[1] for r in data.get("refs", []) if r.startswith("confidencial:")]
+        base = self.base()
+        local = base is not None and (base / "tarefas" / (data["id"] + ".md")).is_file()
+        if local or (refs and all(self._ref_path(r) for r in refs)):
+            return "disponivel"
+        return "bloqueado" if refs else None
+
+    def state(self):
+        tasks, roles = self.store.list(), self.tasks.roles()
+        index = tree.index_of(tasks)
+        open_questions = {}
+        for task in tasks:
+            data = task["data"]
+            if data.get("tipo") == "pergunta" and not data.get("resposta") and roles.get(data.get("coluna")) not in ("concluido", "arquivado"):
+                open_questions[data.get("sobre")] = open_questions.get(data.get("sobre"), 0) + 1
+        moved = {}
+        for entry in events.read_all(self.store.root):
+            if entry.get("acao") == "mover" and entry.get("tarefa"):
+                moved[(entry["tarefa"], entry.get("para"))] = entry.get("ts", "")
+        items = []
+        for task in tasks:
+            data = task["data"]
+            item = dict(self.tasks.brief(task, index), ordem=data.get("ordem", 0), revision=task["revision"],
+                        atualizada=data.get("atualizada"), criada=data.get("criada"), papel=roles.get(data.get("coluna")))
+            for key in ("refs", "sobre", "resposta", "pessoal", "size_manual"):
+                if key in data:
+                    item[key + ("_marcado" if key == "pessoal" else "")] = data[key]
+            since = moved.get((data["id"], data.get("coluna")))
+            if since:
+                item["coluna_desde"] = since
+                if item["papel"] == "concluido":
+                    item["concluida_em"] = since
+            item["perguntas_abertas"] = open_questions.get(data["id"], 0)
+            item["anexos_total"] = len(data.get("anexos", []))
+            item["links_total"] = len(data.get("links", []))
+            confidential = self.confidential_state(data)
+            if confidential:
+                item["confidencial"] = confidential
+            items.append(item)
+        active_path = self.store.root / "local" / "ativa.json"
+        try:
+            active = json.loads(active_path.read_text(encoding="utf-8")) if active_path.is_file() else None
+        except ValueError:
+            active = None
+        summary = self.tasks.summary(active)
+        cfg = self.store.config()
+        return dict(
+            maquina=self.cfg.get("machine"), hoje=today().isoformat(), revisao=self.fingerprint(),
+            base_confidencial=self.base() is not None, colunas=self.store.columns(),
+            rotulos=cfg.get("rotulos", {}), tarefas=items, epicos=summary["epicos"], ativa=active,
+            prazos=summary["prazos"], perguntas=summary["perguntas"],
+            eventos_pendentes=len(events.pending(self.store.root, months=2)),
+            filtros_salvos=saved_filters.listing(self.store),
+        )
+
+    def task(self, identifier):
+        task = self.store.get(identifier)
+        index = tree.index_of(self.store.list())
+        result = dict(task, resumo=self.tasks.brief(task, index), confidencial=self.confidential_state(task["data"]))
+        from .materials import available
+        result["anexos_indisponiveis"] = [item["id"] for item in task["data"].get("anexos", [])
+                                          if item["local"] and not available(self.store, self.cfg, task["data"]["id"], item)]
+        complement = self.tasks.complement(identifier) if self.base() else None
+        if complement:
+            result["complemento"] = complement
+        refs = {}
+        for ref in task["data"].get("refs", []):
+            if ref.startswith("confidencial:"):
+                path = self._ref_path(ref.split(":", 1)[1])
+                refs[ref] = path.read_text(encoding="utf-8", errors="replace")[:MAX_REF_BYTES] if path else None
+        result["referencias"] = refs
+        from .memory_links import entries, related
+        if task["data"].get("memorias"):
+            try:
+                records = entries(self.cfg["memory_root"]) if self.cfg.get("memory_root") else {}
+            except (OSError, ValueError):
+                records = {}
+            result["memorias"] = related(task["data"], records)
+        children = [t for t in self.store.list() if t["data"].get("pai") == identifier]
+        result["filhos"] = [self.tasks.brief(t, index) for t in children]
+        if task["data"].get("tipo") != "pergunta":
+            result["horas"] = sheet.recorded_hours_by_task(self.store.root).get(task["data"]["id"], {})
+            result["conversas"] = rounds.task_conversations(self.store, task["data"]["id"])
+        return result
+
+    def activity(self):
+        """Conversas de agente recentes por tarefa: estado (trabalhando, terminou...) e última rodada."""
+        return dict(conversas=rounds.by_task(self.store, hours=ACTIVITY_HOURS))
+
+    def resume(self, identifier):
+        return dict(texto=rounds.resume_text(self.store, self.store.get(identifier)["data"]))
+
+    def agent_list(self, include_done=False):
+        """Visão Agentes (#739)."""
+        from . import agents
+        return dict(agentes=agents.board_list(self.store, include_done))
+
+    def agent(self, key):
+        """Ficha do agente `$n` (#738), pela chave do quadro."""
+        from . import agents
+        return agents.sheet(self.store, key)
+
+    def sheet(self, day=None, week=False):
+        day = day or today().isoformat()
+        complement = self.tasks.complement if self.base() else None
+        return (sheet.week_sheet if week else sheet.day_sheet)(self.store, day, complement)
+
+    def week(self, day=None):
+        """Captura sem sobreposição e atividade acumulada por dia, de segunda a domingo."""
+        date = datetime.date.fromisoformat(day or today().isoformat())
+        monday = date - datetime.timedelta(days=date.weekday())
+        titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.list()}
+        machine = self.store.config().get("ficha", {}).get("maquina")
+        days = []
+        for offset in range(7):
+            current = (monday + datetime.timedelta(days=offset)).isoformat()
+            windows, manual, _, intervals = sheet.window_records(self.store.root, current, machine)
+            captured, informed, hours, timed = sheet.activity_totals(windows, manual, intervals)
+            entries = [dict(tarefa=k, titulo=titles.get(k, k), horas=round(captured.get(k, 0), 6),
+                            informado=round(informed.get(k, 0), 6), acumulado=round(hours[k], 6))
+                       for k in sorted(hours, key=lambda k: (-captured.get(k, 0), k))]
+            days.append(dict(data=current, horas=round(sum(captured.values()), 6),
+                             informado=round(sum(informed.values()), 6), informado_com_horario=round(len(timed) / 60, 6),
+                             acumulado=round(sum(hours.values()), 6), tarefas=entries))
+        return dict(inicio=monday.isoformat(), dias=days)
+
+    def history(self, limit=200):
+        entries = events.read_all(self.store.root, months=2)
+        pending = {e["id"] for e in events.pending(self.store.root, months=2)}
+        shown = entries[-limit:]
+        for entry in shown:
+            entry["pendente"] = entry["id"] in pending
+        return dict(total=len(entries), pendentes=len(pending), eventos=list(reversed(shown)))
+
+    def reminders(self):
+        """Lembretes elegíveis para o sino desta máquina, com destino, origem, item vinculado e,
+        nos de agente, a frente do `$n`, o autor e a entrega no chat (#730)."""
+        from . import agents, reminders
+        index = {t["data"]["id"]: t["data"] for t in self.store.list()}
+        label = lambda ident: dict(id=ident, numero=index[ident].get("numero"), titulo=index[ident].get("titulo")) \
+            if ident in index else None
+
+        repeated = agents.listing(self.store)["numeros_repetidos"]
+
+        def agent(value):
+            try:
+                data = agents.get(self.store, value)
+            except (KeyError, ValueError):
+                return None
+            return dict(numero=data["numero"], chave=data.get("_arquivo"),
+                        referencia=agents.reference(data) if data["numero"] in repeated else "$%d" % data["numero"],
+                        frente=label(data["frente"]) if data.get("frente") else None)
+
+        items = []
+        for item in reminders.for_board(self.store.root, self.cfg.get("machine")):
+            target = item["destino"]
+            entry = dict(id=item["id"], texto=item["texto"], destino=target, origem_maquina=item.get("maquina"),
+                         origem=item.get("origem"), data=item.get("data"), criado=item["criado"], lido=item["lido"],
+                         item=label(target["valor"]) if target["tipo"] in ("tarefa", "epico") else None,
+                         tarefa=label(item["tarefa"]) if item.get("tarefa") else None)
+            if target["tipo"] == "agente" and target["valor"].startswith("$"):
+                entry["agente"] = agent(target["valor"])
+                entry["entrega"] = dict(item["entregue_a"], ts=item["entregue"]) if item.get("entregue_a") else None
+            if item.get("autor"):
+                entry["autor"] = item["autor"]
+            items.append(entry)
+        return dict(maquina=self.cfg.get("machine"), lembretes=sorted(items, key=lambda entry: entry["criado"]),
+                    proximo=reminders.next_due(self.store.root, self.cfg.get("machine")))
+
+    def metrics(self, days=7, machine=None):
+        """Agregado do painel de métricas (o mesmo do `yabook metricas`) e as máquinas com resumos."""
+        from . import flow, issue_cost, metrics, panel, reviews
+        days = max(1, min(int(days), 366))
+        files = (self.store.root / "metricas").glob("*.jsonl")
+        machines = sorted({path.stem[8:] for path in files if len(path.stem) > 8})
+        result = panel.build(metrics.read(self.store.root, days, machine or None))
+        try:
+            result["issues"] = issue_cost.by_issue(self.store, days)
+            result["fluxo"] = flow.summarize(self.store, days, result["comandos"]["bypass"])
+            result["retro"] = reviews.trigger(self.store, self.cfg)
+        except (OSError, ValueError):
+            result["issues"] = result["fluxo"] = result["retro"] = None
+        return dict(result, periodo=days, maquina=machine or "", maquinas_disponiveis=machines)
+
+    # Exportação -------------------------------------------------------------
+    def export(self, output):
+        """Página única somente leitura com os dados embutidos, sem servidor."""
+        html = (SITE / "index.html").read_text(encoding="utf-8")
+        css = (SITE / "app.css").read_text(encoding="utf-8")
+        js = (SITE / "app.js").read_text(encoding="utf-8")
+        state = self.state()
+        completed = {item["id"] for item in state["tarefas"] if item["papel"] == "concluido"}
+        reports = {data["id"]: data["relatorio_conclusao"] for task in self.store.list()
+                   if (data := task["data"])["id"] in completed and data.get("relatorio_conclusao")}
+        snapshot = dict(estado=state, semana=self.week(), ficha=self.sheet(), historico=self.history(),
+                        horas_por_tarefa=sheet.recorded_hours_by_task(self.store.root), relatorios_conclusao=reports)
+        payload = json.dumps(snapshot, ensure_ascii=False).replace("</", "<\\/")
+        html = html.replace('<link rel="stylesheet" href="app.css">', "<style>\n%s\n</style>" % css)
+        html = html.replace('<script src="app.js" defer></script>',
+                            "<script>window.YABOOK_SNAPSHOT = %s;</script>\n<script>\n%s\n</script>" % (payload, js))
+        html = html.replace("{{TOKEN}}", "")
+        icon = base64.b64encode((SITE / "icon.svg").read_bytes()).decode("ascii")
+        html = html.replace('"icon.svg"', '"data:image/svg+xml;base64,%s"' % icon)
+        path = Path(output).expanduser()
+        if path.is_dir() or not path.suffix:
+            path = path / "yabook-tasks.html"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(html, encoding="utf-8")
+        return dict(arquivo=str(path.resolve()), tarefas=len(snapshot["estado"]["tarefas"]))
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "YABookTasks/1"
+    board = None
+    token = ""
+    port = DEFAULT_PORT
+    writer = None  # rotas de escrita registradas pela edição do site
+
+    def log_message(self, *args):  # sem ruído no terminal
+        pass
+
+    def _allowed_host(self):
+        host = (self.headers.get("Host") or "").lower()
+        return host in ("127.0.0.1:%d" % self.port, "localhost:%d" % self.port)
+
+    def _send(self, status, body, content_type="application/json; charset=utf-8", extra=None):
+        data = body if isinstance(body, bytes) else (
+            json.dumps(body, ensure_ascii=False).encode("utf-8") if not isinstance(body, str) else body.encode("utf-8"))
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _error(self, status, message):
+        self._send(status, dict(error=message))
+
+    def _reject(self, status, message):
+        # Lê o corpo antes de recusar: fechar o socket com dados não lidos envia RST,
+        # e o navegador recebe erro de rede no lugar da mensagem.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if 0 < length <= MAX_BODY:
+            self.rfile.read(length)
+        return self._error(status, message)
+
+    def do_GET(self):
+        if not self._allowed_host():
+            return self._error(HTTPStatus.FORBIDDEN, "Host não permitido")
+        url = urlparse(self.path)
+        query = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        try:
+            if url.path in ("/memoria", "/api/map", "/api/query", "/api/memorias"):
+                from memory_runtime.core import Vault
+                from memory_runtime.map import html, map_data, query_map
+                from .memory_links import entries, origins
+                root = self.board.cfg.get("memory_root")
+                if not root:
+                    return self._error(HTTPStatus.NOT_FOUND, "Memória não configurada")
+                if url.path == "/api/memorias":
+                    if not self._valid_token():
+                        return self._error(HTTPStatus.FORBIDDEN, "Token da página inválido")
+                    return self._send(HTTPStatus.OK, [dict(id=item["id"], titulo=item["title"])
+                                                     for item in entries(root).values()])
+                vault = Vault(root)
+                if url.path == "/api/query":
+                    return self._send(HTTPStatus.OK, query_map(vault, query.get("q", "")))
+                data = map_data(vault, origins=origins(self.board.store), tasks_url="/")
+                if url.path == "/api/map":
+                    return self._send(HTTPStatus.OK, data)
+                return self._send(HTTPStatus.OK, html(data).encode("utf-8"), "text/html; charset=utf-8",
+                                  extra={"Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"})
+            if url.path == "/api/anexo":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                item, data = materials.read_attachment(self.board.store, self.board.cfg, query["tarefa"], query["id"])
+                return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
+                    "Content-Disposition": "attachment; filename*=UTF-8''" + quote(item["nome"], safe=""),
+                })
+            if url.path == "/api/estado":
+                return self._send(HTTPStatus.OK, self.board.state())
+            if url.path == "/api/lembretes":
+                return self._send(HTTPStatus.OK, self.board.reminders())
+            if url.path == "/api/anotacoes":
+                return self._send(HTTPStatus.OK, dict(anotacoes=notes.listing(self.board.store)))
+            if url.path.startswith("/api/anotacao/"):
+                return self._send(HTTPStatus.OK, notes.get(self.board.store, unquote(url.path[len("/api/anotacao/"):])))
+            if url.path == "/api/conversas":
+                return self._send(HTTPStatus.OK, self.board.activity())
+            if url.path.startswith("/api/retomar/"):
+                if not self._valid_token():  # traz o fim das transcrições locais
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                return self._send(HTTPStatus.OK, self.board.resume(unquote(url.path[len("/api/retomar/"):])))
+            if url.path == "/api/agentes":
+                return self._send(HTTPStatus.OK, self.board.agent_list(query.get("concluidos") == "1"))
+            if url.path.startswith("/api/agente/"):
+                return self._send(HTTPStatus.OK, self.board.agent(unquote(url.path[len("/api/agente/"):])))
+            if url.path.startswith("/api/tarefa/"):
+                return self._send(HTTPStatus.OK, self.board.task(unquote(url.path[len("/api/tarefa/"):])))
+            if url.path == "/api/ficha":
+                return self._send(HTTPStatus.OK, self.board.sheet(query.get("data"), query.get("semana") == "1"))
+            if url.path == "/api/semana":
+                return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
+            if url.path == "/api/estimativa":
+                from . import calibration, estimate
+                result = estimate.compare(self.board.store)
+                result["regras"] = calibration.rules(self.board.store)
+                return self._send(HTTPStatus.OK, result)
+            if url.path == "/api/revisoes":
+                from . import reviews
+                return self._send(HTTPStatus.OK, reviews.listing(self.board.store))
+            if url.path.startswith("/api/revisao/"):
+                from . import reviews
+                return self._send(HTTPStatus.OK, reviews.detail(self.board.store, unquote(url.path[len("/api/revisao/"):])))
+            if url.path == "/api/metricas":
+                return self._send(HTTPStatus.OK, self.board.metrics(query.get("dias", 7), query.get("maquina")))
+            if url.path == "/api/historico":
+                return self._send(HTTPStatus.OK, self.board.history(int(query.get("limite", 200))))
+            if url.path == "/api/stream":
+                return self._stream()
+        except KeyError as error:
+            return self._error(HTTPStatus.NOT_FOUND, str(error).strip("'\""))
+        except ValueError as error:
+            return self._error(HTTPStatus.BAD_REQUEST, str(error))
+        return self._static(url.path)
+
+    def _valid_token(self):
+        return bool(self.token) and secrets.compare_digest(self.headers.get("X-YABook-Token", ""), self.token)
+
+    def do_POST(self):
+        if not self._allowed_host():
+            return self._reject(HTTPStatus.FORBIDDEN, "Host não permitido")
+        origin = self.headers.get("Origin")
+        if origin and origin.lower() not in ("http://127.0.0.1:%d" % self.port, "http://localhost:%d" % self.port):
+            return self._reject(HTTPStatus.FORBIDDEN, "Origem não permitida")
+        if not self._valid_token():
+            return self._reject(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+        if self.writer is None:
+            return self._reject(HTTPStatus.NOT_FOUND, "Escrita indisponível")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Requisição grande demais")
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+            status, result = self.writer(self.board, urlparse(self.path).path, body)
+        except (ValueError, KeyError) as error:
+            return self._error(HTTPStatus.BAD_REQUEST, str(error).strip("'\""))
+        except Exception as error:  # nunca derruba a conexão sem resposta
+            return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "%s: %s" % (type(error).__name__, error))
+        if status == HTTPStatus.OK and self.schedule_sync:
+            self.schedule_sync()
+        return self._send(status, result)
+
+    def _static(self, path):
+        name = "index.html" if path in ("/", "/index.html") else path.lstrip("/")
+        if name not in SHELL:
+            return self._error(HTTPStatus.NOT_FOUND, "Não encontrado")
+        file = SITE / name
+        content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if content_type.startswith("text/") or content_type.endswith(("javascript", "json")):
+            content_type += "; charset=utf-8"
+        data = file.read_bytes()
+        if name == "index.html":
+            if self.schedule_sync:
+                self.schedule_sync()
+            data = data.replace(b"{{TOKEN}}", self.token.encode())
+        extra = {"Service-Worker-Allowed": "/"} if name == "sw.js" else None
+        return self._send(HTTPStatus.OK, data, content_type, extra)
+
+    def _stream(self):
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        from .sync_worker import status
+        last, last_ping = self.board.fingerprint(), time.monotonic()
+        last_activity = rounds.signature(self.board.store)
+        last_sync = None
+        try:
+            self.wfile.write(("event: pronto\ndata: %s\n\n" % last).encode())
+            self.wfile.flush()
+            while not getattr(self.server, "stopping", False):
+                time.sleep(getattr(self.server, "poll_seconds", POLL_SECONDS))
+                sync_status = status(self.board.store) if self.schedule_sync else None
+                if sync_status != last_sync:
+                    last_sync = sync_status
+                    self.wfile.write(("event: sync\ndata: %s\n\n" % sync_status).encode())
+                    self.wfile.flush()
+                current = self.board.fingerprint()
+                if current != last:
+                    last = current
+                    self.wfile.write(("event: mudou\ndata: %s\n\n" % current).encode())
+                    self.wfile.flush()
+                    continue
+                activity = rounds.signature(self.board.store)
+                if activity != last_activity:
+                    last_activity = activity
+                    self.wfile.write(b"event: conversas\ndata: \n\n")
+                    self.wfile.flush()
+                elif time.monotonic() - last_ping >= PING_SECONDS:
+                    last_ping = time.monotonic()
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+
+def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=None, schedule_sync=None):
+    """Cria o servidor sem iniciá-lo; porta 0 escolhe uma livre (testes)."""
+    cfg = cfg or {}
+    board = Board(store, cfg)
+    handler = type("BoundHandler", (Handler,), dict(board=board, token=secrets.token_urlsafe(24),
+                                                    writer=staticmethod(writer) if writer else None,
+                                                    schedule_sync=staticmethod(schedule_sync) if schedule_sync else None))
+    server = ThreadingHTTPServer(("127.0.0.1", DEFAULT_PORT if port is None else port), handler)
+    server.daemon_threads = True
+    server.poll_seconds = poll_seconds
+    handler.port = server.server_address[1]
+    return server
+
+
+def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
+    server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT,
+                         writer=writer, schedule_sync=schedule_sync)
+    url = "http://127.0.0.1:%d/" % server.server_address[1]
+    print(json.dumps(dict(url=url, pid=os.getpid()), ensure_ascii=False), flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stopping = True
+        server.server_close()
+    return dict(url=url, encerrado=True)
+
+
+def start_background(server):
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return thread

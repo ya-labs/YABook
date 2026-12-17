@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="yabook-token" content="{{TOKEN}}">
+<meta name="theme-color" content="#0d0f12">
+<title>YABook Tasks</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script>
+  // Tema antes da primeira pintura: evita piscar ao abrir no escuro.
+  try { const t = localStorage.getItem("yabook.tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  try { const p = localStorage.getItem("yabook.paleta"); if (["indigo", "azul", "verde", "violeta", "rosa", "vermelho", "ambar", "turquesa", "preto", "neutro", "ya-labs"].includes(p)) document.documentElement.dataset.palette = p; } catch (e) {}
+  try { document.documentElement.dataset.nav = localStorage.getItem("yabook.navegacao") || (matchMedia("(max-width: 1190px)").matches ? "compacta" : "expandida"); } catch (e) {}
+</script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="pular-conteudo" href="#conteudo">Pular para o conteúdo</a>
+<aside class="navegacao" aria-label="Espaço de trabalho">
+  <div class="navegacao-topo">
+  <a class="marca" href="#quadro" aria-label="YABook Tasks — Quadro de tarefas">
+    <img src="icon.svg" alt="" width="34" height="34">
+    <span class="marca-texto">YABook<span>Tasks</span></span>
+  </a>
+  <button id="compactar" class="botao-icone discreto" type="button" aria-controls="abas" aria-expanded="true" aria-label="Compactar navegação" title="Compactar navegação"></button>
+  </div>
+  <nav id="abas" class="abas" aria-label="Navegação principal"></nav>
+  <footer class="navegacao-rodape">
+    <div class="dispositivo"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="2.5" width="10" height="8" rx="1"/><path d="M1 13h14M5 10.5 4 13m7-2.5 1 2.5"/></svg><strong id="maquina">…</strong></div>
+    <span id="resumo" class="projeto-resumo"></span>
+    <div class="navegacao-acoes">
+      <button id="menu-visoes" class="botao nav-menu" type="button" aria-controls="abas" aria-expanded="false" aria-label="Abrir menu de navegação">Menu</button>
+      <div class="aparencia">
+        <details id="paletas" class="paletas">
+          <summary title="Escolher paleta de cores" aria-label="Temas: escolher paleta de cores"><span class="paleta-amostra" aria-hidden="true"></span><span class="paletas-rotulo">Temas</span></summary>
+          <div id="paletas-opcoes" class="paletas-opcoes" role="group" aria-label="Paleta de cores"></div>
+        </details>
+        <button id="tema" class="botao-icone discreto" type="button" title="Tema"></button>
+      </div>
+      <button id="ajuda" class="botao-icone discreto" type="button" title="Atalhos e legenda (?)" aria-label="Atalhos e legenda"><span class="controle-rotulo">Atalhos</span></button>
+      <div class="navegacao-conexao"><span id="conexao" class="ponto" title="Conexão"></span><span id="conexao-texto" class="conexao-texto">Local</span></div>
+    </div>
+  </footer>
+</aside>
+<div class="area-trabalho">
+<header class="projeto">
+  <div class="projeto-titulo"><span id="visao-icone" class="visao-icone" aria-hidden="true"></span><div><h1 id="visao-titulo">Seu espaço de trabalho</h1></div></div>
+  <div class="projeto-acoes">
+    <button id="sino" class="botao-icone discreto sino" type="button" aria-label="Lembretes" title="Lembretes" hidden><span id="sino-contador" class="sino-contador" hidden></span></button>
+    <time id="hoje-data" class="data-atual"></time>
+  </div>
+</header>
+<div class="barra-filtro">
+  <label class="filtro">
+    <input id="filtro" type="search" aria-label="Filtrar esta visão" placeholder="Buscar nesta visão…" autocomplete="off" aria-keyshortcuts="/">
+    <span id="contagem" class="contador"></span>
+    <kbd aria-hidden="true">/</kbd>
+  </label>
+  <button id="alternar-filtros" class="botao alternar-filtros" type="button" aria-expanded="false" aria-controls="opcoes" hidden>Filtros</button>
+  <button id="limpar-filtros" class="botao limpar-filtros" type="button" hidden>Limpar filtros</button>
+  <div id="contexto" class="contexto" role="group" aria-label="Contexto do quadro" hidden></div>
+  <div id="opcoes" class="opcoes"></div>
+  <div id="edicao" class="edicao"></div>
+  <div class="linha-filtros">
+    <div id="filtros-salvos" class="filtros-salvos" role="group" aria-label="Filtros salvos" hidden></div>
+    <div id="filtros-ativos" class="filtros-ativos" role="group" aria-label="Filtros ativos" hidden></div>
+  </div>
+</div>
+<main id="conteudo" class="conteudo" tabindex="-1" aria-busy="true"><div class="carregando" role="status" aria-label="Carregando tarefas"><span class="esqueleto"></span><span class="esqueleto"></span><span class="esqueleto"></span><span class="sr-only">Carregando tarefas…</span></div></main>
+</div>
+<aside id="painel" class="painel" role="region" aria-labelledby="painel-titulo" tabindex="-1" hidden></aside>
+<div id="feedback" class="feedback" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="anuncio" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>
