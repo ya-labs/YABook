@@ -43,7 +43,9 @@ memória:
   horas até a triagem, pela máquina do agente; só contagens. O painel soma as
   aberturas da ficha do agente e as triagens feitas pelo quadro (`agente_ficha`,
   `agente_triar_quadro`), para comparar com as feitas pela CLI. `visao_agentes`:
-  aberturas da visão Agentes por recorte (`agente_lista`).
+  aberturas da visão Agentes por recorte (`agente_lista`). O painel também conta
+  o uso da tela Conversas: aberturas, respostas lidas e usos do botão Abrir
+  (`conversas_tela`, `conversas_lida`, `conversas_abrir`), sem texto nem id.
 - `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
   (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
   por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a

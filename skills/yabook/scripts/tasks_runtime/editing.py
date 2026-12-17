@@ -84,6 +84,9 @@ def handle(board, path, body):
                                                     [str(i) for i in body.get("ids") or []])
     if path == "/api/agente":
         return HTTPStatus.OK, agent_action(board, body)
+    if path == "/api/conversas":
+        from . import conversations
+        return HTTPStatus.OK, conversations.action(board, body)
     if path == "/api/filtros":
         from . import saved_filters
         return HTTPStatus.OK, saved_filters.handle(board.store, body)
