@@ -746,6 +746,61 @@ class IssueFlowTest(unittest.TestCase):
                 if status == "atualizado":
                     self.assertEqual(api.call_args.args[1], "/repos/team/app/projects/3/columns/5/issues/99")
 
+    def test_tea_error_body_with_exit_zero_is_a_failure(self):
+        from tasks_runtime import gitea
+        missing = '{"message":"projects does not exist [id: 999]","url":"https://forge.example.test/api/swagger"}'
+        for output, expected in ((missing, None), ("", {}), ('{"id":17,"title":"A fazer"}', dict(id=17, title="A fazer")), ("[]", [])):
+            with patch.object(gitea.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output, "")):
+                self.assertEqual(gitea._tea(["api"]), expected)
+
+    def test_gitea_board_of_prefers_the_repository_over_the_organization(self):
+        from tasks_runtime import gitea
+        base = "https://forge.example.test"
+        boards = {f"{base}/team/": dict(id=7, colunas={}), f"{base}/team/app": dict(id=3, colunas={})}
+        self.assertEqual(gitea.board_of(f"{base}/team/app/issues/1", boards), dict(id=3, colunas={}))
+        for repository in ("site", "api"):  # uma configuração só para os demais repositórios da organização
+            self.assertEqual(gitea.board_of(f"{base}/team/{repository}/issues/1", boards),
+                             dict(id=7, colunas={}, organizacao=True))
+        self.assertIsNone(gitea.board_of(f"{base}/outro/app/issues/1", boards))
+        self.assertIsNone(gitea.board_of(f"{base}/team/app/issues/1", None))
+
+    def test_gitea_organization_board_moves_existing_card_and_explains_missing_project(self):
+        from tasks_runtime import gitea
+        ref = "https://forge.example.test/team/app/issues/42"
+        project = dict(id=7, colunas={"andamento": 5}, organizacao=True)
+        labels = [dict(id=1, name="estado/andamento", exclusive=True)]
+        with patch.object(gitea, "issue", return_value=dict(id=99)):
+            # A inclusão é recusada quando o cartão já está no quadro: usa a rota de mover, sem duplicar.
+            with patch.object(gitea, "request", side_effect=[labels, labels, dict(version="28.4.0"), dict(id=5), None, {}]) as api:
+                self.assertEqual(gitea.update_issue_metadata(ref, state="andamento", project=project)["quadro"], "atualizado")
+            self.assertEqual([call.args[1] for call in api.call_args_list[-3:]],
+                             ["/orgs/team/projects/7/columns/5", "/orgs/team/projects/7/columns/5/issues/99",
+                              "/orgs/team/projects/7/issues/99/move"])
+            with patch.object(gitea, "request", side_effect=[labels, labels, dict(version="28.4.0"), None]):
+                missing = gitea.update_issue_metadata(ref, state="andamento", project=project)
+        self.assertEqual(missing["quadro"], "api_indisponivel")
+        for part in ("estado/andamento", "projeto 7", "organização team"):
+            self.assertIn(part, missing["aviso"])
+
+    def test_gitea_command_uses_the_shared_board_and_the_repository_file_wins(self):
+        import yabook_tasks
+        from tasks_runtime import gitea
+        ref = "https://forge.example.test/team/app/issues/42"
+        shared = dict(id=7, colunas={"andamento": 5})
+        own = dict(id=3, colunas={"andamento": 9})
+        self.cfg["espelho"] = dict(gitea={"https://forge.example.test/team": shared})
+        args = yabook_tasks.build_parser().parse_args(["issue", "--ref", ref, "--gitea-estado", "andamento",
+                                                       "--repo-dir", str(self.repo)])
+        with patch.object(yabook_tasks, "machine_config", return_value=self.cfg), \
+                patch.object(issueflow, "register_issue", return_value={}), \
+                patch.object(gitea, "update_issue_metadata", return_value={}) as update:
+            yabook_tasks.run(args)
+            self.assertEqual(update.call_args.kwargs["project"], dict(shared, organizacao=True))
+            (self.repo / ".yabook").mkdir(exist_ok=True)
+            (self.repo / ".yabook/issue-project.json").write_text(json.dumps(dict(gitea=own)), encoding="utf-8")
+            yabook_tasks.run(args)
+            self.assertEqual(update.call_args.kwargs["project"], own)
+
     def test_gh_json_requests_utf8_for_issue_text(self):
         issue = {"title": "Correção da memória", "body": "Descrição com acentuação"}
         response = subprocess.CompletedProcess([], 0, json.dumps(issue, ensure_ascii=False), "")

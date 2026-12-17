@@ -89,6 +89,17 @@ class MirrorTest(unittest.TestCase):
         state = json.loads((self.root / "local" / "espelho.json").read_text(encoding="utf-8"))
         self.assertNotIn("dono/repo#6", state)  # tenta de novo na próxima execução
 
+    def test_new_gitea_issue_enters_the_organization_board(self):
+        ref = "https://forge.example.test/team/app/issues/42"
+        self.tasks.add("issue", "Nova", issue=[ref], coluna="backlog")
+        cfg = dict(espelho=dict(gitea={"https://forge.example.test/team": dict(id=7, colunas={"backlog": 4})}))
+        with patch.object(mirror.gitea, "issue", return_value=dict(id=99, labels=[])), \
+                patch.object(mirror.gitea, "update_issue_metadata", return_value=dict(quadro="atualizado")) as update:
+            result = mirror.run(self.store, cfg)
+        self.assertEqual(update.call_args.kwargs["state"], "backlog")
+        self.assertEqual(update.call_args.kwargs["project"], dict(id=7, colunas={"backlog": 4}, organizacao=True))
+        self.assertEqual(result["publicadas"][0]["alteracoes"], ["Estado: backlog"])
+
     def test_open_epic_leaves_backlog_for_epics_column(self):
         self.tasks.add("issue", "Novo", issue=["dono/repo#8"], coluna="andamento", nivel="epico")
         gh = FakeGitHub(status="Backlog")

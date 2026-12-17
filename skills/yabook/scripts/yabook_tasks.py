@@ -689,6 +689,7 @@ def run(args):
                 raise ValueError("Informe a referência da issue do Gitea.")
             project_path = Path(args.repo_dir) / ".yabook" / "issue-project.json"
             project = json.loads(project_path.read_text(encoding="utf-8")).get("gitea") if project_path.is_file() else None
+            project = project or gitea.board_of(ref, (cfg.get("espelho") or {}).get("gitea"))
             if project and args.gitea_estado and args.gitea_estado not in project.get("colunas", {}):
                 raise ValueError("Configure a coluna do estado no projeto do Gitea.")
             result = gitea.update_issue_metadata(ref, state=args.gitea_estado, issue_size=args.gitea_size, project=project)

@@ -147,9 +147,7 @@ def run(store, cfg, dry_run=False, graphql=gh_graphql, today=None):
             continue
         try:
             if target:
-                origin, repository, _ = target
-                board = ((cfg or {}).get("espelho") or {}).get("gitea") or {}
-                project = board.get(f"{origin}/{repository}")
+                project = gitea.board_of(ref, ((cfg or {}).get("espelho") or {}).get("gitea"))
                 labels = gitea.issue(ref)
                 if labels is None:
                     raise ValueError("Não foi possível consultar a issue do Gitea.")
@@ -165,7 +163,7 @@ def run(store, cfg, dry_run=False, graphql=gh_graphql, today=None):
                     if not dry_run:
                         change = gitea.update_issue_metadata(ref, state=status, issue_size=wanted_size, project=project)
                         if change["quadro"] in ("api_indisponivel", "revisao_pendente"):
-                            raise ValueError("O Gitea não confirmou o movimento no quadro.")
+                            raise ValueError(change.get("aviso") or "O Gitea não confirmou o movimento no quadro.")
                     entry["alteracoes"] = ([f"Estado: {status}"] if status else []) + ([f"Size: {wanted_size}"] if wanted_size else [])
                 if not dry_run:
                     state[ref] = [role, size]
