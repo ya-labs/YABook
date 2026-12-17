@@ -248,6 +248,8 @@ class Board:
             if target["tipo"] == "agente" and target["valor"].startswith("$"):
                 entry["agente"] = agent(target["valor"])
                 entry["entrega"] = dict(item["entregue_a"], ts=item["entregue"]) if item.get("entregue_a") else None
+            if reminders.other_machine(item, self.cfg.get("machine")):
+                entry["outra_maquina"] = True
             if item.get("autor"):
                 entry["autor"] = item["autor"]
             items.append(entry)
