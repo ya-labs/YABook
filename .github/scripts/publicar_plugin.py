@@ -7,6 +7,7 @@ marca a versão como publicada: se algo falhar antes, rodar de novo completa a p
 Uso: python3 .github/scripts/publicar_plugin.py [--montar <pasta>]
 """
 import argparse
+import ast
 import json
 import re
 import shutil
@@ -19,13 +20,18 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills/yabook/scripts"))
 BRANCH = "plugins"
 MARKETPLACE = "ya-labs"
+MEMORY = "plugins/yabook-memoria"
+# Código comum da memória, copiado da skill yabook na montagem: o Claude Code não lê fora da pasta do plugin.
+COMMON = ("memory_runtime", "yabook_memory.py", "background.py", "stdio_utf8.py")
+IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "tests")
 README = """# Plugins do YABook
 
 Branch gerado a cada versão; não edite aqui. O código fica na `main`.
 
 ```bash
 claude plugin marketplace add ya-labs/YABook#plugins
-claude plugin install yabook@ya-labs
+claude plugin install yabook@ya-labs           # método, Tasks e memória
+claude plugin install yabook-memoria@ya-labs   # só a memória
 ```
 """
 
@@ -48,6 +54,48 @@ def version(root=ROOT):
     return value
 
 
+def missing_imports(folder):
+    """Módulos importados pelos scripts que não existem na pasta nem na biblioteca padrão.
+
+    Import dentro de `try` que trata ImportError é opcional (ex.: o Tasks, ausente no plugin da memória)."""
+    missing = set()
+    for path in folder.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        optional = {id(node) for handler in ast.walk(tree) if isinstance(handler, ast.Try)
+                    and any(isinstance(h.type, ast.Name) and h.type.id in ("ImportError", "ModuleNotFoundError")
+                            for h in handler.handlers)
+                    for statement in handler.body for node in ast.walk(statement)}
+        for node in ast.walk(tree):
+            if id(node) in optional:
+                continue
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module else []
+            for name in (n.split(".")[0] for n in names):
+                if name not in sys.stdlib_module_names and not (folder / name).is_dir() \
+                        and not (folder / (name + ".py")).is_file():
+                    missing.add("%s em %s" % (name, path.relative_to(folder)))
+    return sorted(missing)
+
+
+def build_memory(destination, value, root=ROOT):
+    """Plugin só da memória: fontes de `plugins/yabook-memoria` mais o código comum, na versão do yabook."""
+    shutil.copytree(root / MEMORY, destination, ignore=IGNORE)
+    scripts, common = destination / "skills/memoria/scripts", root / "skills/yabook/scripts"
+    for name in COMMON:
+        if (common / name).is_dir():
+            shutil.copytree(common / name, scripts / name, ignore=IGNORE)
+        else:
+            shutil.copy2(common / name, scripts / name)
+    path = destination / ".claude-plugin/plugin.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    manifest = dict(name=data.pop("name"), version=value, **data)
+    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    missing = missing_imports(scripts)
+    if missing:
+        raise SystemExit("yabook-memoria importa módulo ausente do pacote: " + ", ".join(missing))
+    return destination
+
+
 def assemble(destination, root=ROOT):
     """Monta em `destination`, já existente, o conteúdo do branch; preserva só o `.git`."""
     from yabook_plugin import build
@@ -56,11 +104,16 @@ def assemble(destination, root=ROOT):
             shutil.rmtree(item) if item.is_dir() else item.unlink()
     package = build(destination / "plugins/yabook", root)
     manifest = json.loads((package / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-    entry = {"name": manifest["name"], "source": "./plugins/yabook", "description": manifest["description"]}
+    memory = build_memory(destination / MEMORY, manifest["version"], root)
+    entries = []
+    for folder in (package, memory):
+        data = json.loads((folder / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        entries.append({"name": data["name"], "source": "./" + folder.relative_to(destination).as_posix(),
+                        "description": data["description"]})
     (destination / ".claude-plugin").mkdir()
     (destination / ".claude-plugin/marketplace.json").write_text(json.dumps(
         {"name": MARKETPLACE, "owner": {"name": "YA LABS"},
-         "description": "Plugins do Método YA LABS.", "plugins": [entry]}, ensure_ascii=False, indent=2) + "\n",
+         "description": "Plugins do Método YA LABS.", "plugins": entries}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8")
     (destination / "README.md").write_text(README, encoding="utf-8")
 

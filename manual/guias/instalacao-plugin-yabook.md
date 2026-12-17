@@ -129,6 +129,8 @@ claude plugin install yabook@ya-labs
 
 Para atualizar, rode `claude plugin marketplace update ya-labs` e
 `claude plugin update yabook@ya-labs`. Abra uma sessão nova depois de instalar ou atualizar.
+Quem quer só a memória instala o `yabook-memoria`: veja a
+[instalação só da memória](instalacao-memoria-yabook.md).
 Quem já usa a cópia local (`yabook@yabook-local`) deve manter só uma das duas, para os hooks
 não rodarem em dobro.
 

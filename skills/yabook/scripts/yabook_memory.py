@@ -257,7 +257,12 @@ def main():
     elif args.command == "map":
         scopes=[s.split("/") for s in args.scope]
         if args.serve:
-            serve(vault,args.port,scopes,os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))); return
+            try:  # o plugin só da memória vem sem o Tasks: o mapa sai sem os cards
+                from tasks_runtime.memory_links import map_links
+                links = lambda: map_links(_config_path())
+            except ImportError:
+                links = None
+            serve(vault, args.port, scopes, links); return
         if not args.output: raise ValueError("Informe --output ou --serve")
         result=export_map(vault,args.output,scopes)
     elif args.command == "search":
