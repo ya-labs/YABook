@@ -22,7 +22,8 @@ def _stats_path():
     return _config_path().parent / "hook-stats.jsonl"
 
 
-# Gravam na base indicada por --root. bootstrap fica fora: cria base nova e já recusa pasta com conteúdo. learn, learn-triggers e learning-policy conferem a base pela política.
+# Gravam na base indicada por --root. learn, learn-triggers e learning-policy conferem a base pela política;
+# bootstrap só cria base nova e já recusa pasta com conteúdo.
 BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "sync-apply", "source-add", "clean-done",
                "vectors-import", "casos-aprovar", "casos-descartar"}
 
