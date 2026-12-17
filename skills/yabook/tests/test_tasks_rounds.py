@@ -278,6 +278,103 @@ class RoundsTest(unittest.TestCase):
             handle.write(event("task_started", later))
         self.assertEqual(rounds.chats(self.store, later)[0]["estado"], "trabalhando")
 
+    def _state(self, now, conversation="chat"):
+        chat = next(c for c in rounds.chats(self.store, now, hours=0) if c["conversa"] == conversation)
+        return chat["estado"], chat["aguardando"], rounds._moment(chat["ts"])
+
+    def test_claude_turn_stopped_by_usage_limit_waits_until_a_new_attempt(self):
+        path = self.base / "claude.jsonl"
+
+        def reply(when, **fields):
+            line = json.loads(claude_line("assistant", "texto sintético"))
+            return json.dumps(dict(line, timestamp=when.isoformat(), **fields)) + "\n"
+
+        def limit(when, **fields):
+            return reply(when, isApiErrorMessage=True, error="rate_limit", **fields)
+
+        self.tasks.edit(self.task, dict(aguardando="Pacote da Infra"))
+        rounds.record(self.store, "casa", self.task, "claude", "chat", str(path), ANSWER, WHEN - datetime.timedelta(hours=1))
+        capture.prompt(self.cfg, "s1", WHEN, "siga", "claude", "chat", str(path))
+        hit = WHEN + datetime.timedelta(minutes=2)
+        path.write_text(reply(WHEN + datetime.timedelta(minutes=1)) + limit(hit), encoding="utf-8")
+        self.assertEqual(self._state(hit), ("aguardando", "limite de uso", hit))
+        # O turno parado continua visível depois do prazo do turno, sem virar conclusão.
+        self.assertEqual(self._state(WHEN + datetime.timedelta(hours=3)), ("aguardando", "limite de uso", hit))
+        with path.open("a", encoding="utf-8") as handle:  # subagente e outro erro não decidem o turno
+            handle.write(reply(hit + datetime.timedelta(seconds=30), isSidechain=True))
+        self.assertEqual(self._state(hit)[1], "limite de uso")
+        path.write_text(reply(hit, isApiErrorMessage=True, error="authentication_failed"), encoding="utf-8")
+        self.assertEqual(self._state(hit)[0], "trabalhando")
+        path.write_text(limit(hit), encoding="utf-8")
+        retry = hit + datetime.timedelta(hours=2)
+        capture.prompt(self.cfg, "s1", retry, "tente de novo", "claude", "chat", str(path))
+        self.assertEqual(self._state(retry), ("trabalhando", None, retry))
+        again = retry + datetime.timedelta(minutes=1)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(limit(again))
+        self.assertEqual(self._state(again), ("aguardando", "limite de uso", again))
+        capture.prompt(self.cfg, "s1", again + datetime.timedelta(minutes=1), "siga", "claude", "chat", str(path))
+        done = again + datetime.timedelta(minutes=2)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(reply(done))
+        capture.record_round(self.cfg, "s1", "claude", "chat", str(path), "Concluí depois do limite.", done)
+        self.assertEqual(self._state(done), ("aguardando", "Pacote da Infra", done))
+        self.tasks.edit(self.task, dict(aguardando=""))
+        self.assertEqual(self._state(done)[:2], ("terminou", None))
+
+    def test_codex_turn_ended_by_usage_limit_waits_until_a_new_attempt(self):
+        path = self.base / "codex.jsonl"
+
+        def event(kind, when, **payload):
+            return json.dumps(dict(type="event_msg", timestamp=when.isoformat(), payload=dict(payload, type=kind))) + "\n"
+
+        def usage(percent):
+            window = dict(used_percent=percent, window_minutes=300, resets_at=0)
+            return event("token_count", WHEN, rate_limits=dict(limit_id="codex", primary=window, secondary=None,
+                                                               rate_limit_reached_type=None))
+
+        rounds.record(self.store, "casa", self.task, "codex", "chat", str(path), ANSWER, WHEN - datetime.timedelta(hours=1))
+        capture.prompt(self.cfg, "s1", WHEN, "siga", "codex", "chat", str(path))
+        end = WHEN + datetime.timedelta(minutes=1)
+        cases = {
+            "erro": (usage(99), dict(error=dict(message="texto sintético", codex_error_info="usage_limit_exceeded"),
+                                     last_agent_message=None), ("aguardando", "limite de uso")),
+            "sem erro, limites no teto": (usage(100), dict(last_agent_message=None), ("aguardando", "limite de uso")),
+            "sem erro, abaixo do teto": (usage(95), dict(last_agent_message=None), ("terminou", None)),
+            "outro erro": (usage(100), dict(error=dict(message="texto sintético", codex_error_info="server_overloaded"),
+                                            last_agent_message=None), ("terminou", None)),
+            "conclusão normal": (usage(100), dict(last_agent_message="texto sintético"), ("terminou", None)),
+        }
+        for name, (reading, payload, expected) in cases.items():
+            with self.subTest(name):
+                path.write_text(event("task_started", WHEN) + reading + event("task_complete", end, **payload), encoding="utf-8")
+                self.assertEqual(self._state(end), expected + (end,))
+                self.assertEqual(self._state(WHEN + datetime.timedelta(hours=3))[:2], expected)
+        path.write_text(event("task_started", WHEN) + event("turn_aborted", end, reason="interrupted"), encoding="utf-8")
+        self.assertEqual(self._state(end)[:2], ("terminou", None))
+        path.write_text(event("task_started", WHEN) + usage(99) + event("task_complete", end, last_agent_message=None,
+                        error=dict(message="texto sintético", codex_error_info="usage_limit_exceeded")), encoding="utf-8")
+        # Sem o marcador (o Stop rodou no fim do turno), o histórico do Codex ainda mostra a espera.
+        capture.record_round(self.cfg, "s1", "codex", "chat", str(path), "", end)
+        self.assertFalse(list((self.root / "local" / "turnos").glob("*.json")))
+        self.assertEqual(self._state(end), ("aguardando", "limite de uso", end))
+        retry = end + datetime.timedelta(hours=2)
+        capture.prompt(self.cfg, "s1", retry, "tente de novo", "codex", "chat", str(path))
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(event("task_started", retry))
+        self.assertEqual(self._state(retry), ("trabalhando", None, retry))
+
+    def test_chats_follow_the_latest_activity_including_the_start_of_a_running_turn(self):
+        rounds.record(self.store, "casa", self.task, "claude", "chat-a", "", ANSWER, WHEN)
+        rounds.record(self.store, "casa", self.task, "claude", "chat-b", "", ANSWER, WHEN + datetime.timedelta(minutes=10))
+        rounds.record(self.store, "casa", self.task, "codex", "chat-c", "", ANSWER, WHEN + datetime.timedelta(minutes=5))
+        start = WHEN + datetime.timedelta(minutes=20)
+        capture.prompt(self.cfg, "s1", start, "siga", "claude", "chat-a")
+        chats = rounds.chats(self.store, start)
+        self.assertEqual([(c["conversa"], c["estado"]) for c in chats],
+                         [("chat-a", "trabalhando"), ("chat-b", "terminou"), ("chat-c", "terminou")])
+        self.assertEqual((rounds._moment(chats[0]["ts"]), chats[0]["turno_desde"]), (start, start.isoformat(timespec="seconds")))
+
     def test_codex_chat_resumes_from_history_without_writing_to_closed_task(self):
         home = self.base / "codex"
         conversation = "12345678-1234-1234-1234-123456789abc"

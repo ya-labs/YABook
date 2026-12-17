@@ -7,8 +7,12 @@ extensão lê e altera dados somente pelas CLIs do YABook (`yabook_tasks.py` e
 ## Agora
 
 A visão **Agora**, a primeira da barra lateral, lista as conversas recentes de
-Claude e Codex com a tarefa, o estado (trabalhando, precisa de você ou terminou)
-e a última rodada no tooltip. Clique para abrir a tarefa no site. Ela lê o
+Claude e Codex com a tarefa, o estado (trabalhando, precisa de você, aguardando
+ou terminou) e a última rodada no tooltip. Cada conversa ocupa a posição da
+própria última atividade, da mais recente para a mais antiga, sem agrupar por
+agente nem por estado; o ícone mostra o estado. Um turno parado pelo limite de
+uso do Claude ou do Codex aparece como aguardando o limite até uma nova
+tentativa. Clique para abrir a tarefa no site. Ela lê o
 registro por rodada do YABook Tasks (`yabook_tasks.py conversas`) e se atualiza
 quando os arquivos mudam.
 
