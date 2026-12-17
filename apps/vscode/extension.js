@@ -183,10 +183,12 @@ function workspaceBranch() {
 
 // Conversas de Claude e Codex em andamento ou recentes, com tarefa e estado (CLI `conversas`).
 class AgoraView {
-  constructor(service, completions, hideDemands) {
+  constructor(service, completions, hideDemands, removals) {
     this.service = service;
     this.completions = completions;
     this.hideDemands = hideDemands;
+    this.removals = removals;
+    this.loaded = { chats: [], hasCentral: false };
     this.chats = new Map();
     this.request = 0;
   }
@@ -204,8 +206,13 @@ class AgoraView {
 
   async handle(message) {
     if (message?.action === 'ready') return this.refresh();
+    if (message?.action === 'restore') return this.restore();
     const chat = this.chats.get(message?.key);
     if (!chat) return;
+    if (message.action === 'remove') {
+      await this.removals.set(agoraLib.withRemoval(this.removals.get(), this.loaded.chats, message.key));
+      return this.render();
+    }
     if (message.action === 'open') {
       if (agoraLib.conversationUri(chat, vscode.env.uriScheme)) {
         return vscode.commands.executeCommand('yabook.agora.conversa', chat);
@@ -226,6 +233,20 @@ class AgoraView {
     if (choice) await vscode.commands.executeCommand(choice.command, choice.item);
   }
 
+  async restore() {
+    const removed = this.removals.get();
+    const choices = this.loaded.chats.filter((chat) => agoraLib.isRemoved(chat, removed)).map((chat) => {
+      const { title, detail } = agoraViewLib.conversationLabel(chat);
+      return { label: title, description: [detail, agoraLib.ago(chat.ts)].filter(Boolean).join(' · '), key: agoraLib.chatKey(chat) };
+    });
+    if (!choices.length) return;
+    const picked = await vscode.window.showQuickPick(choices, { canPickMany: true, matchOnDescription: true,
+      placeHolder: 'Escolha as conversas que voltam ao painel Agora' });
+    if (!picked?.length) return;
+    await this.removals.set(agoraLib.withoutRemovals(this.removals.get(), picked.map((item) => item.key)));
+    return this.render();
+  }
+
   async refresh() {
     const view = this.view;
     if (!view?.visible) return;
@@ -238,24 +259,33 @@ class AgoraView {
     } catch {
       if (request === this.request && view === this.view) {
         this.chats.clear();
+        this.loaded = { chats: [], hasCentral: false };
         await view.webview.postMessage({ recent: '<p class="notice">Conversas indisponíveis</p>', archived: '', hidden: 0 });
       }
       return;
     }
     if (request !== this.request || view !== this.view) return;
-    const { visible, hidden } = agoraLib.filterChats(chats, hasCentral && this.hideDemands());
+    this.loaded = { chats, hasCentral };
+    await this.render();
+  }
+
+  async render() {
+    const { chats, hasCentral } = this.loaded;
+    const removals = this.removals.get();
+    const kept = chats.filter((chat) => !agoraLib.isRemoved(chat, removals));
+    const { visible, hidden } = agoraLib.filterChats(kept, hasCentral && this.hideDemands());
     const recent = [], archived = [];
     const now = Date.now();
     const options = { now, seen: this.completions.get(), scheme: vscode.env.uriScheme, hasCentral };
     this.chats = new Map();
     for (const chat of agoraLib.order(visible)) {
-      const key = JSON.stringify([chat.agente, chat.conversa]);
+      const key = agoraLib.chatKey(chat);
       this.chats.set(key, chat);
       const expired = chat.estado !== 'trabalhando' && now - Date.parse(chat.ts) > 7 * 86400000;
       (expired ? archived : recent).push(agoraViewLib.chatRow(chat, key, options));
     }
-    await view.webview.postMessage({ recent: chats.length ? recent.join('') : '<p class="notice">Nenhuma conversa</p>',
-      archived: archived.join(''), archivedCount: archived.length, hidden });
+    await this.view?.webview.postMessage({ recent: recent.join('') || '<p class="notice">Nenhuma conversa recente</p>',
+      archived: archived.join(''), archivedCount: archived.length, hidden, removed: chats.length - kept.length });
   }
 }
 
@@ -910,7 +940,12 @@ function activate(context) {
   const hideDemands = () => context.globalState.get(hideDemandsKey, true);
   const reflectFilter = () => vscode.commands.executeCommand('setContext', hideDemandsKey, hideDemands());
   void reflectFilter();
-  const agoraView = new AgoraView(() => taskService, completions, hideDemands);
+  const removalsKey = 'yabook.agora.conversasRemovidas';
+  const removals = {
+    get: () => context.globalState.get(removalsKey, {}),
+    set: (value) => context.globalState.update(removalsKey, value),
+  };
+  const agoraView = new AgoraView(() => taskService, completions, hideDemands, removals);
   const agoraRegistration = vscode.window.registerWebviewViewProvider('yabook.agora', agoraView);
   // O Codex pode gravar o fim apenas na transcrição, fora da pasta observada.
   const agoraTimer = setInterval(() => { void agoraView.refresh(); }, 10000);

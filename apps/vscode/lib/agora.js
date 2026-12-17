@@ -32,9 +32,13 @@ function ago(ts, now = Date.now()) {
   return `há ${Math.floor(minutes / 1440)} d`;
 }
 
+function chatKey(chat) {
+  return JSON.stringify([chat.agente, chat.conversa]);
+}
+
 function completionKey(chat) {
   if (!['terminou', 'precisa de voce'].includes(chat.estado) || !chat.agente || !chat.conversa || !chat.ts) return null;
-  return JSON.stringify([chat.agente, chat.conversa]);
+  return chatKey(chat);
 }
 
 function hasUnreadCompletion(chat, seen) {
@@ -110,6 +114,28 @@ function filterChats(chats, hide) {
   return { visible, hidden: chats.length - visible.length };
 }
 
+// Num turno em andamento conta o início dele, então remover a conversa durante o turno vale até ele terminar (#823).
+function activityAt(chat) {
+  return Date.parse((chat.estado === 'trabalhando' && chat.turno_desde) || chat.ts) || 0;
+}
+
+// A conversa removida volta com atividade posterior à remoção.
+function isRemoved(chat, removed) {
+  const at = removed[chatKey(chat)];
+  return at !== undefined && activityAt(chat) <= at;
+}
+
+// Novo registro de remoções, sem as conversas que já voltaram ou saíram do histórico.
+function withRemoval(removed, chats, key, now = Date.now()) {
+  const kept = chats.filter((chat) => isRemoved(chat, removed)).map(chatKey);
+  const target = chats.find((chat) => chatKey(chat) === key);
+  return { ...Object.fromEntries(kept.map((item) => [item, removed[item]])), [key]: Math.max(now, target ? activityAt(target) : 0) };
+}
+
+function withoutRemovals(removed, keys) {
+  return Object.fromEntries(Object.entries(removed).filter(([key]) => !keys.includes(key)));
+}
+
 function demandNumber(task) {
   const value = String(task?.demanda ?? '');
   return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
@@ -141,4 +167,4 @@ function statusBar(task, sync = {}) {
   return { text: `${prefix} ${base}`, tooltip };
 }
 
-module.exports = { CENTRAL_COMMAND, openConversation, filterChats, demandNumber, completionKey, conversationUri, describe, order, statusBar, ago, clip, agentName };
+module.exports = { CENTRAL_COMMAND, openConversation, filterChats, demandNumber, chatKey, isRemoved, withRemoval, withoutRemovals, completionKey, conversationUri, describe, order, statusBar, ago, clip, agentName };
