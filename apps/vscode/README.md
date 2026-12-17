@@ -109,6 +109,11 @@ Clique na conversa para abrir a sessão no agente. O Codex usa a barra lateral e
 o Claude escolhe a superfície da sessão, que pode ser uma aba. Use o menu de
 contexto para abrir o card no Tasks.
 
+O **✕** ao passar o mouse remove a conversa do painel, também nos arquivados. Ela
+volta com mensagem nova ou, se foi removida durante um turno, quando ele termina.
+Para trazer de volta antes disso, use **Restaurar** no fim do painel. Isso vale só
+para o painel deste VS Code: a conversa continua no agente e no Tasks.
+
 O painel mostra o número da tarefa e o título da conversa quando o agente
 disponibiliza esse título. Se há um épico selecionado, a única filha em andamento
 aparece como foco visual só quando a própria conversa já trabalhou nela; sem isso,

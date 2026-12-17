@@ -104,6 +104,41 @@ test('filtro oculta só conversas ligadas a chamados e o atalho recebe o número
   assert.equal(agora.demandNumber({ demanda: '325827/2' }), null);
 });
 
+test('conversa removida sai da lista até ter atividade nova ou ser restaurada (#823)', () => {
+  const at = Date.parse('2026-12-10T18:30:00-03:00');
+  const chat = { agente: 'claude', conversa: 'a', estado: 'terminou', ts: '2026-12-10T18:00:00-03:00' };
+  const other = { agente: 'codex', conversa: 'a', estado: 'terminou', ts: '2026-12-10T18:00:00-03:00' };
+  const removed = agora.withRemoval({}, [chat, other], agora.chatKey(chat), at);
+  assert.equal(agora.isRemoved(chat, removed), true);
+  assert.equal(agora.isRemoved(other, removed), false);
+  const again = { ...chat, estado: 'trabalhando', ts: '2026-12-10T18:40:00-03:00', turno_desde: '2026-12-10T18:40:00-03:00' };
+  assert.equal(agora.isRemoved(again, removed), false);
+  const both = agora.withRemoval(removed, [chat, other], agora.chatKey(other), at);
+  assert.deepEqual(agora.withoutRemovals(both, [agora.chatKey(chat)]), { [agora.chatKey(other)]: at });
+  // Relógio atrás do horário da conversa não anula a remoção.
+  assert.equal(agora.isRemoved(chat, agora.withRemoval({}, [chat], agora.chatKey(chat), 0)), true);
+  // Ao remover outra, saem do registro a que já voltou e a que não está mais no histórico.
+  const stale = { ...removed, [agora.chatKey({ agente: 'codex', conversa: 'antiga' })]: at };
+  assert.deepEqual(agora.withRemoval(stale, [again, other], agora.chatKey(other), at), { [agora.chatKey(other)]: at });
+});
+
+test('conversa removida durante um turno só volta quando ele termina (#823)', () => {
+  const at = Date.parse('2026-12-10T18:30:00-03:00');
+  const working = { agente: 'codex', conversa: 'a', estado: 'trabalhando', turno_desde: '2026-12-10T18:20:00-03:00',
+    ts: '2026-12-10T18:45:00-03:00' };  // o Codex atualiza o horário durante o turno
+  const removed = { [agora.chatKey(working)]: at };
+  assert.equal(agora.isRemoved(working, removed), true);
+  assert.equal(agora.isRemoved({ ...working, estado: 'terminou', turno_desde: null }, removed), false);
+});
+
+test('toda conversa tem o botão de remover, mesmo sem outras ações (#823)', () => {
+  const { chatRow } = require('../lib/agora-view');
+  const options = { now: NOW, seen: {}, scheme: 'vscode', hasCentral: false };
+  const markup = chatRow({ agente: 'outro', titulo: 'Solta <b>' }, 'key', options);
+  assert.match(markup, /data-action="remove"[^>]*aria-label="Remover Solta &lt;b&gt; do painel"/);
+  assert.doesNotMatch(markup, /data-action="actions"/);
+});
+
 test('chats do mesmo agente $n em Claude e Codex aparecem juntos e usam o título do chat (#705)', () => {
   const chats = [
     { agente: 'claude', conversa: 'a', agente_id: 1, estado: 'terminou', numero: 358, titulo: 'Planejar agentes', ts: '2026-12-10T17:00:00-03:00' },
