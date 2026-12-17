@@ -58,8 +58,7 @@ o resultado. Se a recuperação falhar, reporte explicitamente a pendência.
 Após sucesso, mantenha só o pacote ativo e o anterior imediato (no Claude, o
 backup `.yabook-sync-*` do último sync); os mais antigos saem, e os que não
 puderem ser apagados aparecem em `prune_failed` sem desfazer o sync.
-No Codex, atalhos mantêm o hook das sessões abertas; se vier
-`version_paths_failed`, peça para reiniciar.
+`version_paths_failed`: reinicie o Codex.
 
 Preserve outros plugins, memória nativa, repositório de memórias e configurações
 do YABook. Plugin desativado ou instalação externa não gerenciada exige resolver
