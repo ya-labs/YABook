@@ -50,7 +50,7 @@ class HooksTest(unittest.TestCase):
     def memory_and_tasks(self, tasks=True):
         """Configuração no formato real, gravada pelo mesmo leitor do `task init`: memory_root na raiz."""
         from memory_runtime.core import Vault
-        from tasks_runtime import init as task_init
+        import real_config
         memory_root = Path(self.tmp.name) / "vault"
         vault = Vault(memory_root)
         vault.bootstrap("teste")
@@ -62,13 +62,11 @@ class HooksTest(unittest.TestCase):
             application="Aplicar no teste", evidence=[dict(type="test", level="automated", ref="teste")]))],
             assessment, "teste")
         vault.apply(proposal["id"], proposal["approval_hash"])
-        full = task_init.read_config(hook.config_path())
-        full.update(memory_root=str(memory_root), learning=dict(mode="automatic"))
+        data_root = Path(self.tmp.name) / "tasks" if tasks else None
         if tasks:
-            data_root = Path(self.tmp.name) / "tasks"
             scaffold(data_root)
-            full["tasks"] = dict(root=str(data_root), machine="casa", policy="automatic")
-        task_init.write_config(hook.config_path(), full)
+        full = real_config.write(hook.config_path(), memory_root=memory_root, tasks_root=data_root,
+                                 learning=dict(mode="automatic"))
         self.assertNotIn("memory_root", hook.config().get("tasks", {}))
         return TaskStore(full["tasks"]["root"]) if tasks else None
 

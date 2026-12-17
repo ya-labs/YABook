@@ -137,6 +137,10 @@ documentado conforme as fontes centrais:
 
 Não duplique formatos de issue, branch, commit ou Pull Request neste arquivo. Use os documentos centrais como fonte de verdade.
 
+PR deste repositório que altera `skills/yabook/scripts/` inclui a seção
+`## Prova real`: o comando rodado na máquina, com a configuração e os dados
+reais, e o resultado observado. O CI recusa a seção ausente ou vazia.
+
 ## Documentação
 
 Ao alterar documentação:
