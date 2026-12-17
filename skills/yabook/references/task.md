@@ -15,6 +15,8 @@ O núcleo basta para manter tarefas; leia um complemento quando o assunto surgir
 - [horas](task/horas.md): em `task log`, `task horas mover`, `task sheet` e na Ficha.
 - [size](task/size.md): ao estimar ou reestimar Size, em `task estimativa` e
   `task calibrar`.
+- [prioridade](task/prioridade.md): em `task fila`, ao escolher o que começar
+  ou marcar `prioridade` (1–5).
 - [card](task/card.md): ao registrar informação nova confirmada (anotação,
   anexo, link ou memória vinculada) e na edição pelo site.
 - [épicos](task/epicos.md): no anexo de contexto de épicos e nos avisos do review.
@@ -118,12 +120,10 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; lote em [captura](task/captura.md) |
 | `task retroativo` | `retroativo --sessao <id-do-aviso>` mostra as janelas; após `do task retroativo`, `--apply --approval-hash <hash-da-previa>` |
 | `task log <id> <horas> [obs]` | `log [--data]`: duração manual sem horário; com horário, `--inicio HH:MM --fim HH:MM [--observacao]` calcula a duração do intervalo |
-| `task horas mover` | `horas mover --data --de --para [--janelas]`: janelas do dia para outra tarefa |
 | `task board` | `board --serve [--port]`: site em `127.0.0.1` (porta `tasks.port` ou 8765), com modo Editar; `--output <arquivo>`: cópia estática |
 | `task issue` | `issue --fase inicio\|revisao\|integrado [--ref] [--registro] [--pr]`: tarefa da issue; o hook aplica na branch (copiando o `Size` por `--size-da-issue`), no PR e no merge |
 | `task issue --criar --ref dono/repo#n` | cria no Backlog sem ativar; se já existe, só completa Size e parentesco disponíveis |
 | `task espelhar` | `espelhar [--simular]`: Status/Size no Project da issue, só avança (`tasks.espelho.status`) |
-| `task estimativa` | `estimativa`: horas das concluídas por `size`, com as fora da faixa |
 | `task sync` | `sync`: commit, pull com rebase, corrige `@n` repetido e push; conflito aborta sem descartar |
 | `task clean` | `clean [--days] [--apply]`: concluídas antigas e duplicatas |
 | `task sheet [dia\|semana]` | `sheet [--data] [--semana]`: sugestão diária ou semanal |

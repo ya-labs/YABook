@@ -18,7 +18,7 @@ MOTIVOS_CONCLUSAO = ("entregue", "repassada", "cancelada")
 PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
-ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "projeto", "demanda", "issue", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
+ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal",
          "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
@@ -384,6 +384,8 @@ class TaskStore:
             raise ValueError("`pessoal` precisa ser true ou false")
         if "size" in data and (not isinstance(data["size"], int) or isinstance(data["size"], bool) or not 1 <= data["size"] <= 5):
             raise ValueError("`size` precisa ser inteiro de 1 a 5")
+        if "prioridade" in data and (type(data["prioridade"]) is not int or not 1 <= data["prioridade"] <= 5):
+            raise ValueError("`prioridade` precisa ser inteiro de 1 (mais urgente) a 5")
         if "fatores_estimativa" in data:
             from .calibration import FACTORS
             factors = data["fatores_estimativa"]

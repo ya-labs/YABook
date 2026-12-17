@@ -27,7 +27,7 @@ REASK_AFTER = 8
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
          "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
          "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
-         "Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
+         "O que começar: task fila. Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
          "--aguardando só fora do papel validacao, até o retorno. Atualize descrição, anotação ou anexo com fatos novos. "
          "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. "
          "Pendência que depende de arquivo, base ou ambiente de outra máquina vira task lembrete add --destino maquina:<nome> --origem agente. "
@@ -420,6 +420,9 @@ def session_start(cfg, session, source="startup"):
     due = review["atrasadas"] + review["proximas"]
     if due:
         lines.append("Prazos: " + "; ".join("%s (%s)" % (_short(t), t["prazo"]) for t in due[:5]))
+    listed = {t["id"] for t in due[:5]}
+    if urgent := [t for t in review["urgentes"] if t["id"] not in listed]:
+        lines.append(_listing("Urgentes (P1): ", urgent, _short, limit=5))
     if review["aguardando"]:
         lines.append("Aguardando terceiros: " + "; ".join("%s (%s, %dd)" % (_short(t), _clip(t["aguardando"], 50), t["dias"])
                                                          for t in review["aguardando"][:5]))
@@ -440,7 +443,7 @@ def _plain(text):
 # Somente comandos inequivocamente administrativos são ignorados. Mensagens
 # mistas ou desconhecidas continuam elegíveis após a escolha na sessão.
 ADMIN_COMMAND = re.compile(r"^\s*(?:\$?yabook(?:[:/]yabook)?\s+)?(?:commit\s+(?:msg|mensagem)|(?:do\s+)?task\s+"
-                           r"(?:review|show|search|recent|board|summary|edit|move|analyze|sync|events|sheet|start|ask|answer|"
+                           r"(?:review|show|search|recent|fila|board|summary|edit|move|analyze|sync|events|sheet|start|ask|answer|"
                            r"capture|retroativo|retomar|log|add|forget|clean|policy|anotacao|anexar|baixar-anexo))\b", re.I)
 ADMIN_NATURAL = re.compile(r"^\s*(?:pode\s+)?(?:consulte|consultar|mostre|mostrar|revise|revisar|atualize|atualizar|registre|registrar|mova|mover)\b.*\b(?:quadro|tarefas?|registros?|qa|ficha)\b", re.I)
 WORK_REQUEST = re.compile(r"\b(?:implemente|implementar|desenvolva|desenvolver|corrija|corrigir|altere|alterar|crie|criar|teste|testar|investigue|investigar)\b", re.I)

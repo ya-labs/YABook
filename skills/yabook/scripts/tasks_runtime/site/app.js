@@ -62,6 +62,7 @@ function snapshotTask(id) {
 
 // Componentes compartilhados --------------------------------------------------
 const ICONS = {
+  bandeira: '<path d="M3.5 14.5v-13M3.5 2.5h8.2l-1.8 3 1.8 3H3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>',
   sino: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   busca: '<circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   ajuda: '<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M6.3 5.7a1.8 1.8 0 0 1 3.5.6c0 1.4-1.8 1.4-1.8 2.8M8 11v1" stroke-linecap="round"/></g>',
@@ -453,7 +454,8 @@ function card(task, options = {}) {
   const demand = cardCode(task, tasks, "demanda");
   const deadline = CLOSED.includes(task.papel) ? null : task.prazo;
   const remaining = deadline ? daysUntil(deadline) : null;
-  return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
+  return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "")
+    + (task.prioridade === 1 && !CLOSED.includes(task.papel) ? " card-p1" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
     title: [task.titulo, task.descricao, changeText(changeStamp(task))].filter(Boolean).join("\n\n"),
     draggable: editable ? "true" : null,
     ondragstart: editable ? (e) => { app.dragId = task.id; e.dataTransfer.setData("text/plain", task.id); e.dataTransfer.effectAllowed = "move"; e.currentTarget.classList.add("arrastando"); } : null,
@@ -597,6 +599,8 @@ function completionBadge(task) {
 
 function cardMeta(task, parent, options, demand = null, tasks = []) {
   const lines = [], selos = [], avisos = [];
+  const priority = app.editando && task.tipo !== "pergunta" && !CLOSED.includes(task.papel) ? prioritySelect(task) : priorityBadge(task);
+  if (priority) selos.push(priority);
   if (task.size) selos.push(sizeNumber(task, true));
   const completion = completionBadge(task);
   if (completion) selos.push(completion);
@@ -667,6 +671,50 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   if (selos.length) lines.push(h("div", { class: "card-selos" }, selos));
   if (avisos.length) lines.push(h("div", { class: "card-selos" }, avisos));
   return lines.length ? h("div", { class: "card-meta" }, lines) : null;
+}
+
+const PRIORITIES = [1, 2, 3, 4, 5];
+
+function priorityTitle(value) {
+  return `Prioridade ${value}` + ({ 1: ", mais urgente", 5: ", menos urgente" }[value] || "");
+}
+
+function priorityBadge(task) {
+  if (!task.prioridade) return null;
+  const title = priorityTitle(task.prioridade);
+  return h("span", { class: `card-prioridade prioridade-${task.prioridade}`, role: "img", title, "aria-label": title },
+    icon("bandeira"), `P${task.prioridade}`);
+}
+
+// Modo Editar: marca vários cards sem abrir a tarefa. O arraste do card pausa sobre o seletor.
+function prioritySelect(task) {
+  const drag = (on) => (e) => { const node = e.currentTarget.closest(".card"); if (node) node.draggable = on; };
+  const stop = (e) => e.stopPropagation();
+  return h("select", { class: `card-prioridade card-prioridade-editar prioridade-${task.prioridade || 0}`,
+    title: "Prioridade: P1 é a mais urgente", "aria-label": `Prioridade de ${task.titulo}`,
+    onclick: stop, onkeydown: stop, onpointerenter: drag(false), onpointerleave: drag(true),
+    onchange: (e) => {
+      e.stopPropagation();
+      draftPriority(task.id, Number(e.target.value) || null);
+      render();
+      // Na ordem por prioridade o card muda de lugar; o foco acompanha e a coluna não rola.
+      document.querySelector(`.card[data-id="${task.id}"] .card-prioridade-editar`)?.focus({ preventScroll: true });
+    } },
+    h("option", { value: "" }, "Prioridade"),
+    PRIORITIES.map((n) => h("option", { value: String(n), selected: task.prioridade === n }, `P${n}`)));
+}
+
+// Voltar ao valor gravado retira a mudança do rascunho.
+function draftPriority(id, value) {
+  if (app.salvando) return;
+  const original = app.estado.tarefas.find((t) => t.id === id);
+  if ((original.prioridade || null) !== value) { draftTask(id, { prioridade: value }); return; }
+  const entry = app.rascunho.tarefas[id];
+  if (!entry) return;
+  delete entry.campos.prioridade;
+  const extras = Object.keys(entry).some((key) => !["revision", "campos", "unset", "anotacoes"].includes(key));
+  if (!Object.keys(entry.campos).length && !entry.unset?.length && !entry.anotacoes?.length && !extras) delete app.rascunho.tarefas[id];
+  persistDraft();
 }
 
 function sizeNumber(task, withIcon = false) {
@@ -1454,6 +1502,7 @@ async function openTask(id, detail = null) {
           stateIcon(parent), `Faz parte de: ${parent.titulo}${parentRef ? " #" + parentRef.number : ""}`) : null,
         task.codigo && (!ref || task.codigo !== ref.full) ? h("span", { class: "selo neutro forte grande" }, icon("repo"), task.codigo) : null,
         ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.name) : null,
+        task.prioridade ? h("span", { class: "selo neutro forte grande", title: priorityTitle(task.prioridade) }, icon("bandeira"), `Prioridade ${task.prioridade}`) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
         task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null),
       h("div", { class: "painel-colunas" },
@@ -1915,8 +1964,20 @@ function byRecent(a, b) {
   return ((changeStamp(b) ?? -Infinity) - (changeStamp(a) ?? -Infinity)) || byOrder(a, b);
 }
 
+// Mesma ordem de `priority_key` (commands.py): prioridade, prazo, Size e mais antiga; o que falta vai para o fim.
+function byPriority(a, b) {
+  const key = (t) => [t.prioridade || 9, t.prazo || "9999", Number(t.size) || 9, t.criada || "9999", t.id];
+  const left = key(a), right = key(b), i = left.findIndex((value, index) => value !== right[index]);
+  return i < 0 ? 0 : left[i] < right[i] ? -1 : 1;
+}
+
+const BOARD_ORDERS = [["recentes", "Última alteração"], ["prioridade", "Ordem por prioridade"], ["manual", "Ordem manual"]];
+
 function boardOrder(a, b) {
-  return pref("quadro.ordem", "recentes") === "manual" ? byOrder(a, b) : byRecent(a, b);
+  const order = pref("quadro.ordem", "recentes");
+  if (order === "manual") return byOrder(a, b);
+  const closed = CLOSED.includes(a.papel) && CLOSED.includes(b.papel);
+  return order === "prioridade" && !closed ? byPriority(a, b) : byRecent(a, b);
 }
 
 function epicAncestors(task, map) {
@@ -2014,7 +2075,7 @@ function boardMachineFilter(machines) {
 }
 
 const BOARD_FILTER_DEFAULTS = {
-  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0",
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "",
   ocultas: "[]", repositoriosOcultos: "[]",
 };
 
@@ -2156,6 +2217,7 @@ function activeBoardFilters(estado) {
   if (value("pai")) add(`Pai: ${named(value("pai"))}`, reset("pai"));
   const levels = { epico: "Épicos", historia: "Histórias", tarefa: "Tarefas", "-": "Sem nível" };
   if (value("nivel")) add(`Nível: ${levels[value("nivel")] || value("nivel")}`, reset("nivel"));
+  if (value("prioridade")) add(value("prioridade") === "-" ? "Sem prioridade" : `Prioridade: P${value("prioridade")}`, reset("prioridade"));
   if (value("arquivadas") === "1") add("Com arquivadas", reset("arquivadas"));
   const modes = { 1: "Só", ocultar: "Sem" };
   if (modes[value("chamados")]) add(`${modes[value("chamados")]} chamados`, reset("chamados"));
@@ -2694,13 +2756,14 @@ const VIEWS = {
           if (showArchived) node.classList.add("filtro-ativo");
           return node;
         })(),
+        boardSelect("prioridade", "Prioridade", [["", "Prioridade: todas"], ...PRIORITIES.map((n) => [String(n), `P${n}`]), ["-", "Sem prioridade"]]),
         boardSelect("chamados", "Chamados", [["0", "Incluir chamados"], ["1", "Só chamados"], ["ocultar", "Ocultar chamados"]]),
         h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
             .map(([value, text]) => h("option", { value, selected: value === waitingFilter }, text))),
-        h("select", { "aria-label": "Ordenar cards", title: "Em Última alteração, arraste entre colunas. Para reordenar na coluna, use Ordem manual.",
+        h("select", { "aria-label": "Ordenar cards", title: "Prioridade: P1 primeiro, depois prazo, menor tamanho e mais antiga. Para reordenar na coluna, use Ordem manual.",
           onchange: (e) => { setPref("quadro.ordem", e.target.value); render(); } },
-          [["recentes", "Última alteração"], ["manual", "Ordem manual"]].map(([value, text]) =>
+          BOARD_ORDERS.map(([value, text]) =>
             h("option", { value, selected: pref("quadro.ordem", "recentes") === value }, text))),
         saveFilterForm(),
       ];
@@ -2720,6 +2783,7 @@ const VIEWS = {
       const machineFilter = boardMachineFilter(boardMachines(estado));
       const repository = pref("quadro.repositorio", "");
       const parent = pref("quadro.pai", "");
+      const priorityFilter = pref("quadro.prioridade", "");
       const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
@@ -2737,6 +2801,7 @@ const VIEWS = {
         (!family || family.has(t.id)) &&
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
+        (!priorityFilter || (priorityFilter === "-" ? !t.prioridade : String(t.prioridade) === priorityFilter)) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
       const columns = estado.colunas.filter((c) => showArchived || c.papel !== "arquivado");
       // Épicos ficam numa coluna própria no fim (ativos primeiro), com o status do fluxo em cada card.
@@ -3537,7 +3602,7 @@ function when(ts) {
 }
 
 const FIELD_LABELS = { proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
-  aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", size: "size", pai: "faz parte de",
+  aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", size: "size", pai: "faz parte de",
   nivel: "nível", issue: "issue", demanda: "demanda", projeto: "projeto", pessoal: "pessoal", ordem: "ordem", resposta: "resposta" };
 
 function eventDetail(e, titles) {
@@ -3907,7 +3972,7 @@ function openFromLink() {
 
 function shortcutIconLegend() {
   const cards = [
-    ["usuario", "Pessoal"], ["escala", "Tamanho"], ["etiqueta", "Código do chamado"], ["camadas", "Código do projeto"],
+    ["usuario", "Pessoal"], ["bandeira", "Prioridade, P1 é a mais urgente"], ["escala", "Tamanho"], ["etiqueta", "Código do chamado"], ["camadas", "Código do projeto"],
     ["clipe", "Anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
     [LEVEL.historia[2], "História, descrição ou anotação"], [LEVEL.tarefa[2], "Tarefa"],
     ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],
@@ -4253,6 +4318,7 @@ function editForm(task, originalReport) {
     compare("relatorio_conclusao", values.relatorio_conclusao.trim(), originalReport);
     compare("coluna", values.coluna, original.coluna);
     compare("prazo", values.prazo, original.prazo);
+    if ((Number(values.prioridade) || null) !== (original.prioridade || null)) campos.prioridade = Number(values.prioridade) || null;
     compare("size", values.size, original.size ? String(original.size) : "");
     compare("proximo_passo", values.proximo_passo.trim(), original.proximo_passo);
     compare("ficha", values.ficha.trim(), original.ficha);
@@ -4299,6 +4365,8 @@ function editForm(task, originalReport) {
           ? app.rascunho.tarefas[id]?.campos.coluna || original.coluna : task.coluna) }, c.nome)))),
     h("div", { class: "campos-linha" },
       field("prazo", "Prazo", h("input", { name: "prazo", type: "date", value: task.prazo || "" })),
+      field("prioridade", "Prioridade", h("select", { name: "prioridade" }, h("option", { value: "" }, "Sem prioridade"),
+        PRIORITIES.map((n) => h("option", { value: String(n), selected: task.prioridade === n }, `P${n}` + ({ 1: " · mais urgente", 5: " · menos urgente" }[n] || ""))))),
       field("size", "Tamanho (entrega com agentes)", h("select", { name: "size" }, h("option", { value: "" }, "Sem tamanho"),
         [1, 2, 3, 4, 5].map((n) => h("option", { value: String(n), selected: task.size === n }, String(n)))))),
     field("proximo_passo", "Próximo passo", h("textarea", { name: "proximo_passo", rows: 2 }, task.proximo_passo || "")),

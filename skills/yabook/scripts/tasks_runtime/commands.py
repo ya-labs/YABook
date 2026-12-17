@@ -39,8 +39,19 @@ def validate_task_details(fields, *, required=False, location=""):
         size = fields.get("size")
         if type(size) is not int or not 1 <= size <= 5:
             errors.append(prefix + "size: informe um inteiro de 1 a 5")
+    if "prioridade" in fields and (type(fields["prioridade"]) is not int or not 1 <= fields["prioridade"] <= 5):
+        errors.append(prefix + "prioridade: informe um inteiro de 1 (mais urgente) a 5")
     if errors:
         raise ValueError(". ".join(errors))
+
+
+def priority_key(data):
+    """Ordem por prioridade, prazo, Size e criação; o que falta vai para o fim.
+
+    O quadro repete esta ordem em `byPriority` (site/app.js).
+    """
+    return (data.get("prioridade") or 9, data.get("prazo") or "9999", data.get("size") or 9,
+            data.get("criada") or "9999", data["id"])
 
 
 def question_recipient(value):
@@ -132,7 +143,7 @@ class Tasks:
 
     def brief(self, task, index=None):
         data = task["data"]
-        keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "projeto", "demanda", "issue", "size", "rodada", "prazo", "proximo_passo", "ficha",
+        keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
                 "aguardando", "aguardando_desde", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
@@ -238,6 +249,27 @@ class Tasks:
         index = tree.index_of(tasks)
         return [dict(self.brief(t, index), atualizada=t["data"].get("atualizada")) for t in tasks[:limit]]
 
+    def queue(self, limit=5, recorte=None):
+        """Próximas tarefas a começar, na ordem de `priority_key`."""
+        tasks, roles = self.store.list(), self.roles()
+        index = tree.index_of(tasks)
+        ready = []
+        for task in tasks:
+            data = task["data"]
+            if (roles.get(data.get("coluna")) not in ("entrada", "pronto") or data.get("tipo") == "pergunta"
+                    or data.get("nivel") == "epico" or data.get("aguardando")):
+                continue
+            if recorte and tree.personal(data, index) != (recorte == "pessoal"):
+                continue
+            if any(dependencies.describe(ref, index, roles).get("papel") != "concluido" for ref in data.get("dependencias", [])):
+                continue
+            ready.append(task)
+        ready.sort(key=lambda task: priority_key(task["data"]))
+        keys = ("id", "numero", "titulo", "codigo", "coluna", "prioridade", "prazo", "size", "pessoal", "proximo_passo")
+        shown = [self.brief(task, index) for task in ready[:max(0, limit)]]
+        return dict(total=len(ready), sem_prioridade=sum("prioridade" not in task["data"] for task in ready),
+                    tarefas=[{key: item[key] for key in keys if key in item} for item in shown])
+
     def suspected_duplicates(self, tasks, roles):
         by_day = {}
         for task in tasks:
@@ -271,7 +303,7 @@ class Tasks:
         tasks, roles, day = tasks or self.store.list(), self.roles(), today()
         index = tree.index_of(tasks)
         result = dict(perguntas=[], atrasadas=[], proximas=[], sem_prazo=[], paradas=[], aguardando=[],
-                      sem_size=[], sem_descricao=[], dependencias_pendentes=[])
+                      sem_size=[], sem_descricao=[], dependencias_pendentes=[], urgentes=[])
         for task in tasks:
             data, role = task["data"], roles.get(task["data"].get("coluna"))
             if data.get("tipo") == "pergunta":
@@ -288,6 +320,8 @@ class Tasks:
                 pending = [item for ref in data["dependencias"] if (item := dependencies.describe(ref, index, roles)).get("papel") != "concluido"]
                 if pending:
                     result["dependencias_pendentes"].append(dict(self.brief(task, index), dependencias=pending))
+            if data.get("prioridade") == 1:
+                result["urgentes"].append(data)
             if not data.get("size"):
                 result["sem_size"].append(self.brief(task, index))
             if not (data.get("descricao") or "").strip():
@@ -308,6 +342,7 @@ class Tasks:
                 age = day - datetime.datetime.fromisoformat(updated).date()
                 if age.days > stale_days:
                     result["paradas"].append(dict(self.brief(task, index), dias=age.days))
+        result["urgentes"] = [self.brief(dict(data=data), index) for data in sorted(result["urgentes"], key=priority_key)]
         for key in ("atrasadas", "proximas"):
             result[key].sort(key=lambda t: t["prazo"])
         result["aguardando"].sort(key=lambda t: -t["dias"])
