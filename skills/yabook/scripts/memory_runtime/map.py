@@ -116,21 +116,10 @@ def query_map(vault, query, includes=()):
     return dict(result, query=query, revision=digest(vault.snapshot()), manual=True)
 
 
-def serve(vault, port=8765, includes=(), tasks_config=None):
+def serve(vault, port=8765, includes=(), links=None):
+    """links: função opcional que devolve `origins` e `tasks_url` para o mapa; quem tem o Tasks a fornece."""
     def current_map():
-        from tasks_runtime.init import read_config
-        from tasks_runtime.memory_links import origins
-        from tasks_runtime.server import DEFAULT_PORT
-        from tasks_runtime.store import TaskStore
-        try:
-            cfg = read_config(tasks_config).get("tasks", {}) if tasks_config else {}
-            tasks_port = int(cfg.get("port", DEFAULT_PORT))
-            if cfg.get("root") and 0 < tasks_port < 65536:
-                return map_data(vault, includes, origins=origins(TaskStore(cfg["root"])),
-                                tasks_url=f"http://127.0.0.1:{tasks_port}/")
-        except (OSError, ValueError):
-            pass
-        return map_data(vault, includes)
+        return map_data(vault, includes, **(links() if links else {}))
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
