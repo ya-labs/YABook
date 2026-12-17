@@ -106,7 +106,7 @@ Hoje um colega só instala a partir do código.
 
 | Plugin | Para quem | Contém | Hooks |
 |---|---|---|---|
-| `yabook-memoria` | Equipe, desde o início | Consultar, aprender, revisar e sincronizar a base | Um aviso curto no início da sessão e o envio em segundo plano |
+| `yabook-memoria` | Equipe, desde o início | Consultar, aprender, revisar e sincronizar a base | Um aviso curto no início da sessão, a pista na hora do erro e o envio em segundo plano |
 | `yabook` (método) | Quem quer o fluxo de issue, branch e PR | Skill de desenvolvimento, planejamento, revisão e documentação | Nenhum |
 | `yabook-tasks` | Quem toca várias frentes | Quadro, horas, agentes, lembretes e captura das rodadas | Registro em segundo plano, sem texto para o agente durante as ferramentas |
 
@@ -130,6 +130,7 @@ dependência de outro, que é instalado junto
 | Conferir caminho e código da proposta da memória | Passar para a própria CLI | Quem grava deve validar |
 | Enviar o estado do Git a cada comando | Retirar | O agente consulta quando precisa |
 | Buscar memória a cada mensagem | Desligar por padrão | 2,4% de uso |
+| Buscar memória quando uma ferramenta falha | Função nova, no `yabook-memoria` ([#848](https://github.com/ya-labs/YABook/issues/848)) | Entrega o que a base já sabe antes de o agente repetir o erro |
 | Índice da memória no início da sessão | Manter, reduzido | Mostra o que existe e como buscar |
 | Publicar a memória | Já saiu do hook ([#817](https://github.com/ya-labs/YABook/issues/817)) | Envio em processo próprio |
 | Rodadas, horas e título do chat | Passar para o `yabook-tasks`, em segundo plano | O agente não precisa esperar nem ler |
@@ -184,6 +185,9 @@ travas, e o uso da pessoa não muda até a fase 3.
 | 0 | [#841](https://github.com/ya-labs/YABook/issues/841) | Retirar do contexto o estado do Git e as cobranças | [#839](https://github.com/ya-labs/YABook/issues/839) |
 | 0 | [#842](https://github.com/ya-labs/YABook/issues/842) | Fazer a publicação do plugin funcionar | Permissão do GitHub Actions |
 | 1 | [#843](https://github.com/ya-labs/YABook/issues/843) | Separar a memória em um plugin próprio | [#842](https://github.com/ya-labs/YABook/issues/842) |
+| 1 | [#848](https://github.com/ya-labs/YABook/issues/848) | Entregar a pista da memória na hora do erro | [#843](https://github.com/ya-labs/YABook/issues/843) |
+| 1 | [#849](https://github.com/ya-labs/YABook/issues/849) | Evitar que a busca esconda o registro certo | |
+| 1 | [#850](https://github.com/ya-labs/YABook/issues/850) | Apontar o registro existente ao gravar repetido | |
 | 1 | [#844](https://github.com/ya-labs/YABook/issues/844) | Definir como a equipe compartilha a memória | Decisão 3 |
 | 1 | [#845](https://github.com/ya-labs/YABook/issues/845) | Testar a memória separada com um colega | [#843](https://github.com/ya-labs/YABook/issues/843) e [#844](https://github.com/ya-labs/YABook/issues/844) |
 | 2 | [#846](https://github.com/ya-labs/YABook/issues/846) | Comparar a memória com as alternativas | Fase 1 |
