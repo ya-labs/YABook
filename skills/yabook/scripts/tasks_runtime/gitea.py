@@ -13,7 +13,10 @@ def _tea(args, *, timeout=20, stdin=None):
                                 errors="replace", timeout=timeout)
         if result.returncode:
             return None
-        return json.loads(result.stdout) if result.stdout.strip() else {}
+        body = json.loads(result.stdout) if result.stdout.strip() else {}
+        # O tea sai com código 0 também em 404 e 403; o erro vem só no corpo, com `message` e `url` da documentação.
+        failed = isinstance(body, dict) and "message" in body and set(body) <= {"message", "url", "errors"}
+        return None if failed else body
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
 
@@ -97,6 +100,19 @@ def size(item):
     return next(iter(sizes)) if len(sizes) == 1 else None
 
 
+def board_of(ref, boards):
+    """Quadro configurado para a issue: o do repositório vence o da organização, que vale para todos os repositórios dela."""
+    target = parse_issue(ref)
+    if not target:
+        return None
+    origin, repository, _ = target
+    boards = {key.rstrip("/"): value for key, value in (boards or {}).items()}
+    if own := boards.get(f"{origin}/{repository}"):
+        return own
+    shared = boards.get(f"{origin}/{repository.split('/')[0]}")
+    return dict(shared, organizacao=True) if shared else None
+
+
 def update_issue_metadata(ref, *, state=None, issue_size=None, project=None):
     target = parse_issue(ref)
     current = issue(ref) if target else None
@@ -133,9 +149,14 @@ def update_issue_metadata(ref, *, state=None, issue_size=None, project=None):
             project_id, column_id = project["id"], project["colunas"][state]
             if type(project_id) is not int or type(column_id) is not int or min(project_id, column_id) < 1:
                 raise ValueError("Configure IDs inteiros positivos para projeto e coluna no Gitea.")
-            project_path = f"{repo_path}/projects/{project_id}"
+            owner = repository.split("/")[0]
+            shared = project.get("organizacao")
+            project_path = f"/orgs/{owner}/projects/{project_id}" if shared else f"{repo_path}/projects/{project_id}"
             if request(origin, f"{project_path}/columns/{column_id}") is None:
-                return dict(etiquetas=wanted, quadro="api_indisponivel")
+                place = f"da organização {owner}" if shared else f"do repositório {repository}"
+                return dict(etiquetas=wanted, quadro="api_indisponivel", aviso=(
+                    f"Etiquetas aplicadas ({', '.join(wanted)}), mas a coluna {column_id} do projeto {project_id} {place} "
+                    "não foi encontrada. Confira id, colunas e organizacao no mapeamento do Gitea e o acesso do login do tea."))
             issue_id = int(current["id"])
             assigned = request(origin, f"{project_path}/columns/{column_id}/issues/{issue_id}", method="POST")
             if assigned is None:
