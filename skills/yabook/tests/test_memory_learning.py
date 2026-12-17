@@ -136,11 +136,76 @@ class LearningTest(unittest.TestCase):
         self.run_learning()
         payload = copy.deepcopy(self.payload)
         payload["changes"][0]["id"] = "R-duplicate"
+        self.assertEqual(self.run_learning(payload)["status"], "similar_found")
+        payload["learning"]["distinct"] = ["R-sync"]
         self.assertEqual(self.run_learning(payload)["status"], "pending_review")
         payload["changes"][0]["value"]["content"] = "Conhecimento externo"
         payload["changes"][0]["value"]["origin"] = dict(vault_id="other-vault", id="external", revision=1)
         self.assertEqual(self.run_learning(payload)["status"], "pending_review")
         self.assertNotIn("R-duplicate", self.vault.snapshot()["records"])
+
+    def record(self, identifier, title, triggers, keywords, content="Arquivo gerado sem marca de ordem de bytes."):
+        payload = copy.deepcopy(self.payload)
+        payload["changes"][0]["id"] = identifier
+        payload["changes"][0]["value"].update(title=title, triggers=triggers, keywords=keywords, content=content)
+        return payload
+
+    def export_record(self):
+        self.assertEqual(self.run_learning(self.record(
+            "R-csv-acentos", "Exportação CSV de vendas grava acentos quebrados: arquivo sai em UTF-8 sem BOM",
+            ["planilha abre com acentos quebrados", "csv de vendas com caracteres estranhos"],
+            ["exporta_vendas.py", "CSV", "UTF-8", "BOM", "planilha"]))["status"], "memory_updated")
+
+    def test_same_subject_in_other_words_points_to_existing_without_writing(self):
+        self.export_record()
+        baseline = self.vault.snapshot()
+        repeated = self.record("R-csv-bom", "exporta_vendas.py: planilha mostra acentos quebrados porque o CSV não tem BOM",
+                               ["acentos quebrados ao abrir o csv na planilha"], ["exporta_vendas.py", "CSV", "BOM", "UTF-8"],
+                               content="O CSV de vendas precisa de BOM para a planilha reconhecer UTF-8.")
+        result = self.run_learning(repeated)
+        self.assertEqual((result["status"], result["changed"]), ("similar_found", False))
+        match = result["similar"][0]
+        self.assertEqual((match["id"], match["matches"][0]["id"]), ("R-csv-bom", "R-csv-acentos"))
+        self.assertTrue(match["matches"][0]["title"].startswith("Exportação CSV de vendas"))
+        self.assertIn("learning.distinct", result["next"])
+        self.assertEqual(self.vault.snapshot(), baseline)
+        self.assertFalse(any(item["kind"] == "pending_proposal" for item in self.vault.review()))
+        # Atualizar o existente é o caminho do mesmo assunto: registro já gravado não é comparado.
+        update = self.record("R-csv-acentos", baseline["records"]["R-csv-acentos"]["title"],
+                             baseline["records"]["R-csv-acentos"]["triggers"] + ["acentos quebrados ao abrir o csv na planilha"],
+                             baseline["records"]["R-csv-acentos"]["keywords"],
+                             content="Arquivo gerado sem BOM; a planilha só reconhece UTF-8 com a marca.")
+        self.assertEqual(self.run_learning(update)["status"], "memory_updated")
+        self.assertEqual(sorted(self.vault.snapshot()["records"]), ["R-csv-acentos"])
+
+    def test_other_subject_with_common_terms_is_written(self):
+        self.export_record()
+        other = self.record("R-csv-filtro", "Exportação CSV de vendas ignora o filtro de data",
+                            ["csv de vendas traz meses fora do período"], ["exporta_vendas.py", "filtro de data"],
+                            content="A consulta da exportação não aplica a data final.")
+        self.assertEqual(self.run_learning(other)["status"], "memory_updated")
+
+    def test_distinct_confirms_other_subject_and_stays_in_history(self):
+        self.export_record()
+        other = self.record("R-csv-importa", "Importação CSV de vendas recusa acentos: arquivo precisa vir em UTF-8 sem BOM",
+                            ["importar planilha com acentos dá erro"], ["importa_vendas.py", "CSV", "UTF-8", "BOM", "planilha"],
+                            content="O importador lê UTF-8 e recusa o BOM no início do arquivo.")
+        self.assertEqual(self.run_learning(other)["status"], "similar_found")
+        other["learning"]["distinct"] = ["R-csv-acentos"]
+        self.assertEqual(self.run_learning(other)["status"], "memory_updated")
+        self.assertEqual(recent(self.vault)[0]["assessment"]["learning"]["distinct"], ["R-csv-acentos"])
+        other["learning"]["distinct"] = "R-csv-acentos"
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            self.run_learning(other)
+
+    def test_record_superseded_in_the_same_batch_is_not_similar(self):
+        self.export_record()
+        replacement = self.record("R-csv-bom", "exporta_vendas.py: planilha mostra acentos quebrados porque o CSV não tem BOM",
+                                  ["acentos quebrados ao abrir o csv na planilha"], ["exporta_vendas.py", "CSV", "BOM", "UTF-8"],
+                                  content="O CSV de vendas precisa de BOM para a planilha reconhecer UTF-8.")
+        old = {k: v for k, v in self.vault.snapshot()["records"]["R-csv-acentos"].items() if k not in ("id", "revision", "origin")}
+        replacement["changes"].append(dict(collection="records", id="R-csv-acentos", value=dict(old, state="superseded")))
+        self.assertEqual(self.run_learning(replacement)["status"], "memory_updated")
 
     def test_preferences_require_user_statement_and_explicit_authority(self):
         payload = copy.deepcopy(self.payload)
@@ -204,7 +269,8 @@ class LearningTest(unittest.TestCase):
         self.assertEqual((first["status"], first["publication"]["status"]), ("memory_updated", "pending_commit"))
         payload = copy.deepcopy(self.payload)
         payload["changes"][0]["id"] = "R-second"
-        payload["changes"][0]["value"]["content"] = "Outra responsabilidade comprovada"
+        payload["changes"][0]["value"].update(title="Fila de envio", content="Outra responsabilidade comprovada",
+                                              triggers=["pedido fica parado na fila de envio"])
         second = self.run_learning(payload)
         self.assertEqual(second["publication"]["status"], "pending_commit")
         lock.unlink()

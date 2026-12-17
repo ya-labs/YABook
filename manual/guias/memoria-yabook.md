@@ -737,9 +737,14 @@ python3 "$SCRIPT" --root "$BASE" recent --limit 10
 python3 "$SCRIPT" --root "$BASE" learning-policy --mode automatic
 ```
 
-`learn` retorna `memory_updated`, `unchanged` ou `pending_review` e não despeja o
-snapshot na conversa. `learning.source` é `development` ou `user_statement`;
-`learning.conflicts` é a lista resultante da comparação com conhecimento existente.
+`learn` retorna `memory_updated`, `unchanged`, `pending_review` ou `similar_found`
+e não despeja o snapshot na conversa. `learning.source` é `development` ou
+`user_statement`; `learning.conflicts` é a lista resultante da comparação com
+conhecimento existente. `similar_found` aparece quando um registro novo repete
+título, gatilhos e palavras-chave de um registro vigente: nada é gravado e `similar`
+traz ID e título do parecido. Se for o mesmo assunto, atualize o registro existente
+pelo ID dele; se for outro, repita o lote com `learning.distinct` listando os IDs
+apontados.
 `--config`/`YABOOK_CONFIG` seleciona a configuração local; não usar outra política
 para contornar a configuração da sessão.
 
