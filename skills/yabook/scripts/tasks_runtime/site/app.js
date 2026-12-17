@@ -454,8 +454,7 @@ function card(task, options = {}) {
   const demand = cardCode(task, tasks, "demanda");
   const deadline = CLOSED.includes(task.papel) ? null : task.prazo;
   const remaining = deadline ? daysUntil(deadline) : null;
-  return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "")
-    + (task.prioridade === 1 && !CLOSED.includes(task.papel) ? " card-p1" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
+  return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
     title: [task.titulo, task.descricao, changeText(changeStamp(task))].filter(Boolean).join("\n\n"),
     draggable: editable ? "true" : null,
     ondragstart: editable ? (e) => { app.dragId = task.id; e.dataTransfer.setData("text/plain", task.id); e.dataTransfer.effectAllowed = "move"; e.currentTarget.classList.add("arrastando"); } : null,
@@ -1964,14 +1963,12 @@ function byRecent(a, b) {
   return ((changeStamp(b) ?? -Infinity) - (changeStamp(a) ?? -Infinity)) || byOrder(a, b);
 }
 
-// Mesma ordem de `priority_key` (commands.py): prioridade, prazo, Size e mais antiga; o que falta vai para o fim.
+// Mesma ordem de `priority_key` (commands.py): prioridade e última alteração; sem prioridade vai para o fim.
 function byPriority(a, b) {
-  const key = (t) => [t.prioridade || 9, t.prazo || "9999", Number(t.size) || 9, t.criada || "9999", t.id];
-  const left = key(a), right = key(b), i = left.findIndex((value, index) => value !== right[index]);
-  return i < 0 ? 0 : left[i] < right[i] ? -1 : 1;
+  return (a.prioridade || 9) - (b.prioridade || 9) || byRecent(a, b);
 }
 
-const BOARD_ORDERS = [["recentes", "Última alteração"], ["prioridade", "Ordem por prioridade"], ["manual", "Ordem manual"]];
+const BOARD_ORDERS = [["recentes", "Ordenar: última alteração"], ["prioridade", "Ordenar: prioridade"], ["manual", "Ordenar: manual"]];
 
 function boardOrder(a, b) {
   const order = pref("quadro.ordem", "recentes");
@@ -2761,7 +2758,7 @@ const VIEWS = {
         h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
             .map(([value, text]) => h("option", { value, selected: value === waitingFilter }, text))),
-        h("select", { "aria-label": "Ordenar cards", title: "Prioridade: P1 primeiro, depois prazo, menor tamanho e mais antiga. Para reordenar na coluna, use Ordem manual.",
+        h("select", { "aria-label": "Ordenar cards", title: "Prioridade: P1 primeiro e, em cada prioridade, a última alteração. Para reordenar na coluna, use Ordenar: manual.",
           onchange: (e) => { setPref("quadro.ordem", e.target.value); render(); } },
           BOARD_ORDERS.map(([value, text]) =>
             h("option", { value, selected: pref("quadro.ordem", "recentes") === value }, text))),
@@ -4212,7 +4209,7 @@ function dropCard(event, columnId, cards) {
   const ordered = [...others.slice(0, position), { id }, ...others.slice(position)];
   if (pref("quadro.ordem", "recentes") !== "manual") {
     if (moving.coluna === columnId) {
-      if (!ordered.every((t, i) => t.id === cards[i]?.id)) announce("Para reordenar na coluna, selecione Ordem manual.");
+      if (!ordered.every((t, i) => t.id === cards[i]?.id)) announce("Para reordenar na coluna, selecione Ordenar: manual.");
       return;
     }
     draftTask(id, { coluna: columnId });

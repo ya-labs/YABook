@@ -139,7 +139,7 @@ def build_parser():
     search.add_argument("--limit", type=int, default=20)
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
-    queue = sub.add_parser("fila", help="Próximas tarefas a começar: prioridade, prazo, Size e mais antiga")
+    queue = sub.add_parser("fila", help="Próximas tarefas a começar: prioridade e última alteração")
     queue.add_argument("--limit", type=int, default=5)
     queue.add_argument("--recorte", choices=["trabalho", "pessoal"])
     review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
