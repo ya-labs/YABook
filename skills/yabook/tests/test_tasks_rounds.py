@@ -322,6 +322,40 @@ class RoundsTest(unittest.TestCase):
         self.tasks.edit(self.task, dict(aguardando=""))
         self.assertEqual(self._state(done)[:2], ("terminou", None))
 
+    def test_claude_chat_lists_recent_subagents_by_state(self):
+        path = self.base / "claude.jsonl"
+        path.write_text(claude_line("assistant", ANSWER), encoding="utf-8")
+        folder = self.base / "claude" / "subagents"
+        folder.mkdir(parents=True)
+
+        def add(name, minutes, content, stop="tool_use", meta=None):
+            lines = [dict(type="assistant", message=dict(stop_reason=stop, content=content)),
+                     dict(type="attachment", attachment=dict(type="hook_success"))]
+            file = folder / ("agent-%s.jsonl" % name)
+            file.write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+            info = file.with_suffix(".meta.json")
+            info.write_text(json.dumps(meta or dict(description=name, model="opus")), encoding="utf-8")
+            moment = (WHEN - datetime.timedelta(minutes=minutes)).timestamp()
+            os.utime(file, (moment, moment)); os.utime(info, (moment - 60, moment - 60))
+
+        tool = [dict(type="tool_use", name="Bash")]
+        add("trabalhando", 14, tool)
+        add("entregou", 1, [dict(type="tool_use", name="SubagentHandback")])
+        add("respondeu", 5, [dict(type="text", text="Pronto.")], stop="end_turn", meta=dict(agentType="Explore"))
+        add("interrompido", 16, tool)
+        add("antigo", 121, tool)
+        (folder / "agent-sem-meta.jsonl").write_text("{}", encoding="utf-8")
+        rounds.record(self.store, "casa", self.task, "claude", "chat", str(path), ANSWER, WHEN)
+        rounds.record(self.store, "casa", self.task, "codex", "outro", str(path), ANSWER, WHEN)
+        chats = {chat["agente"]: chat for chat in rounds.chats(self.store, WHEN)}
+        found = chats["claude"]["subagentes"]
+        self.assertEqual([(item["id"], item["estado"]) for item in found],
+                         [("trabalhando", "trabalhando"), ("entregou", "terminou"), ("respondeu", "terminou"), ("interrompido", "parado")])
+        self.assertEqual(found[2]["descricao"], "Explore")
+        self.assertEqual(rounds._moment(found[0]["desde"]), WHEN - datetime.timedelta(minutes=15))
+        self.assertEqual(chats["claude"]["estado"], "terminou")
+        self.assertEqual(chats["codex"]["subagentes"], [])
+
     def test_codex_turn_ended_by_usage_limit_waits_until_a_new_attempt(self):
         path = self.base / "codex.jsonl"
 
