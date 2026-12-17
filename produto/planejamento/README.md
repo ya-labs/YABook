@@ -10,6 +10,7 @@ YABook. Andamento, responsáveis e bloqueios continuam no GitHub.
 - [YABook Tasks — V1](yabook-tasks.md)
 - [Métricas do YABook](metricas.md)
 - [Agentes YABook e fluxo dinâmico do Tasks](agentes-yabook.md)
+- [YABook para uso pela equipe](yabook-para-equipe.md)
 
 ## Roadmap
 
@@ -26,3 +27,4 @@ YABook. Andamento, responsáveis e bloqueios continuam no GitHub.
 - [2026-12-08 — Ajustes e pesquisa externa](../sessoes/2026-12-08-ciclo-de-pesquisa-externa.md)
 - [2026-12-11 — Métricas do YABook](../sessoes/2026-12-11-metricas-do-yabook.md)
 - [2026-12-13 — Agentes YABook](../sessoes/2026-12-13-agentes-yabook.md)
+- [2026-12-17 — YABook para uso pela equipe](../sessoes/2026-12-17-yabook-para-equipe.md)
