@@ -357,6 +357,11 @@ os novos hooks. Use `remote` quando a origem desejada for a branch principal ofi
 ela precisa conter o plugin completo. Outros agentes podem usar o adaptador de
 diretório gerenciado descrito abaixo.
 
+No Codex, cada versão tem sua própria pasta, e o host apaga a anterior. O sync deixa
+no lugar dela um atalho para a versão nova, para que o hook e as travas continuem
+ativos nas sessões já abertas. Se o resultado trouxer `version_paths_failed`, reinicie
+o Codex: nessas sessões o hook fica parado até lá.
+
 Para Kilo, o sync usa `--adapter kilo` e o diretório de plugins do Kilo como
 `--installed`; veja [sync do plugin](../../skills/yabook/references/sync.md).
 

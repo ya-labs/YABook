@@ -12,6 +12,51 @@ def run_host(arguments):
                    capture_output=True, text=True, encoding="utf-8")
 
 
+VERSION = re.compile(r"\d+(?:\.\d+)+")
+ALIAS_LIMIT = 10
+
+
+def _is_alias(path):
+    """Link simbólico ou junção do Windows, que `is_symlink` não reconhece."""
+    return path.is_symlink() or (path.exists() and path.resolve() != path.parent.resolve() / path.name)
+
+
+def version_aliases(installed):
+    """Versões cujo caminho uma sessão aberta ainda pode usar: a instalada e os atalhos de syncs anteriores."""
+    names = {path.name for path in installed.parent.iterdir() if _is_alias(path)} if installed.parent.is_dir() else set()
+    return {name for name in names | {installed.name} if VERSION.fullmatch(name)}
+
+
+def _link_directory(target, link):
+    try:
+        os.symlink(target.name, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi  # sem privilégio de link simbólico, a junção serve
+        _winapi.CreateJunction(str(target), str(link))
+
+
+def keep_version_paths(target, names):
+    """Aponta os caminhos das versões anteriores para a instalada (#808).
+
+    O host apaga a pasta da versão antiga, e a sessão aberta perderia o hook até reiniciar. O atalho não pode ser
+    cópia: o Codex escolhe a pasta real de maior versão como ativa e ignora atalhos.
+    """
+    kept, failed = [], []
+    recent = sorted(names - {target.name}, key=lambda name: [int(part) for part in name.split(".")])[-ALIAS_LIMIT:]
+    for name in recent:
+        link = target.with_name(name)
+        try:
+            if _is_alias(link):
+                link.unlink()
+            _link_directory(target, link)
+            kept.append(name)
+        except OSError:
+            failed.append(name)
+    return dict(version_paths=kept, version_paths_failed=failed)
+
+
 def sync_codex(source, installed, home, apply=False, runner=run_host):
     source, installed, home = map(lambda p: Path(p).expanduser().resolve(), (source, installed, home))
     report = compare(source, installed)
@@ -59,6 +104,7 @@ def sync_codex(source, installed, home, apply=False, runner=run_host):
         raise
     selector = "yabook@" + registration["marketplace"]
     touched = False
+    aliases = version_aliases(installed)
     try:
         if was_installed:
             touched = True
@@ -77,6 +123,7 @@ def sync_codex(source, installed, home, apply=False, runner=run_host):
                 runner(["add", selector])
                 if compare(old_root, installed, previous=True)["status"] != "synchronized":
                     raise ValueError("Pacote anterior não foi recuperado")
+                keep_version_paths(installed, aliases)
             except Exception as rollback_error:
                 raise RuntimeError("Atualização falhou e recuperação pelo host falhou; origem anterior preservada") from rollback_error
         raise RuntimeError("Atualização falhou; origem anterior restaurada" if old_entry else
@@ -85,6 +132,7 @@ def sync_codex(source, installed, home, apply=False, runner=run_host):
                   restart_required=True, comparison=final,
                   hook_review_notice=("Esta atualização pode exigir nova revisão dos hooks. "
                                       "Confira Configurações > Hooks no Desktop ou /hooks no CLI."))
+    report.update(keep_version_paths(target, aliases))
     # Mantém o pacote ativo e o anterior imediato, usado na recuperação; os demais saem.
     keep = {candidate.name} | ({old_root.name} if old_root else set())
     report.update(prune(candidate.parent, keep, lambda name: re.fullmatch(r"[0-9a-f]{16}", name)))

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import host_codex
 from memory_runtime.core import read_json, write_json
 from plugin_sync import compare, sync_codex, validate_package
 from yabook_plugin import build, fingerprint, register_codex
@@ -132,6 +133,44 @@ class PluginSyncTest(unittest.TestCase):
         self.assertEqual((result["pruned"], result["prune_failed"]), ([older.name], []))
         self.assertEqual(sorted(p.name for p in self.old.parent.iterdir()),
                          sorted([active.name, self.old.name, foreign.name]))
+
+    def test_open_sessions_keep_the_hook_path_of_previous_versions(self):
+        cache = self.home / "versions"
+        hook = "skills/yabook/scripts/yabook_hook.py"
+        installed = cache / "0.9.0"
+        for number, version in enumerate(("0.9.0", "0.10.0", "0.11.0")):
+            target = cache / version
+            names = host_codex.version_aliases(installed) if number else set()
+            shutil.rmtree(cache, ignore_errors=True)  # `codex plugin remove` apaga a pasta inteira
+            shutil.copytree(self.source, target)
+            report = host_codex.keep_version_paths(target, names)
+            installed = target
+        self.assertEqual(report, dict(version_paths=["0.9.0", "0.10.0"], version_paths_failed=[]))
+        for version in ("0.9.0", "0.10.0"):
+            self.assertTrue((cache / version).is_symlink())
+            self.assertEqual((cache / version / hook).resolve(), (target / hook).resolve())
+        self.assertEqual([p.name for p in cache.iterdir() if not host_codex._is_alias(p)], ["0.11.0"])
+        # Voltar a uma versão que virou atalho não deixa atalho apontando para si mesmo.
+        self.assertNotIn("0.11.0", host_codex.keep_version_paths(target, {"0.11.0", "0.9.0"})["version_paths"])
+
+    def test_previous_paths_have_a_limit_and_never_replace_a_real_folder(self):
+        cache = self.home / "versions"
+        target = cache / "1.0.0"
+        shutil.copytree(self.source, target)
+        (cache / "0.50.0").mkdir()
+        names = {"0.%d.0" % number for number in range(1, 13)} | {"0.50.0", "outra-pasta"}
+        report = host_codex.keep_version_paths(target, {name for name in names if host_codex.VERSION.fullmatch(name)})
+        self.assertEqual(report["version_paths"], ["0.%d.0" % number for number in range(4, 13)])
+        self.assertEqual(report["version_paths_failed"], ["0.50.0"])
+        self.assertFalse((cache / "0.50.0").is_symlink())
+
+    def test_failed_previous_path_is_reported_without_undoing_the_update(self):
+        (self.home / "0.1.0").symlink_to(self.installed.name)
+        self.change()
+        with patch("host_codex._link_directory", side_effect=OSError("sem permissão")):
+            result = sync_codex(self.source, self.installed, self.home, True, self.host)
+        self.assertEqual((result["status"], result["version_paths_failed"]), ("updated", ["0.1.0"]))
+        self.assertEqual(compare(self.source, self.installed)["status"], "synchronized")
 
     def test_package_in_use_stays_and_is_reported(self):
         older = self.old_package()
