@@ -7,7 +7,6 @@ on:
     # `edited`: corrigir só o corpo do PR roda de novo a conferência da Prova real.
     types: [opened, synchronize, reopened, edited]
   # A matriz completa roda todo dia (06:00 em Brasília) e sob demanda; o PR já testou o que entra na main.
-  # O release-please dispara por workflow_dispatch no PR de release, que o token padrão não dispara como PR.
   schedule:
     - cron: "0 9 * * *"
   workflow_dispatch:
@@ -72,8 +71,8 @@ jobs:
         uses: actions/checkout@v7
 
       # Mudança de comportamento (#748): o PR traz o comando rodado na máquina real e o resultado observado.
-      # Fica no job exigido pela main; o PR de release-please roda por workflow_dispatch e não passa aqui.
-      - if: github.event_name == 'pull_request' && env.SCRIPTS == 'true' && !startsWith(github.head_ref, 'release-please--')
+      # Fica no job exigido pela main.
+      - if: github.event_name == 'pull_request' && env.SCRIPTS == 'true'
         name: Prova real no PR
         run: python3 .github/scripts/prova_real.py
 

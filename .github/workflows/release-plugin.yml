@@ -1,0 +1,35 @@
+name: Release do plugin
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-plugin
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # as notas partem da tag da versão anterior
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: 3.x
+
+      # Sem versão nova nos manifestos, termina sem publicar nada.
+      - name: Publicar a versão dos manifestos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git  # o push do branch `plugins` sai de outro repositório local
+          python3 .github/scripts/publicar_plugin.py

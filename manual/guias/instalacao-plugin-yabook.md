@@ -120,7 +120,19 @@ e [hooks do Codex](https://developers.openai.com/codex/hooks).
 
 ## 3. Carregar no Claude Code
 
-Para testar a instalação local em uma nova sessão:
+Para instalar a versão publicada, sem checkout:
+
+```bash
+claude plugin marketplace add ya-labs/YABook#plugins
+claude plugin install yabook@ya-labs
+```
+
+Para atualizar, rode `claude plugin marketplace update ya-labs` e
+`claude plugin update yabook@ya-labs`. Abra uma sessão nova depois de instalar ou atualizar.
+Quem já usa a cópia local (`yabook@yabook-local`) deve manter só uma das duas, para os hooks
+não rodarem em dobro.
+
+Para testar um pacote local em uma nova sessão:
 
 ```bash
 claude --plugin-dir "$HOME/.local/share/yabook/plugins/0.2.0"
