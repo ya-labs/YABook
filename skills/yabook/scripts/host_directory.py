@@ -22,7 +22,8 @@ def sync_directory(source, installed, apply=False):
             raise ValueError("Destino não gerenciado pelo YABook; preserve a instalação do host")
         extras = set(p.name for p in installed.iterdir()) - {
             # plugin.json na raiz vem de instalações anteriores ao manifesto legado.
-            "plugin.json", ".codex-plugin", "assets", "hooks", ".claude-plugin", "output-styles", "skills", MARKER}
+            "plugin.json", ".codex-plugin", "assets", "hooks", ".claude-plugin",
+            "output-styles", "skills", "kilo", MARKER}
         if extras or set(p.name for p in (installed / "skills").iterdir()) - {"yabook"}:
             raise ValueError("Destino contém arquivos independentes; não substituir")
     report = compare(source, installed)
