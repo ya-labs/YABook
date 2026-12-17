@@ -194,23 +194,27 @@ def mark_memory_use(state, session, event):
         message = event.get("last_assistant_message", "")
         found = usage.used_by_signal(message, items, actions, calls)
         signals = {signal: list(found.values()).count(signal) for signal in usage.SIGNALS if signal in found.values()}
-        linked = link_used_memories(found, items, event)
+        linked = link_used_memories(found, items, session.path.stem)
         record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals,
                      vinculados=linked)
     except Exception:  # Medição nunca bloqueia o fim do turno.
         pass
 
 
-def link_used_memories(found, items, event):
-    """Vincula ao card ativo as referências de memória efetivamente usadas no turno."""
-    if not found:
+def link_used_memories(found, items, session):
+    """Vincula ao card ativo as referências de memória efetivamente usadas no turno.
+
+    session: a mesma chave do estado da sessão que o hook passa ao Tasks (nome do arquivo, não o id do host)."""
+    cfg = config()
+    # memory_root fica na raiz da configuração; sem Tasks configurado, o código do Tasks nem é carregado.
+    if not found or not cfg.get("tasks") or not cfg.get("memory_root"):
         return 0
     try:
         from tasks_runtime import capture, memory_links
-        store, cfg = tasks_store()
-        if store is None or not cfg.get("memory_root"):
+        store, _ = capture.open_store(cfg)
+        if store is None:
             return 0
-        task = capture.active(store, event.get("session_id", ""))
+        task = capture.active(store, session)
         if not task or not store.exists(task):
             return 0
         linked = 0
