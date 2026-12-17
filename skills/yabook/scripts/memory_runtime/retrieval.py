@@ -16,6 +16,11 @@ STRONG_FIELDS = ("title", "triggers", "aliases", "keywords")
 WEAK_SHARE = 0.6  # fração da melhor nota abaixo da qual a correspondência direta sai
 TOPIC_SHARE = 0.5  # membros de assunto que casou têm um pouco mais de margem
 STRONG_SHARE = 0.75  # parcela dos termos da consulta exigida fora do projeto
+DIRECT = 8  # correspondências diretas que disputam a ordem
+SUBJECT_POOL = 16  # com nome técnico na consulta, candidatos ao assunto do restante da frase
+SUBJECT_MIN = 4  # nota mínima do restante da frase para ocupar a vaga do assunto
+SHORT_WORDS = 12  # mensagem curta pode depender do contexto recente
+CLUE_MIN = 4  # força abaixo da qual pistas de mensagem curta não valem sem o contexto
 
 
 def delivery_key(entry):
@@ -53,11 +58,12 @@ def strong_match(entry, query):
     return found >= min(4, max(2, math.ceil(len(wanted) * STRONG_SHARE)))
 
 
-def quality(entry, query):
+def quality(entry, query, informative=False):
     """Força da correspondência com o problema descrito: nome técnico exato e frase de gatilho
-    contida na pergunta pesam mais; depois termo em título, gatilho ou apelido; por último, conteúdo."""
+    contida na pergunta pesam mais; depois termo em título, gatilho ou apelido; por último, conteúdo.
+    informative: ignora letra solta e número curto, que casam com quase tudo."""
     import re
-    from .search import STOPWORDS, fold, identifiers
+    from .search import STOPWORDS, fold, identifiers, trivial
     def words(value):
         return fold(" ".join(map(str, value)) if isinstance(value, list) else str(value or ""))
     strong = " ".join(words(entry.get(field)) for field in STRONG_FIELDS)
@@ -66,6 +72,7 @@ def quality(entry, query):
     score = sum(5 for name in identifiers(query) if fold(name) in strong + " " + body)
     score += sum(3 for trigger in entry.get("triggers", []) if len(trigger) > 8 and fold(trigger) in question)
     for term in {fold(t) for t in re.findall(r"[\w-]+", query) if t.casefold() not in STOPWORDS}:
+        if informative and trivial(term): continue
         pattern = r"\b" + re.escape(term) + r"\b"
         score += 2 if re.search(pattern, strong) else 1 if re.search(pattern, body) else 0
     return score
@@ -90,7 +97,8 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
              excerpt=None, other=0, floor=0, authority=0.0, usage=None):
     """excerpt limita content/application por item (pistas do hook); show/retrieve aprofundam.
     other: quantos registros de outros projetos podem entrar, marcados com a origem.
-    floor: nota mínima da melhor correspondência; abaixo dela nada é entregue (injetar nada é válido).
+    floor: força mínima (melhor nota sem letra solta nem número curto); abaixo dela nada é entregue.
+    O resultado traz essa força em `strength`, para o hook decidir se busca com o contexto recente.
     authority/usage: peso do multiplicador de autoridade e dias de uso por id (#599); peso 0 é neutro."""
     if not 512 <= budget <= 100000: raise ValueError("Orçamento inválido")
     if evidence and not experiences: raise ValueError("Evidências exigem nível de experiência")
@@ -98,11 +106,14 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
     by_key = {key(e): e for e in entries}
     # A busca devolve resultados completos (com evidências); com o orçamento das pistas
     # caberia só o primeiro candidato. O corte final por orçamento é feito abaixo.
+    import re
     from .authority import factor
+    from .search import STOPWORDS, fold, identifiers, remainder, text, trivial
     weighted = dict(authority=authority, usage=usage)
     topics = search(vault, query, includes, budget=SEARCH_BUDGET, level="index", model=model, expand=False, **weighted)
+    names = [fold(n) for n in identifiers(query)]
     knowledge = search(vault, query, includes, budget=SEARCH_BUDGET, level="knowledge", model=model, expand=False,
-                       **weighted)
+                       limit=SUBJECT_POOL if names else DIRECT, **weighted)
     # Só o que casou com a consulta, na ordem da busca. Entidade não tem conteúdo:
     # vale pelos registros que a citam. Perfil já chega no início da sessão.
     order = []
@@ -112,7 +123,7 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
             order.append(identifier)
     # Correspondências diretas em ordem de força; as bem abaixo da melhor não completam a lista.
     direct = []
-    for rank, entry in enumerate(knowledge["results"]):
+    for rank, entry in enumerate(knowledge["results"][:DIRECT]):
         full = by_key.get(key(entry), entry)
         if entry["collection"] == "entities":
             citing = [e for e in entries if e["collection"] == "records" and entry["id"] in e.get("entities", [])
@@ -130,14 +141,31 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
                 by_key[key(entry)] = entry; foreign.append(key(entry))
                 direct.append((score, len(direct), key(entry)))
     best = max((score for score, _, _ in direct), default=0)
-    # Assunto que casou por apelido ou gatilho é correspondência forte, mesmo com nota baixa nos registros.
-    muted = bool(floor) and best < floor and not any(e["collection"] == "groups" for e in topics["results"])
-    if authority:  # o piso usa a nota bruta; a ordem e o corte relativo usam a nota com autoridade
+    # Força: a melhor nota sem letra solta e número curto. "1 - pode. 2 - pode" casava pelos números.
+    strength = max((quality(by_key.get(identifier, {}), query, informative=True) for _, _, identifier in direct), default=0)
+    # Assunto que casou por apelido ou gatilho é correspondência forte, mesmo com nota baixa nos registros;
+    # consulta só de letras soltas e números curtos não casa assunto nenhum.
+    informative = any(not trivial(fold(t)) for t in re.findall(r"[\w-]+", query) if t.casefold() not in STOPWORDS)
+    muted = bool(floor) and strength < floor and not (informative and any(e["collection"] == "groups" for e in topics["results"]))
+    if authority:  # o piso usa a força, sem autoridade; a ordem e o corte relativo usam a nota com autoridade
         direct = [(score * factor(by_key.get(identifier, {}), authority, usage), rank, identifier)
                   for score, rank, identifier in direct]
         best = max((score for score, _, _ in direct), default=0)
     for score, _, identifier in sorted(direct, key=lambda item: (-item[0], item[1])):
         if not muted and score >= best * WEAK_SHARE: add(identifier)
+    # O nome de um fonte soma muito na nota e o corte relativo escondia o assunto do resto da frase:
+    # a melhor correspondência do restante, se relevante, fica logo após a primeira.
+    if names and not muted:
+        rest = remainder(query)
+        subject = []
+        for rank, entry in enumerate(knowledge["results"]):
+            full = by_key.get(key(entry))
+            if full and full["collection"] == "records" and kind(full) != "profile" \
+                    and not any(name in fold(text(full)) for name in names):
+                score = quality(full, rest, informative=True)
+                if score >= SUBJECT_MIN: subject.append((score, rank, key(full)))
+        if subject and not any(identifier in order for _, _, identifier in subject):
+            order.insert(1, min(subject, key=lambda item: (-item[0], item[1]))[2])
     # Assunto que casou (apelido, gatilho) vale pelos seus registros, em número limitado.
     for found in (e for e in topics["results"] if e["collection"] == "groups" and not muted):
         group = by_key.get(key(found), found)  # resultado da busca vem sem a lista de membros
@@ -198,9 +226,21 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
     fresh = [e for e in items if not covered(delivered, e, "index" if e["collection"] == "groups" else level)]
     # A consulta volta resumida: o prompt inteiro (ex.: texto colado) estourava o orçamento.
     return bounded(dict(revision=digest(vault.snapshot()), query=clip(query, QUERY_CHARS),
-                        degraded=topics["degraded"] or knowledge["degraded"],
+                        degraded=topics["degraded"] or knowledge["degraded"], strength=strength,
                         already_delivered=len(items) - len(fresh),
                         # Conhecimento ocupa o orçamento antes do índice de assuntos.
                         knowledge=[content(e) for e in fresh if e["collection"] in ("records", "entities")],
                         topics=compact((e for e in fresh if e["collection"] == "groups"), summary=200),
                         experiences=[content(e) for e in fresh if e["collection"] == "episodes" and experiences]), budget)
+
+
+def with_recent(prompt, result, recent, again):
+    """Mensagem curta com pistas fracas refaz a busca somando o contexto recente: decide a força
+    (`strength`), não a quantidade, porque três pistas sem relação também barravam a nova busca.
+    again(consulta) repete o `retrieve` com as mesmas opções. Devolve (resultado, usou_contexto)."""
+    if not recent or len(prompt.split()) > SHORT_WORDS or result.get("strength", 0) >= CLUE_MIN:
+        return result, False
+    retry = again(prompt + "\n" + recent)
+    if retry["knowledge"] or (retry["already_delivered"] and not result["knowledge"]):
+        return retry, True
+    return result, False
