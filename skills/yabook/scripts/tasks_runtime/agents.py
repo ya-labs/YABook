@@ -70,16 +70,16 @@ def by_key(store, key):
 
 def sheet(store, key, now=None):
     """Ficha do agente para o quadro (#738): o contexto do `retomar`, os chats com o aviso de uso
-    concorrente e os lembretes `agente:$n` ainda não concluídos."""
+    concorrente e os lembretes do agente que já valem e ainda não foram concluídos."""
     from . import reminders
     data = by_key(store, key)
     ref = reference(data)
     result = resume(store, ref)
     chats = sorted(data.get("chats", []), key=lambda chat: chat.get("ultimo") or chat.get("desde") or "", reverse=True)
     recent = [chat for chat in chats if _recent(chat.get("ultimo") or chat.get("desde"), now, 7200)]
-    target = "$%d" % data["numero"]
+    targets = ("$%d" % data["numero"], ref)  # sem a máquina nos lembretes anteriores à #820
     pending = [item for item in reminders.pending(store.root)
-               if item["destino"]["tipo"] == "agente" and item["destino"]["valor"] == target]
+               if item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in targets and reminders.is_due(item)]
     return dict(result, chave=data.get("_arquivo"), referencia=ref, chats=chats,
                 aviso_concorrente=len(recent) > 1, lembretes=sorted(pending, key=lambda item: item["criado"]))
 
@@ -87,12 +87,12 @@ def sheet(store, key, now=None):
 def board_list(store, include_done=False):
     """Agentes para a visão Agentes do quadro (#739): frente resolvida com `pessoal` e a cadeia de
     ancestrais (para o recorte por épico), provedores, última atividade, achados pendentes e
-    lembretes `agente:$n` ainda não entregues. Ordem: última atividade primeiro."""
+    lembretes do agente que já valem e não foram entregues. Ordem: última atividade primeiro."""
     from . import reminders, tree
     index = tree.index_of(store.list())
     waiting = {}
     for item in reminders.pending(root=store.root):
-        if item["destino"]["tipo"] == "agente" and not item.get("entregue_a"):
+        if item["destino"]["tipo"] == "agente" and not item.get("entregue_a") and reminders.is_due(item):
             waiting[item["destino"]["valor"]] = waiting.get(item["destino"]["valor"], 0) + 1
     numbers = {}
     for data in all_agents(store):
@@ -113,7 +113,7 @@ def board_list(store, include_done=False):
                         pessoal=tree.personal(front, index),
                         cadeia=[item["id"] for item in tree.chain(front, index)]) if front else None,
             achados_pendentes=sum(1 for item in _numbered(data.get("achados", [])) if item["estado"] == "pendente"),
-            lembretes_aguardando=waiting.get("$%d" % data["numero"], 0)))
+            lembretes_aguardando=waiting.get("$%d" % data["numero"], 0) + waiting.get(reference(data), 0)))
     return sorted(result, key=lambda item: item["ultima_atividade"] or "", reverse=True)
 
 

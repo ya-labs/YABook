@@ -58,6 +58,16 @@ class BoardRemindersTest(unittest.TestCase):
         item = next(entry for entry in data["lembretes"] if entry["id"] == epic["id"])
         self.assertEqual((item["item"]["id"], item["tarefa"]["id"]), ("projeto-9001", "demanda-1002"))
 
+    def test_board_receives_the_next_due_moment_and_lists_the_reminder_only_then(self):
+        self.assertIsNone(self.request("GET", "/api/lembretes")[1]["proximo"])
+        now = datetime.datetime.now().astimezone()
+        reminders.create(self.root, "casa", "Mais tarde", "maquina:trabalho", due=(now + datetime.timedelta(hours=3)).isoformat())
+        first = reminders.create(self.root, "casa", "Antes", "maquina:trabalho", due=(now + datetime.timedelta(hours=1)).isoformat())
+        reminders.create(self.root, "casa", "De outra máquina", "maquina:casa", due=(now + datetime.timedelta(minutes=5)).isoformat())
+        data = self.request("GET", "/api/lembretes")[1]
+        self.assertEqual(data["lembretes"], [])
+        self.assertEqual(datetime.datetime.fromisoformat(data["proximo"]), datetime.datetime.fromisoformat(first["data"]))
+
     def test_agent_reminder_shows_front_author_and_chat_delivery(self):
         from tasks_runtime import agents
         agents.create(self.store, "claude", "casa", "chat-1", "demanda-1002")

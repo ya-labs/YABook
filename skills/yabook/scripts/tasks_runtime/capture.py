@@ -797,7 +797,7 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         found = agents.find_chat(store, agent, conversation)
         agent_id = found["numero"] if found else None
     fresh = reminders.deliver(store, tasks_cfg.get("machine"), task=target if target and store.exists(target) else None,
-                              agent=agent, conversation=conversation, already=shown, agent_id=agent_id)
+                              agent=agent, conversation=conversation, already=shown, agent_id=agent_id, now=when)
     if fresh:
         state["lembretes_avisados"] = shown + [item["id"] for item in fresh]
         lines.append("YABook Tasks: lembretes para este contexto: %s. %s" % (
