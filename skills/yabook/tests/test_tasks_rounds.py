@@ -176,7 +176,7 @@ class RoundsTest(unittest.TestCase):
         capture.record_round(self.cfg, "independente", "claude", "nova", "", ANSWER, WHEN)
         self.assertEqual(rounds.history(self.store, self.task), [])
 
-    def test_epic_displays_only_active_child_without_attributing_round(self):
+    def test_epic_displays_its_only_active_child_only_after_the_chat_worked_on_it(self):
         epic = self.tasks.add("tarefa", "Épico", nivel="epico")["id"]
         child = self.tasks.add("tarefa", "História", pai=epic, coluna="andamento")["id"]
         transcript = self.base / "claude.jsonl"
@@ -184,16 +184,81 @@ class RoundsTest(unittest.TestCase):
         capture.set_active(self.store, "projeto", epic)
         capture.prompt(self.cfg, "projeto", WHEN, "vamos conversar", "claude", "chat", str(transcript))
         current = rounds.chats(self.store, WHEN)[0]
-        self.assertEqual((current["tarefa"], current["titulo_chat"]), (child, "Chat do projeto"))
+        self.assertEqual((current["tarefa"], current["titulo"], current["titulo_chat"]), (epic, "Épico", "Chat do projeto"))
         capture.record_round(self.cfg, "projeto", "claude", "chat", str(transcript), ANSWER, WHEN)
         self.assertEqual(len(rounds.history(self.store, epic)), 1)
         self.assertEqual(rounds.history(self.store, child), [])
+        rounds.record(self.store, "casa", child, "codex", "outra-conversa", "", ANSWER, WHEN)
+        by = {c["conversa"]: c["tarefa"] for c in rounds.chats(self.store, WHEN)}
+        self.assertEqual(by["chat"], epic)  # o trabalho de outra conversa na filha não conta
+        self.assertNotIn("chat", [c["conversa"] for c in rounds.by_task(self.store, WHEN).get(child, [])])
         later = WHEN + datetime.timedelta(minutes=1)
         capture.prompt(self.cfg, "projeto", later, "siga", "claude", "chat")
         capture.set_active(self.store, "projeto", child)
-        self.assertEqual(rounds.chats(self.store, later)[0]["tarefa"], child)
+        self.assertEqual(next(c for c in rounds.chats(self.store, later) if c["conversa"] == "chat")["tarefa"], child)
         capture.record_round(self.cfg, "projeto", "claude", "chat", "", "Validei a entrega.", later)
-        self.assertEqual(rounds.history(self.store, child)[0]["epico"], epic)
+        own = next(item for item in rounds.history(self.store, child) if item["conversa"] == "chat")
+        self.assertEqual(own["epico"], epic)
+        capture.set_active(self.store, "projeto", epic)
+        last = later + datetime.timedelta(minutes=1)
+        capture.record_round(self.cfg, "projeto", "claude", "chat", "", "Voltei ao épico.", last)
+        self.assertEqual(next(c for c in rounds.chats(self.store, last) if c["conversa"] == "chat")["tarefa"], child)
+
+    def _two_epics(self):
+        first = self.tasks.add("tarefa", "Épico A", nivel="epico", coluna="andamento")["id"]
+        second = self.tasks.add("tarefa", "Épico B", nivel="epico", coluna="andamento")["id"]
+        work = [self.tasks.add("tarefa", "Tarefa B%d" % n, pai=second, coluna="andamento")["id"] for n in (1, 2)]
+        return first, second, work
+
+    def _session(self):
+        return capture._read(capture._session_file(self.store, "volta"), {})
+
+    def _close(self, identifier):
+        self.tasks.edit(identifier, dict(coluna=self.tasks.first_column("concluido")))
+
+    def test_conclusion_returns_to_the_epic_the_chat_was_in(self):
+        first, second, work = self._two_epics()
+        capture.set_active(self.store, "volta", first)
+        for task in work:  # passa por duas tarefas de B antes de concluir
+            capture.set_active(self.store, "volta", task)
+        self._close(work[1])
+        self.assertIn("de volta ao épico", capture.return_to_epic(self.cfg, "volta"))
+        self.assertEqual(self._session().get("epico"), first)
+        self.assertNotIn("epico_anterior", self._session())
+        capture.record_round(self.cfg, "volta", "claude", "chat", "", ANSWER, WHEN)
+        self.assertEqual((len(rounds.history(self.store, first)), rounds.history(self.store, second)), (1, []))
+
+    def test_conclusion_returns_to_the_previous_epic_even_from_a_task_without_epic(self):
+        first, _, _ = self._two_epics()
+        capture.set_active(self.store, "volta", first)
+        capture.set_active(self.store, "volta", self.task)
+        self._close(self.task)
+        capture.return_to_epic(self.cfg, "volta")
+        self.assertEqual(self._session().get("epico"), first)
+
+    def test_conclusion_follows_the_task_epic_when_the_previous_one_is_closed(self):
+        first, second, work = self._two_epics()
+        capture.set_active(self.store, "volta", first)
+        capture.set_active(self.store, "volta", work[0])
+        self._close(first)
+        self._close(work[0])
+        capture.return_to_epic(self.cfg, "volta")
+        self.assertEqual(self._session().get("epico"), second)
+
+    def test_conclusion_follows_the_task_epic_without_a_previous_one(self):
+        _, second, work = self._two_epics()
+        capture.set_active(self.store, "volta", work[0])
+        self._close(work[0])
+        capture.return_to_epic(self.cfg, "volta")
+        self.assertEqual(self._session().get("epico"), second)
+
+    def test_epic_chosen_by_the_person_replaces_the_previous_one(self):
+        first, second, work = self._two_epics()
+        for identifier in (first, work[0], second, work[1]):
+            capture.set_active(self.store, "volta", identifier)
+        self._close(work[1])
+        capture.return_to_epic(self.cfg, "volta")
+        self.assertEqual(self._session().get("epico"), second)
 
     def test_codex_history_closes_stale_marker_but_keeps_new_turn(self):
         path = self.base / "codex.jsonl"

@@ -111,8 +111,9 @@ contexto para abrir o card no Tasks.
 
 O painel mostra o número da tarefa e o título da conversa quando o agente
 disponibiliza esse título. Se há um épico selecionado, a única filha em andamento
-pode aparecer como foco visual. Horas e rodadas continuam associadas ao vínculo
-explícito da sessão.
+aparece como foco visual só quando a própria conversa já trabalhou nela; sem isso,
+aparece o épico. Horas e rodadas continuam associadas ao vínculo explícito da
+sessão.
 
 ## Instalação
 

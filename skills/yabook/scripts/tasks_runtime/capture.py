@@ -196,7 +196,7 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         if task.get("demanda"):
             state["chamado"] = identifier
         if task.get("nivel") == "epico":
-            for key in ("ativa", "pendentes", "retroativo_para", "sem_tarefa"):
+            for key in ("ativa", "pendentes", "retroativo_para", "sem_tarefa", "epico_anterior"):
                 state.pop(key, None)
             state.update(epico=identifier, desde=now())
             _write_session(path, state)
@@ -204,8 +204,12 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
             return "YABook Tasks: trabalho geral registrado no épico %s." % identifier
         from . import tree
         index = tree.index_of(store.list())
-        if state.get("epico") not in {item["id"] for item in tree.chain(task, index)}:
-            state.pop("epico", None)
+        # A passagem por tarefa de outro épico guarda o da conversa, para a volta na conclusão (#799).
+        previous = state.pop("epico_anterior", None)
+        previous = state.pop("epico", None) or previous
+        if previous:
+            inside = previous in {item["id"] for item in tree.chain(task, index)}
+            state["epico" if inside else "epico_anterior"] = previous
         state.pop("sem_tarefa", None)
         if first:
             pending = _pending_today(state, when) if cfg.get("retroativo", True) else []
@@ -224,7 +228,7 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
 
 
 def return_to_epic(cfg, session):
-    """Retoma o épico quando a frente da própria sessão foi concluída."""
+    """Retoma o épico em que a conversa estava quando a tarefa ativa dela foi concluída."""
     store, _ = open_store(cfg)
     if store is None:
         return ""
@@ -244,12 +248,15 @@ def _return_to_epic(store, session):
     if roles.get(task["coluna"]) != "concluido":
         return ""
     index = tree.index_of(store.list())
-    epics = [item for item in tree.chain(task, index)[1:] if item.get("nivel") == "epico"
-             and roles.get(item.get("coluna")) not in ("concluido", "arquivado")]
-    epic = next((item for item in epics if item["id"] == state.get("epico")), epics[0] if epics else None)
+    previous = index.get(state.get("epico_anterior"))
+    epics = [item for item in ([previous] if previous else []) + tree.chain(task, index)[1:]
+             if item.get("nivel") == "epico" and roles.get(item.get("coluna")) not in ("concluido", "arquivado")]
+    wanted = (state.get("epico_anterior"), state.get("epico"))
+    epic = next((item for item in epics if item["id"] in wanted), epics[0] if epics else None)
     if not epic:
         return ""
-    state.pop("ativa", None)
+    for key in ("ativa", "epico_anterior"):
+        state.pop(key, None)
     state.update(epico=epic["id"], desde=now())
     _write_session(path, state)
     _update_turn_focus(store, session, state)
@@ -709,6 +716,28 @@ def _round_notice(store, state, task, agent, conversation):
                                        (": " + details) if details else "", ref))
 
 
+def _front_notice(store, current, agent, conversation):
+    """Sugestão única de nova frente quando a do agente desta conversa já foi concluída (#799)."""
+    data = agents.find_chat(store, agent, conversation)
+    front = data.get("frente") if data and data.get("estado") == "ativo" else None
+    if not front or front == current or data.get("frente_avisada") == front or not store.exists(front):
+        return ""
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    done, task = store.get(front)["data"], store.get(current)["data"]
+    if roles.get(done.get("coluna")) not in ("concluido", "arquivado"):
+        return ""
+    data["frente_avisada"] = front
+    try:
+        agents.save(store, data)
+    except OSError:
+        return ""  # sem gravar o aviso, ele se repetiria a cada mensagem
+    number = agents.reference(data).lstrip("$")
+    target = "@%s" % task["numero"] if task.get("numero") else task["id"]
+    return ("YABook Tasks: a frente do agente $%d (%s) já foi concluída. Sugira à pessoa trocar para %s e, se ela "
+            "concordar, rode task agente frente %s --tarefa %s."
+            % (data["numero"], _short(done), _short(task), number, target))
+
+
 def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
     path = _session_file(store, session)
     state = _read(path, {})
@@ -757,6 +786,9 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
     if target and store.exists(target):
         notice = _round_notice(store, state, store.get(target)["data"], agent, conversation)
         if notice:
+            lines.append(notice)
+    if current and conversation and not state.get("sem_tarefa"):
+        if notice := _front_notice(store, current, agent, conversation):
             lines.append(notice)
     # Lembretes de tarefa/épico, agente e conversa: uma vez por sessão, até a conclusão (#609).
     shown = state.get("lembretes_avisados") or []
