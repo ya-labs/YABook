@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
-from tasks_runtime import capture, memory_links
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -48,14 +47,11 @@ class HooksTest(unittest.TestCase):
         self.assertIn("proposta P-a12 pendente", context)
         self.assertNotIn("aprendizado aplicado", context)
 
-    def test_used_memory_is_linked_to_active_task(self):
-        data_root = Path(self.tmp.name) / "tasks"
-        scaffold(data_root)
-        store = TaskStore(data_root)
-        task = Tasks(store, dict(machine="casa")).add("tarefa", "Entrega", coluna="pronto")["id"]
-        capture.set_active(store, "session1", task)
-        memory_root = Path(self.tmp.name) / "vault"
+    def memory_and_tasks(self, tasks=True):
+        """Configuração no formato real, gravada pelo mesmo leitor do `task init`: memory_root na raiz."""
         from memory_runtime.core import Vault
+        from tasks_runtime import init as task_init
+        memory_root = Path(self.tmp.name) / "vault"
         vault = Vault(memory_root)
         vault.bootstrap("teste")
         assessment = dict(verdict="add", reason="teste", utility="teste", application="teste",
@@ -66,13 +62,50 @@ class HooksTest(unittest.TestCase):
             application="Aplicar no teste", evidence=[dict(type="test", level="automated", ref="teste")]))],
             assessment, "teste")
         vault.apply(proposal["id"], proposal["approval_hash"])
-        original = hook.tasks_store
-        hook.tasks_store = lambda: (store, dict(memory_root=str(memory_root)))
-        self.addCleanup(setattr, hook, "tasks_store", original)
-        revision = store.get(task)['revision']
-        memory_links.update(store, str(memory_root), task, 'kn-contexto', 'vincular', revision)
-        self.assertEqual(store.get(task)['data']['memorias'], ['kn-contexto'])
+        full = task_init.read_config(hook.config_path())
+        full.update(memory_root=str(memory_root), learning=dict(mode="automatic"))
+        if tasks:
+            data_root = Path(self.tmp.name) / "tasks"
+            scaffold(data_root)
+            full["tasks"] = dict(root=str(data_root), machine="casa", policy="automatic")
+        task_init.write_config(hook.config_path(), full)
+        self.assertNotIn("memory_root", hook.config().get("tasks", {}))
+        return TaskStore(full["tasks"]["root"]) if tasks else None
 
+    def used_memory_turn(self):
+        injected = dict(knowledge=[dict(id="kn-contexto", revision=1, title="Contexto útil",
+                                        content="Registro para teste")], topics=[], already_delivered=0)
+        with patch("memory_runtime.retrieval.retrieve", return_value=injected):
+            hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="como ajustar o contexto útil?"))
+        with patch.object(hook, "publish_automatic"), patch.object(hook, "apply_learning_queue"), \
+                patch("tasks_runtime.sync_worker.schedule"):
+            hook.run(dict(self.event, hook_event_name="Stop", last_assistant_message="Segui kn-contexto."))
+        stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in stats if '"MemoriaUso"' in line or '"MemoriaVinculo"' in line]
+
+    def test_used_memory_is_linked_to_the_session_task(self):
+        store = self.memory_and_tasks()
+        tasks = Tasks(store, dict(machine="casa"))
+        chosen = tasks.add("tarefa", "Entrega desta conversa", coluna="pronto")["id"]
+        other = tasks.add("tarefa", "Entrega de outra conversa", coluna="pronto")["id"]
+        marker = store.root / "local" / "ativa.json"
+        start = dict(self.event, hook_event_name="PostToolUse", tool_name="Bash",
+                     tool_input={"command": "python3 yabook_tasks.py start " + chosen},
+                     tool_response={"stdout": json.dumps(tasks.start(chosen, marker))})
+        hook.run(start)
+        tasks.start(other, marker)  # outra conversa da máquina iniciou depois
+        rows = self.used_memory_turn()
+        self.assertEqual(store.get(chosen)["data"].get("memorias"), ["kn-contexto"])
+        self.assertFalse(store.get(other)["data"].get("memorias"))
+        self.assertEqual([(row["event"], row.get("vinculados")) for row in rows], [("MemoriaUso", 1)])
+
+    def test_memory_use_without_tasks_does_not_load_tasks_code(self):
+        self.memory_and_tasks(tasks=False)
+        blocked = {name: None for name in ("tasks_runtime", "tasks_runtime.capture", "tasks_runtime.memory_links")}
+        with patch.dict(sys.modules, blocked):
+            self.assertEqual(hook.link_used_memories({"kn-contexto": "citado"}, [dict(id="kn-contexto")], "s"), 0)
+        rows = self.used_memory_turn()
+        self.assertEqual([(row["event"], row.get("vinculados")) for row in rows], [("MemoriaUso", 0)])
 
     def test_start_resets_authorization(self):
         hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook mode: auto objetivo"))
