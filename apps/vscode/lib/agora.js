@@ -141,19 +141,10 @@ function demandNumber(task) {
   return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
 }
 
-// Turnos ativos primeiro, depois os concluídos mais recentes. Chats do mesmo agente `$n` (Claude e Codex)
-// ficam juntos, na posição do mais relevante deles (#705).
+// Última atividade primeiro, qualquer que seja o estado ou o agente (#809): o ícone mostra o estado.
 function order(chats) {
-  const active = (chat) => Number(chat.estado === 'trabalhando');
-  const compare = (a, b) => active(b) - active(a) || Date.parse(b.ts) - Date.parse(a.ts);
-  const groups = new Map();
-  [...chats].sort(compare).forEach((chat, index) => {
-    const identity = chat.agente_chave || chat.agente_id;
-    const key = identity ? `agente:${identity}` : `chat:${index}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(chat);
-  });
-  return [...groups.values()].flat();
+  const at = (chat) => Date.parse(chat.ts) || 0;
+  return [...chats].sort((a, b) => at(b) - at(a));
 }
 
 // Status bar: tarefa ativa e próximo passo; o sync só aparece em erro ou em andamento, o resto vai ao tooltip.

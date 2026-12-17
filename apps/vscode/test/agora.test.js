@@ -8,7 +8,7 @@ const agora = require('../lib/agora');
 
 const NOW = Date.parse('2026-12-10T19:00:00-03:00');
 
-test('três conversas aparecem com tarefa e estado corretos, com o turno ativo primeiro', () => {
+test('três conversas aparecem com tarefa e estado corretos, da mais recente para a mais antiga', () => {
   const chats = [
     { agente: 'claude', conversa: 'a', estado: 'terminou', numero: 253, titulo: 'Compactar cards', ts: '2026-12-10T18:00:00-03:00', proxima_etapa: 'abrir o PR' },
     { agente: 'claude', conversa: 'b', estado: 'precisa de voce', numero: 254, titulo: 'Respostas curtas', ts: '2026-12-10T18:50:00-03:00' },
@@ -139,17 +139,40 @@ test('toda conversa tem o botão de remover, mesmo sem outras ações (#823)', (
   assert.doesNotMatch(markup, /data-action="actions"/);
 });
 
-test('chats do mesmo agente $n em Claude e Codex aparecem juntos e usam o título do chat (#705)', () => {
+test('chats do mesmo agente $n ficam cada um na posição da própria atividade e usam o título do chat (#809)', () => {
   const chats = [
-    { agente: 'claude', conversa: 'a', agente_id: 1, estado: 'terminou', numero: 358, titulo: 'Planejar agentes', ts: '2026-12-10T17:00:00-03:00' },
+    { agente: 'claude', conversa: 'a', agente_id: 1, agente_chave: 'casa-1.json', estado: 'terminou', numero: 358, titulo: 'Planejar agentes', ts: '2026-12-10T17:00:00-03:00' },
     { agente: 'claude', conversa: 'b', estado: 'terminou', numero: 254, titulo: 'Avulso', ts: '2026-12-10T18:00:00-03:00' },
-    { agente: 'codex', conversa: 'c', agente_id: 1, estado: 'trabalhando', numero: 358, titulo: 'Planejar agentes', titulo_chat: '$1 @358 Agentes', ts: '2026-12-10T18:58:00-03:00' },
+    { agente: 'codex', conversa: 'c', agente_id: 1, agente_chave: 'casa-1.json', estado: 'trabalhando', numero: 358, titulo: 'Planejar agentes', titulo_chat: '$1 @358 Agentes', ts: '2026-12-10T18:58:00-03:00' },
   ];
   const sorted = agora.order(chats);
-  assert.deepEqual(sorted.map((chat) => chat.conversa), ['c', 'a', 'b']);
+  assert.deepEqual(sorted.map((chat) => chat.conversa), ['c', 'b', 'a']);
   assert.equal(agora.describe(sorted[0], NOW).label, 'Codex $1 @358 Agentes');
   assert.equal(agora.describe(sorted[1], NOW).label, 'Claude Conversa sem título');
   assert.equal(agora.describe(sorted[2], NOW).label, 'Claude Conversa sem título');
+});
+
+test('a conversa mais recente fica acima da mais antiga, qualquer que seja o estado ou o agente (#809)', () => {
+  const chats = [
+    { agente: 'codex', conversa: 'trabalhando-antiga', estado: 'trabalhando', ts: '2026-12-10T16:00:00-03:00', turno_desde: '2026-12-10T16:00:00-03:00' },
+    { agente: 'claude', conversa: 'limite', estado: 'aguardando', aguardando: 'limite de uso', ts: '2026-12-10T18:30:00-03:00' },
+    { agente: 'claude', conversa: 'concluida', estado: 'terminou', ts: '2026-12-10T18:50:00-03:00' },
+    { agente: 'codex', conversa: 'pergunta', estado: 'precisa de voce', ts: '2026-12-10T17:00:00-03:00' },
+  ];
+  assert.deepEqual(agora.order(chats).map((chat) => chat.conversa), ['concluida', 'limite', 'pergunta', 'trabalhando-antiga']);
+  assert.deepEqual(chats.map((chat) => chat.conversa), ['trabalhando-antiga', 'limite', 'concluida', 'pergunta']);
+});
+
+test('turno parado no limite de uso aparece como aguardando, distinto de trabalhando e de concluído (#809)', () => {
+  const { chatRow } = require('../lib/agora-view');
+  const options = { now: NOW, seen: {}, scheme: 'vscode', hasCentral: false };
+  const chat = { agente: 'claude', conversa: 'sessao', estado: 'aguardando', aguardando: 'limite de uso', ts: '2026-12-10T18:00:00-03:00' };
+  const item = agora.describe(chat, NOW);
+  assert.equal(item.description, 'aguardando limite de uso · há 1 h');
+  assert.equal(item.unread, false);
+  assert.match(chatRow(chat, 'key', options), /class="status" aria-hidden="true">◷<\/span>/);
+  assert.match(chatRow({ ...chat, estado: 'trabalhando', aguardando: null }, 'key', options), />⟳<\/span>/);
+  assert.match(chatRow({ ...chat, estado: 'terminou', aguardando: null }, 'key', { ...options, seen: { [agora.chatKey(chat)]: chat.ts } }), />✓<\/span>/);
 });
 
 test('ordena atividade do histórico e rodadas locais pelo instante real', () => {

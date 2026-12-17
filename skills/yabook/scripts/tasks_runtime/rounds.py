@@ -15,6 +15,9 @@ TEXT_LIMIT = 240
 TAIL_BYTES = 512 * 1024
 TURN_MINUTES = 45  # turno sem fim registrado por mais tempo que isso deixa de contar como em andamento
 MESSAGE_LIMIT = 1500
+LIMIT_TAIL = 64 * 1024  # no Codex, depois do fim de turno pelo limite só vêm linhas curtas de estado
+LIMIT_WAIT = "limite de uso"
+CODEX_LIMIT = "usage_limit_exceeded"
 CODEX_SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
 NEXT_STEP = re.compile(r"^\W*(?:pr[oó]xima\s+etapa|pr[oó]ximo\s+passo|next\s+step)\W*:?\W*(.*)$", re.I)
 
@@ -191,10 +194,10 @@ def _codex_titles():
     return titles
 
 
-def _codex_events(transcript, kinds):
+def _codex_events(transcript, kinds, tail=TAIL_BYTES):
     if not transcript:
         return
-    for line in reversed(_lines(transcript)):
+    for line in reversed(_lines(transcript, tail)):
         try:
             event = json.loads(line)
         except ValueError:
@@ -207,20 +210,76 @@ def _codex_events(transcript, kinds):
             continue
         timestamp = _moment(event.get("timestamp"))
         if timestamp is not None:
-            yield kind, timestamp
+            yield kind, timestamp, payload
 
 
 def _codex_turn_end(transcript, started):
     """Reconcilia o marcador local com o último evento de ciclo do Codex."""
     lifecycle = {"task_started", "task_complete", "turn_aborted"}
-    for kind, timestamp in _codex_events(transcript, lifecycle):
+    for kind, timestamp, _ in _codex_events(transcript, lifecycle):
         return timestamp if timestamp >= started and kind != "task_started" else None
     return None
 
 
 def _codex_recent_activity(transcript, since, now):
     kinds = {"user_message", "agent_message", "task_complete", "turn_aborted"}
-    return next((stamp for _, stamp in _codex_events(transcript, kinds) if since < stamp <= now), None)
+    return next((stamp for _, stamp, _ in _codex_events(transcript, kinds) if since < stamp <= now), None)
+
+
+def _limit_reached(limits):
+    """Leitura de limites do `token_count` do Codex já no teto."""
+    if not isinstance(limits, dict):
+        return False
+    windows = [limits.get(name) for name in ("primary", "secondary")]
+    return bool(limits.get("rate_limit_reached_type")) or any(
+        isinstance(window, dict) and (window.get("used_percent") or 0) >= 100 for window in windows)
+
+
+def _codex_limit(transcript, since):
+    """Momento do fim de turno do Codex parado pelo limite de uso, quando é o último ciclo e veio depois de `since`.
+
+    O `task_complete` traz `error.codex_error_info`. Sem erro nem resposta, vale a última leitura de limites do turno."""
+    ended = None
+    kinds = {"task_started", "task_complete", "turn_aborted", "token_count"}
+    for kind, timestamp, payload in _codex_events(transcript, kinds, LIMIT_TAIL):
+        if ended is None:
+            if kind == "token_count":
+                continue
+            if kind != "task_complete" or timestamp < since:
+                return None
+            error = payload.get("error")
+            if isinstance(error, dict) or payload.get("last_agent_message") is not None:
+                return timestamp if isinstance(error, dict) and error.get("codex_error_info") == CODEX_LIMIT else None
+            ended = timestamp
+        elif kind == "token_count":
+            return ended if _limit_reached(payload.get("rate_limits")) else None
+        else:
+            return None
+    return None
+
+
+def _claude_limit(transcript, since):
+    """Momento do erro de limite de uso do Claude (`error: rate_limit`), quando é a última resposta da conversa
+    principal e veio depois de `since`. Uma nova tentativa grava outra resposta ou abre outro turno.
+
+    Só turnos com o marcador aberto passam por aqui: nesse erro não há fim de turno registrado."""
+    for line in reversed(_lines(transcript) if transcript else []):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("type") != "assistant" or item.get("isSidechain"):
+            continue
+        moment = _moment(item.get("timestamp"))
+        limited = item.get("isApiErrorMessage") is True and item.get("error") == "rate_limit"
+        return moment if limited and moment and moment >= since else None
+    return None
+
+
+def _usage_limit(agent, transcript, since):
+    if agent == "claude":
+        return _claude_limit(transcript, since)
+    return _codex_limit(transcript, since) if agent == "codex" else None
 
 
 def _codex_transcripts():
@@ -258,7 +317,7 @@ def _claude_recent_reply(transcript, since, now):
 def chats(store, now=None, hours=12, *, machine=None):
     """Última rodada de cada conversa e turno em andamento. Com hours=0, inclui todo o histórico.
 
-    Estado: trabalhando, precisa de você, aguardando outra pessoa ou terminou.
+    Estado: trabalhando, precisa de você, aguardando outra pessoa ou o limite de uso, ou terminou.
     """
     now = now or datetime.datetime.now().astimezone()
     since = now - datetime.timedelta(hours=hours or 24 * 7)
@@ -279,7 +338,11 @@ def chats(store, now=None, hours=12, *, machine=None):
         except (OSError, ValueError):
             continue
         started = _moment(turn.get("desde") if isinstance(turn, dict) else None)
-        if not started or now - started > datetime.timedelta(minutes=TURN_MINUTES):
+        if not started:
+            continue
+        # Turno parado pelo limite de uso continua na lista depois do prazo do turno.
+        if (now - started > datetime.timedelta(minutes=TURN_MINUTES)
+                and not _usage_limit(turn.get("agente"), turn.get("transcricao"), started)):
             continue
         if machine is not None and (turn.get("maquina") or machine) != machine:
             continue
@@ -324,19 +387,28 @@ def chats(store, now=None, hours=12, *, machine=None):
         task = index.get(entry.get("tarefa"), {})
         moment = _moment(entry["ts"])
         closed = roles.get(task.get("coluna")) in ("concluido", "arquivado")
-        activity = None
+        activity, transcript = None, entry.get("transcricao")
         if key[0] == "codex":
-            transcript = entry.get("transcricao")
             if CODEX_SESSION_ID.fullmatch(key[1] or "") and (not transcript or not Path(transcript).is_file()):
                 if codex_transcripts is None:
                     codex_transcripts = _codex_transcripts()
                 transcript = codex_transcripts.get(key[1].lower())
             activity = _codex_recent_activity(transcript, moment, now)
         elif key[0] == "claude" and closed and key not in working:
-            activity = _claude_recent_reply(entry.get("transcricao"), max(since, moment), now)
+            activity = _claude_recent_reply(transcript, max(since, moment), now)
         if activity and activity > moment:
             moment = activity
             entry.update(ts=activity.isoformat(), resultado="", proxima_etapa="")
+        started = _moment(entry.get("turno_desde")) if key in working else None
+        limited = _usage_limit(key[0], transcript, started or moment) if key[0] == "codex" or started else None
+        if limited:
+            working.discard(key)
+            moment = max(moment, limited)
+            entry["ts"] = moment.isoformat()
+        elif started and started > moment:
+            # A posição no painel segue a última atividade; no turno em andamento, o início dele.
+            moment = started
+            entry["ts"] = entry["turno_desde"]
         if hours and key not in working and moment < since:
             continue
         epic = index.get(entry.get("epico"), {})
@@ -355,9 +427,9 @@ def chats(store, now=None, hours=12, *, machine=None):
                 if key in workers[child]:
                     display = children[0]
         pending = [] if closed else recipients.get(task.get("id"), [])
-        waiting = pending[0] if pending else (None if closed else task.get("aguardando"))
-        state = ("trabalhando" if key in working else "precisa de voce" if DEFAULT_RECIPIENT in pending
-                 else "aguardando" if waiting else "terminou")
+        waiting = LIMIT_WAIT if limited else pending[0] if pending else (None if closed else task.get("aguardando"))
+        state = ("trabalhando" if key in working else "aguardando" if limited
+                 else "precisa de voce" if DEFAULT_RECIPIENT in pending else "aguardando" if waiting else "terminou")
         titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
         title = titles.get("custom") or titles.get("ai") or (codex_titles.get(key[1]) if key[0] == "codex" else None)
         owner = owners.get(key, {})
