@@ -1,6 +1,5 @@
 import json
 import os
-import shlex
 import sys
 import tempfile
 import unittest
@@ -105,24 +104,12 @@ class HooksTest(unittest.TestCase):
         rows = self.used_memory_turn()
         self.assertEqual([(row["event"], row.get("vinculados")) for row in rows], [("MemoriaUso", 0)])
 
-    def test_start_resets_authorization(self):
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook mode: auto objetivo"))
+    def test_start_resets_session_state(self):
+        hook.run(dict(self.event, hook_event_name="Stop", stop_hook_active=False,
+                      last_assistant_message="Pronto.\n\nPróxima etapa: rodar os testes."))
         result = hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
         self.assertIn("YABook ativo", result["hookSpecificOutput"]["additionalContext"])
-        state = hook.read_json(hook.state_path(self.event)); self.assertFalse(state["auto"])
-
-    def test_force_push_denied(self):
-        result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command":"rtk git push --force"}))
-        self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
-
-    def test_admin_grant_matches_memory_root_written_another_way(self):
-        # A autorização guarda o caminho expandido, como o --root comparado no PreToolUse.
-        hook.write_json(hook.config_path(), {"memory_root": os.path.join(self.tmp.name, "outra", "..")})
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook do memory sync"))
-        result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-            tool_input={"command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " sync"}))
-        self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
-
+        self.assertNotIn("proxima_etapa", hook.read_json(hook.state_path(self.event)))
     def test_short_query_retries_with_recent_session_subject(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         subject = "qual é o script para reservar fontes no Banco de Fontes?"
@@ -144,116 +131,48 @@ class HooksTest(unittest.TestCase):
         stats = Path(self.tmp.name) / "hook-stats.jsonl"
         with patch("memory_runtime.retrieval.retrieve", side_effect=ValueError("Transação interrompida")):
             hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="checklist do supervisor não chega"))
-        hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "git push --force"}))
         rows = [json.loads(line) for line in stats.read_text(encoding="utf-8").splitlines()]
         failure = next(r for r in rows if r["event"] == "UserPromptSubmit")
         self.assertEqual((failure["result"], failure["error"]), ("erro", "ValueError: Transação interrompida"))
         self.assertIn(failure["host"], ("claude", "codex", "unknown"))
-        self.assertEqual(next(r for r in rows if r["event"] == "PreToolUse")["result"], "deny")
         self.assertNotIn("supervisor", stats.read_text(encoding="utf-8"))  # o texto do prompt não vai para o log
 
-    def test_auto_releases_every_hook_lock(self):
-        def denied(command):
-            result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command}))
-            return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
-        locked = ("gh pr merge 1 --admin", "git push origin main", "git push --force", "git clean -fd", "git stash drop")
-        self.assertTrue(all(denied(c) for c in locked))
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="concordo. /yabook:yabook mode: auto pode prosseguir"))
-        self.assertFalse(any(denied(c) for c in locked))
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook mode: work"))
-        self.assertTrue(denied("git push origin main"))
-        self.assertFalse(denied("git merge branch"))  # merge não é travado (#727)
-
-    def test_quoted_command_is_not_grant(self):
-        state = hook.prompt_grant('```\n$yabook mode: auto\n```', {}, self.tmp.name)
-        self.assertFalse(state.get("auto", False))
-
-    def test_ship_grants_merge_while_preview_and_retired_alias_do_not(self):
-        self.assertNotEqual((hook.prompt_grant("$yabook do entregar", {}, self.tmp.name).get("grant") or {}).get("kind"), "merge")
-        for command in ("do dev ship corrigir a issue", "do: dev ship"):
-            with self.subTest(command=command):
-                state = hook.prompt_grant("$yabook " + command, {}, self.tmp.name)
-                self.assertEqual(state["grant"], {"kind": "merge", "root": self.tmp.name})
-                self.assertFalse(state["read_only"])
-        for command in ("dev ship", "dev ship revisar esta issue"):
-            with self.subTest(command=command):
-                state = hook.prompt_grant("$yabook " + command, {}, self.tmp.name)
-                self.assertIsNone(state["grant"])
-                self.assertTrue(state["read_only"])
-
+    def test_quoted_command_is_not_a_command(self):
+        self.assertEqual(hook.yabook_commands('```\n$yabook mode: auto\n```'), [])
     def test_selected_skill_and_chain_register_auto_and_commit(self):
         selected = "[$yabook:yabook](/home/user/.codex/plugins/yabook/skills/yabook/SKILL.md)"
-        state = hook.prompt_grant(selected + " mode: auto & do commit", {}, self.tmp.name)
-        self.assertTrue(state["auto"])
-        self.assertEqual(state["goal"], "")
-        self.assertEqual(state["grant"], {"kind": "commit", "root": self.tmp.name})
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=selected + " do commit"))
-        for command in ("rtk git add example.md", "rtk git commit -m 'fix: exemplo'"):
-            result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command":command}))
-            self.assertNotEqual(result.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
-        result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command":"rtk git push --force"}))
-        self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
-
+        self.assertEqual(hook.yabook_commands(selected + " mode: auto & do commit"), ["mode: auto", "do commit"])
     def test_chains_are_processed_in_order(self):
-        state = hook.prompt_grant("$yabook mode: auto & mode: work & do commit", {}, self.tmp.name)
-        self.assertFalse(state["auto"])
-        self.assertEqual(state["grant"]["kind"], "commit")
-        state = hook.prompt_grant("/yabook:yabook mode: auto & /yabook do commit", {}, self.tmp.name)
-        self.assertTrue(state["auto"])
-        self.assertEqual(state["grant"]["kind"], "commit")
-
+        self.assertEqual(hook.yabook_commands("$yabook mode: auto & mode: work & do commit"),
+                         ["mode: auto", "mode: work", "do commit"])
+        self.assertEqual(hook.yabook_commands("/yabook:yabook mode: auto & /yabook do commit"), ["mode: auto", "do commit"])
     def test_command_aliases_and_selected_skill_paths(self):
         for prefix in ("$yabook", "$yabook:yabook", "/yabook", "/yabook:yabook",
                        "[$yabook](/path/SKILL.md)", "[$yabook:yabook](</path with spaces/SKILL.md>)"):
             with self.subTest(prefix=prefix):
-                state=hook.prompt_grant(prefix+" do commit",{},self.tmp.name)
-                self.assertEqual(state["grant"]["kind"],"commit")
-
+                self.assertEqual(hook.yabook_commands(prefix + " do commit"), ["do commit"])
     def test_commit_followed_by_mode_auto_without_colon(self):
         for mode in ("mode auto", "mode: auto", "mode:auto"):
             with self.subTest(mode=mode):
-                state=hook.prompt_grant("[$yabook:yabook](/path/SKILL.md) do commit & "+mode,{},self.tmp.name)
-                self.assertTrue(state["auto"])
-                self.assertEqual(state["goal"],"")
-                result=hook.inspect_call(dict(tool_name="Bash",tool_input={"command":"rtk git add example.md"}),state,self.tmp.name)
-                self.assertNotEqual(result.get("hookSpecificOutput",{}).get("permissionDecision"),"deny")
-                result=hook.inspect_call(dict(tool_name="Bash",tool_input={"command":"rtk git merge other"}),state,self.tmp.name)
-                self.assertNotEqual(result.get("hookSpecificOutput",{}).get("permissionDecision"),"deny")  # auto libera
-
-    def test_selected_skill_examples_and_open_fences_never_grant(self):
+                commands = hook.yabook_commands("[$yabook:yabook](/path/SKILL.md) do commit & " + mode)
+                self.assertEqual([hook.command_name(command) for command in commands], ["do commit", "mode auto"])
+    def test_selected_skill_examples_and_open_fences_are_not_commands(self):
         selected="[$yabook:yabook](/path/SKILL.md) mode: auto & do commit"
         for text in ("> "+selected, "```text\n"+selected+"\n```", "~~~\n"+selected+"\n~~~",
                      "```\n"+selected, "    "+selected, "\t"+selected, "`"+selected+"`",
                      "Exemplo: "+selected, "[outra-skill](/path/SKILL.md) do commit", "$yabook:outra do commit"):
             with self.subTest(text=text):
-                state=hook.prompt_grant(text,{},self.tmp.name)
-                self.assertFalse(state.get("auto",False))
-                self.assertFalse(state.get("grant"))
-
+                self.assertEqual(hook.yabook_commands(text), [])
     def test_ampersands_inside_goal_are_not_commands(self):
         for goal in ('"revisar & do push"', "'revisar & do push'", "`revisar & do push`", r"revisar \& do push"):
-            state=hook.prompt_grant("$yabook mode: auto "+goal,{},self.tmp.name)
-            self.assertTrue(state["auto"])
-            self.assertEqual(state["goal"],goal)
-            self.assertIsNone(state["grant"])
-
-    def test_selected_skill_memory_chain_uses_exact_administrative_grant(self):
-        hook.write_json(hook.config_path(), {"memory_root":self.tmp.name})
-        state=hook.prompt_grant("[$yabook:yabook](/path/SKILL.md) mode: auto & do memory sync",{},self.tmp.name)
-        self.assertTrue(state["auto"])
-        self.assertEqual(state["grant"]["kind"],"memory_sync")
-
+            self.assertEqual(hook.yabook_commands("$yabook mode: auto "+goal), ["mode: auto "+goal])
     def commit(self, head):
         call = dict(self.event, tool_name="Bash", tool_input={"command": "rtk git commit -m 'fix: x'"})
         hook.run(dict(call, hook_event_name="PreToolUse"))
         self.head = head
         hook.run(dict(call, hook_event_name="PostToolUse"))
 
-    def test_claude_namespace_and_stop_does_not_loop(self):
-        state = hook.prompt_grant("/yabook:yabook mode: auto objetivo", {}, self.tmp.name)
-        self.assertTrue(state["auto"])
-        state = hook.prompt_grant("$yabook mode: work", {"auto": True}, self.tmp.name)
-        self.assertFalse(state.get("auto", False))
+    def test_stop_does_not_loop(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"checkpoint": "hook"}})
         hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
         hook.run(dict(self.event,hook_event_name="PostToolUse",tool_name="Edit"))
@@ -284,156 +203,23 @@ class HooksTest(unittest.TestCase):
         self.assertFalse(hook.needs_memory("certo, prossiga"))
         self.assertTrue(hook.needs_memory("o checklist não chega no supervisor"))
 
-    def test_protected_branch_allows_edits_outside_repository(self):
-        patch_text = "*** Begin Patch\n*** Add File: /tmp/lote.json\n+{}\n*** End Patch"
-        event = dict(self.event, hook_event_name="PreToolUse", tool_name="apply_patch", tool_input={"command": patch_text})
-        self.assertNotIn("permissionDecision", hook.run(event).get("hookSpecificOutput", {}))
-        inside = patch_text.replace("/tmp/lote.json", "src/app.js")
-        event = dict(event, tool_input={"command": inside})
-        self.assertEqual(hook.run(event)["hookSpecificOutput"]["permissionDecision"], "deny")
-        event = dict(event, tool_name="Write", tool_input={"file_path": "/tmp/x.json", "content": "{}"})
-        self.assertNotIn("permissionDecision", hook.run(event).get("hookSpecificOutput", {}))
-
-    def test_protected_edit_and_bypass(self):
-        event = dict(self.event, hook_event_name="PreToolUse", tool_name="apply_patch", tool_input={})
-        self.assertEqual(hook.run(event)["hookSpecificOutput"]["permissionDecision"], "deny")
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook bypass corrigir texto"))
-        self.assertNotIn("permissionDecision", hook.run(event)["hookSpecificOutput"])
-
-    def test_git_is_agent_judgment_with_safety_net(self):
-        worktree = {"branch": "feature", "status": ""}
-        self.git.stop()
-        fake = patch.object(hook, "git", side_effect=lambda cwd, *args: worktree["branch"] if args == ("branch", "--show-current")
-                            else worktree["status"] if args[:1] == ("status",) else "")
-        fake.start(); self.addCleanup(fake.stop)
-        event = self.event
-        def denied(command, prompt=None):
-            if prompt:
-                hook.run(dict(event, hook_event_name="UserPromptSubmit", prompt=prompt))
-            result = hook.run(dict(event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command}))
-            return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
-        # Sem comando yabook: o agente decide pelo contexto.
-        for command in ("cd /repo && git add x && git commit -m 'y'", "git fetch && git rebase origin/main && git push",
-                        "git stash", "git reset --soft HEAD~1", "git switch -c nova", "git push -u origin feature",
-                        "git merge --abort", "git merge outra", "svn commit -m x", "svn propset svn:ignore '*' nm", "svn update"):
-            self.assertFalse(denied(command), command)
-        # Rede de segurança: perda de trabalho, histórico reescrito e branch protegida.
-        for command in ("git push --force", "git push -f origin feature", "git push origin +feature",
-                        "git push --force-with-lease", "git push origin main", "git push origin HEAD:release/1.0",
-                        "gh pr merge 3 --admin", "git clean -fd", "git stash drop", "svn revert file.js"):
-            self.assertTrue(denied(command), command)
-        worktree["status"] = "?? sujo.txt"
-        self.assertTrue(denied("git switch main"))
-        self.assertTrue(denied("git reset --hard"))
-        self.assertFalse(denied("git switch -c leva-junto"))
-        self.assertFalse(denied("git merge outra", "pode fazer o merge da outra"))
-        self.assertFalse(denied("git push origin main", "$yabook do push"))
-        self.assertTrue(denied("git push --force"))  # nem com pedido de push
-        self.assertFalse(denied("git push --force-with-lease", "yabook mode auto"))
-        self.assertFalse(denied("svn revert file.js"))
-
-    def test_administration_is_not_a_record_identifier(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
-        for command, service in (("sync", "sync"), ("publish", "publish"),
-                                 ("recover", "recover"), ("source add marco", "source-add")):
-            hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook do memory " + command))
-            result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-                tool_input={"command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " " + service}))
-            self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
-        result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-            tool_input={"command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " sync"}))
-        self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")  # outro objetivo
-        result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-            tool_input={"command": "python3 yabook_memory.py --root /outra/base sync"}))
-        self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")  # base errada continua barrada
-
-    def test_memory_operation_is_not_a_proposal_lookup(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
-        proposals = Path(self.tmp.name) / ".yabook-local/proposals"
-        for prompt in ("/yabook:yabook do memory clean", "$yabook do memory review", "$yabook do memory"):
-            result = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=prompt))
-            self.assertIn("Estado operacional", result["hookSpecificOutput"]["additionalContext"], prompt)
-            grant = hook.read_json(hook.state_path(self.event))["grant"]
-            self.assertEqual((grant["kind"], grant["proposal"]), ("memory", None), prompt)
-        proposals.mkdir(parents=True)
-        for name in ("P-aaaa", "P-bbbb"):
-            hook.write_json(proposals / (name + ".json"), {"id": name})
-        state = hook.prompt_grant("$yabook do memory", {}, "/r")  # pendências ambíguas não quebram o prompt
-        self.assertIsNone(state["grant"]["proposal"])
-        with patch.object(hook.Vault, "proposal", return_value={"id": "P-abc123", "approval_hash": "h"}) as found:
-            state = hook.prompt_grant("$yabook do memory P-abc123", {}, "/r")
-        found.assert_called_once_with("P-abc123")
-        self.assertEqual((state["grant"]["proposal"], state["grant"]["approval_hash"]), ("P-abc123", "h"))
-
-    def test_internal_error_only_fails_closed_for_tools(self):
+    def test_internal_error_never_blocks(self):
         import io
         with patch.object(hook, "run", side_effect=FileNotFoundError("x")), patch("sys.stderr", io.StringIO()):
-            for name, code in (("UserPromptSubmit", 0), ("SessionStart", 0), ("Stop", 0), ("PreToolUse", 2)):
+            for name in ("UserPromptSubmit", "SessionStart", "Stop", "PreToolUse"):
                 event = io.StringIO(json.dumps(dict(self.event, hook_event_name=name)))
-                self.assertEqual(hook.main([], event), code, name)
-            self.assertEqual(hook.main([], io.StringIO("não é json")), 2)
-
+                self.assertEqual(hook.main([], event), 0, name)
+            self.assertEqual(hook.main([], io.StringIO("não é json")), 0)
     def test_commands_are_read_by_intent_not_spelling(self):
+        def names(text):
+            return [hook.command_name(command) for command in hook.yabook_commands(text)]
         for text in ("yabook mode auto.", "yabook mode auto;", "yabook mode autop", "/yabook:yabook Modo automático",
-                     "$yabook auto, implemente"):
-            self.assertTrue(hook.prompt_grant(text, {}, "/r").get("auto"), text)
-        state = hook.prompt_grant("yabook mode auto & dev", {}, "/r")
-        self.assertEqual((state["auto"], state["grant"]["kind"]), (True, "dev"))
-        self.assertEqual(hook.prompt_grant("$yabook mode: auto - faça x", {}, "/r")["goal"], "faça x")
-        self.assertFalse(hook.prompt_grant("$yabook mode work", {"auto": True}, "/r")["auto"])
-        self.assertEqual(hook.prompt_grant("$yabook do comit.", {}, "/r")["grant"]["kind"], "commit")
-        self.assertEqual(hook.prompt_grant("$yabook do: PR;", {}, "/r")["grant"]["kind"], "pr")
-        self.assertNotIn("auto", hook.prompt_grant("veja: yabook mode auto", {}, "/r"))
-        self.assertTrue(hook.prompt_grant("ok, $yabook mode auto e segue", {}, "/r")["auto"])
-        self.assertNotIn("auto", hook.prompt_grant("use `/yabook:yabook mode auto` depois", {}, "/r"))
-        self.assertNotIn("auto", hook.prompt_grant("veja em a/yabook mode auto", {}, "/r"))
-
-    def test_first_initialization_without_existing_configuration(self):
-        plan = Path(self.tmp.name) / "plan.json"
-        hook.write_json(plan, {"root": self.tmp.name})
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook do memory init"))
-        result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={
-            "command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " init-apply --plan " + shlex.quote(str(plan))}))
-        self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
-
-    def test_memory_guard_expands_home(self):
-        hook.write_json(hook.config_path(), {"memory_root": str(Path.home() / ".yabook-teste-base")})
-        result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-                               tool_input={"command": "python3 yabook_memory.py --root ~/.yabook-teste-base learn --input x.json --actor a"}))
-        self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
-
-    def test_learning_accepts_workspace_outside_session_project(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
-        with tempfile.TemporaryDirectory() as workspace:
-            for action in ("learn --input x.json", "learn-triggers --id R --phrase x"):
-                with self.subTest(action=action):
-                    command = ("python3 yabook_memory.py --root " + shlex.quote(self.tmp.name)
-                               + " " + action + " --actor a --workspace " + shlex.quote(workspace))
-                    result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-                                           tool_input={"command": command}))
-                    self.assertNotIn("permissionDecision", result.get("hookSpecificOutput", {}))
-
-    def test_learn_triggers_is_limited_to_configured_base(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
-        def inspect(command):
-            return hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command}))
-        ok = inspect("python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " learn-triggers --id R --phrase x --actor a")
-        self.assertNotIn("permissionDecision", ok.get("hookSpecificOutput", {}))
-        other = inspect("python3 yabook_memory.py --root /outra learn-triggers --id R --phrase x --actor a")
-        self.assertEqual(other["hookSpecificOutput"]["permissionDecision"], "deny")
-
-    def test_learning_without_grant_and_policy_requires_grant(self):
-        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "learning": {"mode": "automatic"}})
-        def inspect(command):
-            return hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-                                 tool_input={"command": "python3 yabook_memory.py --root " + shlex.quote(self.tmp.name) + " " + command}))
-        self.assertNotIn("permissionDecision", inspect("learn --input data.json --actor demo").get("hookSpecificOutput", {}))
-        self.assertEqual(inspect("apply P-example --approval-hash hash")["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertEqual(inspect("learning-policy --mode automatic")["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertEqual(inspect("learn --config /other/config.json --input data.json --actor demo")["hookSpecificOutput"]["permissionDecision"], "deny")
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook do memory policy manual"))
-        self.assertNotIn("permissionDecision", inspect("learning-policy --mode manual").get("hookSpecificOutput", {}))
-
+                     "$yabook auto, implemente", "ok, $yabook mode auto e segue"):
+            self.assertEqual(names(text), ["mode auto"], text)
+        self.assertEqual(names("yabook mode auto & dev"), ["mode auto", "dev"])
+        self.assertEqual(hook.intended_mode("mode: auto - faça x"), ("auto", "faça x"))
+        for text in ("veja: yabook mode auto", "use `/yabook:yabook mode auto` depois", "veja em a/yabook mode auto"):
+            self.assertEqual(names(text), [], text)
     def test_automatic_checkpoint_once_and_unconfigured_skips(self):
         event = dict(self.event, hook_event_name="Stop", stop_hook_active=False,
                      last_assistant_message="Feito.\n\nPróxima etapa: fluxo concluído.")
@@ -505,7 +291,7 @@ class HooksTest(unittest.TestCase):
         with patch.object(hook.time, "time", return_value=hook.time.time() + 31 * 60):
             self.assertEqual(hook.run(stop)["decision"], "block")
 
-    def test_memory_failure_degrades_but_authorization_still_denies(self):
+    def test_memory_failure_degrades(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         import sqlite3
         with patch("memory_runtime.retrieval.retrieve", side_effect=sqlite3.OperationalError("locked")), \
@@ -514,8 +300,6 @@ class HooksTest(unittest.TestCase):
             self.assertIn("indisponível", result["hookSpecificOutput"]["additionalContext"])
             result = hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
             self.assertIn("indisponível", result["hookSpecificOutput"]["additionalContext"])
-            result = hook.run(dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "git push"}))
-            self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
 if __name__ == "__main__": unittest.main()

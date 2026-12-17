@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import friction
 import yabook_hook as hook
 from tasks_runtime import capture, metrics, panel, rounds
-from test_hook_metrics import DENY
 from test_tasks_rounds import ANSWER, WHEN, RoundsTest
 
 
@@ -100,19 +99,15 @@ class HookSignalsTest(unittest.TestCase):
         hook.run(dict(stop, last_assistant_message="Errei ao contar os arquivos."))
         self.assertEqual(self.kinds(), ["correcao", "reflexao_feita", "correcao", "reflexao_ausente", "autocorrecao"])
 
-    def test_immediate_retry_and_repeated_rule(self):
+    def test_immediate_retry(self):
         state = {}
         tests = dict(tool_name="Bash", tool_input=dict(command="python -m unittest"))
-        hook.track_denial(tests, state, {})
-        hook.track_denial(dict(tool_name="Edit", tool_input=dict(file_path="a.py")), state, {})
-        hook.track_denial(tests, state, {})
+        hook.track_call(tests, state)
+        hook.track_call(dict(tool_name="Edit", tool_input=dict(file_path="a.py")), state)
+        hook.track_call(tests, state)
         self.assertEqual(self.kinds(), [])  # edição entre as duas execuções: não é retentativa
-        hook.track_denial(tests, state, {})
+        hook.track_call(tests, state)
         self.assertEqual(self.kinds(), ["comando_refeito"])
-        merge = dict(tool_name="Bash", tool_input=dict(command="gh pr merge 12"))
-        hook.track_denial(merge, state, DENY)
-        hook.track_denial(merge, state, DENY)  # repetida depois de barrada conta como bloqueio, não retentativa
-        self.assertEqual(self.kinds(), ["comando_refeito", "bloqueio_repetido"])
 
     def test_turn_keeps_only_action_command_hashes(self):
         state = {}

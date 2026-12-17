@@ -189,7 +189,7 @@ por sessão, cada item entregue com revisão e nível (índice, conhecimento ou
 evidência) e não reenvia o mesmo nível; um assunto visto só no índice ainda
 pode entregar seu conhecimento. Nova revisão ou compactação do contexto libera
 o reenvio. Falha na leitura da memória degrada para um aviso, sem bloquear o
-prompt; as travas de autorização continuam ativas.
+prompt.
 
 No orçamento, o conhecimento recuperado vem antes dos assuntos. Assuntos e
 índice aparecem em formato compacto (ID, revisão, título, tipo e resumo curto),
@@ -1040,9 +1040,9 @@ o estado operacional aplicável.
 
 | Evento | Comportamento implementado |
 | --- | --- |
-| `SessionStart` | Entrega método, política e contexto; início novo limpa autorizações e compactação limpa o registro de conteúdo entregue |
-| `UserPromptSubmit` | Atualiza concessões operacionais e busca conteúdo relacionado ainda não entregue naquele nível/revisão |
-| `PreToolUse` | Inspeciona ferramenta, branch e autorização; pode negar mutações fora do escopo |
+| `SessionStart` | Entrega método, política e contexto; início novo limpa o estado da sessão e compactação limpa o registro de conteúdo entregue |
+| `UserPromptSubmit` | Expande `go` e busca conteúdo relacionado ainda não entregue naquele nível/revisão |
+| `PreToolUse` | Informa branch e estado do Git antes de edições e comandos; nunca nega a ferramenta |
 | `PostToolUse` | Marca edições reconhecidas na sessão |
 | `Stop` | Se houve edição reconhecida e o HEAD avançou, solicita curadoria uma vez e registra o HEAD como checkpoint |
 

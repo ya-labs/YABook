@@ -541,7 +541,7 @@ $yabook def mode prod for estilos do site
 ```
 
 `study`, `work` e `prod` não alteram autorizações. `prod` não substitui `do`,
-`bypass` nem as travas de Git/GitHub. `auto` é a exceção para as confirmações
+`bypass` nem as regras de Git/GitHub. `auto` é a exceção para as confirmações
 do método dentro do objetivo delegado; permissões do ambiente continuam válidas. `mode: work` é modo de colaboração e não equivale ao comando
 operacional `$yabook dev`.
 
@@ -556,7 +556,7 @@ Sem objetivo anexado, o modo é ativado e aguarda uma demanda. Pedidos informati
 e prévias continuam sem escrita. Dentro do objetivo, o agente investiga,
 implementa, valida, organiza branches e commits e escolhe issue individual,
 pacote ou ajuste pontual documentado. Push, PR e merge de PR entram
-no objetivo sem pedido separado; o hook libera todas as travas.
+no objetivo sem pedido separado.
 
 A ativação vale para a conversa no projeto atual até outro modo. Troca de
 projeto ou nova sessão encerra a autorização. Não persista `auto` por área nem
@@ -605,15 +605,16 @@ Para `help dashboard`, a resposta esperada é:
 
 ---
 
-### Trava dos comandos YABook
+### Texto ou execução nos comandos YABook
 
 Ao usar a skill, diferencie geração de texto de execução.
 
 A IA interpreta pedidos pela intenção, como no roteamento: “faça o commit”,
 “publica e abre o PR” ou `$yabook do <ação>` autorizam o objetivo, inclusive Git.
-Perguntas, discussões e prévias não executam. O hook do plugin só barra o que
-perde trabalho ou integra sem pedido (push forçado, merge, push em branch
-protegida, descarte de alterações e troca de branch com worktree sujo).
+Perguntas, discussões e prévias não executam. Sem pedido, a IA não faz push
+forçado, merge, push em branch protegida, descarte de alterações nem troca de
+branch com worktree sujo. O hook do plugin não bloqueia comandos: essas regras
+são do agente.
 
 Comandos como `$yabook init`, `$yabook diagnose`, `$yabook plan`, `$yabook issue`, `$yabook pr`, `$yabook branch name`, `$yabook commit message`, `$yabook status`, `$yabook check` e `$yabook review` servem para conversar, gerar propostas, inspecionar contexto ou apontar conformidade.
 
@@ -630,6 +631,32 @@ histórico, criar tag, buscar, integrar ou enviar alterações exige uma ação
 O escopo permanece restrito ao pedido. `$yabook do commit` isolado não autoriza
 `push`. `$yabook do pr` pode enviar somente a branch necessária para abrir ou
 atualizar o PR, mas não autoriza outras branches, tags ou merge.
+
+---
+
+### Proteções opcionais
+
+Se quiser bloqueio de verdade, configure-o fora do YABook. Cada pessoa escolhe
+o seu; nada disso é exigido pelo método.
+
+- GitHub: proteção de branch ou ruleset em `main`, `dev` e release (exigir PR,
+  impedir force push e exclusão). Vale para pessoas e agentes.
+- Claude Code: regras de permissão em `~/.claude/settings.json` (todas as
+  sessões) ou `.claude/settings.local.json` (só um projeto). `deny` recusa,
+  `ask` pede confirmação a cada uso; `deny` vence `ask`, que vence `allow`.
+
+```json
+{
+  "permissions": {
+    "deny": ["Bash(git push --force *)", "Bash(git push -f *)", "Bash(git reset --hard *)"],
+    "ask": ["Bash(git push *)", "Bash(gh pr merge *)"]
+  }
+}
+```
+
+As regras comparam o texto do comando: `git push origin main --force`,
+`git -C . push` ou um script que chame `git push` escapam delas. Servem como rede contra engano, não como fronteira de
+segurança. Sintaxe completa em <https://code.claude.com/docs/en/permissions>.
 
 ---
 

@@ -641,18 +641,6 @@ def issue_size(ref):
     return next((size for node in (issue_project_items(ref) or []) if (size := item_size(node))), None)
 
 
-def verify_project_size(ref, project_id):
-    nodes = issue_project_items(ref, timeout=5)
-    if nodes is None:
-        return f"Não foi possível conferir Project e Size de {ref}. Verifique o acesso ao GitHub e tente novamente."
-    items = [node for node in nodes if (node.get("project") or {}).get("id") == project_id]
-    if not items:
-        return f"{ref} não está no GitHub Project configurado. Vincule a issue e preencha Size de 1 a 5."
-    if not any(item_size(item) for item in items):
-        return f"{ref} está no GitHub Project configurado, mas precisa de Size de 1 a 5."
-    return None
-
-
 def issue_create_measure(command, cwd):
     """Labels e presença de ## Como medir num `gh issue create`; None se não der para ler o corpo."""
     from .description import measure_missing
@@ -679,90 +667,6 @@ def issue_create_measure(command, cwd):
     if body is None:
         return None
     return dict(correcao="bug" in labels, medir=not measure_missing(body))
-
-
-def create_measure_error(command, cwd):
-    """A ausência opcional de ## Como medir não impede criar uma issue."""
-    return None
-
-
-def _gh_project_step(segment, action):
-    """Argumentos de `gh project <action>` no segmento, ou None."""
-    try:
-        # `I=$(gh project item-add ...)` chega como o token `I=$(gh`.
-        gh = next(index for index, part in enumerate(segment) if Path(part.split("$(")[-1]).name in ("gh", "gh.exe"))
-    except StopIteration:
-        return None
-    return segment[gh + 3:] if segment[gh + 1:gh + 3] == ["project", action] else None
-
-
-def prepared_in_chain(chain, ref):
-    """Segmentos anteriores ligados por `&&` já incluem a issue no Project e editam o Size (#696).
-
-    O hook decide antes de executar: confia só no que vem antes do `develop` encadeado por `&&`, porque uma
-    falha nesses passos impede o `develop` de rodar."""
-    owner_repo, number = _ISSUE_REF.fullmatch(ref).groups()
-    added = False
-    for segment in chain:
-        args = _gh_project_step(segment, "item-add")
-        if args is not None:
-            urls = [arg for arg in args if _ISSUE_URL.fullmatch(arg)]
-            added = added or any(_ISSUE_URL.fullmatch(url).groups() == (owner_repo, number) for url in urls)
-        elif added and _gh_project_step(segment, "item-edit") is not None:
-            return True
-    return False
-
-
-def develop_project_error(command, root, chain=()):
-    """Valida a criação de branch apenas nos repositórios com Project configurado.
-
-    `chain` são os segmentos anteriores do mesmo comando ligados por `&&`."""
-    try:
-        gh = next(index for index, part in enumerate(command) if Path(part).name in ("gh", "gh.exe"))
-        issue = command.index("issue", gh + 1)
-    except (StopIteration, ValueError):
-        return None
-    if command[issue:issue + 2] != ["issue", "develop"]:
-        return None
-    args = command[issue + 2:]
-    if any(flag in args for flag in ("--list", "-l", "--help", "-h")):
-        return None
-    settings = Path(root) / ".yabook" / "issue-project.json"
-    if not settings.is_file():
-        return None
-    try:
-        project_id = json.loads(settings.read_text(encoding="utf-8"))["project_id"]
-        if not isinstance(project_id, str) or not project_id.strip():
-            raise ValueError
-    except (OSError, ValueError, KeyError, TypeError):
-        return "Configuração inválida em .yabook/issue-project.json. Informe project_id."
-    repository = None
-    identifier = None
-    flags = iter(command[gh + 1:issue] + args)
-    for part in flags:
-        if part in ("--repo", "-R"):
-            repository = next(flags, None)
-        elif part.startswith(("--repo=", "-R=")):
-            repository = part.split("=", 1)[1]
-        elif part in ("--base", "-b", "--name", "-n", "--branch-repo"):
-            next(flags, None)
-        elif identifier is None and not part.startswith("-"):
-            identifier = part
-    match = _ISSUE_URL.fullmatch(identifier or "")
-    if match:
-        ref = "%s#%s" % match.groups()
-    else:
-        repository = repository or repo_of(root)
-        ref = f"{repository}#{identifier}" if repository else ""
-    if not _ISSUE_REF.fullmatch(ref):
-        return "Informe um número de issue e um repositório GitHub, ou a URL da issue."
-    if prepared_in_chain(chain, ref):
-        return None
-    error = verify_project_size(ref, project_id)
-    if error:
-        error += (" Inclua a issue no Project e preencha o Size antes, em comando separado ou encadeado por &&"
-                  " antes do gh issue develop.")
-    return error
 
 
 def sync_size(store, cfg, ref, size=None, *, cache=None):

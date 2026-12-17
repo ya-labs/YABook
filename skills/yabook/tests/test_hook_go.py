@@ -29,9 +29,6 @@ class GoTest(unittest.TestCase):
         result = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=prompt))
         return result["hookSpecificOutput"]["additionalContext"], hook.read_json(hook.state_path(self.event))
 
-    def typed(self, prompt):
-        return hook.prompt_grant(prompt, {}, self.tmp.name)
-
     def test_host_recognizes_windows_codex_plugin_path_before_compatibility_alias(self):
         location = r"C:\Users\agent\.codex\plugins\yabook\skills\yabook\scripts\yabook_hook.py"
         with patch.object(hook, "__file__", location), patch.dict(
@@ -44,19 +41,6 @@ class GoTest(unittest.TestCase):
         self.assertEqual(hook.next_step("Próxima etapa\n\nimplementar a #12 com `do dev ship 12`."),
                          "implementar a #12 com `do dev ship 12`.")
         self.assertIsNone(hook.next_step("Sem etapa."))
-
-    def test_go_on_natural_execution_step_is_not_downgraded_to_preview(self):
-        # #652: o comando citado sem `do` é referência; o pedido de execução da etapa vale.
-        self.answer("Feito.\n\n**Próxima etapa:** abrir a issue com as cinco correções e entregar pelo `dev ship`.")
-        _, state = self.say("go")
-        self.assertFalse(state.get("read_only"))
-        self.assertNotIn("dev ship", state.get("previews", []))
-        self.answer("Pronto.\n\n**Próxima etapa:** revisar com `dev ship 12`.")
-        self.assertIn("dev ship", self.say("go")[1].get("previews", []))
-
-    def test_denial_asks_the_agent_to_check_its_own_cause(self):
-        self.assertIn("se a causa é sua", hook.deny("YABook: bloqueado.")["hookSpecificOutput"]["permissionDecisionReason"])
-        self.assertFalse(hook.preview_write("mcp__ccd_turn__update_plan", [], ""))
 
     def test_flow_done_with_open_epic_children_warns_once_on_next_turn(self):
         # #662: "fluxo concluído" com filhas do épico em aberto vira aviso no turno seguinte, sem travar.
@@ -109,33 +93,20 @@ class GoTest(unittest.TestCase):
                                last_assistant_message="Pronto.\n\nPróxima etapa: fluxo concluído."))
         self.assertNotEqual(result.get("decision"), "block")
 
-    def test_go_grants_like_the_typed_command_and_only_once(self):
+    def test_go_executes_the_step_only_once(self):
         self.answer("Issue aberta.\n\n**Próxima etapa:** implementar e entregar a #605 com `do dev ship 605`.")
         notice, state = self.say("go")
         self.assertIn("go: execute exatamente", notice)
         self.assertIn("do dev ship 605", notice)
-        typed = self.typed("$yabook do dev ship 605")
-        self.assertEqual((state.get("grant"), state.get("git_actions")), (typed.get("grant"), typed.get("git_actions")))
-        self.assertIsNotNone(state.get("grant"))
-        notice, state = self.say("Go!")  # já usado: não repete a etapa nem amplia o objetivo
+        self.assertNotIn("proxima_etapa", state)
+        notice, _ = self.say("Go!")  # já usado: não repete a etapa nem amplia o objetivo
         self.assertIn("não há Próxima etapa executável", notice)
-        self.assertIsNone(state.get("grant"))
 
     def test_go_on_delivery_step_runs_it(self):
         # #689: a etapa nomeia o merge, mesmo sem começar por um verbo reconhecido.
         for step in ("fazer o squash do #688 e sincronizar o plugin.", "entregar a #599."):
             self.answer("Pronto.\n\n**Próxima etapa:** " + step)
-            notice, state = self.say("go")
-            self.assertIn("go: execute", notice, step)
-            self.assertFalse(state["read_only"], step)
-
-    def test_go_integrates_pr_from_isolated_checkout(self):
-        checkout = str(Path(self.tmp.name) / "checkout")
-        self.answer("**Próxima etapa** · Integrar o PR #711 e sincronizar o plugin para aplicar a correção.")
-        self.say("go")
-        call = dict(self.event, hook_event_name="PreToolUse", cwd=checkout, tool_name="exec_command",
-                    tool_input={"cmd": "git merge origin/main && gh pr merge 711 --squash"})
-        self.assertNotEqual(hook.run(call).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+            self.assertIn("go: execute", self.say("go")[0], step)
 
     def test_go_recovers_last_step_when_prompt_workspace_changed(self):
         self.answer("**Próxima etapa** · Integrar o PR #711 e sincronizar o plugin para aplicar a correção.")
@@ -144,59 +115,30 @@ class GoTest(unittest.TestCase):
 
     def test_natural_step_becomes_the_request(self):
         self.answer("**Próxima etapa:** corrigir o teste quebrado do quadro.")
-        notice, state = self.say("go")
-        self.assertIn("corrigir o teste quebrado", notice)
-        self.assertEqual(state["grant"]["kind"], "context")
+        self.assertIn("corrigir o teste quebrado", self.say("go")[0])
+        step = "corrigir o teste quebrado do quadro."
+        self.assertEqual(hook.expand_go("go", {"proxima_etapa": step})[0], step)
+        self.assertEqual(hook.expand_go("go", {"proxima_etapa": "entregar com `do dev ship 12`."})[0],
+                         "$yabook do dev ship 12")
 
-    def test_go_grants_the_step_whatever_its_verb(self):
-        # #775: a lista de verbos vale para mensagem livre; o `go` aprova a etapa inteira.
+    def test_go_executes_the_step_whatever_its_verb(self):
+        # #775: o `go` aprova a etapa inteira, qualquer que seja o verbo.
         for step in ("gravar a preferência na memória.", "remover o trecho do `CLAUDE.md`.", "registrar a tarefa.",
                      "rodar os testes.", "instalar o plugin.", "sua confirmação para aplicar a proposta."):
             with self.subTest(step=step):
-                self.assertIsNone(self.typed(step).get("grant"))
                 self.answer("Pronto.\n\n**Próxima etapa:** " + step)
-                self.assertEqual(self.say("go")[1]["grant"]["kind"], "context")
-                self.assertIsNone(self.say("e o outro arquivo?")[1].get("grant"))
+                self.assertIn("go: execute exatamente", self.say("go")[0])
 
-    def test_go_allows_memory_write_only_in_its_turn(self):
-        root = Path(self.tmp.name, "vault").as_posix()
-        hook.write_json(hook.config_path(), {"memory_root": root})
-        proposal = patch.object(hook.Vault, "proposal", return_value=dict(id="P-1a", approval_hash="abc"))
-        proposal.start(); self.addCleanup(proposal.stop)
-
-        def decision(approval="abc"):
-            command = "python3 yabook_memory.py --root '%s' apply P-1a --approval-hash %s" % (root, approval)
-            call = dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command})
-            return hook.run(call).get("hookSpecificOutput", {}).get("permissionDecision")
-        self.answer("Pronto.\n\n**Próxima etapa:** gravar a proposta `P-1a` na memória YABook.")
-        self.assertEqual(decision(), "deny")
-        self.say("go")
-        self.assertNotEqual(decision(), "deny")
-        self.assertEqual(decision("outro"), "deny")  # a conferência de ID e hash continua
-        self.say("obrigado")
-        self.assertEqual(decision(), "deny")
-
-    def test_go_keeps_the_safety_net(self):
-        self.answer("Pronto.\n\n**Próxima etapa:** remover os arquivos soltos.")
-        self.say("go")
-        call = dict(self.event, hook_event_name="PreToolUse", tool_name="Bash",
-                    tool_input={"command": "git push --force origin main"})
-        self.assertEqual(hook.run(call)["hookSpecificOutput"]["permissionDecision"], "deny")
-
-    def test_person_step_or_finished_flow_grants_nothing(self):
+    def test_person_step_or_finished_flow_runs_nothing(self):
         for step in ("decidir em qual tarefa lançar as horas.", "escolher entre as duas opções.",
                      "aguardar o retorno do QA.", "fluxo concluído; reinicie a sessão."):
             self.answer("Pronto.\n\n**Próxima etapa:** " + step)
-            notice, state = self.say("go")
-            self.assertIn("não há Próxima etapa executável", notice)
-            self.assertIsNone(state.get("grant"))
+            self.assertIn("não há Próxima etapa executável", self.say("go")[0])
 
     def test_answer_without_step_clears_the_previous_one(self):
         self.answer("**Próxima etapa:** `do dev ship 605`")
         self.answer("Só uma explicação, sem etapa.")
-        notice, state = self.say("go")
-        self.assertIn("não há Próxima etapa executável", notice)
-        self.assertIsNone(state.get("grant"))
+        self.assertIn("não há Próxima etapa executável", self.say("go")[0])
 
     def test_go_with_more_text_is_a_normal_request(self):
         self.answer("**Próxima etapa:** `do dev ship 605`")
@@ -211,10 +153,10 @@ class GoTest(unittest.TestCase):
         for notices in (self.NOTICE, self.NOTICE * 2):
             with self.subTest(avisos=notices.count("</")):
                 self.answer("Pronto.\n\n**Próxima etapa:** gravar a preferência.")
-                notice, state = self.say(notices + "go")
-                self.assertIn("go: execute", notice)
-                self.assertEqual(state["grant"]["request"], "gravar a preferência.")
-                self.assertEqual(state["git_actions"]["actions"], [])  # o comando citado no aviso não vale
+                notice = self.say(notices + "go")[0]
+                self.assertIn("go: execute exatamente a Próxima etapa da resposta anterior, sem ampliar o objetivo: "
+                              "gravar a preferência.", notice)
+                self.assertNotIn("do push", notice)  # o comando citado no aviso não vale
 
     def test_go_after_host_notice_survives_project_change(self):
         self.answer("**Próxima etapa:** gravar a preferência.")
@@ -222,15 +164,12 @@ class GoTest(unittest.TestCase):
         self.event["cwd"] = other.name
         self.assertIn("go: execute", self.say(self.NOTICE + "go")[0])
 
-    def test_notice_alone_neither_grants_nor_ends_the_turn(self):
+    def test_notice_alone_neither_runs_nor_spends_the_step(self):
         self.answer("**Próxima etapa:** gravar a preferência.")
         notice, state = self.say(self.NOTICE)
         self.assertNotIn("go:", notice)
-        self.assertIsNone(state.get("grant"))
-        self.assertFalse(state.get("git_actions", {}).get("actions"))
         self.assertEqual(state["proxima_etapa"], "gravar a preferência.")
-        self.say("go")
-        self.assertEqual(self.say(self.NOTICE)[1]["grant"]["kind"], "context")
+        self.assertIn("go: execute", self.say("go")[0])
         self.assertFalse(hook.needs_memory(self.NOTICE))
 
     def test_notice_before_other_text_keeps_the_usual_reading(self):

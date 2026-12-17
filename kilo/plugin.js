@@ -53,14 +53,6 @@ export function toolFromHook(input, output) {
   return { name: mapped.name, kind: mapped.kind, input: mapped.input, response };
 }
 
-export function decision(result) {
-  return result?.decision === "deny" ? "deny" : "observe";
-}
-
-export function reason(result) {
-  return result?.reason || result?.context || "YABook: ação bloqueada.";
-}
-
 function sessionID(input) {
   return input?.sessionID || input?.session?.id || input?.id || input?.properties?.sessionID || "";
 }
@@ -139,12 +131,10 @@ export default {
       "tool.execute.before": async (input, output) => {
         const id = sessionID(input);
         const tool = toolFromHook(input, output);
-        const result = await publish(toGeneric("tool.before", id, workspace(input), {
+        await publish(toGeneric("tool.before", id, workspace(input), {
           tool,
           message: extractText(input),
         }));
-        if (!result) throw new Error("YABook: hook indisponível; ação bloqueada.");
-        if (decision(result) === "deny") throw new Error(reason(result));
         return output;
       },
       "tool.execute.after": async (input, output) => {
