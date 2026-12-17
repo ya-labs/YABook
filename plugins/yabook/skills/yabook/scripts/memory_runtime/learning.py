@@ -1,4 +1,5 @@
 """Aprendizado por checkpoint; a curadoria semântica continua sendo do agente."""
+import re
 from pathlib import Path
 
 from .core import digest, project_scope, read_json, write_json
@@ -7,6 +8,14 @@ from .gitstore import apply_and_publish, clean, git, pending_automatic
 
 TRIGGERS = ("agent", "issue", "dev", "pr", "hook", "user", "retrieval")
 SEARCH_TERMS = ("triggers", "aliases", "keywords")
+SUBJECT_FIELDS = ("title",) + SEARCH_TERMS
+# Parcela de termos em comum (Jaccard) a partir da qual o registro novo repete um existente. Numa base
+# real com cerca de 490 registros vigentes, as três cópias de um mesmo defeito ficaram entre 0,33 e
+# 0,45, e 0,3 apontou 7 dos 120 mil pares; 0,25 apontava 16, a maioria de assuntos vizinhos. O mínimo
+# de termos evita que registros curtos pareçam iguais por uma palavra comum.
+SIMILAR_SHARE = 0.3
+SIMILAR_TERMS = 4
+SIMILAR_LIMIT = 3
 
 
 def policy(config_path, root):
@@ -68,6 +77,42 @@ def group_updates(snapshot, changes):
     return [dict(collection="groups", id=gid, value=value) for gid, value in groups.items()]
 
 
+def subject_terms(entry):
+    from .search import STOPWORDS, fold
+    words = " ".join(" ".join(map(str, value)) if isinstance(value, list) else str(value or "")
+                     for value in (entry.get(field) for field in SUBJECT_FIELDS))
+    return {term for term in re.findall(r"\w[\w.-]*\w|\w", fold(words)) if term not in STOPWORDS}
+
+
+def similar_records(snapshot, changes, distinct):
+    """Registros novos cujo título, gatilhos e palavras-chave repetem os de um registro vigente.
+
+    Texto idêntico só pega a cópia literal; o mesmo defeito gravado por outra sessão vem com outras
+    palavras. O lote vale como estado final: registro arquivado ou superado nele não conta."""
+    final = dict(snapshot["records"])
+    for change in changes:
+        if change["collection"] == "records":
+            if change.get("delete"):
+                final.pop(change["id"], None)
+            else:
+                final[change["id"]] = change.get("value", {})
+    existing = [(identifier, value.get("title", ""), subject_terms(value)) for identifier, value in final.items()
+                if identifier in snapshot["records"] and identifier not in distinct
+                and value.get("state") not in ("archived", "superseded")]
+    found = []
+    for change in changes:
+        if change["collection"] != "records" or change.get("delete") or change["id"] in snapshot["records"]:
+            continue
+        terms = subject_terms(change.get("value", {}))
+        scored = sorted(((len(terms & other) / len(terms | other), identifier, title)
+                         for identifier, title, other in existing if len(terms & other) >= SIMILAR_TERMS), reverse=True)
+        matches = [dict(id=identifier, title=title, similarity=round(share, 2))
+                   for share, identifier, title in scored[:SIMILAR_LIMIT] if share >= SIMILAR_SHARE]
+        if matches:
+            found.append(dict(id=change["id"], title=change.get("value", {}).get("title", ""), matches=matches))
+    return found
+
+
 def learn(vault, payload, actor, config_path, workspace, queue=True, publish=True):
     """publish=False (hook): grava e deixa o envio pendente para o processo de publicação."""
     actor = ACTORS.get(actor.strip().casefold(), actor.strip())  # um nome por agente no histórico
@@ -78,6 +123,10 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
     conflicts = learning.get("conflicts")
     if source not in ("development", "user_statement") or not isinstance(conflicts, list):
         raise ValueError("Informe learning.source e learning.conflicts após a curadoria")
+    # IDs que o agente comparou e confirmou como outro assunto; ficam no histórico do lote.
+    distinct = learning.get("distinct", [])
+    if not isinstance(distinct, list) or not all(isinstance(item, str) for item in distinct):
+        raise ValueError("learning.distinct deve listar IDs de registros")
     # Origem da decisão de gravar: permite medir o efeito do pedido do hook.
     learning = dict(learning, trigger=learning.get("trigger", "agent"))
     if learning["trigger"] not in TRIGGERS:
@@ -150,6 +199,12 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
                 reasons.append("Comportamento permanente exige declaração da pessoa")
     if not changes:
         return dict(status="unchanged")
+    similar = similar_records(snapshot, changes, set(distinct))
+    if similar:
+        return dict(status="similar_found", changed=False, similar=similar,
+                    next="Mesmo assunto: repita o learn com o id do registro existente e o conteúdo consolidado, "
+                         "somando gatilhos e evidências. Outro assunto: repita com learning.distinct listando "
+                         "os ids apontados.")
     changes += group_updates(snapshot, changes)
     if not any(c["collection"] in ("records", "episodes") for c in changes):
         reasons.append("Agrupamento isolado exige revisão")

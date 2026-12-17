@@ -94,6 +94,11 @@ Após uma etapa relevante, faça curadoria compacta e envie um lote para
 `assessment`, `changes` e `learning: {"source": "development|user_statement",
 "conflicts": []}`. A lista registra conflitos realmente encontrados;
 não declarar ausência sem consultar o conhecimento relacionado.
+Registro novo cujos título, gatilhos e palavras-chave repetem os de um registro
+vigente retorna `similar_found` sem gravar, com `similar` (ID e título de cada
+parecido). Mesmo assunto: refaça o lote com o ID existente e o conteúdo consolidado,
+somando gatilhos e evidências. Outro assunto, depois de ler o apontado: repita com
+`learning.distinct: ["<id>"]`, que fica no histórico do lote.
 
 O runtime aplica descobertas comprovadas no projeto configurado, complementos,
 relações e arquivamento/superação com evidência. Perfil/preferência pessoal exige
