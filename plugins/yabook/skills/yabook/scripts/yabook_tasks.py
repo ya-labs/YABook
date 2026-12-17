@@ -218,7 +218,7 @@ def build_parser():
     start = sub.add_parser("start", help="Define a tarefa ativa")
     start.add_argument("id", nargs="?")
     start.add_argument("--sem-tarefa", action="store_true",
-                       help="Segue esta sessão sem tarefa: libera as edições sem atribuir horas")
+                       help="Segue esta sessão sem tarefa, sem atribuir horas")
     ask = sub.add_parser("ask", help="Registra pergunta pendente do agente")
     ask.add_argument("pergunta")
     ask.add_argument("--sobre")

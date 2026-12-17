@@ -13,7 +13,7 @@ executando. O modo `auto` é especial e concede autonomia dentro de um objetivo.
 ## Altera alguma coisa?
 
 `study`, `work` e `prod` não alteram nada e não mudam autorizações: `do`,
-issue, branch e travas de Git continuam valendo. `mode: work` não equivale a
+issue, branch e as regras de Git continuam valendo. `mode: work` não equivale a
 `$yabook dev`.
 
 `auto` dispensa `do`, `bypass` e aprovações de checkpoint no objetivo pedido; a

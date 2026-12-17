@@ -7,7 +7,7 @@ a ação anexada, mesmo em `main`, `dev`, release ou branch incompatível.
 
 - O ajuste é pequeno e cabe em um commit compreensível e validável.
 - Abrir issue e branch própria daria mais trabalho que a mudança.
-- O agente bloqueou uma alteração direta em branch protegida e você quer a exceção.
+- O agente recusou uma alteração direta em branch protegida e você quer a exceção.
 
 Se o ajuste crescer, prefira uma issue individual ou um `issue package`.
 

@@ -8,7 +8,7 @@ Desenvolver até a validação, incluindo os pré-requisitos operacionais.
 merge dependem de autorização, inclusive quando encadeados.
 
 Se este guia mudar, rode na raiz antes do push:
-`python -m unittest discover -s skills/yabook/tests -p test_command_authorization.py`.
+`python -m unittest discover -s skills/yabook/tests -p test_guardrails_contract.py`.
 
 Registre fatores no início e cobertura no fechamento ([Size](task/size.md)).
 
@@ -18,7 +18,7 @@ fica no épico); branch, PR e merge avançam a tarefa pelo hook, e sem PR use
 
 Em `auto`, implemente, valide e organize commits sem `do` ou checkpoint aprovado.
 Escolha issue, pacote ou ajuste pontual documentado; este dispensa issue/branch.
-Operações remotas dependem do pedido. As travas abaixo valem fora de `auto`.
+Operações remotas dependem do pedido. Os limites abaixo valem fora de `auto`.
 
 ## Profundidade
 

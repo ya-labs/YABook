@@ -176,6 +176,8 @@ mostra a prévia; `discard <id>` descarta uma proposta sem alterar a base. `appl
 do conteúdo exato. `learn` aplica pela política local após curadoria. Não trate
 o hash como prova independente de autorização:
 o agente deve obter `do memory` ou autorização aplicável na conversa atual.
+Comandos que gravam recusam `--root` diferente da `memory_root` configurada, e
+`apply` recusa proposta inexistente ou alterada depois da prévia.
 
 O payload contém `assessment` (`verdict`, `reason`, `utility`, `application`,
 `evidence_status`) e `changes` (`collection`, `id`, `value` ou `delete`). Valores
