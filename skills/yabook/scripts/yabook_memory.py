@@ -14,8 +14,34 @@ from memory_runtime.search import search, export_vectors, import_vectors
 from memory_runtime.map import export_map, serve
 
 
+def _config_path():
+    return Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).expanduser()
+
+
 def _stats_path():
-    return Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).parent / "hook-stats.jsonl"
+    return _config_path().parent / "hook-stats.jsonl"
+
+
+# Gravam na base indicada por --root. learn, learn-triggers e learning-policy conferem a base pela política;
+# bootstrap só cria base nova e já recusa pasta com conteúdo.
+BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "sync-apply", "source-add", "clean-done",
+               "vectors-import", "casos-aprovar", "casos-descartar"}
+
+
+def _check_destination(args):
+    """Escrita só na base configurada nesta máquina; init-apply só na base do plano apresentado."""
+    target = Path(args.root).expanduser().resolve()
+    if args.command == "init-apply":
+        if Path(read_json(args.plan)["root"]).expanduser().resolve() != target:
+            raise ValueError("Base diferente do plano de inicialização: " + args.root)
+        return
+    if args.command not in BASE_WRITES and not (args.command == "clean-check" and args.save_before):
+        return
+    config = _config_path()
+    configured = (read_json(config) if config.exists() else {}).get("memory_root")
+    if not configured or Path(configured).expanduser().resolve() != target:
+        raise ValueError("Destino de memória diferente da base configurada em %s: informe --root <memory_root>; "
+                         "--workspace identifica o projeto e não substitui --root." % config)
 
 
 def _authority(vault, weight=None):
@@ -164,6 +190,7 @@ def main():
     visual.add_argument("--port", type=int, default=8765)
     visual.add_argument("--scope", action="append", default=[])
     args = parser.parse_args()
+    _check_destination(args)
     vault = Vault(args.root)
     if args.command == "index":
         from memory_runtime.views import overview

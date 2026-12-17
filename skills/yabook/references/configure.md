@@ -21,7 +21,7 @@ fora das regras centrais. `bypass` continua restrito à sua referência e não �
 uma permissão que a configuração local possa ampliar.
 
 `auto` é uma autorização central ativada explicitamente na conversa, não um
-comando local que remove travas. `.yabook/AGENTS.md` não pode ativar ou persistir
+comando local. `.yabook/AGENTS.md` não pode ativar ou persistir
 esse modo; sua aplicação segue `modes/auto.md`.
 
 ## `$yabook configure [commands]`

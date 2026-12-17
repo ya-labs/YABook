@@ -20,13 +20,12 @@ import io, json, sys, time
 from pathlib import Path
 import yabook_hook as hook
 event, start, ready = json.loads(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-inspect, grant = hook.inspect_call, hook.prompt_grant
 def slow(original):
     def call(*args, **kwargs):
         time.sleep(0.2)
         return original(*args, **kwargs)
     return call
-hook.inspect_call, hook.prompt_grant = slow(inspect), slow(grant)
+hook.git_state, hook.expand_go = slow(hook.git_state), slow(hook.expand_go)
 ready.touch()
 while not start.exists():
     time.sleep(0.005)
@@ -52,6 +51,9 @@ class Base(unittest.TestCase):
 
     def prompt(self, text):
         return dict(self.event, hook_event_name="UserPromptSubmit", prompt=text)
+
+    def answer(self, text):
+        return dict(self.event, hook_event_name="Stop", stop_hook_active=False, last_assistant_message=text)
 
     def state(self):
         return hook.read_json(hook.state_path(self.event))
@@ -99,11 +101,11 @@ class ConcurrentHooksTest(Base):
     def test_six_simultaneous_calls_keep_every_change(self):
         self.assert_all_recorded(6)
 
-    def test_grant_given_while_tools_run_survives(self):
+    def test_prompt_given_while_tools_run_survives(self):
         commands = ["make build alvo%d" % index for index in range(5)]
-        self.run_together([self.prompt("$yabook mode auto entregar a issue")] + [self.tool(c) for c in commands])
+        self.run_together([self.prompt("relatório de comissão diverge")] + [self.tool(c) for c in commands])
         state = self.state()
-        self.assertTrue(state["auto"])
+        self.assertEqual(state["recent_memory_query"]["text"], "relatório de comissão diverge")
         self.assertEqual(len(state["turno_comandos"]), 5)
 
 
@@ -111,41 +113,41 @@ class InterleavedHooksTest(Base):
     """Outro hook grava entre a leitura e a gravação deste, de forma determinística."""
 
     def interleave(self, first, second):
-        inspect = hook.inspect_call
+        original = hook.git_state
 
         def other_hook_runs(*args):
-            with patch.object(hook, "inspect_call", inspect):
+            with patch.object(hook, "git_state", original):
                 hook.run(second)
-            return inspect(*args)
-        with patch.object(hook, "inspect_call", other_hook_runs):
+            return original(*args)
+        with patch.object(hook, "git_state", other_hook_runs):
             hook.run(first)
 
-    def test_revoked_auto_is_not_restored_by_older_reading(self):
-        hook.run(self.prompt("$yabook mode auto entregar a issue"))
-        self.assertTrue(self.state()["auto"])
-        self.interleave(self.tool("make build"), self.prompt("$yabook mode manual"))
-        self.assertFalse(self.state()["auto"])
+    def test_used_step_is_not_restored_by_older_reading(self):
+        hook.run(self.answer("Pronto.\n\n**Próxima etapa:** rodar os testes."))
+        self.assertEqual(self.state()["proxima_etapa"], "rodar os testes.")
+        self.interleave(self.tool("make build"), self.prompt("go"))
+        self.assertNotIn("proxima_etapa", self.state())
 
-    def test_auto_granted_meanwhile_is_kept(self):
+    def test_step_recorded_meanwhile_is_kept(self):
         hook.run(self.prompt("qual o estado?"))
-        self.interleave(self.tool("make build"), self.prompt("$yabook mode auto entregar a issue"))
+        self.interleave(self.tool("make build"), self.answer("Pronto.\n\n**Próxima etapa:** rodar os testes."))
         state = self.state()
-        self.assertTrue(state["auto"])
+        self.assertEqual(state["proxima_etapa"], "rodar os testes.")
         self.assertEqual(len(state["turno_comandos"]), 1)
 
-    def test_stale_hook_does_not_restore_revoked_push(self):
+    def test_stale_hook_does_not_restore_used_step(self):
         from session_state import SessionState
         path = hook.state_path(self.event)
-        hook.run(self.prompt("$yabook do push"))
+        hook.run(self.answer("Pronto.\n\n**Próxima etapa:** rodar os testes."))
         root = self.state()["project"]
         late = SessionState(path, lambda found: hook.follow_project(found, self.event, root), lambda **_: None)
         stale = late.load()
-        hook.run(self.prompt("qual o estado?"))
-        self.assertEqual(self.state()["git_actions"]["actions"], [])
+        hook.run(self.prompt("go"))
+        self.assertNotIn("proxima_etapa", self.state())
         stale["edited"] = True
         late.save(stale)
         state = self.state()
-        self.assertEqual((state["git_actions"]["actions"], state["edited"]), ([], True))
+        self.assertEqual((state.get("proxima_etapa"), state["edited"]), (None, True))
 
 
 class AccessErrorTest(Base):
@@ -201,23 +203,22 @@ class AccessErrorTest(Base):
             self.assertNotIn("deny", output)
             self.assertFalse(path.exists())  # sem trava, ferramenta não grava por cima de ninguém
             self.assertEqual({row["result"] for row in self.stats()}, {"espera_esgotada"})
-            hook.run(self.prompt("$yabook mode auto entregar a issue"))
-        self.assertTrue(self.state()["auto"])  # pedido da pessoa grava sem trava em vez de perder a concessão
+            hook.run(self.prompt("relatório de comissão diverge"))
+        # pedido da pessoa grava sem trava em vez de perder o registro
+        self.assertEqual(self.state()["recent_memory_query"]["text"], "relatório de comissão diverge")
         self.assertIn("sem_trava", [row["result"] for row in self.stats()])
 
 
 class MergeTest(unittest.TestCase):
-    def test_accumulated_values_join_and_authorizations_stay_whole(self):
+    def test_accumulated_values_join_and_other_values_stay_whole(self):
         from session_state import ACCUMULATED, merge
-        base = dict(auto=False, grant=None, negados={}, atrito_regras=dict(r=1), turno_comandos=["a"])
-        mine = dict(auto=False, grant=dict(kind="dev", root="/p"), negados=dict(k1=dict(em=1.0)),
-                    atrito_regras=dict(r=2), turno_comandos=["a", "b"])
-        current = dict(auto=True, grant=dict(kind="merge", root="/p", request="x"), negados=dict(k2=dict(em=2.0)),
-                       atrito_regras=dict(r=2), turno_comandos=["a", "c"])
+        base = dict(recent_memory_query=None, delivered={}, turno_comandos=["a"])
+        mine = dict(recent_memory_query=dict(root="/p", text="x"), delivered=dict(k1=["a"]), turno_comandos=["a", "b"])
+        current = dict(recent_memory_query=dict(root="/p", text="y", outro=1), delivered=dict(k2=["b"]),
+                       turno_comandos=["a", "c"])
         merged = merge(base, mine, current, ACCUMULATED)
-        self.assertEqual(merged, dict(auto=True, grant=dict(kind="dev", root="/p"),
-                                      negados=dict(k2=dict(em=2.0), k1=dict(em=1.0)),
-                                      atrito_regras=dict(r=3), turno_comandos=["a", "c", "b"]))
+        self.assertEqual(merged, dict(recent_memory_query=dict(root="/p", text="x"),
+                                      delivered=dict(k2=["b"], k1=["a"]), turno_comandos=["a", "c", "b"]))
 
     def test_removal_keeps_value_written_after_the_reading(self):
         from session_state import merge

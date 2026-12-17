@@ -81,31 +81,32 @@ class PortabilityTest(unittest.TestCase):
         self.assertEqual(len(result["files"]), 1)
         self.assertEqual(result["files"][0]["status"], "candidate")
 
-    def test_generic_events_inject_context_and_isolate_authorization(self):
+    def test_generic_events_inject_context_and_isolate_state(self):
         settings = {"YABOOK_CONFIG": str(self.home / "config.json"), "YABOOK_STATE": str(self.home / "sessions")}
         payload = dict(event="session.start", session="same", agent="agent-a", workspace=str(self.home))
         with patch.dict(os.environ, settings):
             event = normalize_event(payload, "generic")
             response = event_response(run(event), "generic")
             self.assertIn("YABook ativo", response["context"])
-            granted = normalize_event(dict(payload, event="user.prompt", message="$yabook mode: auto"), "generic")
-            run(granted)
-            self.assertTrue(json.loads(state_path(granted).read_text(encoding="utf-8"))["auto"])
+            stop = normalize_event(dict(payload, event="session.stop"), "generic")
+            run(dict(stop, last_assistant_message="Pronto.\n\nPróxima etapa: rodar os testes."))
+            self.assertIn("proxima_etapa", json.loads(state_path(stop).read_text(encoding="utf-8")))
             other = normalize_event(dict(payload, agent="agent-b"), "generic")
             run(other)
-            self.assertFalse(json.loads(state_path(other).read_text(encoding="utf-8"))["auto"])
+            self.assertNotIn("proxima_etapa", json.loads(state_path(other).read_text(encoding="utf-8")))
             run(event)
-            self.assertFalse(json.loads(state_path(event).read_text(encoding="utf-8"))["auto"])
+            self.assertNotIn("proxima_etapa", json.loads(state_path(event).read_text(encoding="utf-8")))
 
-    def test_generic_edit_mapping_and_deny_translation(self):
+    def test_generic_edit_mapping_and_stop_translation(self):
         event = normalize_event(dict(event="tool.before", session="s", agent="a",
                                       tool=dict(kind="edit", input={})), "generic")
         self.assertEqual(event["tool_name"], "Edit")
-        response = event_response({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": "blocked"}}, "generic")
-        self.assertEqual(response["decision"], "deny")
-        self.assertEqual(response["reason"], "blocked")
+        response = event_response({"decision": "block", "reason": "curadoria"}, "generic")
+        self.assertEqual((response["decision"], response["reason"]), ("deny", "curadoria"))
+        response = event_response({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "x"}}, "generic")
+        self.assertEqual((response["decision"], response["context"]), ("observe", "x"))
 
-    def test_generic_protected_edit_is_denied_by_runtime(self):
+    def test_generic_protected_edit_is_observed(self):
         event = normalize_event(dict(event="tool.before", agent="agent-c", session="s",
                                      workspace=str(self.home), tool=dict(kind="edit", input={})), "generic")
         settings = {"YABOOK_CONFIG": str(self.home / "config.json"), "YABOOK_STATE": str(self.home / "sessions")}
@@ -116,4 +117,4 @@ class PortabilityTest(unittest.TestCase):
             return ""
 
         with patch.dict(os.environ, settings), patch("yabook_hook.git", git_result):
-            self.assertEqual(event_response(run(event), "generic")["decision"], "deny")
+            self.assertEqual(event_response(run(event), "generic")["decision"], "observe")

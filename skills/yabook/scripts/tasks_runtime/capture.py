@@ -94,12 +94,6 @@ def _write_session(path, state):
     atomic_write(path, json.dumps(state, ensure_ascii=False) + "\n")
 
 
-def session_resolved(store, session):
-    """A sessão escolheu uma tarefa ou decidiu seguir sem tarefa (a sugestão da máquina não conta)."""
-    state = _read(_session_file(store, session), {})
-    return bool(state.get("ativa") or state.get("epico") or state.get("sem_tarefa"))
-
-
 def set_without_task(store, session):
     """Registra na sessão a decisão explícita de trabalhar sem tarefa."""
     path = _session_file(store, session)

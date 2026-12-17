@@ -85,9 +85,9 @@ Use textos curtos primeiro. Detalhes úteis para IA devem ficar em seções espe
 
 Quando alterar arquivos neste repositório, termine a resposta com uma sugestão de commit no padrão do YABook.
 
-### Trava obrigatória de Git
+### Regras de Git
 
-Comandos de prévia sem `do` são somente leitura, inclusive em `auto`. Pedidos
+Comandos de prévia sem `do` não executam, inclusive em `auto`. Pedidos
 explícitos em linguagem natural autorizam seu objetivo; contexto não promove uma
 prévia à execução. `dev` é executivo: pode criar a issue e preparar a branch
 necessárias, terminando antes de commit, PR e merge fora de `auto`.
@@ -97,16 +97,14 @@ roteamento: “pode commitar”, “publica e abre o PR” ou `$yabook do <açã
 o objetivo inteiro, com os passos necessários. Na dúvida sobre o que foi pedido,
 pergunte; não amplie o objetivo por conta própria.
 
-O hook do plugin é rede de segurança, não gate: barra push forçado, push direto
-em `main`, `dev` ou release sem pedido, `gh pr merge --admin`, descarte de trabalho
-(`reset --hard` com alterações, `clean -f`, `stash drop`, `svn revert`) e troca
-de branch com worktree sujo. Merge sem pedido não é barrado pelo hook: integrar só
-quando pedido é regra do agente. O pedido da conversa vale no repositório onde o
-comando roda.
+O hook do plugin não bloqueia comandos; estas regras são do agente. Sem pedido,
+não faça push forçado, push direto em `main`, `dev` ou release, merge,
+`gh pr merge --admin`, descarte de trabalho (`reset --hard` com alterações,
+`clean -f`, `stash drop`, `svn revert`) nem troca de branch com worktree sujo. O
+pedido da conversa vale no repositório onde o comando roda.
 
-Em `auto`, a delegação substitui essas confirmações dentro do objetivo solicitado.
-O hook não barra nada em `auto`: push, `--admin` e branch protegida entram no
-objetivo sem pedido separado. O modo vale
+Em `auto`, a delegação substitui essas confirmações dentro do objetivo solicitado:
+push, `--admin` e branch protegida entram no objetivo sem pedido separado. O modo vale
 na conversa do projeto atual até outro modo; não persista nem transfira a
 ativação. Preserve trabalho existente, use isolamento quando necessário e faça
 checkpoints do próprio trabalho sem pausa. As regras de checkpoint abaixo
@@ -158,8 +156,8 @@ Ao alterar documentação:
 
 Comportamento esperado do agente vira, nesta ordem: automação (o sistema faz),
 validação sobre dado estruturado (o sistema barra ou corrige) ou retirada da
-regra. Texto na skill ou aviso do hook sozinho não conta como entrega. Travas
-usam token explícito (`do`, `go`), nunca regex sobre frase livre. Base: revisão
+regra. Texto na skill ou aviso do hook sozinho não conta como entrega. O hook
+reage a token explícito (`go`), nunca a regex sobre frase livre. Base: revisão
 de 14/12/2026 e épico #746.
 
 ## Regra principal

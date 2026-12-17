@@ -15,9 +15,7 @@ WAIT = 3.0  # espera total de um hook pela trava; o host encerra o hook em 15 s
 ACCESS_WAIT = 1.0  # erro de acesso no Windows (os.replace com leitor ou antivírus) costuma passar logo
 RETRY = 0.05
 # Listas e contagens que vários hooks acumulam; nas demais chaves vale o valor inteiro de quem mudou.
-# Autorizações (auto, grant, git_actions, read_only) nunca se fundem parcialmente.
-ACCUMULATED = ("delivered", "negados", "atrito_regras", "atrito_prompts",
-               "turno_comandos", "turno_acoes", "turno_memoria")
+ACCUMULATED = ("delivered", "atrito_prompts", "turno_comandos", "turno_acoes", "turno_memoria")
 ABSENT = object()
 
 
@@ -58,8 +56,8 @@ def accumulate(before, after, now):
 class SessionState:
     """adjust(state) deixa o estado lido no projeto do evento; report(**detalhes) registra erro de acesso.
 
-    urgent: o evento decide autorizações (início de sessão, pedido da pessoa); esgotada a espera, grava
-    sem trava em vez de descartar uma concessão ou revogação."""
+    urgent: o evento inicia a sessão ou o pedido da pessoa; esgotada a espera, grava sem trava em vez de
+    descartar a Próxima etapa ou o registro do pedido."""
 
     def __init__(self, path, adjust, report, *, urgent=False):
         self.path, self.adjust, self.report, self.urgent = Path(path), adjust, report, urgent
@@ -75,16 +73,10 @@ class SessionState:
             try:
                 found = read()
             except OSError:
-                found = None  # sem estado legível o hook segue sem autorizações gravadas
+                found = None  # sem estado legível o hook segue com estado vazio
         state = self.adjust(found if found is not None else {})
         self.base = plain(state)
         return state
-
-    def impose(self, state, values):
-        """Valores decididos agora valem mesmo iguais aos lidos: outro hook pode tê-los mudado depois."""
-        state.update(values)
-        for key in values:
-            self.base.pop(key, None)
 
     def save(self, state):
         """Funde e grava; devolve False se a trava ou o arquivo seguiram inacessíveis."""

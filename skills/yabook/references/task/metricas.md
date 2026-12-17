@@ -12,12 +12,11 @@ máquina lê as métricas das outras.
 Cada linha traz só contagens de um dia, nunca texto de prompt, resposta ou
 memória:
 
-- `hook`: eventos, erros, latência p50/p95 de cada hook, bloqueios por regra e
-  `liberados` (a mesma chamada liberada até 1 h depois, sinal de trava que
-  atrapalhou); comandos `$yabook` usados (modificador, comando e subcomando,
+- `hook`: eventos, erros, latência p50/p95 de cada hook (bloqueios por regra e
+  `liberados` só aparecem em dias antigos: o hook não bloqueia); comandos `$yabook` usados (modificador, comando e subcomando,
   nunca os argumentos; pedido livre conta como `texto livre`); `atritos` por
   tipo: correção da pessoa, explicação não entendida, pergunta repetida, comando
-  refeito igual em seguida, a mesma regra barrando de novo na sessão e comando
+  refeito igual em seguida e comando
   da rodada de outro agente repetido até 3 turnos depois da troca; `acoes_tasks`:
   anexos, anotações, links, vínculos de memória e reestimativas feitos pelo
   agente, por origem (`pedida` quando a mensagem do turno pediu, senão

@@ -15,7 +15,7 @@ Use quando for pedir para IA criar issues, preparar PRs, alterar documentação,
 - Documentação gerada deve preservar fatos reais do projeto.
 - O time continua responsável por revisar, validar e aprovar mudanças.
 
-## Trava obrigatória de Git
+## Regras de Git
 
 Em projetos YA LABS, qualquer comando Git que altere estado local ou remoto
 exige uma chamada explícita `$yabook do <ação>` ou `$yabook dev` dentro do

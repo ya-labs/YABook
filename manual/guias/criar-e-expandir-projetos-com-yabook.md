@@ -15,8 +15,8 @@ Dentro da gramática `$yabook`, comandos sem `do` analisam, perguntam, revisam o
 geram propostas.
 
 Pedidos normais em linguagem natural continuam executáveis. Se estiverem em
-`main`, `dev`, release ou branch incompatível, o agente deve bloquear. Uma
-confirmação comum não é suficiente.
+`main`, `dev`, release ou branch incompatível, o agente não deve executá-los.
+Uma confirmação comum não é suficiente.
 
 `$yabook bypass <ação>` autoriza a ação anexada fora do fluxo de issue/branch,
 mas não substitui `do` para executar comandos YABook.

@@ -68,7 +68,7 @@ Antes de criar issue, branch, commit, Pull Request, release ou novo documento, a
 
 Os formatos de issue, branch, commit e Pull Request devem seguir o YABook, salvo exceção registrada no projeto.
 
-### Trava obrigatória de Git
+### Regras de Git
 
 Mutações Git seguem o pedido da pessoa, interpretado pelo contexto: “crie uma
 branch”, “faça commit” ou `$yabook do <ação>` autorizam o objetivo e seus passos.

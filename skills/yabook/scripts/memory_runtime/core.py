@@ -451,6 +451,8 @@ class Vault:
             if not ID.fullmatch(identifier):
                 raise ValueError("ID inválido")
             path = self.local / "proposals" / (identifier + ".json")
+            if not path.exists():
+                raise ValueError("Proposta inexistente: " + identifier)
         proposal = read_json(path)
         value = dict(proposal)
         expected = value.pop("approval_hash")

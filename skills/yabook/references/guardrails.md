@@ -6,14 +6,14 @@ Use esta referência para `$yabook guardrails` e `$yabook do guardrails <ação>
 
 O plugin substitui a instalação global após validar carregamento e hooks.
 Empacote com `scripts/yabook_plugin.py build --output <destino-novo>`. Os hooks
-carregam contexto no início da sessão e inspecionam chamadas suportadas;
-formatos e julgamento continuam na skill. Instalação não equivale a confiança
+carregam contexto e registram a sessão, sem bloquear comandos; formatos e
+julgamento continuam na skill. Instalação não equivale a confiança
 dos hooks no host. Consulte o guia de memória para ativação por runtime.
 
 `migrate-guardrails --agents <arquivo> --receipt <estado-da-sessão>` remove
 somente um bloco canônico após evidência local de SessionStart/PreToolUse,
 preservando backup e instruções pessoais. O receipt é observabilidade local,
-não prova criptográfica de cobertura; valide negações reais antes de migrar.
+não prova criptográfica de cobertura.
 Até essa migração, o mecanismo abaixo continua compatível.
 
 Persistir o comportamento padrão no arquivo de instruções reconhecido pelo agente,
@@ -41,7 +41,7 @@ ambíguo, pare sem escrever e informe a correção necessária.
 
 - Aplique o fluxo YABook em repositórios YA LABS mesmo quando `$yabook` não for
   invocado explicitamente.
-- Comandos de prévia sem `do` são somente leitura, inclusive em `auto`.
+- Comandos de prévia sem `do` não executam, inclusive em `auto`.
   Pedidos explícitos em linguagem natural autorizam seu objetivo. `dev` é
   executivo: inclui criar a issue necessária e preparar a branch vinculada.
 - Antes de editar, valide branch, status, diffs staged/unstaged e último commit.
@@ -49,7 +49,7 @@ ambíguo, pare sem escrever e informe a correção necessária.
   em `auto`, preserve e separe responsabilidades sem pedir aprovação do próprio trabalho.
 - Fora de `mode: auto`, mutações Git seguem o pedido da pessoa interpretado pelo
   contexto (“faça o commit” ou `$yabook do <ação>`); na dúvida, pergunte.
-- Em `main`, `dev` ou release, bloqueie edição direta. `$yabook bypass <ação>`
+- Em `main`, `dev` ou release, não edite diretamente. `$yabook bypass <ação>`
   libera somente a edição anexada, nunca mutações Git. Em `auto`, ajuste pontual
   documentado dispensa `bypass`; trabalho com issue usa branch própria.
 - `$yabook mode: auto` explicitamente ativado dispensa `do`, `bypass` e aprovação
@@ -58,9 +58,8 @@ ambíguo, pare sem escrever e informe a correção necessária.
   no objetivo sem pedido separado. Outro modo, projeto ou sessão encerra `auto`.
 - Encerre toda resposta com `Próxima etapa`, indicando uma única
   ação útil e compatível com o estado atual. Quando não houver continuação,
-  informe que o fluxo foi concluído. A pessoa pode responder só `go`: o hook
-  autoriza a etapa inteira, uma vez, qualquer que seja o verbo, inclusive gravar
-  na memória. Comece pela ação do agente ("gravar a preferência"), não por "sua
+  informe que o fluxo foi concluído. A pessoa pode responder só `go`: executa a
+  etapa inteira, uma vez, qualquer que seja o verbo, inclusive gravar na memória. Comece pela ação do agente ("gravar a preferência"), não por "sua
   confirmação para". Escreva o comando em crase; etapa da pessoa (decidir,
   escolher, aguardar) ou fluxo concluído não executa nada.
 - Sempre que alterar arquivos, sugira uma mensagem de commit no formato
