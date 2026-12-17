@@ -58,8 +58,11 @@ def _locked(directory):
 
 
 def apply_queue(config_path):
-    """Aplica lotes enfileirados para a base configurada; resultado fica em results.jsonl."""
+    """Aplica lotes enfileirados para a base configurada; resultado fica em results.jsonl.
+
+    Roda no hook: grava sem commit nem push; o envio fica com o processo de publicação."""
     from .core import Vault, read_json
+    from .gitstore import pending_automatic
     from .learning import learn
     directory = queue_dir()
     if not directory.is_dir():
@@ -68,6 +71,9 @@ def apply_queue(config_path):
     config_path = Path(config_path).expanduser().resolve()
     root = Path(read_json(config_path)["memory_root"]).expanduser().resolve()
     results = []
+    vault = Vault(root)
+    if (vault.local / "publication.json").exists() and not pending_automatic(vault):
+        return results  # envio já commitado em andamento: os lotes esperam na fila, sem falhar
     with _locked(directory):
         for path in sorted(directory.glob("*.json")):
             outcome = dict(file=path.name)
@@ -82,8 +88,8 @@ def apply_queue(config_path):
                 # O lote só vale para a base e a configuração em uso; nunca grava em outro destino.
                 if Path(item["memory_root"]) != root or Path(item["config"]) != config_path:
                     raise ValueError("Lote enfileirado para outra base/configuração")
-                outcome.update(learn(Vault(root), item["payload"], item["actor"], config_path,
-                                     item["workspace"], queue=False))
+                outcome.update(learn(vault, item["payload"], item["actor"], config_path,
+                                     item["workspace"], queue=False, publish=False))
             except Exception as error:  # Falha fica registrada e é avisada no início da sessão.
                 outcome.update(status="failed", error=str(error)[:300])
             with open(directory / "results.jsonl", "a", encoding="utf-8") as log:

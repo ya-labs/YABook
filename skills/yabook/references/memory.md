@@ -131,7 +131,7 @@ Falhas/publicação pendente devem ser informadas, nunca anunciadas como sucesso
 No Codex, `sandbox_read_only` (ou `sandbox` no erro) significa base inalterada:
 apresente a sugestão retornada para `config.toml` e não edite a configuração sem
 autorização; inclua essa sugestão no plano de `memory init` quando o host for o Codex.
-`pending_commit` é memória local atualizada com commit/push concluídos pelos hooks.
+`pending_commit` é memória local atualizada; o hook agenda commit/push em processo próprio.
 `queued` é lote validado e enfileirado porque a base estava somente leitura; o hook
 o aplica fora do sandbox ao concluir a ferramenta. Informe `Memória enviada para
 atualização` (o resultado final pode ser revisão) e relate falha ou revisão avisada
