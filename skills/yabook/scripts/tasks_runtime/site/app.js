@@ -1558,7 +1558,9 @@ async function postReminder(body) {
 async function loadReminders() {
   if (SNAPSHOT) return;
   try {
-    app.lembretes = (await api("/api/lembretes")).lembretes || [];
+    const data = await api("/api/lembretes");
+    app.lembretes = data.lembretes || [];
+    waitReminder(data.proximo);
   } catch (error) {
     return;
   }
@@ -1566,6 +1568,18 @@ async function loadReminders() {
   warnNewReminders();
   const panel = document.getElementById("painel");
   if (app.painelLembretes && !panel.hidden) openReminders(false);
+}
+
+// Lembrete adiado (#820): confere o relógio a cada minuto, porque um timer longo atrasa quando a máquina dorme.
+function waitReminder(next) {
+  clearTimeout(app.esperaLembrete);
+  const wait = Date.parse(next) - Date.now();
+  if (Number.isNaN(wait)) return;
+  app.esperaLembrete = setTimeout(() => {
+    if (Date.parse(next) > Date.now()) return waitReminder(next);
+    waitReminder(new Date(Date.now() + 60000).toISOString());  // nova tentativa se a leitura falhar
+    return loadReminders();
+  }, Math.min(Math.max(wait, 0), 60000));
 }
 
 function renderBell() {
@@ -1621,8 +1635,9 @@ function reminderTarget(item) {
   if (target.tipo === "maquina") return target.valor === "qualquer" ? "qualquer máquina" : "máquina " + target.valor;
   if (item.agente) {
     const front = item.agente.frente;
-    if (!front) return `$${item.agente.numero}`;
-    return [`$${item.agente.numero} · `, h("button", { class: "link", type: "button", onclick: () => openTask(front.id) },
+    const ref = item.agente.referencia || `$${item.agente.numero}`;
+    if (!front) return ref;
+    return [`${ref} · `, h("button", { class: "link", type: "button", onclick: () => openTask(front.id) },
       (front.numero ? `@${front.numero} ` : "") + (front.titulo || front.id))];
   }
   return `${target.tipo} ${target.valor}`;
@@ -1728,7 +1743,7 @@ async function openAgent(key, origin = "") {
   const taskLink = (item) => item ? h("button", { class: "link", type: "button", onclick: () => openTask(item.id) },
     (item.numero ? `@${item.numero} ` : "") + (item.titulo || item.id)) : "—";
   const front = data.frente;
-  const reminders = (app.lembretes || []).filter((item) => item.agente?.numero === agent.numero);
+  const reminders = (app.lembretes || []).filter((item) => item.agente && item.agente.chave === data.chave);
   fill(panel, panelHeader([h("span", { class: "agente-numero" }, `$${agent.numero}`), " · ", front ? front.titulo : "Agente"]),
     h("div", { class: "painel-corpo ficha-agente" },
       h("section", { class: "caixa" }, h("header", {}, icon("tarefa"), h("h3", {}, "Frente")),

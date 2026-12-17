@@ -5,11 +5,13 @@ arquivo, então o sync nunca gera conflito. O estado de um lembrete é a soma do
 máquinas: ler não conclui, e concluir em qualquer máquina encerra os avisos em todos os destinos.
 
 Destinos (um por lembrete):
-- `maquina:<nome>` ou `maquina:qualquer` — início de sessão da máquina, a partir da data;
+- `maquina:<nome>` ou `maquina:qualquer` — início de sessão da máquina;
 - `tarefa:<id>` e `epico:<id>` — ao iniciar ou retomar o item (o épico vale também para os filhos);
-- `agente:$n` — próxima interação do chat vinculado ao agente `$n`, em Claude ou Codex (#694);
+- `agente:$n[@máquina]` — próxima interação do chat vinculado ao agente `$n`, em Claude ou Codex (#694);
   `agente:<provedor>` (legado) — qualquer conversa daquele provedor;
 - `conversa:<provedor>:<id>` — só nessa conversa exata.
+
+`data` adia o aviso em todos os destinos: dia (vale desde o início dele) ou dia e hora com deslocamento (#820).
 """
 import datetime
 import hashlib
@@ -24,7 +26,9 @@ KINDS = ("maquina", "tarefa", "epico", "agente", "conversa")
 ANY_MACHINE = "qualquer"
 ORIGINS = ("agente", "pedido")
 MAX_TEXT = 500
-_AGENT_ID = re.compile(r"^\$?(\d+)$")
+_AGENT_ID = re.compile(r"^\$?(\d+)(?:@([\w-]+))?$")
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PROVIDERS = ("claude", "codex", "kilo")
 
 
 def _dir(root):
@@ -77,18 +81,35 @@ def parse_target(value, store=None):
     elif kind == "agente":
         number = _AGENT_ID.match(rest)
         if number:
-            rest = "$%d" % int(number.group(1))
+            rest = "$%d" % int(number.group(1)) + ("@" + _machine(number.group(2)) if number.group(2) else "")
             if store is not None:
-                from .agents import get
-                get(store, rest)  # agente inexistente não recebe lembrete
+                from .agents import get, reference
+                rest = reference(get(store, rest))  # inexistente ou ambíguo é recusado; o número repete entre máquinas
         else:
             rest = rest.lower()
+            if rest not in PROVIDERS:
+                raise ValueError("Agente inexistente: %s; use agente:$n, agente:$n@máquina ou agente:<%s>"
+                                 % (rest, "|".join(PROVIDERS)))
     else:
         provider, sep2, conversation = rest.partition(":")
         if not sep2 or not provider.strip() or not conversation.strip():
             raise ValueError("Conversa exige provedor e identificador exatos: conversa:<provedor>:<id>")
         rest = provider.strip().lower() + ":" + conversation.strip()
     return dict(tipo=kind, valor=rest)
+
+
+def parse_due(value):
+    """Dia (`AAAA-MM-DD`) ou dia e hora; sem deslocamento, a hora é a do fuso desta máquina."""
+    value = " ".join(str(value).split())
+    try:
+        if _DAY.match(value):
+            return datetime.date.fromisoformat(value).isoformat()
+        if not _DAY.match(value[:10]) or ":" not in value:
+            raise ValueError(value)
+        moment = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError("Data inválida: %s; use AAAA-MM-DD ou \"AAAA-MM-DD HH:MM\"" % value) from None
+    return (moment if moment.tzinfo else moment.astimezone()).isoformat(timespec="minutes")
 
 
 def create(root, machine, text, target, *, due=None, task=None, origin="pedido", store=None, author=None):
@@ -99,8 +120,7 @@ def create(root, machine, text, target, *, due=None, task=None, origin="pedido",
         raise ValueError("Lembrete com mais de %d caracteres; resuma e use a tarefa para os detalhes" % MAX_TEXT)
     if origin not in ORIGINS:
         raise ValueError("Origem inválida; use agente ou pedido")
-    if due:
-        datetime.date.fromisoformat(due)
+    due = parse_due(due) if due else None
     destination = parse_target(target, store)
     if task and store is not None:
         task = store.resolve(task)
@@ -176,13 +196,24 @@ def conclude(root, machine, identifier, channel=None):
 BOARD_ACTIONS = ("aviso", "sino", "notificacao_permitida", "notificacao_negada")
 
 
-def for_board(root, machine, today=None):
+def for_board(root, machine, now=None):
     """Elegíveis para o quadro desta máquina: máquina (própria ou qualquer), tarefa, épico e agente.
 
     Os exclusivos de conversa ficam fora do sino, do contador e das notificações."""
-    today = today or datetime.date.today()
+    now = now or _now()
+    return [item for item in _on_board(root, machine) if is_due(item, now)]
+
+
+def next_due(root, machine, now=None):
+    """Quando o próximo lembrete adiado passa a valer neste quadro, para ele avisar na hora (#820)."""
+    now = now or _now()
+    moments = [_due_at(item) for item in _on_board(root, machine) if not is_due(item, now)]
+    return min(moments).isoformat() if moments else None
+
+
+def _on_board(root, machine):
     own = _machine(machine)
-    return [item for item in pending(root) if _due(item, today) and item["destino"]["tipo"] != "conversa"
+    return [item for item in pending(root) if item["destino"]["tipo"] != "conversa"
             and (item["destino"]["tipo"] != "maquina" or item["destino"]["valor"] in (own, ANY_MACHINE))]
 
 
@@ -198,21 +229,37 @@ def board_event(root, machine, action, ids=()):
     return dict(acao=action, registrado=True)
 
 
-def _due(item, today):
-    return not item.get("data") or item["data"] <= today.isoformat()
+def _due_at(item):
+    """Instante em que o lembrete passa a valer; None quando não foi adiado ou a data não é legível."""
+    try:
+        moment = datetime.datetime.fromisoformat(item["data"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.astimezone()
 
 
-def for_machine(root, machine, today=None):
-    """Pendentes desta máquina (ou de qualquer uma) já vencidos pela data."""
-    today = today or datetime.date.today()
+def is_due(item, now=None):
+    moment = _due_at(item)
+    return moment is None or moment <= (now or _now())
+
+
+def _waiting_since(item):
+    """Criação ou, se adiado, o instante em que passou a valer: a espera antes dele não é atraso."""
+    created, moment = datetime.datetime.fromisoformat(item["criado"]), _due_at(item)
+    return max(created, moment) if moment else created
+
+
+def for_machine(root, machine, now=None):
+    """Pendentes desta máquina (ou de qualquer uma) que já valem."""
+    now = now or _now()
     own = _machine(machine)
     return [item for item in pending(root) if item["destino"]["tipo"] == "maquina"
-            and item["destino"]["valor"] in (own, ANY_MACHINE) and _due(item, today)]
+            and item["destino"]["valor"] in (own, ANY_MACHINE) and is_due(item, now)]
 
 
-def for_task(root, chain_ids, today=None):
+def for_task(root, chain_ids, now=None):
     """Pendentes da tarefa ativa; `chain_ids` é a tarefa seguida dos ancestrais (épico vale para os filhos)."""
-    today = today or datetime.date.today()
+    now = now or _now()
     if not chain_ids:
         return []
     own, ancestors = chain_ids[0], set(chain_ids)
@@ -220,20 +267,21 @@ def for_task(root, chain_ids, today=None):
     for item in pending(root):
         kind, value = item["destino"]["tipo"], item["destino"]["valor"]
         if (kind == "tarefa" and value == own) or (kind == "epico" and value in ancestors):
-            if _due(item, today):
+            if is_due(item, now):
                 found.append(item)
     return found
 
 
-def for_agent(root, agent, conversation="", today=None, agent_id=None):
-    """Pendentes do agente `$n` deste chat, do provedor (legado) e os exclusivos desta conversa exata."""
-    today = today or datetime.date.today()
+def for_agent(root, agent, conversation="", now=None, agent_id=None, agent_ref=None):
+    """Pendentes do agente deste chat (`$n@máquina`; `$n` nos antigos), do provedor (legado) e os exclusivos
+    desta conversa exata."""
+    now = now or _now()
     agent = (agent or "").lower()
     if not agent or agent == "desconhecido":
         return []  # sem vínculo confirmado, fica pendente sem redirecionar
-    names = {agent} | ({"$%d" % agent_id} if agent_id else set())
+    names = {agent} | ({"$%d" % agent_id} if agent_id else set()) | ({agent_ref} if agent_ref else set())
     exact = "%s:%s" % (agent, conversation) if conversation else None
-    return [item for item in pending(root) if _due(item, today) and (
+    return [item for item in pending(root) if is_due(item, now) and (
         (item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in names)
         or (exact and item["destino"]["tipo"] == "conversa" and item["destino"]["valor"] == exact))]
 
@@ -285,9 +333,8 @@ def counts(root, machine, day):
             continue
         if event.get("para") and first.get(event["id"]) is event:
             delivered += 1
-            start = (items.get(event["id"]) or {}).get("criado")
-            if start:
-                delta = datetime.datetime.fromisoformat(event["ts"]) - datetime.datetime.fromisoformat(start)
+            if event["id"] in items:
+                delta = datetime.datetime.fromisoformat(event["ts"]) - _waiting_since(items[event["id"]])
                 to_delivery.append(round(max(delta.total_seconds(), 0) / 3600, 1))
         if event["evento"] == "criado":
             created[event.get("origem") or "pedido"] = created.get(event.get("origem") or "pedido", 0) + 1
@@ -307,7 +354,8 @@ def counts(root, machine, day):
     limit = (datetime.date.fromisoformat(day) - datetime.timedelta(days=7)).isoformat()
     stale = sum(1 for item in items.values() if item["destino"]["tipo"] == "agente"
                 and item["destino"]["valor"].startswith("$") and not item["concluido"]
-                and not item.get("entregue_a") and item.get("maquina") == own and item["criado"][:10] < limit)
+                and not item.get("entregue_a") and item.get("maquina") == own
+                and _waiting_since(item).date().isoformat() < limit)
     if not (created or shown or done or board or delivered or stale):
         return None
     return dict(criados=created, exibidos=shown, concluidos=done, quadro=board,
@@ -326,12 +374,14 @@ def chain_ids(store, identifier):
     return [item["id"] for item in tree.chain(index[identifier], index)] if identifier in index else [identifier]
 
 
-def deliver(store, machine, *, task=None, agent="", conversation="", already=(), agent_id=None):
+def deliver(store, machine, *, task=None, agent="", conversation="", already=(), agent_id=None, now=None):
     """Lembretes de tarefa/épico, agente e conversa ainda não avisados neste evento; grava a exibição."""
     if not any(item["destino"]["tipo"] != "maquina" for item in pending(store.root)):
         return []  # caminho de cada prompt: sem ler o quadro quando não há lembrete de contexto
-    found = for_task(store.root, chain_ids(store, task)) + for_agent(store.root, agent, conversation,
-                                                                     agent_id=agent_id)
+    from .agents import find_chat, reference
+    owner = find_chat(store, agent, conversation)
+    found = for_task(store.root, chain_ids(store, task), now) + for_agent(
+        store.root, agent, conversation, now, agent_id=agent_id, agent_ref=reference(owner) if owner else None)
     fresh, seen = [], set(already)
     for item in found:
         if item["id"] not in seen:

@@ -524,6 +524,31 @@ process.stdout.write(JSON.stringify(result));
         """, [dict(id="t1")])
         self.assertEqual(badge, ["$1 · ", "Codex + Claude · trabalhando", "+1", None])
 
+    def test_open_board_loads_reminders_when_the_scheduled_time_comes(self):
+        # #820: relógio e timers falsos; a espera é conferida por minuto e a leitura só ocorre na hora.
+        result = self.evaluate("""
+            let clock = Date.parse("2026-12-17T17:57:30-03:00"), pending = null, loads = [];
+            Date.now = () => clock;
+            setTimeout = (run, wait) => { pending = {run, wait}; return 1; };
+            clearTimeout = () => { pending = null; };
+            loadReminders = () => { loads.push(new Date(clock).toISOString()); };
+            waitReminder(null);
+            const idle = pending;
+            waitReminder("2026-12-17T18:00:00-03:00");
+            const waits = [];
+            while (!loads.length && waits.length < 10) {
+              const {run, wait} = pending;
+              waits.push(wait);
+              clock += wait;
+              run();
+            }
+            const retry = pending.wait;
+            clock += 8 * 3600000;  // a máquina dormiu: o timer curto dispara já vencido
+            pending.run();
+            [idle, waits, loads[0], retry, loads.length]
+        """, [])
+        self.assertEqual(result, [None, [60000, 60000, 30000], "2026-12-17T21:00:00.000Z", 60000, 2])
+
     def test_agent_scope_filters_by_front_personal_flag_and_epic_chain(self):
         # #739: recorte da visão Agentes; sem frente conta como pessoal.
         result = self.evaluate("""

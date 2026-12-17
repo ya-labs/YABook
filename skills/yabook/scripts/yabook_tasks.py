@@ -104,9 +104,10 @@ def build_parser():
     reminder.add_argument("acao", choices=["add", "list", "ler", "concluir"])
     reminder.add_argument("id", nargs="?", help="Id do lembrete, para ler ou concluir")
     reminder.add_argument("--texto", help="O recado, curto; detalhes ficam na tarefa")
-    reminder.add_argument("--destino", help="maquina:<nome|qualquer>, tarefa:<id|@n>, epico:<id|@n>, agente:$n "
+    reminder.add_argument("--destino", help="maquina:<nome|qualquer>, tarefa:<id|@n>, epico:<id|@n>, agente:$n[@máquina] "
                                             "(ou agente:<provedor>) ou conversa:<provedor>:<id>")
-    reminder.add_argument("--data", help="AAAA-MM-DD; o lembrete só aparece a partir dela")
+    reminder.add_argument("--data", help="AAAA-MM-DD ou \"AAAA-MM-DD HH:MM\", no fuso desta máquina; "
+                                         "o lembrete só aparece a partir dela")
     reminder.add_argument("--tarefa", help="Tarefa de origem, informativa")
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")

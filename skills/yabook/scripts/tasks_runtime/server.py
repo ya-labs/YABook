@@ -227,12 +227,16 @@ class Board:
         label = lambda ident: dict(id=ident, numero=index[ident].get("numero"), titulo=index[ident].get("titulo")) \
             if ident in index else None
 
+        repeated = agents.listing(self.store)["numeros_repetidos"]
+
         def agent(value):
             try:
                 data = agents.get(self.store, value)
             except (KeyError, ValueError):
                 return None
-            return dict(numero=data["numero"], frente=label(data["frente"]) if data.get("frente") else None)
+            return dict(numero=data["numero"], chave=data.get("_arquivo"),
+                        referencia=agents.reference(data) if data["numero"] in repeated else "$%d" % data["numero"],
+                        frente=label(data["frente"]) if data.get("frente") else None)
 
         items = []
         for item in reminders.for_board(self.store.root, self.cfg.get("machine")):
@@ -247,7 +251,8 @@ class Board:
             if item.get("autor"):
                 entry["autor"] = item["autor"]
             items.append(entry)
-        return dict(maquina=self.cfg.get("machine"), lembretes=sorted(items, key=lambda entry: entry["criado"]))
+        return dict(maquina=self.cfg.get("machine"), lembretes=sorted(items, key=lambda entry: entry["criado"]),
+                    proximo=reminders.next_due(self.store.root, self.cfg.get("machine")))
 
     def metrics(self, days=7, machine=None):
         """Agregado do painel de métricas (o mesmo do `yabook metricas`) e as máquinas com resumos."""

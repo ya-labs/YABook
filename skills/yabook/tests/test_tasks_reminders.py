@@ -53,6 +53,69 @@ class RemindersTest(unittest.TestCase):
         reminders.create(self.root, "trabalho", "Qualquer uma", "maquina:qualquer")
         self.assertIn("Qualquer uma", capture.session_start(self.other_machine(), "s3"))
 
+    def test_time_holds_the_reminder_back_in_every_target_until_it_comes(self):
+        from tasks_runtime import agents
+        agents.create(self.store, "claude", "trabalho", "abc", "demanda-1002", WHEN)
+        targets = ("maquina:trabalho", "tarefa:demanda-1001", "epico:projeto-9001", "agente:$1", "agente:claude",
+                   "conversa:claude:abc")
+        for target in targets:
+            item = reminders.create(self.root, "casa", "Para " + target, target, due="2026-11-11T18:00-03:00", store=self.store)
+            self.assertEqual(item["data"], "2026-11-11T18:00-03:00")
+        before, after = (WHEN.replace(hour=hour, minute=minute) for hour, minute in ((17, 59), (18, 0)))
+
+        def visible(now):
+            chain = reminders.chain_ids(self.store, "demanda-1001")
+            return (len(reminders.for_machine(self.root, "trabalho", now)), len(reminders.for_task(self.root, chain, now)),
+                    len(reminders.for_agent(self.root, "claude", "abc", now, agent_ref="$1@trabalho")),
+                    len(reminders.for_board(self.root, "trabalho", now)))
+
+        self.assertEqual(visible(before), (0, 0, 0, 0))
+        self.assertEqual(visible(after), (1, 2, 3, 5))  # o de conversa fica fora do quadro
+        # Mesmo instante visto de outro fuso.
+        self.assertEqual(visible(after.astimezone(datetime.timezone.utc)), (1, 2, 3, 5))
+        self.assertEqual(reminders.next_due(self.root, "trabalho", before), after.isoformat())
+        self.assertIsNone(reminders.next_due(self.root, "trabalho", after))
+        capture.set_active(self.store, "s1", "demanda-1001")
+        ask = lambda now: capture.prompt(self.cfg, "s1", now, "siga", agent="claude", conversation="abc")
+        self.assertNotIn("Para ", ask(before))
+        self.assertIn("Para epico:projeto-9001", ask(after))
+
+    def test_scheduled_reminder_is_absent_from_session_start_task_start_and_agent_sheet(self):
+        from tasks_runtime import agents
+        agents.create(self.store, "claude", "trabalho", "abc", "demanda-1002", WHEN)
+        soon = (datetime.datetime.now() + datetime.timedelta(hours=2)).strftime("%Y-%m-%d %H:%M")
+        for target in ("maquina:trabalho", "tarefa:demanda-1001", "agente:$1"):
+            reminders.create(self.root, "casa", "Mais tarde", target, due=soon, store=self.store)
+        self.assertNotIn("Mais tarde", capture.session_start(self.cfg, "s1"))
+        self.assertNotIn("lembretes", self.tasks.start("demanda-1001", self.root / "local" / "ativa.json"))
+        self.assertEqual(agents.sheet(self.store, "$1")["lembretes"], [])
+        self.assertEqual(agents.board_list(self.store)[0]["lembretes_aguardando"], 0)
+
+    def test_day_without_time_counts_from_midnight(self):
+        reminders.create(self.root, "casa", "No dia", "maquina:trabalho", due="2026-11-11")
+        midnight = datetime.datetime(2026, 11, 11).astimezone()
+        self.assertEqual(reminders.for_machine(self.root, "trabalho", midnight - datetime.timedelta(minutes=1)), [])
+        self.assertEqual(len(reminders.for_machine(self.root, "trabalho", midnight)), 1)
+
+    def test_due_formats(self):
+        self.assertEqual(reminders.parse_due("2026-11-11"), "2026-11-11")
+        local = datetime.datetime(2026, 11, 11, 18, 0).astimezone().isoformat(timespec="minutes")
+        self.assertEqual(reminders.parse_due("2026-11-11 18:00"), local)
+        self.assertEqual(reminders.parse_due("2026-11-11T18:00"), local)
+        self.assertEqual(reminders.parse_due("2026-11-11T18:00+01:00"), "2026-11-11T18:00+01:00")
+        for bad in ("18:00", "18h", "2026-13-01", "2026-11-11 25:00", "2026-11-11 18", "amanhã"):
+            with self.assertRaisesRegex(ValueError, "Data inválida"):
+                reminders.parse_due(bad)
+
+    def test_waiting_metrics_start_when_the_reminder_becomes_due(self):
+        from unittest.mock import patch as mock
+        old = datetime.datetime.now().astimezone() - datetime.timedelta(days=30)
+        today = datetime.date.today().isoformat()
+        with mock.object(reminders, "_now", return_value=old):
+            reminders.create(self.root, "trabalho", "Agendado", "agente:$1", due=today)
+            reminders.create(self.root, "trabalho", "Esquecido", "agente:$1")
+        self.assertEqual(reminders.counts(self.root, "trabalho", today)["agente"]["sem_entrega_7_dias"], 1)
+
     def test_read_keeps_pending_and_conclude_removes_everywhere(self):
         item = reminders.create(self.root, "casa", "Conferir base", "maquina:qualquer")
         reminders.read(self.root, "trabalho", item["id"])

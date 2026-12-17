@@ -74,7 +74,7 @@ class AgentsTest(unittest.TestCase):
         self.assertIn("1 descartados", text)
         self.assertIn("ficha do agente aberta 1 vezes, 1 triados pelo quadro", text)
         self.assertNotIn("secret", text)
-        self.assertEqual(item["destino"]["valor"], "$1")
+        self.assertEqual(item["destino"]["valor"], "$1@casa")
 
     def test_same_number_on_two_machines_keeps_chat_ownership(self):
         home = agents.create(self.store, "claude", "casa", "home", self.epic, WHEN)
@@ -281,7 +281,7 @@ class AgentsTest(unittest.TestCase):
         capture.record_round(self.cfg, "outro-s", "claude", "chat-outro", "", "Outra frente.", WHEN)
         capture.mark_call(self.cfg, "outro-s", "claude", "chat-outro")
         code, created = self.cli("lembrete", "add", "--destino", "agente:$1", "--texto", "rever a janela de 15 s")
-        self.assertEqual((code, created["destino"]), (0, dict(tipo="agente", valor="$1")))
+        self.assertEqual((code, created["destino"]), (0, dict(tipo="agente", valor="$1@casa")))
         self.assertEqual(created["autor"]["agente_id"], 2)
         self.assertEqual(self.cli("lembrete", "list")[1]["nao_entregues"], [created["id"]])
         self.assertNotIn("rever a janela", capture.prompt(self.cfg, "outro-s", WHEN, "seguir", "claude", "chat-outro"))
@@ -302,6 +302,30 @@ class AgentsTest(unittest.TestCase):
         code, error = self.cli("lembrete", "add", "--destino", "agente:$9", "--texto", "ninguém")
         self.assertEqual(code, 1)
         self.assertIn("Agente inexistente", error["error"])
+
+    def test_reminder_to_a_repeated_number_reaches_only_the_agent_of_that_machine(self):
+        # #820: `$1` existe nas duas máquinas; com `@máquina` o lembrete chega só ao agente certo.
+        from tasks_runtime import reminders
+        agents.create(self.store, "claude", "casa", "chat-claude", self.epic, WHEN)
+        with patch.object(agents, "all_agents", return_value=[]):  # criado sem o sync do outro
+            agents.create(self.store, "claude", "trabalho", "chat-outro", self.fix, WHEN)
+        code, error = self.cli("lembrete", "add", "--destino", "agente:$1", "--texto", "qual deles")
+        self.assertEqual(code, 1)
+        self.assertIn("$1@casa ou $1@trabalho", error["error"])
+        code, created = self.cli("lembrete", "add", "--destino", "agente:$1@Casa", "--texto", "planejar os hooks")
+        self.assertEqual((code, created["destino"]["valor"]), (0, "$1@casa"))
+        waiting = {item["chave"]: item["lembretes_aguardando"] for item in agents.board_list(self.store)}
+        self.assertEqual(waiting, {"casa-1.json": 1, "trabalho-1.json": 0})
+        self.assertEqual(len(agents.sheet(self.store, "casa-1.json")["lembretes"]), 1)
+        self.assertEqual(agents.sheet(self.store, "trabalho-1.json")["lembretes"], [])
+        capture.set_active(self.store, "outro-s", self.fix)
+        self.assertNotIn("planejar os hooks", capture.prompt(self.cfg, "outro-s", WHEN, "oi", "claude", "chat-outro"))
+        self.assertIn("planejar os hooks", capture.prompt(self.cfg, "claude-s", WHEN, "oi", "claude", "chat-claude"))
+        for target in ("agente:$1@escritorio", "agente:$9@casa", "agente:$1@", "agente:inventado"):
+            code, error = self.cli("lembrete", "add", "--destino", target, "--texto", "ninguém")
+            self.assertEqual(code, 1, target)
+            self.assertIn("Agente inexistente", error["error"])
+        self.assertEqual(len(reminders.pending(self.root)), 1)
 
     def test_hook_marks_the_conversation_before_a_tasks_command(self):
         with patch.object(hook, "tasks_capture") as capture_call:
