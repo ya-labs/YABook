@@ -7,7 +7,7 @@ from pathlib import Path
 # Manifesto legado do Codex: o formato Agent Plugins (plugin.json na raiz com $schema)
 # faz o carregador atual ignorar hooks de plugin (openai/codex#47925).
 MANIFEST = ".codex-plugin/plugin.json"
-ROOTS = (".codex-plugin", "assets", "hooks", ".claude-plugin", "output-styles", "skills/yabook")
+ROOTS = (".codex-plugin", "assets", "hooks", ".claude-plugin", "output-styles", "skills/yabook", "kilo")
 PREVIOUS_MANIFEST = "plugin.json"  # Agent Plugins, aceito só para recuperar pacote anterior
 
 
@@ -127,6 +127,9 @@ def sync_plugin(source, installed, home, apply=False, adapter="auto"):
         if adapter == "directory":
             from host_directory import sync_directory
             return sync_directory(source, installed, apply=apply)
+        if adapter == "kilo":
+            from host_kilo import sync_kilo
+            return sync_kilo(source, installed, home, apply=apply)
         raise ValueError("Adaptador desconhecido")
 
     if not apply:

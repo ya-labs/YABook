@@ -27,9 +27,10 @@ python3 skills/yabook/scripts/yabook_plugin.py build \
 ```
 
 O destino deve ser novo. O empacotador copia `.codex-plugin/`, `.claude-plugin/`,
-`assets/`, `hooks/` e `skills/yabook/`, excluindo testes e caches Python. Isso preserva a
-instalação anterior para rollback. Ao atualizar, escolha outro diretório e
-aponte o host para ele; não sobrescreva uma pasta carregada por uma sessão.
+`assets/`, `hooks/`, `skills/yabook/`, o template `kilo/plugin.js` e exclui testes
+e caches Python. Isso preserva a instalação anterior para rollback. Ao atualizar,
+escolha outro diretório e aponte o host para ele; não sobrescreva uma pasta
+carregada por uma sessão.
 
 ## 2. Carregar no Codex
 
@@ -142,7 +143,45 @@ Consulte a [referência de plugins do Claude Code](https://code.claude.com/docs/
 para instalação persistente e a [referência de hooks](https://code.claude.com/docs/en/hooks)
 para permissões e eventos.
 
-## 4. Criar a memória inicial
+## 4. Carregar no Kilo
+
+O Kilo não carrega o pacote Claude/Codex diretamente. Use o adaptador `kilo`,
+que instala um plugin local de JS no diretório global de plugins do Kilo e faz
+esse plugin chamar o hook genérico do YABook. O pacote permanece o mesmo; o
+adapter só adiciona o mapeamento de eventos e a instalação do plugin.
+
+O adapter não exige WSL nem altera o runtime do YABook: use o ambiente em que
+ele já funciona. O Kilo precisa aceitar plugins locais em `~/.config/kilo/plugin/`.
+
+Prepare o pacote e instale o plugin:
+
+```bash
+python3 skills/yabook/scripts/yabook_plugin.py build \
+  --output "$HOME/.local/share/yabook/plugins/0.31.0"
+
+python3 skills/yabook/scripts/yabook_plugin.py sync \
+  --source "$HOME/.local/share/yabook/plugins/0.31.0" \
+  --installed "$HOME/.config/kilo/plugin" \
+  --adapter kilo --apply
+```
+
+No adapter `kilo`, `--installed` é o diretório de plugins do Kilo, não o
+pacote. O marcador `.yabook-kilo.json` registra a origem, o hook e o fingerprint;
+o plugin gerado aponta para o hook e para o Python do host. A prévia sem
+`--apply` só compara. Uma atualização a partir de outra origem atualiza o plugin
+e o marcador; ela não atualiza o pacote usado por Codex/Claude.
+
+Abra uma nova sessão do Kilo e valide os eventos como na seção de verificação.
+O plugin injeta o contexto de `session.start` uma vez, aplica `deny` em
+`tool.before` e entrega a avaliação de `session.stop` na próxima mensagem quando
+bloqueia. Se o Kilo não carregar o plugin ou não emitir os eventos, a skill
+funciona por invocação, mas sem memória automática nem bloqueio.
+
+Para remover, desabilite/remova o plugin no Kilo e apague
+`~/.config/kilo/plugin/yabook.js` e o marcador `.yabook-kilo.json`; a base de
+memória permanece. O backup fica em `~/.config/kilo/.yabook-sync-*/previous`.
+
+## 5. Criar a memória inicial
 
 Na sessão com o plugin ativo, peça:
 
@@ -183,7 +222,7 @@ Se não há novas memórias nativas a migrar, basta clonar a base e configurar
 `memory_root` e `repository` conforme a próxima seção, sem repetir a migração.
 Consulte o [contrato de migração detalhada](memoria-yabook.md#migração-detalhada-e-retomável).
 
-## 5. Configurar a máquina e o projeto
+## 6. Configurar a máquina e o projeto
 
 A configuração padrão é `~/.config/yabook/config.json`. A inicialização grava
 `memory_root` e `repository`. Complete os projetos com caminhos absolutos reais:
@@ -241,9 +280,11 @@ o diretório de recibos de sessão. Para configuração alternativa, essas vari�
 precisam existir no ambiente que inicia o host, inclusive o desktop. Não grave
 essas opções no repositório de conhecimento.
 
-## 6. Verificar antes de retirar guardrails
+## 7. Verificar antes de retirar guardrails
 
-Abra uma sessão nova em um projeto de teste. Confirme:
+Abra uma sessão nova em um projeto de teste. Os nomes de evento abaixo são do
+Codex/Claude; no Kilo, os equivalentes são `session.created` e
+`tool.execute.before`. Confirme:
 
 1. `SessionStart` adicionou o método e o mapa do escopo correto.
 2. Uma consulta recupera a memória esperada e identifica a origem.
@@ -294,23 +335,30 @@ repositório remoto é uma operação separada.
 | Publicação pendente | Corrigir rede/autenticação e repetir `publish` autorizado; não reaplicar a proposta |
 | Troca de máquina trouxe divergência | Inspecionar as branches; sync aceita somente avanço direto, sem resolução automática |
 | Destino já existe | Usar uma nova pasta para pacote; para memória, revisar compatibilidade do destino |
+| Plugin do Kilo não carrega | Confirmar `~/.config/kilo/plugin/yabook.js`, o marcador e abrir nova sessão; o plugin não atualiza o pacote usado por outros hosts |
 
 ## Situação da validação
 
 O repositório contém testes dos serviços, callbacks, isolamento de sessão,
-curadoria, publicação Git, busca e mapa. A instalação real no desktop Codex e
-no Claude Code deve ser homologada na versão usada pela pessoa. Não remova os
-guardrails globais com base somente nos testes unitários.
+curadoria, publicação Git, busca e mapa, além dos testes do adapter Kilo
+(dry-run, apply, atualização, rollback e mapeamento de eventos). A instalação
+real no desktop Codex, no Claude Code e no Kilo deve ser homologada na versão
+usada pela pessoa. Não remova os guardrails globais com base somente nos testes
+unitários.
 
 ## Atualizar pelo YABook
 
 Use `$yabook sync local` para comparar o plugin instalado com o checkout,
 ou `$yabook do sync local` para aplicar a atualização automaticamente no Codex.
-O pacote inclui manifestos, hooks, ícone e skill. O serviço valida a instalação
-e recupera a versão anterior em caso de falha; memória e outros plugins são preservados.
-Abra uma nova sessão após o sucesso para carregar os novos hooks.
-Use `remote` quando a origem desejada for a branch principal oficial; ela precisa
-conter o plugin completo. Outros agentes podem usar o adaptador de diretório gerenciado descrito abaixo.
+O pacote inclui manifestos, hooks, ícone, skill e o template do plugin Kilo. O
+serviço valida a instalação e recupera a versão anterior em caso de falha; memória
+e outros plugins são preservados. Abra uma nova sessão após o sucesso para carregar
+os novos hooks. Use `remote` quando a origem desejada for a branch principal oficial;
+ela precisa conter o plugin completo. Outros agentes podem usar o adaptador de
+diretório gerenciado descrito abaixo.
+
+Para Kilo, o sync usa `--adapter kilo` e o diretório de plugins do Kilo como
+`--installed`; veja [sync do plugin](../../skills/yabook/references/sync.md).
 
 ## Uso com outros agentes
 
@@ -380,6 +428,13 @@ Os identificadores de agente e sessão isolam o estado operacional. Use nomes
 estáveis e não reutilize uma sessão encerrada para uma conversa nova. Ao iniciar
 nova conversa, envie `source: startup`; aprovação e auto não são memória durável.
 Os serviços de memória continuam usando `YABOOK_CONFIG` e a mesma `memory_root`.
+
+### Kilo
+
+O Kilo usa o adapter `kilo` da seção de instalação: um plugin local que traduz
+eventos para a ponte genérica e aplica negações. Sem o adapter, carregue a skill
+e chame a ponte manualmente; nesse caso não há bloqueio automático nem memória
+automática.
 
 ### Agentes sem hooks
 

@@ -16,9 +16,11 @@ versão e diferenças, sem mexer em arquivos, Git ou configurações.
 
 `do sync` atualiza a instalação: valida o pacote, substitui o plugin pelos
 comandos oficiais do host e guarda a versão anterior para recuperação. Com
-Claude Code e Codex instalados, atualiza os dois. Se já estiver sincronizado,
-não reinstala. Preserva outros plugins, sua memória e suas configurações, e não
-faz commit, push, pull nem troca de branch.
+Claude Code e Codex instalados, atualiza os dois. Para Kilo, use o adapter
+`kilo` explicitamente e o diretório de plugins do Kilo como `--installed`;
+não é detectado pelo destino. Se já estiver sincronizado, não reinstala.
+Preserva outros plugins, sua memória e suas configurações, e não faz commit,
+push, pull nem troca de branch.
 
 Depois de atualizar, abra uma nova sessão: a sessão atual continua com as
 instruções já carregadas.

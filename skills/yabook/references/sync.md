@@ -68,7 +68,8 @@ O adaptador `claude` gerencia o marketplace local `yabook-local` em
 `~/.local/share/yabook/claude-marketplace` (instalado em `plugins/yabook`): compara,
 substitui o pacote com recuperação, adota instalação manual válida e registra ou
 atualiza pelos comandos `claude plugin` (binário no PATH ou da extensão do VS Code).
-Com Codex e Claude instalados, `do sync` atualiza os dois destinos.
+Com Codex e Claude instalados, `do sync` atualiza os dois destinos; para Kilo,
+use `--adapter kilo` explicitamente com o diretório de plugins do Kilo.
 No Claude, passe esse caminho em `--installed`, nunca `~/.claude/plugins/cache`:
 o `--apply` recusa o cache. Depois de aplicar, o adaptador confere a pasta que o
 Claude informa carregar (`active`). `registration` iniciado por `pending` é sync
@@ -84,6 +85,15 @@ de marketplaces ou pastas de outros plugins. O agente deve confirmar como
 carregar o diretório; instalar arquivos não registra hooks no host.
 Sem adaptador nativo, prefira o diretório gerenciado e informe requisitos
 de carregamento/reinício do host. Não invente comandos de instalação.
+
+O adaptador `kilo` instala um plugin local de JS no diretório global de plugins
+do Kilo (`~/.config/kilo/plugin`). Use `--source <pacote-YABook>` e
+`--installed <diretório-de-plugins-do-Kilo> --adapter kilo`; o marcador
+`.yabook-kilo.json` registra a origem, o hook e o fingerprint, e o plugin gerado
+aponta para eles. Ele só altera o plugin do Kilo, com backup/rollback; não
+atualiza o pacote usado por Codex/Claude. A prévia não escreve; `--apply`
+atualiza e exige nova sessão. Um plugin independente sem marcador não é
+substituído.
 
 Após sucesso, informe versão/hash e necessidade de abrir nova sessão para usar
 os hooks atualizados. A sessão atual mantém instruções já carregadas. Se o
