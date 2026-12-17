@@ -484,6 +484,23 @@ process.stdout.write(JSON.stringify(result));
             ["@218 · 6549", "Abrir Tarefa pai", "6549", None, "6549"],
         ])
 
+    def test_gitea_issue_shows_repository_name_instead_of_url(self):
+        url = "http://gitea.test:3000/Comite/painel/issues/12"
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            tasks.map((codigo) => {
+              const task = {id: "t", numero: 7, titulo: "Pai", codigo, issue: [codigo]};
+              const ref = issueRef(task);
+              const key = cardKey(task, ref, null)[0];
+              const badge = cardMeta({id: "filha"}, task, {}).children[0][0].children[0][0];
+              return [key.children[0], key.attrs.title, ref.name, badge.children[1].children[0]];
+            })
+        """, [url, "ya-labs/YABook#7"])
+        self.assertEqual(result, [
+            ["painel#12", url, "Comite/painel", "@7"],
+            ["ya-labs/YABook#7", "ya-labs/YABook#7", "ya-labs/YABook", "@7"],
+        ])
+
     def test_waiting_badge_shares_the_wrapping_row_with_size(self):
         rows = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, attrs, children});

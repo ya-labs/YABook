@@ -147,11 +147,16 @@ function issueRef(task) {
   const first = (task.issue || [])[0];
   if (!first) return null;
   const forge = /^(https?:\/\/[\w.-]+(?::\d+)?(?:\/[\w.-]+)+)\/issues\/(\d+)$/.exec(first);
-  if (forge) return { repo: forge[1].split("/").pop(), repository: forge[1], number: forge[2], full: first, url: first };
+  if (forge) {
+    // A URL identifica a issue do Gitea; na tela, vale o nome do repositório.
+    const path = forge[1].split("/").slice(-2);
+    return { repo: path[1], repository: forge[1], number: forge[2], full: first, url: first,
+      name: path.join("/"), short: `${path[1]}#${forge[2]}` };
+  }
   const [repository, number] = first.split("#");
   const url = /^[\w.-]+\/[\w.-]+$/.test(repository) && /^\d+$/.test(number)
     ? `https://github.com/${repository}/issues/${number}` : null;
-  return { repo: repository.split("/").pop(), repository, number, full: first, url };
+  return { repo: repository.split("/").pop(), repository, number, full: first, url, name: repository, short: first };
 }
 
 function stateIcon(task) {
@@ -523,7 +528,7 @@ function cardKey(task, ref, demand) {
   const inBadge = [demand, task.nivel === "epico" ? task.projeto : null]
     .some(code => code && String(task.codigo) === String(code));
   const code = ref?.full || (inBadge ? null : task.codigo);
-  const displayCode = compactGithubCode(code);
+  const displayCode = compactGithubCode(ref?.short || code);
   const number = task.numero ? `@${task.numero}` : null;
   if (app.view === "quadro") {
     if (ref?.number) {
@@ -616,7 +621,9 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   }
   let parentCode = null;
   if (parent && !options.semPai) {
-    const code = [parent.codigo, parent.projeto, parent.demanda].find((value) => value && !String(value).includes("#"));
+    const parentIssue = issueRef(parent)?.full;
+    const code = [parent.codigo, parent.projeto, parent.demanda]
+      .find((value) => value && value !== parentIssue && !String(value).includes("#"));
     parentCode = String(code) === String(demand) ? null : code;
     const displayCode = compactGithubCode(parentCode);
     const parentTitle = displayCode && displayCode !== String(parentCode) ? `${parent.titulo} · ${parentCode}` : parent.titulo;
@@ -1446,7 +1453,7 @@ async function openTask(id, detail = null) {
         parent ? h("button", { class: "selo neutro forte grande", type: "button", onclick: () => openTask(parent.id) },
           stateIcon(parent), `Faz parte de: ${parent.titulo}${parentRef ? " #" + parentRef.number : ""}`) : null,
         task.codigo && (!ref || task.codigo !== ref.full) ? h("span", { class: "selo neutro forte grande" }, icon("repo"), task.codigo) : null,
-        ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.full.split("#")[0]) : null,
+        ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.name) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
         task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null),
       h("div", { class: "painel-colunas" },
