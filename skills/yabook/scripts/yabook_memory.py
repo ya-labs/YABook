@@ -94,6 +94,7 @@ def main():
     ai.add_argument("--approval-hash", required=True)
     ai.add_argument("--config", required=True)
     sub.add_parser("publish")
+    sub.add_parser("publish-background", help=argparse.SUPPRESS)
     source = sub.add_parser("source-add")
     source.add_argument("--input", required=True)
     sub.add_parser("sync", help="Sincroniza a base e prepara novidades externas para curadoria")
@@ -271,6 +272,10 @@ def main():
         result = init_apply(read_json(args.plan), args.approval_hash, read_json(args.curated), args.config)
     elif args.command == "publish":
         result = publish(vault)
+    elif args.command == "publish-background":
+        from memory_runtime.publish_worker import work
+        work(args.root)
+        result = {}
     elif args.command == "bootstrap":
         result = vault.bootstrap(args.owner)
     elif args.command == "learn":

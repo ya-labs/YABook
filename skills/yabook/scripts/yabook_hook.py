@@ -717,15 +717,14 @@ def command_parts(command):
 
 
 def publish_automatic(cfg):
-    """Hooks rodam fora do sandbox: concluem commit/push de lote automático já autorizado."""
+    """Agenda o envio de lote automático já autorizado; commit e push rodam fora do hook (#817).
+
+    Devolve None sem publicação pendente, senão 'agendado' ou o motivo da última tentativa que falhou."""
     if not cfg.get("memory_root"):
         return None
     try:
-        from memory_runtime.gitstore import pending_automatic, publish
-        vault = Vault(cfg["memory_root"])
-        if not pending_automatic(vault):
-            return None
-        return publish(vault).get("status")
+        from memory_runtime.publish_worker import schedule
+        return schedule(cfg["memory_root"], config_path())
     except Exception:  # Publicação pendente continua registrada; não bloquear a sessão.
         return "failed"
 
@@ -1798,7 +1797,7 @@ def run(event):
         warning = sandbox_warning(cfg)
         if warning:
             text += "\n" + warning
-        if published in ("pending_push", "pending_commit", "failed"):
+        if published in ("pending_push", "pending_commit", "failed", "conflict"):
             text += "\nPublicação automática de memória pendente (" + published + "); a memória local está atualizada."
         if cfg.get("memory_root"):
             try:

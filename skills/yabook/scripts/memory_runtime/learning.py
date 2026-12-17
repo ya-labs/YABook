@@ -68,7 +68,8 @@ def group_updates(snapshot, changes):
     return [dict(collection="groups", id=gid, value=value) for gid, value in groups.items()]
 
 
-def learn(vault, payload, actor, config_path, workspace, queue=True):
+def learn(vault, payload, actor, config_path, workspace, queue=True, publish=True):
+    """publish=False (hook): grava e deixa o envio pendente para o processo de publicação."""
     actor = ACTORS.get(actor.strip().casefold(), actor.strip())  # um nome por agente no histórico
     original = payload
     cfg, mode = policy(config_path, vault.root)
@@ -158,7 +159,7 @@ def learn(vault, payload, actor, config_path, workspace, queue=True):
         reasons.append("Política de aprendizado manual")
     # Uma transação interrompida/publicação pendente não permite novas escritas.
     # Publicação já commitada e presa (ex.: outra máquina publicou antes) é resolvida aqui.
-    if (vault.local / "publication.json").exists() and not pending_automatic(vault):
+    if publish and (vault.local / "publication.json").exists() and not pending_automatic(vault):
         from .gitstore import settle
         try:
             settle(vault)
@@ -196,7 +197,7 @@ def learn(vault, payload, actor, config_path, workspace, queue=True):
     current, _ = policy(config_path, vault.root)
     if current != cfg:
         return dict(status="pending_review", proposal=proposal["id"], reasons=["Política/configuração mudou durante a curadoria"])
-    result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"], automatic=True)
+    result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"], automatic=True, publish_now=publish)
     # Resumos invalidados pedem atualização do grupo em novo lote, sem bloquear este.
     return dict(status="memory_updated", proposal=result["proposal"], paths=result["paths"],
                 publication=result["publication"], stale_summaries=result["stale_summaries"])

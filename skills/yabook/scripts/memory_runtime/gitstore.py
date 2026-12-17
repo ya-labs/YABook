@@ -275,19 +275,28 @@ def publish(vault, paths=None, message=None):
         if not branch: raise ValueError("Publicação exige branch")
         if git(vault.root, "rev-parse", "HEAD").stdout.strip() != receipt["commit"]:
             raise ValueError("HEAD mudou; revisar publicação pendente")
-        result = git(vault.root, "push", "-u", "origin", branch, check=False)
-        if result.returncode: return dict(status="pending_push", commit=receipt["commit"], retry="publish")
-        pending.unlink()
-        return dict(status="published", commit=receipt["commit"])
+    # Rede fora da trava: leitura da base no hook não espera o push.
+    result = git(vault.root, "push", "-u", "origin", branch, check=False)
+    if result.returncode: return dict(status="pending_push", commit=receipt["commit"], retry="publish")
+    with vault.lock():
+        # Outro processo pode ter concluído ou refeito (rebase) a publicação durante o push.
+        if pending.exists() and read_json(pending).get("commit") == receipt["commit"]:
+            pending.unlink()
+    return dict(status="published", commit=receipt["commit"])
 
 
-def apply_and_publish(vault, identifier, approval_hash, automatic=False):
+def apply_and_publish(vault, identifier, approval_hash, automatic=False, publish_now=True):
     accumulated = pending_automatic(vault) if automatic else None
     if (vault.local / "publication.json").exists() and not accumulated:
         raise ValueError("Publicação pendente; execute publish")
     clean(vault, accumulated["paths"] if accumulated else ())
     result = vault.apply(identifier, approval_hash)
-    result["publication"] = publish(vault, result["paths"], "docs: aplica memória " + result["proposal"]) if (vault.root / ".git").exists() else dict(status="local_only")
+    if not (vault.root / ".git").exists():
+        result["publication"] = dict(status="local_only")
+    elif not publish_now:  # o apply já gravou a intenção de publicação; o envio roda fora do hook
+        result["publication"] = dict(status="scheduled")
+    else:
+        result["publication"] = publish(vault, result["paths"], "docs: aplica memória " + result["proposal"])
     return result
 
 
