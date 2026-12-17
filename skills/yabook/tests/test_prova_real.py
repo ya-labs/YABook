@@ -52,7 +52,7 @@ class ProvaRealTest(unittest.TestCase):
     def test_workflow_checks_only_pull_requests_that_touch_the_scripts(self):
         workflow = (ROOT / ".github/workflows/testes.yml").read_text(encoding="utf-8")
         self.assertIn("types: [opened, synchronize, reopened, edited]", workflow)
-        self.assertIn("skills/yabook/scripts/*) scripts=true", workflow)
+        self.assertIn("skills/yabook/scripts/*|plugins/*.py) scripts=true", workflow)
         self.assertIn("github.event_name == 'pull_request' && env.SCRIPTS == 'true'", workflow)
         self.assertNotIn("github.event.pull_request.body", workflow)  # corpo só pelo arquivo do evento
 
