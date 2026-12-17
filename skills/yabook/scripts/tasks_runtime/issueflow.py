@@ -7,13 +7,14 @@
 A fase nunca recua a tarefa (abrir a branch de uma tarefa em validação não a
 devolve para andamento) e repetir a mesma fase não duplica o registro.
 """
+import datetime
 import json
 import re
 import subprocess
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import gitea, tree
+from . import events, gitea, tree
 from .commands import Tasks
 from .precommit_hook import find_terms
 from .store import Conflict, atomic_write, now
@@ -205,12 +206,13 @@ def issue_description(body, title=None):
             f"## Observações\n\n{original}\n\n## Informações para IA\n\n{ai}")
 
 
-def _gh_json(args, timeout=6):
+def _gh_json(args, timeout=6, partial=False):
+    """JSON do `gh`; com `partial`, aceita a resposta GraphQL que traz dados e também erros."""
     try:
         result = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if result.returncode:
+    if result.returncode and not partial:
         return None
     try:
         return json.loads(result.stdout)
@@ -508,9 +510,85 @@ def _latest_merged_pr(ref):
     return max((pr for pr in prs if pr and pr.get("mergedAt")), key=lambda pr: pr["mergedAt"], default=None)
 
 
-def reconcile_merges(store, cfg):
-    """Conclui tarefas em Testes quando um PR vinculado fecha a issue."""
+_CLOSED_ISSUES_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){%s}}"""
+_CLOSED_ISSUE_FIELD = ("i%d:issue(number:%d){state closedByPullRequestsReferences(last:20,includeClosedPrs:true)"
+                       "{nodes{number url title body mergedAt}}}")
+_ISSUES_PER_QUERY = 25
+
+
+def _closed_by_pr(refs):
+    """Último PR integrado de cada issue fechada, com uma consulta por repositório do GitHub."""
+    found, groups = {}, {}
+    for ref in refs:
+        if match := _ISSUE_REF.fullmatch(ref):
+            groups.setdefault(match[1].lower(), set()).add(int(match[2]))
+        elif (gitea.issue(ref) or {}).get("state") == "closed":
+            found[ref.lower()] = _latest_merged_pr(ref)
+    for repo, numbers in groups.items():
+        owner, name = repo.split("/")
+        numbers = sorted(numbers)
+        for start in range(0, len(numbers), _ISSUES_PER_QUERY):
+            fields = " ".join(_CLOSED_ISSUE_FIELD % (n, n) for n in numbers[start:start + _ISSUES_PER_QUERY])
+            # Issue removida ou transferida vem nula, com erro, sem invalidar as outras.
+            result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSED_ISSUES_QUERY % fields,
+                               "-f", "o=" + owner, "-f", "r=" + name], timeout=20, partial=True)
+            issues = ((result or {}).get("data") or {}).get("repository") or {}
+            for alias, issue in issues.items():
+                if not issue:
+                    continue
+                prs = (issue.get("closedByPullRequestsReferences") or {}).get("nodes") or []
+                merged = [pr for pr in prs if pr and pr.get("mergedAt")]
+                if issue.get("state") == "CLOSED" and merged:
+                    found["%s#%s" % (repo, alias[1:])] = max(merged, key=lambda pr: pr["mergedAt"])
+    return found
+
+
+def _reconcile_open(store, cfg):
+    """Conclui a tarefa ainda em entrada ou andamento cujo merge o hook não viu (#808).
+
+    Todas as issues dela precisam estar fechadas por PR integrado depois da criação do card. A que já foi
+    concluída e voltou é retrabalho: fica com a pessoa.
+    """
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    waiting = [task for task in store.list()
+               if roles.get(task["data"].get("coluna")) in ("entrada", "pronto", "ativo") and task["data"].get("issue")
+               and task["data"].get("tipo") != "pergunta" and task["data"].get("nivel") != "epico"
+               and int(task["data"].get("rodada") or 1) == 1 and not task["data"].get("relatorio_conclusao")
+               and "— Integrado no PR" not in task["body"]]
+    if not waiting:
+        return False
+    merged = _closed_by_pr({ref for task in waiting for ref in task["data"]["issue"]})
+    ready = []
+    for task in waiting:
+        prs = [merged.get(ref.lower()) for ref in task["data"]["issue"]]
+        last = max(prs, key=lambda pr: _instant(pr["mergedAt"])) if all(prs) else None
+        if last and _instant(last["mergedAt"]) > _instant(task["data"]["criada"]):
+            ready.append((task, last))
+    if not ready:
+        return False
+    completed = {column for column, role in roles.items() if role == "concluido"}
+    reopened = {event.get("tarefa") for event in events.read_all(store.root)
+                if event.get("acao") == "mover" and event.get("de") in completed}
     updated = False
+    for task, info in ready:
+        if task["data"]["id"] in reopened:
+            continue
+        try:
+            _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info))
+            updated = True
+        except (ValueError, FileNotFoundError):  # inclui Conflict: outra operação mudou a tarefa
+            continue
+    return updated
+
+
+def _instant(value):
+    moment = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return moment if moment.tzinfo else moment.astimezone()
+
+
+def reconcile_merges(store, cfg):
+    """Conclui tarefas cujo PR vinculado já fechou a issue, quando o aviso do merge não chegou."""
+    updated = _reconcile_open(store, cfg)
     for task in store.list():
         data = task["data"]
         if data.get("coluna") != "testes" or data.get("tipo") == "pergunta" or data.get("nivel") == "epico":

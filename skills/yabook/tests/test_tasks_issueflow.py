@@ -71,6 +71,51 @@ class IssueFlowTest(unittest.TestCase):
         self.assertIn("Integrado no PR #42.", self.data()["body"])
         self.assertIn("Sem horas elegíveis registradas para confirmar a cobertura.", self.data()["body"])
 
+    def closed_issues(self, **issues):
+        """Resposta GraphQL em lote: cada issue fica com o estado e a data do merge informados."""
+        nodes = {}
+        for alias, (state, merged) in issues.items():
+            pr = dict(number=int(alias[1:]) + 100, url="https://github.com/org/app/pull/1", title="Agenda", body="Entrega")
+            nodes[alias] = dict(state=state, closedByPullRequestsReferences=dict(nodes=[dict(pr, mergedAt=merged)] if merged else []))
+        return dict(data=dict(repository=dict(nodes, i999=None)), errors=[dict(type="NOT_FOUND")])
+
+    def test_reconcile_concludes_open_tasks_that_missed_the_merge(self):
+        later = "2999-01-01T00:00:00Z"
+        self.tasks.add("issue", "Iniciada", coluna="andamento", issue=["org/app#13"])
+        self.tasks.add("issue", "Issue reaberta", issue=["org/app#15"])
+        self.tasks.add("issue", "Criada depois do merge", issue=["org/app#16"])
+        self.tasks.add("issue", "Fechada sem PR", issue=["org/app#17"])
+        answer = self.closed_issues(i12=("CLOSED", later), i13=("CLOSED", later),
+                                    i15=("OPEN", later), i16=("CLOSED", "2020-01-01T00:00:00Z"), i17=("CLOSED", None))
+        with patch.object(issueflow, "_gh_json", return_value=answer) as gh:
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(gh.call_count, 2)  # uma consulta por repositório em cada conferência
+        columns = {task["data"]["titulo"]: task["data"]["coluna"] for task in self.store.list()}
+        self.assertEqual(columns, {"Agenda": "concluido", "Iniciada": "concluido",
+                                   "Issue reaberta": "backlog", "Criada depois do merge": "backlog",
+                                   "Fechada sem PR": "backlog"})
+        self.assertIn("Integrado no PR #112.", self.data()["body"])
+
+    def test_reconcile_leaves_reopened_tasks_with_the_person(self):
+        answer = self.closed_issues(i12=("CLOSED", "2999-01-01T00:00:00Z"))
+        for column in ("andamento", "backlog"):
+            task = self.data()
+            tasks = Tasks(self.store, self.cfg)
+            tasks.merge_confirmed = True
+            tasks.edit("issue-agenda", {"coluna": "concluido"}, expected_revision=task["revision"])
+            tasks.edit("issue-agenda", {"coluna": column})
+            if column == "backlog":  # sem rodada, só o histórico mostra que ela já foi concluída
+                tasks.edit("issue-agenda", unset=["rodada"])
+            with patch.object(issueflow, "_gh_json", return_value=answer):
+                self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertEqual(self.data()["data"]["coluna"], column)
+
+    def test_reconcile_survives_github_failure(self):
+        with patch.object(issueflow, "_gh_json", return_value=None):
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(self.data()["data"]["coluna"], "backlog")
+
     def test_session_schedules_merge_check_and_worker_throttles(self):
         event = dict(hook_event_name="SessionStart", session_id="merge-check", cwd=str(self.repo), source="startup")
         with patch.object(hook, "spawn_background") as spawn:
