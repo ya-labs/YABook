@@ -17,6 +17,9 @@ TURN_MINUTES = 45  # turno sem fim registrado por mais tempo que isso deixa de c
 MESSAGE_LIMIT = 1500
 LIMIT_TAIL = 64 * 1024  # no Codex, depois do fim de turno pelo limite só vêm linhas curtas de estado
 LIMIT_WAIT = "limite de uso"
+SUBAGENT_IDLE = 15  # minutos sem gravar: a ferramenta mais longa do Claude termina em 10, então ele foi interrompido
+SUBAGENT_RECENT = 120  # minutos em que o subagente concluído ainda aparece no chat
+SUBAGENT_LIMIT = 5
 CODEX_LIMIT = "usage_limit_exceeded"
 CODEX_SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
 NEXT_STEP = re.compile(r"^\W*(?:pr[oó]xima\s+etapa|pr[oó]ximo\s+passo|next\s+step)\W*:?\W*(.*)$", re.I)
@@ -314,6 +317,50 @@ def _claude_recent_reply(transcript, since, now):
     return None
 
 
+def _subagent_finished(path):
+    """O subagente termina ao entregar o resultado à conversa principal ou ao responder sem chamar ferramenta."""
+    for line in reversed(_lines(path)):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("type") != "assistant":
+            continue
+        message = item.get("message") if isinstance(item.get("message"), dict) else {}
+        content = message.get("content") if isinstance(message.get("content"), list) else []
+        return message.get("stop_reason") == "end_turn" or any(
+            isinstance(part, dict) and part.get("name") == "SubagentHandback" for part in content)
+    return False
+
+
+def subagents(transcript, now):
+    """Subagentes recentes de uma conversa do Claude, que os grava em `<conversa>/subagents` ao lado da transcrição.
+
+    Em andamento primeiro; depois os concluídos e os parados sem terminar, do mais recente ao mais antigo."""
+    found = []
+    if not transcript:
+        return found
+    for path in Path(transcript).with_suffix("").glob("subagents/agent-*.jsonl"):
+        meta = path.with_suffix(".meta.json")
+        try:
+            last, since = path.stat().st_mtime, meta.stat().st_mtime
+            idle = (now.timestamp() - last) / 60
+            if idle > SUBAGENT_RECENT:
+                continue
+            info = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(info, dict):
+            continue
+        state = "terminou" if _subagent_finished(path) else "parado" if idle > SUBAGENT_IDLE else "trabalhando"
+        at = lambda value: datetime.datetime.fromtimestamp(value, now.tzinfo).isoformat(timespec="seconds")
+        found.append(dict(id=path.stem[len("agent-"):], descricao=info.get("description") or info.get("agentType") or "",
+                          modelo=info.get("model") or "", estado=state, desde=at(since), ts=at(last)))
+    found.sort(key=lambda item: item["ts"], reverse=True)
+    working = [item for item in found if item["estado"] == "trabalhando"]
+    return working + [item for item in found if item["estado"] != "trabalhando"][:SUBAGENT_LIMIT]
+
+
 def chats(store, now=None, hours=12, *, machine=None):
     """Última rodada de cada conversa e turno em andamento. Com hours=0, inclui todo o histórico.
 
@@ -443,7 +490,8 @@ def chats(store, now=None, hours=12, *, machine=None):
                            demanda=tree.inherited(display, index, "demanda"),
                            titulo=display.get("titulo"), titulo_chat=title, epico=epic.get("numero"),
                            resultado=entry.get("resultado", ""), proxima_etapa=entry.get("proxima_etapa", ""),
-                           turno_desde=entry.get("turno_desde") if key in working else None))
+                           turno_desde=entry.get("turno_desde") if key in working else None,
+                           subagentes=subagents(transcript, now) if key[0] == "claude" else []))
     return sorted(result, key=lambda item: _moment(item["ts"]), reverse=True)
 
 

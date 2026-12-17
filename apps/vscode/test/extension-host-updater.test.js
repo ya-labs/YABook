@@ -60,7 +60,7 @@ test('verifica versão no perfil atual sem autorizar instalação', async (t) =>
     await t.test(loadedVersion, async () => {
       const run = async (exe, args) => {
         assert.equal(exe, 'gh');
-        assert.deepEqual(args, ['api', 'repos/ya-labs/YABook/releases?per_page=100']);
+        assert.deepEqual(args, ['api', '--paginate', 'repos/ya-labs/YABook/releases?per_page=100']);
         return { stdout: JSON.stringify(releases) };
       };
       const result = await updateExtension({ loadedVersion, profile: '', run });

@@ -14,7 +14,8 @@ const MAX_BYTES = 50 * 1024 * 1024;
 async function updateExtension({ python, editorVersion, codeExecutable, appRoot, installedPath, loadedVersion, profile, home = os.homedir(), run = execute }) {
   const options = { encoding: 'utf8', timeout: 120000, maxBuffer: MAX_BYTES, windowsHide: true };
   const listReleases = async () => {
-    const { stdout } = await run('gh', ['api', 'repos/ya-labs/YABook/releases?per_page=100'], options);
+    // Todas as páginas: as releases do plugin dividem a lista com as da extensão.
+    const { stdout } = await run('gh', ['api', '--paginate', 'repos/ya-labs/YABook/releases?per_page=100'], options);
     const available = JSON.parse(stdout);
     if (!Array.isArray(available)) throw new Error('Lista de releases inválida');
     return available;

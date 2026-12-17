@@ -124,6 +124,12 @@ aparece como foco visual só quando a própria conversa já trabalhou nela; sem 
 aparece o épico. Horas e rodadas continuam associadas ao vínculo explícito da
 sessão.
 
+Chats do Claude com subagentes recentes ganham uma seção expansível com a descrição, o modelo,
+o estado e o tempo de cada um. Enquanto houver subagente trabalhando, o chat mostra ⟳ no lugar
+do ✓; o destaque laranja de conclusão não aberta continua. Os concluídos ficam por duas horas, e
+o que parou de gravar por 15 minutos sem terminar aparece como sem atividade. A lista vem do
+plugin 0.39.0 ou mais novo.
+
 ## Instalação
 
 Cada versão é publicada nas [releases do YABook](https://github.com/ya-labs/YABook/releases)

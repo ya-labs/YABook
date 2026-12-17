@@ -9,6 +9,10 @@ function escape(value) {
   })[char]);
 }
 
+function plural(total, one, many) {
+  return `${total} ${total === 1 ? one : many}`;
+}
+
 function conversationLabel(chat) {
   const raw = agora.clip(chat.titulo_chat, Infinity);
   const reference = /^(?:\$\d+(?:@[\w-]+)?\s+)?@\d+(?=\s|$)\s*/;
@@ -25,9 +29,12 @@ function conversationLabel(chat) {
 function chatRow(chat, key, { now, seen, scheme, hasCentral }) {
   const view = agora.describe(chat, now, seen);
   const { title, detail } = conversationLabel(chat);
-  const status = view.unread ? 'conclusão ainda não aberta' : view.description.split(' · ')[0];
-  const symbol = chat.estado === 'trabalhando' ? '⟳'
+  // O chat que já respondeu continua em atividade enquanto um subagente dele trabalha (#856).
+  const active = agora.workingSubagents(chat);
+  const symbol = chat.estado === 'trabalhando' || active ? '⟳'
     : chat.estado === 'aguardando' ? '◷' : '✓';
+  const status = [view.unread ? 'conclusão ainda não aberta' : view.description.split(' · ')[0],
+    active && plural(active, 'subagente trabalhando', 'subagentes trabalhando')].filter(Boolean).join(', ');
   const uri = agora.conversationUri(chat, scheme);
   const canOpen = uri || view.task;
   const hasActions = (view.task && uri) || (hasCentral && agora.demandNumber(chat));
@@ -38,7 +45,22 @@ function chatRow(chat, key, { now, seen, scheme, hasCentral }) {
       <span class="detail"><span class="status${view.unread ? ' unread' : ''}" aria-hidden="true">${symbol}</span>${escape(detail)}</span>
     </button>
     <span class="tools">${hasActions ? `<button class="actions" data-key="${escape(key)}" data-action="actions" aria-label="Ações de ${escape(title)}">⋯</button>` : ''}<button class="remove" data-key="${escape(key)}" data-action="remove" title="Remover do painel" aria-label="Remover ${escape(title)} do painel">✕</button></span>
-  </div>`;
+  </div>${subagentList(chat, key, title, now)}`;
+}
+
+function subagentList(chat, key, title, now) {
+  const items = chat.subagentes || [];
+  if (!items.length) return '';
+  const active = agora.workingSubagents(chat);
+  const count = plural(items.length, 'subagente', 'subagentes')
+    + (active && active < items.length ? ` · ${active} trabalhando` : '');
+  const rows = items.map((item) => {
+    const view = agora.describeSubagent(item, now);
+    return `<li title="${escape(`${view.title}\n${view.detail}`)}"><span class="status" aria-hidden="true">${view.symbol}</span><span
+      class="name">${escape(view.title)}</span><span class="detail">${escape(view.detail)}</span></li>`;
+  }).join('');
+  return `<details class="subagents" data-chat="${escape(key)}"><summary data-key="${escape(key)}" data-action="subagents"
+    aria-label="${escape(`${count} de ${title}`)}">${escape(count)}</summary><ul>${rows}</ul></details>`;
 }
 
 function page() {
@@ -68,27 +90,47 @@ function page() {
     #removed:hover { text-decoration: underline; }
     summary, .notice { margin: 6px 7px; color: var(--vscode-descriptionForeground); }
     summary { cursor: pointer; }
+    .subagents { margin: 0 7px 4px 21px; font-size: .94em; }
+    .subagents summary { margin: 0; }
+    .subagents ul { margin: 2px 0 0; padding: 0; list-style: none; }
+    .subagents li { position: relative; padding: 2px 0 2px 1.5em; }
+    .subagents li .status { position: absolute; left: 0; font-size: 1.1em; }
+    .subagents .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .subagents .detail { margin-top: 0; }
   </style></head><body>
   <main aria-label="Conversas"><p class="notice">Carregando conversas…</p></main>
-  <details hidden><summary>Arquivados</summary><div></div></details>
+  <details id="archive" hidden><summary>Arquivados</summary><div></div></details>
   <p class="notice" id="hidden-count" hidden></p>
   <button class="notice" id="removed" data-action="restore" title="Escolher conversas para restaurar" hidden></button>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const main = document.querySelector('main');
-    const archive = document.querySelector('details');
+    const archive = document.getElementById('archive');
     const archivedRows = archive.querySelector('div');
     const hidden = document.getElementById('hidden-count');
     const removed = document.getElementById('removed');
     const removeButtons = () => [...document.querySelectorAll('.remove')];
     archive.open = Boolean(vscode.getState()?.archiveOpen);
-    archive.addEventListener('toggle', () => vscode.setState({ archiveOpen: archive.open }));
+    // Seções de subagentes abertas: a lista é refeita a cada atualização, e só o estado guardado as mantém assim.
+    let opened = vscode.getState()?.opened || [];
+    const save = () => vscode.setState({ archiveOpen: archive.open, opened });
+    const reopen = () => document.querySelectorAll('.subagents').forEach((item) => { item.open = opened.includes(item.dataset.chat); });
+    archive.addEventListener('toggle', save);
+    document.addEventListener('click', (event) => {
+      const section = event.target.closest('.subagents > summary')?.parentElement;
+      if (!section) return;
+      const key = section.dataset.chat;
+      opened = opened.filter((item) => item !== key);
+      if (!section.open) opened = [...opened, key].slice(-50); // no clique, o estado ainda é o anterior
+      save();
+    });
     let previous = {};
     window.addEventListener('message', ({ data }) => {
       const focused = document.activeElement?.dataset;
       const position = removeButtons().indexOf(document.activeElement);
       if (previous.recent !== data.recent) main.innerHTML = data.recent;
       if (previous.archived !== data.archived) archivedRows.innerHTML = data.archived;
+      reopen();
       archive.hidden = !data.archived;
       archive.querySelector('summary').textContent = 'Arquivados (' + data.archivedCount + ')';
       hidden.textContent = data.hidden === 1 ? '1 chamado oculto' : data.hidden + ' chamados ocultos';
@@ -98,7 +140,7 @@ function page() {
       previous = data;
       if (focused?.key && document.activeElement === document.body) {
         const rest = removeButtons();
-        const same = [...document.querySelectorAll('button[data-key]')].find((button) =>
+        const same = [...document.querySelectorAll('[data-key][data-action]')].find((button) =>
           button.dataset.key === focused.key && button.dataset.action === focused.action);
         // Linha removida: o foco segue para a vizinha, ou para Restaurar quando era a última.
         (same || (position >= 0 && (rest[Math.min(position, rest.length - 1)] || removed)))?.focus?.({ preventScroll: true });

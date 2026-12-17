@@ -198,3 +198,36 @@ test('Agora mostra título e referências em linhas distintas', () => {
     assert.equal(conversationLabel({ agente: 'claude', demanda: '325771', titulo_chat }).title, 'Incluir código');
   }
 });
+
+const SUBAGENTS = [
+  { id: 'a1', descricao: 'Frente <A>', modelo: 'opus', estado: 'trabalhando', desde: '2026-12-17T12:00:00Z', ts: '2026-12-17T12:11:00Z' },
+  { id: 'a2', descricao: 'Revisão', modelo: 'claude-haiku-5-5', estado: 'terminou', desde: '2026-12-17T11:00:00Z', ts: '2026-12-17T11:12:00Z' },
+  { id: 'a3', descricao: '', modelo: '', estado: 'parado', desde: '2026-12-17T11:00:00Z', ts: '2026-12-17T11:42:00Z' },
+];
+
+test('subagentes mostram modelo, estado e tempo (#856)', () => {
+  const now = Date.parse('2026-12-17T12:12:00Z');
+  assert.deepEqual(SUBAGENTS.map((item) => agora.describeSubagent(item, now)), [
+    { symbol: '⟳', title: 'Frente <A>', detail: 'Opus · trabalhando há 12 min' },
+    { symbol: '✓', title: 'Revisão', detail: 'Haiku · concluído há 1 h' },
+    { symbol: '–', title: 'Subagente', detail: 'sem atividade há 30 min' },
+  ]);
+});
+
+test('chat com subagente trabalhando perde o ✓ e mantém o destaque de conclusão não aberta (#856)', () => {
+  const { chatRow } = require('../lib/agora-view');
+  const now = Date.parse('2026-12-17T12:12:00Z');
+  const chat = { agente: 'claude', conversa: '5f2f3be8-05b8-5d86-9000-000000000000', estado: 'terminou', ts: '2026-12-17T12:10:00Z',
+    titulo_chat: 'Ajustes' };
+  const row = (extra) => chatRow({ ...chat, ...extra }, agora.chatKey(chat), { now, seen: {}, scheme: 'vscode' });
+  const active = row({ subagentes: SUBAGENTS });
+  assert.match(active, /class="status unread" aria-hidden="true">⟳</);
+  assert.match(active, /conclusão ainda não aberta, 1 subagente trabalhando/);
+  assert.match(active, /<details class="subagents"/);
+  assert.match(active, />3 subagentes · 1 trabalhando<\/summary>/);
+  assert.ok(active.includes('Frente &lt;A&gt;') && !active.includes('<A>'));
+  const finished = row({ subagentes: SUBAGENTS.slice(1) });
+  assert.match(finished, /aria-hidden="true">✓</);
+  assert.match(finished, />2 subagentes<\/summary>/);
+  assert.ok(!row({}).includes('subagents') && !row({ subagentes: [] }).includes('subagents'));
+});

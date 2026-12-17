@@ -64,6 +64,27 @@ function describe(chat, now = Date.now(), seen = {}) {
   };
 }
 
+const SUBAGENT_STATES = { trabalhando: '⟳', terminou: '✓', parado: '–' };
+
+// "claude-opus-5-5" e "opus" viram "Opus".
+function modelName(value) {
+  const family = /(?:^|-)(fable|mythos|opus|sonnet|haiku)(?=-|$)/i.exec(value || '');
+  return family ? family[1][0].toUpperCase() + family[1].slice(1).toLowerCase() : value || '';
+}
+
+// Subagente de um chat do Claude (#856): símbolo, descrição e a linha de modelo e tempo.
+function describeSubagent(item, now = Date.now()) {
+  const working = item.estado === 'trabalhando';
+  const time = ago(working ? item.desde : item.ts, now);
+  const status = working ? `trabalhando ${time}` : item.estado === 'terminou' ? `concluído ${time}` : `sem atividade ${time}`;
+  return { symbol: SUBAGENT_STATES[item.estado] || SUBAGENT_STATES.parado, title: clip(item.descricao, 120) || 'Subagente',
+    detail: [modelName(item.modelo), status].filter(Boolean).join(' · ') };
+}
+
+function workingSubagents(chat) {
+  return (chat.subagentes || []).filter((item) => item.estado === 'trabalhando').length;
+}
+
 // Os hosts aceitam IDs de sessão UUID. Nunca encaminhe outra entrada como rota ou parâmetro.
 function conversationUri(chat, scheme) {
   const id = chat.conversa;
@@ -158,4 +179,4 @@ function statusBar(task, sync = {}) {
   return { text: `${prefix} ${base}`, tooltip };
 }
 
-module.exports = { CENTRAL_COMMAND, openConversation, filterChats, demandNumber, chatKey, isRemoved, withRemoval, withoutRemovals, completionKey, conversationUri, describe, order, statusBar, ago, clip, agentName };
+module.exports = { CENTRAL_COMMAND, openConversation, filterChats, demandNumber, chatKey, isRemoved, withRemoval, withoutRemovals, completionKey, conversationUri, describe, describeSubagent, workingSubagents, order, statusBar, ago, clip, agentName };
