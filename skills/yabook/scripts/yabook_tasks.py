@@ -139,6 +139,9 @@ def build_parser():
     search.add_argument("--limit", type=int, default=20)
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
+    queue = sub.add_parser("fila", help="Próximas tarefas a começar: prioridade, prazo, Size e mais antiga")
+    queue.add_argument("--limit", type=int, default=5)
+    queue.add_argument("--recorte", choices=["trabalho", "pessoal"])
     review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
     review.add_argument("--sobre", help="Mostra as perguntas abertas ligadas à tarefa e à sua hierarquia")
     add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
@@ -170,6 +173,8 @@ def build_parser():
         command.add_argument("--descricao", help=("Descrição no contrato Markdown da tarefa nova (veja os modelos abaixo)"
                                                   if command is add else "Objetivo e escopo vigente em Markdown"))
         command.add_argument("--relatorio-conclusao", help="Resumo da entrega, mudanças e validações em Markdown")
+        command.add_argument("--prioridade", type=int, choices=range(1, 6), metavar="1-5",
+                             help="Prioridade pedida ou confirmada pela pessoa; 1 é a mais urgente")
         command.add_argument("--size", type=int, choices=range(1, 6), metavar="1-5",
                              help="Tamanho na escala de Size das issues (entrega com agentes)")
         command.add_argument("--ficha", help="Texto curto do item na observação da ficha de horas")
@@ -304,7 +309,7 @@ def build_parser():
     return parser
 
 
-FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "ficha", "aguardando", "descricao", "relatorio_conclusao", "size", "contexto_epico_decisao")
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
 
 
 def fields(args, existing=None):
@@ -490,6 +495,8 @@ def run(args):
         return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai)
     if args.command == "recent":
         return tasks.recent(args.limit)
+    if args.command == "fila":
+        return tasks.queue(args.limit, args.recorte)
     if args.command == "review":
         from tasks_runtime import events
         from tasks_runtime.commands import group_questions

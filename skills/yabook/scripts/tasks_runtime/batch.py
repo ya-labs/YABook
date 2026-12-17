@@ -6,7 +6,7 @@ da lista local indicando o campo, conferir revisões e gravar tudo sob uma trava
 com um único evento.
 
 Lote (JSON):
-  itens: [{chave?, id?, tipo, titulo, descricao, size, demanda?, projeto?, issue?, prazo?,
+  itens: [{chave?, id?, tipo, titulo, descricao, size, demanda?, projeto?, issue?, prazo?, prioridade?,
            proximo_passo?, relatorio_conclusao?, refs?, estado? (papel ou coluna), registro?, complemento?}]
   perguntas: [{texto, sobre? (chave ou id)}]
   ativa: chave ou id
@@ -23,7 +23,7 @@ from .precommit_hook import find_terms
 from .sheet import manual_time
 from .store import PAPEIS, TIPOS, Conflict, atomic_write, check_tree, infer_level, promote_story_parent, now
 
-FIELDS = ("titulo", "demanda", "projeto", "issue", "prazo", "proximo_passo", "refs", "nivel", "pessoal", "ficha", "aguardando", "descricao", "relatorio_conclusao", "size")
+FIELDS = ("titulo", "demanda", "projeto", "issue", "prazo", "proximo_passo", "refs", "nivel", "pessoal", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size")
 CODED = ("demanda", "projeto", "especificacao")
 ITEM_KEYS = FIELDS + ("chave", "id", "tipo", "estado", "registro", "complemento", "pai")
 

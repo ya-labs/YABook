@@ -23,7 +23,7 @@ from .precommit_hook import find_terms
 from .store import NIVEIS, Conflict, atomic_write, validate_quadro
 
 EDITABLE = ("titulo", "coluna", "ordem", "prazo", "proximo_passo", "projeto", "demanda", "issue", "nivel", "pai", "pessoal", "ficha",
-            "aguardando", "descricao", "relatorio_conclusao", "size", "links", "dependencias")
+            "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "links", "dependencias")
 TEXT_FIELDS = ("titulo", "descricao", "relatorio_conclusao", "proximo_passo", "ficha", "aguardando", "projeto", "demanda", "issue", "links")
 COMMIT_MESSAGE = "chore: salva alterações do quadro"
 
@@ -230,6 +230,10 @@ def _validate(store, cfg, tasks, changes, columns, complements):
                 raise ValueError("%s: size precisa ser de 1 a 5" % identifier)
             if not 1 <= fields["size"] <= 5:
                 raise ValueError("%s: size precisa ser de 1 a 5" % identifier)
+        if "prioridade" in fields:
+            if str(fields["prioridade"]) not in ("1", "2", "3", "4", "5"):
+                raise ValueError("%s: prioridade precisa ser de 1 a 5" % identifier)
+            fields["prioridade"] = int(fields["prioridade"])
         if "links" in fields:
             materials.validate_links(fields["links"])
         for key in TEXT_FIELDS:
