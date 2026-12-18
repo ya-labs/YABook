@@ -74,6 +74,26 @@ class TaskMaterialsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             materials.validate(dict(anexos=[dict(items["fontes.md"], maquina="teste")]))
 
+    def test_listing_gathers_every_card_without_paths_or_contents(self):
+        document = dict(classificacao="interna", resumo="Explica o lote.", omitidos=["Valores"])
+        self.edit(campos=dict(links=["https://exemplo.com/a", dict(url="https://exemplo.com/b", nome="Guia")]),
+                  anotacoes=[dict(acao="criar", titulo="Escopo", texto="Validar por lote")],
+                  anexos=[self.upload("fontes.md", b"# Inventario"), dict(self.upload("base.md", b"segredo-do-arquivo", local=True),
+                                                                         documento=document)])
+        self.tasks.update_materials(self.other, [dict(acao="criar", titulo="Outra", texto="Nota")])
+        here = materials.listing(self.store, self.cfg)
+        self.assertEqual([(a["nome"], a["tarefa"], a["disponivel"]) for a in here["anexos"]],
+                         [("fontes.md", self.task, True), ("base.md", self.task, True)])
+        self.assertEqual(here["anexos"][1]["documento"]["resumo"], "Explica o lote.")
+        self.assertNotIn("documento", here["anexos"][0])
+        self.assertEqual(here["links"], [dict(url="https://exemplo.com/a", tarefa=self.task),
+                                         dict(url="https://exemplo.com/b", nome="Guia", tarefa=self.task)])
+        self.assertEqual({(n["titulo"], n["tarefa"]) for n in here["anotacoes"]}, {("Escopo", self.task), ("Outra", self.other)})
+        away = materials.listing(self.store, dict(machine="casa"))
+        self.assertEqual([(a["nome"], a["disponivel"]) for a in away["anexos"]], [("fontes.md", True), ("base.md", False)])
+        for private in (str(self.private), str(self.store.root), "segredo-do-arquivo"):
+            self.assertNotIn(private, json.dumps([here, away]))
+
     def test_attachments_have_correct_contents_and_storage_and_are_task_scoped(self):
         public = self.upload("fontes.md", b"# Inventario")
         private = self.upload("Lista confidencial.csv", b"ambiente-interno", local=True)
