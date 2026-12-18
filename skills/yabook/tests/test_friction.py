@@ -65,10 +65,6 @@ class PromptSignalsTest(unittest.TestCase):
         self.assertEqual(friction.from_correction("o relatório de comissão ignora devolução parcial", log, date(2027, 1, 20)), [])
         self.assertNotIn("comiss", log.read_text(encoding="utf-8"))
 
-    def test_reflection_is_asked_only_after_a_correction(self):
-        self.assertIn("causa provável", friction.notice(["correcao"]))
-        self.assertEqual(friction.notice(["confusao", "pergunta_repetida"]), "")
-
 
 class HookSignalsTest(unittest.TestCase):
     def setUp(self):

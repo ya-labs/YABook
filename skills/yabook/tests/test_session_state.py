@@ -25,7 +25,7 @@ def slow(original):
         time.sleep(0.2)
         return original(*args, **kwargs)
     return call
-hook.git_state, hook.expand_go = slow(hook.git_state), slow(hook.expand_go)
+hook.track_call, hook.expand_go = slow(hook.track_call), slow(hook.expand_go)
 ready.touch()
 while not start.exists():
     time.sleep(0.005)
@@ -113,13 +113,13 @@ class InterleavedHooksTest(Base):
     """Outro hook grava entre a leitura e a gravação deste, de forma determinística."""
 
     def interleave(self, first, second):
-        original = hook.git_state
+        original = hook.track_call
 
         def other_hook_runs(*args):
-            with patch.object(hook, "git_state", original):
+            with patch.object(hook, "track_call", original):
                 hook.run(second)
             return original(*args)
-        with patch.object(hook, "git_state", other_hook_runs):
+        with patch.object(hook, "track_call", other_hook_runs):
             hook.run(first)
 
     def test_used_step_is_not_restored_by_older_reading(self):

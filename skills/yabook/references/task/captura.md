@@ -44,15 +44,15 @@ captura também na configuração global do host, ou ela roda duas vezes.
 - Antes de trabalhar ou mudar de assunto identificável, rode `task start` na tarefa
   do chamado/issue; reuse a confirmação inicial e pergunte só se ambíguo. Trabalho
   geral fica no épico. `edit` numa tarefa abaixo da ativa troca a ativa sozinho;
-  em tarefa sem relação, o hook avisa. Não reconstrua horas por eventos ou tamanho.
+  em tarefa sem relação, não troca. Não reconstrua horas por eventos ou tamanho.
 - Após a escolha inicial, pedido direto com uma referência inequívoca (código,
   `@n`, `dono/repo#n`, `issue #n`) troca a tarefa antes da janela; várias
   referências ou tarefa inexistente/encerrada suspendem a marca. Menção incidental
   e consulta administrativa não trocam. Sessões são isoladas.
 - `UserPromptSubmit` marca a janela de 30 min da tarefa da sessão em
   `horas/AAAA-MM-<maquina>.jsonl`, sem rede; comandos administrativos (`task
-  review`, `commit msg`) não geram janela. Prazo, código ou conclusão gera um
-  lembrete por janela; sem tarefa ativa, a pergunta volta após algumas mensagens.
+  review`, `commit msg`) não geram janela. Sem tarefa ativa, a pergunta volta
+  após algumas mensagens.
   Cada nova marca grava a duração em minutos. Registros antigos sem duração
   valem 15 minutos, inclusive os pendentes de atribuição.
 - Antes da primeira escolha, o hook guarda as janelas elegíveis em

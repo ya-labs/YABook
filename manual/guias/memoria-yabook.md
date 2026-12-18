@@ -1041,15 +1041,13 @@ o estado operacional aplicável.
 | Evento | Comportamento implementado |
 | --- | --- |
 | `SessionStart` | Entrega método, política e contexto; início novo limpa o estado da sessão e compactação limpa o registro de conteúdo entregue |
-| `UserPromptSubmit` | Expande `go` e busca conteúdo relacionado ainda não entregue naquele nível/revisão |
-| `PreToolUse` | Informa branch e estado do Git antes de edições e comandos; nunca nega a ferramenta |
-| `PostToolUse` | Marca edições reconhecidas na sessão |
-| `Stop` | Se houve edição reconhecida e o HEAD avançou, solicita curadoria uma vez e registra o HEAD como checkpoint |
+| `UserPromptSubmit` | Expande `go` e busca conteúdo relacionado ainda não entregue naquele nível/revisão; sem pista, `go` ou aviso, não injeta nada. Aviso automático (tarefa em segundo plano, subagente, outra sessão) não gera busca |
+| `PreToolUse` | Só registra (diff, métricas, tarefa); não injeta texto nem nega a ferramenta |
+| `PostToolUse` | Registra horas e vínculos; só informa o vínculo da tarefa ou da issue e o `learn` que falhou, ficou pendente ou achou registro parecido |
+| `Stop` | Registra a Próxima etapa, a rodada e o uso da memória; não pede continuação |
 
-O gatilho atual é edição reconhecida mais mudança de HEAD. Edição isolada,
-desenvolvimento sem commit ou ferramenta não reconhecida não garantem o disparo.
-O agente pode avaliar explicitamente ao concluir uma etapa, conforme a política.
-Não há callback `PreCompact` implementado ou fila independente de curadoria.
+O agente avalia o aprendizado ao concluir uma etapa, conforme a política. Não há
+callback `PreCompact` implementado ou fila independente de curadoria.
 
 A entrega é registrada como `origem:id@revisão`, com nível `index`, `knowledge`
 ou `evidence`. Nível mais detalhado cobre anteriores; índice não cobre conteúdo.

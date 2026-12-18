@@ -27,7 +27,7 @@ class GoTest(unittest.TestCase):
 
     def say(self, prompt):
         result = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=prompt))
-        return result["hookSpecificOutput"]["additionalContext"], hook.read_json(hook.state_path(self.event))
+        return result.get("hookSpecificOutput", {}).get("additionalContext", ""), hook.read_json(hook.state_path(self.event))
 
     def test_host_recognizes_windows_codex_plugin_path_before_compatibility_alias(self):
         location = r"C:\Users\agent\.codex\plugins\yabook\skills\yabook\scripts\yabook_hook.py"
