@@ -39,8 +39,9 @@ durante o trabalho entre as mensagens, e mencione o que foi registrado.
 O `hooks/hooks.json` do plugin serve Claude Code e Codex; não registre a
 captura também na configuração global do host, ou ela roda duas vezes.
 
-- `SessionStart` faz pull curto e entrega tarefa sugerida, perguntas, prazos e até
-  10 ações do quadro pendentes. Confirme a tarefa uma vez e rode `start`.
+- `SessionStart` faz pull curto e entrega tarefa sugerida, perguntas, prazos e as
+  ações do quadro pendentes. Ação nova durante o chat aparece uma vez, na mensagem
+  seguinte. Confirme a tarefa uma vez e rode `start`.
 - Antes de trabalhar ou mudar de assunto identificável, rode `task start` na tarefa
   do chamado/issue; reuse a confirmação inicial e pergunte só se ambíguo. Trabalho
   geral fica no épico. `edit` numa tarefa abaixo da ativa troca a ativa sozinho;
@@ -51,8 +52,7 @@ captura também na configuração global do host, ou ela roda duas vezes.
   e consulta administrativa não trocam. Sessões são isoladas.
 - `UserPromptSubmit` marca a janela de 30 min da tarefa da sessão em
   `horas/AAAA-MM-<maquina>.jsonl`, sem rede; comandos administrativos (`task
-  review`, `commit msg`) não geram janela. Sem tarefa ativa, a pergunta volta
-  após algumas mensagens.
+  review`, `commit msg`) não geram janela.
   Cada nova marca grava a duração em minutos. Registros antigos sem duração
   valem 15 minutos, inclusive os pendentes de atribuição.
 - Antes da primeira escolha, o hook guarda as janelas elegíveis em

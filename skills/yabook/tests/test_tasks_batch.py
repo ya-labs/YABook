@@ -271,11 +271,13 @@ class ReinforcementTest(unittest.TestCase):
         for minutes, text in ((0, "terminei, o prazo é sexta"), (15, "chamado 1001 ficou pendente"), (30, "ver issue #12")):
             self.assertEqual(capture.prompt(self.cfg, "s1", WHEN + datetime.timedelta(minutes=minutes), text), "")
 
-    def test_reasks_once_without_active_task(self):
-        texts = [capture.prompt(self.cfg, "s2", WHEN, "seguir") for _ in range(capture.REASK_AFTER + 3)]
-        asked = [i for i, t in enumerate(texts) if "sem tarefa ativa" in t]
-        self.assertEqual(asked, [capture.REASK_AFTER - 1])
+    def test_chat_without_task_is_not_asked_again(self):
+        # #875: a escolha da tarefa é pedida só no início da sessão; as horas ficam guardadas até ela.
+        texts = [capture.prompt(self.cfg, "s2", WHEN, "seguir") for _ in range(12)]
+        self.assertEqual(set(texts), {""})
         self.assertEqual(list((self.root / "horas").glob("*.jsonl")), [])
+        state = json.loads(capture._session_file(self.store, "s2").read_text(encoding="utf-8"))
+        self.assertEqual(len(state["pendentes"]), 1)
 
     def test_prompt_latency_with_signal(self):
         for index in range(300):

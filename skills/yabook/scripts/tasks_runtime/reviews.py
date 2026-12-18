@@ -165,7 +165,7 @@ def trigger(store, cfg=None, today=None):
 
 
 def trigger_line(state):
-    """Uma linha para o painel e o aviso do hook."""
+    """Uma linha para o painel."""
     return ("%d entregas e %d dias desde a retro %s (gatilho: %d entregas e %d dias)%s."
             % (state["entregas"], state["dias"], state["ultima"][:10], state["minimo_entregas"], state["minimo_dias"],
                "; retro pronta para rodar" if state["pronta"] else ""))
