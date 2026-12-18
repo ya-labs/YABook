@@ -482,40 +482,78 @@ class IssueFlowTest(unittest.TestCase):
         register.assert_not_called()
         self.assertEqual(stats.call_args.kwargs["result"], "erro")
 
-    def test_hook_inherits_story_of_repository_under_session_epic_and_reopens_it(self):
+    def epic_with_stories(self, *stories):
+        """Épico com histórias (coluna, repositórios das issues filhas); devolve os ids."""
         epic = self.tasks.add("tarefa", "Épico do produto", nivel="epico")["id"]
-        story = self.tasks.add("tarefa", "História do app", pai=epic)["id"]
-        other = self.tasks.add("tarefa", "História de outro repositório", pai=epic)["id"]
-        self.tasks.add("issue", "Issue anterior do app", pai=story, issue=["org/app#16"])
-        self.tasks.add("issue", "Issue de outro repositório", pai=other, issue=["org/other#16"])
-        self.tasks.edit(story, dict(coluna="concluido"))
-        capture.set_active(self.store, "s1", epic)
-        event = dict(cwd=str(self.repo), tool_name="Bash", tool_input=dict(command="gh issue create --title Nova"),
-                     tool_response=dict(stdout="https://github.com/org/app/issues/19"))
-        with patch.object(hook, "spawn_background"), patch.object(issueflow, "_gh_json", return_value=dict(title="Nova issue")):
-            notice = hook.tasks_issue_flow(event, "s1")
-        task = issueflow.find(self.store, "org/app#19")["data"]
-        self.assertEqual((task["pai"], task["nivel"], task["coluna"]), (story, "tarefa", "backlog"))
-        self.assertEqual(self.store.get(story)["data"]["coluna"], "andamento")
-        self.assertNotIn("sem épico", notice)
+        created = []
+        for position, (column, *repositories) in enumerate(stories):
+            story = self.tasks.add("tarefa", f"História {position}", pai=epic)["id"]
+            for repository in repositories:
+                number = 100 + len(self.store.list())
+                ref = f"{repository}/issues/{number}" if repository.startswith("http") else f"{repository}#{number}"
+                self.tasks.add("issue", f"Anterior {number}", pai=story, issue=[ref], coluna="concluido")
+            if column:
+                self.tasks.edit(story, dict(coluna=column))
+            created.append(story)
+        return epic, created
 
-    def test_hook_warns_when_multiple_stories_match_and_prefers_an_explicit_session_story(self):
-        epic = self.tasks.add("tarefa", "Épico do produto", nivel="epico")["id"]
-        stories = [self.tasks.add("tarefa", f"História {number}", pai=epic)["id"] for number in (16, 17)]
-        for number, story in zip((16, 17), stories):
-            self.tasks.add("issue", f"Issue anterior {number}", pai=story, issue=[f"org/app#{number}"])
-        capture.set_active(self.store, "s1", epic)
+    def issue_in_conversation(self, active, ref="org/app#900"):
+        """Cria a issue numa conversa ligada a `active`; devolve a tarefa e o aviso do hook."""
+        capture.set_active(self.store, "s1", active)
+        repository, number = ref.split("#")
         event = dict(cwd=str(self.repo), tool_name="Bash", tool_input=dict(command="gh issue create --title Nova"),
-                     tool_response=dict(stdout="https://github.com/org/app/issues/19"))
-        with patch.object(hook, "spawn_background"), patch.object(issueflow, "_gh_json", return_value=dict(title="Nova issue")):
+                     tool_response=dict(stdout=f"https://github.com/{repository}/issues/{number}"))
+        with patch.object(hook, "spawn_background"), \
+                patch.object(issueflow, "_gh_json", return_value=dict(title=f"Assunto inédito {number}")):
             notice = hook.tasks_issue_flow(event, "s1")
-            self.assertIn("ficou sem épico", notice)
-            self.assertIn("task edit @", notice)
-            capture.set_active(self.store, "s1", stories[0])
-            event["tool_response"]["stdout"] = "https://github.com/org/app/issues/20"
-            hook.tasks_issue_flow(event, "s1")
-        self.assertNotIn("pai", issueflow.find(self.store, "org/app#19")["data"])
-        self.assertEqual(issueflow.find(self.store, "org/app#20")["data"]["pai"], stories[0])
+        return issueflow.find(self.store, ref)["data"], notice
+
+    def test_new_issue_joins_the_only_open_story_of_the_repository(self):
+        epic, (story, other, done) = self.epic_with_stories(
+            (None, "org/app"), (None, "org/other"), ("concluido", "org/app"))
+        task, notice = self.issue_in_conversation(epic)
+        self.assertEqual((task["pai"], task["nivel"], task["coluna"]), (story, "tarefa", "backlog"))
+        self.assertNotIn("sem épico", notice)
+        self.assertEqual(self.store.get(done)["data"]["coluna"], "concluido")
+
+    def test_new_issue_goes_to_the_epic_when_there_is_no_single_open_story(self):
+        epic, stories = self.epic_with_stories((None, "org/app"), (None, "org/app"))
+        task, notice = self.issue_in_conversation(epic)
+        self.assertEqual((task["pai"], task["nivel"]), (epic, "historia"))
+        self.assertNotIn("sem épico", notice)
+        # Uma história aberta que é a própria issue também conta: não há uma história certa.
+        self.tasks.edit(stories[1], dict(coluna="concluido"))
+        self.assertEqual(self.issue_in_conversation(epic, "org/app#901")[0]["pai"], epic)
+        self.assertEqual(self.issue_in_conversation(stories[0], "org/app#902")[0]["pai"], stories[0])
+
+    def test_new_issue_never_reopens_a_finished_story_or_epic(self):
+        epic, (story,) = self.epic_with_stories(("concluido", "org/app"))
+        self.assertEqual(self.issue_in_conversation(epic)[0]["pai"], epic)
+        self.assertEqual(self.issue_in_conversation(story, "org/app#901")[0]["pai"], epic)
+        self.tasks.edit(epic, dict(coluna="concluido"))
+        self.assertEqual(self.issue_in_conversation(epic, "org/app#902")[0]["pai"], epic)
+        self.assertEqual({self.store.get(item)["data"]["coluna"] for item in (story, epic)}, {"concluido"})
+
+    def test_issue_of_a_secondary_repository_stays_out_of_the_epic(self):
+        forge = "http://git.exemplo:3000/org/app"
+        for main in ("org/main", forge):
+            with self.subTest(main=main):
+                epic, (_, story) = self.epic_with_stories((None, main, main, main), ("concluido", "org/outro", "org/outro"))
+                number = 900 if main == forge else 901
+                task, notice = self.issue_in_conversation(epic, f"org/outro#{number}")
+                self.assertNotIn("pai", task)
+                self.assertIn("ficou sem épico", notice)
+                self.assertIn("task edit @", notice)
+                self.assertEqual(self.store.get(story)["data"]["coluna"], "concluido")
+
+    def test_epic_without_issues_accepts_any_repository(self):
+        epic, _ = self.epic_with_stories((None,))
+        self.assertEqual(self.issue_in_conversation(epic)[0]["pai"], epic)
+        archived, _ = self.epic_with_stories()
+        self.tasks.edit(archived, dict(coluna="arquivado"))
+        with patch.object(issueflow, "_gh_json", return_value=dict(title="Outro assunto")):
+            created = issueflow.create_from_issue(self.store, self.cfg, "org/app#901", session_context=archived)
+        self.assertNotIn("pai", self.store.get(created)["data"])
 
     def test_hook_creates_one_backlog_task_without_changing_focus_then_branch_advances_it(self):
         self.tasks.edit("issue-agenda", dict(nivel="epico"))

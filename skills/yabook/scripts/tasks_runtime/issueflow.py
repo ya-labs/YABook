@@ -11,6 +11,7 @@ import datetime
 import json
 import re
 import subprocess
+from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -249,23 +250,43 @@ def _linkable_active(data):
     return data.get("nivel") != "epico" and data["tipo"] not in ("projeto", "especificacao")
 
 
-def _session_story(data, index, roles, repository):
+def _repository(ref):
+    """dono/repositório da issue, no GitHub (`dono/repo#n`) ou no Gitea (endereço completo)."""
+    forge = gitea.parse_issue(ref)
+    return (forge[1] if forge else ref.rsplit("#", 1)[0]).casefold()
+
+
+def _session_parent(data, index, roles, repository):
+    """Pai da issue nova pela conversa: a história aberta certa ou, sem ela, o épico.
+
+    História concluída não recebe issue nem reabre. Vale a história aberta da conversa; depois, a única aberta do
+    repositório no épico que já reúne issues dele. Nos demais casos é o épico, se o repositório for o principal
+    (o que tem mais cards ali) ou se o épico ainda não tiver issues."""
     chain = tree.chain(data, index)
     story = next((item for item in chain if item.get("nivel") == "historia"), None)
-    if story and roles.get(story["coluna"]) != "arquivado":
+    closed = ("concluido", "arquivado")
+    if story and roles.get(story["coluna"]) not in closed:
         return story
     epic = next((item for item in chain if item.get("nivel") == "epico"), None)
-    if not epic:
+    if not epic or roles.get(epic["coluna"]) == "arquivado":
         return None
-    candidates = set()
+    repository = repository.casefold()
+    cards, stories, groups = Counter(), set(), set()
     for item in index.values():
-        parent = index.get(item.get("pai"))
-        if (not parent or parent.get("nivel") != "historia" or parent.get("pai") != epic["id"]
-                or roles.get(parent["coluna"]) == "arquivado"):
+        repositories = {_repository(ref) for ref in item.get("issue", [])}
+        if not repositories or epic["id"] not in (parent["id"] for parent in tree.chain(item, index)):
             continue
-        if any(ref.rsplit("#", 1)[0].casefold() == repository.casefold() for ref in item.get("issue", [])):
-            candidates.add(parent["id"])
-    return index[next(iter(candidates))] if len(candidates) == 1 else None
+        cards.update(repositories)
+        parent = index.get(item.get("pai")) or {}
+        owner = item if item.get("nivel") == "historia" else parent
+        if (repository in repositories and owner.get("nivel") == "historia" and owner.get("pai") == epic["id"]
+                and roles.get(owner["coluna"]) not in closed):
+            stories.add(owner["id"])
+            if owner is parent:
+                groups.add(owner["id"])
+    if len(stories) == 1 and groups:
+        return index[next(iter(groups))]
+    return epic if not cards or cards[repository] == max(cards.values()) else None
 
 
 def _similar_titles(entries, title, limit=3):
@@ -288,8 +309,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
     mesmo título ou descrição. Com várias, cria o card e deixa as candidatas em cache["duplicadas"]; sem
     nenhuma, avisa as de título parecido em cache["parecidas"], sem vincular sozinho. A tarefa ativa que não
     recebeu a issue fica em cache["ativa"]. O pai explícito ou do GitHub prevalece.
-    Para um card novo sem pai explícito, a história da sessão ou a única história do
-    repositório dentro do épico da sessão define o vínculo."""
+    Para um card novo sem pai explícito, vale o vínculo da conversa; ver `_session_parent`."""
     if cache is None:
         cache = {}
     forge = gitea.parse_issue(ref)
@@ -353,16 +373,12 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
         inherited = None
         context = index.get(session_context)
         if not child and not fields.get("pai") and context:
-            inherited = _session_story(context, index, roles, repository)
+            inherited = _session_parent(context, index, roles, repository)
             if inherited:
                 fields["pai"] = inherited["id"]
             elif any(item.get("nivel") in ("epico", "historia") for item in tree.chain(context, index)):
                 cache["sem_pai_sessao"] = True
-        created = tasks.add("issue", info["title"], **fields)["id"]
-        if inherited and roles.get(inherited["coluna"]) == "concluido":
-            tasks.edit(inherited["id"], {"coluna": tasks.first_column("ativo")},
-                       append="Retorno após conclusão: nova tarefa de issue vinculada à história.")
-        return created
+        return tasks.add("issue", info["title"], **fields)["id"]
 
 
 def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", terminal=False):
