@@ -714,12 +714,7 @@ def run(args):
                                     or args.size_da_issue or (args.criar and not args.fase)):
             raise ValueError("Informe a cobertura no fechamento da tarefa")
         if args.pr and not args.fase:  # PR integrado: confere no GitHub antes de concluir
-            merged = issueflow.merged_pr(args.repo_dir, args.pr)
-            if not merged:
-                return dict(id=None, motivo="PR não integrado ou sem issue na branch")
-            ref, report = merged
-            return issueflow.advance(store, cfg, ref, "integrado", args.registro, "#%s" % args.pr,
-                                     relatorio=report, coverage=args.cobertura_size) or dict(id=None, ref=ref)
+            return issueflow.conclude_pr(store, cfg, args.repo_dir, args.pr, args.registro, args.cobertura_size)
         ref = args.ref or issueflow.ref_from_branch(args.repo_dir)
         if args.gitea_estado or args.gitea_size:
             from tasks_runtime import gitea
