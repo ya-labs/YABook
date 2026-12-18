@@ -116,8 +116,8 @@ veio nas pistas, `learn-triggers --id <id> --phrase "<frase da pessoa>" --actor 
 --workspace <raiz>` acrescenta a frase como gatilho (só termos de busca; vale também
 para hipótese e não exige do memory).
 Erro de ferramenta: o learn logo após a falha anexa o trecho do erro ao registro, e a
-mesma falha depois entrega o registro. Para registro antigo, `learn-errors --id <id>
---error "<linha do erro>" --actor <agente> --workspace <raiz>`.
+mesma falha depois entrega o registro. Para registro antigo, logo após o erro,
+`learn-errors --id <id> --actor <agente> --workspace <raiz>` usa a falha recente.
 Escreva conhecimento e procedimento a partir do sintoma: `content` em sintoma →
 causa → onde está → como verificar, e `triggers` (obrigatório no learn) com frases
 como a pessoa descreveria o problema, ex.: "checklist não chega no supervisor".
