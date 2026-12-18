@@ -12,7 +12,7 @@ import tempfile
 import threading
 from pathlib import Path, PurePosixPath
 
-from plugin_sync import package_files, sync_plugin, validate_package
+from plugin_sync import PREVIOUS_MANIFEST, ROOTS as PACKAGE_ROOTS, package_files, sync_plugin, validate_package
 from memory_runtime.core import read_json, write_json
 
 DOWNLOAD_TIMEOUT = 120
@@ -22,7 +22,8 @@ TRANSIENT_ERROR = re.compile(
     r"network is unreachable|broken pipe)\b", re.IGNORECASE)
 MAX_ARCHIVE = 80 * 1024 * 1024
 MAX_EXPANDED = 160 * 1024 * 1024
-ROOTS = ('.codex-plugin', '.claude-plugin', 'hooks', 'assets', 'output-styles', 'skills/yabook', 'plugin.json')
+# Extrai exatamente o que o empacotamento copia; o manifesto anterior entra só para a validação recusá-lo.
+ROOTS = PACKAGE_ROOTS + (PREVIOUS_MANIFEST,)
 
 
 def package_digest(root):
