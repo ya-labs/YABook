@@ -33,6 +33,13 @@ motivo e salve o rascunho.
 A tela **Materiais** do site reúne anexos, links e anotações de todos os cards, com busca e filtros por
 máquina e confidencialidade. É só consulta: para alterar, abra o card pela linha. Os textos livres continuam na tela **Anotações**.
 
+## Issue sem card
+
+No início da conversa, em segundo plano, o YABook cria no Backlog, com Size e pai, o card que falta para
+issue aberta há mais de 1 hora, criada pela pessoa ou atribuída a ela, no Project de
+`.yabook/issue-project.json`. Repositório sem esse arquivo fica de fora. Para o card não voltar, arquive-o
+com `task forget`; arquivo apagado é recriado.
+
 ## Documento geral do anexo confidencial
 
 O anexo `--local` existe só na base confidencial de uma máquina. O documento geral é a cópia dele com

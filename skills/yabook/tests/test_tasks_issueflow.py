@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import subprocess
@@ -405,6 +406,81 @@ class IssueFlowTest(unittest.TestCase):
             self.assertEqual([ref.rsplit("/", 1)[1] for ref in refs], ["5", "4", "6"])
             info["body"] = "Trata a #7."
             self.assertEqual([ref.rsplit("/", 1)[1] for ref in issueflow.merged_pr(self.repo, 9)[0]], ["5"])
+
+    def project_answer(self, *issues, config='{"project_id": "P1"}', more=None):
+        """Resposta do GitHub com as issues abertas: (número, autor, responsável, project, horas de idade)."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        nodes = [dict(number=number, createdAt=(now - datetime.timedelta(hours=age)).isoformat(), author=dict(login=author),
+                      assignees=dict(nodes=[dict(login=assignee)] if assignee else []),
+                      projectItems=dict(nodes=[dict(isArchived=project == "arquivado", project=dict(
+                          id="P1" if project == "arquivado" else project))] if project else []))
+                 for number, author, assignee, project, age in issues]
+        return dict(viewer=dict(login="Eu"), repository=dict(
+            nameWithOwner="org/app", object=config and dict(text=config),
+            issues=dict(pageInfo=dict(hasNextPage=bool(more), endCursor=more), nodes=nodes)))
+
+    def test_missing_cards_only_takes_the_persons_issues_of_the_configured_project(self):
+        self.tasks.add("issue", "Arquivada", issue=["org/app#30"], coluna="arquivado")
+        answer = self.project_answer(
+            (12, "eu", None, "P1", 5), (30, "eu", None, "P1", 5),  # com card, mesmo arquivado ou com outra caixa
+            (31, "eu", None, "P1", 5), (32, "outra", "EU", "P1", 5),  # criada por mim; atribuída a mim
+            (33, "outra", "outra", "P1", 5), (34, "eu", None, "P2", 5), (35, "eu", None, None, 5),
+            (36, "eu", None, "arquivado", 5), (37, "eu", None, "P1", 0.5))
+        self.assertEqual(issueflow.missing_cards(self.store, lambda *a, **k: answer), ["org/app#31", "org/app#32"])
+        for config in (None, "{}", "inválido"):
+            other = dict(answer, repository=dict(answer["repository"], object=config and dict(text=config)))
+            self.assertEqual(issueflow.missing_cards(self.store, lambda *a, **k: other), [])
+        pages = [self.project_answer((31, "eu", None, "P1", 5), more="c1"), self.project_answer((32, "eu", None, "P1", 5))]
+        seen = []
+        self.assertEqual(issueflow.missing_cards(self.store, lambda q, after=None, **k: seen.append(after) or pages[len(seen) - 1]),
+                         ["org/app#31", "org/app#32"])
+        self.assertEqual(seen, [None, "c1"])
+
+        def offline(*args, **options):
+            raise OSError("sem rede")
+        self.assertEqual(issueflow.missing_cards(self.store, offline), [])
+
+    def test_missing_card_gets_size_and_parent_once(self):
+        epic = self.tasks.add("issue", "Épico", nivel="epico", issue=["org/app#7"])["id"]
+        answer = self.project_answer((31, "eu", None, "P1", 5))
+
+        def gh(args, **options):
+            if "graphql" in args:
+                return dict(data=dict(repository=dict(issue=dict(parent=dict(number=7)))))
+            return dict(id="I31", url="https://github.com/org/app/issues/31", title="Fora do fluxo", body="Texto")
+        with patch.object(issueflow, "_gh_json", side_effect=gh), patch.object(issueflow, "issue_size", return_value=2):
+            created = issueflow.create_missing_cards(self.store, self.cfg, query=lambda *a, **k: answer)
+            self.assertEqual(issueflow.create_missing_cards(self.store, self.cfg, query=lambda *a, **k: answer), [])
+        task = self.store.get(created[0])
+        self.assertEqual((task["data"]["issue"], task["data"]["size"], task["data"]["pai"], task["data"]["coluna"]),
+                         (["org/app#31"], 2, epic, "backlog"))
+        self.assertIn("Card criado na conciliação", task["body"])
+
+    def test_missing_card_without_size_does_not_promise_new_attempts(self):
+        answer = self.project_answer((31, "eu", None, "P1", 5))
+        info = dict(id="I31", url="https://github.com/org/app/issues/31", title="Sem Size", body="Texto")
+        with patch.object(issueflow, "_gh_json", side_effect=lambda args, **k: None if "graphql" in args else info), \
+                patch.object(issueflow, "issue_size", return_value=None):
+            created = issueflow.create_missing_cards(self.store, self.cfg, query=lambda *a, **k: answer)
+        self.assertIn("SizeSync[conciliacao]: falhou (size_indisponivel)", self.store.get(created[0])["body"])
+
+    def test_missing_card_waits_for_the_other_machine(self):
+        answer = self.project_answer((31, "eu", None, "P1", 5))
+        arrived = lambda: self.tasks.add("issue", "Criada em casa", issue=["org/app#31"])
+        with patch.object(issueflow, "register_issue") as register:
+            self.assertEqual(issueflow.create_missing_cards(self.store, self.cfg, arrived, lambda *a, **k: answer), [])
+            register.assert_not_called()
+        none = self.project_answer((12, "eu", None, "P1", 5))
+        issueflow.create_missing_cards(self.store, self.cfg, self.fail, lambda *a, **k: none)  # nada falta: não sincroniza
+
+    def test_failed_sync_creates_nothing_and_keeps_the_reconciliation_running(self):
+        cfg = dict(self.cfg, repository="org/tarefas")
+        with patch.object(issueflow, "missing_cards", return_value=["org/app#31"]), \
+                patch("tasks_runtime.commands.sync", side_effect=ValueError("conflito")), \
+                patch.object(issueflow, "register_issue") as register, patch.object(hook, "record_stats") as stats:
+            hook.tasks_missing_cards(self.store, cfg)
+        register.assert_not_called()
+        self.assertEqual(stats.call_args.kwargs["result"], "erro")
 
     def test_hook_inherits_story_of_repository_under_session_epic_and_reopens_it(self):
         epic = self.tasks.add("tarefa", "Épico do produto", nivel="epico")["id"]

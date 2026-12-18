@@ -677,6 +677,74 @@ def reconcile_merges(store, cfg):
     return updated
 
 
+_OPEN_ISSUES_QUERY = """query($o:String!,$r:String!,$after:String){viewer{login} repository(owner:$o,name:$r){nameWithOwner
+object(expression:"HEAD:.yabook/issue-project.json"){... on Blob{text}}
+issues(first:100,after:$after,states:OPEN,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor}
+nodes{number createdAt author{login} assignees(first:20){nodes{login}}
+projectItems(first:20){nodes{isArchived project{id}}}}}}}"""
+MISSING_MIN_AGE = datetime.timedelta(hours=1)  # o fluxo normal ainda pode estar criando o card
+MISSING_PER_RUN = 20
+
+
+def missing_cards(store, query=None, moment=None):
+    """Issues abertas da pessoa no Project configurado pelo repositório que não têm card, nem arquivado.
+
+    O Project vem de `.yabook/issue-project.json` publicado no repositório: sem ele, nada é lido como pendente.
+    Issue de outra pessoa, criada e atribuída a terceiros, não entra."""
+    from . import flow
+    query = query or flow._graphql
+    moment = moment or datetime.datetime.now(datetime.timezone.utc)
+    known = {ref.lower() for task in store.list() for ref in task["data"].get("issue", [])}
+    missing = []
+    for repo in sorted({repo.lower() for repo in flow._repos(store, flow.FIRST_DAYS) if repo.count("/") == 1}):
+        owner, name = repo.split("/")
+        after = None
+        try:
+            while True:
+                data = query(_OPEN_ISSUES_QUERY, o=owner, r=name, after=after)
+                repository = data["repository"]
+                project = json.loads((repository.get("object") or {}).get("text") or "{}").get("project_id")
+                if not project:
+                    break
+                me = data["viewer"]["login"].lower()
+                for issue in repository["issues"]["nodes"]:
+                    people = [issue.get("author") or {}, *issue["assignees"]["nodes"]]
+                    ref = "%s#%d" % (repository["nameWithOwner"], issue["number"])
+                    if (ref.lower() not in known and me in {(person.get("login") or "").lower() for person in people}
+                            and any(item["project"]["id"] == project and not item["isArchived"]
+                                    for item in issue["projectItems"]["nodes"] if item and item.get("project"))
+                            and moment - _instant(issue["createdAt"]) >= MISSING_MIN_AGE):
+                        missing.append(ref)
+                page = repository["issues"]["pageInfo"]
+                if not page["hasNextPage"]:
+                    break
+                after = page["endCursor"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            continue  # repositório sem acesso ou fora do ar: tenta na próxima conversa
+    return missing
+
+
+def create_missing_cards(store, cfg, sync=None, query=None):
+    """Cria o card, com Size e pai, das issues do Project que ficaram sem tarefa; devolve os ids criados.
+
+    `sync` roda antes, só quando há o que criar: traz o card que a outra máquina já tiver. Se falhar, nada é criado."""
+    missing = missing_cards(store, query)
+    if missing and sync:
+        sync()
+        known = {ref.lower() for task in store.list() for ref in task["data"].get("issue", [])}
+        missing = [ref for ref in missing if ref.lower() not in known]
+    created = []
+    for ref in missing[:MISSING_PER_RUN]:
+        try:
+            card = register_issue(store, cfg, ref, source="conciliacao", terminal=True)["criada"]
+            if card:
+                created.append(card)
+                Tasks(store, cfg).edit(card, {}, append="Card criado na conciliação: a issue estava no Project sem tarefa.")
+        except (ValueError, KeyError, FileNotFoundError):  # inclui Conflict: outra operação mudou a tarefa
+            continue
+    return created
+
+
 _SIZE_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){
 projectItems(first:100){nodes{project{id} fieldValueByName(name:"Size"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}"""
 
