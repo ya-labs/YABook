@@ -1,6 +1,10 @@
 {
   "name": "yabook",
-  "version": "0.55.2",
+<<<<<<< HEAD
+  "version": "0.56.2",
+=======
+  "version": "0.56.2",
+>>>>>>> origin/main
   "description": "Método YA LABS e memória própria rastreável para agentes de desenvolvimento.",
   "author": {
     "name": "YA LABS"
