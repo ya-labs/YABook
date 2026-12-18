@@ -1632,10 +1632,15 @@ function waitReminder(next) {
   }, Math.min(Math.max(wait, 0), 60000));
 }
 
+// Lembrete para agente de outra máquina (#858) fica na lista, sem contar no sino nem avisar aqui.
+function remindersHere() {
+  return (app.lembretes || []).filter((item) => !item.outra_maquina);
+}
+
 function renderBell() {
   const bell = document.getElementById("sino");
   const counter = document.getElementById("sino-contador");
-  const total = (app.lembretes || []).length;
+  const total = remindersHere().length;
   bell.hidden = SNAPSHOT || !TOKEN;
   if (!bell.dataset.pronto) {
     bell.dataset.pronto = "1";
@@ -1652,7 +1657,7 @@ function renderBell() {
 
 function warnNewReminders() {
   const seen = seenReminders();
-  const fresh = (app.lembretes || []).filter((item) => !seen.has(item.id));
+  const fresh = remindersHere().filter((item) => !seen.has(item.id));
   if (!fresh.length) return;
   const keep = new Set((app.lembretes || []).map((item) => item.id));
   const stored = [...seen].filter((id) => keep.has(id)).concat(fresh.map((item) => item.id));

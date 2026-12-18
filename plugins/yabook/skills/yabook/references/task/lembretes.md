@@ -33,7 +33,8 @@ contagens ([métricas](metricas.md)).
 
 O sino no cabeçalho conta os lembretes elegíveis nesta máquina: os da máquina
 (própria ou qualquer), de tarefa, de épico e de agente; os exclusivos de conversa
-ficam fora. Lembrete novo gera aviso na tela ao abrir o quadro, ou na hora marcada
+ficam fora. O de agente de outra máquina (`$n@máquina`) aparece na lista, sem contar
+nem avisar. Lembrete novo gera aviso na tela ao abrir o quadro, ou na hora marcada
 com ele aberto, e, com permissão
 dada no próprio sino, notificação do sistema. A lista agrupa por destino, abre o
 item vinculado e permite marcar como lido ou concluir; o painel da tarefa ou do

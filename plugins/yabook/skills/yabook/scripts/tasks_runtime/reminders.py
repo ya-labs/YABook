@@ -204,6 +204,13 @@ def for_board(root, machine, now=None):
     return [item for item in _on_board(root, machine) if is_due(item, now)]
 
 
+def other_machine(item, machine):
+    """Destinado a agente de outra máquina (`$n@máquina`): o quadro daqui lista, mas não avisa (#858)."""
+    kind, value = item["destino"]["tipo"], item["destino"]["valor"]
+    owner = value.partition("@")[2] if kind == "agente" else ""
+    return bool(owner) and owner != _machine(machine)
+
+
 def next_due(root, machine, now=None):
     """Quando o próximo lembrete adiado passa a valer neste quadro, para ele avisar na hora (#820)."""
     now = now or _now()
