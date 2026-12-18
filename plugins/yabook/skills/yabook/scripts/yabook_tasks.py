@@ -453,7 +453,7 @@ def run(args):
         if hasattr(args, key):
             setattr(args, key, [store.resolve(ref) for ref in getattr(args, key)])
     if args.command == "numerar":
-        return dict(numeradas=store.number_all(args.corrigir))
+        return dict(numeradas=store.number_all(args.corrigir, cfg))
     state = store.root / "local" / "ativa.json"
     if args.command == "summary":
         return tasks.summary(json.loads(state.read_text(encoding="utf-8")) if state.exists() else None)
