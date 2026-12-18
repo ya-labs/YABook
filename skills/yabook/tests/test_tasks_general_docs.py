@@ -77,14 +77,16 @@ class GeneralDocsTest(unittest.TestCase):
         shared = self.attach("publico.md", "texto", local=False)
         current = self.store.get(self.task)
         cases = {
-            "repete um trecho": document(resumo="Resumo: a margem do produto fictício? "
-                                         "Sobe para dezessete por cento quando o pedido passa de mil caixas."),
+            r"e-mail na linha 2; troque pela tarja \[e-mail\]": document(resumo="Contato:\nfulano@exemplo.com.br"),
+            "CPF ou CNPJ": document(resumo="Inscrição 12.345.678/0001-90"),
+            "CPF ou CNPJ ": document(omitidos=["123.456.789-01"]),
+            "senha ou token": document(resumo="Acesso: **senha:** quartzo93"),
             "caminho local": document(resumo="Está em /home/pessoa/segredos/regras.md"),
             "caminho local;": document(resumo="Está em C:\\base\\regras.md"),
             "caminho local; ": document(omitidos=[str(self.private)]),
             "termo confidencial": document(omitidos=["ambiente-interno"]),
             "Classificação": document(classificacao="secreta"),
-            "resumo": document(resumo="  "),
+            "texto do documento": document(resumo="  "),
             "categoria": document(omitidos=[""]),
         }
         for message, payload in cases.items():
@@ -95,6 +97,22 @@ class GeneralDocsTest(unittest.TestCase):
         self.assertEqual(self.store.get(self.task), current)
         for text in ("Veja https://exemplo.com/home/guia e o trecho e/ou a opção 1/2.", "Use a/b: c"):
             self.assertIsNone(general_docs.LOCAL_PATH.search(text), text)
+
+    def test_redacted_copy_is_accepted_in_full_and_shortened_in_card_readings(self):
+        key = self.attach()
+        copy = ORIGINAL.replace("produto ficticio alfa", "[produto]").replace("quartzo-azul-93", "[senha]") + "**Senha:** [senha]\n\n" + "Regra. " * 200
+        self.change(key, documento=document(resumo=copy))
+        saved, = self.data()
+        self.assertEqual(saved["resumo"], copy.strip())
+        shown = self.tasks.show(self.task)
+        self.assertNotIn(general_docs.FIELD, shown["data"])
+        short = shown[general_docs.FIELD][0]["resumo"]
+        self.assertTrue(short.startswith("# Margens"))
+        self.assertIn("texto completo: task documento-geral %s %s" % (self.task, saved["id"]), short)
+        self.assertLess(len(short), 800)
+        self.assertIn(short, rounds.resume_text(self.store, self.store.get(self.task)["data"]).replace("\r", "")
+                      .replace("@1 ", self.task + " "))
+        self.assertIn(copy.strip(), general_docs.run(self.tasks, self.task, saved["id"])["texto"])
 
     def test_board_draft_saves_the_document_and_marks_the_missing_original(self):
         key = self.attach()

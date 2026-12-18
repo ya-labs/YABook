@@ -214,9 +214,9 @@ def build_parser():
     general.add_argument("anexo", help="Chave do anexo ou id do documento (doc-…), no task show")
     general.add_argument("--classificacao", choices=("interna", "confidencial", "restrita"))
     text = general.add_mutually_exclusive_group()
-    text.add_argument("--resumo", help="Resumo compartilhável em Markdown")
-    text.add_argument("--arquivo", help="Arquivo Markdown com o resumo compartilhável")
-    general.add_argument("--omitido", action="append", help="Categoria de informação que ficou só no original, repetível; a lista nova "
+    text.add_argument("--resumo", help="Texto em Markdown: cópia do anexo com tarjas, como [cliente]")
+    text.add_argument("--arquivo", help="Arquivo Markdown com a cópia do anexo já com as tarjas")
+    general.add_argument("--omitido", action="append", help="Categoria de informação tarjada, repetível; a lista nova "
                                                                "substitui a anterior, e \"\" a esvazia")
     general.add_argument("--vincular", metavar="ANEXO", help="Liga a outro anexo um documento que ficou sem vínculo")
     general.add_argument("--excluir", action="store_true", help="Retira o documento geral; o original não muda")
@@ -610,8 +610,8 @@ def run(args):
         item = dict(nome=name, local=args.local, base64=base64.b64encode(raw).decode("ascii"))
         result = tasks.update_materials(args.id, uploads=[item], expected_revision=args.revision)
         if args.local:
-            result["aviso_documento_geral"] = ("Nas outras máquinas só aparece o nome deste anexo. Descreva o que pode ser "
-                                               "compartilhado com task documento-geral.")
+            result["aviso_documento_geral"] = ("Nas outras máquinas só aparece o nome deste anexo. Leve o conteúdo, com "
+                                               "tarjas no que é crítico, com task documento-geral.")
         return result
     if args.command == "documento-geral":
         from tasks_runtime import general_docs
@@ -620,7 +620,7 @@ def run(args):
         if args.arquivo:
             path = Path(args.arquivo).expanduser()
             if not path.is_file() or path.stat().st_size > 4 * general_docs.MAX_TEXT:
-                raise ValueError("O resumo precisa ser um arquivo Markdown de até %d caracteres" % general_docs.MAX_TEXT)
+                raise ValueError("O texto precisa ser um arquivo Markdown de até %d caracteres" % general_docs.MAX_TEXT)
             summary = path.read_text(encoding="utf-8-sig")
         changes = dict(classificacao=args.classificacao, resumo=summary,
                        omitidos=[] if args.omitido == [""] else args.omitido)

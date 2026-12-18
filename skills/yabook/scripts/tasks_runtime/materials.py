@@ -240,7 +240,7 @@ def prepare(store, cfg, task, operations, uploads):
             if old is None:
                 raise ValueError("Operação refere-se a um anexo inexistente")
             if action == "editar" and "documento" in upload and upload.get("nome") is None and upload.get("base64") is None:
-                _document(store, cfg, current["id"], documents, upload["documento"], old)
+                _document(store, cfg, documents, upload["documento"], old)
                 continue
             blobs[blob_path(store, cfg, current["id"], old)] = None
             del items[old["id"]]
@@ -272,7 +272,7 @@ def prepare(store, cfg, task, operations, uploads):
             if document:
                 documents[key] = document
             if "documento" in upload:
-                _document(store, cfg, current["id"], documents, upload["documento"], old, raw)
+                _document(store, cfg, documents, upload["documento"], old)
             continue
         item = dict(id=key, nome=name, local=local, tamanho=len(raw),
                     alterado_em=datetime.now(SAO_PAULO).isoformat(timespec="seconds"))
@@ -288,7 +288,7 @@ def prepare(store, cfg, task, operations, uploads):
         if old is not None and document:
             documents[key] = dict(document, anexo=key)
         if "documento" in upload:
-            _document(store, cfg, current["id"], documents, upload["documento"], item, raw)
+            _document(store, cfg, documents, upload["documento"], item)
 
     if operations:
         fields.update(anotacoes=list(notes.values()), anotacoes_seq=seq)
@@ -300,8 +300,8 @@ def prepare(store, cfg, task, operations, uploads):
     return fields, blobs
 
 
-def _document(store, cfg, identifier, documents, payload, item, raw=None):
-    """Aplica em `documents` o documento geral de um anexo, comparando com o original quando ele está aqui."""
+def _document(store, cfg, documents, payload, item):
+    """Aplica em `documents` o documento geral de um anexo."""
     if payload is None:
         documents.pop(item["id"], None)
         return
@@ -312,10 +312,7 @@ def _document(store, cfg, identifier, documents, payload, item, raw=None):
         if previous is not None or orphan is None:
             raise ValueError("Documento geral inexistente ou anexo já vinculado a outro documento")
         previous = documents[orphan]
-    if raw is None and item["local"] and available(store, cfg, identifier, item):
-        raw = blob_path(store, cfg, identifier, item).read_bytes()
-    original = raw.decode("utf-8-sig", "replace") if raw and Path(item["nome"]).suffix.lower() in TEXT_EXTENSIONS else None
-    document = general_docs.build(store, cfg, payload, item, previous, original)
+    document = general_docs.build(store, cfg, payload, item, previous)
     if previous:
         del documents[previous["anexo"]]
     documents[item["id"]] = document
