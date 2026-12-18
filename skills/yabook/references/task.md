@@ -122,7 +122,8 @@ O agente interpreta o texto livre e chama o serviço com campos estruturados.
 | `task log <id> <horas> [obs]` | `log [--data]`: duração manual sem horário; com horário, `--inicio HH:MM --fim HH:MM [--observacao]` calcula a duração do intervalo |
 | `task board` | `board --serve [--port]`: site em `127.0.0.1` (porta `tasks.port` ou 8765), com modo Editar; `--output <arquivo>`: cópia estática |
 | `task issue` | `issue --fase inicio\|revisao\|integrado [--ref] [--registro] [--pr]`: tarefa da issue; o hook aplica na branch (copiando o `Size` por `--size-da-issue`), no PR e no merge |
-| `task issue --criar --ref dono/repo#n` | cria no Backlog sem ativar; se já existe, só completa Size e parentesco disponíveis |
+| `task issue criar` | cria a issue completa e o card; ver [issue](artefatos/issue.md) |
+| `task issue --criar --ref dono/repo#n` | cria o card no Backlog sem ativar; se já existe, completa Size e parentesco |
 | `task espelhar` | `espelhar [--simular]`: Status/Size no Project da issue, só avança (`tasks.espelho.status`) |
 | `task sync` | `sync`: commit, pull com rebase, corrige `@n` repetido e push; conflito aborta sem descartar |
 | `task clean` | `clean [--days] [--apply]`: concluídas antigas e duplicatas |
