@@ -724,6 +724,22 @@ def spawn_background(args, env=None):
 TASKS_MERGE_CHECK_INTERVAL = 300
 
 
+def tasks_missing_cards(store, cfg):
+    """Cria o card que falta para issue da pessoa no Project; falha não interrompe o resto da conciliação."""
+    from tasks_runtime import commands, issueflow, sync_worker
+
+    sync = None
+    if cfg.get("repository") and cfg.get("sync_automatico") is not False:
+        sync = lambda: commands.sync(store.root, repository=cfg["repository"], confidential=cfg.get("confidential"))
+    try:
+        created = issueflow.create_missing_cards(store, cfg, sync)
+        if created:
+            sync_worker.schedule(cfg, config_path())
+            record_stats("tasks.issue.missing", 0, result="ok", criados=len(created))
+    except Exception as error:
+        record_stats("tasks.issue.missing", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+
+
 def tasks_reconcile_merges():
     from memory_runtime.file_lock import file_lock
     from tasks_runtime import capture, issueflow, sync_worker
@@ -742,6 +758,7 @@ def tasks_reconcile_merges():
                 stamp.touch()
                 if issueflow.reconcile_merges(store, cfg):
                     sync_worker.schedule(cfg, config_path())
+                tasks_missing_cards(store, cfg)
                 try:  # o contador da próxima retro lê este retrato (#701)
                     from tasks_runtime import flow
                     flow.refresh(store)
