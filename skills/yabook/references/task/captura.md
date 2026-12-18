@@ -63,7 +63,11 @@ captura também na configuração global do host, ou ela roda duas vezes.
   Na Ficha, elas aparecem como **Capturado** e podem ser movidas ou desconsideradas.
 - Na política `manual`, mostre as janelas e a tarefa da prévia. Aplique com o
   hash da prévia só após `do task retroativo`. O destino continua sendo a primeira
-  tarefa, mesmo se a sessão trocar de foco. As janelas vencem na virada do dia.
+  tarefa, mesmo se a sessão trocar de foco.
+- As janelas de dias anteriores ficam guardadas por 7 dias. A pessoa as resolve no
+  painel Agora da extensão: escolhe a tarefa, que recebe cada janela no seu dia, ou
+  não conta as horas. Pela CLI: `task retroativo --sessao <s>` com `--tarefa <id>` ou
+  `--descartar`, só a pedido; sem `--apply`, é a prévia.
   Para desabilitar a captura retroativa, configure `tasks.retroativo: false`.
 - A CLI e o quadro agendam sincronização em segundo plano após salvar. O hook
   `Stop` também agenda o envio da atividade capturada. O quadro busca mudanças

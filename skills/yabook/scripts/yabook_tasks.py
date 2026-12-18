@@ -261,6 +261,8 @@ def build_parser():
     retroactive.add_argument("--sessao", required=True, help="Identificador da sessão no aviso do hook")
     retroactive.add_argument("--apply", action="store_true", help="Atribui as janelas pendentes na Ficha")
     retroactive.add_argument("--approval-hash", help="Hash da prévia aprovada na política manual")
+    retroactive.add_argument("--tarefa", help="Lança nesta tarefa todas as horas guardadas do chat, inclusive de dias anteriores")
+    retroactive.add_argument("--descartar", action="store_true", help="Não conta as horas guardadas; o chat segue sem tarefa")
     board = sub.add_parser("board", help="Site local: --serve inicia o servidor; --output gera cópia estática")
     board.add_argument("--serve", action="store_true", help="Serve em 127.0.0.1 até Ctrl+C")
     board.add_argument("--port", type=int, help="Porta; padrão `tasks.port` ou 8765")
@@ -450,7 +452,11 @@ def run(args):
     if args.command == "conversas":
         from tasks_runtime import rounds
         machine = (cfg.get("machine") or "local") if args.desta_maquina else None
-        return dict(conversas=rounds.chats(store, hours=args.horas, machine=machine))
+        result = dict(conversas=rounds.chats(store, hours=args.horas, machine=machine))
+        if args.desta_maquina:  # avisos do painel Agora, mostrados direto à pessoa (#878)
+            from tasks_runtime import loose_hours, reviews
+            result.update(horas_sem_tarefa=loose_hours.listing(store, cfg), retro=reviews.trigger(store, cfg))
+        return result
     if args.command == "revisao":
         from tasks_runtime import reviews
         if args.acao == "gravar":
@@ -729,6 +735,10 @@ def run(args):
             raise ValueError("Política manual: apresente a prévia e aplique com --approval-hash após do task capture")
         return capture.apply(batch, args.approval_hash)
     if args.command == "retroativo":
+        if args.tarefa or args.descartar:
+            from tasks_runtime import loose_hours
+            return loose_hours.resolve(store, cfg, args.sessao, args.tarefa, discard=args.descartar, apply=args.apply,
+                                       approval_hash=args.approval_hash)
         from tasks_runtime import capture
         return capture.retroactive(store, cfg, args.sessao, apply=args.apply, approval_hash=args.approval_hash)
     if args.command == "clean":

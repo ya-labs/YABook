@@ -23,6 +23,7 @@ from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
 
 MAX_EVENTS = 3
+PENDING_DAYS = 7  # horas sem tarefa mais antigas deixam de ser oferecidas
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
          "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
          "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
@@ -97,14 +98,43 @@ def set_without_task(store, session):
         _update_turn_focus(store, session, state)
 
 
-def _pending_today(state, when):
-    day = window(when)[0]
+def pending_windows(state, when):
+    """Janelas sem tarefa dos últimos dias, como [data, início, minutos] em ordem (#878)."""
+    today = datetime.date.fromisoformat(window(when)[0])
+    oldest = (today - datetime.timedelta(days=PENDING_DAYS - 1)).isoformat()
     pending = {}
     for date, start, *duration in state.get("pendentes", []):
-        if date == day:
+        if oldest <= date <= today.isoformat():
             minutes = duration[0] if duration else LEGACY_WINDOW_MINUTES
-            pending[start] = max(pending.get(start, 0), minutes)
-    return sorted(pending.items())
+            pending[date, start] = max(pending.get((date, start), 0), minutes)
+    return [[date, start, minutes] for (date, start), minutes in sorted(pending.items())]
+
+
+def _split_pending(state, when):
+    """(janelas de hoje, janelas de dias anteriores)."""
+    day, windows = window(when)[0], pending_windows(state, when)
+    return [item for item in windows if item[0] == day], [item for item in windows if item[0] != day]
+
+
+def _keep_pending(state, windows):
+    if windows:
+        state["pendentes"] = windows
+    else:
+        state.pop("pendentes", None)
+
+
+def attribute(store, cfg, target, windows):
+    """Lança as janelas na tarefa, cada uma no seu dia, sem repetir as que ela já tem. Devolve as lançadas."""
+    known, attributed = {}, []
+    for day, start, minutes in windows:
+        if day not in known:
+            known[day] = {(row["janela"], row.get("origem", row["tarefa"])): row["minutos"]
+                          for row in window_records(store.root, day)[0]}
+        if known[day].get((start, target), 0) < minutes:
+            moment = datetime.datetime.fromisoformat(day + "T" + start)
+            if mark(store, cfg.get("machine"), target, moment, minutes=minutes):
+                attributed.append([day, start, minutes])
+    return attributed
 
 
 def _retroactive_notice(plan, *, manual=False):
@@ -131,9 +161,11 @@ def retroactive(store, cfg, session, *, apply=False, approval_hash=None, when=No
         state = _read(path, {})
         target = state.get("retroativo_para")
         enabled = cfg.get("retroativo", True)
-        pending = _pending_today(state, when) if target and enabled else []
-        plan = dict(sessao=session, tarefa=target, data=window(when)[0], janelas=[start for start, _ in pending])
-        expected = hashlib.sha256(json.dumps(dict(plan, minutos=dict(pending)), sort_keys=True).encode()).hexdigest()
+        pending, older = _split_pending(state, when) if enabled else ([], [])
+        pending = pending if target else []
+        plan = dict(sessao=session, tarefa=target, data=window(when)[0], janelas=[start for _, start, _ in pending])
+        minutes = {start: amount for _, start, amount in pending}
+        expected = hashlib.sha256(json.dumps(dict(plan, minutos=minutes), sort_keys=True).encode()).hexdigest()
         if not apply:
             return dict(plan, approval_hash=expected)
         if cfg.get("policy") == "manual" and not approval_hash:
@@ -143,16 +175,9 @@ def retroactive(store, cfg, session, *, apply=False, approval_hash=None, when=No
         attributed = []
         if pending:
             store.get(target)
-            day = plan["data"]
-            existing = {(row["janela"], row.get("origem", row["tarefa"])): row["minutos"]
-                        for row in window_records(store.root, day)[0]}
-            for start, minutes in pending:
-                if existing.get((start, target), 0) < minutes:
-                    moment = datetime.datetime.fromisoformat(day + "T" + start)
-                    if mark(store, cfg.get("machine"), target, moment, minutes=minutes):
-                        attributed.append(start)
+            attributed = [start for _, start, _ in attribute(store, cfg, target, pending)]
         if target:
-            state.pop("pendentes", None)
+            _keep_pending(state, older)
             state.pop("retroativo_para", None)
             _write_session(path, state)
         return dict(plan, atribuidas=attributed)
@@ -183,7 +208,7 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         if task.get("demanda"):
             state["chamado"] = identifier
         if task.get("nivel") == "epico":
-            for key in ("ativa", "pendentes", "retroativo_para", "sem_tarefa", "epico_anterior"):
+            for key in ("ativa", "retroativo_para", "sem_tarefa", "epico_anterior"):
                 state.pop(key, None)
             state.update(epico=identifier, desde=now())
             _write_session(path, state)
@@ -199,11 +224,9 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
             state["epico" if inside else "epico_anterior"] = previous
         state.pop("sem_tarefa", None)
         if first:
-            pending = _pending_today(state, when) if cfg.get("retroativo", True) else []
-            state.pop("pendentes", None)
+            pending, older = _split_pending(state, when) if cfg.get("retroativo", True) else ([], [])
+            _keep_pending(state, older + pending)
             if pending:
-                day = window(when)[0]
-                state["pendentes"] = [[day, start, minutes] for start, minutes in pending]
                 state["retroativo_para"] = identifier
         state.update(ativa=identifier, desde=now())
         _write_session(path, state)
@@ -749,11 +772,10 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         lines.append("YABook Tasks: lembretes para este contexto: %s. %s" % (
             "; ".join(_clip(reminders.line(item, store), 200) for item in fresh[:5]), reminders.NOTICE))
     changed = True
-    if not chosen and (text or "").strip() and not admin and tasks_cfg.get("retroativo", True) and tasks_cfg.get("capturar_horas") is not False:
+    if not chosen and not state.get("sem_tarefa") and (text or "").strip() and not admin and tasks_cfg.get("retroativo", True) and tasks_cfg.get("capturar_horas") is not False:
         day, start = window(when)
-        durations = dict(_pending_today(state, when))
-        durations[start] = WINDOW_MINUTES
-        pending = [[day, slot, minutes] for slot, minutes in sorted(durations.items())]
+        today, older = _split_pending(state, when)
+        pending = older + sorted([item for item in today if item[1] != start] + [[day, start, WINDOW_MINUTES]])
         if pending != state.get("pendentes"):
             state["pendentes"], changed = pending, True
     if notice := _pending_notice(store, state):
@@ -807,7 +829,8 @@ def mark(store, machine, identifier, when, *, minutes=WINDOW_MINUTES):
     cache = store.root / "local" / "janelas.json"
     with store.lock():
         seen = _read(cache, {})
-        if seen.get("data") != day:
+        past = day < (seen.get("data") or "")  # dia anterior não descarta as marcas do dia corrente
+        if past or seen.get("data") != day:
             seen = dict(data=day, marcas=[])
         legacy_key = start + " " + identifier
         key = f"{legacy_key} {minutes}"
@@ -819,6 +842,8 @@ def mark(store, machine, identifier, when, *, minutes=WINDOW_MINUTES):
         with path.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(dict(tipo="janela", data=day, janela=start, minutos=minutes, tarefa=identifier),
                                     ensure_ascii=False, separators=(",", ":")) + "\n")
+        if past:
+            return True
         seen["marcas"].append(key)
         atomic_write(cache, json.dumps(seen, ensure_ascii=False) + "\n")
         return True
