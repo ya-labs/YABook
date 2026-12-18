@@ -85,6 +85,27 @@ class BoardRemindersTest(unittest.TestCase):
         legacy = next(e for e in self.request("GET", "/api/lembretes")[1]["lembretes"] if e["id"] == plain["id"])
         self.assertNotIn("entrega", legacy)
 
+    def test_agent_of_another_machine_is_listed_without_warning_here(self):
+        # #858: lembrete para `$1@casa` apitava no quadro do trabalho.
+        from tasks_runtime import agents
+        agents.create(self.store, "claude", "casa", "chat-1", "demanda-1002")
+        agents.create(self.store, "claude", "trabalho", "chat-2", "demanda-1002")
+        for text, target in (("Casa", "agente:$1@casa"), ("Trabalho", "agente:$2@trabalho")):
+            reminders.create(self.root, "trabalho", text, target, store=self.store)
+        for text, target in (("Sem máquina", "agente:$1"), ("Provedor", "agente:claude"), ("Máquina", "maquina:trabalho"),
+                             ("Tarefa", "tarefa:demanda-1002")):
+            reminders.create(self.root, "casa", text, target)
+
+        def elsewhere():
+            listed = self.request("GET", "/api/lembretes")[1]["lembretes"]
+            return {item["texto"] for item in listed if item.get("outra_maquina")}, {item["texto"] for item in listed}
+
+        marked, listed = elsewhere()
+        self.assertEqual(marked, {"Casa"})
+        self.assertEqual(listed, {"Casa", "Trabalho", "Sem máquina", "Provedor", "Máquina", "Tarefa"})
+        self.cfg["machine"] = "casa"
+        self.assertEqual(elsewhere()[0], {"Trabalho"})
+
     def test_agent_sheet_reads_context_and_triages_findings_from_the_board(self):
         # #738: ficha do agente pela chave do quadro, triagem com a regra da CLI e abertura contada.
         from tasks_runtime import agents, events

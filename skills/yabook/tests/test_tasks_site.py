@@ -875,6 +875,22 @@ vm.runInContext(`app.anexosRascunho = {t1: {revision: "r1", items: [{nome: "novo
         self.assertEqual(self.evaluate('stateIcon(tasks[0]).innerHTML', tasks), result[0][0])
         self.assertIn("estado-fechado", self.evaluate('stateIcon(tasks[0]).className', tasks))
 
+    def test_reminder_of_an_agent_on_another_machine_neither_counts_nor_warns(self):
+        # #858: só o lembrete desta máquina conta no sino e gera aviso.
+        reminders = [dict(id="lb-casa", texto="Casa", outra_maquina=True), dict(id="lb-aqui", texto="Aqui")]
+        expression = """
+            const found = {}, warned = [];
+            document.getElementById = (id) => found[id] ||= {dataset: {}, classList: {toggle() {}}, prepend() {},
+              addEventListener() {}, setAttribute() {}};
+            showReminderToast = (message) => warned.push(message);
+            postReminder = async (body) => { warned.push(body.ids); };
+            app.lembretes = tasks;
+            renderBell(); warnNewReminders();
+            [found["sino-contador"].textContent, found["sino-contador"].hidden, warned]
+        """
+        self.assertEqual(self.evaluate(expression, reminders), ["1", False, ["Novo lembrete: Aqui", ["lb-aqui"]]])
+        self.assertEqual(self.evaluate(expression, reminders[:1])[1:], [True, []])
+
     def test_questions_keep_their_own_icon_and_legacy_tasks_get_a_task_icon(self):
         tasks = [dict(tipo="pergunta"), self.task("legada")]
         self.assertEqual(self.evaluate('stateIcon(tasks[0]).className', tasks), "icone estado-pergunta")
