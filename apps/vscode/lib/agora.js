@@ -8,6 +8,7 @@ const STATES = {
   trabalhando: { label: 'trabalhando', icon: 'sync~spin' },
   aguardando: { label: 'aguardando', icon: 'check' },
   terminou: { label: 'trabalho concluído', icon: 'check' },
+  livre: { label: 'sem tarefa', icon: 'circle-outline' },
 };
 
 const AGENTS = { claude: 'Claude', codex: 'Codex' };

@@ -130,6 +130,21 @@ do ✓; o destaque laranja de conclusão não aberta continua. Os concluídos fi
 o que parou de gravar por 15 minutos sem terminar aparece como sem atividade. A lista vem do
 plugin 0.39.0 ou mais novo.
 
+### Horas sem tarefa e retrospectiva
+
+O chat sem tarefa fica no painel enquanto tiver horas a resolver, com o total e o botão
+**Escolher tarefa**. A lista traz a tarefa do próprio chat, as recentes e a busca por texto ou
+`@número`. A escolhida recebe todas as horas guardadas do chat, cada uma no seu dia, e passa a
+ser a tarefa dele se estiver aberta. **Não contar estas horas** descarta o que está guardado, e o
+chat segue sem tarefa. Chats parados antes de hoje ficam na seção recolhida **Dias anteriores**.
+As horas são oferecidas por 7 dias.
+
+Quando a retrospectiva está pronta, o aviso no topo copia o comando `$yabook plan retro` para
+colar num chat. **Depois** esconde o aviso até o dia seguinte, neste VS Code.
+
+Os dois avisos dependem de uma versão do plugin que envie esses dados; com plugin mais antigo, o
+painel funciona sem eles.
+
 ## Instalação
 
 Cada versão é publicada nas [releases do YABook](https://github.com/ya-labs/YABook/releases)
