@@ -452,8 +452,36 @@ def _report_from_pr(info):
     return report + "\n\n## O que mudou\n\n" + body if body else report
 
 
+_CLOSING_ISSUES_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){
+defaultBranchRef{name} pullRequest(number:$n){baseRefName
+closingIssuesReferences(first:50){nodes{number repository{nameWithOwner}}}}}}"""
+_CLOSES_LINE = re.compile(r"(?im)^\s*(?:[-*]\s+)?closes:?\s+#[1-9][0-9]*\b.*$")
+_CLOSES = re.compile(r"(?i)\bcloses:?\s+#([1-9][0-9]*)\b")
+
+
+def _closing_refs(repo, number):
+    """Issues que o GitHub encerra com o PR. Fora da branch padrão, o merge não encerra nenhuma."""
+    owner, name = repo.split("/")
+    result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSING_ISSUES_QUERY,
+                       "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=%s" % number], timeout=20) or {}
+    repository = (result.get("data") or {}).get("repository") or {}
+    pull = repository.get("pullRequest") or {}
+    if not pull or pull.get("baseRefName") != (repository.get("defaultBranchRef") or {}).get("name"):
+        return []
+    return ["%s#%d" % (item["repository"]["nameWithOwner"], item["number"])
+            for item in (pull.get("closingIssuesReferences") or {}).get("nodes") or [] if item]
+
+
+def _branch_first(refs, branch_ref):
+    """Issues encerradas, com a da branch na frente; sem nenhuma encerrada, só a da branch."""
+    refs = list(dict.fromkeys(refs))
+    if not refs:
+        return [branch_ref] if branch_ref else []
+    return sorted(refs, key=lambda ref: ref.lower() != (branch_ref or "").lower())
+
+
 def merged_pr(cwd, number):
-    """Referência da issue e relatório de um PR integrado; None se não integrado."""
+    """Issues encerradas e relatório de um PR integrado; None se não integrado ou sem issue."""
     if not repo_of(cwd):
         forge = gitea.repo_from_remote(_git(cwd, "remote", "get-url", "origin"))
         if forge and str(number).isdigit():
@@ -462,11 +490,11 @@ def merged_pr(cwd, number):
             if not info or not info.get("merged"):
                 return None
             body = info.get("body") or ""
-            match = re.search(r"(?im)^\s*closes\s+#([1-9][0-9]*)\b", body)
-            ref = (f"{origin}/{repository}/issues/{match[1]}" if match
-                   else ref_from_branch(cwd, (info.get("head") or {}).get("ref")))
+            closed = [f"{origin}/{repository}/issues/{issue}" for line in _CLOSES_LINE.findall(body)
+                      for issue in _CLOSES.findall(line)]
+            refs = _branch_first(closed, ref_from_branch(cwd, (info.get("head") or {}).get("ref")))
             report = dict(number=number, url=info.get("html_url"), title=info.get("title"), body=body)
-            return (ref, _report_from_pr(report)) if ref and report["url"] and report["title"] else None
+            return (refs, _report_from_pr(report)) if refs and report["url"] and report["title"] else None
     try:
         result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,url,number,title,body"],
                                 cwd=str(cwd), capture_output=True, text=True, timeout=20)
@@ -477,8 +505,51 @@ def merged_pr(cwd, number):
     info = json.loads(result.stdout)
     if info.get("state") != "MERGED":
         return None
-    ref = ref_from_branch(cwd, info.get("headRefName"))
-    return (ref, _report_from_pr(info)) if ref else None
+    refs = _branch_first(_closing_refs(repo_of(cwd), info["number"]), ref_from_branch(cwd, info.get("headRefName")))
+    return (refs, _report_from_pr(info)) if refs else None
+
+
+def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None):
+    """Conclui a tarefa de cada issue encerrada pelo PR; registro e cobertura valem só para a principal."""
+    merged = merged_pr(cwd, number)
+    if not merged:
+        return dict(id=None, motivo="PR não integrado ou sem issue vinculada")
+    refs, report = merged
+    pr, cache, found, results = "#%s" % number, {}, {}, {}
+    for ref in refs:
+        task = find(store, ref, cache=cache)
+        if task is None:
+            results[ref] = dict(id=None, ref=ref)
+        elif task["data"]["id"] not in found:
+            found[task["data"]["id"]] = ref
+    index, failure = tree.index_of(store.list()), None
+    # Filhas antes da história: a história só fecha sem tarefa aberta.
+    for task_id in sorted(found, key=lambda item: -len(tree.chain(index[item], index))):
+        ref, main = found[task_id], found[task_id] == refs[0]
+        task = store.get(task_id)  # concluir uma filha pode ter registrado algo na história
+        kept = dict(id=task_id, fase="integrado", coluna=task["data"]["coluna"], movida=False, ref=ref)
+        reason = _keep_reason(store, task, pr, main)
+        if reason:
+            results[ref] = dict(kept, motivo=reason)
+            continue
+        try:
+            results[ref] = dict(_advance_task(store, cfg, task, "integrado", registro if main else None, pr,
+                                              relatorio=report, coverage=coverage if main else None), ref=ref)
+        except (ValueError, FileNotFoundError) as error:  # uma falha não impede as outras
+            results[ref] = dict(kept, motivo=str(error))
+            failure = error if main else failure
+    if failure:
+        raise failure
+    others = [results[ref] for ref in refs[1:] if ref in results]
+    return dict(results[refs[0]], outras=others) if others else results[refs[0]]
+
+
+def _keep_reason(store, task, pr, main):
+    """Por que o PR não mexe nesta tarefa; None quando ela deve ser concluída."""
+    role = {column["id"]: column["papel"] for column in store.columns()}.get(task["data"].get("coluna"))
+    if role != "concluido" and re.search(r"— Integrado no PR %s\.\s*$" % re.escape(pr), task["body"], re.M):
+        return "Tarefa reaberta depois deste PR"
+    return "Tarefa já concluída" if role == "concluido" and not main else None
 
 
 _CLOSING_PRS_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){

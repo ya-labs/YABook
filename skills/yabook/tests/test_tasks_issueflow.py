@@ -312,7 +312,7 @@ class IssueFlowTest(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(
                 state="MERGED", headRefName="12-agenda", url=url, number=30, title="Entregar agenda", body=body)), "")
             with patch("tasks_runtime.issueflow.repo_of", return_value="org/app"):
-                ref, report = issueflow.merged_pr(self.repo, 30)
+                (ref,), report = issueflow.merged_pr(self.repo, 30)
             self.assertEqual(ref, "org/app#12")
             self.assertIn("## Informações para IA\n\nValidação realizada.", report)
             self.assertIn(f"[PR #30]({url})", report)
@@ -324,6 +324,87 @@ class IssueFlowTest(unittest.TestCase):
             self.assertEqual(self.data()["revision"], revision)
             run.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(state="OPEN", headRefName="12-agenda")), "")
             self.assertIsNone(issueflow.merged_pr(self.repo, 30))
+
+    def conclude(self, numbers=(), base="main", pr=30, branch="12-agenda", repo="org/app", **kwargs):
+        """Conclui um PR integrado que encerra as issues informadas, com as respostas do GitHub simuladas."""
+        view = dict(state="MERGED", headRefName=branch, url=f"https://github.com/org/app/pull/{pr}",
+                    number=pr, title="Entrega", body="Cita #15 sem encerrar.")
+        nodes = [dict(number=number, repository=dict(nameWithOwner=repo)) for number in numbers]
+        closing = dict(data=dict(repository=dict(defaultBranchRef=dict(name="main"), pullRequest=dict(
+            baseRefName=base, closingIssuesReferences=dict(nodes=nodes)))))
+        real = subprocess.run
+
+        def run(args, **options):
+            if args[0] != "gh":
+                return real(args, **options)
+            answer = view if args[1] == "pr" else closing if "closingIssuesReferences" in " ".join(args) else None
+            return subprocess.CompletedProcess(args, 0 if answer else 1, json.dumps(answer), "")
+        with patch.object(issueflow.subprocess, "run", side_effect=run):
+            return issueflow.conclude_pr(self.store, self.cfg, self.repo, pr, **kwargs)
+
+    def column(self, ref):
+        return issueflow.find(self.store, ref)["data"]["coluna"]
+
+    def test_merge_concludes_every_issue_closed_by_the_pr(self):
+        for number in (13, 14, 15):
+            self.tasks.add("issue", f"Issue {number}", issue=[f"org/app#{number}"], coluna="testes")
+        result = self.conclude([13, 12, 14, 99], coverage="parcial")
+        self.assertEqual((result["id"], result["movida"]), ("issue-agenda", True))  # a da branch é a principal
+        self.assertEqual([item["id"] for item in result["outras"]], ["issue-issue-13", "issue-issue-14", None])
+        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 13, 14)], ["concluido"] * 3)
+        self.assertEqual(self.column("org/app#15"), "testes")  # só citada no texto
+        self.assertEqual(self.data()["data"]["cobertura_estimativa"], "parcial")
+        self.assertNotIn("cobertura_estimativa", self.store.get("issue-issue-13")["data"])
+
+    def test_merge_keeps_concluded_and_reopened_cards(self):
+        self.tasks.add("issue", "Pronta", issue=["org/app#13"], coluna="concluido")
+        self.tasks.add("issue", "Reaberta", issue=["org/app#14"], coluna="testes")
+        done = self.store.get("issue-pronta")["revision"]
+        result = self.conclude([12, 13, 14])
+        self.assertEqual(self.store.get("issue-pronta")["revision"], done)
+        self.assertEqual([item.get("motivo") for item in result["outras"]], ["Tarefa já concluída", None])
+        for task in ("issue-agenda", "issue-reaberta"):
+            self.tasks.edit(task, dict(coluna="andamento"))
+        self.conclude([12, 14])
+        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 14)], ["andamento"] * 2)
+        self.conclude([12, 14], pr=31)  # outro PR encerra o retrabalho
+        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 14)], ["concluido"] * 2)
+
+    def test_merge_concludes_child_before_its_story(self):
+        story = self.tasks.add("issue", "História", nivel="historia", issue=["org/app#13"], coluna="testes")["id"]
+        self.tasks.add("issue", "Filha", pai=story, issue=["org/app#14"], coluna="testes")
+        self.conclude([13, 14], branch="13-historia")
+        self.assertEqual([self.column(f"org/app#{n}") for n in (13, 14)], ["concluido"] * 2)
+
+    def test_merge_falls_back_to_the_branch_issue(self):
+        self.tasks.add("issue", "Outra", issue=["org/app#13"], coluna="testes")
+        self.conclude([13], base="versao-2")  # fora da branch padrão o GitHub não encerra nada
+        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 13)], ["concluido", "testes"])
+        self.assertIsNone(self.conclude([], branch="sem-numero")["id"])
+
+    def test_one_failure_does_not_stop_the_other_cards(self):
+        self.tasks.add("issue", "Outra", issue=["org/app#13"], coluna="testes")
+        advance = issueflow._advance_task
+
+        def fail(store, cfg, task, *args, **kwargs):
+            if task["data"]["id"] == "issue-agenda":
+                raise issueflow.Conflict("mudou")
+            return advance(store, cfg, task, *args, **kwargs)
+        with patch.object(issueflow, "_advance_task", side_effect=fail), self.assertRaises(issueflow.Conflict):
+            self.conclude([12, 13])
+        self.assertEqual(self.column("org/app#13"), "concluido")
+
+    def test_gitea_merge_reads_every_closes_line(self):
+        subprocess.run(["git", "-C", str(self.repo), "remote", "set-url", "origin", "https://git.exemplo.local/org/app.git"], check=True)
+        body = "## Resumo\n\nTrata a #7 e não a encerra.\n\nCloses #4, closes #5\n- Closes: #6\n"
+        info = dict(merged=True, body=body, html_url="https://git.exemplo.local/org/app/pulls/9", title="Entrega",
+                    head=dict(ref="5-ajuste"))
+        with patch.object(issueflow.gitea, "repo_from_remote", return_value=("https://git.exemplo.local", "org/app")), \
+                patch.object(issueflow.gitea, "request", return_value=info):
+            refs, _ = issueflow.merged_pr(self.repo, 9)
+            self.assertEqual([ref.rsplit("/", 1)[1] for ref in refs], ["5", "4", "6"])
+            info["body"] = "Trata a #7."
+            self.assertEqual([ref.rsplit("/", 1)[1] for ref in issueflow.merged_pr(self.repo, 9)[0]], ["5"])
 
     def test_hook_inherits_story_of_repository_under_session_epic_and_reopens_it(self):
         epic = self.tasks.add("tarefa", "Épico do produto", nivel="epico")["id"]
