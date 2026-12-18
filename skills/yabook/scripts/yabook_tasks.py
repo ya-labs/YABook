@@ -248,6 +248,16 @@ def build_parser():
     download.add_argument("id")
     download.add_argument("anexo")
     download.add_argument("--output", required=True)
+    subject = sub.add_parser("assunto", help="Documento principal de cada assunto, pelo nome, sem código de card")
+    subject.add_argument("acao", choices=["list", "ler", "gravar", "definir", "excluir"])
+    subject.add_argument("nome", nargs="?", help="Nome do assunto, ou uma palavra dele")
+    subject.add_argument("--output", help="ler: salva o documento num arquivo novo em vez de mostrar o texto")
+    subject.add_argument("--arquivo", help="gravar: arquivo com o conteúdo novo do documento inteiro")
+    subject.add_argument("--versao", help="gravar: versão devolvida por ler; recusa se o documento mudou")
+    subject.add_argument("--documento", metavar="@N:ANEXO", help="definir: anexo de texto compartilhado do card")
+    subject.add_argument("--termo", action="append", help="definir: palavra que cita o assunto, repetível; a lista nova "
+                                                         "substitui a anterior")
+    subject.add_argument("--excecao", action="append", help="definir: expressão que não conta, repetível; \"\" esvazia")
     forget = sub.add_parser("forget", help="Arquiva sem apagar")
     forget.add_argument("id")
     forget.add_argument("--motivo")
@@ -372,6 +382,38 @@ def fields(args, existing=None):
         values = getattr(args, flag, None)
         if values:
             result[key] = list(dict.fromkeys((existing or {}).get(key, []) + values))
+    return result
+
+
+def subject_command(args, store, cfg, tasks):
+    from tasks_runtime import subjects
+    allowed = dict(list=(), ler=("output",), gravar=("arquivo", "versao"), definir=("termo", "excecao", "documento"), excluir=())
+    extra = [key for key in ("output", "arquivo", "versao", "termo", "excecao", "documento")
+             if getattr(args, key) is not None and key not in allowed[args.acao]]
+    if extra:
+        raise ValueError("--%s não vale em assunto %s" % (extra[0], args.acao))
+    if args.acao == "list":
+        return dict(assuntos=subjects.listing(store))
+    if not args.nome:
+        raise ValueError("Informe o nome do assunto")
+    if args.acao == "definir":
+        return subjects.define(store, args.nome, args.termo, args.excecao, args.documento)
+    if args.acao == "excluir":
+        return subjects.delete(store, args.nome)
+    if args.acao == "gravar":
+        path = Path(args.arquivo or "").expanduser()
+        if not args.arquivo or not path.is_file():
+            raise ValueError("Informe --arquivo com o conteúdo novo do documento")
+        return subjects.save(tasks, args.nome, path.read_bytes(), args.versao)
+    result = subjects.read(store, cfg, args.nome)
+    if args.output:
+        path = Path(args.output).expanduser()
+        try:
+            with path.open("x", encoding="utf-8", newline="") as file:
+                file.write(result.pop("texto"))
+        except FileExistsError as error:
+            raise ValueError("O caminho de saída já existe") from error
+        result["arquivo"] = str(path.resolve())
     return result
 
 
@@ -691,6 +733,8 @@ def run(args):
         except FileExistsError as error:
             raise ValueError("O caminho de saída já existe") from error
         return dict(arquivo=str(path.resolve()), nome=item["nome"])
+    if args.command == "assunto":
+        return subject_command(args, store, cfg, tasks)
     if args.command == "forget":
         return tasks.forget(args.id, args.motivo)
     if args.command == "start":
@@ -829,6 +873,7 @@ def main(argv=None):
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule

@@ -7,7 +7,7 @@ separado da memória. Execute `python3 scripts/yabook_tasks.py <serviço>` relat
 
 ## Complementos
 
-O núcleo basta para manter tarefas; leia um complemento quando o assunto surgir:
+Leia um complemento quando o assunto surgir:
 
 - [contratos](task/contratos.md): ao preencher `descricao` ou `relatorio_conclusao`.
 - [captura](task/captura.md): em `task capture`, `task retroativo`, troca da
@@ -19,6 +19,7 @@ O núcleo basta para manter tarefas; leia um complemento quando o assunto surgir
   ou marcar `prioridade` (1–5).
 - [card](task/card.md): ao registrar informação nova confirmada (anotação,
   anexo, link ou memória vinculada) e na edição pelo site.
+- [assuntos](task/assuntos.md): em `task assunto`, documento de um tema pelo nome.
 - [épicos](task/epicos.md): no anexo de contexto de épicos e nos avisos do review.
 - [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
   `task retomar` e `task agente`.
@@ -94,14 +95,14 @@ a criação; `task review --sobre <tarefa>` inclui ancestrais e descendentes.
 ### Título e código da demanda
 
 Escreva um título que descreva o trabalho. Informe o número do chamado no
-campo `demanda` para que o quadro exiba o rótulo. A regra vale para criação,
-captura e alterações de título ou demanda. Exemplo: título “Transferir carteira
+campo `demanda` para que o quadro exiba o rótulo. Vale também
+em captura e alterações. Exemplo: título “Transferir carteira
 de clientes sem compra”, campo `demanda: 123456`. Outros números que descrevem
 o trabalho, como versões, podem aparecer no título.
 
 ## Comandos
 
-O agente interpreta o texto livre e chama o serviço com campos estruturados.
+Interprete o texto livre e passe campos estruturados.
 
 | Pedido | Serviço |
 | --- | --- |

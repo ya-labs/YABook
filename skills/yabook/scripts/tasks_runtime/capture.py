@@ -387,6 +387,8 @@ def session_start(cfg, session, source="startup"):
         if notice := _pending_notice(store, state, repeat=True):
             lines.append(notice)
             _write_session(path, state)
+        if source == "compact" and state.pop("assuntos_avisados", None):
+            _write_session(path, state)  # o aviso saiu do contexto junto com o resto da conversa
     machine_reminders = reminders.for_machine(store.root, tasks_cfg.get("machine"))
     if machine_reminders:
         reminders.record_shown(store.root, tasks_cfg.get("machine"), machine_reminders)
@@ -440,7 +442,7 @@ def _plain(text):
 # mistas ou desconhecidas continuam elegíveis após a escolha na sessão.
 ADMIN_COMMAND = re.compile(r"^\s*(?:\$?yabook(?:[:/]yabook)?\s+)?(?:commit\s+(?:msg|mensagem)|(?:do\s+)?task\s+"
                            r"(?:review|show|search|recent|fila|board|summary|edit|move|analyze|sync|events|sheet|start|ask|answer|"
-                           r"capture|retroativo|retomar|log|add|forget|clean|policy|anotacao|anexar|baixar-anexo|documento-geral))\b", re.I)
+                           r"capture|retroativo|retomar|log|add|forget|clean|policy|anotacao|anexar|baixar-anexo|documento-geral|assunto))\b", re.I)
 ADMIN_NATURAL = re.compile(r"^\s*(?:pode\s+)?(?:consulte|consultar|mostre|mostrar|revise|revisar|atualize|atualizar|registre|registrar|mova|mover)\b.*\b(?:quadro|tarefas?|registros?|qa|ficha)\b", re.I)
 WORK_REQUEST = re.compile(r"\b(?:implemente|implementar|desenvolva|desenvolver|corrija|corrigir|altere|alterar|crie|criar|teste|testar|investigue|investigar)\b", re.I)
 
@@ -499,13 +501,15 @@ def prompt_focus(store, text):
     return identifier, False
 
 
-def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript=""):
+def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript="", own=None):
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
         reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation)
+        if notice := _subject_notice(store, session, text if own is None else own):
+            reply = "\n".join(filter(None, (reply, notice)))
         # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
         # Arquivo próprio e escrita simples (sem fsync): este caminho roda a cada prompt.
         state = _read(_session_file(store, session), {})
@@ -520,6 +524,21 @@ def prompt(cfg, session, when=None, text="", agent="", conversation="", transcri
         except OSError:
             pass
         return reply
+
+
+def _subject_notice(store, session, text):
+    """Documento do assunto citado na mensagem, uma vez por conversa (#897). Falha aqui não perde o resto do registro."""
+    from . import subjects
+    path = _session_file(store, session)
+    state = _read(path, {})
+    shown = state.get("assuntos_avisados") or []
+    try:
+        line, fresh = subjects.notice(store, text, shown)
+    except (OSError, ValueError, KeyError):
+        return ""
+    if fresh:
+        _write_session(path, dict(state, assuntos_avisados=shown + fresh))
+    return line
 
 
 def record_round(cfg, session, agent="", conversation="", transcript="", message="", when=None, commands=None):
