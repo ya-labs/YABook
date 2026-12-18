@@ -23,7 +23,6 @@ from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
 
 MAX_EVENTS = 3
-REASK_AFTER = 8
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
          "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
          "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
@@ -32,9 +31,6 @@ RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só
          "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. "
          "Pendência que depende de arquivo, base ou ambiente de outra máquina vira task lembrete add --destino maquina:<nome> --origem agente. "
          + SESSION_RULE + " " + epic_context.GUIDANCE)
-QUESTION_REQUEST = re.compile(
-    r"\b(?:pergunt\w*|quest(?:ao|oes))\b.*\b(?:mand\w*|envi\w*|respost\w*|retorno|pra|para)\b"
-    r"|\b(?:mand\w*|envi\w*|ped\w*)\b.*\b(?:pergunt\w*|respost\w*|retorno)\b")
 COMMIT_MESSAGE = "chore: registra atividade do YABook Tasks"
 _GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")
 
@@ -338,12 +334,17 @@ def _event_line(entry):
     return "%s %s %s%s" % (entry["id"], entry["acao"], detail, move)
 
 
-def _pending_notice(store):
+def _pending_notice(store, state, repeat=False):
+    """Ações do quadro por analisar, uma vez por sessão (#875). `repeat`: início de sessão mostra todas."""
     waiting = events.pending(store.root)
-    if not waiting:
+    seen = () if repeat else state.get("eventos_avisados") or ()
+    fresh = [event for event in waiting if event["id"] not in seen]
+    if not fresh:
         return ""
-    shown = "; ".join(_event_line(event) for event in waiting[:MAX_EVENTS])
-    return (f"Ações do quadro pendentes ({len(waiting)}): {shown}. "
+    state["eventos_avisados"] = [event["id"] for event in waiting]
+    shown = "; ".join(_event_line(event) for event in fresh[:MAX_EVENTS])
+    more = " (+%d em task events --pending)" % (len(fresh) - MAX_EVENTS) if len(fresh) > MAX_EVENTS else ""
+    return (f"Ações do quadro pendentes ({len(fresh)}): {shown}{more}. "
             "Leia o estado atual dos cards. Considere as alterações no trabalho e registre com task analyze "
             "apenas os eventos analisados. Se forem de outro assunto, analise após o pedido atual.")
 
@@ -357,8 +358,12 @@ def session_start(cfg, session, source="startup"):
     tasks = Tasks(store, tasks_cfg)
     review = tasks.review()
     lines = ["YABook Tasks:"]
-    if notice := _pending_notice(store):
-        lines.append(notice)
+    path = _session_file(store, session)
+    with store.lock():
+        state = _read(path, {})
+        if notice := _pending_notice(store, state, repeat=True):
+            lines.append(notice)
+            _write_session(path, state)
     machine_reminders = reminders.for_machine(store.root, tasks_cfg.get("machine"))
     if machine_reminders:
         reminders.record_shown(store.root, tasks_cfg.get("machine"), machine_reminders)
@@ -751,17 +756,7 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         pending = [[day, slot, minutes] for slot, minutes in sorted(durations.items())]
         if pending != state.get("pendentes"):
             state["pendentes"], changed = pending, True
-    if current is None and not state.get("sem_tarefa"):
-        # Sem escolha na sessão: pergunta de novo uma vez, depois de algumas mensagens.
-        state["sem_ativa"] = state.get("sem_ativa", 0) + 1
-        changed = True
-        if state["sem_ativa"] == REASK_AFTER:
-            lines.append("YABook Tasks: sessão ainda sem tarefa ativa e as horas ainda não foram atribuídas; pergunte de novo "
-                         "a qual tarefa ela pertence (task start, task add ou task capture).")
-    if text and QUESTION_REQUEST.search(_plain(text)):
-        lines.append("YABook Tasks: se a resposta de outra pessoa for necessária para avançar, registre antes de responder "
-                     "com task ask --sobre <tarefa> --destinatario <pessoa>. A espera é aplicada automaticamente.")
-    if notice := _pending_notice(store):
+    if notice := _pending_notice(store, state):
         lines.append(notice)
     if changed:
         _write_session(path, state)
