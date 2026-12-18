@@ -59,6 +59,9 @@ GITIGNORE = """local/
 .writing-*
 """
 
+# O id do anexo é o hash do conteúdo: o Git não pode trocar a quebra de linha entre as máquinas.
+ATTRIBUTES = "anexos-tasks/** -text\n"
+
 DATA_DIRS = ("tarefas", "eventos", "horas", "fichas")
 
 
@@ -102,6 +105,16 @@ def is_data_repo(root):
     return (root / "config.yml").is_file() and (root / "quadro.yml").is_file()
 
 
+def ensure_attributes(root):
+    """Acrescenta a regra dos anexos ao .gitattributes, preservando o que a pessoa tiver nele."""
+    path = Path(root) / ".gitattributes"
+    current = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if ATTRIBUTES.strip() in (line.strip() for line in current.splitlines()):
+        return False
+    atomic_write(path, current + ("\n" if current and not current.endswith("\n") else "") + ATTRIBUTES)
+    return True
+
+
 def scaffold(root, hook_source=None):
     """Cria a estrutura inicial sem sobrescrever arquivos existentes."""
     root = Path(root)
@@ -111,6 +124,8 @@ def scaffold(root, hook_source=None):
         if not (root / name).exists():
             atomic_write(root / name, content)
             created.append(name)
+    if ensure_attributes(root):
+        created.append(".gitattributes")
     for directory in DATA_DIRS:
         keep = root / directory / ".gitkeep"
         if not keep.exists():
@@ -262,9 +277,10 @@ class TaskStore:
     def next_number(self):
         return max((t["data"].get("numero") or 0 for t in self.list()), default=0) + 1
 
-    def number_all(self, fix_duplicates=False):
+    def number_all(self, fix_duplicates=False, cfg=None):
         """Numera as tarefas sem número pela ordem de criação; com `fix_duplicates`, renumera as repetidas
         (a mais antiga mantém o número) e acompanha o nome do anexo de contexto do épico."""
+        from . import materials
         with self.lock():
             tasks = sorted(self.list(), key=lambda t: (t["data"].get("criada") or "", t["data"]["id"]))
             top = max((t["data"].get("numero") or 0 for t in tasks), default=0)
@@ -276,14 +292,13 @@ class TaskStore:
                     continue
                 top += 1
                 data = dict(task["data"], numero=top)
-                change = dict(id=data["id"], numero=top)
+                change, blobs = dict(id=data["id"], numero=top), {}
                 if number:
                     change["anterior"] = number
-                    old, new = "contexto-%s.md" % number, "contexto-%s.md" % top
-                    if data.get("anexos"):
-                        data["anexos"] = [dict(item, nome=new) if item["nome"].casefold() == old else item
-                                          for item in data["anexos"]]
+                    blobs = materials.rename(self, cfg or {}, data, "contexto-%s.md" % number, "contexto-%s.md" % top)
+                materials.write_blobs(blobs)
                 self.save(data, task["body"], task["revision"], touch=False)
+                materials.drop_blobs(blobs)
                 changed.append(change)
             return changed
 

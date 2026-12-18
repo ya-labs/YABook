@@ -819,18 +819,21 @@ def _clear_stale_lock(root):
         return False
 
 
-def _fix_numbers(store, git):
+def _fix_numbers(store, git, confidential=None):
     """Máquinas que numeraram sem se ver repetem `@n`: corrige antes de publicar."""
     if not store.duplicate_numbers():
         return []
-    changed = store.number_all(fix_duplicates=True)
-    git("add", "--", *["tarefas/%s.md" % item["id"] for item in changed])
+    changed = store.number_all(fix_duplicates=True, cfg=dict(confidential=confidential))
+    folders = ["anexos-tasks/" + item["id"] for item in changed]  # o arquivo do anexo renomeado vai no mesmo commit
+    git("add", "-A", "--", *["tarefas/%s.md" % item["id"] for item in changed],
+        *[folder for folder in folders if (store.root / folder).is_dir()])
     git("commit", "-q", "-m", "chore: renumera tarefas com número repetido")
     return changed
 
 
 def _sync(store, root, message, *, repository=None, confidential=None):
     from . import precommit_hook, sync_data
+    from .store import ensure_attributes
     git = lambda *a, check=True: remote.git(root, *a, check=check)
     if repository:
         expected = remote.url(repository)
@@ -849,6 +852,7 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         location = Path(git("rev-parse", "--git-path", operation).stdout.strip())
         if (Path(root) / location).exists():
             raise SyncConflict("Há uma integração Git em andamento no Tasks")
+    ensure_attributes(root)
     terms = precommit_hook.load_terms(git("config", "--get", "yabook.terms", check=False).stdout.strip())
     held = sync_data.protect_rounds(root, git, confidential, terms)
     if held:
@@ -877,7 +881,7 @@ def _sync(store, root, message, *, repository=None, confidential=None):
     if pulled.returncode:
         git("rebase", "--abort", check=False)
         raise SyncConflict("Conflito ao integrar o remoto. Alterações locais preservadas.", "conflito")
-    renumbered = _fix_numbers(store, git)
+    renumbered = _fix_numbers(store, git, confidential)
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
         target = ("origin", "HEAD:refs/heads/main") if repository else ()
