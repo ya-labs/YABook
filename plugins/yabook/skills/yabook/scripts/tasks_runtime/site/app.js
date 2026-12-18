@@ -894,6 +894,19 @@ async function downloadAttachment(id, item) {
   }
 }
 
+// Documento geral do anexo confidencial: texto versionado, legível nas máquinas sem o original.
+// Manter em sincronia com CLASSIFICATIONS em general_docs.py.
+const CLASSIFICACOES = { interna: "Interna", confidencial: "Confidencial", restrita: "Restrita" };
+
+function generalDocument(doc, { nota, original, open = false } = {}) {
+  const omitted = doc.omitidos || [];
+  return h("details", { class: "material-item documento-geral", open },
+    h("summary", {}, `Documento geral · ${CLASSIFICACOES[doc.classificacao] || doc.classificacao}${nota ? ` · ${nota}` : ""}`),
+    original ? h("p", { class: "vazio" }, original) : null,
+    h("div", { class: "markdown" }, markdown(doc.resumo)),
+    omitted.length ? h("p", { class: "sub" }, h("strong", {}, "Só no original: "), omitted.join("; ")) : null);
+}
+
 // Visualizador de anexos: o tipo vem da extensão; o conteúdo vira nós DOM (sem innerHTML).
 const ATTACHMENT_ACCEPT = ".pdf,.docx,.xlsx,.pptx,.odt,.ods,.txt,.md,.csv,.json,.log,.png,.jpg,.jpeg,.gif,.webp";
 const PREVIEW_KIND = { ".pdf": "pdf", ".png": "imagem", ".jpg": "imagem", ".jpeg": "imagem", ".gif": "imagem", ".webp": "imagem",
@@ -1274,8 +1287,36 @@ function taskMaterials(detail, editable) {
     return box;
   }
 
+  // `doc` é o documento atual (ou do rascunho); `apply` recebe o texto novo ou null para retirar.
+  function documentForm(doc, apply) {
+    const classification = h("select", { required: true }, Object.entries(CLASSIFICACOES).map(([value, text]) =>
+      h("option", { value, selected: (doc?.classificacao || "confidencial") === value }, text)));
+    const summary = h("textarea", { rows: 8, required: true, maxlength: 20000,
+      placeholder: "Para que serve o anexo e o que pode ser dito sobre ele" }, doc?.resumo || "");
+    const omitted = h("textarea", { rows: 3, placeholder: "Uma categoria por linha, como: regras de negócio internas" },
+      (doc?.omitidos || []).join("\n"));
+    const error = h("p", { class: "vazio", role: "status" });
+    return h("details", { class: "material-item" }, h("summary", {}, doc ? "Editar documento geral" : "Criar documento geral"),
+      h("form", { class: "material-form", onsubmit: event => {
+        event.preventDefault();
+        if (!app.editando || app.salvando) return;
+        if (!summary.value.trim()) { error.textContent = "Escreva o resumo."; return; }
+        apply({ classificacao: classification.value, resumo: summary.value.trim(),
+          omitidos: omitted.value.split("\n").map(line => line.trim()).filter(Boolean) });
+      } },
+      h("p", { class: "vazio" }, "Este texto e o nome do anexo aparecem em todas as máquinas. Não copie trechos, valores ou caminhos do original."),
+      label(classification, "Classificação"), label(summary, "Resumo compartilhável em Markdown"),
+      label(omitted, "Informações que ficam só no original"), error,
+      h("div", { class: "material-acoes" },
+        h("button", { type: "submit", class: "botao pequeno" }, "Revisar no rascunho"),
+        doc ? h("button", { type: "button", class: "botao pequeno perigo", onclick: () => {
+          if (app.editando && !app.salvando) apply(null);
+        } }, "Retirar documento geral") : null)));
+  }
+
   function renderFiles() {
     const files = data.anexos || [];
+    const documents = detail.documentos_gerais || [];
     const entry = editable ? pending() : null;
     const staged = entry?.items || [];
     const edits = entry?.edits || {};
@@ -1310,7 +1351,11 @@ function taskMaterials(detail, editable) {
         return h("div", { class: "material-arquivo material-excluido" },
           h("span", {}, item.nome + " · será excluído ao salvar"), undo(item));
       }
-      const marks = [edit?.nome ? "renomeado" : null, edit?.file ? "conteúdo novo" : null].filter(Boolean);
+      const saved = documents.find(doc => doc.anexo === item.id);
+      const drafted = !!edit && "documento" in edit;
+      const doc = drafted ? edit.documento : saved;
+      const marks = [edit?.nome ? "renomeado" : null, edit?.file ? "conteúdo novo" : null,
+        drafted && !doc ? "documento geral retirado" : null].filter(Boolean);
       const changed = Date.parse(item.alterado_em);
       return h("div", { class: "material-anexo" },
         Number.isFinite(changed) ? h("time", { class: "sub", datetime: item.alterado_em },
@@ -1322,11 +1367,21 @@ function taskMaterials(detail, editable) {
             title: missing.has(item.id) ? "Arquivo indisponível nesta máquina" : null,
             onclick: () => downloadAttachment(id, item) }, "Baixar"),
           edit ? undo(item) : null),
+        !item.local ? null : doc ? generalDocument(doc, { nota: drafted ? "revise antes de salvar" : null, open: drafted,
+          original: missing.has(item.id) ? "O original não está nesta máquina." : null })
+          : h("p", { class: "vazio" }, "Sem documento geral: nas outras máquinas só aparece o nome do anexo."),
+        editable && item.local ? documentForm(doc, value => {
+          const entry = pendingEntry();
+          const next = { ...entry.edits[item.id] };
+          if (value || saved) next.documento = value; else delete next.documento;
+          if (Object.keys(next).length) entry.edits[item.id] = next; else delete entry.edits[item.id];
+          commitEntry(entry, value ? "Documento geral no rascunho. Revise o texto antes de salvar." : "Documento geral retirado no rascunho.");
+        }) : null,
         editable ? editForm(item, edit || {}) : null);
     };
     fill(filesPanel,
       files.map(savedRow),
-      staged.map((item, index) => h("div", { class: "material-arquivo" },
+      staged.map((item, index) => h("div", { class: "material-anexo" }, h("div", { class: "material-arquivo" },
         h("span", {}, item.nome + " · no rascunho"),
         viewButton(item),
         h("button", { type: "button", class: "botao pequeno", onclick: () => {
@@ -1334,7 +1389,14 @@ function taskMaterials(detail, editable) {
           const current = pendingEntry();
           current.items.splice(index, 1);
           commitEntry(current);
-        } }, "Remover do rascunho"))),
+        } }, "Remover do rascunho")),
+        item.documento ? generalDocument(item.documento, { nota: "revise antes de salvar", open: true }) : null,
+        item.local && editable ? documentForm(item.documento, value => {
+          if (value) item.documento = value; else delete item.documento;
+          commitEntry(pendingEntry(), value ? "Documento geral no rascunho. Revise o texto antes de salvar." : "Documento geral retirado no rascunho.");
+        }) : null)),
+      documents.filter(doc => doc.original === "sem_vinculo").map(doc => generalDocument(doc, { nota: "sem anexo",
+        original: `O anexo deste documento foi trocado por uma versão antiga do plugin. Peça ao agente para vincular ${doc.id}.` })),
       !files.length && !staged.length ? h("p", { class: "vazio" }, "Nenhum anexo.") : null,
       editable ? h("details", { class: "material-item" }, h("summary", {}, "Anexar arquivo"),
         h("p", { class: "vazio" }, "Até 1 MB por arquivo. Use a base local para material interno. Salve antes de recarregar."),
@@ -1372,9 +1434,10 @@ async function draftChanges(draft, files) {
     // Edições e exclusões primeiro (por chave do anexo salvo), depois os envios novos.
     const edits = await Promise.all(Object.entries(pending?.edits || {}).map(async ([key, edit]) => edit.excluir
       ? { acao: "excluir", id: key }
-      : { acao: "editar", id: key, ...(edit.nome ? { nome: edit.nome } : {}), ...(edit.file ? { base64: await fileBase64(edit.file) } : {}) }));
+      : { acao: "editar", id: key, ...(edit.nome ? { nome: edit.nome } : {}), ...(edit.file ? { base64: await fileBase64(edit.file) } : {}),
+        ...("documento" in edit ? { documento: edit.documento } : {}) }));
     const anexos = edits.concat(await Promise.all((pending?.items || []).map(async x =>
-      ({ nome: x.nome, local: x.local, base64: await fileBase64(x.file) }))));
+      ({ nome: x.nome, local: x.local, base64: await fileBase64(x.file), ...(x.documento ? { documento: x.documento } : {}) }))));
     return { id, revision, campos: entry.campos, unset: entry.unset || [], registro: entry.registro, arquivar: entry.arquivar,
       anotacoes: entry.anotacoes || [], anexos };
   }));
@@ -3880,7 +3943,7 @@ function when(ts) {
   return `${fmtDate(date)} ${time.slice(0, 5)}`;
 }
 
-const FIELD_LABELS = { proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
+const FIELD_LABELS = { documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
   aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", size: "size", pai: "faz parte de",
   nivel: "nível", issue: "issue", demanda: "demanda", projeto: "projeto", pessoal: "pessoal", ordem: "ordem", resposta: "resposta" };
 
