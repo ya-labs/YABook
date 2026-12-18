@@ -1116,8 +1116,9 @@ e quantidade `already_delivered`.
 Budgets medem **caracteres do JSON serializado com `ensure_ascii=False`**, não
 tokens do provedor. Não há equivalência fixa entre as unidades. O hook usa
 4.200 para memória inicial e 4.500 por prompt; os serviços `context` e `retrieve`
-têm padrões de 4.500 e 6.000. Método e mensagens do hook acrescentam texto
-fora do orçamento da memória.
+têm padrões de 4.500 e 6.000. No início da sessão, regras e tarefas ficam limitadas a 4.400 caracteres e a memória vem depois, inteira,
+com o próprio orçamento: o texto total passa de 8.000. O corte das regras e tarefas nunca atinge a memória,
+e só o que saiu inteiro conta como entregue.
 
 `bounded()` preserva metadados e admite itens completos que cabem, sinalizando
 `truncated` para omissões. A busca direta pode cortar o texto de um hit e retirar
