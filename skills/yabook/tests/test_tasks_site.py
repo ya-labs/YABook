@@ -237,7 +237,8 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
         self.assertEqual(self.evaluate("ORDER", []),
-                         ["quadro", "agentes", "conversas", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas"])
+                         ["quadro", "agentes", "conversas", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas", "materiais"])
+        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
@@ -856,6 +857,76 @@ retire[0].events.click();
         self.assertEqual(actual["anexos"], [
             dict(acao="editar", id="sem", documento=dict(classificacao="interna", resumo="Novo resumo", omitidos=["Regras", "Valores"])),
             dict(acao="editar", id="fora", documento=None)])
+
+    MATERIALS = dict(
+        anexos=[dict(id="a", nome="antigo.md", local=False, tamanho=10, tarefa="aberta", disponivel=True, alterado_em="2026-12-01T10:00:00-03:00"),
+                dict(id="b", nome="regra.md", local=True, tamanho=10, tarefa="fechada", disponivel=True, alterado_em="2026-12-10T10:00:00-03:00",
+                     documento=dict(classificacao="interna", resumo="Explica a margem", omitidos=["Valores"])),
+                dict(id="c", nome="casa.md", local=True, tamanho=10, tarefa="aberta", disponivel=False, maquina="casa",
+                     alterado_em="2026-12-05T10:00:00-03:00"),
+                dict(id="d", nome="sem-card.md", local=False, tamanho=10, tarefa="sumiu", disponivel=True)],
+        links=[dict(url="https://exemplo.com/guia", nome="Guia", tarefa="aberta"), dict(url="javascript:alert(1)", tarefa="fechada")],
+        anotacoes=[dict(numero=1, titulo="Plano", texto="Validar por lote", tarefa="aberta")])
+    MATERIAL_CARDS = [dict(id="aberta", numero=7, titulo="Preparar carga", papel="ativo", atualizada="2026-12-02T10:00:00-03:00"),
+                      dict(id="fechada", numero=8, titulo="Revisar margem", papel="concluido", atualizada="2026-12-12T10:00:00-03:00")]
+
+    def test_materials_search_and_filters_use_the_content_and_the_card(self):
+        names = lambda tab, **options: self.evaluate(
+            "materialItems(%s, tasks.dados, tasks.cards, %s).map(i => i.nome || i.titulo || i.url)" % (json.dumps(tab), json.dumps(options)),
+            dict(dados=self.MATERIALS, cards=self.MATERIAL_CARDS))
+        self.assertEqual(names("anexos"), ["regra.md", "casa.md", "antigo.md"])  # mais recente primeiro; sem card, fica fora
+        self.assertEqual(names("anexos", abertos=True), ["casa.md", "antigo.md"])
+        for place, expected in (("confidencial", ["regra.md", "casa.md"]), ("compartilhado", ["antigo.md"]),
+                                ("sem-documento", ["casa.md"]), ("fora", ["casa.md"])):
+            self.assertEqual(names("anexos", local=place), expected, place)
+        self.assertEqual(names("anexos", busca=" explica A "), ["regra.md"])
+        self.assertEqual(names("anexos", busca="@7"), ["casa.md", "antigo.md"])
+        self.assertEqual(names("links", local="fora"), ["javascript:alert(1)", "Guia"])  # filtro de local é só dos anexos
+        self.assertEqual(names("anotacoes", busca="por lote"), ["Plano"])
+        self.assertEqual(names("anotacoes", busca="nada disso"), [])
+
+    def test_materials_rows_only_offer_what_this_machine_can_open(self):
+        script = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+class Element {
+  constructor(tag, text = "") { this.tag = tag; this.text = text; this.childNodes = []; this.events = {}; this.style = {}; this.classList = {add(){}, remove(){}, toggle(){}}; }
+  setAttribute(k, v) { this[k] = v; }
+  addEventListener(k, v) { this.events[k] = v; }
+  append(...n) { this.childNodes.push(...n); }
+  replaceChildren(...n) { this.childNodes = n.flat(); }
+  get textContent() { return this.text + this.childNodes.map(n => n.textContent).join(""); }
+}
+const ctx = vm.createContext({Node:Element, URL, window:{addEventListener(){}},
+  document:{querySelector(){return null;}, addEventListener(){}, createElement(t){return new Element(t);},
+    createTextNode(t){return new Element("text", t);}}, setTimeout(){}, console});
+vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),ctx);
+vm.runInContext('app.estado={hoje:"2026-12-12"}; globalThis.abertos=[]; openTask=id=>abertos.push(id); openPreview=(lista,i)=>abertos.push([lista.map(e=>e.nome), i]);',ctx);
+const [dados, cards] = JSON.parse(process.argv[2]);
+const flatten = n => [n, ...(n.childNodes || []).flatMap(flatten)];
+const rows = tab => { const list = vm.runInContext("(tab, dados, cards) => materialList(tab, materialItems(tab, dados, cards))", ctx)(tab, dados, cards); return list.map(flatten); };
+const find = (row, tag) => row.filter(n => n.tag === tag);
+const anexos = rows("anexos"), links = rows("links"), [nota] = rows("anotacoes");
+const labels = row => find(row, "button").map(b => b.textContent);
+find(anexos[2], "button").find(b => b.textContent === "Visualizar").events.click();
+find(anexos[0], "button").find(b => b.textContent.startsWith("@")).events.click();
+const details = find(nota, "details")[0], before = details.textContent;
+details.open = true; details.events.toggle({target: details});
+process.stdout.write(JSON.stringify({anexos: anexos.map(labels), casa: anexos[1][0].textContent, regra: anexos[0][0].textContent,
+  links: links.map(r => find(r, "a").map(a => a.href)), before, after: details.textContent,
+  reaberta: "open" in find(rows("anotacoes")[0], "details")[0], abertos: vm.runInContext("abertos", ctx)}));
+"""
+        result = subprocess.run(["node", "-e", script, str(SITE), json.dumps([self.MATERIALS, self.MATERIAL_CARDS])],
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = json.loads(result.stdout)
+        self.assertEqual(actual["anexos"], [["Visualizar", "Baixar", "@8 · Revisar margem"], ["@7 · Preparar carga"],
+                                            ["Visualizar", "Baixar", "@7 · Preparar carga"]])
+        self.assertIn("só na máquina casa", actual["casa"])
+        self.assertIn("Documento geral · InternaExplica a margem", actual["regra"])
+        self.assertEqual(actual["links"], [[], ["https://exemplo.com/guia"]])
+        self.assertEqual((actual["before"], actual["after"]), ("Ler anotação", "Ler anotaçãoValidar por lote"))
+        self.assertTrue(actual["reaberta"])
+        self.assertEqual(actual["abertos"], [[["regra.md", "antigo.md"], 1], "fechada"])
 
     def test_attachment_draft_sends_edits_before_new_uploads(self):
         script = r"""
