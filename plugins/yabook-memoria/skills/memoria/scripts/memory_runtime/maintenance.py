@@ -103,10 +103,16 @@ def diagnose(vault, cfg, limit=LIMIT):
             triggers.append(entry["id"])
         if any(not portable(e) for e in entry.get("evidence", [])):
             evidence.append(entry["id"])
+    from .learning import cited_project, project_names
+    names = project_names(cfg, snapshot)
+    personal = [e for e in entries if e["collection"] == "records" and e.get("kind") == "preference"
+                and e["scope"] == ["Pessoa"] and e.get("state") not in ("archived", "superseded")]
+    misplaced = [dict(id=e["id"], escopo_sugerido=cited[1]) for e in personal if (cited := cited_project(e, names))]
     judgment = dict(old_proposals=sorted(proposals), old_hypotheses=sorted(hypotheses),
                     single_word_triggers=sorted(triggers), evidence_elsewhere=sorted(evidence),
+                    project_in_personal=sorted(misplaced, key=lambda row: row["id"]),
                     **_feedback(vault), cold=_cold(vault, entries, limits["retention_floor"]))
-    return dict(status(vault, cfg, snapshot),
+    return dict(status(vault, cfg, snapshot), personal_preferences=len(personal),
                 totals={k: len(v) for k, v in dict(found, **judgment).items()},
                 # Mecânico: encaixar em grupo e revisar resumo. Julgamento: decidir antes de mudar.
                 mechanical={k: v[:limit] for k, v in found.items()},

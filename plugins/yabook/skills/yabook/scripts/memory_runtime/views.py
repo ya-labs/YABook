@@ -79,6 +79,7 @@ PLATFORMS = {"linux": "linux", "win32": "windows", "cygwin": "windows", "darwin"
 PREFERENCE_CHARS = 240
 PROFILE_CHARS = 360
 PROJECT_TOPICS = 2
+PROJECT_PREFERENCES = 4  # preferências do projeto que entram antes das pessoais, para o corte não as levar
 
 
 def on_this_machine(entry, platform=None):
@@ -110,12 +111,15 @@ def session_context(vault, scope=(), budget=4500, platform=None):
     # Espaço por seção: preferências permanentes primeiro e inteiras na lista; perfil
     # resumido; assuntos do projeto antes dos demais; índice com o que sobrar.
     own = lambda e: bool(scope) and e["scope"][:len(scope)] == list(scope)
+    preferences = [e for e in active if kind(e) == "preference"]
+    first = [e for e in preferences if own(e)][:PROJECT_PREFERENCES]
+    preferences = first + [e for e in preferences if e not in first]
     groups = [e for e in entries if e["collection"] == "groups"]
     project = [e for e in ordered(groups) if own(e)]
     topics = compact(project[:PROJECT_TOPICS], summary=160) + compact(project[PROJECT_TOPICS:] + [e for e in groups if not own(e)])
     conditional = [e for e in entries if kind(e) in ("preference", "procedure") and e not in active]
     return bounded(dict(revision=digest(vault.snapshot()), scope=list(scope),
-                        preferences=[brief(e, PREFERENCE_CHARS) for e in active if kind(e) == "preference"],
+                        preferences=[brief(e, PREFERENCE_CHARS) for e in preferences],
                         profile=[brief(e, PROFILE_CHARS) for e in active if kind(e) == "profile"],
                         topics=topics, conditional=compact(conditional),
                         index=compact([e for e in entries if e["collection"] != "groups" and e not in active and e not in conditional])), budget)
