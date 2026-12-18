@@ -69,12 +69,19 @@ jobs:
     steps:
       - if: env.CODIGO == 'true'
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2  # o merge do PR e a main, para comparar a versão
 
       # Mudança de comportamento (#748): o PR traz o comando rodado na máquina real e o resultado observado.
       # Fica no job exigido pela main.
       - if: github.event_name == 'pull_request' && env.SCRIPTS == 'true'
         name: Prova real no PR
         run: python3 .github/scripts/prova_real.py
+
+      # Pacote alterado sem versão nova não chega a quem já instalou (#760). Documentação e testes não contam.
+      - if: github.event_name == 'pull_request' && env.CODIGO == 'true'
+        name: Versão do pacote
+        run: python3 .github/scripts/versao_do_pacote.py
 
       - if: env.CODIGO == 'true'
         uses: actions/setup-python@v7
