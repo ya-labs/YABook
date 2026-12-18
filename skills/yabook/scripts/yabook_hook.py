@@ -1048,55 +1048,6 @@ def tasks_store():
     return store, tasks_cfg
 
 
-FLOW_DONE = re.compile(r"\bfluxo (?:foi |está |esta )?conclu", re.I)
-
-
-def retro_due():
-    """Gatilho da retro atingido: o "fluxo concluído" lembra a próxima revisão."""
-    try:
-        store, tasks_cfg = tasks_store()
-        if store is None:
-            return ""
-        from tasks_runtime import reviews
-        state = reviews.trigger(store, tasks_cfg)
-        if not state or not state["pronta"]:
-            return ""
-        return "YABook: " + reviews.trigger_line(state) + " Sugira `$yabook plan retro` na Próxima etapa."
-    except Exception:
-        return ""
-
-
-def pending_children(session, limit=5):
-    """Filhas em aberto do épico da tarefa ativa: "fluxo concluído" com elas pendentes é Próxima etapa errada."""
-    try:
-        store, _ = tasks_store()
-        if store is None:
-            return ""
-        from tasks_runtime import capture
-        current = capture.active(store, session)
-        tasks = {item["data"]["id"]: item["data"] for item in store.list()}
-        epic, seen = (tasks.get(current) or {}).get("pai"), set()
-        while epic and epic in tasks and tasks[epic].get("nivel") != "epico" and epic not in seen:
-            seen.add(epic)
-            epic = tasks[epic].get("pai")
-        if not epic or epic not in tasks:
-            return ""
-        closed = {column["id"] for column in store.columns() if column.get("papel") in ("concluido", "arquivado")}
-        open_children = sorted((task for task in tasks.values()
-                                if task.get("pai") == epic and task["id"] != current and task.get("coluna") not in closed),
-                               key=lambda task: task.get("numero") or 0)
-        if not open_children:
-            return ""
-        names = ", ".join("@%s%s" % (task.get("numero"), " (%s)" % task["issue"][0].split("/")[-1] if task.get("issue") else "")
-                          for task in open_children[:limit])
-        return ("YABook Tasks: a resposta anterior declarou o fluxo concluído, mas o épico @%s ainda tem filhas em aberto:"
-                " %s. Reconheça o erro e proponha a próxima filha como Próxima etapa, salvo se a pessoa encerrou o épico."
-                % (tasks[epic].get("numero"), names))
-    except Exception as error:
-        record_stats("tasks.pendentes", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
-        return ""
-
-
 def tasks_marks():
     """Assinatura dos arquivos que a CLI grava ao iniciar tarefa ou seguir sem tarefa."""
     store, _ = tasks_store()
@@ -1322,9 +1273,9 @@ def run(event):
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
-        pending = state.pop("filhas_pendentes", None)  # aviso do Stop anterior vale uma vez
         lines = [] if session.save(state) else ["Estado da sessão YABook inacessível: o registro deste pedido não foi gravado."]
-        lines += [notice for notice in (go_notice, pending) if notice]
+        if go_notice:
+            lines.append(go_notice)
         cfg = config()
         details = dict(result="sem_busca")
         rules_len = len("\n".join(lines))
@@ -1452,11 +1403,6 @@ def run(event):
             else:
                 state.pop("proxima_etapa", None)
             session.save(state)
-        if step and FLOW_DONE.search(step):
-            pending = pending_children(path.stem) or retro_due()
-            if pending:  # aviso no próximo turno, sem travar esta resposta
-                state["filhas_pendentes"] = pending
-                session.save(state)
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
         rework = tasks_capture("record_round", path.stem, host(event), event.get("session_id", ""),
                                event.get("transcript_path", ""), event.get("last_assistant_message", ""), None,

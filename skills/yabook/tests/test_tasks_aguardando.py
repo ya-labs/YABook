@@ -62,10 +62,10 @@ class WaitingTest(unittest.TestCase):
         self.assertNotIn("aguardando", self.data())
         self.assertNotIn("aguardando_pergunta", self.data())
 
-    def test_prompt_for_question_to_send_reminds_agent_to_record_it(self):
+    def test_prompt_with_question_words_adds_no_reminder(self):
+        # #875: palavras da mensagem não acionam o pedido para registrar pergunta.
         cfg = dict(tasks=dict(root=str(self.root), machine="trabalho"))
-        text = capture.prompt(cfg, "s1", text="monte a pergunta vou mandar pra Infra")
-        self.assertIn("task ask --sobre", text)
+        self.assertEqual(capture.prompt(cfg, "s1", text="monte a pergunta vou mandar pra Infra"), "")
 
     def test_since_is_set_kept_restarted_and_cleared(self):
         with patch("tasks_runtime.store.now", stamp("2026-11-10")):
