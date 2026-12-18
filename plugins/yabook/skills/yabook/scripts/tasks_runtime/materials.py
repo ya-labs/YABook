@@ -116,6 +116,23 @@ def available(store, cfg, identifier, item):
         return False
 
 
+def listing(store, cfg):
+    """Anexos, links e anotações de todos os cards, para a tela Materiais. Só metadados: não lê os arquivos."""
+    result = dict(anexos=[], links=[], anotacoes=[])
+    for task in store.list():
+        data = task["data"]
+        documents = {item["anexo"]: item for item in general_docs.listing(store, cfg, task)}
+        for item in data.get("anexos", []):
+            entry = dict(item, tarefa=data["id"], disponivel=available(store, cfg, data["id"], item))
+            if item["id"] in documents:
+                entry["documento"] = documents[item["id"]]
+            result["anexos"].append(entry)
+        for link in data.get("links", []):
+            result["links"].append(dict(link if isinstance(link, dict) else dict(url=link), tarefa=data["id"]))
+        result["anotacoes"] += [dict(note, tarefa=data["id"]) for note in data.get("anotacoes", [])]
+    return result
+
+
 def attachment_stamp(value):
     try:
         stamp = datetime.fromisoformat(value)

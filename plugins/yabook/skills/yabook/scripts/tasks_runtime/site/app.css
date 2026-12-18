@@ -2010,3 +2010,16 @@ button.metrica-nome { text-align: left; }
   .chat-aba, .chat-cabecalho .botao, .chat-cabecalho .botao-icone { min-height: 44px; min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .chat-ponto { animation: none !important; } }
+
+/* Materiais: anexos, links e anotações de todos os cards. */
+.materiais { display: grid; gap: 10px; max-width: 1100px; margin: 0; padding: 0; list-style: none; }
+.materiais-item { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 12px 14px; }
+.materiais-topo { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.materiais-nome { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.materiais-acoes { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+.materiais-card { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.materiais-card > .link { min-width: 0; text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .materiais-topo { flex-wrap: wrap; }
+  .materiais-acoes { width: 100%; justify-content: start; }
+}

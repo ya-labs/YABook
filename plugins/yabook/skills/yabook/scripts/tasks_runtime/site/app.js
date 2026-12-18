@@ -877,6 +877,12 @@ async function fetchAttachment(id, item) {
   return response.blob();
 }
 
+// Anexo local: o arquivo fica na base confidencial da máquina que o guardou.
+function attachmentPlace(item, missing) {
+  return !item.local ? null : !missing ? "só nesta máquina"
+    : item.maquina ? `só na máquina ${item.maquina}` : "base confidencial de outra máquina";
+}
+
 function saveBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const link = h("a", { href: url, download: name, onclick: event => event.stopPropagation() });
@@ -1322,9 +1328,7 @@ function taskMaterials(detail, editable) {
     const edits = entry?.edits || {};
     const shownName = item => edits[item.id]?.nome || item.nome;
     const missing = new Set(detail.anexos_indisponiveis || []);
-    // Anexo local: o arquivo fica na base confidencial da máquina que o guardou.
-    const place = item => !item.local ? null : !missing.has(item.id) ? "só nesta máquina"
-      : item.maquina ? `só na máquina ${item.maquina}` : "base confidencial de outra máquina";
+    const place = item => attachmentPlace(item, missing.has(item.id));
     // Navegação do visualizador: anexos salvos (com a edição do rascunho) e novos que o navegador consegue exibir.
     const viewable = [
       ...files.filter(item => !edits[item.id]?.excluir && !missing.has(item.id)).map(item => {
@@ -3051,6 +3055,84 @@ function progress(epic) {
     h("span", {}, `${epic.concluidas}/${epic.historias}`));
 }
 
+// Tela Materiais (#881): anexos, links e anotações de todos os cards. Só consulta; a edição fica no card.
+const MATERIAL_TABS = [["anexos", "Anexos"], ["links", "Links"], ["anotacoes", "Anotações dos cards"]];
+const MATERIAL_PLACES = [["", "Local: todos"], ["confidencial", "Confidenciais"], ["compartilhado", "Compartilhados"],
+  ["sem-documento", "Sem documento geral"], ["fora", "Fora desta máquina"]];
+
+function materialTab() {
+  const tab = pref("materiais.aba", "anexos");
+  return MATERIAL_TABS.some(([key]) => key === tab) ? tab : "anexos";
+}
+
+// Itens da aba já filtrados, cada um com o seu card, do mais recente para o mais antigo.
+function materialItems(tab, data, tasks, { busca = "", abertos = false, local = "" } = {}) {
+  const index = new Map(tasks.map(task => [task.id, task]));
+  const search = busca.trim().toLocaleLowerCase("pt-BR");
+  const places = { confidencial: item => item.local, compartilhado: item => !item.local,
+    "sem-documento": item => item.local && !item.documento, fora: item => !item.disponivel };
+  const text = item => [item.nome, item.url, item.titulo, item.texto, item.documento?.resumo, ...(item.documento?.omitidos || []),
+    item.card.numero ? "@" + item.card.numero : "", item.card.titulo, item.card.demanda, item.card.projeto].filter(Boolean).join("\n");
+  const stamp = item => Date.parse(item.alterado_em || item.card.atualizada) || 0;
+  return (data?.[tab] || []).map(item => ({ ...item, card: index.get(item.tarefa) })).filter(item => item.card
+    && (!abertos || !CLOSED.includes(item.card.papel))
+    && (tab !== "anexos" || !places[local] || places[local](item))
+    && (!search || text(item).toLocaleLowerCase("pt-BR").includes(search)))
+    .sort((a, b) => stamp(b) - stamp(a));
+}
+
+function materialFilters() {
+  return { busca: app.busca || "", abertos: pref("materiais.cards", "") === "abertos", local: pref("materiais.local", "") };
+}
+
+function materialTabsControl(estado) {
+  const current = materialTab();
+  return MATERIAL_TABS.map(([key, text]) => h("button", { type: "button", class: "contexto-opcao", "aria-pressed": String(key === current),
+    onclick: () => { setPref("materiais.aba", key); render(); } },
+    app.materiais ? `${text} (${materialItems(key, app.materiais, estado.tarefas, materialFilters()).length})` : text));
+}
+
+function materialList(tab, items) {
+  const card = item => h("button", { class: "link titulo", type: "button", title: "Abrir o card", onclick: () => openTask(item.card.id) },
+    (item.card.numero ? `@${item.card.numero} · ` : "") + item.card.titulo);
+  const line = (item, symbol, title, info, actions, extra) => h("li", { class: "caixa materiais-item" },
+    h("div", { class: "materiais-topo" }, icon(symbol), h("div", { class: "materiais-nome" }, title),
+      h("div", { class: "materiais-acoes" }, actions)),
+    h("div", { class: "materiais-card" }, stateIcon(item.card), card(item),
+      info.filter(Boolean).map(value => h("span", { class: "sub" }, value))),
+    extra);
+  if (tab === "links") return items.map(item => {
+    const url = taskLinkUrl(item.url), name = item.nome || item.url;
+    return line(item, "corrente", url ? h("a", { href: url.href, title: item.url, target: "_blank", rel: "noopener noreferrer" }, name) : name,
+      [item.nome && url ? url.hostname : null]);
+  });
+  if (tab === "anotacoes") {
+    const open = app.materiaisAbertos ??= new Set();
+    return items.map(item => {
+      const key = `${item.tarefa}/${item.numero}`;
+      // O Markdown só é montado quando a anotação abre; a atualização automática mantém abertas as que estavam.
+      const body = h("div", { class: "markdown" }, open.has(key) ? markdown(item.texto) : null);
+      return line(item, "anotacao", `Nota ${String(item.numero).padStart(2, "0")} · ${item.titulo}`, [], null,
+        h("details", { class: "material-item", open: open.has(key), ontoggle: event => {
+          if (event.target.open) { if (!open.has(key)) fill(body, markdown(item.texto)); open.add(key); } else open.delete(key);
+        } }, h("summary", {}, "Ler anotação"), body));
+    });
+  }
+  const viewable = items.filter(item => item.disponivel && previewKind(item.nome)).map(item => ({ item, nome: item.nome, tamanho: item.tamanho,
+    nota: item.card.numero ? "@" + item.card.numero : item.card.titulo, load: () => fetchAttachment(item.card.id, item) }));
+  return items.map(item => {
+    const position = viewable.findIndex(entry => entry.item === item), changed = Date.parse(item.alterado_em);
+    return line(item, item.local ? "cadeado" : "clipe", item.nome,
+      [item.local ? attachmentPlace(item, !item.disponivel) : item.disponivel ? "compartilhado" : "arquivo não encontrado",
+        formatBytes(item.tamanho), Number.isFinite(changed) ? "alterado em " + CHANGE_FULL.format(changed) : null],
+      [position < 0 ? null : h("button", { type: "button", class: "botao pequeno", "aria-label": "Visualizar " + item.nome,
+        onclick: () => openPreview(viewable, position) }, "Visualizar"),
+        item.disponivel ? h("button", { type: "button", class: "botao pequeno", "aria-label": "Baixar " + item.nome,
+          onclick: () => downloadAttachment(item.card.id, item) }, "Baixar") : null],
+      item.documento ? generalDocument(item.documento, { original: item.disponivel ? null : "O original não está nesta máquina." }) : null);
+  });
+}
+
 const VIEWS = {
   quadro: {
     titulo: "Quadro de tarefas",
@@ -3483,6 +3565,43 @@ const VIEWS = {
             h("div", { class: "ficha-detalhes-corpo ficha-tabela-apoio" }, estimate)) : null));
     },
   },
+  materiais: {
+    titulo: "Materiais",
+    descricao: "Anexos, links e anotações de todos os cards.",
+    icone: "clipe",
+    opcoes() {
+      const { abertos, local } = materialFilters();
+      return [
+        h("select", { "aria-label": "Cards", class: activeFilterClass(abertos), onchange: (e) => { setPref("materiais.cards", e.target.value); render(); } },
+          [["", "Cards: todos"], ["abertos", "Só cards abertos"]].map(([value, text]) =>
+            h("option", { value, selected: (value === "abertos") === abertos }, text))),
+        materialTab() === "anexos" ? h("select", { "aria-label": "Local do anexo", class: activeFilterClass(local),
+          onchange: (e) => { setPref("materiais.local", e.target.value); render(); } },
+          MATERIAL_PLACES.map(([value, text]) => h("option", { value, selected: value === local }, text))) : null,
+      ].filter(Boolean);
+    },
+    limpar() {
+      setPref("materiais.cards", "");
+      setPref("materiais.local", "");
+      app.busca = document.getElementById("filtro").value = "";
+      render();
+    },
+    async render(estado) {
+      if (SNAPSHOT) return emptyState("Materiais indisponíveis", "Anexos, links e anotações aparecem só no painel local do Tasks.");
+      if (!app.cache.materiais) {
+        const cache = app.cache;
+        app.materiais = cache.materiais = await api("/api/materiais");
+        if (currentView() === "materiais") fill(document.getElementById("contexto"), materialTabsControl(estado));
+      }
+      const tab = materialTab(), filters = materialFilters();
+      const items = materialItems(tab, app.materiais, estado.tarefas, filters);
+      app.contagem = items.length;
+      if (items.length) return h("ul", { class: "materiais" }, materialList(tab, items));
+      const narrowed = filters.busca.trim() || filters.abertos || (tab === "anexos" && filters.local);
+      return emptyState(narrowed ? "Nada encontrado com essa busca e esses filtros" : "Nada por aqui ainda",
+        narrowed ? "Tente outro termo ou volte para Cards: todos." : "Inclua anexos, links e anotações pelo botão Editar do card.");
+    },
+  },
   historico: {
     titulo: "Registro de alterações",
     descricao: "Ações do agente e do quadro, com as mudanças que ainda precisam de análise.",
@@ -3839,9 +3958,14 @@ async function removeNote() {
 const NAV_GROUPS = [
   { titulo: "Trabalho", visoes: ["quadro", "agentes", "conversas", "anotacoes"] },
   { titulo: "Planejamento", visoes: ["prazos", "perguntas"] },
-  { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico", "metricas"] },
+  { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico", "metricas", "materiais"] },
 ];
 const ORDER = NAV_GROUPS.flatMap((group) => group.visoes);
+
+// Alt+1 a Alt+0 cobrem as dez primeiras visões do menu; tela nova entra no fim para não mudar as teclas em uso.
+function viewShortcut(index) {
+  return index < 10 ? `Alt+${(index + 1) % 10}` : null;
+}
 
 function deadlineMonth(iso, delta = 0) {
   const date = new Date(iso.slice(0, 7) + "-01T12:00:00Z");
@@ -3997,7 +4121,7 @@ function renderTabs() {
       group.visoes.map((name) => {
         const index = ORDER.indexOf(name);
         return h("button", {
-          type: "button", class: "nav-item", title: `${VIEWS[name].titulo} (Alt+${(index + 1) % 10})`, "data-view": name, "aria-keyshortcuts": `Alt+${(index + 1) % 10}`,
+          type: "button", class: "nav-item", title: VIEWS[name].titulo + (viewShortcut(index) ? ` (${viewShortcut(index)})` : ""), "data-view": name, "aria-keyshortcuts": viewShortcut(index),
           onclick: () => { setMenuOpen(false); location.hash = name; document.getElementById("conteudo").focus({ preventScroll: true }); },
           onkeydown: (event) => {
             let target = index;
@@ -4099,7 +4223,7 @@ async function render() {
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
   filter.hidden = name === "semana" || name === "ficha" || name === "metricas";
-  document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : "Filtrar tarefas");
+  document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = effectiveState();
   const options = VIEWS[name].opcoes ? VIEWS[name].opcoes(estado) : [];
@@ -4122,9 +4246,9 @@ async function render() {
   }
   const context = document.getElementById("contexto"), saved = document.getElementById("filtros-salvos");
   if (context) {
-    context.hidden = !["quadro", "agentes", "metricas"].includes(name);
+    context.hidden = !["quadro", "agentes", "metricas", "materiais"].includes(name) || (name === "materiais" && !!SNAPSHOT);
     fill(context, name === "quadro" ? boardContextControl() : name === "agentes" ? agentScopeControl()
-      : name === "metricas" ? analysisTabsControl() : []);
+      : name === "metricas" ? analysisTabsControl() : name === "materiais" && !SNAPSHOT ? materialTabsControl(estado) : []);
   }
   const activeRow = document.getElementById("filtros-ativos");
   if (activeRow) {

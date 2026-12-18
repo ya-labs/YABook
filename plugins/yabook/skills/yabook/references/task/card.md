@@ -30,6 +30,9 @@ motivo e salve o rascunho.
 - Abaixo de **Relacionamentos** no painel da tarefa ficam **Anexos**, **Links** e **Anotações**. Use **Editar → Links → Adicionar link** para incluir endereços HTTP ou HTTPS. O nome é opcional e pode ser adicionado ou alterado em **Editar nome**. As mudanças entram no rascunho e são gravadas ao usar **Salvar** no quadro. Os links ficam no repositório privado de tarefas e aparecem no painel ao vivo.
 - Na política automática, use esses comandos quando a tarefa e a evidência forem claras. Se houver conflito com decisão anterior ou dúvida sobre o destino/sigilo, resolva antes de gravar.
 
+A tela **Materiais** do site reúne anexos, links e anotações de todos os cards, com busca e filtros. É só
+consulta: para alterar, abra o card pela linha. Os textos livres continuam na tela **Anotações**.
+
 ## Documento geral do anexo confidencial
 
 O anexo `--local` existe só na base confidencial de uma máquina. O documento geral fica no card, vai

@@ -378,6 +378,8 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.state())
+            if url.path == "/api/materiais":
+                return self._send(HTTPStatus.OK, materials.listing(self.board.store, self.board.cfg))
             if url.path == "/api/lembretes":
                 return self._send(HTTPStatus.OK, self.board.reminders())
             if url.path == "/api/anotacoes":
