@@ -25,6 +25,9 @@ condições e fontes atuais antes de agir.
 - `context --scope <Org/Projeto>`: preferências permanentes, perfil e assuntos do projeto.
 - O registro certo não veio pela frase da pessoa: `learn-triggers --id <id> --phrase "<frase>"
   --actor <agente> --workspace <raiz-do-projeto>` acrescenta a frase como gatilho.
+- Solução de um erro de ferramenta: o `learn` logo após a falha anexa o trecho do erro, e a mesma
+  falha depois entrega o registro. Registro antigo: `learn-errors --id <id> --error "<linha do erro>"
+  --actor <agente> --workspace <raiz-do-projeto>`.
 
 ## Aprender
 

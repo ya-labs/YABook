@@ -92,7 +92,7 @@ class AssemblyTest(unittest.TestCase):
         self.assertIn("skills/memoria/scripts/memory_runtime/retrieval.py", files)
         self.assertEqual(publicar_plugin.missing_imports(self.scripts), [])
         hooks = json.loads((self.plugin / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]
-        self.assertEqual(sorted(hooks), ["SessionStart", "Stop"])
+        self.assertEqual(sorted(hooks), ["PostToolUseFailure", "SessionStart", "Stop"])
 
     def test_missing_module_fails_the_assembly_check(self):
         folder = self.folder / "pacote"

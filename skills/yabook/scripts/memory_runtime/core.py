@@ -306,7 +306,7 @@ class Vault:
                     project = snapshot["groups"].get(entry["project_id"])
                     if not project or project.get("kind") != "project" or entry["scope"][:len(project["scope"])] != project["scope"]:
                         raise ValueError("Projeto inválido ou fora do escopo")
-                for field in ("keywords", "aliases", "triggers"):
+                for field in ("keywords", "aliases", "triggers", "errors"):
                     if field in entry and (not isinstance(entry[field], list) or
                                           not all(isinstance(x, str) and x.strip() for x in entry[field])):
                         raise ValueError("Termos de busca inválidos: " + field)
