@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import datetime
 import io
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks
-from tasks_runtime import commands
+from tasks_runtime import commands, materials
 from tasks_runtime.commands import Tasks, parse_date, sync
 from tasks_runtime.description import description_model
 from tasks_runtime.store import Conflict, TaskStore, scaffold
@@ -248,15 +249,19 @@ class CliAndSyncTest(unittest.TestCase):
                 Tasks(TaskStore(root), dict(machine=root.name)).add("tarefa", title, nivel="epico")
         home = TaskStore(self.home)
         epic = home.get("tarefa-de-casa")
-        anexo = dict(id="a" * 64, nome="contexto-1.md", local=False, tamanho=1, alterado_em="2026-12-14T22:05:00-03:00")
-        home.save(dict(epic["data"], anexos=[anexo]), epic["body"], epic["revision"])
+        fields, blobs = materials.prepare(home, {}, epic, [], [dict(
+            nome="contexto-1.md", base64=base64.b64encode(b"# Contexto\n").decode(), local=False)])
+        materials.write_blobs(blobs)
+        home.save(dict(epic["data"], **fields), epic["body"], epic["revision"])
         self.assertNotIn("renumeradas", sync(self.work))
         self.assertEqual(sync(self.home)["renumeradas"], [dict(id="tarefa-de-casa", numero=2, anterior=1)])
         self.assertNotIn("renumeradas", sync(self.work))
         for root in (self.work, self.home):
             store = TaskStore(root)
             self.assertEqual((store.resolve("@1"), store.resolve("@2")), ("tarefa-do-trabalho", "tarefa-de-casa"))
-            self.assertEqual(store.get("@2")["data"]["anexos"][0]["nome"], "contexto-2.md")
+            item = store.get("@2")["data"]["anexos"][0]
+            self.assertEqual(item["nome"], "contexto-2.md")
+            self.assertEqual(materials.read_attachment(store, {}, "@2", item["id"])[1], b"# Contexto\n")
             self.assertEqual(self.git(root, "status", "--porcelain").stdout, "")
 
     def test_cli_flow_and_sync_between_machines(self):

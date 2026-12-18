@@ -244,6 +244,54 @@ class TaskMaterialsTest(unittest.TestCase):
         accept = site.split('const ATTACHMENT_ACCEPT = "', 1)[1].split('"', 1)[0]
         self.assertEqual(set(accept.split(",")), set(materials.EXTENSIONS))
 
+    def stored(self, item, task=None):
+        return materials.blob_path(self.store, self.cfg, task or self.task, item)
+
+    def test_reads_content_whose_line_endings_changed_on_the_way(self):
+        contents = {"linux.md": b"# A\n\ntexto\n", "windows.md": b"# B\r\n\r\ntexto\r\n"}
+        self.edit(anexos=[self.upload(name, raw) for name, raw in contents.items()])
+        for item in self.store.get(self.task)["data"]["anexos"]:
+            raw, path = contents[item["nome"]], self.stored(item)
+            unix = raw.replace(b"\r\n", b"\n")
+            for on_disk in (unix, unix.replace(b"\n", b"\r\n")):
+                path.write_bytes(on_disk)
+                self.assertEqual(materials.read_attachment(self.store, self.cfg, self.task, item["id"])[1], raw)
+            for damaged in (unix.replace(b"texto", b"tezto"), unix + b"\n", unix[:-1]):
+                path.write_bytes(damaged)
+                with self.assertRaisesRegex(ValueError, "não corresponde"):
+                    materials.read_attachment(self.store, self.cfg, self.task, item["id"])
+
+    def test_renumbering_keeps_context_attachment_readable(self):
+        number = self.store.get(self.other)["data"]["numero"]
+        raw = b"# Contexto\n"
+        for local in (False, True):
+            current = self.store.get(self.other)
+            editing.save(self.store, self.cfg, {"tarefas": [dict(id=self.other, revision=current["revision"], anexos=[
+                self.upload("contexto-%d.md" % number, raw, local), self.upload("outro.md", b"x", local)])]})
+        before = self.store.get(self.other)["data"]["anexos"]
+        first = self.store.get(self.task)  # mais antiga, com o mesmo número: vem de outra máquina
+        self.store.save(dict(first["data"], numero=number, criada="2020-01-01T10:00:00-03:00"), first["body"], first["revision"])
+        new = self.store.number_all(fix_duplicates=True, cfg=dict(confidential=str(self.private)))[0]["numero"]
+        after = self.store.get(self.other)["data"]["anexos"]
+        self.assertEqual([item["nome"] for item in after], ["contexto-%d.md" % new, "outro.md"] * 2)
+        self.assertEqual([item["alterado_em"] for item in after], [item["alterado_em"] for item in before])
+        self.assertEqual(after[2]["maquina"], "teste")
+        self.assertEqual([materials.read_attachment(self.store, self.cfg, self.other, item["id"])[1] for item in after],
+                         [raw, b"x", raw, b"x"])
+        self.assertFalse(self.stored(before[0], self.other).exists() or self.stored(before[2], self.other).exists())
+
+    def test_renumbering_keeps_the_old_name_when_the_file_is_elsewhere(self):
+        number = self.store.get(self.other)["data"]["numero"]
+        current = self.store.get(self.other)
+        editing.save(self.store, self.cfg, {"tarefas": [dict(id=self.other, revision=current["revision"], anexos=[
+            self.upload("contexto-%d.md" % number, b"# Contexto\n", True)])]})
+        before = self.store.get(self.other)["data"]["anexos"]
+        first = self.store.get(self.task)
+        self.store.save(dict(first["data"], numero=number, criada="2020-01-01T10:00:00-03:00"), first["body"], first["revision"])
+        self.store.number_all(fix_duplicates=True)  # sem a base confidencial desta máquina
+        self.assertEqual(self.store.get(self.other)["data"]["anexos"], before)
+        self.assertEqual(materials.read_attachment(self.store, self.cfg, self.other, before[0]["id"])[1], b"# Contexto\n")
+
     def test_agent_commands_preserve_the_other_notes_and_download_to_a_new_file(self):
         config = self.private / "cfg.json"
         config.write_text(json.dumps({"tasks": dict(self.cfg, root=str(self.store.root))}), encoding="utf-8")

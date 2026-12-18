@@ -166,14 +166,51 @@ def read_attachment(store, cfg, identifier, key):
     item = next((item for item in task["data"].get("anexos", []) if item["id"] == key), None)
     if not item:
         raise KeyError("Anexo inexistente nesta tarefa")
+    return item, _stored(store, cfg, task["data"]["id"], item)
+
+
+def _stored(store, cfg, identifier, item):
+    """Conteúdo registrado do anexo. O Git pode ter trocado a quebra de linha no caminho entre as máquinas:
+    vale a variante que confere com o id; qualquer outra diferença é recusada."""
     try:
-        with blob_path(store, cfg, task["data"]["id"], item).open("rb") as file:
-            data = file.read(item["tamanho"] + 1)
+        with blob_path(store, cfg, identifier, item).open("rb") as file:
+            data = file.read(2 * MAX_FILE + 1)  # cada LF pode ter virado CRLF
     except FileNotFoundError as error:
         raise KeyError("Arquivo do anexo indisponível nesta máquina") from error
-    if len(data) != item["tamanho"] or _attachment_id(item["nome"], item["local"], data) != item["id"]:
-        raise ValueError("Arquivo do anexo não corresponde ao registro da tarefa")
-    return item, data
+    unix = data.replace(b"\r\n", b"\n")
+    for content in (data, unix, unix.replace(b"\n", b"\r\n")):
+        if len(content) == item["tamanho"] and _attachment_id(item["nome"], item["local"], content) == item["id"]:
+            return content
+    raise ValueError("Arquivo do anexo não corresponde ao registro da tarefa")
+
+
+def rename(store, cfg, data, old, new):
+    """Troca o nome de um anexo em `data` sem mudar conteúdo nem data; devolve os arquivos a gravar e remover.
+
+    O id inclui o nome, então o arquivo também muda. Anexo ilegível nesta máquina mantém o nome antigo.
+    """
+    blobs, keys = {}, {}
+    items = list(data.get("anexos", []))
+    for position, item in enumerate(items):
+        if item["nome"].casefold() != old.casefold():
+            continue
+        try:
+            raw = _stored(store, cfg, data["id"], item)
+        except (KeyError, ValueError):
+            continue
+        fresh = dict(item, nome=new, id=_attachment_id(new, item["local"], raw))
+        if any(other["id"] == fresh["id"] for other in items):
+            continue
+        blobs[blob_path(store, cfg, data["id"], fresh)] = raw
+        blobs[blob_path(store, cfg, data["id"], item)] = None
+        keys[item["id"]] = fresh["id"]
+        items[position] = fresh
+    if keys:
+        data["anexos"] = items
+        if data.get(general_docs.FIELD):
+            data[general_docs.FIELD] = [dict(entry, anexo=keys.get(entry["anexo"], entry["anexo"]))
+                                        for entry in data[general_docs.FIELD]]
+    return blobs
 
 
 def _attachment_id(name, local, data):
