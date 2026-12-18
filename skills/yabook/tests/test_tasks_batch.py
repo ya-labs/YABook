@@ -265,16 +265,11 @@ class ReinforcementTest(unittest.TestCase):
         self.assertIn("contrato Markdown", text)
         self.assertIn("add --help", text)
 
-    def test_signal_reminder_once_per_window(self):
+    def test_deadline_code_or_conclusion_in_message_asks_nothing(self):
         Tasks(self.store).add("tarefa", "A", coluna="pronto")
         capture.set_active(self.store, "s1", "tarefa-a")
-        self.assertEqual(capture.prompt(self.cfg, "s1", WHEN, "continuar a implementação"), "")
-        self.assertIn("cita prazo", capture.prompt(self.cfg, "s1", WHEN, "terminei, o prazo é sexta"))
-        self.assertEqual(capture.prompt(self.cfg, "s1", WHEN, "chamado 1001 ficou pendente"), "")
-        same_window = WHEN + datetime.timedelta(minutes=15)
-        self.assertEqual(capture.prompt(self.cfg, "s1", same_window, "ver issue #12"), "")
-        next_window = WHEN + datetime.timedelta(minutes=30)
-        self.assertIn("cita prazo", capture.prompt(self.cfg, "s1", next_window, "ver issue #12"))
+        for minutes, text in ((0, "terminei, o prazo é sexta"), (15, "chamado 1001 ficou pendente"), (30, "ver issue #12")):
+            self.assertEqual(capture.prompt(self.cfg, "s1", WHEN + datetime.timedelta(minutes=minutes), text), "")
 
     def test_reasks_once_without_active_task(self):
         texts = [capture.prompt(self.cfg, "s2", WHEN, "seguir") for _ in range(capture.REASK_AFTER + 3)]
@@ -311,7 +306,7 @@ class HookCaptureTest(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def test_capture_apply_binds_active_task_and_prompt_reaches_signal(self):
+    def test_capture_apply_binds_active_task_and_prompt_keeps_it(self):
         batch = self.base / "lote.json"
         batch.write_text(json.dumps(dict(itens=[new_item("demanda", "Ajuste", demanda="1001", chave="d")], ativa="d")), encoding="utf-8")
         script = str(Path(hook.__file__).with_name("yabook_tasks.py"))
@@ -327,8 +322,10 @@ class HookCaptureTest(unittest.TestCase):
                       tool_response="Chunk ID: test\nWall time: 0.1 seconds\nFinal output:\n" + completed.stdout))
         session = hook.state_path(self.event).stem
         self.assertEqual(capture.active(TaskStore(self.root), session), "demanda-1001")
-        result = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="terminei o ajuste"))
-        self.assertIn("cita prazo", result["hookSpecificOutput"]["additionalContext"])
+        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="terminei o ajuste"))
+        rows = [json.loads(line) for path in (self.root / "horas").glob("*.jsonl")
+                for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertIn("demanda-1001", {row.get("tarefa") for row in rows})
 
 
 if __name__ == "__main__":

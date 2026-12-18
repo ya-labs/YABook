@@ -34,18 +34,6 @@ class ActiveAndHoursTest(unittest.TestCase):
             for start in starts:
                 handle.write(json.dumps(dict(tipo="janela", data=DAY, janela=start, tarefa=task)) + "\n")
 
-    def test_editing_story_below_epic_keeps_context_and_column(self):
-        story = next(t["data"]["id"] for t in self.store.list() if t["data"]["titulo"] == "História")
-        message = capture.follow_edit(self.store, "s1", story)
-        self.assertEqual(message, "")
-        self.assertIsNone(capture.active(self.store, "s1"))
-        self.assertEqual(self.store.get(story)["data"]["coluna"], "pronto")
-
-    def test_unrelated_edit_does_not_activate_task(self):
-        message = capture.follow_edit(self.store, "s1", "tarefa-outra")
-        self.assertEqual(message, "")
-        self.assertIsNone(capture.active(self.store, "s1"))
-
     def test_move_windows_keeps_total_and_can_be_undone(self):
         story = next(t["data"]["id"] for t in self.store.list() if t["data"]["titulo"] == "História")
         self.windows("projeto-5723", ["09:00", "09:15", "09:30", "09:45"])

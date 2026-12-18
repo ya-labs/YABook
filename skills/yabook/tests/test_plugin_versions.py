@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,7 @@ class PublishBranchTest(unittest.TestCase):
             git(folder, "init", "-q", "--bare", str(remote))
             from yabook_plugin import build
             build(source, ROOT)
+            shutil.copytree(ROOT / publicar_plugin.MEMORY, source / publicar_plugin.MEMORY)
             git(source, "init", "-q")
             git(source, "config", "user.name", "Teste")
             git(source, "config", "user.email", "teste@yabook.invalid")
@@ -51,7 +53,8 @@ class PublishBranchTest(unittest.TestCase):
             self.assertIn("plugins/yabook/hooks/hooks.json", files)
             self.assertFalse([name for name in files if "/tests/" in name or name.endswith(".pyc")])
             market = json.loads(git(remote, "show", "plugins:.claude-plugin/marketplace.json"))
-            self.assertEqual(market["plugins"][0]["source"], "./plugins/yabook")
+            self.assertEqual([p["source"] for p in market["plugins"]], ["./plugins/yabook", "./plugins/yabook-memoria"])
+            self.assertIn("plugins/yabook-memoria/skills/memoria/scripts/memory_runtime/core.py", files)
 
             # Arquivo retirado da fonte sai do branch, e o histórico fica.
             (source / "output-styles").joinpath("novo.md").write_text("x\n", encoding="utf-8")

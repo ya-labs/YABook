@@ -15,8 +15,8 @@ from tasks_runtime.store import TaskStore, atomic_write, scaffold
 from test_tasks_store import GIT_ENV
 
 
-class TasksGateTest(unittest.TestCase):
-    """#319: sem tarefa escolhida na sessão, edições no projeto são barradas, inclusive em auto."""
+class TasksSessionBindingTest(unittest.TestCase):
+    """A tarefa iniciada ou a decisão de seguir sem tarefa ficam ligadas à sessão."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
@@ -38,20 +38,13 @@ class TasksGateTest(unittest.TestCase):
         self.event = dict(session_id="s1", cwd=str(self.repo))
         self.session = hook.state_path(self.event).stem
 
+    def resolved(self):
+        """A sessão escolheu uma tarefa ou decidiu seguir sem tarefa (a sugestão da máquina não conta)."""
+        state = capture._read(capture._session_file(self.store, self.session), {})
+        return bool(state.get("ativa") or state.get("epico") or state.get("sem_tarefa"))
+
     def tool(self, stage, name, **args):
         return hook.run(dict(self.event, hook_event_name=stage, tool_name=name, tool_input=args))
-
-    def denied(self, result):
-        return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
-
-    def test_edit_in_project_needs_a_session_task_even_in_auto(self):
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="$yabook mode: auto implemente"))
-        result = self.tool("PreToolUse", "Edit", file_path=str(self.repo / "a.txt"))
-        self.assertTrue(self.denied(result))
-        self.assertIn("start --sem-tarefa", result["hookSpecificOutput"]["permissionDecisionReason"])
-        self.assertFalse(self.denied(self.tool("PreToolUse", "Write", file_path=str(self.base / "fora.txt"))))
-        self.assertTrue(self.denied(self.tool("PreToolUse", "Bash", command="python3 edita.py x.p --tag t")))
-        self.assertFalse(self.denied(self.tool("PreToolUse", "Bash", command="ls")))
 
     def test_chained_start_with_path_in_variable_binds_the_session(self):
         command = 'T=/opt/yabook_tasks.py; python3 "$T" start issue-agenda && echo ok'
@@ -59,21 +52,21 @@ class TasksGateTest(unittest.TestCase):
         self.tasks.start("issue-agenda", self.data_root / "local" / "ativa.json")  # o que a CLI faria
         result = self.tool("PostToolUse", "Bash", command=command)
         self.assertIn("issue-agenda", json.dumps(result, ensure_ascii=False))
-        self.assertTrue(capture.session_resolved(self.store, self.session))
-        self.assertFalse(self.denied(self.tool("PreToolUse", "Edit", file_path=str(self.repo / "a.txt"))))
+        self.assertTrue(self.resolved())
 
     def test_start_by_another_command_does_not_bind(self):
         self.tool("PreToolUse", "Bash", command="ls")
         self.tasks.start("issue-agenda", self.data_root / "local" / "ativa.json")  # outra conversa da máquina
         self.tool("PostToolUse", "Bash", command="ls")
-        self.assertFalse(capture.session_resolved(self.store, self.session))
+        self.assertFalse(self.resolved())
 
-    def test_explicit_no_task_releases_edits(self):
+    def test_explicit_no_task_is_recorded_for_the_session(self):
         command = "python3 $T start --sem-tarefa"
         self.tool("PreToolUse", "Bash", command=command)
         atomic_write(self.data_root / "local" / "sem-tarefa.json", '{"desde": "agora"}\n')
-        self.tool("PostToolUse", "Bash", command=command)
-        self.assertFalse(self.denied(self.tool("PreToolUse", "Edit", file_path=str(self.repo / "a.txt"))))
+        result = self.tool("PostToolUse", "Bash", command=command)
+        self.assertIn("segue sem tarefa", json.dumps(result, ensure_ascii=False))
+        self.assertTrue(self.resolved())
 
     def test_branch_of_issue_without_task_creates_it_under_the_epic(self):
         self.tasks.add("issue", "Épico", issue=["org/app#10"], nivel="epico")

@@ -191,6 +191,69 @@ class RelevanceTest(unittest.TestCase):
         ids = [k["id"] for k in retrieve(self.v, "pdf não abre no gerencial online", [["Org", "App"]], budget=3500, excerpt=300)["knowledge"]]
         self.assertEqual(ids, ["PDF"])
 
+    def add_file_and_subject(self):
+        base = dict(scope=["Org", "App"], kind="knowledge", state="confirmed", evidence=EVIDENCE, application="Aplicar")
+        changes = [dict(collection="records", id="FONTE", value=dict(base, title="Quebra do Excel no rel123x.p",
+                        content="rel123x.p chama rel123d.p; a quebra do Excel some no rel123d.p.")),
+                   dict(collection="records", id="ASSUNTO", value=dict(base, title="Download do repositório de fontes",
+                        content="A tela do repositório mudou e o download parou.", keywords=["download", "repositório de fontes"])),
+                   dict(collection="records", id="RUIDO", value=dict(base, title="Limpeza de cache",
+                        content="Apagar o download das fontes antigas da pasta temporária."))]
+        assessment = dict(verdict="add", reason="t", utility="t", application="t", evidence_status="t")
+        p = self.v.prepare(changes, assessment, "test"); self.v.apply(p["id"], p["approval_hash"])
+
+    def test_file_name_keeps_a_slot_for_the_rest_of_the_question(self):
+        from memory_runtime.retrieval import WEAK_SHARE, quality
+        self.add_file_and_subject()
+        query = "download rel123x.p e rel123d.p do repositório de fontes"
+        records = {e["id"]: e for e in self.v.entries()}
+        # Causa: os dois nomes somam tanto na nota que o assunto fica abaixo do corte relativo.
+        self.assertLess(quality(records["ASSUNTO"], query), quality(records["FONTE"], query) * WEAK_SHARE)
+        ids = [k["id"] for k in retrieve(self.v, query, [["Org", "App"]], budget=3500, excerpt=300, floor=3)["knowledge"]]
+        self.assertEqual(ids[:2], ["FONTE", "ASSUNTO"])
+        self.assertNotIn("RUIDO", ids)
+
+    def test_file_name_with_unrelated_rest_is_not_filled_with_noise(self):
+        self.add_file_and_subject()
+        for query in ("olha o rel123x.p por favor", "rel123x.p fontes antigas"):
+            ids = [k["id"] for k in retrieve(self.v, query, [["Org", "App"]], budget=3500, excerpt=300, floor=3)["knowledge"]]
+            self.assertEqual(ids, ["FONTE"], query)
+
+    def test_numbered_confirmation_does_not_match_by_numbers(self):
+        base = dict(scope=["Org", "App"], kind="knowledge", state="confirmed", evidence=EVIDENCE, application="Aplicar")
+        changes = [dict(collection="records", id="ETAPAS", value=dict(base, title="Etapa 1 e etapa 2 do envio",
+                        content="Envio em 2 etapas: 1 grava, 2 publica.", keywords=["1", "2"])),
+                   dict(collection="groups", id="FASES", value=dict(title="Fases 1 e 2", scope=["Org", "App"], kind="topic",
+                        members=["ETAPAS"], keywords=["1", "2"], summary="Fases 1 e 2.", summary_sources={"ETAPAS": 1}))]
+        assessment = dict(verdict="add", reason="t", utility="t", application="t", evidence_status="t")
+        p = self.v.prepare(changes, assessment, "test"); self.v.apply(p["id"], p["approval_hash"])
+        quiet = retrieve(self.v, "1 - pode. 2 - pode", [["Org", "App"]], budget=3500, excerpt=300, floor=3)
+        self.assertEqual((quiet["knowledge"], quiet["topics"], quiet["strength"]), ([], [], 0))
+        found = retrieve(self.v, "etapa 2 do envio", [["Org", "App"]], budget=3500, excerpt=300, floor=3)
+        self.assertEqual(found["knowledge"][0]["id"], "ETAPAS")
+        self.assertGreaterEqual(found["strength"], 4)
+
+    def test_short_message_uses_recent_context_by_strength(self):
+        from memory_runtime.retrieval import with_recent
+        weak = dict(strength=3, knowledge=[dict(id="A"), dict(id="B"), dict(id="C")], already_delivered=0)
+        strong = dict(strength=6, knowledge=[dict(id="A")], already_delivered=0)
+        found = dict(strength=7, knowledge=[dict(id="CERTO")], already_delivered=0)
+        empty = dict(strength=0, knowledge=[], already_delivered=0)
+        calls = []
+        def again(result):
+            return lambda query: calls.append(query) or result
+        # Três pistas fracas não barram mais a nova busca com o contexto.
+        self.assertEqual(with_recent("1 - pode. 2 - pode", weak, "envio do relatório", again(found)), (found, True))
+        self.assertEqual(calls, ["1 - pode. 2 - pode\nenvio do relatório"])
+        calls.clear()
+        self.assertEqual(with_recent("e o wgv024c1?", strong, "envio do relatório", again(found)), (strong, False))
+        self.assertEqual(with_recent("pode " * 13, weak, "envio do relatório", again(found)), (weak, False))
+        self.assertEqual(with_recent("1 - pode", weak, "", again(found)), (weak, False))
+        self.assertEqual(calls, [])
+        self.assertEqual(with_recent("1 - pode", weak, "envio", again(empty)), (weak, False))
+        repeated = dict(empty, already_delivered=2)
+        self.assertEqual(with_recent("1 - pode", empty, "envio", again(repeated)), (repeated, True))
+
     def test_session_context_lists_project_topics_first(self):
         context = session_context(self.v, ["Org", "App"], budget=4200)
         order = [t["id"] for t in context["topics"]]

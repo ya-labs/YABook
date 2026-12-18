@@ -50,7 +50,7 @@ class CasesTest(unittest.TestCase):
             cases.add_candidate(self.vault.root, "outra", "R-sumiu", "retrieve")
             cases.approve(self.vault, [cases.listing(self.vault.root)["candidatos"][0]["id"]], publish=lambda *a: {})
 
-    def test_hook_harvests_retrieve_and_guards_approval(self):
+    def test_hook_harvests_retrieve(self):
         sessions = self.root / "sessions"
         env = patch.dict(os.environ, YABOOK_CONFIG=str(self.cfg), YABOOK_STATE=str(sessions), YABOOK_QUEUE=str(self.root / "q"))
         env.start(); self.addCleanup(env.stop)
@@ -64,9 +64,6 @@ class CasesTest(unittest.TestCase):
                           tool_response={"stdout": json.dumps(dict(knowledge=[dict(id="R-a"), dict(id="R-b")]))}))
             found = cases.listing(self.vault.root)["candidatos"]
             self.assertEqual([(c["prompt"], c["esperados"]) for c in found], [("relatório de comissão diverge", ["R-b"])])
-            approve = "python yabook_memory.py --root %s casos-aprovar %s" % (shlex.quote(str(self.vault.root)), found[0]["id"])
-            denied = hook.run(dict(event, hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": approve}))
-            self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,6 @@ const HOOK = {{YABOOK_HOOK}};
 const PYTHON = {{YABOOK_PYTHON}};
 
 const sessions = new Map();
-const pendingStop = new Map();
 
 function textOf(value) {
   if (typeof value === "string") return value;
@@ -51,14 +50,6 @@ export function toolFromHook(input, output) {
   const mapped = mapTool(name, args);
   const response = output?.output ?? output?.response ?? output;
   return { name: mapped.name, kind: mapped.kind, input: mapped.input, response };
-}
-
-export function decision(result) {
-  return result?.decision === "deny" ? "deny" : "observe";
-}
-
-export function reason(result) {
-  return result?.reason || result?.context || "YABook: ação bloqueada.";
 }
 
 function sessionID(input) {
@@ -121,30 +112,21 @@ export default {
         if (type === "session.idle") {
           const id = sessionID(event);
           if (!id) return;
-          const result = await publish(toGeneric("session.stop", id, workspace(event), { stop_active: false }));
-          if (result?.decision === "deny" && result?.reason) pendingStop.set(id, result.reason);
+          await publish(toGeneric("session.stop", id, workspace(event), { stop_active: false }));
         }
       },
       "chat.message": async (input, output) => {
         const id = sessionID(input);
-        const block = pendingStop.get(id);
-        if (block) {
-          sessions.set(id, { context: block, injected: false });
-          pendingStop.delete(id);
-        } else if (id && !sessions.has(id)) {
-          sessions.set(id, { context: "", injected: false });
-        }
+        if (id && !sessions.has(id)) sessions.set(id, { context: "", injected: false });
         return output;
       },
       "tool.execute.before": async (input, output) => {
         const id = sessionID(input);
         const tool = toolFromHook(input, output);
-        const result = await publish(toGeneric("tool.before", id, workspace(input), {
+        await publish(toGeneric("tool.before", id, workspace(input), {
           tool,
           message: extractText(input),
         }));
-        if (!result) throw new Error("YABook: hook indisponível; ação bloqueada.");
-        if (decision(result) === "deny") throw new Error(reason(result));
         return output;
       },
       "tool.execute.after": async (input, output) => {

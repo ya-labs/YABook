@@ -40,3 +40,13 @@ test('painel sinaliza modo offline e necessidade de recarga por componente', () 
   assert.equal(items[2].description, 'Não verificado');
   assert.equal(items[0].description, 'Versão local mais recente');
 });
+
+test('pedido de reparo inclui o motivo higienizado da falha', () => {
+  class TreeItem { constructor(label) { this.label = label; } }
+  const vscode = { EventEmitter: class { constructor() { this.event = () => {}; } fire() {} }, TreeItem, ThemeIcon: class {},
+    TreeItemCollapsibleState: { None: 0, Collapsed: 1 } };
+  const storage = { get: (_, fallback) => fallback, update: async () => {} };
+  const tree = new SyncTree(vscode, () => ({ plugin: { status: 'erro', error: 'indisponivel', reason: 'FileNotFoundError: <…>/kilo' } }), storage);
+  assert.match(tree.repairPrompt('plugin'), /Código: indisponivel\. Motivo: FileNotFoundError: <…>\/kilo/);
+  assert.match(tree.getChildren()[0].tooltip, /FileNotFoundError/);
+});

@@ -28,6 +28,8 @@ Ele existe para reduzir improviso: pessoas e agentes de IA passam a seguir o mes
   skill.
 - [Plugin YABook](manual/guias/instalacao-plugin-yabook.md): instalação e hooks
   para agentes compatíveis.
+- [Só a memória](manual/guias/instalacao-memoria-yabook.md): plugin
+  `yabook-memoria`, sem o método e o Tasks.
 - [Memória YABook](manual/guias/memoria-yabook.md): curadoria, busca, Git,
   compartilhamento e mapa visual.
 

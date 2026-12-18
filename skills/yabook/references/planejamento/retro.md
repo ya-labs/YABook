@@ -21,8 +21,7 @@ Na raiz do YABook, sem opções, é a prévia. Com autorização de escrita,
 sobrescrever arquivos. O gerador usa a última marca, PRs integrados e
 `yabook metricas --json`. As avaliações ficam pendentes de revisão humana.
 
-O hook fornece contagens de atrito e regras bloqueadas/liberadas, sem conteúdo
-de contratos ou causa. O rascunho as lista para conferência humana e registra
+O hook fornece contagens de atrito, sem conteúdo de contratos ou causa. O rascunho as lista para conferência humana e registra
 duração e tokens estimados (caracteres ÷ 4). No JSON final, `propostas` contém
 só alternativas aprovadas; sua quantidade mede aceitação. Tokens da análise
 humana ficam nas métricas de sessão do Tasks.

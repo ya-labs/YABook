@@ -1,5 +1,6 @@
 """Contrato público do sync: curadoria explícita, persistência e retomada via CLI."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -49,8 +50,11 @@ class SyncCliTest(unittest.TestCase):
             return sync(self.vault)["curation"]
 
     def cli(self, *args):
+        config = self.root / "config.json"  # a CLI só grava na base configurada nesta máquina
+        write_json(config, dict(memory_root=str(self.vault.root)))
         result = subprocess.run([sys.executable, str(SCRIPTS / "yabook_memory.py"),
-            "--root", str(self.vault.root), *args], capture_output=True, text=True, encoding="utf-8")
+            "--root", str(self.vault.root), *args], capture_output=True, text=True, encoding="utf-8",
+            env=dict(os.environ, YABOOK_CONFIG=str(config)))
         return result, json.loads(result.stdout if result.returncode == 0 else result.stderr)
 
     def payload(self, plan):

@@ -56,30 +56,13 @@ class CaptureTest(unittest.TestCase):
         self.tasks.add("demanda", "Segunda", demanda="1002", coluna="pronto")
         capture.set_active(self.store, "s1", "projeto-9001")
 
-    def test_signal_without_card_registration_warns_once_on_next_prompt(self):
+    def test_decision_deadline_or_open_question_in_message_asks_nothing(self):
         task = self.tasks.add("tarefa", "Primeira", coluna="andamento")["id"]
         capture.set_active(self.store, "s1", task, self.cfg["tasks"])
-        signal = capture.prompt(self.cfg, "s1", WHEN, "Decidimos o escopo e o prazo da entrega")
-        self.assertIn("atualize a tarefa", signal)
-        session_path = capture._session_file(self.store, "s1")
-        saved = session_path.read_text(encoding="utf-8")
-        self.assertNotIn("Decidimos o escopo", saved)
-        self.assertIn(task, saved)
-        self.assertTrue(capture.finish_registration(self.cfg, "s1"))
-        notice = capture.prompt(self.cfg, "s1", WHEN + datetime.timedelta(minutes=30), "continuar")
-        self.assertIn("sem anotação/anexo", notice)
-        self.assertIn("@%s" % self.store.get(task)["data"]["numero"], notice)
-        self.assertNotIn("sem anotação/anexo", capture.prompt(
-            self.cfg, "s1", WHEN + datetime.timedelta(minutes=60), "continuar"))
-
-    def test_registration_on_signal_task_clears_followup_notice(self):
-        task = self.tasks.add("tarefa", "Primeira", coluna="andamento")["id"]
-        capture.set_active(self.store, "s1", task, self.cfg["tasks"])
-        capture.prompt(self.cfg, "s1", WHEN, "Decidimos o escopo da entrega")
-        self.assertTrue(capture.mark_registration(self.cfg, "s1", "@%s" % self.store.get(task)["data"]["numero"]))
-        self.assertFalse(capture.finish_registration(self.cfg, "s1"))
-        self.assertNotIn("sem anotação/anexo", capture.prompt(
-            self.cfg, "s1", WHEN + datetime.timedelta(minutes=30), "continuar"))
+        self.tasks.add("pergunta", "Qual filial vale para o limite de crédito por unidade")
+        text = "Decidimos o escopo e o prazo da entrega; vale a filial do limite de crédito por unidade"
+        self.assertEqual(capture.prompt(self.cfg, "s1", WHEN, text), "")
+        self.assertNotIn("registro_turno", capture._session_file(self.store, "s1").read_text(encoding="utf-8"))
 
     def test_work_request_switches_before_mark_and_preserves_other_sessions(self):
         self.focus_fixture()
@@ -416,7 +399,7 @@ class HookIntegrationTest(unittest.TestCase):
         (self.root / "quadro.yml").write_text("colunas: [", encoding="utf-8")
         hook.write_json(hook.config_path(), dict(tasks=dict(root=str(self.root))))
         result = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="oi"))
-        self.assertIn("Estado operacional", self.context(result))
+        self.assertEqual(result, {})  # falha do Tasks degrada em silêncio
         stats = (self.base / "hook-stats.jsonl").read_text(encoding="utf-8")
         self.assertIn('"tasks.prompt"', stats)
 

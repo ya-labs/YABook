@@ -5,14 +5,14 @@ Use quando a rota puder alterar Git local ou remoto.
 O pedido da pessoa autoriza mutações Git, seja `$yabook do <ação>` ou linguagem
 natural interpretada pelo contexto (“pode commitar”, “sobe e abre o PR”). Autoriza
 o objetivo, não um comando: inclui os passos necessários para cumpri-lo. Na
-dúvida sobre o pedido, pergunte. O hook só barra push forçado, push em branch
-protegida sem pedido, `gh pr merge --admin`, descarte de trabalho e troca de
-branch com worktree sujo; o pedido vale no repositório onde o comando roda. `$yabook dev` é o atalho de implementação da issue atual e não um
-gate exclusivo para editar arquivos.
+dúvida sobre o pedido, pergunte. O YABook não bloqueia comandos: sem pedido, não
+faça push forçado, push em branch protegida, `gh pr merge --admin`, descarte de
+trabalho nem troca de branch com worktree sujo. `$yabook dev` é o atalho de
+implementação da issue atual e não um gate exclusivo para editar arquivos.
 
 Com ativação explícita de `auto`, o objetivo delegado autoriza seus pré-requisitos, branches e commits,
-sem aprovação de checkpoints. O hook não barra nada em `auto`: push, `--admin`
-e branch protegida entram no objetivo sem pedido separado. Preserve trabalho existente e respeite
+sem aprovação de checkpoints: push, `--admin` e branch protegida entram no
+objetivo sem pedido separado. Preserve trabalho existente e respeite
 permissões do ambiente. Não infira ativação nem ampliação do objetivo.
 
 Exemplos de mutações:
@@ -48,7 +48,7 @@ git push
 - `do rebase` não autoriza push, PR, merge, release ou resolução silenciosa de
   conflitos de conteúdo.
 - `do merge` pode cumprir pré-requisitos do PR e integrar após as validações.
-- Fora de `auto`, merge exige pedido explícito; o hook não confere, a regra é sua.
+- Fora de `auto`, merge exige pedido explícito.
 - `bypass` não substitui `do`.
 - `do commit` de ajuste autorizado via `bypass` não volta a exigir issue ou
   branch própria; valide assunto e corpo documentado e registre a exceção.
@@ -65,6 +65,5 @@ Antes de `do issue`, `do branch`, `do commit` ou `do pr`, carregue e aplique
 divergente do contexto confirmado, interrompa antes da mutação. Não reescreva
 decisões de conteúdo para fazer o artefato passar na validação.
 
-
-O comando [travas](travas.md) ajusta para todos os repositórios da pessoa as exigências do
-processo, com uma escolha persistente da pessoa.
+Bloqueio de verdade, se a pessoa quiser, fica fora do YABook: proteção de branch
+no GitHub e regras `deny`/`ask` do Claude Code (manual de uso, "Proteções opcionais").

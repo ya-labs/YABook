@@ -52,7 +52,7 @@ Além do tamanho, valide:
 - intenção equivalente mantém a mesma rota;
 - aliases e encadeamentos continuam funcionando;
 - `do` nunca é inferido;
-- as travas Git/GitHub permanecem;
+- as regras de Git/GitHub permanecem;
 - `mode: auto` explícito dispensa confirmações do método no objetivo delegado;
   preserve limites de publicação, trabalho existente e permissões do ambiente.
 - contexto aumenta somente quando falta evidência;

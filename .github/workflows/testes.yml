@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # PR só de documentação não roda a suíte; Markdown de skills/ conta como código (orçamento de contexto).
+  # PR só de documentação não roda a suíte; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
   mudancas:
     name: Mudanças de código
     runs-on: ubuntu-latest
@@ -40,10 +40,10 @@ jobs:
           scripts=false
           while IFS= read -r arquivo; do
             case "$arquivo" in
-              skills/yabook/scripts/*) scripts=true ;;
+              skills/yabook/scripts/*|plugins/*.py) scripts=true ;;
             esac
             case "$arquivo" in
-              skills/*|.github/*) codigo=true ;;
+              skills/*|plugins/*|.github/*) codigo=true ;;
               manual/*|produto/*|*.md) ;;
               *) codigo=true ;;
             esac

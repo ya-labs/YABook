@@ -1,8 +1,9 @@
 {
   "name": "yabook",
-  "version": "0.39.0",
+  "version": "0.43.1",
   "description": "Método YA LABS e memória própria rastreável para agentes de desenvolvimento.",
   "skills": "./skills/",
+  "hooks": "./hooks/claude.json",
   "author": {
     "name": "YA LABS"
   }
