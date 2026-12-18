@@ -867,8 +867,8 @@ retire[0].events.click();
                 dict(id="d", nome="sem-card.md", local=False, tamanho=10, tarefa="sumiu", disponivel=True)],
         links=[dict(url="https://exemplo.com/guia", nome="Guia", tarefa="aberta"), dict(url="javascript:alert(1)", tarefa="fechada")],
         anotacoes=[dict(numero=1, titulo="Plano", texto="Validar por lote", tarefa="aberta")])
-    MATERIAL_CARDS = [dict(id="aberta", numero=7, titulo="Preparar carga", papel="ativo", atualizada="2026-12-02T10:00:00-03:00"),
-                      dict(id="fechada", numero=8, titulo="Revisar margem", papel="concluido", atualizada="2026-12-12T10:00:00-03:00")]
+    MATERIAL_CARDS = [dict(id="aberta", numero=7, titulo="Preparar carga", papel="ativo", maquina="trabalho", atualizada="2026-12-02T10:00:00-03:00"),
+                      dict(id="fechada", numero=8, titulo="Revisar margem", papel="concluido", maquina="casa", atualizada="2026-12-12T10:00:00-03:00")]
 
     def test_materials_search_and_filters_use_the_content_and_the_card(self):
         names = lambda tab, **options: self.evaluate(
@@ -876,12 +876,20 @@ retire[0].events.click();
             dict(dados=self.MATERIALS, cards=self.MATERIAL_CARDS))
         self.assertEqual(names("anexos"), ["regra.md", "casa.md", "antigo.md"])  # mais recente primeiro; sem card, fica fora
         self.assertEqual(names("anexos", abertos=True), ["casa.md", "antigo.md"])
-        for place, expected in (("confidencial", ["regra.md", "casa.md"]), ("compartilhado", ["antigo.md"]),
-                                ("sem-documento", ["casa.md"]), ("fora", ["casa.md"])):
-            self.assertEqual(names("anexos", local=place), expected, place)
+        # Geral: compartilhados e documentos gerais; o confidencial sem documento geral fica fora.
+        self.assertEqual(names("anexos", sigilo="confidencial"), ["regra.md", "casa.md"])
+        self.assertEqual(names("anexos", sigilo="geral"), ["regra.md", "antigo.md"])
+        # Máquina: a do anexo vence a do card, e o filtro vale nas três abas.
+        self.assertEqual(names("anexos", maquina="casa"), ["regra.md", "casa.md"])
+        self.assertEqual(names("anexos", maquina="trabalho"), ["antigo.md"])
+        self.assertEqual(names("anexos", maquina="casa", sigilo="geral"), ["regra.md"])
+        self.assertEqual(names("links", maquina="trabalho"), ["Guia"])
+        self.assertEqual(names("anotacoes", maquina="casa"), [])
+        self.assertEqual(self.evaluate("materialMachines(tasks.dados, tasks.cards)",
+                                       dict(dados=self.MATERIALS, cards=self.MATERIAL_CARDS)), ["casa", "trabalho"])
         self.assertEqual(names("anexos", busca=" explica A "), ["regra.md"])
         self.assertEqual(names("anexos", busca="@7"), ["casa.md", "antigo.md"])
-        self.assertEqual(names("links", local="fora"), ["javascript:alert(1)", "Guia"])  # filtro de local é só dos anexos
+        self.assertEqual(names("links", sigilo="confidencial"), ["javascript:alert(1)", "Guia"])  # confidencialidade é só dos anexos
         self.assertEqual(names("anotacoes", busca="por lote"), ["Plano"])
         self.assertEqual(names("anotacoes", busca="nada disso"), [])
 
@@ -903,15 +911,16 @@ vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),ctx);
 vm.runInContext('app.estado={hoje:"2026-12-12"}; globalThis.abertos=[]; openTask=id=>abertos.push(id); openPreview=(lista,i)=>abertos.push([lista.map(e=>e.nome), i]);',ctx);
 const [dados, cards] = JSON.parse(process.argv[2]);
 const flatten = n => [n, ...(n.childNodes || []).flatMap(flatten)];
-const rows = tab => { const list = vm.runInContext("(tab, dados, cards) => materialList(tab, materialItems(tab, dados, cards))", ctx)(tab, dados, cards); return list.map(flatten); };
+const rows = (tab, filtros) => { const list = vm.runInContext("(tab, dados, cards, f) => materialList(tab, materialItems(tab, dados, cards, f))", ctx)(tab, dados, cards, filtros); return list.map(flatten); };
 const find = (row, tag) => row.filter(n => n.tag === tag);
 const anexos = rows("anexos"), links = rows("links"), [nota] = rows("anotacoes");
 const labels = row => find(row, "button").map(b => b.textContent);
+const geral = rows("anexos", {sigilo: "geral"});
 find(anexos[2], "button").find(b => b.textContent === "Visualizar").events.click();
 find(anexos[0], "button").find(b => b.textContent.startsWith("@")).events.click();
 const details = find(nota, "details")[0], before = details.textContent;
 details.open = true; details.events.toggle({target: details});
-process.stdout.write(JSON.stringify({anexos: anexos.map(labels), casa: anexos[1][0].textContent, regra: anexos[0][0].textContent,
+process.stdout.write(JSON.stringify({anexos: anexos.map(labels), geral: geral.map(labels), resumo: geral[0][0].textContent, casa: anexos[1][0].textContent, regra: anexos[0][0].textContent,
   links: links.map(r => find(r, "a").map(a => a.href)), before, after: details.textContent,
   reaberta: "open" in find(rows("anotacoes")[0], "details")[0], abertos: vm.runInContext("abertos", ctx)}));
 """
@@ -921,6 +930,8 @@ process.stdout.write(JSON.stringify({anexos: anexos.map(labels), casa: anexos[1]
         actual = json.loads(result.stdout)
         self.assertEqual(actual["anexos"], [["Visualizar", "Baixar", "@8 · Revisar margem"], ["@7 · Preparar carga"],
                                             ["Visualizar", "Baixar", "@7 · Preparar carga"]])
+        self.assertEqual(actual["geral"], [["@8 · Revisar margem"], ["Visualizar", "Baixar", "@7 · Preparar carga"]])
+        self.assertIn("documento geral do anexo confidencialDocumento geral · InternaExplica a margem", actual["resumo"])
         self.assertIn("só na máquina casa", actual["casa"])
         self.assertIn("Documento geral · InternaExplica a margem", actual["regra"])
         self.assertEqual(actual["links"], [[], ["https://exemplo.com/guia"]])
