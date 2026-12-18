@@ -81,11 +81,14 @@ artefato final da issue.
 Para criar ou validar, confira Project, campos e itens equivalentes reais. A
 criação com `do issue` valida o contrato antes de manter seu fluxo operacional.
 Após criar, verifique responsável, Project, status e Size conforme `contratos.md`.
-Com Tasks configurado, confirme a tarefa vinculada independentemente da ferramenta
-de criação; se ausente, rode `task issue --criar --ref dono/repo#n` após preencher
-o Project. Confira o Size copiado e reporte falhas como pendências explícitas.
-O hook de criação reconhece `gh issue create`; integrações externas podem não
-emitir evento de shell e exigem essa verificação explícita.
+Com Tasks configurado, crie no GitHub por
+`task issue criar --titulo <t> --corpo <arquivo.md> --size <n> [--label <l>] [--pai @N] [--tarefa @N] [--responsavel <login>]`:
+issue, Project, Size, Status, sub-issue e card num comando. Ele não passa pelo hook:
+informe o épico em `--pai` e a tarefa de origem em `--tarefa`. Com `pendencias` na
+resposta, rode o comando de `completar`; não crie outra issue. Confirme a tarefa
+vinculada independentemente da ferramenta de criação e reporte falhas como pendências
+explícitas. Para issue já criada, use `task issue criar --ref dono/repo#n --size <n>`
+ou, só para o card, `task issue --criar --ref dono/repo#n`.
 Preparar a branch avança a mesma tarefa.
 
 ## Tarefa de origem

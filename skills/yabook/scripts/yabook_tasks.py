@@ -25,6 +25,26 @@ def open_store(config_path):
     return TaskStore(cfg["root"], cfg.get("terms")), cfg
 
 
+def new_issue(args, store, cfg, issueflow):
+    from tasks_runtime import issue_new
+    from tasks_runtime.description import measure_missing
+    from yabook_hook import record_stats
+    if args.fase or args.pr or args.criar or args.size_da_issue:
+        raise ValueError("Use issue criar sem --fase, --pr, --criar nem --size-da-issue")
+    try:
+        body = Path(args.corpo).read_text(encoding="utf-8") if args.corpo else None
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError("Não foi possível ler o arquivo de --corpo: " + args.corpo) from error
+    labels = [label.strip() for value in args.label for label in value.split(",") if label.strip()]
+    result = issue_new.create(store, cfg, args.repo_dir, title=args.titulo, body=body, labels=labels, size=args.size,
+                              parent=args.pai, task=args.tarefa, repo=args.repo, project=args.projeto, status=args.status,
+                              assignee=args.responsavel, ref=args.ref,
+                              register=lambda _store, _cfg, ref: register_issue_with_size_retry(args, store, cfg, issueflow, ref))
+    if body:  # mesma contagem que o hook faz em gh issue create
+        record_stats("IssueCriada", 0, result="ok", correcao="bug" in labels, medir=not measure_missing(body))
+    return result
+
+
 def register_issue_with_size_retry(args, store, cfg, issueflow, ref):
     """A criação pela CLI só declara conclusão depois que o Size aparece no card."""
     source = "cli_issue_create"
@@ -282,7 +302,19 @@ def build_parser():
     board.add_argument("--serve", action="store_true", help="Serve em 127.0.0.1 até Ctrl+C")
     board.add_argument("--port", type=int, help="Porta; padrão `tasks.port` ou 8765")
     board.add_argument("--output", help="Arquivo ou pasta da cópia estática somente leitura")
-    flow = sub.add_parser("issue", help="Avança a tarefa da issue: inicio, revisao ou integrado")
+    flow = sub.add_parser("issue", help="Cria a issue no Project (criar) ou avança a tarefa dela: inicio, revisao ou integrado")
+    flow.add_argument("acao", nargs="?", choices=["criar"],
+                      help="Cria a issue no GitHub com Project, Size, Status, sub-issue e card; com --ref, completa uma existente")
+    flow.add_argument("--titulo")
+    flow.add_argument("--corpo", help="Arquivo Markdown com a descrição da issue")
+    flow.add_argument("--label", action="append", default=[], help="Label oficial; repita para mais de uma")
+    flow.add_argument("--size", type=int, choices=range(1, 6))
+    flow.add_argument("--pai", help="Épico ou história: @n ou dono/repo#n")
+    flow.add_argument("--tarefa", help="Tarefa aberta sem issue que recebe esta issue, em vez de um card novo")
+    flow.add_argument("--repo", help="dono/nome; padrão: remoto origin")
+    flow.add_argument("--projeto", help="Id do Project; padrão: project_id de .yabook/issue-project.json")
+    flow.add_argument("--status", help="Opção de Status; padrão: a coluna de entrada, ou a de épicos com a label epic")
+    flow.add_argument("--responsavel", help="Login do GitHub")
     flow.add_argument("--ref", help="dono/repo#n ou URL da issue do Gitea; padrão: branch atual e remoto origin")
     flow.add_argument("--gitea-estado", choices=["backlog", "andamento", "testes", "concluido"])
     flow.add_argument("--gitea-size", type=int, choices=range(1, 6))
@@ -708,6 +740,11 @@ def run(args):
                             schedule_sync=partial(schedule, cfg, args.config))
     if args.command == "issue":
         from tasks_runtime import issueflow
+        if args.acao == "criar":
+            return new_issue(args, store, cfg, issueflow)
+        if any((args.titulo, args.corpo, args.label, args.size, args.pai, args.tarefa, args.repo, args.projeto,
+                args.status, args.responsavel)):
+            raise ValueError("Título, corpo, label, size, pai, tarefa, repo, projeto, status e responsável são de task issue criar")
         if (args.fator_size or args.motivo_size is not None) and args.fase != "inicio":
             raise ValueError("Informe fatores do Size na fase início")
         if args.cobertura_size and (args.fase != "integrado" and not (args.pr and not args.fase)
