@@ -547,6 +547,13 @@ def resume_text(store, data, rounds=5, per_conversation=6, conversations=2):
         if value:
             lines.append("- %s: %s" % (label, value))
     lines.append("- Tarefa no YABook Tasks: `%s` (`task retomar %s` traz o mesmo contexto)" % (data["id"], head.strip() or data["id"]))
+    documents = data.get("documentos_gerais") or []
+    if documents:
+        from . import general_docs
+        names = {item["id"]: item["nome"] for item in data.get("anexos", [])}
+        lines += ["", "## Documentos gerais dos anexos confidenciais"]
+        for document in documents:
+            lines += ["", "#" * 2 + general_docs.markdown(document, names.get(document["anexo"])).rstrip()]
     if context["rodadas"]:
         lines += ["", "## Rodadas recentes", ""]
         for item in reversed(context["rodadas"]):

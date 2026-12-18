@@ -9,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from urllib.parse import urlsplit
 
+from . import general_docs
 from .precommit_hook import find_terms
 
 MAX_FILE = 1_000_000
@@ -104,6 +105,7 @@ def validate(data):
                                   or not 1 <= len(item["maquina"]) <= 60):
             raise ValueError("Máquina do anexo inválida")
         seen.add(key)
+    general_docs.validate(data.get(general_docs.FIELD, []))
 
 
 def available(store, cfg, identifier, item):
@@ -173,6 +175,7 @@ def prepare(store, cfg, task, operations, uploads):
     seq = current.get("anotacoes_seq", 0)
     notes = {note["numero"]: note for note in current.get("anotacoes", [])}
     items = {item["id"]: item for item in current.get("anexos", [])}
+    documents = {item["anexo"]: item for item in current.get(general_docs.FIELD, [])}
     fields, blobs = {}, {}
     for op in operations:
         if not isinstance(op, dict):
@@ -196,6 +199,8 @@ def prepare(store, cfg, task, operations, uploads):
     # Anexo novo (sem `acao`), `editar` (nome e/ou conteúdo, mesma extensão) ou `excluir`, por id.
     # O id é o hash de nome, armazenamento e conteúdo: editar gera id e arquivo novos e o antigo
     # entra em `blobs` com valor None, para ser removido só depois de gravar a tarefa.
+    # `documento` cria ou altera o documento geral do anexo local (None retira), e não exige o original;
+    # `excluir-documento` retira pelo id do documento, inclusive o que ficou sem anexo.
     order = list(items)
     for upload in uploads:
         if not isinstance(upload, dict):
@@ -207,12 +212,22 @@ def prepare(store, cfg, task, operations, uploads):
             local, name = upload["local"], _name(upload.get("nome"))
             raw = _content(store, name, local, upload.get("base64"))
             old = None
+        elif action == "excluir-documento":
+            key = next((key for key, item in documents.items() if item["id"] == upload.get("documento")), None)
+            if key is None:
+                raise ValueError("Operação refere-se a um documento geral inexistente")
+            del documents[key]
+            continue
         elif action in ("editar", "excluir"):
             old = items.get(upload.get("id")) if isinstance(upload.get("id"), str) else None
             if old is None:
                 raise ValueError("Operação refere-se a um anexo inexistente")
+            if action == "editar" and "documento" in upload and upload.get("nome") is None and upload.get("base64") is None:
+                _document(store, cfg, current["id"], documents, upload["documento"], old)
+                continue
             blobs[blob_path(store, cfg, current["id"], old)] = None
             del items[old["id"]]
+            document = documents.pop(old["id"], None)
             if action == "excluir":
                 continue
             local = old["local"]
@@ -237,6 +252,10 @@ def prepare(store, cfg, task, operations, uploads):
         if old is not None and key == old["id"]:
             items[key] = old
             blobs.pop(blob_path(store, cfg, current["id"], old))
+            if document:
+                documents[key] = document
+            if "documento" in upload:
+                _document(store, cfg, current["id"], documents, upload["documento"], old, raw)
             continue
         item = dict(id=key, nome=name, local=local, tamanho=len(raw),
                     alterado_em=datetime.now(SAO_PAULO).isoformat(timespec="seconds"))
@@ -249,13 +268,40 @@ def prepare(store, cfg, task, operations, uploads):
         else:
             order.append(key)
         blobs[path] = raw
+        if old is not None and document:
+            documents[key] = dict(document, anexo=key)
+        if "documento" in upload:
+            _document(store, cfg, current["id"], documents, upload["documento"], item, raw)
 
     if operations:
         fields.update(anotacoes=list(notes.values()), anotacoes_seq=seq)
     if uploads:
         fields["anexos"] = [items[key] for key in order if key in items]
+        if documents or current.get(general_docs.FIELD):
+            fields[general_docs.FIELD] = list(documents.values())
     validate(dict(current, **fields))
     return fields, blobs
+
+
+def _document(store, cfg, identifier, documents, payload, item, raw=None):
+    """Aplica em `documents` o documento geral de um anexo, comparando com o original quando ele está aqui."""
+    if payload is None:
+        documents.pop(item["id"], None)
+        return
+    previous = documents.get(item["id"])
+    wanted = payload.get("id") if isinstance(payload, dict) else None
+    if wanted and (previous is None or wanted != previous["id"]):
+        orphan = next((key for key, entry in documents.items() if entry["id"] == wanted), None)
+        if previous is not None or orphan is None:
+            raise ValueError("Documento geral inexistente ou anexo já vinculado a outro documento")
+        previous = documents[orphan]
+    if raw is None and item["local"] and available(store, cfg, identifier, item):
+        raw = blob_path(store, cfg, identifier, item).read_bytes()
+    original = raw.decode("utf-8-sig", "replace") if raw and Path(item["nome"]).suffix.lower() in TEXT_EXTENSIONS else None
+    document = general_docs.build(store, cfg, payload, item, previous, original)
+    if previous:
+        del documents[previous["anexo"]]
+    documents[item["id"]] = document
 
 
 def _content(store, name, local, encoded):
