@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Hook do plugin yabook-memoria: aviso curto no início da sessão (#843), envio da memória em segundo plano
-e pista da base quando uma ferramenta falha (#848).
+"""Hook do plugin yabook-memoria (#843): aviso curto no início da sessão e envio da memória em segundo plano.
 
-Nunca barra, altera nem repete nada e sai sempre com código 0. Com o plugin yabook ligado, início e fim
-ficam em silêncio e não gravam nada, porque ele já faz o mesmo; a pista na falha só existe aqui.
+Nunca barra nada e sai sempre com código 0. Com o plugin yabook ligado fica em silêncio e não grava
+nada, porque ele já faz o mesmo. Cada evento tem seu tratador em HANDLERS; na falha de ferramenta entrega
+a solução gravada para o mesmo erro (#848).
 """
-import hashlib
 import json
 import os
-import re
 import sys
 import time
 from collections import Counter
@@ -17,14 +15,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 BUDGET = 1600  # caracteres do aviso inicial, cerca de 400 tokens
-CLUES = 2  # pistas por falha
-CLUE_MIN = 6  # força mínima da pista na falha, calibrada com falhas reais (#848)
-CLUE_CHARS = 220
-ERROR_LINE = re.compile(r"error|erro|fail|falh|exception|not found|não |nao |denied|negad|refused|recus|cannot|"
-                        r"can't|unable|invalid|inválid|fatal|abort|missing|ausente|timed? ?out", re.I)
-SESSIONS = "memoria-sessoes"  # estado local da pista na falha; o do plugin yabook fica em `sessions`
-SESSION_DAYS = 7
-QUIET = ("SessionStart", "Stop")  # com o plugin yabook ligado, só a pista na falha continua
 KINDS = dict(knowledge="conhecimento", procedure="procedimentos", preference="preferências", profile="perfil")
 
 
@@ -117,68 +107,10 @@ def stop(event, cfg, project):
         send(cfg)
 
 
-def failure_query(tool, tool_input, error):
-    """Consulta da falha: nomes técnicos do comando (o script com defeito registrado) e as últimas linhas
-    que parecem erro; sem elas, a última linha da saída."""
-    from memory_runtime.search import identifiers
-    lines = [line.strip() for line in str(error or "").splitlines()
-             if line.strip() and not re.fullmatch(r"Exit code \d+", line.strip())]
-    picked = ([line for line in lines if ERROR_LINE.search(line)] or lines)[-2:]
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    names = identifiers(command)[:3] if isinstance(command, str) else [tool] if tool.startswith("mcp__") else []
-    return " ".join(names + [line[:160] for line in picked]).strip()
-
-
-def session_file(session):
-    folder = config_path().parent / SESSIONS
-    path = folder / (hashlib.sha256(str(session).encode("utf-8")).hexdigest()[:24] + ".json")
-    if not path.exists() and folder.is_dir():  # sessão nova limpa as antigas
-        for old in folder.glob("*.json"):
-            try:
-                if time.time() - old.stat().st_mtime > SESSION_DAYS * 86400:
-                    old.unlink()
-            except OSError:
-                pass
-    return path
-
-
-def clues(cfg, project, query, delivered=None):
-    """Busca da falha com as opções da pista; devolve o resultado do `retrieve` com a força."""
-    from memory_runtime.core import Vault, project_scope
-    from memory_runtime.retrieval import retrieve
-    scope = project_scope(cfg, str(repository_root(project))) or []
-    return retrieve(Vault(Path(cfg["memory_root"]).expanduser()), query, [["Pessoa"]] + ([scope] if scope else []),
-                    budget=2500, excerpt=CLUE_CHARS, other=2, floor=3, delivered=delivered)
-
-
 def failure(event, cfg, project):
-    """Até duas pistas fortes sobre a falha, uma vez por sessão; nunca o texto do erro na métrica."""
-    if event.get("is_interrupt") or not cfg.get("memory_root"):
-        return None
-    query = failure_query(str(event.get("tool_name") or ""), event.get("tool_input"), event.get("error"))
-    if not query:
-        return None
-    from memory_runtime.retrieval import delivered_levels
-    path = session_file(event.get("session_id"))
-    state = read(path)
-    result = clues(cfg, project, query, state.get("delivered"))
-    items = result["knowledge"][:CLUES] if result["strength"] >= CLUE_MIN else []
-    details = dict(forca=result["strength"], ids=[item["id"] for item in items])
-    if not items:
-        return None, details
-    delivered = state.get("delivered") or {}
-    for identifier, levels in delivered_levels(dict(knowledge=items)).items():
-        delivered[identifier] = sorted(set(delivered.get(identifier, [])) | levels)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(dict(delivered=delivered)), encoding="utf-8")
-    except OSError:
-        pass
-    lines = ["Memória YABook sobre esta falha (confirme as condições antes de aplicar):"]
-    for item in items:
-        advice = item.get("application") or item.get("content") or ""
-        lines.append("- %s: %s (id %s)" % (item.get("title", ""), advice, item["id"]))
-    return "\n".join(lines), details
+    """Solução gravada para o mesmo erro; o módulo é o mesmo do plugin yabook."""
+    from memory_runtime.errors import on_failure
+    return on_failure(cfg, config_path().parent, dict(event, cwd=event.get("cwd") or str(project)))
 
 
 HANDLERS = dict(SessionStart=start, Stop=stop, PostToolUseFailure=failure)
@@ -206,14 +138,14 @@ def main():
         return
     name = event.get("hook_event_name")
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd())
-    if name not in HANDLERS or name in QUIET and yabook_active(project):
+    if name not in HANDLERS or yabook_active(project):
         return
     try:
         result = HANDLERS[name](event, read(config_path()), project)
     except Exception as error:  # memória indisponível não atrapalha a sessão
-        record(name, 0, started, result="erro", error=type(error).__name__)
+        record(name, 0, started, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return
-    text, details = result if isinstance(result, tuple) else (result, {})
+    text, details = result if isinstance(result, tuple) else (result, {})  # detalhes nunca levam o texto do erro
     if text:
         print(json.dumps(dict(hookSpecificOutput=dict(hookEventName=name, additionalContext=text)), ensure_ascii=False))
     record(name, len(text or ""), started, **details)

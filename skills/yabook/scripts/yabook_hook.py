@@ -1187,8 +1187,22 @@ def follow_project(state, event, root):
     return state
 
 
+def failure_clue(event):
+    """Falha de ferramenta (#848): guarda o trecho do erro e entrega só a solução gravada para o mesmo trecho.
+    Sem Git nem estado da sessão do hook: roda a cada falha e não pode atrasar o agente."""
+    from memory_runtime.errors import on_failure
+    try:
+        text, details = on_failure(config(), config_path().parent, event)
+    except Exception as error:  # memória indisponível não atrapalha a ferramenta
+        text, details = "", dict(result="erro", error=type(error).__name__)
+    record_stats("PostToolUseFailure", len(text), **details)
+    return context("PostToolUseFailure", text) if text else {}
+
+
 def run(event):
     event_name = event["hook_event_name"]
+    if event_name == "PostToolUseFailure":
+        return failure_clue(event)
     if event_name == "UserPromptSubmit":
         prompt = own_prompt(event.get("prompt"))
         if not prompt and (event.get("prompt") or "").strip():

@@ -6,7 +6,7 @@ from .core import digest, project_scope, read_json, write_json
 from .gitstore import apply_and_publish, clean, git, pending_automatic
 
 
-TRIGGERS = ("agent", "issue", "dev", "pr", "hook", "user", "retrieval")
+TRIGGERS = ("agent", "issue", "dev", "pr", "hook", "user", "retrieval", "error")
 SEARCH_TERMS = ("triggers", "aliases", "keywords")
 SUBJECT_FIELDS = ("title",) + SEARCH_TERMS
 # Parcela de termos em comum (Jaccard) a partir da qual o registro novo repete um existente. Numa base
@@ -39,7 +39,9 @@ def set_policy(config_path, root, mode):
 
 ACTORS = {"claude-code": "claude", "claude_code": "claude", "openai-codex": "codex"}
 # Mudança só nesses campos não altera o sentido do registro: o resumo do grupo continua válido.
-NON_SEMANTIC = SEARCH_TERMS + ("evidence", "last_verified", "provenance")
+# `errors` guarda o trecho do erro que o registro resolve (#848): também não muda o sentido.
+ENRICHMENT = SEARCH_TERMS + ("errors",)
+NON_SEMANTIC = ENRICHMENT + ("evidence", "last_verified", "provenance")
 
 
 def group_updates(snapshot, changes):
@@ -149,7 +151,7 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
         changes.append(change)
         # Só termos de busca mudaram: enriquecimento não altera fato, estado nem preferência.
         enrichment = previous is not None and not change.get("delete") and {
-            k for k in set(previous) | set(value) if k not in ignored and previous.get(k) != value.get(k)} <= set(SEARCH_TERMS)
+            k for k in set(previous) | set(value) if k not in ignored and previous.get(k) != value.get(k)} <= set(ENRICHMENT)
         if change.get("delete"):
             reasons.append("Exclusão definitiva exige revisão")
             continue
@@ -158,8 +160,11 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
             raise ValueError("Conhecimento/procedimento precisa de triggers com o sintoma como a pessoa o "
                              "descreveria (ex.: \"checklist não chega no supervisor\"): " + identifier)
         personal = collection == "records" and value.get("kind") in ("profile", "preference")
+        # Só o trecho do erro (#848): a solução vale onde o erro aparecer, inclusive fora do projeto atual.
+        error_only = enrichment and {k for k in set(previous) | set(value)
+                                     if k not in ignored and previous.get(k) != value.get(k)} == {"errors"}
         if enrichment:
-            if not personal and (not scope or value.get("scope", [])[:len(scope)] != scope):
+            if not personal and not error_only and (not scope or value.get("scope", [])[:len(scope)] != scope):
                 reasons.append("Conhecimento fora do projeto configurado exige revisão")
             continue
         origin = value.get("origin", previous.get("origin", {}) if previous else {})
@@ -283,6 +288,53 @@ def learn_triggers(vault, identifier, phrases, actor, config_path, workspace):
     except OSError:
         pass
     return result
+
+
+def learn_errors(vault, identifier, texts, actor, config_path, workspace, normalized=False):
+    """Acrescenta ao registro o trecho do erro que ele resolve (#848); a pista só sai com trecho igual."""
+    from .errors import MAX_PER_RECORD, MIN_CHARS, normalize_line, with_error
+    texts = [text if normalized else normalize_line(text) for text in texts if isinstance(text, str)]
+    if not 1 <= len(texts) <= MAX_PER_RECORD or any(len(text) < MIN_CHARS for text in texts):
+        raise ValueError("Informe de 1 a %d trechos de erro com pelo menos %d caracteres úteis"
+                         % (MAX_PER_RECORD, MIN_CHARS))
+    current = vault.snapshot()["records"].get(identifier)
+    if current is None:
+        raise ValueError("Registro inexistente: " + identifier)
+    value = {k: v for k, v in current.items() if k not in ("id", "revision", "origin")}
+    for text in texts:
+        value = with_error(value, text) or value
+    if value.get("errors") == current.get("errors"):
+        return dict(status="unchanged")
+    payload = {"learning": {"source": "development", "conflicts": [], "trigger": "error"},
+               "assessment": {"verdict": "update", "reason": "Registro resolve um erro de ferramenta.",
+                              "utility": "Entregar a solução quando o mesmo erro se repetir.",
+                              "application": "Pista na falha da ferramenta.",
+                              "evidence_status": "Somente trecho do erro acrescentado; fato e evidências inalterados."},
+               "changes": [{"collection": "records", "id": identifier, "value": value}]}
+    return learn(vault, payload, actor, config_path, workspace)
+
+
+def attach_recent_failure(vault, payload, result, actor, config_path, workspace):
+    """Depois de um learn aplicado, anexa a falha recente do projeto aos registros de conhecimento do lote."""
+    if result.get("status") != "memory_updated":
+        return result
+    targets = [change["id"] for change in payload.get("changes", []) if change.get("collection") == "records"
+               and not change.get("delete") and change.get("value", {}).get("kind", "knowledge") in ("knowledge", "procedure")
+               and change.get("value", {}).get("state", "confirmed") == "confirmed"]
+    if not targets:
+        return result
+    from .errors import take_failure
+    text = take_failure(Path(config_path).expanduser().parent, workspace)
+    if not text:
+        return result
+    attached = []
+    for identifier in targets:
+        try:
+            if learn_errors(vault, identifier, [text], actor, config_path, workspace, normalized=True).get("status") == "memory_updated":
+                attached.append(identifier)
+        except (OSError, ValueError):
+            pass  # o lote principal já foi aplicado; o trecho é complemento
+    return dict(result, erro_anexado=attached) if attached else result
 
 
 def recent(vault, limit=10):

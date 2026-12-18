@@ -22,7 +22,7 @@ def _stats_path():
     return _config_path().parent / "hook-stats.jsonl"
 
 
-# Gravam na base indicada por --root. learn, learn-triggers e learning-policy conferem a base pela política;
+# Gravam na base indicada por --root. learn, learn-triggers, learn-errors e learning-policy conferem a base pela política;
 # bootstrap só cria base nova e já recusa pasta com conteúdo.
 BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "sync-apply", "source-add", "clean-done",
                "vectors-import", "casos-aprovar", "casos-descartar"}
@@ -77,6 +77,12 @@ def main():
     triggers.add_argument("--actor", required=True)
     triggers.add_argument("--workspace", default=os.getcwd())
     triggers.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+    errors = sub.add_parser("learn-errors", help="Acrescenta o trecho do erro que o registro resolve (#848)")
+    errors.add_argument("--id", required=True)
+    errors.add_argument("--error", action="append", required=True)
+    errors.add_argument("--actor", required=True)
+    errors.add_argument("--workspace", default=os.getcwd())
+    errors.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
     policy = sub.add_parser("learning-policy")
     policy.add_argument("--mode", required=True, choices=["automatic", "manual"])
     policy.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
@@ -311,13 +317,19 @@ def main():
     elif args.command == "bootstrap":
         result = vault.bootstrap(args.owner)
     elif args.command == "learn":
-        from memory_runtime.learning import learn
-        result = learn(vault, read_json(args.input), args.actor, args.config, args.workspace)
+        from memory_runtime.learning import attach_recent_failure, learn
+        payload = read_json(args.input)
+        result = learn(vault, payload, args.actor, args.config, args.workspace)
+        # Conhecimento gravado logo após uma falha no projeto leva o trecho do erro (#848).
+        result = attach_recent_failure(vault, payload, result, args.actor, args.config, args.workspace)
     elif args.command == "discard":
         result = vault.discard(args.id)
     elif args.command == "learn-triggers":
         from memory_runtime.learning import learn_triggers
         result = learn_triggers(vault, args.id, args.phrase, args.actor, args.config, args.workspace)
+    elif args.command == "learn-errors":
+        from memory_runtime.learning import learn_errors
+        result = learn_errors(vault, args.id, args.error, args.actor, args.config, args.workspace)
     elif args.command == "learning-policy":
         from memory_runtime.learning import set_policy
         result = set_policy(args.config, vault.root, args.mode)
