@@ -801,6 +801,62 @@ process.stdout.write(JSON.stringify(result));
             ligado=["trabalho", "1", ""], desligado=["", "0", "epico", ""], semAnterior=["trabalho", "0", ""],
             falhou=[False, ["Antigo", "esperando"]], excluido=["Antigo"], corrompido=0))
 
+    def test_general_document_is_readable_without_the_original_and_reviewed_in_the_draft(self):
+        script = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+class Element {
+  constructor(tag, text = "") { this.tag = tag; this.text = text; this.childNodes = []; this.events = {}; this.style = {}; this.classList = {add(){}, remove(){}, toggle(){}}; }
+  setAttribute(k, v) { this[k] = v; }
+  addEventListener(k, v) { this.events[k] = v; }
+  append(...n) { this.childNodes.push(...n); }
+  replaceChildren(...n) { this.childNodes = n.flat(); }
+  get textContent() { return this.text + this.childNodes.map(n => n.textContent).join(""); }
+}
+const ctx = vm.createContext({Node:Element, Blob, window:{addEventListener(){}},
+  document:{querySelector(){return null;}, addEventListener(){}, createElement(t){return new Element(t);},
+    createTextNode(t){return new Element("text", t);}}, setTimeout(){}, console});
+vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),ctx);
+vm.runInContext('app.estado={hoje:"2026-12-12", base_confidencial:true}; app.rascunho=emptyDraft(); app.editando=true; app.anexosRascunho={}; announce=()=>{}; renderToolbar=()=>{};',ctx);
+const flatten = n => [n, ...(n.childNodes || []).flatMap(flatten)];
+const doc = {id: "doc-0000000a", anexo: "fora", classificacao: "restrita", resumo: "Explica a margem.", omitidos: ["Percentuais", "Clientes"]};
+const detail = {revision: "r1", anexos_indisponiveis: ["fora"],
+  documentos_gerais: [doc, {...doc, id: "doc-0000000b", anexo: "sumiu", original: "sem_vinculo"}],
+  data: {id: "t1", anexos: [{id: "fora", nome: "fora.md", local: true, tamanho: 9}, {id: "sem", nome: "sem.md", local: true, tamanho: 9},
+    {id: "pub", nome: "pub.md", local: false, tamanho: 9}]}};
+const render = editable => { const roots = vm.runInContext("taskMaterials", ctx)(detail, editable); return () => flatten({childNodes: roots}); };
+const docs = nodes => nodes.filter(n => String(n.className).includes("documento-geral")).map(n => n.textContent);
+const forms = nodes => nodes.filter(n => n.tag === "summary" && /^(Criar|Editar) documento geral$/.test(n.textContent)).map(n => n.textContent);
+const reading = render(false)();
+const nodes = render(true);
+const before = forms(nodes());
+const form = nodes().filter(n => n.tag === "form" && n.textContent.includes("Resumo compartilhável"))[1];
+const [select, summary, omitted] = flatten(form).filter(n => ["select", "textarea"].includes(n.tag));
+select.value = "interna"; summary.value = " Novo resumo "; omitted.value = "Regras\n\n Valores ";
+form.events.submit({preventDefault() {}});
+const drafted = docs(nodes());
+const retire = nodes().filter(n => n.tag === "button" && n.textContent === "Retirar documento geral");
+retire[0].events.click();
+(async () => {
+  const [change] = await vm.runInContext('draftChanges({tarefas: {}}, app.anexosRascunho)', ctx);
+  process.stdout.write(JSON.stringify({reading: docs(reading), readingForms: forms(reading), before, drafted, anexos: change.anexos,
+    vazios: reading.filter(n => n.className === "vazio" && n.textContent.startsWith("Sem documento geral")).length}));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+        result = subprocess.run(["node", "-e", script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = json.loads(result.stdout)
+        linked, orphan = actual["reading"]
+        self.assertEqual(linked, "Documento geral · RestritaO original não está nesta máquina.Explica a margem."
+                                 "Só no original: Percentuais; Clientes")
+        self.assertIn("sem anexo", orphan)
+        self.assertIn("doc-0000000b", orphan)
+        self.assertEqual((actual["vazios"], actual["readingForms"]), (1, []))
+        self.assertEqual(actual["before"], ["Editar documento geral", "Criar documento geral"])
+        self.assertIn("Documento geral · Interna · revise antes de salvarNovo resumoSó no original: Regras; Valores", actual["drafted"])
+        self.assertEqual(actual["anexos"], [
+            dict(acao="editar", id="sem", documento=dict(classificacao="interna", resumo="Novo resumo", omitidos=["Regras", "Valores"])),
+            dict(acao="editar", id="fora", documento=None)])
+
     def test_attachment_draft_sends_edits_before_new_uploads(self):
         script = r"""
 const fs = require("node:fs"), vm = require("node:vm");

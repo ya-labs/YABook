@@ -216,6 +216,9 @@ class Tasks:
                 for item in task["data"]["anexos"]
             ]
             result["data"] = dict(task["data"], anexos=attachments)
+        if task["data"].get("documentos_gerais"):
+            from .general_docs import listing
+            result["documentos_gerais"] = listing(self.store, self.cfg, task)
         data = task["data"]
         if data["tipo"] == "pergunta":
             result["data"] = dict(data, destinatario=data.get("destinatario") or DEFAULT_RECIPIENT)
@@ -389,7 +392,7 @@ class Tasks:
         return dict(id=identifier, revision=revision, coluna=column)
 
     def edit(self, identifier, changes=None, unset=(), append=None, expected_revision=None, *, cascade=True):
-        if {"anotacoes", "anotacoes_seq", "anexos"} & set(unset):
+        if {"anotacoes", "anotacoes_seq", "anexos", "documentos_gerais"} & set(unset):
             raise ValueError("Use os comandos de anotação e anexos para alterar materiais da tarefa")
         with self.store.lock():
             task = self.store.get(identifier)
@@ -540,7 +543,8 @@ class Tasks:
             materials.write_blobs(blobs)
             result = self.edit(identifier, fields, expected_revision=task["revision"])
             materials.drop_blobs(blobs)
-            return dict(result, anotacoes=fields.get("anotacoes", []), anexos=fields.get("anexos", []))
+            return dict(result, anotacoes=fields.get("anotacoes", []), anexos=fields.get("anexos", []),
+                        documentos_gerais=fields.get("documentos_gerais", []))
 
     def move(self, identifier, papel, note=None):
         return self.edit(identifier, dict(coluna=self.first_column(papel)), append=note)

@@ -208,6 +208,21 @@ def build_parser():
     edit_file.add_argument("--arquivo", help="Arquivo que substitui o conteúdo")
     edit_file.add_argument("--excluir", action="store_true", help="Remove o anexo e o arquivo guardado")
     edit_file.add_argument("--revision", required=True, help="Revisão lida com task show")
+    general = sub.add_parser("documento-geral", help="Lê, cria ou edita o documento geral de um anexo confidencial; "
+                                                     "sem --apply, só mostra a prévia")
+    general.add_argument("id")
+    general.add_argument("anexo", help="Chave do anexo ou id do documento (doc-…), no task show")
+    general.add_argument("--classificacao", choices=("interna", "confidencial", "restrita"))
+    text = general.add_mutually_exclusive_group()
+    text.add_argument("--resumo", help="Resumo compartilhável em Markdown")
+    text.add_argument("--arquivo", help="Arquivo Markdown com o resumo compartilhável")
+    general.add_argument("--omitido", action="append", help="Categoria de informação que ficou só no original, repetível; a lista nova "
+                                                               "substitui a anterior, e \"\" a esvazia")
+    general.add_argument("--vincular", metavar="ANEXO", help="Liga a outro anexo um documento que ficou sem vínculo")
+    general.add_argument("--excluir", action="store_true", help="Retira o documento geral; o original não muda")
+    general.add_argument("--revision", help="Revisão lida com task show")
+    general.add_argument("--apply", action="store_true")
+    general.add_argument("--approval-hash")
     download = sub.add_parser("baixar-anexo", help="Copia um anexo para um caminho novo")
     download.add_argument("id")
     download.add_argument("anexo")
@@ -593,7 +608,24 @@ def run(args):
             raise ValueError("Cada anexo pode ter até 1 MB")
         name = args.nome or ("Documento confidencial" + path.suffix if args.local else path.name)
         item = dict(nome=name, local=args.local, base64=base64.b64encode(raw).decode("ascii"))
-        return tasks.update_materials(args.id, uploads=[item], expected_revision=args.revision)
+        result = tasks.update_materials(args.id, uploads=[item], expected_revision=args.revision)
+        if args.local:
+            result["aviso_documento_geral"] = ("Nas outras máquinas só aparece o nome deste anexo. Descreva o que pode ser "
+                                               "compartilhado com task documento-geral.")
+        return result
+    if args.command == "documento-geral":
+        from tasks_runtime import general_docs
+
+        summary = args.resumo
+        if args.arquivo:
+            path = Path(args.arquivo).expanduser()
+            if not path.is_file() or path.stat().st_size > 4 * general_docs.MAX_TEXT:
+                raise ValueError("O resumo precisa ser um arquivo Markdown de até %d caracteres" % general_docs.MAX_TEXT)
+            summary = path.read_text(encoding="utf-8-sig")
+        changes = dict(classificacao=args.classificacao, resumo=summary,
+                       omitidos=[] if args.omitido == [""] else args.omitido)
+        return general_docs.run(tasks, args.id, args.anexo, changes, remove=args.excluir, link=args.vincular, apply=args.apply,
+                                approval_hash=args.approval_hash, revision=args.revision)
     if args.command == "editar-anexo":
         import base64
         from tasks_runtime.materials import MAX_FILE
@@ -758,7 +790,7 @@ def main(argv=None):
         return 1
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
               "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar"}
-    previews = {"capture", "retroativo", "clean", "dividir-issues"}
+    previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")

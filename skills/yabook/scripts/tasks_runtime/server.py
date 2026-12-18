@@ -147,6 +147,9 @@ class Board:
         from .materials import available
         result["anexos_indisponiveis"] = [item["id"] for item in task["data"].get("anexos", [])
                                           if item["local"] and not available(self.store, self.cfg, task["data"]["id"], item)]
+        if task["data"].get("documentos_gerais"):
+            from .general_docs import listing
+            result["documentos_gerais"] = listing(self.store, self.cfg, task)
         complement = self.tasks.complement(identifier) if self.base() else None
         if complement:
             result["complemento"] = complement

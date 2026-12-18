@@ -10,6 +10,7 @@ link ou memória vinculada) e ao orientar a edição pelo site.
 | `task anotacao <id> <ação>` | `anotacao <id> <ação> [--numero N] [--titulo ... --texto ...] [--revision ...]` |
 | `task anexar <id> <arquivo>` | `anexar <id> <arquivo> --local\|--compartilhado [--nome ...] [--revision ...]` |
 | `task editar-anexo <id> <chave>` | `editar-anexo <id> <chave> --revision ... --nome ...\|--arquivo ...\|--excluir` |
+| `task documento-geral <id> <chave\|doc-…>` | `documento-geral <id> <chave> [--classificacao interna\|confidencial\|restrita] [--resumo ...\|--arquivo ...] [--omitido ...] [--vincular <chave>\|--excluir] [--apply --approval-hash ...]` |
 | `task baixar-anexo <id> <chave>` | `baixar-anexo <id> <chave> --output <arquivo-novo>` |
 | `task memorias` | `memorias tarefas ID_DA_MEMORIA`, `memorias vincular @N --memoria ID --revision REVISAO` e `memorias desvincular` com os mesmos argumentos |
 
@@ -28,6 +29,25 @@ motivo e salve o rascunho.
 - Anexe o arquivo real quando recebido ou localizado e relevante. Use `--local` para material interno ou confidencial e um nome genérico no card. Use `--compartilhado` para arquivo aprovado para o repositório privado de tarefas. A cópia estática não inclui anexos. Cada documento tem até 1 MB. Arquivos pendentes no site ficam na aba até salvar, e as notas usam o rascunho persistente existente.
 - Abaixo de **Relacionamentos** no painel da tarefa ficam **Anexos**, **Links** e **Anotações**. Use **Editar → Links → Adicionar link** para incluir endereços HTTP ou HTTPS. O nome é opcional e pode ser adicionado ou alterado em **Editar nome**. As mudanças entram no rascunho e são gravadas ao usar **Salvar** no quadro. Os links ficam no repositório privado de tarefas e aparecem no painel ao vivo.
 - Na política automática, use esses comandos quando a tarefa e a evidência forem claras. Se houver conflito com decisão anterior ou dúvida sobre o destino/sigilo, resolva antes de gravar.
+
+## Documento geral do anexo confidencial
+
+O anexo `--local` existe só na base confidencial de uma máquina. O documento geral fica no card, vai
+para o repositório privado de tarefas e explica o anexo nas outras máquinas: classificação, resumo e
+categorias de informação que ficaram só no original (`--omitido`, repetível).
+
+1. Ao anexar com `--local`, ou ao achar um anexo local sem documento, escreva o resumo com suas
+   palavras: para que serve, quando consultar e o que falta nele. Não inclua regra, valor, nome, caminho
+   ou detalhe que permita deduzir o conteúdo. O nome do anexo também é compartilhado.
+2. Rode `documento-geral` sem `--apply` e mostre a prévia à pessoa. Com a confirmação dela, repita o
+   comando com `--apply --approval-hash`. Sem opções de edição, o comando lê o documento.
+3. O comando recusa termo proibido, caminho local e sequência de oito palavras igual à do original. A
+   comparação só vale para original em texto e presente na máquina; nos demais, a revisão é da pessoa.
+
+O documento acompanha o anexo renomeado ou alterado e sai com a exclusão dele. Se uma máquina com
+plugin antigo trocar o anexo, o documento continua legível, sem anexo; religue com `--vincular <chave>`.
+No site, use **Editar** no card e confira o texto no rascunho antes de salvar. `task retomar` inclui os
+documentos gerais.
 
 ## Memórias relacionadas
 
