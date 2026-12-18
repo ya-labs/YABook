@@ -149,9 +149,9 @@ class FlowTest(unittest.TestCase):
         content = ("Limitações do wrapper rtk: rtk npm run build pode reportar falso erro de TypeScript sem build quebrado; "
                    "git diff --check via RTK mostra só o código de saída; rtk read pode não resolver caminhos; "
                    "rtk grep não trata diretório como alvo. "
-                   "rtk find não aceita predicados compostos como -not e -exec: use find direto.")
+                   "`rtk find` falha com `rtk find does not support compound predicates`: use `find` direto.")
         text = errors.excerpt(content, RTK, limit=120)
-        self.assertTrue(text.startswith("…rtk find não aceita predicados compostos"), text)
+        self.assertTrue(text.startswith("…`rtk find` falha com"), text)
         self.assertEqual(errors.excerpt("Curto e inteiro.", RTK), "Curto e inteiro.")
         self.assertTrue(errors.excerpt("x " * 400, RTK).endswith("…"))
 

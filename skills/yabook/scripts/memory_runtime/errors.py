@@ -159,9 +159,10 @@ def excerpt(content, error, limit=ADVICE_CHARS):
     text = " ".join(str(content or "").split())
     if len(text) <= limit:
         return text
-    words = set(_WORD.findall(normalize(error)))
+    # Palavras inteiras, sem tirar o texto entre aspas: no registro a mensagem do erro costuma vir entre crases.
+    words = set(_WORD.findall(str(error or "").casefold())) - {"exit", "code"}
     parts = re.split(r"(?<=[.;])\s+", text)
-    scored = [(len(words & set(_WORD.findall(normalize_line(part)))), index) for index, part in enumerate(parts)]
+    scored = [(len(words & set(_WORD.findall(part.casefold()))), index) for index, part in enumerate(parts)]
     best, index = max(scored, key=lambda item: (item[0], -item[1])) if scored else (0, 0)
     if not best:
         return text[:limit] + "…"
