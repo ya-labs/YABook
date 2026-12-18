@@ -70,6 +70,12 @@ def _finding_line(data):
                + ", ".join(f"{name} {count}" for name, count in sorted(view.items())) + ")" if (view := data.get("visao_agentes")) else ""))
 
 
+def _conversation_line(events):
+    """Uso da tela Conversas (#859): decide se vale responder por ela."""
+    return (f"tela aberta {events.get('conversas_tela', 0)} vezes, {events.get('conversas_lida', 0)} respostas lidas nela, "
+            f"botão Abrir usado {events.get('conversas_abrir', 0)} vezes")
+
+
 def _board_line(board):
     if not board:
         return ""
@@ -182,7 +188,8 @@ def build(rows):
                      achados=dict(registrados=findings["registrados"], triados=dict(finding_results),
                                   fichas_abertas=findings["fichas"], triados_pelo_quadro=findings["pelo_quadro"],
                                   visao_agentes=dict(agent_view),
-                                  horas_ate_triagem=_median(triage_hours))),
+                                  horas_ate_triagem=_median(triage_hours)),
+                     conversas={name: acts[name] for name in ("conversas_tela", "conversas_lida", "conversas_abrir") if acts[name]}),
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],
                      taxa_de_uso=_rate(memory["usados"], memory["injetados"]),
@@ -293,6 +300,7 @@ def render(panel):
         f"- Épicos com contexto: {_epic_line(tasks['epicos_contexto'])}.",
         f"- Lembretes: {_reminder_line(tasks.get('lembretes') or {})}.",
         f"- Achados dos agentes: {_finding_line(tasks.get('achados') or {})}.",
+        *([f"- Conversas: {_conversation_line(tasks['conversas'])}."] if tasks.get("conversas") else []),
         "",
         "**Memória**",
         f"- {memory['prompts']} prompts, {memory['prompts_com_memoria']} com memória; "
