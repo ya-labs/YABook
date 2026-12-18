@@ -3057,8 +3057,7 @@ function progress(epic) {
 
 // Tela Materiais (#881): anexos, links e anotações de todos os cards. Só consulta; a edição fica no card.
 const MATERIAL_TABS = [["anexos", "Anexos"], ["links", "Links"], ["anotacoes", "Anotações dos cards"]];
-const MATERIAL_PLACES = [["", "Local: todos"], ["confidencial", "Confidenciais"], ["compartilhado", "Compartilhados"],
-  ["sem-documento", "Sem documento geral"], ["fora", "Fora desta máquina"]];
+const MATERIAL_PRIVACY = [["", "Confidencialidade: todos"], ["confidencial", "Confidencial"], ["geral", "Geral"]];
 
 function materialTab() {
   const tab = pref("materiais.aba", "anexos");
@@ -3066,23 +3065,34 @@ function materialTab() {
 }
 
 // Itens da aba já filtrados, cada um com o seu card, do mais recente para o mais antigo.
-function materialItems(tab, data, tasks, { busca = "", abertos = false, local = "" } = {}) {
+// Em "geral", o anexo confidencial entra só pelo documento geral, sem o original.
+function materialItems(tab, data, tasks, { busca = "", abertos = false, maquina = "", sigilo = "" } = {}) {
   const index = new Map(tasks.map(task => [task.id, task]));
   const search = busca.trim().toLocaleLowerCase("pt-BR");
-  const places = { confidencial: item => item.local, compartilhado: item => !item.local,
-    "sem-documento": item => item.local && !item.documento, fora: item => !item.disponivel };
+  const general = tab === "anexos" && sigilo === "geral", secret = tab === "anexos" && sigilo === "confidencial";
   const text = item => [item.nome, item.url, item.titulo, item.texto, item.documento?.resumo, ...(item.documento?.omitidos || []),
     item.card.numero ? "@" + item.card.numero : "", item.card.titulo, item.card.demanda, item.card.projeto].filter(Boolean).join("\n");
   const stamp = item => Date.parse(item.alterado_em || item.card.atualizada) || 0;
-  return (data?.[tab] || []).map(item => ({ ...item, card: index.get(item.tarefa) })).filter(item => item.card
+  return (data?.[tab] || []).map(item => ({ ...item, card: index.get(item.tarefa), geral: general && !!item.local })).filter(item => item.card
     && (!abertos || !CLOSED.includes(item.card.papel))
-    && (tab !== "anexos" || !places[local] || places[local](item))
+    && (!maquina || materialMachine(item, item.card) === maquina)
+    && (!secret || item.local) && (!general || !item.local || item.documento)
     && (!search || text(item).toLocaleLowerCase("pt-BR").includes(search)))
     .sort((a, b) => stamp(b) - stamp(a));
 }
 
+// Máquina onde o anexo está guardado; sem essa informação, a do card.
+function materialMachine(item, card) {
+  return item.maquina || card?.maquina || "";
+}
+
+function materialMachines(data, tasks) {
+  return [...new Set([...tasks.map(task => task.maquina), ...(data?.anexos || []).map(item => item.maquina)].filter(Boolean))].sort();
+}
+
 function materialFilters() {
-  return { busca: app.busca || "", abertos: pref("materiais.cards", "") === "abertos", local: pref("materiais.local", "") };
+  return { busca: app.busca || "", abertos: pref("materiais.cards", "") === "abertos", maquina: pref("materiais.maquina", ""),
+    sigilo: pref("materiais.confidencialidade", "") };
 }
 
 function materialTabsControl(estado) {
@@ -3118,10 +3128,11 @@ function materialList(tab, items) {
         } }, h("summary", {}, "Ler anotação"), body));
     });
   }
-  const viewable = items.filter(item => item.disponivel && previewKind(item.nome)).map(item => ({ item, nome: item.nome, tamanho: item.tamanho,
+  const viewable = items.filter(item => item.disponivel && !item.geral && previewKind(item.nome)).map(item => ({ item, nome: item.nome, tamanho: item.tamanho,
     nota: item.card.numero ? "@" + item.card.numero : item.card.titulo, load: () => fetchAttachment(item.card.id, item) }));
   return items.map(item => {
     const position = viewable.findIndex(entry => entry.item === item), changed = Date.parse(item.alterado_em);
+    if (item.geral) return line(item, "anotacao", item.nome, ["documento geral do anexo confidencial"], null, generalDocument(item.documento));
     return line(item, item.local ? "cadeado" : "clipe", item.nome,
       [item.local ? attachmentPlace(item, !item.disponivel) : item.disponivel ? "compartilhado" : "arquivo não encontrado",
         formatBytes(item.tamanho), Number.isFinite(changed) ? "alterado em " + CHANGE_FULL.format(changed) : null],
@@ -3569,20 +3580,25 @@ const VIEWS = {
     titulo: "Materiais",
     descricao: "Anexos, links e anotações de todos os cards.",
     icone: "clipe",
-    opcoes() {
-      const { abertos, local } = materialFilters();
+    opcoes(estado) {
+      const { abertos, maquina, sigilo } = materialFilters();
+      const machines = materialMachines(app.materiais, estado.tarefas);
+      if (maquina && !machines.includes(maquina)) machines.push(maquina);
       return [
         h("select", { "aria-label": "Cards", class: activeFilterClass(abertos), onchange: (e) => { setPref("materiais.cards", e.target.value); render(); } },
           [["", "Cards: todos"], ["abertos", "Só cards abertos"]].map(([value, text]) =>
             h("option", { value, selected: (value === "abertos") === abertos }, text))),
-        materialTab() === "anexos" ? h("select", { "aria-label": "Local do anexo", class: activeFilterClass(local),
-          onchange: (e) => { setPref("materiais.local", e.target.value); render(); } },
-          MATERIAL_PLACES.map(([value, text]) => h("option", { value, selected: value === local }, text))) : null,
+        h("select", { "aria-label": "Máquina", class: activeFilterClass(maquina), onchange: (e) => { setPref("materiais.maquina", e.target.value); render(); } },
+          [["", "Máquina: todas"], ...machines.map(name => [name, name])].map(([value, text]) => h("option", { value, selected: value === maquina }, text))),
+        materialTab() === "anexos" ? h("select", { "aria-label": "Confidencialidade", class: activeFilterClass(sigilo),
+          onchange: (e) => { setPref("materiais.confidencialidade", e.target.value); render(); } },
+          MATERIAL_PRIVACY.map(([value, text]) => h("option", { value, selected: value === sigilo }, text))) : null,
       ].filter(Boolean);
     },
     limpar() {
       setPref("materiais.cards", "");
-      setPref("materiais.local", "");
+      setPref("materiais.maquina", "");
+      setPref("materiais.confidencialidade", "");
       app.busca = document.getElementById("filtro").value = "";
       render();
     },
@@ -3591,15 +3607,18 @@ const VIEWS = {
       if (!app.cache.materiais) {
         const cache = app.cache;
         app.materiais = cache.materiais = await api("/api/materiais");
-        if (currentView() === "materiais") fill(document.getElementById("contexto"), materialTabsControl(estado));
+        if (currentView() === "materiais") {
+          fill(document.getElementById("contexto"), materialTabsControl(estado));
+          fill(document.getElementById("opcoes"), VIEWS.materiais.opcoes(estado));
+        }
       }
       const tab = materialTab(), filters = materialFilters();
       const items = materialItems(tab, app.materiais, estado.tarefas, filters);
       app.contagem = items.length;
       if (items.length) return h("ul", { class: "materiais" }, materialList(tab, items));
-      const narrowed = filters.busca.trim() || filters.abertos || (tab === "anexos" && filters.local);
+      const narrowed = filters.busca.trim() || filters.abertos || filters.maquina || (tab === "anexos" && filters.sigilo);
       return emptyState(narrowed ? "Nada encontrado com essa busca e esses filtros" : "Nada por aqui ainda",
-        narrowed ? "Tente outro termo ou volte para Cards: todos." : "Inclua anexos, links e anotações pelo botão Editar do card.");
+        narrowed ? "Tente outro termo ou use Limpar filtros." : "Inclua anexos, links e anotações pelo botão Editar do card.");
     },
   },
   historico: {
