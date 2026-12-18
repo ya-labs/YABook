@@ -111,6 +111,7 @@ def build_parser():
     chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
     chats.add_argument("--desta-maquina", action="store_true", help="Mostra só atividade desta máquina")
     chats.add_argument("--horas", type=int, default=12, help="Janela recente em horas; 0 inclui o histórico")
+    chats.add_argument("--issue", metavar="REF", help="Diz se outra conversa trabalha na issue (dono/repo#n)")
     review = sub.add_parser("revisao", help="Revisões do YABook (plan retro) guardadas no Tasks para a tela Análises")
     review.add_argument("acao", choices=["listar", "ver", "gravar"])
     review.add_argument("nome", nargs="?", help="AAAA-MM-DD-retro, para ver")
@@ -498,6 +499,8 @@ def run(args):
         return tasks.show(args.id)
     if args.command == "conversas":
         from tasks_runtime import rounds
+        if args.issue:
+            return rounds.issue_status(store, args.issue, machine=cfg.get("machine") or "local", hours=args.horas or 24 * 7)
         machine = (cfg.get("machine") or "local") if args.desta_maquina else None
         result = dict(conversas=rounds.chats(store, hours=args.horas, machine=machine))
         if args.desta_maquina:  # avisos do painel Agora, mostrados direto à pessoa (#878)
