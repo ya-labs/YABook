@@ -217,8 +217,9 @@ class Tasks:
             ]
             result["data"] = dict(task["data"], anexos=attachments)
         if task["data"].get("documentos_gerais"):
-            from .general_docs import listing
-            result["documentos_gerais"] = listing(self.store, self.cfg, task)
+            from .general_docs import FIELD, excerpt, listing
+            result[FIELD] = [excerpt(item, identifier) for item in listing(self.store, self.cfg, task)]
+            result["data"] = {key: value for key, value in result["data"].items() if key != FIELD}
         data = task["data"]
         if data["tipo"] == "pergunta":
             result["data"] = dict(data, destinatario=data.get("destinatario") or DEFAULT_RECIPIENT)

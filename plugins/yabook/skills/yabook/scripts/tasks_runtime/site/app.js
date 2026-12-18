@@ -909,8 +909,16 @@ function generalDocument(doc, { nota, original, open = false } = {}) {
   return h("details", { class: "material-item documento-geral", open },
     h("summary", {}, `Documento geral · ${CLASSIFICACOES[doc.classificacao] || doc.classificacao}${nota ? ` · ${nota}` : ""}`),
     original ? h("p", { class: "vazio" }, original) : null,
+    h("div", { class: "material-acoes" }, h("button", { type: "button", class: "botao pequeno", onclick: () => openDocument(doc) }, "Ler em tela ampla")),
     h("div", { class: "markdown" }, markdown(doc.resumo)),
     omitted.length ? h("p", { class: "sub" }, h("strong", {}, "Só no original: "), omitted.join("; ")) : null);
+}
+
+// A cópia com tarjas abre no visualizador de anexos, que também a baixa em Markdown.
+function openDocument(doc) {
+  const blob = new Blob([doc.resumo], { type: "text/markdown" });
+  openPreview([{ nome: (doc.nome || "Anexo confidencial").replace(/\.[^.]+$/, "") + " (documento geral).md", tamanho: blob.size,
+    nota: "cópia com tarjas", load: async () => blob }], 0);
 }
 
 // Visualizador de anexos: o tipo vem da extensão; o conteúdo vira nós DOM (sem innerHTML).
@@ -1297,8 +1305,8 @@ function taskMaterials(detail, editable) {
   function documentForm(doc, apply) {
     const classification = h("select", { required: true }, Object.entries(CLASSIFICACOES).map(([value, text]) =>
       h("option", { value, selected: (doc?.classificacao || "confidencial") === value }, text)));
-    const summary = h("textarea", { rows: 8, required: true, maxlength: 20000,
-      placeholder: "Para que serve o anexo e o que pode ser dito sobre ele" }, doc?.resumo || "");
+    const summary = h("textarea", { rows: 14, required: true, maxlength: 20000,
+      placeholder: "Cópia do anexo, com tarjas como [cliente] ou [valor] no que é crítico" }, doc?.resumo || "");
     const omitted = h("textarea", { rows: 3, placeholder: "Uma categoria por linha, como: regras de negócio internas" },
       (doc?.omitidos || []).join("\n"));
     const error = h("p", { class: "vazio", role: "status" });
@@ -1306,13 +1314,13 @@ function taskMaterials(detail, editable) {
       h("form", { class: "material-form", onsubmit: event => {
         event.preventDefault();
         if (!app.editando || app.salvando) return;
-        if (!summary.value.trim()) { error.textContent = "Escreva o resumo."; return; }
+        if (!summary.value.trim()) { error.textContent = "Escreva o texto."; return; }
         apply({ classificacao: classification.value, resumo: summary.value.trim(),
           omitidos: omitted.value.split("\n").map(line => line.trim()).filter(Boolean) });
       } },
-      h("p", { class: "vazio" }, "Este texto e o nome do anexo aparecem em todas as máquinas. Não copie trechos, valores ou caminhos do original."),
-      label(classification, "Classificação"), label(summary, "Resumo compartilhável em Markdown"),
-      label(omitted, "Informações que ficam só no original"), error,
+      h("p", { class: "vazio" }, "Este texto e o nome do anexo aparecem em todas as máquinas. Copie o conteúdo e troque o que é crítico por tarjas, como [cliente], [pessoa], [valor] ou [caminho]."),
+      label(classification, "Classificação"), label(summary, "Cópia com tarjas, em Markdown"),
+      label(omitted, "Informações tarjadas, uma por linha"), error,
       h("div", { class: "material-acoes" },
         h("button", { type: "submit", class: "botao pequeno" }, "Revisar no rascunho"),
         doc ? h("button", { type: "button", class: "botao pequeno perigo", onclick: () => {
