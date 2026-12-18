@@ -150,11 +150,30 @@ def matches(entries, error, delivered=()):
     return found[:CLUES]
 
 
-def notice(found):
+ADVICE_CHARS = 300
+_WORD = re.compile(r"[^\W\d_]{4,}")
+
+
+def excerpt(content, error, limit=ADVICE_CHARS):
+    """Parte do conteúdo que fala do erro (#869): o registro longo não é cortado antes da solução."""
+    text = " ".join(str(content or "").split())
+    if len(text) <= limit:
+        return text
+    words = set(_WORD.findall(normalize(error)))
+    parts = re.split(r"(?<=[.;])\s+", text)
+    scored = [(len(words & set(_WORD.findall(normalize_line(part)))), index) for index, part in enumerate(parts)]
+    best, index = max(scored, key=lambda item: (item[0], -item[1])) if scored else (0, 0)
+    if not best:
+        return text[:limit] + "…"
+    chosen = " ".join(parts[index:])
+    return ("…" if index else "") + chosen[:limit] + ("…" if len(chosen) > limit else "")
+
+
+def notice(found, error=""):
     lines = ["Memória YABook já resolveu este erro (confirme as condições antes de aplicar):"]
     for entry in found:
         advice = entry.get("content") or entry.get("application") or ""  # o conteúdo traz a solução
-        lines.append("- %s: %s (id %s)" % (entry.get("title", ""), " ".join(str(advice).split())[:300], entry["id"]))
+        lines.append("- %s: %s (id %s)" % (entry.get("title", ""), excerpt(advice, error), entry["id"]))
     return "\n".join(lines)
 
 
@@ -195,4 +214,4 @@ def on_failure(cfg, config_dir, event):
         _write(path, dict(delivered=delivered + [entry["id"] for entry in found]))
     except OSError:
         pass
-    return notice(found), dict(result="entregue", ids=[entry["id"] for entry in found])
+    return notice(found, error), dict(result="entregue", ids=[entry["id"] for entry in found])

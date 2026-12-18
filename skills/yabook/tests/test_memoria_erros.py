@@ -137,6 +137,24 @@ class FlowTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "caracteres"):
             learn_errors(self.vault, "R-rtk", ["erro 1"], "test", self.cfg, self.project)
 
+    def test_learn_errors_without_text_uses_the_recent_failure(self):
+        self.learn()
+        with self.assertRaisesRegex(ValueError, "Sem falha recente"):
+            learn_errors(self.vault, "R-rtk", None, "test", self.cfg, self.project)
+        self.fail()
+        self.assertEqual(learn_errors(self.vault, "R-rtk", None, "test", self.cfg, self.project)["status"], "memory_updated")
+        self.assertIn("R-rtk", self.fail(session="nova")[1]["ids"])
+
+    def test_long_record_shows_the_part_about_the_error(self):
+        content = ("Limitações do wrapper rtk: rtk npm run build pode reportar falso erro de TypeScript sem build quebrado; "
+                   "git diff --check via RTK mostra só o código de saída; rtk read pode não resolver caminhos; "
+                   "rtk grep não trata diretório como alvo. "
+                   "rtk find não aceita predicados compostos como -not e -exec: use find direto.")
+        text = errors.excerpt(content, RTK, limit=120)
+        self.assertTrue(text.startswith("…rtk find não aceita predicados compostos"), text)
+        self.assertEqual(errors.excerpt("Curto e inteiro.", RTK), "Curto e inteiro.")
+        self.assertTrue(errors.excerpt("x " * 400, RTK).endswith("…"))
+
     def test_archived_record_is_not_delivered(self):
         entry = dict(id="R", title="t", state="archived", errors=["rtk: rtk find does not support compound predicates"])
         self.assertEqual(errors.matches([entry], RTK), [])

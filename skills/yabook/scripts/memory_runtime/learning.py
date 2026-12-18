@@ -292,8 +292,13 @@ def learn_triggers(vault, identifier, phrases, actor, config_path, workspace):
 
 def learn_errors(vault, identifier, texts, actor, config_path, workspace, normalized=False):
     """Acrescenta ao registro o trecho do erro que ele resolve (#848); a pista só sai com trecho igual."""
-    from .errors import MAX_PER_RECORD, MIN_CHARS, normalize_line, with_error
-    texts = [text if normalized else normalize_line(text) for text in texts if isinstance(text, str)]
+    from .errors import MAX_PER_RECORD, MIN_CHARS, normalize_line, take_failure, with_error
+    texts = [text if normalized else normalize_line(text) for text in texts or () if isinstance(text, str)]
+    if not texts:  # sem trecho digitado: a falha recente do projeto, sem risco de errar a linha (#869)
+        recent_failure = take_failure(Path(config_path).expanduser().parent, workspace)
+        if not recent_failure:
+            raise ValueError("Sem falha recente neste projeto: rode logo após o erro ou informe --error com a linha exata")
+        texts = [recent_failure]
     if not 1 <= len(texts) <= MAX_PER_RECORD or any(len(text) < MIN_CHARS for text in texts):
         raise ValueError("Informe de 1 a %d trechos de erro com pelo menos %d caracteres úteis"
                          % (MAX_PER_RECORD, MIN_CHARS))
