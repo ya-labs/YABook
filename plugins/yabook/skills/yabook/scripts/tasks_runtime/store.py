@@ -280,7 +280,7 @@ class TaskStore:
     def number_all(self, fix_duplicates=False, cfg=None):
         """Numera as tarefas sem número pela ordem de criação; com `fix_duplicates`, renumera as repetidas
         (a mais antiga mantém o número) e acompanha o nome do anexo de contexto do épico."""
-        from . import materials
+        from . import materials, subjects
         with self.lock():
             tasks = sorted(self.list(), key=lambda t: (t["data"].get("criada") or "", t["data"]["id"]))
             top = max((t["data"].get("numero") or 0 for t in tasks), default=0)
@@ -299,6 +299,8 @@ class TaskStore:
                 materials.write_blobs(blobs)
                 self.save(data, task["body"], task["revision"], touch=False)
                 materials.drop_blobs(blobs)
+                if blobs:
+                    subjects.follow(self, data["id"], {"contexto-%s.md" % number: "contexto-%s.md" % top})
                 changed.append(change)
             return changed
 

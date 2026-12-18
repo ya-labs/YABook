@@ -16,7 +16,7 @@ import subprocess
 from http import HTTPStatus
 from pathlib import Path
 
-from . import dependencies, events, fmt, materials, sheet
+from . import dependencies, events, fmt, materials, sheet, subjects
 from .commands import Tasks, _append_log, parse_date
 from .description import validate_title
 from .precommit_hook import find_terms
@@ -150,6 +150,7 @@ def save(store, cfg, body):
             else:
                 result = tasks.edit(item["id"], item["campos"], item["unset"], item["registro"], current["revision"])
             materials.drop_blobs(item["blobs"])
+            subjects.follow(store, item["id"], item["renomeados"])
             applied.append(dict(acao="tarefa", id=item["id"], titulo=item["campos"].get("titulo", before["titulo"]),
                                 de=before.get("coluna"), para=result["coluna"],
                                 campos=sorted(set(item["campos"]) | set(item["unset"]) - {"coluna", "ordem"}),
@@ -280,7 +281,8 @@ def _validate(store, cfg, tasks, changes, columns, complements):
                                      % (identifier, ref))
         material_fields, blobs = materials.prepare(store, cfg, current, change.get("anotacoes", []), change.get("anexos", []))
         plan_tasks.append(dict(id=identifier, revision=current["revision"], campos=dict(fields, **material_fields),
-                               unset=sorted(set(unset)), registro=note or None, arquivar=reason, blobs=blobs))
+                               unset=sorted(set(unset)), registro=note or None, arquivar=reason, blobs=blobs,
+                               renomeados=subjects.renames(current["data"], change.get("anexos", []))))
     if conflicts:
         error = Conflict("Tarefas mudaram depois da leitura; a tela será recarregada: " + ", ".join(conflicts))
         error.ids = conflicts

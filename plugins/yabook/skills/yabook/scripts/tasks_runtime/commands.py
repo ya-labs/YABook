@@ -533,17 +533,19 @@ class Tasks:
             parent = current.get("pai")
 
     def update_materials(self, identifier, operations=(), uploads=(), expected_revision=None):
-        from . import materials
+        from . import materials, subjects
 
         with self.store.lock():
             task = self.store.get(identifier)
             identifier = task["data"]["id"]
             if expected_revision is not None and task["revision"] != expected_revision:
                 raise Conflict("Tarefa mudou depois da leitura; recarregue antes de gravar: " + identifier)
-            fields, blobs = materials.prepare(self.store, self.cfg, task, list(operations), list(uploads))
+            uploads = list(uploads)
+            fields, blobs = materials.prepare(self.store, self.cfg, task, list(operations), uploads)
             materials.write_blobs(blobs)
             result = self.edit(identifier, fields, expected_revision=task["revision"])
             materials.drop_blobs(blobs)
+            subjects.follow(self.store, identifier, subjects.renames(task["data"], uploads))
             return dict(result, anotacoes=fields.get("anotacoes", []), anexos=fields.get("anexos", []),
                         documentos_gerais=fields.get("documentos_gerais", []))
 
