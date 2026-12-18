@@ -216,6 +216,88 @@ class LearningTest(unittest.TestCase):
         entry.update(authority="explicit", activation="always")
         self.assertEqual(self.run_learning(payload)["status"], "memory_updated")
 
+    def preference(self, identifier="P1", scope=("Demo",), title="Revisar textos em voz alta", source="user_statement", **value):
+        payload = copy.deepcopy(self.payload)
+        payload["learning"]["source"] = source
+        payload["changes"][0]["id"] = identifier
+        payload["changes"][0]["value"].update(dict(kind="preference", scope=list(scope), title=title, triggers=[], keywords=[],
+                                                   content=title + ".", authority="explicit", activation="always"), **value)
+        return payload
+
+    def two_projects(self):
+        self.other = self.root / "app-vendas"
+        self.other.mkdir()
+        write_json(self.cfg, dict(self.config, projects={str(self.root): ["Demo"], str(self.other): ["Org", "app-vendas"]}))
+
+    def test_explicit_preference_of_the_workspace_project_needs_no_review(self):
+        self.two_projects()
+        self.assertEqual(self.run_learning(self.preference())["status"], "memory_updated")
+        self.assertEqual(self.run_learning(self.preference("P2", ("Demo", "Telas"), "Botões sempre à direita"))["status"],
+                         "memory_updated")
+        for payload in (self.preference("P3", ("Org", "app-vendas"), "Mensagens curtas"),
+                        self.preference("P3", title="Mensagens curtas", source="development"),
+                        self.preference("P3", title="Mensagens curtas", authority="inferred", activation="conditional"),
+                        self.preference("P3", title="Mensagens curtas", kind="profile")):
+            self.assertEqual(self.run_learning(payload)["status"], "pending_review")
+        self.assertEqual(sorted(self.vault.snapshot()["records"]), ["P1", "P2"])
+
+    def test_preference_of_another_project_cannot_be_taken_without_review(self):
+        self.two_projects()
+        self.assertEqual(learn(self.vault, self.preference(scope=("Org", "app-vendas")), "t", self.cfg, self.other)["status"],
+                         "memory_updated")
+        self.assertEqual(self.run_learning(self.preference())["status"], "pending_review")
+
+    def test_personal_preference_that_cites_a_project_is_saved_with_the_suggested_scope(self):
+        self.two_projects()
+        result = self.run_learning(self.preference(scope=("Pessoa",), title="No App-Vendas, usar textos curtos"))
+        self.assertEqual(result["status"], "memory_updated")
+        self.assertEqual([(n["id"], n["projeto"], n["escopo_sugerido"]) for n in result["aviso_escopo"]],
+                         [("P1", "app-vendas", ["Org", "app-vendas"])])
+        moved = learn(self.vault, self.preference(scope=("Org", "app-vendas"), title="No App-Vendas, usar textos curtos"),
+                      "t", self.cfg, self.other)
+        self.assertEqual(moved["status"], "memory_updated")
+        self.assertNotIn("aviso_escopo", moved)
+        self.assertEqual(self.vault.snapshot()["records"]["P1"]["scope"], ["Org", "app-vendas"])
+
+    def test_common_word_and_part_of_a_name_give_no_scope_notice(self):
+        write_json(self.cfg, dict(self.config, projects={str(self.root): ["Demo"], str(self.root / "fontes"): ["Org", "Estudos"],
+                                                         str(self.root / "app-vendas"): ["Org", "app-vendas"]}))
+        result = self.run_learning(self.preference(
+            scope=("Pessoa",), title="Nos estudos, citar as fontes; vale também para app-vendas-novo e no comando $app-vendas"))
+        self.assertEqual(result["status"], "memory_updated")
+        self.assertNotIn("aviso_escopo", result)
+
+    def test_search_terms_only_do_not_repeat_the_scope_notice(self):
+        self.two_projects()
+        payload = self.preference(scope=("Pessoa",), title="No app-vendas, usar textos curtos")
+        self.assertIn("aviso_escopo", self.run_learning(payload))
+        payload["changes"][0]["value"]["triggers"] = ["texto longo demais"]
+        result = self.run_learning(payload)
+        self.assertEqual(result["status"], "memory_updated")
+        self.assertNotIn("aviso_escopo", result)
+
+    def test_repeated_correction_points_to_triggers_or_scope_of_the_existing_record(self):
+        self.export_record()
+        repeated = self.preference("P1", ("Pessoa",), "Exportação CSV de vendas grava acentos quebrados: usar BOM")
+        result = self.run_learning(repeated)
+        self.assertEqual(result["status"], "similar_found")
+        self.assertIn("learn-triggers", result["next"])
+        self.assertEqual(result["similar"][0]["matches"][0]["scope"], ["Demo"])
+
+    def test_project_preferences_open_the_context_only_in_their_project(self):
+        from memory_runtime.views import PROJECT_PREFERENCES, session_context
+        self.two_projects()
+        titles = ["Zelar pelo contraste", "Revisar ortografia", "Nomear telas por verbo", "Testar no celular", "Omitir siglas",
+                  "Preferir tabelas"]
+        for number, title in enumerate(titles[:PROJECT_PREFERENCES + 1]):
+            self.assertEqual(self.run_learning(self.preference("PD%d" % number, title=title))["status"], "memory_updated")
+        self.assertEqual(self.run_learning(self.preference("PP", ("Pessoa",), "Avisar antes de apagar"))["status"], "memory_updated")
+        here = [item["id"] for item in session_context(self.vault, ["Demo"])["preferences"]]
+        self.assertEqual((here.index("PP"), len(here)), (PROJECT_PREFERENCES, PROJECT_PREFERENCES + 2))
+        there = session_context(self.vault, ["Org", "app-vendas"])
+        self.assertEqual([item["id"] for item in there["preferences"]], ["PP"])
+        self.assertNotIn("Omitir siglas", str(there))
+
     def test_delete_is_pending_and_legacy_policy_is_manual(self):
         self.run_learning()
         payload = copy.deepcopy(self.payload)
