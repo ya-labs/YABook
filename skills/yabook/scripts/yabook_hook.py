@@ -1342,7 +1342,8 @@ def run(event):
                 lines.append("Busca de memória indisponível; use fontes atuais do projeto.")
         memory_len = len("\n".join(lines)) - rules_len
         tasks_text = tasks_capture("prompt", path.stem, None, event.get("prompt", ""),
-                                   host(event), event.get("session_id", ""), event.get("transcript_path", ""))
+                                   host(event), event.get("session_id", ""), event.get("transcript_path", ""),
+                                   friction.own_text(own_prompt(prompt)))
         if tasks_text:
             lines.append(tasks_text)
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
