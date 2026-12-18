@@ -553,7 +553,8 @@ def resume_text(store, data, rounds=5, per_conversation=6, conversations=2):
         names = {item["id"]: item["nome"] for item in data.get("anexos", [])}
         lines += ["", "## Documentos gerais dos anexos confidenciais"]
         for document in documents:
-            lines += ["", "#" * 2 + general_docs.markdown(document, names.get(document["anexo"])).rstrip()]
+            lines += ["", "#" * 2 + general_docs.markdown(
+                general_docs.excerpt(document, head.strip() or data["id"]), names.get(document["anexo"])).rstrip()]
     if context["rodadas"]:
         lines += ["", "## Rodadas recentes", ""]
         for item in reversed(context["rodadas"]):

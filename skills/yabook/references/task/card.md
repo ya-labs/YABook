@@ -35,22 +35,23 @@ máquina e confidencialidade. É só consulta: para alterar, abra o card pela li
 
 ## Documento geral do anexo confidencial
 
-O anexo `--local` existe só na base confidencial de uma máquina. O documento geral fica no card, vai
-para o repositório privado de tarefas e explica o anexo nas outras máquinas: classificação, resumo e
-categorias de informação que ficaram só no original (`--omitido`, repetível).
+O anexo `--local` existe só na base confidencial de uma máquina. O documento geral é a cópia dele com
+tarjas no que é crítico: fica no card, vai para o repositório privado de tarefas e permite trabalhar nas
+outras máquinas.
 
-1. Ao anexar com `--local`, ou ao achar um anexo local sem documento, escreva o resumo com suas
-   palavras: para que serve, quando consultar e o que falta nele. Não inclua regra, valor, nome, caminho
-   ou detalhe que permita deduzir o conteúdo. O nome do anexo também é compartilhado.
-2. Rode `documento-geral` sem `--apply` e mostre a prévia à pessoa. Com a confirmação dela, repita o
-   comando com `--apply --approval-hash`. Sem opções de edição, o comando lê o documento.
-3. O comando recusa termo proibido, caminho local e sequência de oito palavras igual à do original. A
-   comparação só vale para original em texto e presente na máquina; nos demais, a revisão é da pessoa.
+1. Ao anexar com `--local`, ou ao achar um anexo local sem documento, copie o texto para um arquivo
+   temporário e troque só o que é crítico por tarja com o tipo: `[cliente]`, `[pessoa]`, `[contato]`,
+   `[valor]`, `[senha]`, `[caminho]`. Mantenha regra, processo, tabela, prazo e decisão. Liste os tipos
+   tarjados em `--omitido`. O nome do anexo também é compartilhado.
+2. Rode `documento-geral --arquivo` sem `--apply` e mostre à pessoa o texto ou, se for longo, as tarjas e
+   onde revisar. Com a confirmação dela, repita com `--apply --approval-hash`. Sem opções de edição, o
+   comando lê o documento completo; `task show` e `task retomar` trazem só o começo.
+3. O comando recusa termo proibido, caminho local, e-mail, CPF, CNPJ e senha preenchida. Nome, valor e
+   condição comercial dependem da revisão: o que for gravado fica no histórico do Git.
 
 O documento acompanha o anexo renomeado ou alterado e sai com a exclusão dele. Se uma máquina com
 plugin antigo trocar o anexo, o documento continua legível, sem anexo; religue com `--vincular <chave>`.
-No site, use **Editar** no card e confira o texto no rascunho antes de salvar. `task retomar` inclui os
-documentos gerais.
+No site, use **Editar** no card e confira o texto no rascunho antes de salvar.
 
 ## Memórias relacionadas
 

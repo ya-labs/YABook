@@ -819,7 +819,7 @@ const ctx = vm.createContext({Node:Element, Blob, window:{addEventListener(){}},
 vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),ctx);
 vm.runInContext('app.estado={hoje:"2026-12-12", base_confidencial:true}; app.rascunho=emptyDraft(); app.editando=true; app.anexosRascunho={}; announce=()=>{}; renderToolbar=()=>{};',ctx);
 const flatten = n => [n, ...(n.childNodes || []).flatMap(flatten)];
-const doc = {id: "doc-0000000a", anexo: "fora", classificacao: "restrita", resumo: "Explica a margem.", omitidos: ["Percentuais", "Clientes"]};
+const doc = {id: "doc-0000000a", nome: "fora.md", anexo: "fora", classificacao: "restrita", resumo: "Explica a margem.", omitidos: ["Percentuais", "Clientes"]};
 const detail = {revision: "r1", anexos_indisponiveis: ["fora"],
   documentos_gerais: [doc, {...doc, id: "doc-0000000b", anexo: "sumiu", original: "sem_vinculo"}],
   data: {id: "t1", anexos: [{id: "fora", nome: "fora.md", local: true, tamanho: 9}, {id: "sem", nome: "sem.md", local: true, tamanho: 9},
@@ -830,16 +830,19 @@ const forms = nodes => nodes.filter(n => n.tag === "summary" && /^(Criar|Editar)
 const reading = render(false)();
 const nodes = render(true);
 const before = forms(nodes());
-const form = nodes().filter(n => n.tag === "form" && n.textContent.includes("Resumo compartilhável"))[1];
+const form = nodes().filter(n => n.tag === "form" && n.textContent.includes("Cópia com tarjas"))[1];
 const [select, summary, omitted] = flatten(form).filter(n => ["select", "textarea"].includes(n.tag));
 select.value = "interna"; summary.value = " Novo resumo "; omitted.value = "Regras\n\n Valores ";
 form.events.submit({preventDefault() {}});
 const drafted = docs(nodes());
+vm.runInContext('globalThis.opened = []; openPreview = (entries) => opened.push(entries[0]);', ctx);
+reading.find(n => n.tag === "button" && n.textContent === "Ler em tela ampla").events.click();
 const retire = nodes().filter(n => n.tag === "button" && n.textContent === "Retirar documento geral");
 retire[0].events.click();
 (async () => {
   const [change] = await vm.runInContext('draftChanges({tarefas: {}}, app.anexosRascunho)', ctx);
-  process.stdout.write(JSON.stringify({reading: docs(reading), readingForms: forms(reading), before, drafted, anexos: change.anexos,
+  const [entry] = vm.runInContext("opened", ctx), opened = [entry.nome, await (await entry.load()).text()];
+  process.stdout.write(JSON.stringify({opened, reading: docs(reading), readingForms: forms(reading), before, drafted, anexos: change.anexos,
     vazios: reading.filter(n => n.className === "vazio" && n.textContent.startsWith("Sem documento geral")).length}));
 })().catch(e => { console.error(e); process.exit(1); });
 """
@@ -847,13 +850,14 @@ retire[0].events.click();
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
         linked, orphan = actual["reading"]
-        self.assertEqual(linked, "Documento geral · RestritaO original não está nesta máquina.Explica a margem."
+        self.assertEqual(actual["opened"], ["fora (documento geral).md", "Explica a margem."])
+        self.assertEqual(linked, "Documento geral · RestritaO original não está nesta máquina.Ler em tela amplaExplica a margem."
                                  "Só no original: Percentuais; Clientes")
         self.assertIn("sem anexo", orphan)
         self.assertIn("doc-0000000b", orphan)
         self.assertEqual((actual["vazios"], actual["readingForms"]), (1, []))
         self.assertEqual(actual["before"], ["Editar documento geral", "Criar documento geral"])
-        self.assertIn("Documento geral · Interna · revise antes de salvarNovo resumoSó no original: Regras; Valores", actual["drafted"])
+        self.assertIn("Documento geral · Interna · revise antes de salvarLer em tela amplaNovo resumoSó no original: Regras; Valores", actual["drafted"])
         self.assertEqual(actual["anexos"], [
             dict(acao="editar", id="sem", documento=dict(classificacao="interna", resumo="Novo resumo", omitidos=["Regras", "Valores"])),
             dict(acao="editar", id="fora", documento=None)])
@@ -928,12 +932,12 @@ process.stdout.write(JSON.stringify({anexos: anexos.map(labels), geral: geral.ma
                                 capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
-        self.assertEqual(actual["anexos"], [["Visualizar", "Baixar", "@8 · Revisar margem"], ["@7 · Preparar carga"],
+        self.assertEqual(actual["anexos"], [["Visualizar", "Baixar", "@8 · Revisar margem", "Ler em tela ampla"], ["@7 · Preparar carga"],
                                             ["Visualizar", "Baixar", "@7 · Preparar carga"]])
-        self.assertEqual(actual["geral"], [["@8 · Revisar margem"], ["Visualizar", "Baixar", "@7 · Preparar carga"]])
-        self.assertIn("documento geral do anexo confidencialDocumento geral · InternaExplica a margem", actual["resumo"])
+        self.assertEqual(actual["geral"], [["@8 · Revisar margem", "Ler em tela ampla"], ["Visualizar", "Baixar", "@7 · Preparar carga"]])
+        self.assertIn("documento geral do anexo confidencialDocumento geral · InternaLer em tela amplaExplica a margem", actual["resumo"])
         self.assertIn("só na máquina casa", actual["casa"])
-        self.assertIn("Documento geral · InternaExplica a margem", actual["regra"])
+        self.assertIn("Documento geral · InternaLer em tela amplaExplica a margem", actual["regra"])
         self.assertEqual(actual["links"], [[], ["https://exemplo.com/guia"]])
         self.assertEqual((actual["before"], actual["after"]), ("Ler anotação", "Ler anotaçãoValidar por lote"))
         self.assertTrue(actual["reaberta"])

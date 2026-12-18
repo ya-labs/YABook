@@ -1,4 +1,4 @@
-"""Documento geral de um anexo confidencial: o que pode ser dito sobre ele fora da base local.
+"""Documento geral de um anexo confidencial: cópia com tarjas no lugar das informações críticas.
 
 O original fica só na base confidencial de uma máquina. O documento geral fica no card, é versionado
 e sincronizado, e acompanha o anexo: o `id` (doc-…) não muda quando o original é renomeado ou alterado.
@@ -18,13 +18,19 @@ CLASSIFICATIONS = {"interna": "Interna", "confidencial": "Confidencial", "restri
 MAX_TEXT = 20_000
 MAX_OMITTED = 20
 MAX_OMITTED_TEXT = 120
-COPY_WORDS = 8  # sequência de palavras iguais às do original que caracteriza trecho copiado
+EXCERPT = 600  # parte do texto mostrada no `task show` e no `task retomar`
 ID = re.compile(r"doc-[0-9a-f]{8}")
 ATTACHMENT_ID = re.compile(r"[0-9a-f]{64}")
 KEYS = {"id", "anexo", "classificacao", "resumo", "omitidos", "alterado_em"}
 LOCAL_PATH = re.compile(
     r"file://|(?<![\w/.:])(?:~/|/(?:home|users|root|mnt|media|usr|var|tmp|opt|srv|etc|run|private|volumes)/)"
     r"|(?<!\w)[a-z]:[\\/]|(?<![\w\\])\\\\[\w.$-]+\\", re.I)
+# Dados de formato reconhecível. Nomes, valores e condições dependem da revisão da pessoa na prévia.
+CRITICAL = (
+    ("e-mail", "[e-mail]", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
+    ("CPF ou CNPJ", "[documento]", re.compile(r"(?<!\d)(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})(?!\d)")),
+    ("senha ou token", "[senha]", re.compile(r"\b(?:senha|password|token|api[_ -]?key)\b[*_`]*\s*[:=][\s*_`\"']*(?![\[\s*_`\"'])\S{4,}", re.I)),
+)
 
 
 def _omitted(values):
@@ -46,7 +52,7 @@ def _content(payload):
     if classification not in CLASSIFICATIONS:
         raise ValueError("Classificação do documento geral: " + ", ".join(CLASSIFICATIONS))
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT or "\0" in text:
-        raise ValueError("O resumo do documento geral precisa de texto entre 1 e %d caracteres" % MAX_TEXT)
+        raise ValueError("O texto do documento geral precisa de texto entre 1 e %d caracteres" % MAX_TEXT)
     return dict(classificacao=classification, resumo=text.strip(), omitidos=_omitted(payload.get("omitidos", [])))
 
 
@@ -70,25 +76,17 @@ def validate(documents):
         linked.add(item["anexo"])
 
 
-def _words(text):
-    return re.findall(r"\w+", text.casefold())
+def excerpt(document, reference):
+    """Documento com o texto encurtado, para leituras do card que não precisam da cópia inteira."""
+    text = document["resumo"]
+    if len(text) <= EXCERPT:
+        return document
+    return dict(document, resumo="%s…\n\n(%d caracteres; texto completo: task documento-geral %s %s)" % (
+        text[:EXCERPT].rstrip(), len(text), reference, document["id"]))
 
 
-def copied_excerpt(text, original):
-    """Primeira sequência de COPY_WORDS palavras do texto que também está no original."""
-    source = _words(original)
-    known = {tuple(source[i:i + COPY_WORDS]) for i in range(len(source) - COPY_WORDS + 1)}
-    words = _words(text)
-    for i in range(len(words) - COPY_WORDS + 1):
-        if tuple(words[i:i + COPY_WORDS]) in known:
-            return " ".join(words[i:i + COPY_WORDS])
-    return None
-
-
-def build(store, cfg, payload, attachment, previous=None, original=None):
-    """Documento pronto para o card, ou erro quando o texto não pode ser compartilhado.
-
-    `original` é o conteúdo em texto do anexo, quando ele existe nesta máquina."""
+def build(store, cfg, payload, attachment, previous=None):
+    """Documento pronto para o card, ou erro quando falta tarja em dado que o formato denuncia."""
     from .materials import SAO_PAULO
 
     if not isinstance(payload, dict):
@@ -96,16 +94,16 @@ def build(store, cfg, payload, attachment, previous=None, original=None):
     if not attachment["local"]:
         raise ValueError("O documento geral é só para anexo confidencial; este já está no repositório de tarefas")
     content = _content(payload)
-    shared = [content["resumo"], *content["omitidos"]]
-    joined = "\n".join(shared)
+    joined = "\n".join([content["resumo"], *content["omitidos"]])
     if find_terms(joined, store.terms):
-        raise ValueError("Documento geral contém termo confidencial; reescreva sem o termo")
+        raise ValueError("Documento geral contém termo confidencial; troque por uma tarja, como [cliente]")
     base = str(Path(cfg["confidential"]).expanduser()) if cfg.get("confidential") else None
     if LOCAL_PATH.search(joined) or (base and base.casefold() in joined.casefold()):
-        raise ValueError("Documento geral contém caminho local; retire o caminho")
-    for text in shared if original else ():
-        if excerpt := copied_excerpt(text, original):
-            raise ValueError("Documento geral repete um trecho do original (“%s”); descreva com outras palavras" % excerpt)
+        raise ValueError("Documento geral contém caminho local; troque pela tarja [caminho]")
+    for kind, mark, pattern in CRITICAL:
+        if found := pattern.search(joined):
+            raise ValueError("Documento geral contém %s na linha %d; troque pela tarja %s" % (
+                kind, joined.count("\n", 0, found.start()) + 1, mark))
     if previous and previous["anexo"] == attachment["id"] and all(previous[key] == value for key, value in content.items()):
         return previous
     return dict(id=previous["id"] if previous else "doc-" + secrets.token_hex(4), anexo=attachment["id"], **content,
