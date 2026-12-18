@@ -530,6 +530,36 @@ def shell_command(event):
     return command if isinstance(command, str) else ""
 
 
+def file_clue(event, state, session):
+    """Registro da memória ligado ao fonte que o agente acabou de abrir ou editar (#905). Casamento exato do nome;
+    uma vez por conversa. Só aviso: nunca bloqueia e qualquer falha deixa a ferramenta como está."""
+    started = time.perf_counter()
+    text, details = "", dict(result="sem_registro")
+    try:
+        from memory_runtime import file_clue as clue
+        path = clue.source_file(event)
+        if not path:
+            return ""
+        cfg = config()
+        root = Path(cfg["memory_root"]).expanduser() if cfg.get("memory_root") else None
+        if not root or not (root / "records").is_dir():
+            return ""
+        found = clue.find(root, config_path().parent, path)
+        if found:  # a busca pesada só carrega quando há registro: a leitura sem registro custa pouco
+            from memory_runtime.retrieval import covered, delivery_key
+            delivered = state.get("delivered", {})
+            found = [entry for entry in found if not covered(delivered, entry, "knowledge")][:clue.CLUES]
+        if found:
+            text = clue.notice(found, path)
+            remember_delivery(state, {delivery_key(entry): ["knowledge"] for entry in found})
+            session.save(state)
+            details = dict(result="entregue", ids=[entry["id"] for entry in found])
+    except Exception as error:  # memória indisponível não atrapalha a ferramenta
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("MemoriaFonte", len(text), ms=round((time.perf_counter() - started) * 1000, 1), **details)
+    return text
+
+
 def remember_delivery(state, levels):
     delivered = state.setdefault("delivered", {})
     for item, values in levels.items():
@@ -1394,13 +1424,14 @@ def run(event):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
         issue_notice = tasks_issue_flow(event, path.stem)
         tasks_capture("return_to_epic", path.stem)  # a volta ao épico é registro; o agente não é avisado
+        clue = file_clue(event, state, session)
         learning = ""
         if runs_learn(command):
             learning = learn_notice(learn_result(event.get("tool_response")))
             apply_learning_queue()
         # Só resultado que o agente não vê na saída: vínculo da tarefa ou da issue e o learn que não gravou.
-        notices = "\n".join(line for line in (activated, issue_notice, learning) if line)
-        return context(event_name, notices, parts=dict(tarefa=len(notices))) if notices else {}
+        notices = "\n".join(line for line in (activated, issue_notice, learning, clue) if line)
+        return context(event_name, notices, parts=dict(tarefa=len(notices) - len(clue), memoria=len(clue))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
         message = event.get("last_assistant_message", "")
