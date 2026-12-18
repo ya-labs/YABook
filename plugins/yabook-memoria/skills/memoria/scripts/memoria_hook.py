@@ -2,8 +2,8 @@
 """Hook do plugin yabook-memoria (#843): aviso curto no início da sessão e envio da memória em segundo plano.
 
 Nunca barra nada e sai sempre com código 0. Com o plugin yabook ligado fica em silêncio e não grava
-nada, porque ele já faz o mesmo. Cada evento tem seu tratador em HANDLERS; a pista na hora do erro
-(#848) entra como mais um.
+nada, porque ele já faz o mesmo. Cada evento tem seu tratador em HANDLERS; na falha de ferramenta entrega
+a solução gravada para o mesmo erro (#848).
 """
 import json
 import os
@@ -107,7 +107,13 @@ def stop(event, cfg, project):
         send(cfg)
 
 
-HANDLERS = dict(SessionStart=start, Stop=stop)
+def failure(event, cfg, project):
+    """Solução gravada para o mesmo erro; o módulo é o mesmo do plugin yabook."""
+    from memory_runtime.errors import on_failure
+    return on_failure(cfg, config_path().parent, dict(event, cwd=event.get("cwd") or str(project)))
+
+
+HANDLERS = dict(SessionStart=start, Stop=stop, PostToolUseFailure=failure)
 
 
 def record(name, characters, started, **details):
@@ -135,13 +141,14 @@ def main():
     if name not in HANDLERS or yabook_active(project):
         return
     try:
-        text = HANDLERS[name](event, read(config_path()), project)
+        result = HANDLERS[name](event, read(config_path()), project)
     except Exception as error:  # memória indisponível não atrapalha a sessão
         record(name, 0, started, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return
+    text, details = result if isinstance(result, tuple) else (result, {})  # detalhes nunca levam o texto do erro
     if text:
         print(json.dumps(dict(hookSpecificOutput=dict(hookEventName=name, additionalContext=text)), ensure_ascii=False))
-    record(name, len(text or ""), started)
+    record(name, len(text or ""), started, **details)
 
 
 if __name__ == "__main__":

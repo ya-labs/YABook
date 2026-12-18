@@ -1,0 +1,5 @@
+{
+  "hooks": {
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_hook.py\"", "timeout": 10}]}]
+  }
+}
