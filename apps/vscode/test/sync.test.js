@@ -137,3 +137,18 @@ test('localiza os scripts a cada execução quando o sync troca a pasta do pacot
   current = null;
   await assert.rejects(services.tasks(), /Scripts do YABook não encontrados/);
 });
+
+test('falha registra motivo do stderr sem URLs, credenciais nem caminhos locais', async () => {
+  const { failureReason } = require('../lib/sync');
+  const stderr = 'Traceback (most recent call last):\n  File "C:\\Users\\pessoa\\x.py"\n'
+    + "FileNotFoundError: [WinError 3] caminho: 'C:\\Users\\pessoa\\AppData\\Local\\Temp\\yabook-remote-1\\source\\kilo' via https://api.github.com/x ghp_abc123\n";
+  const reason = failureReason(stderr);
+  assert.match(reason, /^FileNotFoundError/);
+  assert.match(reason, /<…>\/kilo/);
+  assert.doesNotMatch(reason, /pessoa|https?:|ghp_abc/);
+  const sync = createCoordinator({ plugin: async () => { throw Object.assign(new Error('x'), { stdout: '', stderr }); } });
+  const result = await sync.sync();
+  assert.equal(result.plugin.error, 'indisponivel');
+  assert.equal(result.plugin.reason, reason);
+  assert.equal(failureReason(''), undefined);
+});

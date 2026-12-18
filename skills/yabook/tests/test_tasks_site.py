@@ -224,9 +224,20 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertEqual(self.evaluate("[4.75, 1.0375, .75, 0].map(summaryTime)", []),
                          ["4h 45min", "1h 02min", "45min", "0min"])
 
+    def test_conversations_wait_until_read_and_come_first(self):
+        chats = [dict(agente="claude", conversa=name, estado=state, aguardando=waiting, pessoal=personal, ts=f"2026-12-17T{hour}:00:00-03:00")
+                 for name, state, waiting, personal, hour in [
+                     ("lida", "terminou", None, False, "10"), ("nova", "terminou", None, False, "11"), ("turno", "trabalhando", None, True, "12"),
+                     ("terceiro", "aguardando", "cliente", False, "09"), ("pergunta", "precisa de voce", None, True, "08"),
+                     ("limite", "aguardando", "limite de uso", True, "07")]]
+        read = '{"claude:lida": Date.parse("2026-12-17T10:30:00-03:00"), "claude:nova": Date.parse("2026-12-17T10:30:00-03:00"), "claude:terceiro": Date.parse("2026-12-17T10:30:00-03:00")}'
+        self.assertEqual(self.evaluate(f"orderChats(tasks, {read}).map(c => [c.conversa, chatGroup(c, {read})])", chats),
+                         [["nova", "espera"], ["pergunta", "espera"], ["turno", "trabalhando"], ["terceiro", "terceiro"], ["limite", "terceiro"], ["lida", "lida"]])
+        self.assertEqual(self.evaluate("['trabalho', 'pessoal', 'tudo'].map(s => chatsIn(tasks, s).length)", chats), [3, 3, 6])
+
     def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
         self.assertEqual(self.evaluate("ORDER", []),
-                         ["quadro", "agentes", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas"])
+                         ["quadro", "agentes", "conversas", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas"])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):

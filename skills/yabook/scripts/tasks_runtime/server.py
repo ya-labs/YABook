@@ -383,6 +383,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, notes.get(self.board.store, unquote(url.path[len("/api/anotacao/"):])))
             if url.path == "/api/conversas":
                 return self._send(HTTPStatus.OK, self.board.activity())
+            if url.path in ("/api/conversas/lista", "/api/conversas/mensagens"):  # #859: trechos das transcrições locais
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import conversations
+                if url.path.endswith("lista"):
+                    return self._send(HTTPStatus.OK, dict(conversas=conversations.listing(self.board.store, self.board.cfg.get("machine"))))
+                return self._send(HTTPStatus.OK, conversations.messages(query.get("agente"), query.get("conversa")))
             if url.path.startswith("/api/retomar/"):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

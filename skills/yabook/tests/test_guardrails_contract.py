@@ -32,7 +32,7 @@ class GuardrailsContractTest(unittest.TestCase):
         ):
             self.assertIn(text, self.reference)
 
-    def test_auto_tem_excecao_explicita_nas_travas_globais(self) -> None:
+    def test_auto_tem_excecao_explicita_nas_regras_globais(self) -> None:
         self.assertIn("Fora de `mode: auto`", self.reference)
         self.assertIn("explicitamente ativado", self.reference)
         self.assertIn("merge de PR e branch protegida entram", self.reference)
@@ -42,6 +42,13 @@ class GuardrailsContractTest(unittest.TestCase):
         self.assertIn("`Mensagem` e `Descrição` em blocos separados", self.reference)
         self.assertIn("sem validações na descrição", self.reference)
         self.assertIn("PR por merge commit", self.reference)
+
+
+    def test_dev_prepara_issue_e_branch(self) -> None:
+        reference = (ROOT / "references" / "dev.md").read_text(encoding="utf-8")
+        for text in ("crie-a", "sem exigir `do issue`", "sem pedir `do branch`", "Reutilize issue existente",
+                     "criar commit"):
+            self.assertIn(text, reference)
 
 
 if __name__ == "__main__":

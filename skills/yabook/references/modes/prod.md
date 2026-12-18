@@ -8,5 +8,5 @@ Use quando a pessoa delegar a execução.
 - resuma mudanças e limitações;
 - sugira commit ao alterar arquivos.
 
-`prod` não concede autorização. `do`, issue, branch e demais travas continuam
+`prod` não concede autorização. `do`, issue, branch e as regras de Git continuam
 válidos.

@@ -28,13 +28,10 @@ RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só
          "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
          "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
          "O que começar: task fila. Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
-         "--aguardando só fora do papel validacao, até o retorno. Atualize descrição, anotação ou anexo com fatos novos. "
+         "--aguardando só fora do papel validacao, até o retorno. "
          "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. "
          "Pendência que depende de arquivo, base ou ambiente de outra máquina vira task lembrete add --destino maquina:<nome> --origem agente. "
          + SESSION_RULE + " " + epic_context.GUIDANCE)
-SIGNAL = re.compile(r"#\d+|\b(prazo|entrega|amanha|segunda|terca|quarta|quinta|sexta|\d{1,2}/\d{1,2}"
-                    r"|(chamado|projeto|demanda|issue|pr) ?#?\d{2,}"
-                    r"|termin\w*|conclu\w*|finaliz\w*|resolv\w*|pendente|pendencia|bloquead\w*|aguardando|aguardo|esperando|escopo|decidimos|ficou definido|lista de fontes|inventario|anexo)\b")
 QUESTION_REQUEST = re.compile(
     r"\b(?:pergunt\w*|quest(?:ao|oes))\b.*\b(?:mand\w*|envi\w*|respost\w*|retorno|pra|para)\b"
     r"|\b(?:mand\w*|envi\w*|ped\w*)\b.*\b(?:pergunt\w*|respost\w*|retorno)\b")
@@ -92,12 +89,6 @@ def chosen(store, session, *, include_epic=False):
 
 def _write_session(path, state):
     atomic_write(path, json.dumps(state, ensure_ascii=False) + "\n")
-
-
-def session_resolved(store, session):
-    """A sessão escolheu uma tarefa ou decidiu seguir sem tarefa (a sugestão da máquina não conta)."""
-    state = _read(_session_file(store, session), {})
-    return bool(state.get("ativa") or state.get("epico") or state.get("sem_tarefa"))
 
 
 def set_without_task(store, session):
@@ -262,29 +253,6 @@ def _return_to_epic(store, session):
     _update_turn_focus(store, session, state)
     ref = "@%s" % epic["numero"] if epic.get("numero") else epic["id"]
     return "YABook Tasks: sessão de volta ao épico %s." % ref
-
-
-def follow_edit(store, session, identifier):
-    """Sinaliza uma edição em outro card mantendo a tarefa ativa e as colunas."""
-    current = _read(_session_file(store, session), {}).get("ativa")
-    if not current or not identifier or identifier == current or not store.exists(current):
-        return ""
-    index = {t["data"]["id"]: t["data"] for t in store.list()}
-    task = index.get(identifier)
-    if not task or task.get("tipo") == "pergunta":
-        return ""
-
-    def chain(start):
-        seen, node = [], index.get(start, {}).get("pai")
-        while node and node not in seen:
-            seen.append(node)
-            node = index.get(node, {}).get("pai")
-        return seen
-
-    if identifier in chain(current):
-        return ""  # registro no épico ou história acima da ativa é resumo, não troca de trabalho
-    return ("YABook Tasks: aviso: a tarefa ativa da sessão é %s, não %s. Se o trabalho mudou, rode task start %s."
-            % (current, identifier, identifier))
 
 
 def suggest(store, session):
@@ -501,33 +469,6 @@ def prompt_focus(store, text):
     if roles.get(task.get("coluna")) in ("concluido", "arquivado"):
         return None, True
     return identifier, False
-
-
-_WORD = re.compile(r"[a-z0-9_]{4,}")
-_STOP = {"para", "como", "qual", "quando", "onde", "isso", "esse", "essa", "este", "esta", "pela", "pelo", "mais", "hoje",
-         "fica", "vale", "sobre", "analista", "proposta", "tarefa", "pergunta", "perguntas"}
-
-
-def answer_candidates(store, text, limit=3):
-    """Perguntas abertas que a mensagem parece responder: cita o @n ou repete termos específicos dela.
-
-    Só aponta candidatas; decidir se é resposta e gravar com `task answer` cabe ao agente."""
-    if not text or administrative(text):
-        return []
-    plain = _plain(text)
-    numbers = set(re.findall(r"@(\d+)", plain))
-    words = set(_WORD.findall(plain)) - _STOP
-    roles = {c["id"]: c["papel"] for c in store.columns()}
-    found = []
-    for task in store.list():
-        data = task["data"]
-        if data.get("tipo") != "pergunta" or data.get("resposta") or roles.get(data.get("coluna")) in ("concluido", "arquivado"):
-            continue
-        shared = words & (set(_WORD.findall(_plain(data.get("titulo", "")))) - _STOP)
-        if str(data.get("numero")) in numbers or len(shared) >= 3:
-            label = ("@%s " % data["numero"] if data.get("numero") else "") + data["id"]
-            found.append(label + " — " + data.get("titulo", "")[:60])
-    return found[:limit]
 
 
 def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript=""):
@@ -749,9 +690,6 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         state = _read(path, {})
     chosen = current = state.get("ativa") or state.get("epico")
     lines = [returned] if returned else []
-    pending_registration = state.pop("registro_pendente", None)
-    if pending_registration:
-        lines.append("YABook Tasks: a mensagem anterior trouxe decisão, prazo, escopo ou entrega sem anotação/anexo em %s; registre a informação durável ou confirme que não cabe no card." % pending_registration)
     if state.get("retroativo_para") and tasks_cfg.get("policy") != "manual":
         result = retroactive(store, tasks_cfg, session, apply=True, when=when)
         notice = _retroactive_notice(result)
@@ -823,64 +761,11 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
     if text and QUESTION_REQUEST.search(_plain(text)):
         lines.append("YABook Tasks: se a resposta de outra pessoa for necessária para avançar, registre antes de responder "
                      "com task ask --sobre <tarefa> --destinatario <pessoa>. A espera é aplicada automaticamente.")
-    if text and SIGNAL.search(_plain(text)):
-        start = window(when)[1]
-        if state.get("lembrete") != start:
-            state["lembrete"], changed = start, True
-            lines.append("YABook Tasks: a mensagem cita prazo, código, escopo, decisão ou entrega; ao responder, atualize a tarefa "
-                         "correspondente conforme a política e revise o próximo passo se a ação mudou.")
-        if target and store.exists(target) and store.get(target)["data"].get("nivel") != "epico":
-            task = store.get(target)["data"]
-            state["registro_turno"] = dict(tarefa=target,
-                                            ref=("@%s" % task["numero"] if task.get("numero") else target),
-                                            registrado=False)
-    answered = answer_candidates(store, text)
-    if answered:
-        lines.append("YABook Tasks: a mensagem pode responder pergunta aberta: " + "; ".join(answered)
-                     + ". Se responder, grave com task answer <id> <resposta>. "
-                     "Use --proximo-passo quando a resposta definir uma nova ação na tarefa vinculada.")
     if notice := _pending_notice(store):
         lines.append(notice)
     if changed:
         _write_session(path, state)
     return "\n".join(lines)
-
-
-def mark_registration(cfg, session, identifier):
-    """Marca anotação/anexo no card sinalizado, sem reter conteúdo do comando."""
-    store, _ = open_store(cfg)
-    if store is None:
-        return False
-    try:
-        identifier = store.resolve(identifier)
-    except (KeyError, ValueError):
-        return False
-    with store.lock():
-        path = _session_file(store, session)
-        state = _read(path, {})
-        current = state.get("registro_turno")
-        if not current or current.get("tarefa") != identifier:
-            return False
-        current["registrado"] = True
-        _write_session(path, state)
-        return True
-
-
-def finish_registration(cfg, session):
-    """Agenda um único aviso no próximo prompt quando o sinal não gerou registro no card."""
-    store, _ = open_store(cfg)
-    if store is None:
-        return False
-    with store.lock():
-        path = _session_file(store, session)
-        state = _read(path, {})
-        current = state.pop("registro_turno", None)
-        if not current:
-            return False
-        if not current.get("registrado"):
-            state["registro_pendente"] = current.get("ref") or current["tarefa"]
-        _write_session(path, state)
-        return not current.get("registrado")
 
 
 def work(cfg, session, when=None):

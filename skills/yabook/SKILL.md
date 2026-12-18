@@ -15,7 +15,7 @@ description: Orchestrate the YA LABS Method through $yabook commands, issue-driv
   Arquivos ativos prevalecem sobre `cwd`. Aplique e informe `.yabook/AGENTS.md`.
 - Responda em português. Adapte ao host.
 - Erro próprio ou correção: causa e prevenção (código/hook > contrato >
-  memória). Bloqueio ou anomalia: confira numa amostra se a causa é sua.
+  memória). Anomalia: confira numa amostra se a causa é sua.
 
 `load` atualiza [contexto mínimo](references/session-minimo.md).
 
@@ -28,7 +28,7 @@ na raiz do repositório antes do push.
 
 ## Segurança
 
-- Comandos de prévia sem `do`: só leitura, inclusive em `auto`. Pedido natural
+- Comandos de prévia sem `do` não executam, inclusive em `auto`. Pedido natural
   explícito autoriza seu objetivo; contexto não promove prévia a execução.
   Tarefas em `automatic` nunca exigem `do`.
 - `dev` cria a issue necessária, prepara branch, implementa e valida;

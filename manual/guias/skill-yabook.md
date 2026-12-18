@@ -150,12 +150,13 @@ Para comandos que criam ou alteram GitHub, o agente também deve conferir, quand
 
 ## Segurança dos comandos
 
-As travas de autorização desta seção valem fora de `mode: auto`. Ativado
+As regras de autorização desta seção valem fora de `mode: auto`; o hook do
+plugin não bloqueia comandos, elas são do agente. Ativado
 explicitamente, `auto` autoriza o objetivo delegado sem exigir `do`, `bypass` ou
 aprovação de checkpoints; preserva trabalho existente e permissões do ambiente.
 Push, merge de PR e branch protegida entram no objetivo sem pedido separado.
 
-A trava de `do` vale para solicitações que usam a gramática `$yabook` e,
+A exigência de `do` vale para solicitações que usam a gramática `$yabook` e,
 globalmente, para qualquer mutação Git em projetos YA LABS. `$yabook dev` é a
 exceção documentada para preparar e implementar a issue atual. Pedidos comuns em
 linguagem natural seguem o fluxo normal do agente apenas para outras ações.
@@ -632,7 +633,7 @@ Sem objetivo anexado, o modo é ativado e aguarda uma demanda. Pedidos informati
 e prévias continuam sem escrita. Dentro do objetivo, o agente investiga,
 implementa, valida, organiza branches e commits e escolhe issue individual,
 pacote ou ajuste pontual documentado. Push, PR e merge de PR entram
-no objetivo sem pedido separado; o hook libera todas as travas.
+no objetivo sem pedido separado.
 
 A ativação vale para a conversa no projeto atual até outro modo. Troca de
 projeto ou nova sessão encerra a autorização. Não persista `auto` por área nem

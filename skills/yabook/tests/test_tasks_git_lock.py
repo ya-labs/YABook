@@ -127,7 +127,7 @@ class GitLockTest(unittest.TestCase):
         with patch.dict(os.environ, YABOOK_CONFIG=str(config), YABOOK_STATE=str(self.root.parent / "estado")), \
                 patch("sys.stdout", io.StringIO()) as out:
             hook.main([], io.StringIO(json.dumps(event)))
-        self.assertIn("novo.md", out.getvalue())
+        self.assertEqual(json.loads(out.getvalue()), {})  # PreToolUse não envia o estado do Git (#841)
         self.assertEqual(index.read_bytes(), before)
 
     def test_notice_counts_from_the_first_unanswered_request(self):

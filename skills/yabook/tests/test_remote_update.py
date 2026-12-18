@@ -151,6 +151,20 @@ class RemoteUpdateTest(unittest.TestCase):
             self.assertFalse((destination / 'unrelated.txt').exists())
             self.assertFalse((destination / 'skills/yabook/tests').exists())
 
+    def test_extracts_every_packaged_root(self):
+        self.assertEqual(set(update.ROOTS), set(plugin_sync.ROOTS) | {plugin_sync.PREVIOUS_MANIFEST})
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = root / 'archive.tar.gz'
+            make_archive(archive, [(f'repo/{name}/file.txt', name.encode(), None) for name in plugin_sync.ROOTS])
+            destination = root / 'package'
+            destination.mkdir()
+            with patch.object(update, 'validate_package'):
+                update.extract_package(archive, destination)
+            for name in plugin_sync.ROOTS:
+                self.assertEqual((destination / name / 'file.txt').read_bytes(), name.encode())
+            self.assertTrue((destination / 'kilo/file.txt').is_file())
+
     def test_rejects_traversal_and_symlinks(self):
         for entry in [('repo/skills/yabook/../../escape', b'bad', None),
                       ('repo/skills/yabook/link', b'', '../../outside')]:

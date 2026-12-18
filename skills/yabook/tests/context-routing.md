@@ -1,7 +1,7 @@
 # Cenários de roteamento e contexto
 
 Use estes casos para revisar mudanças no roteador. Em todos, confirme resposta,
-referências carregadas, fontes consultadas e respeito às travas.
+referências carregadas, fontes consultadas e respeito às regras de Git.
 
 | Entrada | Rota esperada | Referências iniciais | Não deve carregar |
 | --- | --- | --- | --- |

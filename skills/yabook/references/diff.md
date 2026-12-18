@@ -48,7 +48,7 @@ Valem em `open`, `show`, `blocks` e `explain`; o `.patch` é sempre da sessão:
 3. envie `{"b1": "texto"}` por heredoc a `explain [--arquivo]`, que valida os
    ids, grava `explain.json` e abre a sessão com os comentários.
 
-Não crie arquivo para o JSON: o comando é consulta e o hook barra `Write`.
+Não crie arquivo para o JSON: o comando é consulta.
 
 Sem `--sessao`, usa a sessão atualizada mais recentemente. Responda com a
 lista de arquivos e o caminho do `.patch`; não repita o diff na conversa.

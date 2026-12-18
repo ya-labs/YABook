@@ -129,6 +129,8 @@ claude plugin install yabook@ya-labs
 
 Para atualizar, rode `claude plugin marketplace update ya-labs` e
 `claude plugin update yabook@ya-labs`. Abra uma sessão nova depois de instalar ou atualizar.
+Quem quer só a memória instala o `yabook-memoria`: veja a
+[instalação só da memória](instalacao-memoria-yabook.md).
 Quem já usa a cópia local (`yabook@yabook-local`) deve manter só uma das duas, para os hooks
 não rodarem em dobro.
 
@@ -184,10 +186,10 @@ o plugin gerado aponta para o hook e para o Python do host. A prévia sem
 e o marcador; ela não atualiza o pacote usado por Codex/Claude.
 
 Abra uma nova sessão do Kilo e valide os eventos como na seção de verificação.
-O plugin injeta o contexto de `session.start` uma vez, aplica `deny` em
-`tool.before` e entrega a avaliação de `session.stop` na próxima mensagem quando
-bloqueia. Se o Kilo não carregar o plugin ou não emitir os eventos, a skill
-funciona por invocação, mas sem memória automática nem bloqueio.
+O plugin injeta o contexto de `session.start` uma vez, repassa `tool.before` sem
+bloquear a ferramenta e entrega a avaliação de `session.stop` na próxima mensagem
+quando ela é pedida. Se o Kilo não carregar o plugin ou não emitir os eventos, a
+skill funciona por invocação, mas sem memória automática.
 
 Para remover, desabilite/remova o plugin no Kilo e apague
 `~/.config/kilo/plugin/yabook.js` e o marcador `.yabook-kilo.json`; a base de
@@ -278,9 +280,8 @@ sem `do memory` individual. Configurações existentes sem esse campo continuam
 manuais; use `$yabook do memory policy automatic` uma vez para habilitar, ou
 `$yabook do memory policy manual` para desabilitar. A política pertence à máquina,
 é independente do modo operacional `auto` e não autoriza migração ou fontes.
-O hook de encerramento solicita a curadoria uma vez após edições seguidas de novo
-commit; o agente aplica via `learn`
-e emite apenas um aviso curto. Ainda não há trabalhador independente em segundo plano.
+O agente avalia o aprendizado ao concluir uma etapa e aplica via `learn`, com
+apenas um aviso curto; o hook não pede essa avaliação. Ainda não há trabalhador independente em segundo plano.
 
 O hook resolve a raiz Git do projeto e carrega um mapa compacto desse escopo.
 Sem projeto configurado, usa o escopo `Pessoa`; não adivinha a organização pelo
@@ -301,9 +302,7 @@ Codex/Claude; no Kilo, os equivalentes são `session.created` e
 1. `SessionStart` adicionou o método e o mapa do escopo correto.
 2. Uma consulta recupera a memória esperada e identifica a origem.
 3. `PreToolUse` foi chamado numa ferramenta compatível.
-4. Uma tentativa sem autorização, como commit fora de `auto`, recebe negação
-   no caminho de ferramenta coberto pelo hook.
-5. Outra sessão começa sem herdar `auto`, `do`, `bypass` ou autorização de merge.
+4. Outra sessão começa sem herdar `auto`, `do`, `bypass` ou autorização de merge.
 
 Os recibos ficam em `~/.config/yabook/sessions/`, com nome derivado do ID da
 sessão. `startup_seen` e `pretool_seen` registram eventos observados; não provam
@@ -341,7 +340,7 @@ repositório remoto é uma operação separada.
 | Sintoma | Verificação |
 | --- | --- |
 | Skill aparece, memória não carrega | Confirmar hooks e nova sessão; presença da skill não prova execução de `SessionStart` |
-| Hook retorna erro | Conferir Python, JSON de configuração, paths e log do host; o stderr informa a classe e a mensagem do erro. Só `PreToolUse` (ou evento ilegível) falha fechado; nos demais eventos o erro não descarta o prompt nem a sessão |
+| Hook retorna erro | Conferir Python, JSON de configuração, paths e log do host; o stderr informa a classe e a mensagem do erro. Nenhum evento falha fechado: o erro não descarta o prompt, a ferramenta nem a sessão |
 | Mapa traz só memórias pessoais | Cadastrar raiz Git exata em `projects` |
 | Fonte conectada está desatualizada | Executar sync aprovado; verificar intervalo, acesso GitHub e cache |
 | Publicação pendente | Corrigir rede/autenticação e repetir `publish` autorizado; não reaplicar a proposta |
@@ -370,8 +369,8 @@ ela precisa conter o plugin completo. Outros agentes podem usar o adaptador de
 diretório gerenciado descrito abaixo.
 
 No Codex, cada versão tem sua própria pasta, e o host apaga a anterior. O sync deixa
-no lugar dela um atalho para a versão nova, para que o hook e as travas continuem
-ativos nas sessões já abertas. Se o resultado trouxer `version_paths_failed`, reinicie
+no lugar dela um atalho para a versão nova, para que o hook continue ativo nas
+sessões já abertas. Se o resultado trouxer `version_paths_failed`, reinicie
 o Codex: nessas sessões o hook fica parado até lá.
 
 Para Kilo, o sync usa `--adapter kilo` e o diretório de plugins do Kilo como
@@ -429,17 +428,16 @@ Envie um objeto JSON pela entrada padrão:
 | Evento | Dados adicionais | Aplicação pelo host |
 | --- | --- | --- |
 | `session.start` | `source`: `startup`, `resume` ou `compact` | Injetar `context` antes do trabalho |
-| `user.prompt` | `message`: mensagem real do usuário | Atualizar autorizações desta sessão |
-| `tool.before` | `tool`: `name`, `kind` e `input` | Bloquear a ferramenta quando `decision` for `deny` |
+| `user.prompt` | `message`: mensagem real do usuário | Injetar `context` no turno |
+| `tool.before` | `tool`: `name`, `kind` e `input` | Só registro; a ferramenta segue |
 | `tool.after` | Mesmo objeto `tool` | Registrar edição realizada |
-| `session.stop` | `stop_active`: evita repetição | Entregar avaliação de memória quando solicitada |
+| `session.stop` | `stop_active`: evita repetição | Nada a injetar; registra a rodada |
 
 `tool.kind` pode ser `edit` ou `shell`; comandos ficam em `tool.input.command`
 ou `tool.input.cmd`. Outros tipos mantêm o nome fornecido e precisam de análise
 pela skill. A resposta neutra contém `context`, `decision` (`deny` ou `observe`)
-e `reason`. `observe` não concede autorização nem certifica segurança. O host
-deve propagar erros do callback e as negações; ignorar o resultado elimina a
-verificação. Não há cobertura completa para shell composto ou ferramentas opacas.
+e `reason`. A decisão é sempre `observe`, que não concede autorização nem certifica
+segurança; `reason` fica vazio.
 
 Os identificadores de agente e sessão isolam o estado operacional. Use nomes
 estáveis e não reutilize uma sessão encerrada para uma conversa nova. Ao iniciar
@@ -449,16 +447,15 @@ Os serviços de memória continuam usando `YABOOK_CONFIG` e a mesma `memory_root
 ### Kilo
 
 O Kilo usa o adapter `kilo` da seção de instalação: um plugin local que traduz
-eventos para a ponte genérica e aplica negações. Sem o adapter, carregue a skill
-e chame a ponte manualmente; nesse caso não há bloqueio automático nem memória
-automática.
+eventos para a ponte genérica. Sem o adapter, carregue a skill e chame a ponte
+manualmente; nesse caso não há memória automática.
 
 ### Agentes sem hooks
 
 Carregue a skill ou seu método pelo mecanismo de instruções reconhecido pelo
 host e use os serviços explicitamente durante o trabalho. O plugin não pode
 criar eventos em um host que não os oferece. Informe a ausência de carregamento
-automático e de bloqueio antes de ferramentas, sem remover guardrails existentes.
+automático, sem remover guardrails existentes.
 
 Para guardrails globais, use o arquivo reconhecido pelo host e confirmado na
 sessão, ou `YABOOK_INSTRUCTIONS`. O destino deixa de ser presumido como Codex.

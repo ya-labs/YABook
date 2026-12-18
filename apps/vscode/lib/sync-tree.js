@@ -28,7 +28,8 @@ function diagnostic(component, entry) {
     action = 'Há uma etapa pendente de revisão. Confira o estado do componente antes de tentar novamente.';
   }
   const stage = ['extensao', 'plugin'].includes(component) ? 'atualizar instalação' : 'integrar e publicar dados';
-  return { code, stage, action, versions };
+  const reason = typeof entry.reason === 'string' && entry.reason ? entry.reason : undefined;
+  return { code, stage, action, versions, reason };
 }
 
 class SyncTree {
@@ -67,10 +68,10 @@ class SyncTree {
   repairPrompt(component) {
     const entry = this.state()[component];
     if (!Object.hasOwn(LABELS, component) || !['erro', 'revisao'].includes(entry?.status)) return null;
-    const { code, stage, action, versions } = diagnostic(component, entry);
+    const { code, stage, action, versions, reason } = diagnostic(component, entry);
     return [`Investigue a falha de sincronização do YABook em ${LABELS[component]}.`,
       `Etapa: ${stage}. Código: ${code}.`, versions.length && `Versões: ${versions.join(', ')}.`,
-      action, 'Preserve alterações locais e não exponha dados privados no diagnóstico.'].filter(Boolean).join(' ');
+      reason && `Motivo: ${reason}`, action, 'Preserve alterações locais e não exponha dados privados no diagnóstico.'].filter(Boolean).join(' ');
   }
 
   getTreeItem(item) { return item; }
@@ -98,9 +99,9 @@ class SyncTree {
         && ['sincronizada', 'versao_local_mais_recente'].includes(record.status))?.at;
       if (success) node.description += ` · Último sucesso ${new Date(success).toLocaleString()}`;
       const problem = ['erro', 'revisao'].includes(entry.status);
-      const { action, versions } = diagnostic(component, entry);
+      const { action, versions, reason } = diagnostic(component, entry);
       if (versions.length) node.description += ` · ${versions.join(' · ')}`;
-      node.tooltip = [node.description, problem && action].filter(Boolean).join('\n');
+      node.tooltip = [node.description, problem && reason, problem && action].filter(Boolean).join('\n');
       node.iconPath = new v.ThemeIcon(ICON[entry.status] || 'question');
       node.contextValue = ['erro', 'revisao'].includes(entry.status) ? 'sync-failed' : 'sync-component';
       node.component = component;

@@ -129,7 +129,7 @@ class KiloPluginMappingTest(unittest.TestCase):
             runner.write_text(
                 """
 import assert from "node:assert/strict";
-import { mapTool, toGeneric, extractText, toolFromHook, decision, reason } from "./plugin.mjs";
+import { mapTool, toGeneric, extractText, toolFromHook } from "./plugin.mjs";
 
 const results = {};
 results.bash = mapTool("bash", { command: "git status" });
@@ -141,8 +141,6 @@ results.after = toGeneric("tool.after", "s1", "/ws", {
 });
 results.text = extractText({ parts: [{ type: "text", text: "oi" }] });
 results.toolInput = toolFromHook({ tool: "bash", args: { command: "ls" } }, {});
-results.deny = decision({ decision: "deny", reason: "nao" });
-results.fallback = reason({ context: "porque" });
 console.log(JSON.stringify(results));
 """,
                 encoding="utf-8",
@@ -166,8 +164,6 @@ console.log(JSON.stringify(results));
         self.assertEqual(data["toolInput"]["name"], "Bash")
         self.assertEqual(data["toolInput"]["kind"], "shell")
         self.assertEqual(data["toolInput"]["input"], {"command": "ls"})
-        self.assertEqual(data["deny"], "deny")
-        self.assertEqual(data["fallback"], "porque")
 
 
 if __name__ == "__main__":

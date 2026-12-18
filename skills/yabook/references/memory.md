@@ -115,15 +115,16 @@ fonte) e rode `retrieve` uma vez antes de investigar do zero. Se o registro cert
 veio nas pistas, `learn-triggers --id <id> --phrase "<frase da pessoa>" --actor <agente>
 --workspace <raiz>` acrescenta a frase como gatilho (só termos de busca; vale também
 para hipótese e não exige do memory).
+Erro de ferramenta: o learn logo após a falha anexa o trecho do erro ao registro, e a
+mesma falha depois entrega o registro. Para registro antigo, logo após o erro,
+`learn-errors --id <id> --actor <agente> --workspace <raiz>` usa a falha recente.
 Escreva conhecimento e procedimento a partir do sintoma: `content` em sintoma →
 causa → onde está → como verificar, e `triggers` (obrigatório no learn) com frases
 como a pessoa descreveria o problema, ex.: "checklist não chega no supervisor".
 Conhecimento de tecnologia (ex.: Expo, Cordova, React) não depende do projeto:
 cite a tecnologia e a versão no título e em `keywords` para outros projetos o acharem.
 `learning.trigger` registra o que motivou o lote: `agent` (padrão), `issue`, `dev`,
-`pr`, `hook` ou `user`. `learning.checkpoint` local: `agent` (padrão, sem pedido no
-Stop) ou `hook` (pede curadoria uma vez após edição e commit da própria sessão; sem Git,
-após turno com edição, no máximo a cada `checkpoint_cooldown_minutes`, padrão 30).
+`pr`, `hook` ou `user`. O hook não pede curadoria no fim do turno: avaliar é do agente.
 `learning.edit_commands` lista comandos de shell que contam como edição (ex.: script de encoding).
 Validação estrutural não confirma fatos; a responsabilidade semântica é do agente.
 
@@ -176,6 +177,8 @@ mostra a prévia; `discard <id>` descarta uma proposta sem alterar a base. `appl
 do conteúdo exato. `learn` aplica pela política local após curadoria. Não trate
 o hash como prova independente de autorização:
 o agente deve obter `do memory` ou autorização aplicável na conversa atual.
+Comandos que gravam recusam `--root` diferente da `memory_root` configurada, e
+`apply` recusa proposta inexistente ou alterada depois da prévia.
 
 O payload contém `assessment` (`verdict`, `reason`, `utility`, `application`,
 `evidence_status`) e `changes` (`collection`, `id`, `value` ou `delete`). Valores
@@ -268,7 +271,8 @@ nota de ao menos 50% da melhor), um
 vizinho por relação explícita; entidade vale pelos registros que a citam. Até
 dois registros de outros projetos disputam a mesma ordem, com `project` marcando
 a origem, quando contêm 75% dos termos ou o mesmo nome técnico. Um nome técnico
-sozinho (`lnws_gvintegra.p`, `wgv024c1`) basta para o hook buscar. Gatilho bom é
+sozinho (`lnws_gvintegra.p`, `wgv024c1`) basta para o hook buscar; confirmação
+curta (`1 - pode`) e aviso automático não buscam. Gatilho bom é
 a frase que a pessoa usaria, não uma palavra solta.
 Não considere hipóteses diagnósticos nem preferências inferidas regras obrigatórias.
 

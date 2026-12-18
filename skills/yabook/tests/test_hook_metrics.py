@@ -11,10 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 from tasks_runtime import metrics
 
-DENY = {"hookSpecificOutput": {"permissionDecision": "deny",
-                               "permissionDecisionReason": "YABook: merge exige pedido explícito da pessoa."}}
-
-
 class HookMetricsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
@@ -27,28 +23,6 @@ class HookMetricsTest(unittest.TestCase):
         path = self.home / "hook-stats.jsonl"
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
         return [row for row in rows if row["event"] == event]
-
-    def test_same_call_released_after_denial_is_recorded_once(self):
-        state = {}
-        merge = dict(tool_name="Bash", tool_input=dict(command="gh pr merge 12"))
-        hook.track_denial(merge, state, DENY)
-        hook.track_denial(dict(tool_name="Bash", tool_input=dict(command="git status")), state, {})
-        self.assertEqual(self.stats("BloqueioLiberado"), [])
-        hook.track_denial(merge, state, {})
-        hook.track_denial(merge, state, {})
-        released = self.stats("BloqueioLiberado")
-        self.assertEqual(len(released), 1)
-        self.assertIn("merge exige pedido", released[0]["reason"])
-        self.assertEqual(state["negados"], {})
-
-    def test_old_denial_expires(self):
-        state = {}
-        merge = dict(tool_name="Bash", tool_input=dict(command="gh pr merge 12"))
-        hook.track_denial(merge, state, DENY)
-        for entry in state["negados"].values():
-            entry["em"] -= hook.DENIAL_WINDOW + 1
-        hook.track_denial(merge, state, {})
-        self.assertEqual(self.stats("BloqueioLiberado"), [])
 
     def test_main_records_latency_per_hook(self):
         hook.write_json(hook.config_path(), {})

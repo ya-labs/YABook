@@ -212,35 +212,16 @@ class IssueFlowTest(unittest.TestCase):
         hook.run(event)
         return hook.state_path(event).stem
 
-    def test_merge_of_epic_child_asks_to_review_context(self):
+    def test_merge_of_epic_child_is_recorded_without_text(self):
         epic = self.tasks.add("issue", "Épico", nivel="epico")["id"]
         self.tasks.edit("issue-agenda", dict(pai=epic))
         self.tasks.add("issue", "Outra filha", pai=epic)
         issueflow.advance(self.store, self.cfg, "org/app#12", "revisao", pr="https://github.com/org/app/pull/30")
         event = dict(session_id="s1", cwd=str(self.repo), tool_name="Bash",
                      tool_input=dict(command="gh pr merge 30 --merge"), tool_response=dict(stdout=""))
-        with patch.object(hook, "spawn_background"):
-            notice = hook.tasks_issue_flow(event, "s1")
-        self.assertIn("não tem anexo de contexto", notice)
-        anexo = dict(id="c" * 64, nome="contexto-%s.md" % self.store.get(epic)["data"]["numero"], local=True, tamanho=10)
-        self.tasks.edit(epic, {"anexos": [anexo]})
-        with patch.object(hook, "spawn_background"):
-            notice = hook.tasks_issue_flow(event, "s1")
-        self.assertRegex(notice, r"Revise o contexto do épico @\d+ \(anexo contexto-\d+\.md\)")
-        self.assertNotIn("Renomeie", notice)
-        self.tasks.edit(epic, {"anexos": [dict(anexo, nome="contexto-%s.md" % epic)]})
-        with patch.object(hook, "spawn_background"):
-            notice = hook.tasks_issue_flow(event, "s1")
-        self.assertIn("Revise o contexto", notice)
-        self.assertIn("Renomeie o anexo para %s" % anexo["nome"], notice)
-        self.tasks.edit(epic, {"anexos": [dict(anexo, nome="contexto-epico-ia.md")]})
-        with patch.object(hook, "spawn_background"):
-            notice = hook.tasks_issue_flow(event, "s1")
-        self.assertIn("O anexo contexto-epico-ia.md", notice)
-        self.assertIn("renomeie para %s" % anexo["nome"], notice)
-        self.tasks.edit("issue-agenda", {}, unset=["pai"])
-        with patch.object(hook, "spawn_background"):
-            self.assertEqual(hook.tasks_issue_flow(event, "s1"), "")
+        with patch.object(hook, "spawn_background") as spawn:
+            self.assertEqual(hook.tasks_issue_flow(event, "s1"), "")  # a revisão do épico fica na CLI (#841)
+        self.assertIn("--pr", spawn.call_args.args[0])
 
     def test_cli_conclusion_of_epic_child_asks_to_review_context(self):
         epic = self.tasks.add("issue", "Épico", nivel="epico")["id"]

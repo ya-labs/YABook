@@ -9,6 +9,7 @@ import hashlib
 import re
 import unicodedata
 
+# bloqueio_repetido só existe no histórico anterior à retirada das travas (#840).
 TYPES = ("correcao", "confusao", "pergunta_repetida", "comando_refeito", "bloqueio_repetido", "retrabalho_pos_troca",
          "autocorrecao", "reincidencia", "reflexao_feita", "reflexao_ausente")
 LABELS = dict(correcao="correção", confusao="explicação não entendida", pergunta_repetida="pergunta repetida",
@@ -110,21 +111,11 @@ def from_correction(prompt, path, today=None):
     return ["reincidencia"] if repeated else []
 
 
-def from_call(call_key, state, denied_before):
-    """A mesma chamada logo em seguida, sem nada entre elas, é retentativa; após bloqueio já conta como bloqueio."""
+def from_call(call_key, state):
+    """A mesma chamada logo em seguida, sem nada entre elas, é retentativa."""
     previous = state.get("ultima_chamada")
     state["ultima_chamada"] = call_key
-    return ["comando_refeito"] if previous == call_key and not denied_before else []
-
-
-def from_denial(rule, state):
-    """A mesma regra barrando de novo na sessão indica trava mal explicada ou instrução que o agente não segue."""
-    key = short_hash(rule[:60])
-    counts = state.setdefault("atrito_regras", {})
-    counts[key] = counts.get(key, 0) + 1
-    if len(counts) > 30:
-        state["atrito_regras"] = dict(list(counts.items())[-30:])
-    return ["bloqueio_repetido"] if counts[key] == 2 else []
+    return ["comando_refeito"] if previous == call_key else []
 
 
 def self_correction(message, state):
@@ -146,11 +137,3 @@ def reflection(message):
             return "reflexao_feita"
     return "reflexao_ausente"
 
-
-def notice(kinds):
-    """Pedido de reflexão quando a pessoa corrigiu o agente."""
-    if "correcao" in kinds:
-        return ("YABook: a mensagem parece corrigir o agente. Se o erro estiver claro, indique a causa provável e "
-                "o ajuste concreto para evitar repetição, indicando onde mudar e o que mudar. Use Causa e Ajuste "
-                "na resposta. Se a correção for vaga, confirme qual foi o erro antes de generalizar uma regra.")
-    return ""

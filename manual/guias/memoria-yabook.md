@@ -189,7 +189,7 @@ por sessão, cada item entregue com revisão e nível (índice, conhecimento ou
 evidência) e não reenvia o mesmo nível; um assunto visto só no índice ainda
 pode entregar seu conhecimento. Nova revisão ou compactação do contexto libera
 o reenvio. Falha na leitura da memória degrada para um aviso, sem bloquear o
-prompt; as travas de autorização continuam ativas.
+prompt.
 
 No orçamento, o conhecimento recuperado vem antes dos assuntos. Assuntos e
 índice aparecem em formato compacto (ID, revisão, título, tipo e resumo curto),
@@ -1040,16 +1040,14 @@ o estado operacional aplicável.
 
 | Evento | Comportamento implementado |
 | --- | --- |
-| `SessionStart` | Entrega método, política e contexto; início novo limpa autorizações e compactação limpa o registro de conteúdo entregue |
-| `UserPromptSubmit` | Atualiza concessões operacionais e busca conteúdo relacionado ainda não entregue naquele nível/revisão |
-| `PreToolUse` | Inspeciona ferramenta, branch e autorização; pode negar mutações fora do escopo |
-| `PostToolUse` | Marca edições reconhecidas na sessão |
-| `Stop` | Se houve edição reconhecida e o HEAD avançou, solicita curadoria uma vez e registra o HEAD como checkpoint |
+| `SessionStart` | Entrega método, política e contexto; início novo limpa o estado da sessão e compactação limpa o registro de conteúdo entregue |
+| `UserPromptSubmit` | Expande `go` e busca conteúdo relacionado ainda não entregue naquele nível/revisão; sem pista, `go` ou aviso, não injeta nada. Aviso automático (tarefa em segundo plano, subagente, outra sessão) não gera busca |
+| `PreToolUse` | Só registra (diff, métricas, tarefa); não injeta texto nem nega a ferramenta |
+| `PostToolUse` | Registra horas e vínculos; só informa o vínculo da tarefa ou da issue e o `learn` que falhou, ficou pendente ou achou registro parecido |
+| `Stop` | Registra a Próxima etapa, a rodada e o uso da memória; não pede continuação |
 
-O gatilho atual é edição reconhecida mais mudança de HEAD. Edição isolada,
-desenvolvimento sem commit ou ferramenta não reconhecida não garantem o disparo.
-O agente pode avaliar explicitamente ao concluir uma etapa, conforme a política.
-Não há callback `PreCompact` implementado ou fila independente de curadoria.
+O agente avalia o aprendizado ao concluir uma etapa, conforme a política. Não há
+callback `PreCompact` implementado ou fila independente de curadoria.
 
 A entrega é registrada como `origem:id@revisão`, com nível `index`, `knowledge`
 ou `evidence`. Nível mais detalhado cobre anteriores; índice não cobre conteúdo.

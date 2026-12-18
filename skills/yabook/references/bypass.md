@@ -8,8 +8,8 @@ considere impacto e acompanhamento, não só número de commits. Se crescer,
 proponha issue individual ou pacote.
 
 `bypass` vale só na solicitação atual; não autoriza mutações Git, não substitui
-`do`, não cria artefatos nem autoriza merge. Preserve regras locais e proteções
-contra ações destrutivas.
+`do`, não cria artefatos nem autoriza merge. Preserve regras locais e não faça
+ações destrutivas sem pedido.
 
 Antes de editar, confira ação, branch e worktree. Não carregue planejamento,
 Project ou release sem necessidade.

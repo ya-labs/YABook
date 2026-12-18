@@ -12,12 +12,11 @@ máquina lê as métricas das outras.
 Cada linha traz só contagens de um dia, nunca texto de prompt, resposta ou
 memória:
 
-- `hook`: eventos, erros, latência p50/p95 de cada hook, bloqueios por regra e
-  `liberados` (a mesma chamada liberada até 1 h depois, sinal de trava que
-  atrapalhou); comandos `$yabook` usados (modificador, comando e subcomando,
+- `hook`: eventos, erros, latência p50/p95 de cada hook (bloqueios por regra e
+  `liberados` só aparecem em dias antigos: o hook não bloqueia); comandos `$yabook` usados (modificador, comando e subcomando,
   nunca os argumentos; pedido livre conta como `texto livre`); `atritos` por
   tipo: correção da pessoa, explicação não entendida, pergunta repetida, comando
-  refeito igual em seguida, a mesma regra barrando de novo na sessão e comando
+  refeito igual em seguida e comando
   da rodada de outro agente repetido até 3 turnos depois da troca; `acoes_tasks`:
   anexos, anotações, links, vínculos de memória e reestimativas feitos pelo
   agente, por origem (`pedida` quando a mensagem do turno pediu, senão
@@ -43,7 +42,9 @@ memória:
   horas até a triagem, pela máquina do agente; só contagens. O painel soma as
   aberturas da ficha do agente e as triagens feitas pelo quadro (`agente_ficha`,
   `agente_triar_quadro`), para comparar com as feitas pela CLI. `visao_agentes`:
-  aberturas da visão Agentes por recorte (`agente_lista`).
+  aberturas da visão Agentes por recorte (`agente_lista`). O painel também conta
+  o uso da tela Conversas: aberturas, respostas lidas e usos do botão Abrir
+  (`conversas_tela`, `conversas_lida`, `conversas_abrir`), sem texto nem id.
 - `tokens`: tokens reais dos turnos, lidos dos transcripts do Claude e do Codex
   (entrada, cache lido e escrito, saída e requisições), no total, por tarefa e
   por agente, com `contexto_injetado_pct`, o peso do contexto injetado sobre a
