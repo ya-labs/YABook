@@ -112,10 +112,10 @@ Para uma entrega parcial, mantenha a tarefa de origem como pai. Use uma subissue
 quando o pai já tiver issue no GitHub. Para uma tarefa ativa sem issue, uma
 linha `YABook-Tasks-Pai: @n` no corpo explicita a relação ao hook, desde que
 `@n` corresponda à tarefa ativa e ela seja uma história ou épico. Confira o vínculo do card filho após a criação.
-Sem indicação explícita, o hook usa a história ativa da sessão. Se a sessão
-estiver no épico, o hook busca a única história com tarefas de issues anteriores
-do mesmo repositório. Uma história concluída é reaberta. Sem candidata única,
-o hook cria a tarefa sem pai e informa como vinculá-la.
+Sem indicação explícita, o hook usa a história aberta da conversa ou a única
+história aberta do épico com tarefas do mesmo repositório. Sem uma história certa,
+a tarefa nasce no épico, se o repositório for o que tem mais cards nele. Nos demais
+casos, fica sem pai e o hook informa como vinculá-la. O que está concluído não reabre.
 A saída de `task review` inclui pares similares do mesmo dia em
 `possiveis_duplicatas`.
 
