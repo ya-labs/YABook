@@ -42,7 +42,7 @@ fila. Operações remotas, revisão exigida e proteções continuam valendo.
    a partir do commit integrado e verifique a revisão, a versão e o estado de
    cada instalação presente. Se a branch remota avançou, use uma origem local
    validada no commit integrado. Repita apenas a etapa pendente em caso de falha.
-5. Confirmado o merge, limpe a worktree e a branch local entregues conforme
+5. Confirmado o merge, limpe a worktree e as branches local e remota entregues conforme
    [worktree](git/worktree.md), também na entrega parcial com a issue aberta.
 
 Informe o PR, o resultado dos checks, o commit integrado, o estado de cada
