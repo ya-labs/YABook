@@ -42,9 +42,11 @@ fila. Operações remotas, revisão exigida e proteções continuam valendo.
    a partir do commit integrado e verifique a revisão, a versão e o estado de
    cada instalação presente. Se a branch remota avançou, use uma origem local
    validada no commit integrado. Repita apenas a etapa pendente em caso de falha.
+5. Confirmado o merge, limpe a worktree e a branch local entregues conforme
+   [worktree](git/worktree.md), também na entrega parcial com a issue aberta.
 
-Informe o PR, o resultado dos checks, o commit integrado e o estado de cada
-instalação aplicável. Se houver um bloqueio externo, identifique a etapa pendente.
+Informe o PR, o resultado dos checks, o commit integrado, o estado de cada
+instalação aplicável e a pasta mantida, com o motivo. Se houver um bloqueio externo, identifique a etapa pendente.
 
 "Entregar" (como "sim, entregar a 599") pede a entrega completa, merge incluído.
 Uma `Próxima etapa` de entrega diz a ação ("fazer o squash do #688 e sincronizar

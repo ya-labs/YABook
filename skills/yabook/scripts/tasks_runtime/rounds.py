@@ -495,6 +495,31 @@ def chats(store, now=None, hours=12, *, machine=None):
     return sorted(result, key=lambda item: _moment(item["ts"]), reverse=True)
 
 
+def issue_status(store, ref, *, machine, hours=12, now=None, own=None):
+    """Diz se outra conversa trabalha na issue, sem deduzir pela pasta, pela branch ou pela coluna do card.
+
+    Situação: `em_andamento` (turno aberto agora nesta máquina), `parada` (conversa recente, sem turno aberto),
+    `sem_conversa` ou `nao_verificado`. O turno aberto em outra máquina não é visível daqui."""
+    own = own or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+    cards = {task["data"]["id"] for task in store.list()
+             if ref.casefold() in (item.casefold() for item in task["data"].get("issue", []))}
+    result = dict(issue=ref, situacao="nao_verificado", conversas=[])
+    if not cards:
+        return dict(result, motivo="A issue não tem tarefa: as conversas não indicam quem trabalha nela.")
+    found = [chat for chat in chats(store, now, hours) if chat["tarefa"] in cards and (not own or chat["conversa"] != own)]
+    result["conversas"] = [{key: chat[key] for key in ("agente", "conversa", "maquina", "titulo_chat", "estado", "ts")}
+                           for chat in found]
+    away = sorted({chat["maquina"] for chat in found if chat["maquina"] and chat["maquina"] != machine})
+    if any(chat["estado"] == "trabalhando" for chat in found):
+        return dict(result, situacao="em_andamento", motivo="Há turno aberto em outra conversa.")
+    if away:
+        return dict(result, motivo="Conversa recente em outra máquina (%s): daqui não dá para ver se está ativa."
+                    % ", ".join(away))
+    if found:
+        return dict(result, situacao="parada", motivo="Há conversa recente, sem turno aberto agora.")
+    return dict(result, situacao="sem_conversa", motivo="Nenhuma outra conversa na tarefa da issue nas últimas %d h." % hours)
+
+
 def signature(store):
     """Marca de mudança das rodadas e dos turnos abertos, para o quadro atualizar só a atividade."""
     root, parts = Path(store.root), []
