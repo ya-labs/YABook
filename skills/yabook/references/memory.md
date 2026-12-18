@@ -101,7 +101,7 @@ somando gatilhos e evidências. Outro assunto, depois de ler o apontado: repita 
 `learning.distinct: ["<id>"]`, que fica no histórico do lote.
 
 O runtime aplica descobertas comprovadas no projeto configurado, complementos,
-relações e arquivamento/superação com evidência. Perfil/preferência pessoal exige
+relações e arquivamento/superação com evidência. Perfil e preferência exigem
 declaração da pessoa; preferência inferida, hipótese, conflito, exclusão definitiva
 ou escopo divergente gera `pending_review`, sem alterar a base. Duplicação exata
 também fica pendente, visível em `review`. `learn` não incorpora fontes externas:
@@ -302,6 +302,24 @@ registros novos. Índices FTS são reconstruíveis e ficam locais; vetores podem
 ser versionados como artefato explícito em uma operação Git autorizada, nunca
 adicionados ao commit de conhecimento por conveniência.
 
+## Onde fica cada correção da pessoa
+
+Antes de gravar, procure se já existe registro sobre o assunto.
+
+| A correção é | Destino |
+|---|---|
+| Jeito de trabalhar que vale em qualquer projeto | `preference` em `["Pessoa"]` |
+| Jeito de trabalhar que vale só em um projeto | `preference` no escopo dele, com `--workspace` na pasta dele |
+| Fato, regra ou nome de um projeto ou ferramenta | `knowledge` ou `procedure` no escopo do projeto |
+| Algo que um registro existente já dizia | `learn-triggers` com a frase dela, ou correção do escopo; nunca outro registro |
+| Nome, configuração ou mensagem que induz ao erro | corrigir a origem |
+
+Preferência declarada no escopo do projeto do workspace é gravada sem revisão; no de
+outro projeto, e perfil fora de `Pessoa`, vai para revisão. Se a preferência em
+`Pessoa` citar um projeto cadastrado, o `learn` grava e devolve `aviso_escopo`: mude o
+escopo se a regra só valer lá. O contexto inicial traz antes até quatro preferências
+permanentes do projeto e nunca as de outros projetos.
+
 ## Encerramento do desenvolvimento
 
 Ao concluir `dev`, compare descobertas com registros existentes. Recomende
@@ -317,7 +335,8 @@ origem identificada; confirme fontes atuais antes de decisões críticas.
 `mechanical` (resumos desatualizados, registros sem grupo) e `judgment` (propostas
 antigas, hipóteses paradas, gatilhos de uma palavra, evidência em relato de
 sessão ou caminho local sem `summary`, frios por retenção em `cold`, que só se
-arquivam com aprovação), mais `contract-review` desde a última faxina. Esse comando sem `do` só apresenta diagnóstico/plano, mesmo em `auto`;
+arquivam com aprovação, e preferências pessoais que citam um projeto em
+`project_in_personal`, de um total em `personal_preferences`), mais `contract-review` desde a última faxina. Esse comando sem `do` só apresenta diagnóstico/plano, mesmo em `auto`;
 não persista propostas, aprenda ou publique por causa da prévia. `do memory clean`
 ou pedido natural explícito ("faça a faxina") autoriza a aplicação no escopo.
 Executada, rode `clean-check --save-before` antes, aplique um lote por

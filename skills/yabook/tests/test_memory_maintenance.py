@@ -101,6 +101,18 @@ class MaintenanceTest(unittest.TestCase):
         self.assertEqual(report["judgment"]["old_hypotheses"], ["H"])
         self.assertEqual(report["judgment"]["single_word_triggers"], ["H"])
 
+    def test_diagnose_counts_personal_preferences_and_lists_those_citing_a_project(self):
+        def preference(identifier, scope, title, **value):
+            return dict(collection="records", id=identifier, value=dict(dict(title=title, kind="preference", scope=scope,
+                        content=title, application="Ao escrever", state="confirmed", authority="explicit", evidence=EVIDENCE), **value))
+        self.apply([preference("P1", ["Pessoa"], "Textos curtos"), preference("P2", ["Pessoa"], "No app-vendas, textos longos"),
+                    preference("P3", ["Org", "app-vendas"], "app-vendas usa tabelas"),
+                    preference("P4", ["Pessoa"], "app-vendas antigo", state="archived")])
+        report = maintenance.diagnose(self.vault, dict(self.cfg, projects={"/x/app-vendas": ["Org", "app-vendas"]}))
+        self.assertEqual(report["personal_preferences"], 2)
+        self.assertEqual(report["judgment"]["project_in_personal"], [dict(id="P2", escopo_sugerido=["Org", "app-vendas"])])
+        self.assertEqual(report["totals"]["project_in_personal"], 1)
+
     def test_learn_joins_indicated_group_and_keeps_summary_current(self):
         payload = dict(learning=dict(source="development", conflicts=[]), assessment=ASSESSMENT, changes=[dict(
             collection="records", id="R3", group="G", value=dict(title="Fila reenvia", kind="knowledge", scope=["Demo"],

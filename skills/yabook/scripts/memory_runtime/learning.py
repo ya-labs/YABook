@@ -98,7 +98,7 @@ def similar_records(snapshot, changes, distinct):
                 final.pop(change["id"], None)
             else:
                 final[change["id"]] = change.get("value", {})
-    existing = [(identifier, value.get("title", ""), subject_terms(value)) for identifier, value in final.items()
+    existing = [(identifier, subject_terms(value)) for identifier, value in final.items()
                 if identifier in snapshot["records"] and identifier not in distinct
                 and value.get("state") not in ("archived", "superseded")]
     found = []
@@ -106,13 +106,61 @@ def similar_records(snapshot, changes, distinct):
         if change["collection"] != "records" or change.get("delete") or change["id"] in snapshot["records"]:
             continue
         terms = subject_terms(change.get("value", {}))
-        scored = sorted(((len(terms & other) / len(terms | other), identifier, title)
-                         for identifier, title, other in existing if len(terms & other) >= SIMILAR_TERMS), reverse=True)
-        matches = [dict(id=identifier, title=title, similarity=round(share, 2))
-                   for share, identifier, title in scored[:SIMILAR_LIMIT] if share >= SIMILAR_SHARE]
+        scored = sorted(((len(terms & other) / len(terms | other), identifier)
+                         for identifier, other in existing if len(terms & other) >= SIMILAR_TERMS), reverse=True)
+        matches = [dict(id=identifier, title=final[identifier].get("title", ""), scope=final[identifier].get("scope"),
+                        similarity=round(share, 2))
+                   for share, identifier in scored[:SIMILAR_LIMIT] if share >= SIMILAR_SHARE]
         if matches:
             found.append(dict(id=change["id"], title=change.get("value", {}).get("title", ""), matches=matches))
     return found
+
+
+def project_names(cfg, snapshot):
+    """Nome de cada projeto cadastrado na configuração ou na base e o escopo dele.
+
+    Nome que também é palavra comum ("fontes", "Estudos") fica de fora: só vale o composto, com dígito ou
+    com maiúscula interna, que não aparece numa frase por acaso."""
+    names = {}
+    for path, scope in (cfg.get("projects") or {}).items():
+        for name in (re.split(r"[\\/]", str(path).rstrip("\\/"))[-1], scope[-1] if scope else ""):
+            names.setdefault(name, scope)
+    for group in snapshot["groups"].values():
+        if group.get("kind") == "project" and group.get("state") not in ("archived", "superseded"):
+            for name in [group.get("title", "")] + (group.get("aliases") or []):
+                names.setdefault(name, group["scope"])
+    return {name: list(scope) for name, scope in names.items()
+            if scope and list(scope)[:1] != ["Pessoa"] and re.search(r"[\W\d_]|(?<=\w)[A-Z]", name)}
+
+
+def cited_project(entry, names):
+    """(nome, escopo) do primeiro projeto citado na preferência pessoal; título antes do conteúdo."""
+    from .search import fold
+    if entry.get("kind") != "preference" or entry.get("scope") != ["Pessoa"]:
+        return None
+    for field in ("title", "content", "application"):
+        text = fold(entry.get(field) or "")
+        found = [(match.start(), -len(name), name) for name in names
+                 if (match := re.search(r"(?<![\w$-])%s(?![\w-])" % re.escape(fold(name)), text))]  # `$nome` é comando
+        if found:
+            name = min(found)[2]
+            return name, names[name]
+    return None
+
+
+def scope_notices(cfg, snapshot, changes):
+    """Aviso, sem impedir a gravação, de preferência pessoal que talvez seja regra de um projeto."""
+    names = project_names(cfg, snapshot)
+    notices = []
+    for change in changes:
+        value = change.get("value", {})
+        if change["collection"] != "records" or change.get("delete") or value.get("state") in ("archived", "superseded"):
+            continue
+        if cited := cited_project(value, names):
+            notices.append(dict(id=change["id"], projeto=cited[0], escopo_sugerido=cited[1],
+                                next="Se a regra só vale nesse projeto, repita o learn com o mesmo id e o escopo sugerido, "
+                                     "com --workspace na pasta dele. Se vale em qualquer projeto, mantenha."))
+    return notices
 
 
 def learn(vault, payload, actor, config_path, workspace, queue=True, publish=True):
@@ -139,6 +187,7 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
     snapshot = vault.snapshot()
     changes = []
     reasons = []
+    rewritten = []  # mudou o sentido, não só termos de busca
     for change in payload["changes"]:
         collection, identifier = change["collection"], change["id"]
         vault.path(collection, identifier)
@@ -167,6 +216,7 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
             if not personal and not error_only and (not scope or value.get("scope", [])[:len(scope)] != scope):
                 reasons.append("Conhecimento fora do projeto configurado exige revisão")
             continue
+        rewritten.append(change)
         origin = value.get("origin", previous.get("origin", {}) if previous else {})
         if previous and origin != previous.get("origin", {}):
             reasons.append("Alterar a identidade de origem exige revisão")
@@ -187,8 +237,14 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
                    for other_id, other in others):
                 reasons.append("Possível duplicação exige agrupamento/revisão")
         if personal:
-            if source != "user_statement" or value.get("scope") != ["Pessoa"]:
-                reasons.append("Perfil/preferência exige declaração da pessoa no escopo Pessoa")
+            # Preferência da pessoa pode valer só no projeto do workspace; perfil é sempre da pessoa (#872).
+            def allowed(place):
+                return place == ["Pessoa"] or bool(scope) and value["kind"] == "preference" and place[:len(scope)] == scope
+            if source != "user_statement":
+                reasons.append("Perfil/preferência exige declaração da pessoa")
+            if not allowed(value.get("scope", [])) or previous and not allowed(previous["scope"]):
+                reasons.append("Perfil fora do escopo Pessoa exige revisão" if value["kind"] == "profile"
+                               else "Preferência fora do escopo Pessoa e do projeto configurado exige revisão")
             if value.get("kind") == "preference" and value.get("authority") != "explicit":
                 reasons.append("Preferência inferida exige revisão")
         elif not scope or value.get("scope", [])[:len(scope)] != scope:
@@ -207,9 +263,12 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
     similar = similar_records(snapshot, changes, set(distinct))
     if similar:
         return dict(status="similar_found", changed=False, similar=similar,
-                    next="Mesmo assunto: repita o learn com o id do registro existente e o conteúdo consolidado, "
-                         "somando gatilhos e evidências. Outro assunto: repita com learning.distinct listando "
-                         "os ids apontados.")
+                    next="Se o registro existente já dizia isso, a falha é de entrega: use learn-triggers com a frase da "
+                         "pessoa ou corrija o escopo dele, sem gravar outro. Mesmo assunto com conteúdo novo: repita o "
+                         "learn com o id existente e o conteúdo consolidado, somando gatilhos e evidências. Outro "
+                         "assunto: repita com learning.distinct listando os ids apontados.")
+    notices = scope_notices(cfg, snapshot, rewritten)
+    extra = dict(aviso_escopo=notices) if notices else {}
     changes += group_updates(snapshot, changes)
     if not any(c["collection"] in ("records", "episodes") for c in changes):
         reasons.append("Agrupamento isolado exige revisão")
@@ -247,20 +306,20 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
                 return dict(status="queued", changed=False, queue=str(path),
                             apply="O hook YABook aplica fora do sandbox ao concluir esta ferramenta; o resultado final "
                                   "(aplicado ou revisão) aparece no próximo início de sessão. Informe "
-                                  "'Memória enviada para atualização', não 'Memória atualizada'.")
+                                  "'Memória enviada para atualização', não 'Memória atualizada'.", **extra)
             except OSError:
                 pass
         return dict(status="sandbox_read_only", changed=False, hint=hint(vault.root))
     if reasons:
         return dict(status="pending_review", proposal=proposal["id"], reasons=sorted(set(reasons)),
-                    stale_summaries=proposal["stale_summaries"])
+                    stale_summaries=proposal["stale_summaries"], **extra)
     current, _ = policy(config_path, vault.root)
     if current != cfg:
         return dict(status="pending_review", proposal=proposal["id"], reasons=["Política/configuração mudou durante a curadoria"])
     result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"], automatic=True, publish_now=publish)
     # Resumos invalidados pedem atualização do grupo em novo lote, sem bloquear este.
     return dict(status="memory_updated", proposal=result["proposal"], paths=result["paths"],
-                publication=result["publication"], stale_summaries=result["stale_summaries"])
+                publication=result["publication"], stale_summaries=result["stale_summaries"], **extra)
 
 
 def learn_triggers(vault, identifier, phrases, actor, config_path, workspace):
