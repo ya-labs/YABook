@@ -79,7 +79,7 @@ def main():
     triggers.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
     errors = sub.add_parser("learn-errors", help="Acrescenta o trecho do erro que o registro resolve (#848)")
     errors.add_argument("--id", required=True)
-    errors.add_argument("--error", action="append", required=True)
+    errors.add_argument("--error", action="append", help="Linha do erro; sem ela, usa a falha recente do projeto")
     errors.add_argument("--actor", required=True)
     errors.add_argument("--workspace", default=os.getcwd())
     errors.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
