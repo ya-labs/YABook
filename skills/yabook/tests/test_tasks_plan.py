@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import plan, server
+from tasks_runtime import editing, plan, server
 from tasks_runtime.commands import Tasks, today
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -111,8 +111,7 @@ class PlanTest(unittest.TestCase):
         captured = [dict(tarefa=key, titulo=key, horas=hours, informado=0) for key, hours in zip(ids, (3, .5, 2, 1, .2))]
         plan.edit_day(self.store, "casa", date, ["@1"])
         day = self.week(self.days[1], {date: captured})[date]
-        self.assertEqual([t["tarefa"] for t in day["livre"]], [ids[2], ids[3], ids[1]])
-        self.assertEqual(day["livre_mais"], 1)
+        self.assertEqual([t["tarefa"] for t in day["livre"]], [ids[2], ids[3], ids[1], ids[4]])
 
     # Uso e limites -----------------------------------------------------------
     def test_without_source_there_is_no_percentage(self):
@@ -158,7 +157,8 @@ class PlanTest(unittest.TestCase):
     def codex_session(self, number, read, used, renews, limit="codex"):
         folder = self.codex / "sessions"
         folder.mkdir(parents=True, exist_ok=True)
-        limits = dict(limit_id=limit, primary=dict(used_percent=99, window_minutes=300, resets_at=int(renews.timestamp())),
+        short = int((self.now + datetime.timedelta(hours=1)).timestamp())
+        limits = dict(limit_id=limit, primary=dict(used_percent=33, window_minutes=300, resets_at=short),
                       secondary=dict(used_percent=used, window_minutes=10080, resets_at=int(renews.timestamp())))
         event = dict(timestamp=read.isoformat(), type="event_msg", payload=dict(type="token_count", rate_limits=limits))
         name = "rollout-x-%08d-0000-0000-0000-000000000000.jsonl" % number
@@ -170,7 +170,36 @@ class PlanTest(unittest.TestCase):
         self.codex_session(2, self.now - datetime.timedelta(hours=5), 12, renews)
         self.codex_session(3, self.now, 80, renews, limit="outro-modelo")
         self.assertEqual(self.account("codex")["usado"], 20)
+        self.assertEqual(self.account("codex")["curta"]["usado"], 33)
+        later = self.account("codex", self.now + datetime.timedelta(hours=2))  # as janelas viram em horas diferentes
+        self.assertEqual((later["estado"], later["curta"]["estado"]), ("atual", "renovado"))
+        self.assertNotIn("usado", later["curta"])
         self.assertEqual(self.account("codex", renews)["estado"], "renovado")
+
+    def test_short_window_is_registered_apart_from_the_week(self):
+        soon = (self.now + datetime.timedelta(hours=2)).isoformat()
+        plan.record_usage(self.store, "casa", "Claude pessoal", short_used=30, short_renews=soon)
+        account = self.account("claude")
+        self.assertEqual((account["estado"], account["curta"]["resta"]), ("sem_dados", 70))
+        for values in (dict(short_used=30), dict(short_used=30, short_renews=(self.now + datetime.timedelta(hours=9)).isoformat()), {}):
+            with self.assertRaises(ValueError):
+                plan.record_usage(self.store, "casa", "claude", **values)
+
+    def test_accounts_are_added_and_removed_from_the_board(self):
+        board, post = server.Board(self.store, {"machine": "casa"}), editing.handle
+        self.reading(57)
+        names = lambda: [item["nome"] for item in plan.usage(self.store)]
+        post(board, "/api/plano/contas", dict(acao="adicionar", conta="Kilo"))
+        self.reading(12, account="kilo")
+        post(board, "/api/plano/contas", dict(acao="remover", conta="claude"))
+        self.assertEqual(names(), ["Claude da empresa", "Codex", "Kilo"])
+        for conta in ("kilo", "", "Conta Segredo"):
+            with self.assertRaises(ValueError):
+                post(board, "/api/plano/contas", dict(acao="adicionar", conta=conta))
+        with self.assertRaises(ValueError):
+            self.reading(10)  # conta removida não recebe leitura
+        post(board, "/api/plano/contas", dict(acao="adicionar", conta="Claude pessoal"))
+        self.assertEqual(self.account("claude")["usado"], 57)  # volta com a leitura que tinha
 
 
 if __name__ == "__main__":

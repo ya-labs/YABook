@@ -1,7 +1,8 @@
 """Planejamento da semana e limites de uso por conta (#927), em `plano/<maquina>.jsonl`, somente acréscimo.
 
 Cada máquina grava só o próprio arquivo, então o sync nunca gera conflito; vale o registro mais
-recente entre todas: o dia inteiro em `dia`, a leitura da conta em `uso` e os limites em `limites`.
+recente entre todas: o dia inteiro em `dia`, a lista de contas em `conta`, a leitura em `uso` e os
+limites em `limites`.
 O Codex é lido das sessões locais; o Claude no aplicativo não tem fonte para programas, e o agente
 registra o percentual que o aplicativo informa a ele.
 """
@@ -13,13 +14,14 @@ import re
 from . import rounds
 from .events import _append, _machine
 from .precommit_hook import find_terms
+from .store import slug
 
 DIRECTORY = "plano"
-ACCOUNTS = {"claude": "Claude pessoal", "claude-empresa": "Claude da empresa", "codex": "Codex"}
+DEFAULT_ACCOUNTS = {"claude": "Claude pessoal", "claude-empresa": "Claude da empresa", "codex": "Codex"}
 LIMITS = (75, 90)  # desenvolvimento e máximo, até a pessoa mudar
 MAX_TEXT = 160
-FREE_ITEMS = 3
-WEEK_MINUTES = 10080
+MAX_NAME = 40
+WEEK_MINUTES, SHORT_MINUTES = 10080, 300
 RECENT_TRANSCRIPTS = 8  # conversa antiga retomada muda a ordem dos arquivos; as mais recentes bastam
 CARD = re.compile(r"^(@\d+)\b[\s:—-]*(.*)$", re.S)
 
@@ -150,61 +152,110 @@ def week(store, activity, today):
                 for t in captured["tarefas"] if t["tarefa"] not in linked]
         free.sort(key=lambda t: -t["horas"])
         days.append(dict(data=date, situacao=_situation(date, today, items), itens=_shown(store, items, tasks),
-                         livre=free[:FREE_ITEMS], livre_mais=max(0, len(free) - FREE_ITEMS)))
+                         livre=free))
     return dict(inicio=activity["inicio"], hoje=today, contas=usage(store), dias=days)
 
 
-# Uso e limites ---------------------------------------------------------------
-def _account(value):
-    if value not in ACCOUNTS:
-        raise ValueError("Informe --conta: " + ", ".join(ACCOUNTS))
-    return value
+# Contas, uso e limites --------------------------------------------------------
+def _accounts(entries):
+    """Contas da pessoa: as iniciais, mais as adicionadas, menos as removidas."""
+    accounts = dict(DEFAULT_ACCOUNTS)
+    for entry in entries:
+        if entry.get("tipo") == "conta" and entry.get("conta"):
+            accounts.pop(entry["conta"], None)
+            if not entry.get("removida"):
+                accounts[entry["conta"]] = entry.get("nome") or entry["conta"]
+    return accounts
 
 
-def record_usage(store, machine, account, used, renews):
-    """Leitura semanal informada pelo aplicativo ao agente; sem `used`, guarda só a renovação."""
-    _account(account)
+def _account(accounts, value):
+    """Aceita o identificador ou o nome da conta."""
+    wanted = (value or "").strip().casefold()
+    found = next((key for key, name in accounts.items() if wanted in (key.casefold(), name.casefold())), None)
+    if not found:
+        raise ValueError("Conta não encontrada; use uma destas: " + (", ".join(accounts.values()) or "nenhuma cadastrada"))
+    return found
+
+
+def add_account(store, machine, name):
+    """Cadastra uma conta. Uma conta removida volta com as leituras e os limites que tinha."""
+    name = _text(store, name, "o nome da conta")
+    if len(name) > MAX_NAME:
+        raise ValueError("O nome da conta passa de %d caracteres" % MAX_NAME)
+    with store.lock():
+        accounts = _accounts(_entries(store))
+        known = {title.casefold(): key for key, title in DEFAULT_ACCOUNTS.items()}
+        key = known.get(name.casefold()) or slug(name, limit=MAX_NAME)
+        if key in accounts or name.casefold() in (title.casefold() for title in accounts.values()):
+            raise ValueError("Já existe uma conta com esse nome")
+        _record(store, machine, dict(tipo="conta", conta=key, nome=name))
+    return dict(contas=usage(store))
+
+
+def remove_account(store, machine, account):
+    with store.lock():
+        key = _account(_accounts(_entries(store)), account)
+        _record(store, machine, dict(tipo="conta", conta=key, removida=True))
+    return dict(contas=usage(store))
+
+
+def handle(store, machine, body):
+    """Ações do site sobre as contas."""
+    action = {"adicionar": add_account, "remover": remove_account}.get(body.get("acao"))
+    if not action or not isinstance(body.get("conta"), str):
+        raise ValueError("Ação de conta inválida")
+    return action(store, machine, body["conta"])
+
+
+def _reading(used, renews, label, longest):
+    """Valida uma janela informada; a renovação sozinha vale sem percentual."""
     if used is not None and not 0 <= used <= 100:
-        raise ValueError("Informe --usado entre 0 e 100")
+        raise ValueError("Informe --usado%s entre 0 e 100" % label)
     try:
         moment = datetime.datetime.fromisoformat((renews or "").strip().replace("Z", "+00:00"))
     except ValueError:
-        raise ValueError("Informe --renova como AAAA-MM-DD HH:MM") from None
+        raise ValueError("Informe --renova%s como AAAA-MM-DD HH:MM" % label) from None
     moment = moment.astimezone()  # sem deslocamento, vale o fuso desta máquina
-    if not _now() < moment <= _now() + datetime.timedelta(days=8):
-        raise ValueError("A renovação semanal precisa estar nos próximos 8 dias")
-    entry = dict(tipo="uso", conta=account, renova=moment.isoformat(timespec="minutes"))
-    if used is not None:
-        entry["usado"] = used
+    if not _now() < moment <= _now() + longest:
+        raise ValueError("A data de --renova%s está fora da janela desse limite" % label)
+    return {key: value for key, value in (("usado", used), ("renova", moment.isoformat(timespec="minutes"))) if value is not None}
+
+
+def record_usage(store, machine, account, used=None, renews=None, short_used=None, short_renews=None):
+    """Leitura informada pelo aplicativo ao agente: janela semanal, de 5 horas ou as duas."""
+    entry = dict(tipo="uso")
+    if used is not None or renews:
+        entry.update(_reading(used, renews, "", datetime.timedelta(days=8)))
+    if short_used is not None or short_renews:
+        entry["curta"] = _reading(short_used, short_renews, "-5h", datetime.timedelta(minutes=SHORT_MINUTES + 10))
+    if len(entry) == 1:
+        raise ValueError("Informe --usado e --renova, ou --usado-5h e --renova-5h")
     with store.lock():
+        entry["conta"] = _account(_accounts(_entries(store)), account)
         _record(store, machine, entry)
-    return next(item for item in usage(store) if item["conta"] == account)
+    return next(item for item in usage(store) if item["conta"] == entry["conta"])
 
 
 def set_limits(store, machine, account=None, develop=None, maximum=None):
     """Limites de uma conta ou, sem `account`, de todas. O não informado continua como está."""
     if develop is None and maximum is None:
         raise ValueError("Informe --desenvolver ou --maximo")
-    accounts = [_account(account)] if account else list(ACCOUNTS)
     with store.lock():
-        current, changes = _limits(_entries(store)), []
-        for name in accounts:
-            low = current[name][0] if develop is None else develop
-            high = current[name][1] if maximum is None else maximum
+        entries, changes = _entries(store), []
+        accounts, current = _accounts(entries), _limits(entries)
+        for key in [_account(accounts, account)] if account else accounts:
+            low, high = current.get(key, LIMITS)
+            low, high = low if develop is None else develop, high if maximum is None else maximum
             if not 0 < low < high <= 100:
                 raise ValueError("O limite de desenvolvimento precisa ser menor que o máximo, entre 0 e 100")
-            changes.append(dict(tipo="limites", conta=name, desenvolver=low, maximo=high))
+            changes.append(dict(tipo="limites", conta=key, desenvolver=low, maximo=high))
         for change in changes:
             _record(store, machine, change)
     return dict(contas=usage(store))
 
 
 def _limits(entries):
-    limits = dict.fromkeys(ACCOUNTS, LIMITS)
-    for entry in entries:
-        if entry.get("tipo") == "limites" and entry.get("conta") in ACCOUNTS:
-            limits[entry["conta"]] = (entry["desenvolver"], entry["maximo"])
-    return limits
+    return {e["conta"]: (e["desenvolver"], e["maximo"]) for e in entries if e.get("tipo") == "limites" and e.get("conta")}
 
 
 def _modified(path):
@@ -215,52 +266,62 @@ def _modified(path):
 
 
 def _codex_usage():
-    """Última leitura da janela semanal nas sessões locais do Codex."""
-    latest = None
+    """Última leitura de cada janela nas sessões locais do Codex: minutos -> (lido, usado, renova)."""
+    latest = {}
     paths = sorted(rounds._codex_transcripts().values(), key=_modified, reverse=True)[:RECENT_TRANSCRIPTS]
     for path in paths:
+        missing = {WEEK_MINUTES, SHORT_MINUTES}
         for _, moment, payload in rounds._codex_events(path, {"token_count"}):
             limits = payload.get("rate_limits")
             if not isinstance(limits, dict) or limits.get("limit_id") not in (None, "codex"):
                 continue  # outro limite do mesmo plano, como o de um modelo específico
-            windows = [limits.get(name) for name in ("primary", "secondary")]
-            window = next((w for w in windows if isinstance(w, dict) and w.get("window_minutes") == WEEK_MINUTES), None)
-            if not window or window.get("used_percent") is None or not window.get("resets_at"):
-                continue
-            if latest is None or moment > latest[0]:
-                renews = datetime.datetime.fromtimestamp(window["resets_at"], datetime.timezone.utc).astimezone()
-                latest = (moment, window["used_percent"], renews)
-            break  # os eventos vêm do mais recente para o mais antigo
+            for window in (limits.get("primary"), limits.get("secondary")):
+                minutes = window.get("window_minutes") if isinstance(window, dict) else None
+                if minutes not in missing or window.get("used_percent") is None or not window.get("resets_at"):
+                    continue
+                missing.discard(minutes)
+                if minutes not in latest or moment > latest[minutes][0]:
+                    renews = datetime.datetime.fromtimestamp(window["resets_at"], datetime.timezone.utc).astimezone()
+                    latest[minutes] = (moment, window["used_percent"], renews)
+            if not missing:
+                break  # os eventos vêm do mais recente para o mais antigo
     return latest
 
 
-def usage(store, now=None):
-    """Uso semanal por conta. Sem fonte não há percentual, e depois da renovação o antigo é omitido."""
-    now, entries = now or _now(), _entries(store)
-    readings, renewals, limits = {}, {}, _limits(entries)
+def _window(entries, account, part, local, now):
+    """Estado de uma janela. Sem fonte não há percentual, e depois da renovação o antigo é omitido."""
+    reading = renewal = None
     for entry in entries:
-        renews = rounds._moment(entry.get("renova")) if entry.get("tipo") == "uso" else None
-        if not renews or entry.get("conta") not in ACCOUNTS:
-            continue
-        renewals[entry["conta"]] = renews
-        if isinstance(entry.get("usado"), (int, float)):
-            readings[entry["conta"]] = (rounds._moment(entry["ts"]), entry["usado"], renews)
-    local = _codex_usage()
-    if local and ("codex" not in readings or local[0] > readings["codex"][0]):
-        readings["codex"], renewals["codex"] = local, local[2]
-    result = []
-    for account, name in ACCOUNTS.items():
-        develop, maximum = limits[account]
-        item = dict(conta=account, nome=name, estado="sem_dados", desenvolver=develop, maximo=maximum)
-        if account in renewals and renewals[account] > now:
-            item["renova"] = renewals[account].astimezone().isoformat(timespec="minutes")
-        if account in readings:
-            read, used, renews = readings[account]
-            item.update(estado="renovado" if renews <= now else "atual",
-                        lido=read.astimezone().isoformat(timespec="seconds"))
-            if renews > now:
-                item.update(usado=used, resta=max(0, round(100 - used, 1)))
-                if used > develop:
-                    item["aviso"] = "maximo" if used > maximum else "desenvolver"
+        data = (part(entry) or {}) if entry.get("tipo") == "uso" and entry.get("conta") == account else {}
+        renews = rounds._moment(data.get("renova"))
+        if renews:
+            renewal = renews
+            if isinstance(data.get("usado"), (int, float)):
+                reading = (rounds._moment(entry["ts"]), data["usado"], renews)
+    if local and (not reading or local[0] > reading[0]):
+        reading, renewal = local, local[2]
+    item = dict(estado="sem_dados")
+    if renewal and renewal > now:
+        item["renova"] = renewal.astimezone().isoformat(timespec="minutes")
+    if reading:
+        read, used, renews = reading
+        item.update(estado="atual" if renews > now else "renovado", lido=read.astimezone().isoformat(timespec="seconds"))
+        if renews > now:
+            item.update(usado=used, resta=max(0, round(100 - used, 1)))
+    return item
+
+
+def usage(store, now=None):
+    """Uso de cada conta: a janela semanal, com limites e aviso, e a de 5 horas em `curta`."""
+    now, entries = now or _now(), _entries(store)
+    limits, local, result = _limits(entries), _codex_usage(), []
+    for account, name in _accounts(entries).items():
+        develop, maximum = limits.get(account, LIMITS)
+        own = local if account == "codex" else {}
+        item = dict(conta=account, nome=name, desenvolver=develop, maximo=maximum,
+                    **_window(entries, account, lambda entry: entry, own.get(WEEK_MINUTES), now),
+                    curta=_window(entries, account, lambda entry: entry.get("curta"), own.get(SHORT_MINUTES), now))
+        if item.get("usado", 0) > develop:
+            item["aviso"] = "maximo" if item["usado"] > maximum else "desenvolver"
         result.append(item)
     return result

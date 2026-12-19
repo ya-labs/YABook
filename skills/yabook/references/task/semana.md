@@ -11,16 +11,17 @@ Nada aqui bloqueia trabalho, e a pessoa pode mudar de foco quando quiser.
 | marcar como feito | `plano feito <n> [--data <dia>]` |
 | marcar como não feito | `plano nao-feito <n> --motivo <texto> [--para <novo dia>]`; sem `--para`, sai do plano |
 | desfazer a marcação | `plano reabrir <n>` |
-| registrar uso | `plano uso --conta claude\|claude-empresa\|codex --usado <percentual> --renova "AAAA-MM-DD HH:MM"` |
+| registrar uso | `plano uso --conta <nome> --usado <percentual> --renova "AAAA-MM-DD HH:MM" [--usado-5h <percentual> --renova-5h "AAAA-MM-DD HH:MM"]` |
+| mudar as contas | `plano adicionar-conta --conta <nome>` ou `remover-conta --conta <nome>`; também na tela |
 | mudar os limites | `plano limites [--conta <conta>] [--desenvolver 75] [--maximo 90]` |
 
 - `<n>` é a posição no dia. Só compromisso entra no plano; dia sem nenhum é válido.
 - **Feito e não feito:** grave só com a confirmação da pessoa, mesmo que o card
   esteja concluído. Traga o que encontrou pronto e pergunte o resto.
 - **Livre** vem da atividade capturada e nunca é digitado nem pede motivo.
-- **Codex:** lido das sessões locais, sem registro manual.
-- **Claude:** registre o percentual semanal de todos os modelos que o aplicativo
-  informar (`get_usage` no desktop), na conta em uso; se não souber qual é,
+- **Codex:** semana e 5 horas lidas das sessões locais, sem registro manual.
+- **Claude:** registre a semana (todos os modelos) e as 5 horas que o aplicativo
+  informar (`get_usage` no desktop). Ele só informa a conta conectada na sessão; se não souber qual é,
   pergunte. Sem leitura, grave só `--renova`, se conhecida; nunca estime nem use 0.
 - Acima do limite de desenvolvimento, só planejamento, conversa e trabalho
   urgente; acima do máximo, outra conta ou agente gratuito. É aviso, não trava.

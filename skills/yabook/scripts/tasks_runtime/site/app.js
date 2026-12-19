@@ -4104,19 +4104,58 @@ function renewalText(iso) {
   return `Renova ${longDay(iso)}, ${Number(hour)}h${minute === "00" ? "" : minute}`;
 }
 
+function usageWindow(name, data, marks) {
+  const current = data.estado === "atual" && Date.parse(data.renova) > Date.now();
+  const expired = data.estado !== "sem_dados" && !current;
+  const renews = data.renova && Date.parse(data.renova) > Date.now() ? (marks ? renewalText(data.renova) : `Renova às ${data.renova.slice(11, 16).replace(":", "h")}`)
+    : expired ? "Já renovou" : null;
+  return h("div", { class: "plano-janela" },
+    h("div", { class: "plano-conta-topo" }, h("span", {}, name),
+      h("span", { title: current ? `Resta ${percent(data.resta)}` : null }, current ? `${percent(data.usado)} usado` : expired ? "Sem leitura nova" : "Sem dados")),
+    h("div", { class: "plano-barra " + ((current && data.aviso) || ""), "aria-hidden": "true" },
+      current ? h("i", { style: `width:${Math.min(100, data.usado)}%` }) : null,
+      marks ? [h("b", { style: `left:${data.desenvolver}%` }), h("b", { style: `left:${data.maximo}%` })] : null),
+    h("p", {}, renews, renews && data.lido ? " · " : null,
+      data.lido ? ["lido ", h("span", { "data-agente-ts": data.lido, title: when(data.lido) }, agentAgo(data.lido))] : null));
+}
+
+async function changeAccounts(acao, conta) {
+  app.contaErro = "";
+  try {
+    const response = await fetch("/api/plano/contas", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ acao, conta }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || response.statusText);
+    if (acao === "adicionar") app.contaNova = "";
+    app.planoContas = result.contas;
+  } catch (error) { app.contaErro = error.message; }
+  document.querySelector(".plano-painel")?.replaceWith(accountsPanel(app.planoContas));  // os avisos vêm na atualização do quadro
+}
+
 function accountCard(account) {
-  const current = account.estado === "atual" && Date.parse(account.renova) > Date.now();
-  const expired = account.estado !== "sem_dados" && !current;
-  const status = current ? `${percent(account.usado)} usado` : expired ? "Sem leitura nova" : "Sem dados";
-  const renews = account.renova && Date.parse(account.renova) > Date.now() ? renewalText(account.renova) : expired ? "Já renovou" : null;
   return h("section", { class: "plano-conta" },
     h("div", { class: "plano-conta-topo" }, h("strong", {}, account.nome),
-      h("span", { title: current ? `Resta ${percent(account.resta)}` : null }, status)),
-    h("div", { class: "plano-barra " + ((current && account.aviso) || ""), "aria-hidden": "true" },
-      current ? h("i", { style: `width:${Math.min(100, account.usado)}%` }) : null,
-      h("b", { style: `left:${account.desenvolver}%` }), h("b", { style: `left:${account.maximo}%` })),
-    h("p", {}, renews, renews && account.lido ? " · " : null,
-      account.lido ? ["lido ", h("span", { "data-agente-ts": account.lido, title: when(account.lido) }, agentAgo(account.lido))] : null));
+      h("button", { class: "link", type: "button", "aria-label": "Remover a conta " + account.nome,
+        onclick: () => { if (window.confirm(`Remover ${account.nome} da lista? Adicionar de novo com o mesmo nome traz as leituras de volta.`)) changeAccounts("remover", account.conta); } }, "Remover")),
+    usageWindow("Semana", account, true), usageWindow("5 horas", account.curta, false));
+}
+
+function accountsPanel(accounts) {
+  const current = (data) => data.estado === "atual" && Date.parse(data.renova) > Date.now();
+  const same = new Set(accounts.map((item) => `${item.desenvolver}/${item.maximo}`)).size === 1;
+  const summary = accounts.map((item) => `${item.nome} ${current(item) ? percent(item.usado) : "sem dados"}`).join(" · ");
+  const form = h("form", { class: "plano-conta-nova", onsubmit: (event) => { event.preventDefault(); changeAccounts("adicionar", app.contaNova || ""); } },
+    h("input", { type: "text", maxlength: 40, required: true, placeholder: "Nome da conta", "aria-label": "Nome da nova conta", "data-focus": "conta-nova",
+      value: app.contaNova || "", oninput: (event) => { app.contaNova = event.target.value; } }),
+    h("button", { class: "botao", type: "submit" }, "Adicionar conta"));
+  return h("details", { class: "ficha-detalhes plano-painel", open: pref("semana.contas", "0") === "1",
+    ontoggle: (event) => setPref("semana.contas", event.currentTarget.open ? "1" : "0") },
+    h("summary", {}, icon("historico"), h("span", {}, "Contas e limites"), h("span", { class: "ficha-detalhes-meta" }, summary || "nenhuma conta")),
+    h("div", { class: "ficha-detalhes-corpo" },
+      h("div", { class: "plano-contas" }, accounts.map(accountCard)),
+      accounts.length ? h("p", { class: "plano-marcas" }, same ? `Marcas da semana: ${percent(accounts[0].desenvolver)} para de desenvolver, ${percent(accounts[0].maximo)} troca de conta`
+        : "Marcas da semana: a primeira para de desenvolver, a segunda troca de conta") : null,
+      form, app.contaErro ? h("p", { class: "plano-erro", role: "alert" }, app.contaErro) : null));
 }
 
 function accountWarning(account) {
@@ -4141,31 +4180,52 @@ function commitment(item) {
       note.length ? h("p", {}, note.join(" ")) : null));
 }
 
-function planDay(day, today) {
-  const empty = !day.itens.length && !day.livre.length && day.data !== today;
-  const name = longDay(day.data);
+// Um dia na grade, no formato da Atividade; o clique abre o detalhe no lugar da grade.
+function planCard(day, today, show) {
+  const free = day.livre.reduce((sum, task) => sum + task.horas, 0);
+  return h("button", { class: "dia-card plano-card" + (day.data === today ? " hoje" : ""), type: "button", "data-focus": "dia-" + day.data,
+    "aria-label": `Abrir ${longDay(day.data)}, ${fmtDate(day.data)}: ${DAY_STATES[day.situacao]}`,
+    onclick: () => show(day) },
+    h("span", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
+    h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao]),
+    day.itens.slice(0, 3).map((item) => h("span", { class: "plano-item " + item.estado },
+      h("span", { class: "plano-marca", "aria-hidden": "true" }, COMMITMENT_STATES[item.estado][0]), h("span", { class: "plano-resumo" }, item.texto))),
+    day.itens.length > 3 ? h("span", { class: "dia-vazio" }, `+${day.itens.length - 3} a ver`) : null,
+    free ? h("span", { class: "dia-vazio" }, `Livre: ${summaryTime(free)}`) : null);
+}
+
+function planDay(day, today, show) {
+  const name = longDay(day.data), shown = day.livre.slice(0, 10), rest = day.livre.length - shown.length;
   return h("article", { class: "plano-dia" + (day.data === today ? " hoje" : "") },
+    h("button", { class: "botao", type: "button", "data-focus": "plano-voltar", onclick: () => show(null) }, "← Voltar à semana"),
     h("header", {}, h("h3", {}, `${name[0].toUpperCase()}${name.slice(1)}, ${fmtDate(day.data)}`),
       h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao])),
-    empty ? null : h("div", { class: "plano-colunas" },
+    h("div", { class: "plano-colunas" },
       h("section", {}, h("h4", {}, "Preciso fazer"), day.itens.length ? h("ul", {}, day.itens.map(commitment))
         : h("p", { class: "vazio" }, "Nenhum compromisso")),
-      h("section", {}, h("h4", {}, "Livre"), day.livre.length ? h("ul", {}, day.livre.map((task) => h("li", { class: "plano-livre" },
+      h("section", {}, h("h4", {}, "Livre"), shown.length ? h("ul", {}, shown.map((task) => h("li", { class: "plano-livre" },
           h("button", { class: "link", type: "button", onclick: () => openTask(task.tarefa) }, task.titulo), h("span", { title: recordedTime(task.horas) }, summaryTime(task.horas)))))
         : h("p", { class: "vazio" }, day.data < today ? "Sem outra atividade" : "Aparece conforme você trabalha"),
-        day.livre_mais ? h("button", { class: "link dia-mais", type: "button",
-          onclick: () => { app.ficha = day.data; location.hash = "ficha"; } }, `+${day.livre_mais} na ficha`) : null)));
+        rest > 0 ? h("button", { class: "link dia-mais", type: "button",
+          onclick: () => { app.ficha = day.data; location.hash = "ficha"; } }, `+${rest} na ficha`) : null)));
 }
 
 function weekPlan(plan, ref) {
-  const [first] = plan.contas;
-  const same = plan.contas.every((item) => item.desenvolver === first.desenvolver && item.maximo === first.maximo);
-  return [h("div", { class: "plano-contas" }, plan.contas.map(accountCard)),
-    h("p", { class: "plano-marcas" }, same ? `Marcas: ${percent(first.desenvolver)} para de desenvolver, ${percent(first.maximo)} troca de conta`
-      : "Marcas: a primeira para de desenvolver, a segunda troca de conta"),
-    plan.contas.map(accountWarning),
+  const open = plan.dias.find((day) => day.data === app.planoDia);
+  const area = h("div", {});
+  const draw = (day) => fill(area, day ? planDay(day, plan.hoje, show)
+    : h("div", { class: "semana-grade" }, plan.dias.map((item) => planCard(item, plan.hoje, show))));
+  const show = (day) => {  // troca só esta área, sem recarregar a página
+    const previous = app.planoDia;
+    app.planoDia = day?.data || null;
+    draw(day);
+    area.querySelector(day ? '[data-focus="plano-voltar"]' : `[data-focus="dia-${previous}"]`)?.focus();
+  };
+  draw(open);
+  app.planoContas = plan.contas;
+  return [accountsPanel(plan.contas), plan.contas.map(accountWarning),
     dayNav("semana", ref, 7, `Semana de ${fmtDate(plan.inicio)}`),
-    h("div", { class: "plano-dias" }, plan.dias.map((day) => planDay(day, plan.hoje)))];
+    area];
 }
 
 function shiftDate(iso, days) {
