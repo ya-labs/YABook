@@ -261,6 +261,27 @@ class IssueFlowTest(unittest.TestCase):
                       "https://github.com/org/app/pull/31\n")
         self.assertEqual(self.data()["data"]["coluna"], "testes")
 
+    def shell_folder(self, folder):
+        path = Path(folder).as_posix()
+        return "/" + path[0].lower() + path[2:] if os.name == "nt" else path
+
+    def test_pr_and_merge_use_the_folder_where_gh_ran_not_a_later_cd(self):
+        """#921: `cd` depois do `gh`, para registrar no card, não pode trocar a pasta lida pelo hook."""
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
+        elsewhere = self.base / "dados"  # existe e não é repositório
+        repo, other = self.shell_folder(self.repo), self.shell_folder(elsewhere)
+        self.run_hook(f"cd {repo}; gh pr create --base main --title X; cd {other}; ls",
+                      "https://github.com/org/app/pull/30\n")
+        self.assertEqual(self.data()["data"]["coluna"], "testes")
+        with patch.object(hook, "spawn_background") as popen:
+            self.run_hook(f"cd {repo}; gh pr merge 30 --squash; cd {other}; ls")
+        args = popen.call_args[0][0]
+        self.assertEqual(Path(args[args.index("--repo-dir") + 1]), self.repo)
+        with patch.object(hook, "spawn_background") as popen:  # `cd` antes do `gh` continua valendo
+            self.run_hook(f"cd {other}; gh pr merge 30 --squash")
+        args = popen.call_args[0][0]
+        self.assertEqual(Path(args[args.index("--repo-dir") + 1]), elsewhere)
+
     def test_branch_switch_reads_the_folder_where_the_command_ran(self):
         """#657: `cd x;` e `git -C x` leem a branch na pasta do comando, não na do evento."""
         other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]

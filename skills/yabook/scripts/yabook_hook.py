@@ -878,8 +878,13 @@ def tasks_issue_flow(event, session):
         if store is None:
             return
         origin = event.get("cwd") or os.getcwd()
-        # O cwd do evento é o padrão da ferramenta; o comando pode ter rodado em outra pasta (#657).
-        cwd = command_dir(command, origin) or origin
+        # O cwd do evento é o padrão da ferramenta; o comando pode ter rodado em outra pasta (#657). Vale a pasta em
+        # vigor onde o `gh` ou o `git` aparece: um `cd` depois dele, para registrar no card, não muda onde rodou (#921).
+        def folder_of(pattern):
+            found = pattern.search(command)
+            return (command_dir(command, origin, found.start()) if found else None) or origin
+
+        cwd = folder_of(ISSUE_CREATE)
         if ISSUE_CREATE.search(command):
             response = event.get("tool_response")
             output = response.get("stdout", response.get("output", "")) if isinstance(response, dict) else response
@@ -929,10 +934,12 @@ def tasks_issue_flow(event, session):
                                   "--tasks-source", "hook_issue_create"])
         merge = PR_MERGE.search(command)
         if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede
+            cwd = folder_of(PR_MERGE)
             script = Path(__file__).with_name("yabook_tasks.py")
             spawn_background([sys.executable, str(script), "--config", str(config_path()), "issue", "--pr", merge.group(1),
                               "--repo-dir", cwd])
         if PR_CREATE.search(command):
+            cwd = folder_of(PR_CREATE)
             output = str((event.get("tool_response") or {}).get("stdout", "")) if isinstance(event.get("tool_response"), dict) else ""
             ref = issueflow.ref_from_branch(cwd)
             if ref:
@@ -942,9 +949,9 @@ def tasks_issue_flow(event, session):
                 url = re.search(re.escape(prefix) + r"\d+", output, re.I)
                 if url:
                     issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0))
-        elif GIT_BRANCH.search(command) or (WORKTREE_ADD.search(command) and worktree_target(command, cwd)):
+        elif GIT_BRANCH.search(command) or (WORKTREE_ADD.search(command) and worktree_target(command, folder_of(WORKTREE_ADD))):
             # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
-            cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, cwd)
+            cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, folder_of(WORKTREE_ADD))
             branch = cwd and issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
             ref = cwd and issueflow.ref_from_branch(cwd, branch)
             if ref:
