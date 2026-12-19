@@ -4180,10 +4180,10 @@ function commitment(item) {
       note.length ? h("p", {}, note.join(" ")) : null));
 }
 
-// Um dia na grade, no formato da Atividade; o clique abre o detalhe no lugar da grade.
+// Um dia na grade, no formato da Atividade; o clique expande o dia e leva os outros para baixo dele.
 function planCard(day, today, show) {
   const free = day.livre.reduce((sum, task) => sum + task.horas, 0);
-  return h("button", { class: "dia-card plano-card" + (day.data === today ? " hoje" : ""), type: "button", "data-focus": "dia-" + day.data,
+  return h("button", { class: "dia-card plano-card" + (day.data === today ? " hoje" : ""), type: "button", "data-focus": "dia-" + day.data, "data-dia": day.data, "aria-expanded": "false",
     "aria-label": `Abrir ${longDay(day.data)}, ${fmtDate(day.data)}: ${DAY_STATES[day.situacao]}`,
     onclick: () => show(day) },
     h("span", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
@@ -4196,10 +4196,10 @@ function planCard(day, today, show) {
 
 function planDay(day, today, show) {
   const name = longDay(day.data), shown = day.livre.slice(0, 10), rest = day.livre.length - shown.length;
-  return h("article", { class: "plano-dia" + (day.data === today ? " hoje" : "") },
-    h("button", { class: "botao", type: "button", "data-focus": "plano-voltar", onclick: () => show(null) }, "← Voltar à semana"),
+  return h("article", { class: "plano-dia" + (day.data === today ? " hoje" : ""), "data-dia": day.data },
     h("header", {}, h("h3", {}, `${name[0].toUpperCase()}${name.slice(1)}, ${fmtDate(day.data)}`),
-      h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao])),
+      h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao]),
+      h("button", { class: "botao", type: "button", "data-focus": "plano-fechar", "aria-expanded": "true", onclick: () => show(null) }, "Fechar")),
     h("div", { class: "plano-colunas" },
       h("section", {}, h("h4", {}, "Preciso fazer"), day.itens.length ? h("ul", {}, day.itens.map(commitment))
         : h("p", { class: "vazio" }, "Nenhum compromisso")),
@@ -4210,16 +4210,35 @@ function planDay(day, today, show) {
           onclick: () => { app.ficha = day.data; location.hash = "ficha"; } }, `+${rest} na ficha`) : null)));
 }
 
+// Anima cada dia da posição antiga para a nova; o que abriu ou fechou também muda de tamanho.
+function animateDays(area, change) {
+  const boxes = () => new Map([...area.querySelectorAll("[data-dia]")].map((node) => [node.dataset.dia, { node, box: node.getBoundingClientRect() }]));
+  const before = boxes();
+  change();
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const timing = { duration: 260, easing: "cubic-bezier(.2, .8, .2, 1)" };
+  for (const [key, { node, box }] of boxes()) {
+    const old = before.get(key);
+    if (!old || !box.width || !box.height) continue;
+    const resized = old.node.tagName !== node.tagName;
+    const scale = resized ? ` scale(${old.box.width / box.width}, ${old.box.height / box.height})` : "";
+    const layer = resized ? { zIndex: 1 } : {};  // o dia que abre ou fecha passa por cima dos outros
+    node.animate([{ ...layer, transformOrigin: "0 0", transform: `translate(${old.box.left - box.left}px, ${old.box.top - box.top}px)${scale}` },
+      { ...layer, transformOrigin: "0 0", transform: "none" }], timing);
+    if (resized) for (const child of node.children) child.animate([{ opacity: 0 }, { opacity: 0, offset: .35 }, { opacity: 1 }], timing);
+  }
+}
+
 function weekPlan(plan, ref) {
   const open = plan.dias.find((day) => day.data === app.planoDia);
-  const area = h("div", {});
-  const draw = (day) => fill(area, day ? planDay(day, plan.hoje, show)
-    : h("div", { class: "semana-grade" }, plan.dias.map((item) => planCard(item, plan.hoje, show))));
+  const area = h("div", { class: "semana-grade" });
+  const draw = (day) => fill(area, day ? planDay(day, plan.hoje, show) : null,
+    plan.dias.filter((item) => item !== day).map((item) => planCard(item, plan.hoje, show)));
   const show = (day) => {  // troca só esta área, sem recarregar a página
     const previous = app.planoDia;
     app.planoDia = day?.data || null;
-    draw(day);
-    area.querySelector(day ? '[data-focus="plano-voltar"]' : `[data-focus="dia-${previous}"]`)?.focus();
+    animateDays(area, () => draw(day));
+    area.querySelector(day ? '[data-focus="plano-fechar"]' : `[data-focus="dia-${previous}"]`)?.focus();
   };
   draw(open);
   app.planoContas = plan.contas;
