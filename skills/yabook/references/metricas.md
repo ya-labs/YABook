@@ -24,3 +24,5 @@ roda o hook dessa pasta, sem modelo e num estado isolado, e imprime só contagen
 `conversas` (replay das mensagens e dos fontes abertos de conversas reais) e `inicio` (memória do início por
 projeto). `comparar --antes a.json --depois b.json` mostra o que mudou entre duas versões do código. A ligação
 entre pedido e registro é por palavras; o que depende de julgamento fica para revisão com modelo maior.
+`commits --pacotes <n> ...` lê do log local quantos commits de issue tiveram corpo, com e sem a regra entregue antes
+(#939); pacote, `bypass` e commit sem issue permitem corpo e aparecem à parte.

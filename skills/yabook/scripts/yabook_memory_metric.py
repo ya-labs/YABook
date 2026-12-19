@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Métrica da busca e da entrega da memória (#906): roda o hook de uma pasta de código, sem modelo.
 
-Três medidas, sempre sobre a base e a configuração desta máquina, num estado isolado:
+Medidas, sempre sobre a base e a configuração desta máquina, num estado isolado:
 - `escondido`: pedido gerado do conteúdo de um registro, sem as palavras do título, e pedidos sem registro;
 - `conversas`: replay das mensagens e dos fontes abertos de conversas reais do Claude Code;
+- `commits`: commits com corpo, com e sem a regra entregue antes (#939), lidos do log local do hook;
 - `comparar`: diferença entre duas saídas (por exemplo, o código antes e depois de uma correção).
 
 Texto de conversa, pedido gerado e conteúdo de registro nunca vão para a saída: só contagens.
@@ -270,6 +271,24 @@ def session_start(args):
         iso.close()
 
 
+def commits(args):
+    """Lê `CommitCorpo` do log local; pacote não se reconhece pela branch e vem em --pacotes."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from memory_runtime.commit_clue import summary
+    log = REAL_CONFIG.expanduser().parent / "hook-stats.jsonl"
+    rows = []
+    for path in (log.with_suffix(".jsonl.1"), log):
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if '"CommitCorpo"' in line:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass
+    return summary(rows, set(args.pacotes))
+
+
 def version(code):
     try:
         return json.loads((Path(code) / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("version")
@@ -297,11 +316,15 @@ def main(argv=None):
         if name == "conversas":
             item.add_argument("--projetos", default=str(Path.home() / ".claude" / "projects"))
             item.add_argument("--max-por-conversa", type=int, default=40)
+    item = sub.add_parser("commits")
+    item.add_argument("--pacotes", type=int, nargs="*", default=[], help="números das issues de pacote, que permitem corpo")
+    item.add_argument("--saida")
     comp = sub.add_parser("comparar")
     comp.add_argument("--antes", required=True)
     comp.add_argument("--depois", required=True)
     args = parser.parse_args(argv)
-    result = {"escondido": hidden, "conversas": conversations, "inicio": session_start, "comparar": compare}[args.medida](args)
+    result = {"escondido": hidden, "conversas": conversations, "inicio": session_start, "comparar": compare,
+              "commits": commits}[args.medida](args)
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if getattr(args, "saida", None):
         Path(args.saida).write_text(text, encoding="utf-8")
