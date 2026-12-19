@@ -2899,10 +2899,14 @@ function searchBoard(value) {
   render();
 }
 
+// Endereços do repositório do YABook tratados como um só; a lista é a de repo_identity.py.
+const YABOOK_ADDRESSES = ["ya-labs/YABook", "nicolasmacardoso/YABook"].map((address) => address.toLowerCase());
+
 function taskRepositories(task) {
   return (task.issue || []).flatMap((ref) => {
     const issue = issueRef({ issue: [ref] });
-    return issue?.url ? [issue.repository.toLowerCase()] : [];
+    const repository = issue?.url && issue.repository.toLowerCase();
+    return repository ? [YABOOK_ADDRESSES.includes(repository) ? YABOOK_ADDRESSES[0] : repository] : [];
   });
 }
 

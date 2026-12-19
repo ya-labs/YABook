@@ -13,6 +13,8 @@ import time
 import unicodedata
 from pathlib import Path
 
+from repo_identity import identity
+
 from . import dependencies, epic_context, events, remote, tree
 from .description import MODEL_COMMANDS, description_issues
 from .materials import SAO_PAULO
@@ -695,7 +697,7 @@ class Tasks:
         for task in tasks:
             refs = task["data"].get("issue") or []
             if len(refs) == 1:
-                owned[refs[0].lower()] = task["data"]["id"]
+                owned[identity(refs[0])] = task["data"]["id"]
         plan = []
         for task in tasks:
             data = task["data"]
@@ -704,8 +706,8 @@ class Tasks:
                 continue
             children = []
             for ref in refs:
-                if ref.lower() in owned:
-                    children.append(dict(issue=ref, existente=owned[ref.lower()]))
+                if identity(ref) in owned:
+                    children.append(dict(issue=ref, existente=owned[identity(ref)]))
                     continue
                 title, size = issue_info(ref)
                 column = data["coluna"]

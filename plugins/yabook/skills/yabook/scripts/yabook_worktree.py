@@ -16,6 +16,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from repo_identity import identity
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Pastas que as ferramentas recriam; qualquer outro arquivo ignorado precisa ser conferido antes.
@@ -210,7 +212,7 @@ def working_issues():
         if not store:
             return set()
         cards = {chat["tarefa"] for chat in rounds.chats(store) if chat["estado"] == "trabalhando"}
-        return {ref.casefold() for task in store.list() if task["data"]["id"] in cards for ref in task["data"].get("issue", [])}
+        return {identity(ref) for task in store.list() if task["data"]["id"] in cards for ref in task["data"].get("issue", [])}
     except (ImportError, OSError, ValueError, KeyError):
         return set()
 
@@ -343,7 +345,7 @@ def survey(folder):
         done, detail = delivered(folder, branch, item["local"], item["remota"], prs, remote["padrao"])
         if done and branch in folders:
             done, detail = False, "entregue, mas aberta em %s: use limpar" % folders[branch]
-        elif done and ("%s#%s" % (repo, branch.split("-")[0])).casefold() in working:
+        elif done and identity("%s#%s" % (repo, branch.split("-")[0])) in working:
             done, detail = False, "outra conversa está trabalhando na issue"
         (ready if done else kept).append(dict(item, **(dict(pr=detail) if done else dict(motivo=detail))))
     return ready, kept

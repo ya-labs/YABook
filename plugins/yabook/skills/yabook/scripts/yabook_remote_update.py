@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from plugin_sync import PREVIOUS_MANIFEST, ROOTS as PACKAGE_ROOTS, package_files, sync_plugin, validate_package
 from memory_runtime.core import read_json, write_json
+from repo_identity import ADDRESSES
 
 DOWNLOAD_TIMEOUT = 120
 TRANSIENT_ERROR = re.compile(
@@ -134,8 +135,19 @@ def download_attempt(command, output):
             process.stdout.close()
 
 
-def download_archive(revision, output):
-    command = ['gh', 'api', '--hostname', 'github.com', 'repos/ya-labs/YABook/tarball/' + revision]
+def main_revision():
+    """Endereço que responde e o commit da main. O outro endereço só entra quando o primeiro não existe (404)."""
+    for address in ADDRESSES:
+        try:
+            answer = gh(f'repos/{address}/commits/main', '--jq', '.sha', stdout=subprocess.PIPE)
+            return address, answer.stdout.decode('utf-8').strip()
+        except subprocess.CalledProcessError as error:
+            if address == ADDRESSES[-1] or b'HTTP 404' not in (error.stderr or b''):
+                raise
+
+
+def download_archive(revision, output, address=ADDRESSES[0]):
+    command = ['gh', 'api', '--hostname', 'github.com', f'repos/{address}/tarball/{revision}']
     try:
         download_attempt(command, output)
     except DownloadError as error:
@@ -152,7 +164,7 @@ def download_archive(revision, output):
 def update(home=None, apply=False):
     home = Path(home or Path.home()).expanduser().resolve()
     with tempfile.TemporaryDirectory(prefix='yabook-remote-') as temp:
-        revision = gh('repos/ya-labs/YABook/commits/main', '--jq', '.sha', stdout=subprocess.PIPE).stdout.decode('utf-8').strip()
+        address, revision = main_revision()
         if not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise ValueError('Revisão remota inválida')
         listing = subprocess.run(
@@ -178,7 +190,7 @@ def update(home=None, apply=False):
                 pass
         archive = Path(temp) / 'source.tar.gz'
         with archive.open('wb') as output:
-            download_archive(revision, output)
+            download_archive(revision, output, address)
         source = Path(temp) / 'source'
         source.mkdir()
         extract_package(archive, source)

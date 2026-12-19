@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from background import launch
+from repo_identity import identity
 from . import agents, epic_context, events, reminders, rounds, tokens
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
@@ -483,7 +484,7 @@ def prompt_focus(store, text):
         if number:
             matches = str(task.get("numero")) == number
         elif issue:
-            matches = issue in [v.lower() for v in task.get("issue", [])]
+            matches = identity(issue) in [identity(v) for v in task.get("issue", [])]
         elif kind == "issue":
             matches = any(v.rsplit("#", 1)[-1] == code for v in task.get("issue", []))
         else:

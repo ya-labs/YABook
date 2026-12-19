@@ -944,9 +944,10 @@ def tasks_issue_flow(event, session):
             ref = issueflow.ref_from_branch(cwd)
             if ref:
                 from tasks_runtime import gitea
-                prefix = (ref.rsplit("/issues/", 1)[0] + "/pulls/" if gitea.parse_issue(ref)
-                          else f"https://github.com/{ref.rsplit('#', 1)[0]}/pull/")
-                url = re.search(re.escape(prefix) + r"\d+", output, re.I)
+                from repo_identity import addresses
+                prefixes = ([ref.rsplit("/issues/", 1)[0] + "/pulls/"] if gitea.parse_issue(ref)
+                            else [f"https://github.com/{repo}/pull/" for repo in addresses(ref.rsplit("#", 1)[0])])
+                url = re.search("(?:%s)" % "|".join(map(re.escape, prefixes)) + r"\d+", output, re.I)
                 if url:
                     issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0))
         elif GIT_BRANCH.search(command) or (WORKTREE_ADD.search(command) and worktree_target(command, folder_of(WORKTREE_ADD))):

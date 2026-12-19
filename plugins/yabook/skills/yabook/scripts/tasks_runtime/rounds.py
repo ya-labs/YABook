@@ -11,6 +11,8 @@ import os
 import re
 from pathlib import Path
 
+from repo_identity import identity
+
 TEXT_LIMIT = 240
 TAIL_BYTES = 512 * 1024
 TURN_MINUTES = 45  # turno sem fim registrado por mais tempo que isso deixa de contar como em andamento
@@ -502,7 +504,7 @@ def issue_status(store, ref, *, machine, hours=12, now=None, own=None):
     `sem_conversa` ou `nao_verificado`. O turno aberto em outra máquina não é visível daqui."""
     own = own or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
     cards = {task["data"]["id"] for task in store.list()
-             if ref.casefold() in (item.casefold() for item in task["data"].get("issue", []))}
+             if identity(ref) in (identity(item) for item in task["data"].get("issue", []))}
     result = dict(issue=ref, situacao="nao_verificado", conversas=[])
     if not cards:
         return dict(result, motivo="A issue não tem tarefa: as conversas não indicam quem trabalha nela.")

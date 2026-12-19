@@ -15,6 +15,8 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from repo_identity import identity
+
 from . import events, gitea, tree
 from .commands import Tasks
 from .precommit_hook import find_terms
@@ -73,7 +75,7 @@ def _canonical_ref(info):
 
 
 def find(store, ref, *, cache=None):
-    wanted = ref.lower()
+    wanted = identity(ref)
     number = wanted.rpartition("#")[2]
     roles = {c["id"]: c["papel"] for c in store.columns()}
     candidates = []
@@ -82,7 +84,7 @@ def find(store, ref, *, cache=None):
         if roles.get(data.get("coluna")) == "arquivado" or data.get("tipo") == "pergunta":
             continue
         for existing in data.get("issue", []):
-            if wanted == existing.lower():
+            if wanted == identity(existing):
                 return task
             if existing.rpartition("#")[2] == number:
                 candidates.append((existing, task))
@@ -92,14 +94,14 @@ def find(store, ref, *, cache=None):
     if cache is None:
         cache = {}
     info = _issue_info(ref, cache)
-    identity = info.get("id")
-    if not identity:
+    node = info.get("id")
+    if not node:
         return None
     canonical = _canonical_ref(info)
     for existing, task in candidates:
-        if canonical and existing.lower() == canonical.lower():
+        if canonical and identity(existing) == identity(canonical):
             return task
-        if _issue_info(existing, cache).get("id") == identity:
+        if _issue_info(existing, cache).get("id") == node:
             return task
     return None
 
@@ -253,7 +255,7 @@ def _linkable_active(data):
 def _repository(ref):
     """dono/repositório da issue, no GitHub (`dono/repo#n`) ou no Gitea (endereço completo)."""
     forge = gitea.parse_issue(ref)
-    return (forge[1] if forge else ref.rsplit("#", 1)[0]).casefold()
+    return identity(forge[1] if forge else ref.rsplit("#", 1)[0])
 
 
 def _session_parent(data, index, roles, repository):
@@ -270,7 +272,7 @@ def _session_parent(data, index, roles, repository):
     epic = next((item for item in chain if item.get("nivel") == "epico"), None)
     if not epic or roles.get(epic["coluna"]) == "arquivado":
         return None
-    repository = repository.casefold()
+    repository = identity(repository)
     cards, stories, groups = Counter(), set(), set()
     for item in index.values():
         repositories = {_repository(ref) for ref in item.get("issue", [])}
@@ -490,10 +492,13 @@ def _closing_refs(repo, number):
 
 def _branch_first(refs, branch_ref):
     """Issues encerradas, com a da branch na frente; sem nenhuma encerrada, só a da branch."""
-    refs = list(dict.fromkeys(refs))
+    unique = {}
+    for ref in refs:
+        unique.setdefault(identity(ref), ref)
+    refs = list(unique.values())
     if not refs:
         return [branch_ref] if branch_ref else []
-    return sorted(refs, key=lambda ref: ref.lower() != (branch_ref or "").lower())
+    return sorted(refs, key=lambda ref: identity(ref) != identity(branch_ref or ""))
 
 
 def merged_pr(cwd, number):
@@ -608,9 +613,9 @@ def _closed_by_pr(refs):
     found, groups = {}, {}
     for ref in refs:
         if match := _ISSUE_REF.fullmatch(ref):
-            groups.setdefault(match[1].lower(), set()).add(int(match[2]))
+            groups.setdefault(identity(match[1]), set()).add(int(match[2]))
         elif (gitea.issue(ref) or {}).get("state") == "closed":
-            found[ref.lower()] = _latest_merged_pr(ref)
+            found[identity(ref)] = _latest_merged_pr(ref)
     for repo, numbers in groups.items():
         owner, name = repo.split("/")
         numbers = sorted(numbers)
@@ -647,7 +652,7 @@ def _reconcile_open(store, cfg):
     merged = _closed_by_pr({ref for task in waiting for ref in task["data"]["issue"]})
     ready = []
     for task in waiting:
-        prs = [merged.get(ref.lower()) for ref in task["data"]["issue"]]
+        prs = [merged.get(identity(ref)) for ref in task["data"]["issue"]]
         last = max(prs, key=lambda pr: _instant(pr["mergedAt"])) if all(prs) else None
         if last and _instant(last["mergedAt"]) > _instant(task["data"]["criada"]):
             ready.append((task, last))
@@ -710,7 +715,7 @@ def missing_cards(store, query=None, moment=None):
     from . import flow
     query = query or flow._graphql
     moment = moment or datetime.datetime.now(datetime.timezone.utc)
-    known = {ref.lower() for task in store.list() for ref in task["data"].get("issue", [])}
+    known = {identity(ref) for task in store.list() for ref in task["data"].get("issue", [])}
     missing = []
     for repo in sorted({repo.lower() for repo in flow._repos(store, flow.FIRST_DAYS) if repo.count("/") == 1}):
         owner, name = repo.split("/")
@@ -726,7 +731,7 @@ def missing_cards(store, query=None, moment=None):
                 for issue in repository["issues"]["nodes"]:
                     people = [issue.get("author") or {}, *issue["assignees"]["nodes"]]
                     ref = "%s#%d" % (repository["nameWithOwner"], issue["number"])
-                    if (ref.lower() not in known and me in {(person.get("login") or "").lower() for person in people}
+                    if (identity(ref) not in known and me in {(person.get("login") or "").lower() for person in people}
                             and any(item["project"]["id"] == project and not item["isArchived"]
                                     for item in issue["projectItems"]["nodes"] if item and item.get("project"))
                             and moment - _instant(issue["createdAt"]) >= MISSING_MIN_AGE):
@@ -747,8 +752,8 @@ def create_missing_cards(store, cfg, sync=None, query=None):
     missing = missing_cards(store, query)
     if missing and sync:
         sync()
-        known = {ref.lower() for task in store.list() for ref in task["data"].get("issue", [])}
-        missing = [ref for ref in missing if ref.lower() not in known]
+        known = {identity(ref) for task in store.list() for ref in task["data"].get("issue", [])}
+        missing = [ref for ref in missing if identity(ref) not in known]
     created = []
     for ref in missing[:MISSING_PER_RUN]:
         try:
