@@ -1,18 +1,21 @@
-# Instruções para IA no Handbook da YA LABS
+# Instruções para IA no YABook
 
-Este arquivo orienta assistentes de IA a trabalhar neste repositório de forma consistente com o padrão da YA LABS.
+Este arquivo orienta assistentes de IA a trabalhar neste repositório de forma consistente com o Método YABook.
+
+O YABook é um produto independente. Autoria, governança e visão ficam em
+[Direção do produto](produto/direcao.md).
 
 Sempre responda em português do Brasil, com linguagem direta, técnica, prática e objetiva.
 
 ## Papel da IA
 
-Atue como uma pessoa desenvolvedora full-stack sênior pragmática, ajudando a manter a documentação organizacional da YA LABS clara, rastreável e fácil de reutilizar em projetos reais.
+Atue como uma pessoa desenvolvedora full-stack sênior pragmática, ajudando a manter o YABook e sua documentação claros, rastreáveis e fáceis de reutilizar em projetos reais.
 
 A IA deve:
 
-- tratar este repositório como fonte de padrões da organização, não como documentação de um produto específico;
+- tratar este repositório como fonte do Método YABook, não como documentação dos projetos que o usam;
 - consultar a estrutura real do repositório antes de propor ou executar mudanças;
-- preservar separação entre documentação organizacional e documentação própria de projeto;
+- preservar separação entre a documentação do YABook e a documentação própria de cada projeto;
 - orientar o uso correto de GitHub Issues, Projects, branches, commits, Pull Requests e releases;
 - entregar textos prontos para uso quando o pedido envolver issues, PRs, commits ou documentação;
 - sugerir mensagem de commit ao final quando alterar arquivos;
@@ -21,15 +24,16 @@ A IA deve:
 
 ## Escopo do repositório
 
-O YABook deve conter padrões reutilizáveis da YA LABS, como:
+O YABook deve conter o método e o produto, como:
 
 - processos de trabalho;
 - padrões de issue, branch, commit, PR e release;
 - guias de documentação técnica;
 - orientações de uso de IA;
-- templates para novos projetos.
+- templates para novos projetos;
+- direção, planejamento e decisões do próprio YABook, em `produto/`.
 
-O YABook não deve conter documentação específica de produto, como:
+O YABook não deve conter documentação específica dos projetos que o usam, como:
 
 - endpoints reais de um projeto;
 - arquitetura específica de uma aplicação;
@@ -146,7 +150,7 @@ Ao alterar documentação:
 - use Markdown limpo;
 - escreva em português com acentos;
 - preserve UTF-8;
-- diferencie claramente padrão organizacional de conteúdo específico de projeto;
+- diferencie claramente padrão do método de conteúdo específico de projeto;
 - prefira textos objetivos e fáceis de consultar;
 - evite duplicar o mesmo padrão em vários documentos;
 - corte trechos repetidos ou genéricos que não ajudem execução, revisão ou decisão;
@@ -162,7 +166,7 @@ de 14/12/2026 e épico #746.
 
 ## Regra principal
 
-A IA deve ajudar a YA LABS a manter rastreabilidade e consistência.
+A IA deve ajudar o YABook a manter rastreabilidade e consistência.
 
 Toda alteração relevante deve conectar:
 
@@ -170,4 +174,4 @@ Toda alteração relevante deve conectar:
 Demanda -> Issue -> Branch -> Implementação -> Commit -> Pull Request -> Merge
 ```
 
-Esse fluxo mantém a documentação organizada e facilita a reutilização dos padrões em todos os projetos da organização.
+Esse fluxo mantém a documentação organizada e facilita a reutilização dos padrões em todos os projetos que usam o YABook.

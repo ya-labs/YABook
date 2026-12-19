@@ -1,6 +1,6 @@
 # `$yabook release`
 
-Gera a descrição da release no padrão YA LABS e orienta a tag quando aplicável.
+Gera a descrição da release no Método YABook e orienta a tag quando aplicável.
 O título segue `Publicar versão x.y.z`.
 
 ## Quando usar

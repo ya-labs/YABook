@@ -1,7 +1,7 @@
 # Produto YABook
 
-Esta área reúne documentação específica do produto YABook, sem misturá-la aos
-padrões organizacionais do manual.
+Esta área reúne a documentação do próprio YABook, sem misturá-la aos padrões
+reutilizáveis do manual. Comece pela [direção do produto](direcao.md).
 
 ## Organização prevista
 
@@ -15,6 +15,7 @@ padrões organizacionais do manual.
 
 ## Consulte
 
+- [Direção do produto](direcao.md)
 - [Planejamento do YABook](planejamento/README.md)
 - [Pesquisa de ferramentas externas (2026-12-08)](pesquisas/2026-12-08-ferramentas-externas.md)
 - [Sessões de planejamento](sessoes/)

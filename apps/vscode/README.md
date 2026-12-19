@@ -95,9 +95,9 @@ da explicação, o comentário avisa que a posição pode ter se deslocado.
 A cópia anterior mantém a extensão do arquivo, então o VS Code aplica a mesma
 linguagem e encoding (por exemplo, fontes ABL em ISO-8859-1).
 
-## Tema YA LABS
+## Tema YABook
 
-A extensão traz os temas **YA LABS Escuro** e **YA LABS Claro**
+A extensão traz os temas **YABook Escuro** e **YABook Claro**
 (`Preferences: Color Theme`), com o azul escuro da marca nas superfícies. O
 realce de sintaxe e o contraste seguem o Night Owl sem itálico (Light Owl na
 variante clara): base fria em tons pastel (azul, turquesa, verde-claro e roxo) e

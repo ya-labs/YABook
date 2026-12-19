@@ -1,6 +1,6 @@
 # `$yabook issue`
 
-Gera uma issue no padrão YA LABS: título objetivo, corpo com resumo, escopo,
+Gera uma issue no Método YABook: título objetivo, corpo com resumo, escopo,
 critérios de aceite e informações para IA, labels oficiais sugeridas e `Size`
 de 1 a 5 para o Project.
 

@@ -1,6 +1,6 @@
 # Documentação técnica
 
-Este guia define como a YA LABS organiza documentação técnica nos projetos.
+Este guia define como organizar documentação técnica nos projetos que usam o YABook.
 
 O objetivo é manter documentos úteis para desenvolvimento real, sem transformar a documentação em burocracia difícil de manter.
 

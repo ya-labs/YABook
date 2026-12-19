@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera os temas YA LABS (escuro e claro) com as cores da marca e a estrutura do Night Owl, sem itálico.
+"""Gera os temas YABook (escuro e claro) com as cores da marca e a estrutura do Night Owl, sem itálico.
 
 Cores da marca: as da paleta "ya-labs" do site do YABook Tasks (`tasks_runtime/site/app.css`) — azul
 escuro nas superfícies, laranja nos destaques e branco no texto da interface. A distribuição segue o
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 PALETTES = {
     "escuro": dict(
-        ui="vs-dark", label="YA LABS Escuro",
+        ui="vs-dark", label="YABook Escuro",
         editor="#0b1221", deep="#060b16", nav="#050a17", raised="#141d30", card="#1e283e", hover="#1d3b53",
         line="#101929", border="#1a2a40", border_strong="#33425c", text="#d6deeb", ui_text="#d6deeb",
         text2="#89a4bb", muted="#5f7e97", line_number="#4b6479", line_number_active="#c5e4fd",
@@ -36,7 +36,7 @@ PALETTES = {
         inserted="#99b76d23", inserted_line="#99b76d14", removed="#ef535033", removed_line="#ef535014",
         ansi=dict(blue="#82aaff", green="#22da6e", yellow="#addb67", red="#ef5350", magenta="#c792ea", cyan="#21c7a8")),
     "claro": dict(
-        ui="vs", label="YA LABS Claro",
+        ui="vs", label="YABook Claro",
         editor="#fbfbfb", deep="#f0f0f0", nav="#f0f0f0", raised="#ffffff", card="#ffffff", hover="#e0e7ea",
         line="#f0f0f0", border="#d9d9d9", border_strong="#93a1a1", text="#403f53", ui_text="#403f53",
         text2="#5f6b7c", muted="#90a7b2", line_number="#90a7b2", line_number_active="#403f53",

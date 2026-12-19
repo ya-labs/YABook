@@ -4679,7 +4679,7 @@ const PALETTES = [
   ["turquesa", "Turquesa", "#78d7cc"],
   ["preto", "Preto", "#111111"],
   ["neutro", "Grafite", "#5e6775"],
-  ["ya-labs", "YA LABS", "#e8ac39"],
+  ["ya-labs", "YABook", "#e8ac39"],
 ];
 
 function renderPalettes() {

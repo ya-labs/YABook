@@ -6,7 +6,7 @@ orientação sobre o caminho correto.
 
 ## Papel
 
-A YABook Skill é o orquestrador inteligente do Método YA LABS.
+A YABook Skill é o orquestrador inteligente do Método YABook.
 
 A pessoa usuária define o projeto, prioridades, limites e decisões. A skill
 organiza o raciocínio, identifica lacunas, recomenda caminhos, define etapas e
