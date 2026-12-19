@@ -133,6 +133,24 @@ def build_parser():
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
+    plan = sub.add_parser("plano", help="Planejamento da semana: compromissos por dia, uso das contas e limites")
+    plan.add_argument("acao", nargs="?", default="mostrar",
+                      choices=["mostrar", "dia", "feito", "nao-feito", "reabrir", "uso", "limites",
+                               "adicionar-conta", "remover-conta"])
+    plan.add_argument("numero", nargs="?", type=int, help="Posição do compromisso no dia")
+    plan.add_argument("--data", help="Dia do plano; padrão hoje")
+    plan.add_argument("--fazer", action="append", default=[], help="Texto livre ou \"@n [texto]\"; acrescenta, sem limite de quantidade")
+    plan.add_argument("--tirar", type=int, help="Posição do compromisso que sai do dia")
+    plan.add_argument("--limpar", action="store_true", help="Esvazia o dia antes de gravar")
+    plan.add_argument("--motivo", help="Por que não foi feito")
+    plan.add_argument("--para", help="Novo dia do compromisso não feito; sem ele, sai do plano")
+    plan.add_argument("--conta", help="Nome da conta, como aparece na tela")
+    plan.add_argument("--usado", type=float, help="Percentual usado do limite semanal; sem ele, guarda só a renovação")
+    plan.add_argument("--renova", help="Renovação semanal: AAAA-MM-DD HH:MM, no fuso desta máquina")
+    plan.add_argument("--usado-5h", type=float, help="Percentual usado do limite de 5 horas")
+    plan.add_argument("--renova-5h", help="Renovação do limite de 5 horas: AAAA-MM-DD HH:MM")
+    plan.add_argument("--desenvolver", type=float, help="Limite de desenvolvimento, em percentual usado")
+    plan.add_argument("--maximo", type=float, help="Limite máximo, em percentual usado")
     usage = sub.add_parser("uso", help="Uso das contas do Claude: estimativa, leitura real, meta do dia e ordem de uso")
     usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "conta", "leitura", "calibrar", "erro"])
     usage.add_argument("--conta", help="Nome da conta; em `conta`, nomeia a que está conectada")
@@ -596,6 +614,26 @@ def run(args):
         return dict(maquina=machine, lembretes=sorted(items, key=lambda item: item["criado"]),
                     nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)],
                     nao_entregues=[item["id"] for item in items if not item["exibido"] and not item["concluido"]])
+    if args.command == "plano":
+        from tasks_runtime import plan
+        from tasks_runtime.commands import parse_date, today
+        machine = cfg.get("machine")
+        if args.acao == "uso":
+            return plan.record_usage(store, machine, args.conta, args.usado, args.renova, args.usado_5h, args.renova_5h)
+        if args.acao in ("adicionar-conta", "remover-conta"):
+            change = plan.add_account if args.acao == "adicionar-conta" else plan.remove_account
+            return change(store, machine, args.conta)
+        if args.acao == "limites":
+            return plan.set_limits(store, machine, args.conta, args.desenvolver, args.maximo)
+        day = parse_date(args.data) if args.data else today().isoformat()
+        if args.acao == "dia":
+            return plan.edit_day(store, machine, day, args.fazer, args.tirar, args.limpar)
+        if args.acao != "mostrar":
+            state = {"feito": "feito", "nao-feito": "nao_feito", "reabrir": "pendente"}[args.acao]
+            return plan.close_item(store, machine, day, args.numero, state, args.motivo,
+                                   parse_date(args.para) if args.para else None)
+        from tasks_runtime.server import Board
+        return Board(store, cfg).plan(day)
     if args.command == "uso":
         from tasks_runtime import accounts
         machine = cfg.get("machine")
@@ -897,6 +935,7 @@ def main(argv=None):
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
