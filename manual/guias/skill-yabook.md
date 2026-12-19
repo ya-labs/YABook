@@ -3,7 +3,7 @@
 Este documento explica como a skill YABook funciona por dentro e como cada comando deve atuar.
 
 O YABook Handbook continua sendo a fonte normativa. A YABook Skill é o
-orquestrador inteligente do Método YA LABS para agentes de IA.
+orquestrador inteligente do Método YABook para agentes de IA.
 
 ## Objetivo
 
@@ -11,14 +11,14 @@ A skill YABook existe para reduzir orientação repetida ao agente.
 
 Ela deve ajudar a IA a:
 
-- carregar o padrão YA LABS na conversa atual;
+- carregar o Método YABook na conversa atual;
 - diagnosticar onde um projeto está e recomendar o próximo passo;
 - planejar versões por entrevista e discutir mudanças de escopo;
 - consolidar planejamento e estruturar roadmap;
 - criar ou sugerir issues, branches, commits, PRs e releases;
 - classificar issues com labels e `Size`;
 - validar se uma tarefa segue o YABook;
-- inicializar um repositório no padrão YA LABS;
+- inicializar um repositório no Método YABook;
 - decidir onde documentar uma informação.
 
 ## Arquitetura
@@ -157,7 +157,7 @@ aprovação de checkpoints; preserva trabalho existente e permissões do ambient
 Push, merge de PR e branch protegida entram no objetivo sem pedido separado.
 
 A exigência de `do` vale para solicitações que usam a gramática `$yabook` e,
-globalmente, para qualquer mutação Git em projetos YA LABS. `$yabook dev` é a
+globalmente, para qualquer mutação Git em projetos que usam o YABook. `$yabook dev` é a
 exceção documentada para preparar e implementar a issue atual. Pedidos comuns em
 linguagem natural seguem o fluxo normal do agente apenas para outras ações.
 

@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.22.1",
+  "version": "0.22.2",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -430,12 +430,14 @@
     },
     "themes": [
       {
-        "label": "YA LABS Escuro",
+        "id": "YA LABS Escuro",
+        "label": "YABook Escuro",
         "uiTheme": "vs-dark",
         "path": "./themes/ya-labs-escuro.json"
       },
       {
-        "label": "YA LABS Claro",
+        "id": "YA LABS Claro",
+        "label": "YABook Claro",
         "uiTheme": "vs",
         "path": "./themes/ya-labs-claro.json"
       }

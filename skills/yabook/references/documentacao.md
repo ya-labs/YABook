@@ -79,7 +79,7 @@ Remova, funda ou reescreva documentos que:
 
 ## Templates mínimos
 
-Para um projeto YA LABS, prefira manter:
+Para um projeto que usa o YABook, prefira manter:
 
 - `README.md`;
 - `AGENTS.md`;

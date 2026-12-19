@@ -1,6 +1,6 @@
 # Condução de projetos
 
-Este documento define um modelo reutilizável para iniciar, documentar e conduzir projetos da YA LABS sem transformar documentação em burocracia.
+Este documento define um modelo reutilizável para iniciar, documentar e conduzir projetos que usam o YABook sem transformar documentação em burocracia.
 
 O objetivo é preservar clareza, rastreabilidade e velocidade desde a descoberta inicial até uma release validada.
 
@@ -181,7 +181,7 @@ Esse formato expandido é uma ferramenta de clareza, não uma obrigação para t
 
 ## Conformidade com o YABook
 
-Projetos da YA LABS devem consultar o YABook antes de criar ou alterar:
+Projetos que usam o YABook devem consultá-lo antes de criar ou alterar:
 
 - estrutura de documentação;
 - fluxo de issue, branch, commit, Pull Request e release;

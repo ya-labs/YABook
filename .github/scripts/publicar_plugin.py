@@ -112,8 +112,8 @@ def assemble(destination, root=ROOT):
                         "description": data["description"]})
     (destination / ".claude-plugin").mkdir()
     (destination / ".claude-plugin/marketplace.json").write_text(json.dumps(
-        {"name": MARKETPLACE, "owner": {"name": "YA LABS"},
-         "description": "Plugins do Método YA LABS.", "plugins": entries}, ensure_ascii=False, indent=2) + "\n",
+        {"name": MARKETPLACE, "owner": {"name": "Nícolas Machado Cardoso"},
+         "description": "Plugins do YABook.", "plugins": entries}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8")
     (destination / "README.md").write_text(README, encoding="utf-8")
 
