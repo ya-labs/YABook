@@ -12,6 +12,7 @@ import os
 import re
 
 from . import rounds
+from .accounts import DEFAULT_ACCOUNTS as CLAUDE_ACCOUNTS, DEFAULT_RESERVE
 from .events import _append, _machine
 from .precommit_hook import find_terms
 from .store import slug
@@ -19,6 +20,9 @@ from .store import slug
 DIRECTORY = "plano"
 DEFAULT_ACCOUNTS = {"claude": "Claude pessoal", "claude-empresa": "Claude da empresa", "codex": "Codex"}
 LIMITS = (75, 90)  # desenvolvimento e máximo, até a pessoa mudar
+GOAL = 94  # meta até a manhã da renovação; o resto é garantia, para gastar antes da hora em que renova
+FIRST_DAILY = 35  # a conta gasta primeiro sobe isto por dia desde a renovação, até 100%: acaba em três dias
+MORNING = 1 / 3  # parte do dia da renovação que entra na divisão da meta
 MAX_TEXT = 160
 MAX_NAME = 40
 CYCLE_ACCOUNT, CYCLE_WEEKDAY = "claude", 2  # a renovação desta conta fecha o ciclo; sem ela, quarta-feira
@@ -156,39 +160,84 @@ def _cycle_weekday(entries):
     return last.astimezone().weekday() if last else CYCLE_WEEKDAY
 
 
+def _roles(entries):
+    """Papel de cada conta, no mesmo registro de `accounts`: True é a reserva, False é gasta primeiro."""
+    roles = {account: account in DEFAULT_RESERVE for account in CLAUDE_ACCOUNTS}
+    roles.update((e["conta"], bool(e.get("reserva"))) for e in entries if e.get("tipo") == "papel" and e.get("conta"))
+    return roles
+
+
+def _goal(used, renews, date, today):
+    """Meta de uso no dia: o que falta para GOAL, em partes iguais até a manhã da renovação."""
+    after = (date - renews).days
+    if after > 0:  # próximos ciclos, a partir de zero
+        day, total, used = (after - 1) % 7 + 1, 6 + MORNING, 0
+    else:
+        day, total = (date - today).days + 1, (renews - today).days + MORNING
+    return round(used + (GOAL - used) * min(1, day / total), 1) if used < GOAL else GOAL
+
+
 def _day_usage(accounts, entries, date, today):
     """Por conta: até onde ir no dia, de hoje em diante, ou a última leitura de um dia passado.
 
-    O que falta para o limite de desenvolvimento é dividido pelos dias até a renovação; depois dela,
-    o limite inteiro é dividido por sete. É referência: sem leitura não há número, e nada trava.
+    A conta gasta primeiro sobe FIRST_DAILY por dia desde a renovação, até 100%; sem leitura, só diz para
+    usá-la primeiro. Nas outras vale `_goal`, e no dia da renovação a garantia pode ser gasta até a hora
+    dela (`limite_final`). É referência: sem leitura não há número, e nada trava.
     """
-    result = []
+    result, roles = [], _roles(entries)
     for account in accounts:
         item = dict(conta=account["conta"], nome=account["nome"])
+        first = roles.get(account["conta"]) is False
         if date < today:
             read = [e["usado"] for e in entries if e.get("tipo") == "uso" and e.get("conta") == account["conta"]
                     and isinstance(e.get("usado"), (int, float)) and rounds._moment(e["ts"]).astimezone().date() == date]
             if read:
                 item["usado"] = read[-1]
-        elif account.get("renova"):
+            result.append(item)
+            continue
+        if first and "usado" not in account:
+            item["primeiro"] = True
+        if account.get("renova"):
             renews = datetime.datetime.fromisoformat(account["renova"])
-            after = (date - renews.date()).days
-            if after >= 0 and after % 7 == 0:
-                item["renova"] = renews.strftime("%H:%M")
-            if "usado" in account:
-                limit, used = account["desenvolver"], account["usado"]
-                if after > 0:
-                    item["limite"] = round(limit * ((after - 1) % 7 + 1) / 7, 1)
-                else:
-                    share = ((date - today).days + 1) / ((renews.date() - today).days + 1)
-                    item["limite"] = round(used + (limit - used) * share, 1) if used < limit else limit
+            renewal = date >= renews.date() and (date - renews.date()).days % 7 == 0
+            if renewal:
+                item["renova"] = "" if account.get("sem_hora") else renews.strftime("%H:%M")
+            if first and "usado" in account:
+                item["limite"] = min(100, FIRST_DAILY * (((date - renews.date()).days - 1) % 7 + 1))
+            if not first and "usado" in account:
+                item["limite"] = _goal(account["usado"], renews.date(), date, today)
+                if renewal:
+                    item["limite_final"] = 100
         result.append(item)
     return result
 
 
+def _pull(task):
+    """PR mais novo citado no card, no repositório da issue dele."""
+    data = task["data"]
+    issue = data.get("issue")
+    repository = str(issue[0] if isinstance(issue, list) and issue else issue or "").partition("#")[0]
+    if not repository:
+        return None
+    text = "%s\n%s" % (task.get("body") or "", data.get("proximo_passo") or "")
+    numbers = re.findall(r"github\.com/%s/pull/(\d+)|\bPR #(\d+)" % re.escape(repository), text, re.I)
+    number = max((int(a or b) for a, b in numbers), default=None)
+    return dict(numero=number, url="https://github.com/%s/pull/%d" % (repository, number)) if number else None
+
+
+def _details(items, cards):
+    """Compromissos com o PR do card, para o dia aberto; o resto a tela já tem no estado do quadro."""
+    for item in items:
+        pull = _pull(cards[item["tarefa"]]) if item.get("tarefa") in cards else None
+        if pull:
+            item["pr"] = pull
+    return items
+
+
 def week(store, activity, today):
     """Um bloco por dia. `activity` são os dias já capturados (`Board._activity`); o que não é compromisso fica em Livre."""
-    planned, tasks = _days(store), {t["data"]["id"]: t["data"] for t in store.list()}
+    cards = {t["data"]["id"]: t for t in store.list()}
+    planned, tasks = _days(store), {key: card["data"] for key, card in cards.items()}
     entries, accounts, days = _entries(store), usage(store), []
     current, weekday = datetime.date.fromisoformat(today), _cycle_weekday(entries)
     for captured in activity:
@@ -197,7 +246,7 @@ def week(store, activity, today):
         free = [dict(tarefa=t["tarefa"], titulo=t["titulo"], horas=round(t["horas"] + t["informado"], 6))
                 for t in captured["tarefas"] if t["tarefa"] not in linked]
         free.sort(key=lambda t: -t["horas"])
-        days.append(dict(data=date, situacao=_situation(date, today, items), itens=_shown(store, items, tasks),
+        days.append(dict(data=date, situacao=_situation(date, today, items), itens=_details(_shown(store, items, tasks), cards),
                          livre=free, ciclo=_cycle(datetime.date.fromisoformat(date), current, weekday),
                          uso=_day_usage(accounts, entries, datetime.date.fromisoformat(date), current)))
     return dict(inicio=days[0]["data"], hoje=today, contas=accounts, dias=days,
@@ -263,10 +312,14 @@ def _reading(used, renews, label, longest):
         moment = datetime.datetime.fromisoformat((renews or "").strip().replace("Z", "+00:00"))
     except ValueError:
         raise ValueError("Informe --renova%s como AAAA-MM-DD HH:MM" % label) from None
+    dateless = not label and len(renews.strip()) == 10  # só o dia: vale até o fim dele, sem inventar a hora
+    if dateless:
+        moment = moment.replace(hour=23, minute=59)
     moment = moment.astimezone()  # sem deslocamento, vale o fuso desta máquina
     if not _now() < moment <= _now() + longest:
         raise ValueError("A data de --renova%s está fora da janela desse limite" % label)
-    return {key: value for key, value in (("usado", used), ("renova", moment.isoformat(timespec="minutes"))) if value is not None}
+    return {key: value for key, value in (("usado", used), ("renova", moment.isoformat(timespec="minutes")),
+                                          ("sem_hora", dateless or None)) if value is not None}
 
 
 def record_usage(store, machine, account, used=None, renews=None, short_used=None, short_renews=None):
@@ -339,18 +392,21 @@ def _codex_usage():
 def _window(entries, account, part, local, now):
     """Estado de uma janela. Sem fonte não há percentual, e depois da renovação o antigo é omitido."""
     reading = renewal = None
+    dateless = False
     for entry in entries:
         data = (part(entry) or {}) if entry.get("tipo") == "uso" and entry.get("conta") == account else {}
         renews = rounds._moment(data.get("renova"))
         if renews:
-            renewal = renews
+            renewal, dateless = renews, bool(data.get("sem_hora"))
             if isinstance(data.get("usado"), (int, float)):
                 reading = (rounds._moment(entry["ts"]), data["usado"], renews)
     if local and (not reading or local[0] > reading[0]):
-        reading, renewal = local, local[2]
+        reading, renewal, dateless = local, local[2], False
     item = dict(estado="sem_dados")
     if renewal and renewal > now:
         item["renova"] = renewal.astimezone().isoformat(timespec="minutes")
+        if dateless:
+            item["sem_hora"] = True
     if reading:
         read, used, renews = reading
         item.update(estado="atual" if renews > now else "renovado", lido=read.astimezone().isoformat(timespec="seconds"))
@@ -363,7 +419,9 @@ def usage(store, now=None):
     """Uso de cada conta: a janela semanal, com limites e aviso, e a de 5 horas em `curta`."""
     now, entries = now or _now(), _entries(store)
     limits, local, result = _limits(entries), _codex_usage(), []
-    for account, name in _accounts(entries).items():
+    roles = _roles(entries)
+    order = lambda pair: roles.get(pair[0], 2)  # a gasta primeiro, a reserva e as outras
+    for account, name in sorted(_accounts(entries).items(), key=order):
         develop, maximum = limits.get(account, LIMITS)
         own = local if account == "codex" else {}
         item = dict(conta=account, nome=name, desenvolver=develop, maximo=maximum,

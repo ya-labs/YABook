@@ -206,12 +206,12 @@ class Board:
         monday = date - datetime.timedelta(days=date.weekday())
         return dict(inicio=monday.isoformat(), dias=self._activity(monday))
 
-    def _activity(self, first):
-        """Atividade capturada em sete dias seguidos, a partir de `first`."""
+    def _activity(self, first, count=7):
+        """Atividade capturada em `count` dias seguidos, a partir de `first`."""
         titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.list()}
         machine = self.store.config().get("ficha", {}).get("maquina")
         days = []
-        for offset in range(7):
+        for offset in range(count):
             current = (first + datetime.timedelta(days=offset)).isoformat()
             windows, manual, _, intervals = sheet.window_records(self.store.root, current, machine)
             captured, informed, hours, timed = sheet.activity_totals(windows, manual, intervals)
@@ -224,10 +224,10 @@ class Board:
         return days
 
     def plan(self, day=None):
-        """Aba Planejamento da Semana (#927): contas, limites e sete dias a partir de `day`; sem ele, de hoje."""
+        """Aba Planejamento da Semana (#927): contas, limites, o dia `day` (sem ele, hoje) e os sete seguintes."""
         from . import plan
         first = datetime.date.fromisoformat(day) if day else today()
-        return plan.week(self.store, self._activity(first), today().isoformat())
+        return plan.week(self.store, self._activity(first, 8), today().isoformat())
 
     def history(self, limit=200):
         entries = events.read_all(self.store.root, months=2)

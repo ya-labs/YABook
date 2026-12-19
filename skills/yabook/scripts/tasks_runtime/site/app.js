@@ -4131,26 +4131,36 @@ function percent(value) {
   return String(value).replace(".", ",") + "%";
 }
 
+// O Codex informa quanto falta e o Claude quanto já usou: cada conta aparece como no aplicativo dela.
+function countsDown(account) {
+  return /^codex\b/i.test(account.conta);
+}
+
+function shown(account, used) {
+  return countsDown(account) ? Math.max(0, Math.round((100 - used) * 10) / 10) : used;
+}
+
 function shortHour(time) {
   const [hour, minute] = time.split(":");
   return `${Number(hour)}h${minute === "00" ? "" : minute}`;
 }
 
-function renewalText(iso) {
-  return `Renova ${longDay(iso)}, ${shortHour(iso.slice(11, 16))}`;
+function renewalText(iso, dateless) {
+  return `Renova ${longDay(iso)}` + (dateless ? "" : `, ${shortHour(iso.slice(11, 16))}`);
 }
 
-function usageWindow(name, data, marks) {
+function usageWindow(account, name, data, marks) {
   const current = data.estado === "atual" && Date.parse(data.renova) > Date.now();
   const expired = data.estado !== "sem_dados" && !current;
-  const renews = data.renova && Date.parse(data.renova) > Date.now() ? (marks ? renewalText(data.renova) : `Renova às ${data.renova.slice(11, 16).replace(":", "h")}`)
+  const renews = data.renova && Date.parse(data.renova) > Date.now() ? (marks ? renewalText(data.renova, data.sem_hora) : `Renova às ${data.renova.slice(11, 16).replace(":", "h")}`)
     : expired ? "Já renovou" : null;
   return h("div", { class: "plano-janela" },
     h("div", { class: "plano-conta-topo" }, h("span", {}, name),
-      h("span", { title: current ? `Resta ${percent(data.resta)}` : null }, current ? `${percent(data.usado)} usado` : expired ? "Sem leitura nova" : "Sem dados")),
+      h("span", { title: current ? (countsDown(account) ? `${percent(data.usado)} usado` : `Resta ${percent(data.resta)}`) : null },
+        current ? `${percent(shown(account, data.usado))} ${countsDown(account) ? "restante" : "usado"}` : expired ? "Sem leitura nova" : "Sem dados")),
     h("div", { class: "plano-barra " + ((current && data.aviso) || ""), "aria-hidden": "true" },
-      current ? h("i", { style: `width:${Math.min(100, data.usado)}%` }) : null,
-      marks ? [h("b", { style: `left:${data.desenvolver}%` }), h("b", { style: `left:${data.maximo}%` })] : null),
+      current ? h("i", { style: `width:${Math.min(100, shown(account, data.usado))}%` }) : null,
+      marks ? [data.desenvolver, data.maximo].map((mark) => h("b", { style: `left:${shown(account, mark)}%` })) : null),
     h("p", {}, renews, renews && data.lido ? " · " : null,
       data.lido ? ["lido ", h("span", { "data-agente-ts": data.lido, title: when(data.lido) }, agentAgo(data.lido))] : null));
 }
@@ -4173,13 +4183,15 @@ function accountCard(account) {
     h("div", { class: "plano-conta-topo" }, h("strong", {}, account.nome),
       h("button", { class: "link", type: "button", "aria-label": "Remover a conta " + account.nome,
         onclick: () => { if (window.confirm(`Remover ${account.nome} da lista? Adicionar de novo com o mesmo nome traz as leituras de volta.`)) changeAccounts("remover", account.conta); } }, "Remover")),
-    usageWindow("Semana", account, true), usageWindow("5 horas", account.curta, false));
+    usageWindow(account, "Semana", account, true), usageWindow(account, "5 horas", account.curta, false));
 }
 
 function accountsPanel(accounts) {
   const current = (data) => data.estado === "atual" && Date.parse(data.renova) > Date.now();
   const same = new Set(accounts.map((item) => `${item.desenvolver}/${item.maximo}`)).size === 1;
-  const summary = accounts.map((item) => `${item.nome} ${current(item) ? percent(item.usado) : "sem dados"}`).join(" · ");
+  const summary = accounts.map((item) => `${item.nome} ${current(item) ? percent(shown(item, item.usado)) + (countsDown(item) ? " restante" : " usado") : "sem dados"}`).join(" · ");
+  const marks = (item) => `${percent(shown(item, item.desenvolver))} para de desenvolver, ${percent(shown(item, item.maximo))} troca de conta`;
+  const down = accounts.find(countsDown), up = accounts.find((item) => !countsDown(item));
   const form = h("form", { class: "plano-conta-nova", onsubmit: (event) => { event.preventDefault(); changeAccounts("adicionar", app.contaNova || ""); } },
     h("input", { type: "text", maxlength: 40, required: true, placeholder: "Nome da conta", "aria-label": "Nome da nova conta", "data-focus": "conta-nova",
       value: app.contaNova || "", oninput: (event) => { app.contaNova = event.target.value; } }),
@@ -4189,16 +4201,17 @@ function accountsPanel(accounts) {
     h("summary", {}, icon("historico"), h("span", {}, "Contas e limites"), h("span", { class: "ficha-detalhes-meta" }, summary || "nenhuma conta")),
     h("div", { class: "ficha-detalhes-corpo" },
       h("div", { class: "plano-contas" }, accounts.map(accountCard)),
-      accounts.length ? h("p", { class: "plano-marcas" }, same ? `Marcas da semana: ${percent(accounts[0].desenvolver)} para de desenvolver, ${percent(accounts[0].maximo)} troca de conta`
+      accounts.length ? h("p", { class: "plano-marcas" }, same ? "Marcas da semana: " + [up ? marks(up) : null, down ? `no Codex, restando ${marks(down)}` : null].filter(Boolean).join("; ")
         : "Marcas da semana: a primeira para de desenvolver, a segunda troca de conta") : null,
       form, app.contaErro ? h("p", { class: "plano-erro", role: "alert" }, app.contaErro) : null));
 }
 
 function accountWarning(account) {
   if (!account.aviso || Date.parse(account.renova) <= Date.now()) return null;
+  const crossed = (mark) => `${account.nome} ${countsDown(account) ? "tem menos de" : "passou de"} ${percent(shown(account, mark))}${countsDown(account) ? " restantes" : ""}`;
   return h("p", { class: "plano-aviso " + account.aviso, role: "status" }, account.aviso === "maximo"
-    ? `${account.nome} passou de ${percent(account.maximo)}: use outra conta ou um agente gratuito.`
-    : `${account.nome} passou de ${percent(account.desenvolver)}: só planejamento, conversa e trabalho urgente.`);
+    ? `${crossed(account.maximo)}: use outra conta ou um agente gratuito.`
+    : `${crossed(account.desenvolver)}: só planejamento, conversa e trabalho urgente.`);
 }
 
 const COMMITMENT_STATES = { pendente: ["", "A fazer"], feito: ["✓", "Feito"], nao_feito: ["×", "Não feito"] };
@@ -4213,20 +4226,59 @@ function commitment(item) {
   return h("li", { class: "plano-item " + item.estado },
     h("span", { class: "plano-marca", role: "img", "aria-label": name, title: name }, mark),
     h("div", {}, item.tarefa ? h("button", { class: "link", type: "button", onclick: () => openTask(item.tarefa) }, text) : text,
-      note.length ? h("p", {}, note.join(" ")) : null));
+      note.length ? h("p", {}, note.join(" ")) : null,
+      item.tarefa && item.estado !== "nao_feito" ? cardDetails(item.tarefa, item.pr) : null));
 }
 
-// Referência do dia por conta: até onde ir, de hoje em diante, ou a última leitura de um dia passado.
-function dayUsage(day, today) {
-  const past = day.data < today, known = day.uso.filter((item) => (past ? item.usado : item.limite) !== undefined);
-  const renewals = day.uso.filter((item) => item.renova);
+// Meta do dia por conta: até onde ir, de hoje em diante, ou a última leitura de um dia passado.
+function dayUsage(day, today, open = false) {
+  const past = day.data < today, known = day.uso.filter((item) => item.primeiro || (past ? item.usado : item.limite) !== undefined);
+  const renewals = day.uso.filter((item) => item.renova !== undefined);
+  const real = new Map(day.data === today ? (app.planoContas || []).filter((item) => item.estado === "atual").map((item) => [item.conta, item.usado]) : []);
   return [known.length || !day.uso.length ? null : h("span", { class: "plano-uso" }, "Uso sem dados"),
     known.length ? day.uso.map((item) => {
       const value = past ? item.usado : item.limite;
+      const used = real.get(item.conta), down = countsDown(item);
+      const amount = (number) => percent(shown(item, number)), goal = down ? "restar " : "até ";
       return h("span", { class: "plano-uso" }, h("span", {}, item.nome),
-        h("b", {}, value === undefined ? "sem dados" : (past ? "" : "até ") + percent(past ? value : Math.round(value))));
+        h("b", {}, item.primeiro ? "usar primeiro" : value === undefined ? "sem dados" : (past ? "" : goal) + amount(past ? value : Math.round(value)) + (item.limite_final ? " de manhã" : ""),
+          item.limite_final ? h("span", {}, `${goal}${amount(item.limite_final)} às ${shortHour(item.renova)}`) : null,
+          open && value !== undefined ? (past ? (down ? " restante" : " usado") : used !== undefined ? ` · ${down ? "resta" : "usado"} ${amount(used)}` : day.data === today ? " · sem leitura" : "") : null));
     }) : null,
-    renewals.map((item) => h("span", { class: "plano-renova" }, `${item.nome} renova às ${shortHour(item.renova)}`))];
+    renewals.map((item) => h("span", { class: "plano-renova" }, `${item.nome} renova` + (item.renova ? ` às ${shortHour(item.renova)}` : "")))];
+}
+
+// Cards com prazo no dia que ainda não viraram compromisso.
+function dueCards(day) {
+  const planned = new Set(day.itens.map((item) => item.tarefa));
+  return app.estado.tarefas.filter((task) => task.prazo === day.data && !planned.has(task.id) && !["concluido", "arquivado"].includes(task.papel));
+}
+
+// O que falta, situação, tamanho, agente, issue e PR de um card, no dia aberto.
+function cardDetails(id, pull) {
+  const task = app.estado.tarefas.find((item) => item.id === id);
+  if (!task) return null;
+  const link = (href, text) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
+  const issue = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec([].concat(task.issue || [])[0] || "");
+  return [task.proximo_passo ? h("p", {}, "Falta: " + task.proximo_passo) : null,
+    h("div", { class: "plano-dados" }, h("span", {}, columnName(task.coluna)), task.size ? h("span", {}, "Tamanho " + task.size) : null,
+      issue ? link(`https://github.com/${issue[1]}/issues/${issue[2]}`, "Issue #" + issue[2]) : null, pull ? link(pull.url, "PR #" + pull.numero) : null,
+      agentBadge(task))];
+}
+
+// Lembretes do dia; hoje também traz os atrasados.
+function dayReminders(day, today) {
+  const due = remindersHere().filter((item) => item.data && (item.data.slice(0, 10) === day.data || (day.data === today && item.data.slice(0, 10) < today)));
+  return due.length ? h("section", {}, h("h4", {}, "Lembretes"), h("ul", {}, due.map((item) => h("li", {},
+    item.tarefa ? h("button", { class: "link", type: "button", onclick: () => openTask(item.tarefa.id) }, item.texto) : item.texto)))) : null;
+}
+
+// Conversas que esperam a pessoa agora.
+function dayWaiting(day, today) {
+  if (day.data !== today) return null;
+  const waiting = app.estado.tarefas.filter((task) => taskChats(task).some((chat) => chat.estado === "precisa de voce"));
+  return waiting.length ? h("section", {}, h("h4", {}, "Espera resposta sua"), h("ul", {}, waiting.map((task) => h("li", {},
+    h("button", { class: "link", type: "button", onclick: () => openTask(task.id) }, (task.numero ? `@${task.numero} ` : "") + task.titulo), agentBadge(task))))) : null;
 }
 
 // Um dia na grade, no formato da Atividade; o clique expande o dia e leva os outros para baixo dele.
@@ -4240,23 +4292,28 @@ function planCard(day, today, show) {
     day.itens.slice(0, 3).map((item) => h("span", { class: "plano-item " + item.estado },
       h("span", { class: "plano-marca", "aria-hidden": "true" }, COMMITMENT_STATES[item.estado][0]), h("span", { class: "plano-resumo" }, item.texto))),
     day.itens.length > 3 ? h("span", { class: "dia-vazio" }, `+${day.itens.length - 3} a ver`) : null,
-    free ? h("span", { class: "dia-vazio" }, `Livre: ${summaryTime(free)}`) : null,
+    dueCards(day).map((task) => h("span", { class: "plano-prazo" }, "Prazo: " + task.titulo)),
+    free ? h("span", { class: "dia-vazio" }, `Fora do plano: ${summaryTime(free)}`) : null,
     h("span", { class: "plano-usos" }, dayUsage(day, today)));
 }
 
 function planDay(day, today, show) {
+  const due = dueCards(day);
   const name = longDay(day.data), shown = day.livre.slice(0, 10), rest = day.livre.length - shown.length;
   return h("article", { class: "plano-dia" + (day.data === today ? " hoje" : ""), "data-dia": day.data },
     h("header", {}, h("h3", {}, `${name[0].toUpperCase()}${name.slice(1)}, ${fmtDate(day.data)}`),
       h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao]),
       h("button", { class: "botao", type: "button", "data-focus": "plano-fechar", "aria-expanded": "true", onclick: () => show(null) }, "Fechar")),
-    h("div", { class: "plano-usos" }, dayUsage(day, today)),
+    h("div", { class: "plano-usos" }, dayUsage(day, today, true)),
     h("div", { class: "plano-colunas" },
       h("section", {}, h("h4", {}, "Preciso fazer"), day.itens.length ? h("ul", {}, day.itens.map(commitment))
         : h("p", { class: "vazio" }, "Nenhum compromisso")),
-      h("section", {}, h("h4", {}, "Livre"), shown.length ? h("ul", {}, shown.map((task) => h("li", { class: "plano-livre" },
+      due.length ? h("section", {}, h("h4", {}, "Com prazo neste dia"), h("ul", {}, due.map((task) => h("li", {},
+        h("button", { class: "link", type: "button", onclick: () => openTask(task.id) }, `@${task.numero} ${task.titulo}`), cardDetails(task.id))))) : null,
+      dayWaiting(day, today), dayReminders(day, today),
+      day.data > today ? null : h("section", {}, h("h4", { title: "Trabalho capturado que não estava nos compromissos" }, "Trabalhado fora do plano"), shown.length ? h("ul", {}, shown.map((task) => h("li", { class: "plano-livre" },
           h("button", { class: "link", type: "button", onclick: () => openTask(task.tarefa) }, task.titulo), h("span", { title: recordedTime(task.horas) }, summaryTime(task.horas)))))
-        : h("p", { class: "vazio" }, day.data < today ? "Sem outra atividade" : "Aparece conforme você trabalha"),
+        : h("p", { class: "vazio" }, day.data < today ? "Nada fora do plano" : "Aparece conforme você trabalha"),
         rest > 0 ? h("button", { class: "link dia-mais", type: "button",
           onclick: () => { app.ficha = day.data; location.hash = "ficha"; } }, `+${rest} na ficha`) : null)));
 }
@@ -4297,26 +4354,27 @@ function weekPlan(plan, ref) {
   const open = plan.dias.find((day) => day.data === app.planoDia);
   const area = h("div", {}), cycles = new Map();
   for (const day of plan.dias) cycles.set(day.ciclo.fim, [...(cycles.get(day.ciclo.fim) || []), day]);
-  const draw = (day) => fill(area, [...cycles.values()].map((days) => {
-    const cycle = days[0].ciclo;
-    return h("section", { class: "plano-ciclo" },
-      h("h3", {}, CYCLES[cycle.situacao], h("span", {}, `${longDay(cycle.inicio)}, ${fmtDate(cycle.inicio)}, a ${longDay(cycle.fim)}, ${fmtDate(cycle.fim)}`)),
-      h("div", { class: "semana-grade" }, days.includes(day) ? planDay(day, plan.hoje, show) : null,
-        days.filter((item) => item !== day).map((item) => planCard(item, plan.hoje, show))));
-  }));
+  // Todos os dias numa linha só; o nome do ciclo ocupa a largura dos dias dele.
+  const draw = (day) => fill(area, day ? planDay(day, plan.hoje, show) : null,
+    h("div", { class: "plano-linha", style: `--dias:${plan.dias.length - (day ? 1 : 0)}` }, [...cycles.values()].map((all) => {
+      const days = all.filter((item) => item !== day), cycle = all[0].ciclo;
+      return days.length ? [h("h3", { class: "plano-ciclo", style: `--largura:${days.length}` }, CYCLES[cycle.situacao],
+        h("span", {}, `${longDay(cycle.inicio)}, ${fmtDate(cycle.inicio)}, a ${longDay(cycle.fim)}, ${fmtDate(cycle.fim)}`)),
+        days.map((item) => planCard(item, plan.hoje, show))] : null;
+    })));
   const show = (day) => {  // troca só esta área, sem recarregar a página
     const previous = app.planoDia;
     app.planoDia = day?.data || null;
     animateDays(area, () => draw(day));
     area.querySelector(day ? '[data-focus="plano-fechar"]' : `[data-focus="dia-${previous}"]`)?.focus();
   };
+  app.planoContas = plan.contas;  // o dia aberto compara o uso real com a meta
   draw(open);
-  app.planoContas = plan.contas;
   return [accountsPanel(plan.contas), plan.contas.map(accountWarning),
     openDays(plan.a_fechar),
     dayNav("plano", ref, 7, `${fmtDate(plan.inicio)} a ${fmtDate(plan.dias[plan.dias.length - 1].data)}`),
     area,
-    h("p", { class: "plano-marcas" }, "“Até” divide o limite de desenvolvimento pelos dias até a renovação. É só uma referência e nada trava.")];
+    h("p", { class: "plano-marcas" }, "As metas são uma referência e nada trava. Para tirar ou incluir uma conta, abra Contas e limites.")];
 }
 
 function shiftDate(iso, days) {
