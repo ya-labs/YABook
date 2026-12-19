@@ -133,6 +133,18 @@ def build_parser():
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
+    usage = sub.add_parser("uso", help="Uso das contas do Claude: estimativa, leitura real, meta do dia e ordem de uso")
+    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "conta", "leitura", "calibrar", "erro"])
+    usage.add_argument("--conta", help="Nome da conta; em `conta`, nomeia a que está conectada")
+    usage.add_argument("--id", dest="identidade", help="Identificador mostrado em sem_nome, para nomear outra conta")
+    order = usage.add_mutually_exclusive_group()
+    order.add_argument("--reserva", dest="reserva", action="store_true", default=None, help="Conta maior, usada por último, com meta do dia")
+    order.add_argument("--primeiro", dest="reserva", action="store_false", help="Conta gasta primeiro, até 100%%")
+    usage.add_argument("--usado", type=float, help="Percentual usado da semana; sem ele, guarda só a renovação")
+    usage.add_argument("--renova", help="Renovação da semana: AAAA-MM-DD HH:MM, no fuso desta máquina")
+    usage.add_argument("--usado-5h", type=float, help="Percentual usado do limite de 5 horas")
+    usage.add_argument("--renova-5h", help="Renovação do limite de 5 horas: AAAA-MM-DD HH:MM")
+    usage.add_argument("--dias", type=int, default=7, help="Período de `erro`")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
     agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "achados", "triar",
                                         "concluir", "retomar"])
@@ -584,6 +596,16 @@ def run(args):
         return dict(maquina=machine, lembretes=sorted(items, key=lambda item: item["criado"]),
                     nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)],
                     nao_entregues=[item["id"] for item in items if not item["exibido"] and not item["concluido"]])
+    if args.command == "uso":
+        from tasks_runtime import accounts
+        machine = cfg.get("machine")
+        if args.acao == "conta":
+            return accounts.name_account(store, machine, args.conta, args.identidade, args.reserva)
+        if args.acao == "leitura":
+            return accounts.record_reading(store, machine, args.conta, args.usado, args.renova, args.usado_5h, args.renova_5h)
+        if args.acao == "calibrar":
+            return accounts.calibrate_history(store, machine)
+        return accounts.errors(store, machine, args.dias) if args.acao == "erro" else accounts.overview(store, machine)
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]
@@ -875,6 +897,7 @@ def main(argv=None):
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):

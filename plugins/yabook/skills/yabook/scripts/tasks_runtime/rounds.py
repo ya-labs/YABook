@@ -75,7 +75,7 @@ def _records(path, tail=TAIL_BYTES):
 
 
 def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None, commands=None,
-           agent_id=None):
+           agent_id=None, model=None, models=None):
     result, step = summarize(message)
     if not (result or step):
         return None
@@ -85,6 +85,10 @@ def record(store, machine, task_id, agent, conversation, transcript, message, wh
         entry["epico"] = epic
     if agent_id:
         entry["agente_id"] = agent_id  # `$n` da frente (#693)
+    if model:
+        entry["modelo"] = model
+    if models and len(models) > 1:
+        entry["modelos"] = list(models)
     if commands:
         entry["comandos"] = list(dict.fromkeys(commands))[-40:]  # hashes curtos, para medir retrabalho após troca
     folder = _folder(store, task_id)
