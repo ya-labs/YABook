@@ -1,10 +1,10 @@
 {
   "name": "yabook",
-  "version": "0.56.9",
-  "description": "Método YA LABS e memória própria rastreável para agentes de desenvolvimento.",
+  "version": "0.57.2",
+  "description": "Método YABook e memória própria rastreável para agentes de desenvolvimento.",
   "skills": "./skills/",
   "hooks": "./hooks/claude.json",
   "author": {
-    "name": "YA LABS"
+    "name": "Nícolas Machado Cardoso"
   }
 }

@@ -60,7 +60,7 @@ Deve orientar IA a:
 
 - consultar o repositório antes de propor mudanças;
 - respeitar stack e padrões locais;
-- consultar o YABook para padrão organizacional;
+- consultar o YABook para padrão do método;
 - manter rastreabilidade entre issue, branch, commit e Pull Request;
 - não inventar formato quando houver padrão documentado.
 

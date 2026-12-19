@@ -7,7 +7,7 @@ separado da memória. Execute `python3 scripts/yabook_tasks.py <serviço>` relat
 
 ## Complementos
 
-Leia um complemento quando o assunto surgir:
+Leia quando o assunto surgir:
 
 - [contratos](task/contratos.md): ao preencher `descricao` ou `relatorio_conclusao`.
 - [captura](task/captura.md): em `task capture`, `task retroativo`, troca da
@@ -19,7 +19,8 @@ Leia um complemento quando o assunto surgir:
   ou marcar `prioridade` (1–5).
 - [card](task/card.md): ao registrar informação nova confirmada (anotação,
   anexo, link ou memória vinculada) e na edição pelo site.
-- [assuntos](task/assuntos.md): em `task assunto`, documento de um tema pelo nome.
+- [assuntos](task/assuntos.md): em `task assunto`, tema pelo nome.
+- [uso](task/uso.md): em `task uso`, contas.
 - [épicos](task/epicos.md): no anexo de contexto de épicos e nos avisos do review.
 - [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
   `task retomar` e `task agente`.

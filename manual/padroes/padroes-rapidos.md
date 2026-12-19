@@ -1,10 +1,10 @@
-# Padrões rápidos da YA LABS
+# Padrões rápidos do YABook
 
 Este documento resume os padrões operacionais mais usados no dia a dia.
 
 ## Sumário
 
-- [Padrões rápidos da YA LABS](#padrões-rápidos-da-ya-labs)
+- [Padrões rápidos do YABook](#padrões-rápidos-do-yabook)
   - [Sumário](#sumário)
   - [Por que temos padrões](#por-que-temos-padrões)
   - [Como os padrões são feitos](#como-os-padrões-são-feitos)
@@ -25,7 +25,7 @@ Eles ajudam a:
 - manter histórico claro;
 - reduzir decisões repetidas;
 - facilitar trabalho com IA;
-- manter os projetos da YA LABS consistentes.
+- manter os projetos que usam o YABook consistentes.
 
 <a id="como-os-padroes-sao-feitos"></a>
 

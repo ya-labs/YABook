@@ -1,10 +1,11 @@
 # Manual de uso do YABook
 
-Este manual mostra como aplicar o YABook em projetos da YA LABS sem precisar ler todo o handbook antes.
+Este manual mostra como aplicar o YABook em um projeto sem precisar ler todo o handbook antes.
 
 ## O que é
 
-O YABook é o padrão organizacional da YA LABS.
+O YABook é um produto independente que materializa o Método YABook: um padrão de trabalho
+para projetos desenvolvidos com agentes de IA.
 
 Ele não substitui a documentação do projeto. Ele diz como o projeto deve organizar documentação, GitHub, IA e etapas de desenvolvimento.
 
@@ -12,13 +13,13 @@ Ele não substitui a documentação do projeto. Ele diz como o projeto deve orga
 
 Use o YABook quando precisar:
 
-- iniciar um projeto no padrão YA LABS;
+- iniciar um projeto no Método YABook;
 - diagnosticar o estado real de um projeto;
 - planejar a V1 ou versões posteriores;
 - discutir mudanças e estruturar roadmap;
 - criar ou revisar issue, branch, commit, Pull Request ou release;
 - organizar documentação técnica;
-- orientar uma IA a seguir padrões da organização;
+- orientar uma IA a seguir os padrões do projeto;
 - conferir se um projeto está consistente com o fluxo de trabalho.
 
 Não use o YABook para documentar fatos específicos de um produto.
@@ -104,7 +105,7 @@ Antes de pedir execução para IA, garanta que ela consulte:
 
 1. `AGENTS.md` do projeto.
 2. Documentação local relacionada à tarefa.
-3. YABook, quando a dúvida for sobre padrão organizacional.
+3. YABook, quando a dúvida for sobre padrão do método.
 
 A IA deve avisar antes de criar padrão novo, mudar fluxo de trabalho ou agir fora do YABook.
 
@@ -112,7 +113,7 @@ Quando a IA alterar arquivos em um projeto que segue YABook, ela deve terminar a
 
 ## Uso com a YABook Skill
 
-A YABook Skill é o orquestrador inteligente do Método YA LABS. A pessoa define
+A YABook Skill é o orquestrador inteligente do Método YABook. A pessoa define
 o projeto e toma as decisões; a skill organiza o caminho, recomenda etapas e
 executa somente o que foi autorizado.
 
@@ -1077,7 +1078,7 @@ Use esta lista ao iniciar um projeto ou revisar um PR:
 - O projeto tem `README.md` útil para entrada rápida.
 - O projeto tem `AGENTS.md` com regras locais para IA.
 - A documentação em `docs/` guarda conhecimento estável, não status operacional.
-- Issues, branches, commits e PRs seguem o padrão da YA LABS.
+- Issues, branches, commits e PRs seguem o Método YABook.
 - Exceções ao YABook estão explícitas no projeto.
 - Não há documentação genérica, duplicada ou sem uso prático.
 

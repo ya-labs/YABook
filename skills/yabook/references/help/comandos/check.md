@@ -8,7 +8,7 @@ diverge, com a regra que se aplica.
 
 - Antes de abrir ou atualizar um PR, para conferir branch, issue e PR.
 - Depois de escrever uma issue ou um documento, para validar o formato.
-- Quando tiver dúvida se o trabalho em andamento respeita o fluxo da YA LABS.
+- Quando tiver dúvida se o trabalho em andamento respeita o Método YABook.
 
 ## Altera alguma coisa?
 

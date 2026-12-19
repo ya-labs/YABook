@@ -1,15 +1,18 @@
-# YABook — ecossistema do Método YA LABS
+# YABook
 
-O YABook é o ecossistema que materializa o Método YA LABS para criar,
-documentar e evoluir projetos com o mesmo padrão de trabalho.
+O YABook é um produto independente para criar, documentar e evoluir projetos com
+agentes de IA. Ele reúne o Método YABook, uma skill, a memória do agente, o quadro
+de tarefas YABook Tasks e uma extensão para o VS Code.
+
+Criado e fundado por Nícolas Machado Cardoso. Veja a
+[direção do produto](produto/direcao.md).
 
 ## Nomenclatura
 
-- **Método YA LABS**: princípios, processos e modelo de trabalho.
-- **YABook**: ecossistema que materializa o método.
+- **Método YABook**: princípios, processos e modelo de trabalho.
+- **YABook**: produto que materializa o método.
 - **YABook Handbook**: documentação humana e fonte normativa.
 - **YABook Skill**: orquestrador inteligente usado por agentes de IA.
-- **YABook Platform**: futuro software do ecossistema, quando existir.
 
 A YABook Skill consulta o YABook Handbook para orientar, planejar e executar o
 trabalho com segurança.
@@ -18,10 +21,10 @@ Ele existe para reduzir improviso: pessoas e agentes de IA passam a seguir o mes
 
 ## Áreas do repositório
 
-- [Manual da YA LABS](manual/README.md): padrões, processos, guias e modelos
-  reutilizáveis da organização.
-- [Produto YABook](produto/README.md): visão, planejamento e decisões próprias
-  do ecossistema YABook.
+- [Manual do YABook](manual/README.md): padrões, processos, guias e modelos
+  reutilizáveis.
+- [Produto YABook](produto/README.md): direção, planejamento e decisões do
+  próprio YABook.
 - [Extensão YABook para VS Code](apps/vscode/README.md): tarefa ativa, memória,
   sincronização e alterações do agente no editor.
 - [YABook Skill](skills/yabook/): instruções, referências, scripts e testes da
@@ -48,11 +51,11 @@ Ele existe para reduzir improviso: pessoas e agentes de IA passam a seguir o mes
 
 Use o YABook quando você precisa:
 
-- iniciar um projeto seguindo o padrão da YA LABS;
+- iniciar um projeto seguindo o Método YABook;
 - criar ou revisar issues, PRs, commits, branches e releases;
 - orientar uma IA a trabalhar de forma consistente no repositório;
 - organizar documentação técnica sem transformar o projeto em um arquivo morto;
-- ensinar alguém novo a trabalhar dentro do fluxo da organização.
+- ensinar alguém novo a trabalhar dentro do fluxo do projeto.
 
 ## Comece por aqui
 
@@ -63,7 +66,7 @@ Se você nunca usou o YABook, leia nesta ordem:
 3. [Condução de projetos](manual/processos/conducao-de-projetos.md)
 4. [Criar e expandir projetos com YABook](manual/guias/criar-e-expandir-projetos-com-yabook.md)
 5. [Guia técnico da skill YABook](manual/guias/skill-yabook.md)
-6. [Manual da YA LABS](manual/README.md)
+6. [Manual do YABook](manual/README.md)
 7. [Fluxo de trabalho com GitHub](manual/processos/fluxo-de-trabalho-github.md)
 8. [Uso de IA](manual/guias/uso-de-ia.md)
 
@@ -84,7 +87,7 @@ O modelo combina:
 - estabilização e critérios de pronto antes da release.
 
 Leia [Condução de projetos](manual/processos/conducao-de-projetos.md) para o
-método organizacional. Para aplicar o fluxo com a skill, use
+método completo. Para aplicar o fluxo com a skill, use
 [Criar e expandir projetos com YABook](manual/guias/criar-e-expandir-projetos-com-yabook.md).
 
 ## Como aplicar em um projeto
@@ -96,7 +99,7 @@ Use o YABook como base para:
 - transformar problemas, ajustes e melhorias em issues executáveis;
 - montar a documentação inicial do projeto;
 - configurar o `AGENTS.md` local;
-- orientar a IA sobre o padrão da YA LABS;
+- orientar a IA sobre o Método YABook;
 - criar issues com labels, Project e Size;
 - manter rastreabilidade entre issue, branch, commit, PR e release.
 
@@ -114,7 +117,7 @@ Problema, ajuste ou melhoria
 
 ## O que fica aqui
 
-- Processos de trabalho da YA LABS.
+- Processos de trabalho do Método YABook.
 - Padrões de GitHub.
 - Guias de documentação.
 - Contratos de uso de IA.
@@ -133,6 +136,6 @@ Problema, ajuste ou melhoria
 
 ## Regra prática
 
-Antes de criar estrutura nova em um projeto da YA LABS, consulte o YABook, carregue a skill quando disponível e verifique o `AGENTS.md` local.
+Antes de criar estrutura nova em um projeto que usa o YABook, consulte o manual, carregue a skill quando disponível e verifique o `AGENTS.md` local.
 
 Se o projeto precisar fugir do padrão, registre a exceção no próprio projeto.

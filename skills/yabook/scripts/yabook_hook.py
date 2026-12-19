@@ -21,7 +21,7 @@ from background import launch
 from memory_runtime.core import Vault, project_scope, read_json, write_json
 from session_state import SessionState
 
-METHOD = """YABook ativo. Aplique o método YA LABS no projeto conforme AGENTS.md local.
+METHOD = """YABook ativo. Aplique o Método YABook no projeto conforme AGENTS.md local.
 Antes de editar confira branch, worktree, staged/unstaged e último commit.
 Git e SVN seguem o pedido da pessoa e o roteamento, inferidos pelo contexto; na dúvida, pergunte.
 Comandos de prévia sem do não executam, inclusive em auto; linguagem natural pode autorizar execução.
@@ -1305,8 +1305,27 @@ def failure_clue(event):
     return context("PostToolUseFailure", text) if text else {}
 
 
+def account_usage(event, limited=False):
+    """Uso das contas do Claude (#815). Só informa; uma falha aqui não pode atrapalhar a conversa."""
+    if host(event) != "claude":
+        return {}
+    started = time.monotonic()
+    try:
+        cfg = config()
+        if not cfg.get("tasks"):
+            return {}
+        from tasks_runtime import accounts
+        text, details = accounts.after_reply(cfg, event.get("transcript_path", ""), limited), dict(result="ok")
+    except Exception as error:
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("tasks.uso", 0, ms=round((time.monotonic() - started) * 1000, 1), **details)
+    return dict(systemMessage=text) if text else {}  # só quando o sistema não mostra notificação
+
+
 def run(event):
     event_name = event["hook_event_name"]
+    if event_name == "StopFailure":  # resposta recusada pelo limite não passa pelo Stop
+        return account_usage(event, limited=True)
     if event_name == "PostToolUseFailure":
         return failure_clue(event)
     if event_name == "UserPromptSubmit":
@@ -1570,8 +1589,10 @@ def run(event):
         apply_learning_queue()
         publish_automatic(config())
         tasks_capture("end_turn", path.stem)
+        notice = account_usage(event)  # antes do `stop`, para ir no mesmo commit
         tasks_capture("stop", config_path())
         tasks_schedule_moves()
+        return notice
     return {}
 
 

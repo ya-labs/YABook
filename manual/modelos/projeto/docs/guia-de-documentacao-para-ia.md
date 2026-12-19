@@ -16,7 +16,7 @@ Ele descreve onde buscar informação estável. Backlog, progresso, responsávei
 
 Não leia todos os documentos por padrão.
 
-Quando o projeto seguir o YABook, consulte-o para validar padrões organizacionais antes de criar estrutura, fluxo ou formato novo.
+Quando o projeto seguir o YABook, consulte-o para validar padrões do método antes de criar estrutura, fluxo ou formato novo.
 
 ## Quando consultar o guia fonte
 
@@ -41,7 +41,7 @@ Fluxo recomendado:
 1. Leia a issue.
 2. Busque palavras-chave com `rg`.
 3. Abra apenas os arquivos encontrados.
-4. Consulte o YABook somente se a dúvida for sobre padrão organizacional.
+4. Consulte o YABook somente se a dúvida for sobre padrão do método.
 
 ## Quando ler documentação ampla
 

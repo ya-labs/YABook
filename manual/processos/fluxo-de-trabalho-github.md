@@ -1,6 +1,6 @@
 # Fluxo de trabalho com GitHub
 
-Este documento explica o fluxo da YA LABS para organizar trabalho com GitHub.
+Este documento explica o fluxo do Método YABook para organizar trabalho com GitHub.
 
 Use este guia quando for criar, revisar ou orientar trabalho executável no GitHub. Ele deve ser prático: a pessoa precisa entender a tarefa rápido, e a IA precisa ter regras claras para não inventar padrão.
 
@@ -130,7 +130,7 @@ existentes e pede esclarecimento diante de ambiguidade material.
 
 O GitHub Project é o quadro oficial de acompanhamento do projeto.
 
-Em projetos da YA LABS, toda issue relevante deve ser vinculada ao Project aplicável. Quando ainda não houver Project definido, a IA deve perguntar ou registrar a exceção.
+Em projetos que usam o YABook, toda issue relevante deve ser vinculada ao Project aplicável. Quando ainda não houver Project definido, a IA deve perguntar ou registrar a exceção.
 
 Colunas recomendadas:
 
@@ -169,7 +169,7 @@ Use Markdown para conhecimento estável. Use GitHub para backlog, responsáveis,
 Labels classificam o tipo, o domínio ou o agrupamento especial da issue. Branch
 e título de PR não devem repetir essa classificação.
 
-Esta tabela é a base oficial de nomenclatura, cor e uso das labels da YA LABS:
+Esta tabela é a base oficial de nomenclatura, cor e uso das labels do YABook:
 
 | Label | Tipo | Cor | Uso |
 | --- | --- | --- | --- |
@@ -360,7 +360,7 @@ Antes de criar issue, branch, commit, PR, release ou documentação, a IA deve:
 
 1. Ler o `AGENTS.md` do projeto.
 2. Verificar se há padrão local documentado.
-3. Consultar o YABook quando o projeto usar padrões da YA LABS.
+3. Consultar o YABook quando o projeto usar o Método YABook.
 4. Conferir issue, branch atual, tipo da mudança e área afetada.
 5. Apontar divergências antes de executar.
 6. Registrar exceção quando o usuário pedir algo fora do padrão.

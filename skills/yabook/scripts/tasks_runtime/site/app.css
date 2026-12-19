@@ -1660,7 +1660,7 @@ details.recolhivel[open] > :not(summary) { margin-top: 8px; }
 :root:root:root[data-palette="preto"] { --tema-croma-claro: 0; --tema-croma-escuro: 0; --paleta-clara: #1b1e24; --paleta-escura: #eef0f4; }
 :root:root:root[data-palette="neutro"] { --paleta-matiz: 255; --tema-croma-claro: .004; --tema-croma-escuro: .008;
   --paleta-clara: #4b5563; --paleta-escura: #b4bccb; }
-/* YA LABS: superfícies azul-marinho e acento âmbar, como na paleta original. */
+/* YABook (chave ya-labs): superfícies azul-marinho e acento âmbar, como na paleta original. */
 :root:root:root[data-palette="ya-labs"] { --paleta-matiz: 262; --tema-croma-claro: .014; --tema-croma-escuro: .04;
   --paleta-clara: #9a5b00; --paleta-escura: #f0b54a; }
 
@@ -1903,6 +1903,11 @@ button.metrica-nome { text-align: left; }
 .ficha-agente .caixa > p, .ficha-agente .caixa > ul { margin: 8px 16px; }
 .agente-achado { padding: 8px 0; border-top: 1px solid var(--borda-suave); }
 .agentes-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.uso-contas { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.uso-conta { padding: 10px 16px; }
+.uso-conta p { margin: 4px 0 0; }
+.uso-barra { height: 7px; margin: 8px 0; border-radius: 4px; background: var(--borda); }
+.uso-barra > i { display: block; height: 100%; border-radius: inherit; background: rgb(var(--c-blue)); }
 .agente-item { padding: 10px 16px; }
 .agente-item p { margin: 4px 0 0; }
 .agente-item-topo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

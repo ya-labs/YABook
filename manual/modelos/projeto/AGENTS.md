@@ -1,6 +1,6 @@
 # Instruções para IA no projeto
 
-Este arquivo orienta assistentes de IA a trabalhar neste projeto seguindo os padrões da YA LABS.
+Este arquivo orienta assistentes de IA a trabalhar neste projeto seguindo o Método YABook.
 
 Sempre responda em português do Brasil, com linguagem direta, técnica, prática e objetiva.
 
@@ -18,7 +18,7 @@ A IA deve:
 - conferir labels, responsável e GitHub Project antes de criar issues;
 - diferenciar conhecimento estável em Markdown de acompanhamento operacional no GitHub;
 - sugerir mensagem de commit ao final quando alterar arquivos;
-- consultar o YABook quando a dúvida for sobre padrão organizacional da YA LABS.
+- consultar o YABook quando a dúvida for sobre padrão do método.
 
 ## Fluxo de trabalho
 
@@ -55,7 +55,7 @@ Se não houver issue ou se a branch estiver incompatível, avise o usuário ante
 
 ## Contrato com o YABook
 
-Este projeto segue o YABook como referência organizacional.
+Este projeto segue o YABook como referência de trabalho.
 
 Antes de criar issue, branch, commit, Pull Request, release ou novo documento, a IA deve:
 
@@ -100,9 +100,9 @@ permita `continue` quando outra issue ou branch tornar a separação obrigatóri
 
 Antes de criar uma issue, confira as labels existentes no repositório e compare com as labels declaradas para o projeto.
 
-Quando faltar uma label padrão da YA LABS que faça sentido para o projeto, sugira a criação antes de classificar a issue.
+Quando faltar uma label padrão do YABook que faça sentido para o projeto, sugira a criação antes de classificar a issue.
 
-Ao criar issue em projeto da YA LABS:
+Ao criar issue em projeto que usa o YABook:
 
 - atribua o usuário solicitante como responsável padrão, salvo orientação diferente;
 - vincule a issue ao GitHub Project aplicável;
@@ -110,7 +110,7 @@ Ao criar issue em projeto da YA LABS:
 - aplique as labels oficiais de tipo, domínio ou agrupamento especial que forem
   compatíveis com o escopo.
 
-Quando o repositório não fizer parte da YA LABS ou quando não houver GitHub Project definido, pergunte ao usuário se a issue deve receber responsável, labels ou vínculo com Project.
+Quando o projeto não usar o YABook ou quando não houver GitHub Project definido, pergunte ao usuário se a issue deve receber responsável, labels ou vínculo com Project.
 
 ## Código
 

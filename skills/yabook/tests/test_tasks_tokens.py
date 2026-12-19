@@ -1,3 +1,4 @@
+import datetime
 import json
 import sys
 import tempfile
@@ -5,18 +6,22 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import capture, metrics, tokens
+from tasks_runtime import capture, metrics, rounds, tokens
 
 
-def claude(message_id, **usage):
+def claude(message_id, model=None, **usage):
     return dict(type="assistant", requestId="req-" + message_id,
-                message=dict(id=message_id, role="assistant", content=[dict(type="text", text="segredo")], usage=usage))
+                message=dict({"model": model} if model else {}, id=message_id, role="assistant", content=[dict(type="text", text="segredo")], usage=usage))
 
 
 def codex(total, inputs, cached, output):
     return dict(type="event_msg", payload=dict(type="token_count", info=dict(
         total_token_usage=dict(total_tokens=total),
         last_token_usage=dict(input_tokens=inputs, cached_input_tokens=cached, output_tokens=output))))
+
+
+def codex_model(kind, model):
+    return dict(type=kind, payload=dict(model=model))
 
 
 class TokensTest(unittest.TestCase):
@@ -54,20 +59,52 @@ class TokensTest(unittest.TestCase):
         self.assertEqual(tokens.turn(path, start)["saida"], 4)
         self.assertEqual(tokens.turn(self.base / "ausente.jsonl")["requisicoes"], 0)
 
+    def test_claude_model_single_mixed_and_unknown(self):
+        one = self.write("um.jsonl", [claude("m1", "claude-a", input_tokens=1, output_tokens=2)] * 2)
+        self.assertEqual(tokens.turn(one)["modelo"], "claude-a")
+        self.assertNotIn("modelos", tokens.turn(one))
+        mixed = tokens.turn(self.write("varios.jsonl", [
+            claude("m1", "claude-a", input_tokens=1, output_tokens=2), claude("m2", "claude-b", input_tokens=3, output_tokens=9),
+            claude("m3", "<synthetic>", input_tokens=0, output_tokens=0), claude("m4", "claude-a", input_tokens=1, output_tokens=2)]))
+        self.assertEqual(mixed["modelo"], "claude-b")
+        self.assertEqual({key: (item["entrada"], item["saida"], item["requisicoes"]) for key, item in mixed["modelos"].items()},
+                         {"claude-a": (2, 4, 2), "claude-b": (3, 9, 1)})
+        unknown = self.write("sem.jsonl", [claude("m1", input_tokens=1, output_tokens=2)])
+        self.assertFalse({"modelo", "modelos"} & set(tokens.turn(unknown)))
+        self.assertIsNone(tokens.last_model(unknown))
+        partial = tokens.turn(self.write("sem.jsonl", [claude("m2", "claude-a", input_tokens=1, output_tokens=1)]))
+        self.assertEqual((partial["requisicoes"], partial["modelo"], partial["modelos"]["claude-a"]["requisicoes"]), (2, "claude-a", 1))
+
+    def test_codex_model_by_request_or_by_turn(self):
+        by_request = tokens.turn(self.write("novo.jsonl", [
+            codex_model("turn_context", "gpt-a"), codex_model("token_usage_record", "gpt-a"), codex(110, 100, 60, 10),
+            codex_model("token_usage_record", "gpt-b"), codex(230, 110, 100, 30), codex(230, 110, 100, 30)]))
+        self.assertEqual((by_request["modelo"], sorted(by_request["modelos"])), ("gpt-b", ["gpt-a", "gpt-b"]))
+        self.assertEqual(by_request["modelos"]["gpt-b"]["saida"], 30)
+        by_turn = self.write("antigo.jsonl", [codex_model("turn_context", "gpt-a"), codex(110, 100, 60, 10)])
+        self.assertEqual((tokens.turn(by_turn)["modelo"], tokens.last_model(by_turn)), ("gpt-a", "gpt-a"))
+
+    def test_round_carries_the_model_and_old_round_stays_valid(self):
+        store, when = type("Store", (), dict(root=self.base))(), datetime.datetime(2026, 12, 19, 10).astimezone()
+        add = lambda **extra: rounds.record(store, "casa", "t", "claude", "c", "", "Feito.", when, **extra)
+        self.assertEqual([add(model="a")["modelo"], add(model="a", models=dict(a={}, b={}))["modelos"]], ["a", ["a", "b"]])
+        self.assertNotIn("modelo", add())
+        self.assertEqual(len(rounds.history(store, "t")), 3)
+
     def test_end_of_turn_records_tokens_for_the_turn_task_once(self):
         root = self.base / "dados"
         (root / "local" / "turnos").mkdir(parents=True)
         transcript = self.write("s.jsonl", [claude("old", input_tokens=9, output_tokens=9)])
         turn = dict(desde="2026-12-11T10:00:00-03:00", agente="claude", tarefa="issue-x", transcricao=str(transcript),
                     inicio=tokens.offset(transcript))
-        self.write("s.jsonl", [claude("new", input_tokens=2, cache_read_input_tokens=40, output_tokens=5)])
+        self.write("s.jsonl", [claude("new", "claude-a", input_tokens=2, cache_read_input_tokens=40, output_tokens=5)])
         store = type("Store", (), dict(root=root))()
         capture._record_tokens(store, dict(machine="Casa"), "abc", turn, reply="resposta segredo")
         rows = [json.loads(line) for path in (root / "tokens").glob("*-casa.jsonl")
                 for line in path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(row["tarefa"], row["entrada"], row["cache_leitura"], row["saida"]) for row in rows],
                          [("issue-x", 2, 40, 5)])
-        self.assertEqual(rows[0]["resposta_chars"], 16)
+        self.assertEqual((rows[0]["resposta_chars"], rows[0]["modelo"]), (16, "claude-a"))
         self.assertNotIn("segredo", json.dumps(rows))
         old = dict(turn); old.pop("inicio")
         capture._record_tokens(store, dict(machine="Casa"), "abc", old)

@@ -84,7 +84,9 @@ test('serving detecta servidor ativo e porta livre', async () => {
 test('temas declarados existem e estão em dia com o gerador', () => {
   const root = path.join(__dirname, '..');
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.deepEqual(manifest.contributes.themes.map((t) => t.label), ['YA LABS Escuro', 'YA LABS Claro']);
+  assert.deepEqual(manifest.contributes.themes.map((t) => t.label), ['YABook Escuro', 'YABook Claro']);
+  // O VS Code grava a escolha pelo id; o rótulo antigo como id preserva o tema de quem já o usa.
+  assert.deepEqual(manifest.contributes.themes.map((t) => t.id), ['YA LABS Escuro', 'YA LABS Claro']);
   for (const theme of manifest.contributes.themes) {
     const data = JSON.parse(fs.readFileSync(path.join(root, theme.path), 'utf8'));
     assert.equal(data.name, theme.label);

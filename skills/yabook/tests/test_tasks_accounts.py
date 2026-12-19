@@ -1,0 +1,414 @@
+"""Uso das contas do Claude (#815): contagem, estimativa, correção, avisos e várias conversas ao mesmo tempo."""
+import datetime
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import real_config
+import yabook_hook
+from tasks_runtime import accounts
+from tasks_runtime.store import TaskStore, scaffold
+
+HOUR, DAY = 3600, 86400
+COMPANY, PERSONAL = "org-empresa", "org-pessoal"
+
+
+def iso(moment):
+    return datetime.datetime.fromtimestamp(moment).astimezone().isoformat()
+
+
+def reply(identifier, moment, dollars=1.0, **extra):
+    """Uma linha de resposta que custa `dollars` na tabela: saída do Opus a 20 por milhão."""
+    usage = dict(input_tokens=0, output_tokens=int(dollars * 50000), cache_read_input_tokens=0, cache_creation_input_tokens=0)
+    return json.dumps(dict(type="assistant", timestamp=iso(moment), message=dict(
+        id=identifier, model="claude-opus-5-5", usage=usage, content=[]), **extra)) + "\n"
+
+
+class AccountsCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / "dados"
+        self.config = self.base / "cfg" / "config.json"
+        self.environ = dict(HOME=str(self.base), USERPROFILE=str(self.base), LOCALAPPDATA=str(self.base / "local"),
+                            APPDATA=str(self.base / "roaming"), YABOOK_CONFIG=str(self.config),
+                            CLAUDE_CODE_ORGANIZATION_UUID=COMPANY, CLAUDE_CONFIG_DIR="", CODEX_HOME="", CLAUDECODE="1")
+        for context in (patch.dict(os.environ, self.environ), patch.object(accounts, "notify", self.notify),
+                        patch("os.fsync")):  # sem forçar o disco: só deixa os testes rápidos
+            context.start()
+            self.addCleanup(context.stop)
+        scaffold(self.root)
+        self.store = TaskStore(self.root)
+        self.cfg = real_config.write(self.config, tasks_root=self.root)
+        self.shown, self.now = [], time.time()
+        self.chat = self.base / "projeto" / "conversa.jsonl"
+        self.chat.parent.mkdir()
+
+    def notify(self, text, title=""):
+        self.shown.append(text)
+        return True
+
+    def connect(self, organization):
+        os.environ["CLAUDE_CODE_ORGANIZATION_UUID"] = organization
+
+    def track(self, since=None, rate=1.0):
+        """Duas contas nomeadas e acompanhadas desde `since`, com `rate` dólar por ponto."""
+        since = since or self.now - 30 * HOUR
+        for key, organization in (("claude-empresa", COMPANY), ("claude", PERSONAL)):
+            accounts._record(self.store, "casa", dict(tipo="identidade", conta=key, id=accounts._short(organization)), since)
+        state = accounts._state(self.store)
+        calibration = {accounts._short(item): dict(custo=100 * rate, pontos=100) for item in (COMPANY, PERSONAL)}
+        state.update(desde=since, calibragem=dict(ate=self.now, contas=calibration))
+        accounts._save(self.store, state, self.now)
+        (self.root / "plano" / "gasto-casa.json").write_text(json.dumps(dict(gasto={}, calibragem=calibration)), encoding="utf-8")
+
+    def reading(self, account, used, moment=None, renews=None, **extra):
+        accounts._record(self.store, "casa", dict(tipo="uso", conta=account, usado=used,
+                                                  renova=iso(renews or self.now + 3 * DAY), **extra), moment or self.now - HOUR)
+
+    def write(self, *lines, path=None):
+        path = path or self.chat
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.writelines(lines)
+
+    def finish(self, path=None):
+        return accounts.after_reply(self.cfg, str(path or self.chat))
+
+    def account(self, key, now=None):
+        return next(item for item in accounts.overview(self.store, "casa", now)["contas"] if item["conta"] == key)
+
+
+class CountingTest(AccountsCase):
+    def spent(self, organization=COMPANY):
+        return round(sum(accounts._state(self.store)["gasto"].get(accounts._short(organization), {}).values()), 4)
+
+    def test_blocks_of_the_same_reply_and_second_stop_count_once(self):
+        self.track()
+        self.write(reply("m1", self.now - 60, .5), reply("m1", self.now - 60, 1), reply("m2", self.now - 50))
+        self.finish()
+        self.finish()
+        self.write(reply("m2", self.now - 50), reply("m3", self.now - 40))
+        self.finish()
+        self.assertEqual(self.spent(), 3)
+
+    def test_forked_chat_repeats_messages_without_counting_twice(self):
+        self.track()
+        self.write(reply("m1", self.now - 60), reply("m2", self.now - 50))
+        self.finish()
+        fork = self.chat.with_name("bifurcada.jsonl")
+        self.write(reply("m1", self.now - 60), reply("m2", self.now - 50), reply("m3", self.now - 10), path=fork)
+        self.finish(fork)
+        self.assertEqual(self.spent(), 3)
+
+    def test_subagents_count_and_half_written_line_waits(self):
+        self.track()
+        self.write(reply("m1", self.now - 60))
+        self.write(reply("s1", self.now - 55, isSidechain=True), path=self.chat.with_suffix("") / "subagents/agent-a.jsonl")
+        whole = reply("m2", self.now - 50)
+        self.write(whole[:40])
+        self.finish()
+        self.assertEqual(self.spent(), 2)
+        self.write(whole[40:])
+        self.finish()
+        self.assertEqual(self.spent(), 3)
+
+    def test_each_account_keeps_its_own_spending(self):
+        self.track()
+        self.write(reply("m1", self.now - 60))
+        self.finish()
+        self.connect(PERSONAL)
+        self.write(reply("m2", self.now - 50, 2))
+        self.finish()
+        self.assertEqual((self.spent(), self.spent(PERSONAL)), (1, 2))
+
+    def test_messages_before_the_installation_are_ignored(self):
+        self.track(since=self.now - 100)
+        self.write(reply("antiga", self.now - HOUR), reply("nova", self.now - 50))
+        self.finish()
+        self.assertEqual(self.spent(), 1)
+
+    def test_cache_and_model_weigh_as_the_price_table(self):
+        # Total conferido com o `costUSD` que o próprio Claude grava para estes mesmos tokens.
+        usage = dict(input_tokens=12731, output_tokens=279462, cache_read_input_tokens=116456254,
+                     cache_creation_input_tokens=1072137, cache_creation=dict(ephemeral_1h_input_tokens=1071627))
+        self.assertAlmostEqual(accounts.cost(dict(model="claude-opus-5-5", usage=usage)), 37.5069808, places=6)
+        self.assertEqual(accounts.cost(dict(model="<synthetic>", usage=usage)), 0)
+
+    def test_no_account_identifier_is_stored_in_full(self):
+        self.track()
+        self.write(reply("m1", self.now - 60))
+        self.finish()
+        saved = "".join(path.read_text(encoding="utf-8") for path in [*self.root.glob("plano/*"), self.root / "local/uso.json"])
+        self.assertNotIn(COMPANY, saved)
+        self.assertNotIn(str(self.chat), saved)
+
+    def test_connected_account_comes_from_environment_or_state_file(self):
+        self.assertEqual(accounts.current_identity(), accounts._short(COMPANY))
+        self.connect("")
+        self.assertEqual(accounts.current_identity(), "")
+        (self.base / ".claude.json").write_text(json.dumps(dict(oauthAccount=dict(organizationUuid=PERSONAL))), encoding="utf-8")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.base)
+        self.assertEqual(accounts.current_identity(), accounts._short(PERSONAL))
+
+
+class EstimateTest(AccountsCase):
+    def test_account_without_reading_has_no_number(self):
+        self.track()
+        item = self.account("claude")
+        self.assertEqual(item["estado"], "sem_dados")
+        self.assertNotIn("usado", item)
+        self.assertIsNone(item["curta"])
+
+    def test_reading_is_real_until_new_spending_makes_it_an_estimate(self):
+        self.track(rate=2)
+        self.reading("claude-empresa", 40)
+        self.assertEqual((self.account("claude-empresa")["estado"], self.account("claude-empresa")["usado"]), ("real", 40))
+        self.write(reply("m1", self.now - 60, 10))
+        self.finish()
+        item = self.account("claude-empresa")
+        self.assertEqual((item["estado"], item["usado"]), ("estimado", 45))
+        self.assertIn("lido", item)
+
+    def test_without_calibration_the_reading_is_kept_and_marked(self):
+        self.track()
+        (self.root / "plano/gasto-casa.json").unlink()
+        self.reading("claude-empresa", 40)
+        self.write(reply("m1", self.now - 60, 10))
+        self.finish()
+        item = self.account("claude-empresa")
+        self.assertEqual((item["usado"], item["estado"], item["sem_calibragem"]), (40, "estimado", True))
+
+    def test_renewal_drops_the_old_value_even_with_the_computer_off(self):
+        self.track()
+        self.reading("claude", 80, moment=self.now - 2 * DAY, renews=self.now + DAY)
+        after = self.now + DAY + HOUR
+        item = self.account("claude", after)
+        self.assertEqual((item["usado"], item["estado"]), (0, "estimado"))
+        self.assertNotIn("lido", item)
+        self.assertGreater(accounts._epoch(item["renova"]), after)
+        late = self.account("claude", self.now + 16 * DAY)  # duas renovações sem abrir o computador
+        self.assertEqual(late["usado"], 0)
+        self.assertGreater(accounts._epoch(late["renova"]), self.now + 16 * DAY)
+
+    def test_other_machine_spending_enters_the_estimate(self):
+        self.track()
+        self.reading("claude-empresa", 10, moment=self.now - 5 * HOUR)
+        hour = str(int((self.now - 2 * HOUR) // HOUR))
+        (self.root / "plano/gasto-trabalho.json").write_text(json.dumps(dict(
+            gasto={accounts._short(COMPANY): {hour: 7}}, calibragem={})), encoding="utf-8")
+        self.assertEqual(self.account("claude-empresa")["usado"], 17)
+
+    def test_short_window_disappears_after_renewal_or_five_hours(self):
+        self.track()
+        self.reading("claude", 10, curta=dict(usado=42))
+        self.assertEqual(self.account("claude")["curta"]["usado"], 42)
+        self.assertIsNone(self.account("claude", self.now + 4.5 * HOUR)["curta"])
+
+    def test_goal_divides_what_is_left_and_carries_the_remainder(self):
+        self.track()
+        noon = datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+        self.reading("claude", 60, moment=noon - 14 * HOUR, renews=noon + 3.5 * DAY)
+        accounts._record(self.store, "casa", dict(tipo="uso", conta="claude", usado=65), noon - HOUR)
+        goal = self.account("claude", noon)["meta"]
+        self.assertEqual(goal, dict(pontos=10.0, usado_hoje=5.0, ate=70.0))  # 40 em 4 dias
+        self.assertNotIn("meta", self.account("claude-empresa", noon))
+        tomorrow = self.account("claude", noon + DAY)["meta"]
+        self.assertAlmostEqual(tomorrow["pontos"], 35 / 3, places=1)
+
+    def test_installed_mid_week_does_not_charge_the_whole_week_to_today(self):
+        self.track(since=self.now - 1)
+        self.reading("claude", 61, moment=self.now)
+        self.assertEqual(self.account("claude", self.now + 1)["meta"]["usado_hoje"], 0)
+
+    def app(self, *samples):
+        path = self.base / "local/Claude-Data/claude_x/plan-usage-history.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(version=2, samples=[
+            dict(t=int(moment * 1000), org=organization, u=dict(fh=short, sd=week)) for moment, organization, short, week in samples])),
+            encoding="utf-8")
+
+    def test_app_reading_corrects_and_records_the_error(self):
+        self.track()
+        self.reading("claude-empresa", 40, moment=self.now - 3 * HOUR)
+        self.write(reply("m1", self.now - 2 * HOUR, 10))
+        self.app((self.now - 4 * HOUR, COMPANY, 1, 39))
+        self.finish()
+        self.app((self.now - 4 * HOUR, COMPANY, 1, 39), (self.now - HOUR, COMPANY, 30, 52))
+        self.write(reply("m2", self.now - 30 * 60, 1))
+        self.finish()
+        item = self.account("claude-empresa")
+        self.assertEqual((item["usado"], item["curta"]["usado"]), (53, 30))
+        report = next(row for row in accounts.errors(self.store, "casa")["contas"] if row["conta"] == "Claude da empresa")
+        self.assertEqual((report["comparacoes"], report["erro_maximo"]), (1, 2))  # lido 52, estimado 50
+        self.finish()
+        self.assertEqual(self.account("claude-empresa")["usado"], 53)
+
+    def test_damaged_or_changed_app_file_is_ignored(self):
+        self.track()
+        self.app()
+        path = accounts.app_history()
+        for content in ("{", "[]", '{"samples":[{"x":1}]}', '{"samples":null}'):
+            path.write_text(content, encoding="utf-8")
+            self.assertEqual(accounts.app_samples(path), [])
+
+    def test_calibration_uses_only_stretches_with_the_app_open(self):
+        start = self.now - 3 * HOUR
+        samples = [(start + minute * 60, "a", week, 0) for minute, week in ((0, 10), (15, 12), (30, 14), (120, 40), (130, 41))]
+        self.assertEqual([(round(end - begin), points) for _, begin, end, points in accounts.chains(samples)],
+                         [(900, 2), (900, 2), (600, 1)])
+        state = dict(desde=start - 1, gasto={"a": {str(int((start + 60 * n) // 300)): 5 for n in (5, 20, 60)}})
+        result = accounts._calibrate(state, samples, self.now)["a"]
+        self.assertEqual(result["pontos"], 5)
+        self.assertAlmostEqual(result["custo"], 10, delta=.1)
+
+    def test_informed_reading_uses_the_week_screen_format(self):
+        self.track()
+        renews = datetime.datetime.fromtimestamp(self.now + 2 * DAY).strftime("%Y-%m-%d %H:%M")
+        accounts.record_reading(self.store, "casa", "Claude pessoal", 61, renews)
+        row = json.loads((self.root / "plano/casa.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((row["tipo"], row["conta"], row["usado"]), ("uso", "claude", 61))
+        self.assertTrue(row["renova"] and row["ts"])
+        for arguments in (("Outra", 10, renews), ("claude", 101, renews), ("claude", 10, "ontem"), ("claude",)):
+            with self.assertRaises(ValueError):
+                accounts.record_reading(self.store, "casa", *arguments)
+
+
+class NoticeTest(AccountsCase):
+    def spend(self, dollars):
+        self.count = getattr(self, "count", 0) + 1
+        self.write(reply("n%d" % self.count, self.now - 60, dollars))
+        self.finish()
+
+    def test_smaller_account_warns_only_at_the_limit_and_points_to_the_reserve(self):
+        self.track()
+        self.reading("claude", 61, moment=self.now - 30 * HOUR)
+        self.reading("claude-empresa", 70)
+        self.spend(22)
+        self.assertEqual(self.shown, [])  # 92%: os avisos de 75% e 90% não valem para ela
+        self.assertTrue(self.account("claude-empresa")["usar_agora"])
+        self.spend(10)
+        self.spend(1)
+        self.assertEqual(self.shown, ["Claude da empresa chegou ao limite da semana. Use Claude pessoal: restam 39%."])
+        self.assertTrue(self.account("claude")["usar_agora"])
+
+    def test_reserve_warns_once_per_mark_and_only_the_highest(self):
+        self.track()
+        self.connect(PERSONAL)
+        self.reading("claude", 60, moment=self.now - 30 * HOUR, renews=self.now + 3 * DAY)
+        self.reading("claude", 60, moment=self.now - 60 * 60)
+        with patch.object(accounts, "_goal", return_value=dict(pontos=50, usado_hoje=0, ate=100)):
+            self.spend(31)
+            self.spend(1)
+        self.assertEqual(len(self.shown), 1)
+        self.assertIn("91% da semana (estimado)", self.shown[0])
+
+    def test_goal_warns_near_and_reached_once_a_day(self):
+        self.track()
+        self.connect(PERSONAL)
+        self.reading("claude", 10, renews=self.now + 3 * DAY)
+        for used in (5, 8.5, 8.6, 10, 11):
+            with patch.object(accounts, "_goal", return_value=dict(pontos=10, usado_hoje=used, ate=20)):
+                self.spend(.01)
+        self.assertEqual([text.split(" em ")[0] for text in self.shown], ["Perto da meta de hoje", "Meta de hoje atingida"])
+
+    def test_leftover_before_renewal_is_suggested_instead_of_the_goal(self):
+        self.track()
+        self.connect(PERSONAL)
+        self.reading("claude", 60, renews=self.now + 10 * HOUR)
+        self.spend(.01)
+        self.spend(.01)
+        self.assertEqual(len(self.shown), 1)
+        self.assertIn("ainda restam 40%", self.shown[0])
+
+    def test_refused_by_the_limit_is_a_real_reading(self):
+        self.track()
+        self.reading("claude", 20)
+        self.reading("claude-empresa", 50)
+        refused = dict(isApiErrorMessage=True, error="rate_limit", quotaLimits=dict(
+            status="rejected", rateLimitType="five_hour", resetsAt=self.now + 2 * HOUR))
+        self.write(*[json.dumps(dict(type="assistant", timestamp=iso(self.now - 5 + n), message=dict(id="r%d" % n), **refused)) + "\n"
+                     for n in range(3)])
+        self.finish()
+        self.assertEqual(len(self.shown), 1)
+        self.assertIn("limite de 5 horas", self.shown[0])
+        self.assertIn("Use Claude pessoal: restam 80%", self.shown[0])
+        refused["quotaLimits"] = dict(status="rejected", rateLimitType="seven_day", resetsAt=self.now + 2 * DAY)
+        self.write(json.dumps(dict(type="assistant", timestamp=iso(self.now), message=dict(id="r9"), **refused)) + "\n")
+        self.finish()
+        self.assertEqual(self.account("claude-empresa")["usado"], 100)
+        self.assertIn("limite da semana", self.shown[-1])
+
+    def test_renewal_warns_on_the_first_use_after_it(self):
+        self.track(since=self.now - 5 * DAY)
+        self.reading("claude", 20, renews=self.now + DAY * 1.5)
+        self.reading("claude-empresa", 100, moment=self.now - 2 * DAY, renews=self.now - DAY)
+        self.connect(PERSONAL)
+        self.spend(.01)
+        self.spend(.01)
+        self.assertEqual(self.shown, ["Claude da empresa renovou o limite da semana."])
+
+    def test_unnamed_account_is_listed_and_never_warns(self):
+        self.write(reply("m1", time.time() + 1))
+        self.finish()
+        self.assertEqual(accounts.overview(self.store, "casa")["sem_nome"], [accounts._short(COMPANY)])
+        self.assertEqual(self.shown, [])
+        view = accounts.name_account(self.store, "casa", "Conta nova", reserve=False)
+        self.assertEqual((view["conectada"], view["sem_nome"]), ("conta-nova", []))
+
+    def test_system_without_notification_returns_the_text_to_the_chat(self):
+        self.track()
+        self.reading("claude-empresa", 99)
+        self.write(reply("m1", self.now - 60, 5))
+        with patch.object(accounts, "notify", return_value=False):
+            self.assertIn("chegou ao limite", self.finish())
+
+
+class HookTest(AccountsCase):
+    def hook(self, name):
+        output, event = io.StringIO(), dict(hook_event_name=name, session_id="s", cwd=str(self.base),
+                                            transcript_path=str(self.chat), last_assistant_message="Pronto.")
+        with patch("sys.stdout", output):
+            self.assertEqual(yabook_hook.main([], io.StringIO(json.dumps(event))), 0)
+        return json.loads(output.getvalue())
+
+    def test_stop_and_refused_turn_run_the_count_and_failures_stay_silent(self):
+        self.track()
+        self.write(reply("m1", self.now - 60))
+        for event in ("Stop", "StopFailure"):
+            with self.subTest(event=event):
+                self.assertEqual(self.hook(event), {})
+                with patch.object(accounts, "after_reply", side_effect=RuntimeError("quebrou")):
+                    self.assertEqual(self.hook(event), {})
+        self.assertIn(accounts._short(COMPANY), accounts._state(self.store)["gasto"])
+
+    def test_parallel_chats_add_up_and_warn_once(self):
+        self.track()
+        self.reading("claude-empresa", 90)
+        code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import yabook_hook; from tasks_runtime import accounts; "
+                "accounts.notify = lambda text, title='': print('AVISO ' + text) or True; "
+                "accounts.after_reply(yabook_hook.config(), sys.argv[2])")
+        chats = [self.chat.with_name("c%d.jsonl" % n) for n in range(6)]
+        for number, path in enumerate(chats):
+            self.write(reply("repetida", self.now - 60, 4), reply("p%d" % number, self.now - 50, 2), path=path)
+        running = [subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), str(path)], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True) for path in chats]
+        results = [process.communicate(timeout=60) for process in running]
+        self.assertEqual([error for _, error in results if error], [])
+        self.assertEqual(sum(output.count("AVISO") for output, _ in results), 1)
+        spent = accounts._state(self.store)["gasto"][accounts._short(COMPANY)]
+        self.assertAlmostEqual(sum(spent.values()), 4 + 6 * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
