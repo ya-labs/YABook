@@ -35,7 +35,7 @@ class PlanTest(unittest.TestCase):
     def week(self, current, activity=None):
         """Semana vista no dia `current`, com atividade capturada opcional por data."""
         days = [dict(data=date, tarefas=(activity or {}).get(date, [])) for date in self.days]
-        return {day["data"]: day for day in plan.week(self.store, dict(inicio=self.days[0], dias=days), current)["dias"]}
+        return {day["data"]: day for day in plan.week(self.store, days, current)["dias"]}
 
     def account(self, name, now=None):
         return next(item for item in plan.usage(self.store, now) if item["conta"] == name)
@@ -112,6 +112,56 @@ class PlanTest(unittest.TestCase):
         plan.edit_day(self.store, "casa", date, ["@1"])
         day = self.week(self.days[1], {date: captured})[date]
         self.assertEqual([t["tarefa"] for t in day["livre"]], [ids[2], ids[3], ids[1], ids[4]])
+
+    # Período, ciclo e limite do dia --------------------------------------------
+    def period(self, first, current, used=None):
+        """Sete dias desde `first`, com o Claude lido em `used` e renovando na quarta, 23/12/2026, às 16h."""
+        now = datetime.datetime.fromisoformat(current + "T12:00:00").astimezone()
+        with mock.patch.object(plan, "_now", return_value=now):
+            if used is not None:
+                plan.record_usage(self.store, "casa", "claude", used, "2026-12-23 16:00")
+            start = datetime.date.fromisoformat(first)
+            days = [dict(data=(start + datetime.timedelta(days=n)).isoformat(), tarefas=[]) for n in range(7)]
+            return plan.week(self.store, days, current)
+
+    def test_board_opens_today_and_the_activity_stays_from_monday(self):
+        board = server.Board(self.store)
+        self.assertEqual([d["data"] for d in board.plan()["dias"]],
+                         [(today() + datetime.timedelta(days=n)).isoformat() for n in range(7)])
+        self.assertEqual([d["data"] for d in board.week()["dias"]], self.days)
+
+    def test_cycle_closes_on_the_renewal_day(self):
+        for used in (None, 59):  # sem leitura, vale a quarta-feira
+            days = self.period("2026-12-19", "2026-12-19", used)["dias"]
+            self.assertEqual([d["ciclo"]["situacao"] for d in days], ["atual"] * 5 + ["a_planejar"] * 2)
+            self.assertEqual((days[0]["ciclo"]["inicio"], days[0]["ciclo"]["fim"]), ("2026-12-16", "2026-12-23"))
+        before = self.period("2026-12-12", "2026-12-19")["dias"]
+        self.assertEqual([d["ciclo"]["situacao"] for d in before], ["anterior"] * 5 + ["atual"] * 2)
+
+    def test_daily_reference_reaches_the_limit_on_the_renewal_day(self):
+        claude = lambda result: [day["uso"][0] for day in result["dias"]]
+        days = claude(self.period("2026-12-19", "2026-12-19", 59))
+        self.assertEqual([round(d["limite"]) for d in days], [62, 65, 69, 72, 75, 11, 21])
+        self.assertEqual([d.get("renova") for d in days], [None] * 4 + ["16:00"] + [None] * 2)
+        later = claude(self.period("2026-12-26", "2026-12-19"))
+        self.assertEqual([round(d["limite"]) for d in later], [32, 43, 54, 64, 75, 11, 21])
+        above = claude(self.period("2026-12-19", "2026-12-19", 80))
+        self.assertEqual([d["limite"] for d in above[:5]], [75] * 5)
+
+    def test_day_without_reading_has_no_number_and_the_past_shows_what_was_read(self):
+        result = self.period("2026-12-16", "2026-12-19")
+        self.assertFalse([item for day in result["dias"] for item in day["uso"] if "limite" in item or "usado" in item])
+        self.period("2026-12-18", "2026-12-18", 50)
+        self.period("2026-12-18", "2026-12-18", 57)
+        days = self.period("2026-12-17", "2026-12-19")["dias"]
+        self.assertEqual([day["uso"][0].get("usado") for day in days[:3]], [None, 57, None])
+
+    def test_past_days_with_open_commitments_are_listed(self):
+        for date in ("2026-12-10", "2026-12-18", "2026-12-19"):
+            plan.edit_day(self.store, "casa", date, ["Reunião"])
+        self.assertEqual(self.period("2026-12-19", "2026-12-19")["a_fechar"], ["2026-12-10", "2026-12-18"])
+        plan.close_item(self.store, "casa", "2026-12-10", 1, "feito")
+        self.assertEqual(self.period("2026-12-19", "2026-12-19")["a_fechar"], ["2026-12-18"])
 
     # Uso e limites -----------------------------------------------------------
     def test_without_source_there_is_no_percentage(self):

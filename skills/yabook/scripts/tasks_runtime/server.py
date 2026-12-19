@@ -199,11 +199,15 @@ class Board:
         """Captura sem sobreposição e atividade acumulada por dia, de segunda a domingo."""
         date = datetime.date.fromisoformat(day or today().isoformat())
         monday = date - datetime.timedelta(days=date.weekday())
+        return dict(inicio=monday.isoformat(), dias=self._activity(monday))
+
+    def _activity(self, first):
+        """Atividade capturada em sete dias seguidos, a partir de `first`."""
         titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.list()}
         machine = self.store.config().get("ficha", {}).get("maquina")
         days = []
         for offset in range(7):
-            current = (monday + datetime.timedelta(days=offset)).isoformat()
+            current = (first + datetime.timedelta(days=offset)).isoformat()
             windows, manual, _, intervals = sheet.window_records(self.store.root, current, machine)
             captured, informed, hours, timed = sheet.activity_totals(windows, manual, intervals)
             entries = [dict(tarefa=k, titulo=titles.get(k, k), horas=round(captured.get(k, 0), 6),
@@ -212,12 +216,13 @@ class Board:
             days.append(dict(data=current, horas=round(sum(captured.values()), 6),
                              informado=round(sum(informed.values()), 6), informado_com_horario=round(len(timed) / 60, 6),
                              acumulado=round(sum(hours.values()), 6), tarefas=entries))
-        return dict(inicio=monday.isoformat(), dias=days)
+        return days
 
     def plan(self, day=None):
-        """Aba Planejamento da Semana (#927): contas, limites e um bloco por dia."""
+        """Aba Planejamento da Semana (#927): contas, limites e sete dias a partir de `day`; sem ele, de hoje."""
         from . import plan
-        return plan.week(self.store, self.week(day), today().isoformat())
+        first = datetime.date.fromisoformat(day) if day else today()
+        return plan.week(self.store, self._activity(first), today().isoformat())
 
     def history(self, limit=200):
         entries = events.read_all(self.store.root, months=2)

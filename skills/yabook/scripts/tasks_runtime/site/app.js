@@ -3433,11 +3433,11 @@ const VIEWS = {
     descricao: "Atividade por dia, totais da ficha e planejamento da semana.",
     icone: "semana",
     async render(estado) {
-      const ref = app.semana || estado.hoje;
       if (!SNAPSHOT && pref("semana.aba", "atividade") === "planejamento") {
-        const plan = await api("/api/plano?data=" + ref);
-        return h("section", {}, weekTabs("planejamento"), weekPlan(plan, ref));
+        const first = app.plano || estado.hoje;  // período próprio: abre em hoje e não muda o da Atividade
+        return h("section", {}, weekTabs("planejamento"), weekPlan(await api("/api/plano?data=" + first), first));
       }
+      const ref = app.semana || estado.hoje;
       const [week, sheetWeek] = await Promise.all([api("/api/semana?data=" + ref), api("/api/ficha?semana=1&data=" + ref)]);
       const withTime = (day) => day.horas + (day.informado_com_horario || 0);
       const hasTimed = week.dias.some((day) => day.informado_com_horario > 0);
@@ -4099,9 +4099,13 @@ function percent(value) {
   return String(value).replace(".", ",") + "%";
 }
 
+function shortHour(time) {
+  const [hour, minute] = time.split(":");
+  return `${Number(hour)}h${minute === "00" ? "" : minute}`;
+}
+
 function renewalText(iso) {
-  const [hour, minute] = iso.slice(11, 16).split(":");
-  return `Renova ${longDay(iso)}, ${Number(hour)}h${minute === "00" ? "" : minute}`;
+  return `Renova ${longDay(iso)}, ${shortHour(iso.slice(11, 16))}`;
 }
 
 function usageWindow(name, data, marks) {
@@ -4180,6 +4184,19 @@ function commitment(item) {
       note.length ? h("p", {}, note.join(" ")) : null));
 }
 
+// Referência do dia por conta: até onde ir, de hoje em diante, ou a última leitura de um dia passado.
+function dayUsage(day, today) {
+  const past = day.data < today, known = day.uso.filter((item) => (past ? item.usado : item.limite) !== undefined);
+  const renewals = day.uso.filter((item) => item.renova);
+  return [known.length || !day.uso.length ? null : h("span", { class: "plano-uso" }, "Uso sem dados"),
+    known.length ? day.uso.map((item) => {
+      const value = past ? item.usado : item.limite;
+      return h("span", { class: "plano-uso" }, h("span", {}, item.nome),
+        h("b", {}, value === undefined ? "sem dados" : (past ? "" : "até ") + percent(past ? value : Math.round(value))));
+    }) : null,
+    renewals.map((item) => h("span", { class: "plano-renova" }, `${item.nome} renova às ${shortHour(item.renova)}`))];
+}
+
 // Um dia na grade, no formato da Atividade; o clique expande o dia e leva os outros para baixo dele.
 function planCard(day, today, show) {
   const free = day.livre.reduce((sum, task) => sum + task.horas, 0);
@@ -4191,7 +4208,8 @@ function planCard(day, today, show) {
     day.itens.slice(0, 3).map((item) => h("span", { class: "plano-item " + item.estado },
       h("span", { class: "plano-marca", "aria-hidden": "true" }, COMMITMENT_STATES[item.estado][0]), h("span", { class: "plano-resumo" }, item.texto))),
     day.itens.length > 3 ? h("span", { class: "dia-vazio" }, `+${day.itens.length - 3} a ver`) : null,
-    free ? h("span", { class: "dia-vazio" }, `Livre: ${summaryTime(free)}`) : null);
+    free ? h("span", { class: "dia-vazio" }, `Livre: ${summaryTime(free)}`) : null,
+    h("span", { class: "plano-usos" }, dayUsage(day, today)));
 }
 
 function planDay(day, today, show) {
@@ -4200,6 +4218,7 @@ function planDay(day, today, show) {
     h("header", {}, h("h3", {}, `${name[0].toUpperCase()}${name.slice(1)}, ${fmtDate(day.data)}`),
       h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao]),
       h("button", { class: "botao", type: "button", "data-focus": "plano-fechar", "aria-expanded": "true", onclick: () => show(null) }, "Fechar")),
+    h("div", { class: "plano-usos" }, dayUsage(day, today)),
     h("div", { class: "plano-colunas" },
       h("section", {}, h("h4", {}, "Preciso fazer"), day.itens.length ? h("ul", {}, day.itens.map(commitment))
         : h("p", { class: "vazio" }, "Nenhum compromisso")),
@@ -4229,11 +4248,30 @@ function animateDays(area, change) {
   }
 }
 
+const CYCLES = { anterior: "Ciclo anterior", atual: "Ciclo atual", a_planejar: "Ciclo a planejar" };
+
+// Dias passados com compromisso sem resposta: só avisa e leva até o dia.
+function openDays(dates) {
+  if (!dates.length) return null;
+  const last = dates.slice(-3).reverse();
+  return h("p", { class: "plano-aviso desenvolver", role: "status" },
+    dates.length === 1 ? "1 dia a fechar: " : `${dates.length} dias a fechar: `,
+    last.map((date, index) => [index ? ", " : null, h("button", { class: "link", type: "button",
+      onclick: () => { app.plano = app.planoDia = date; render(); } }, `${longDay(date)}, ${fmtDate(date)}`)]),
+    dates.length > last.length ? " e anteriores" : null);
+}
+
 function weekPlan(plan, ref) {
   const open = plan.dias.find((day) => day.data === app.planoDia);
-  const area = h("div", { class: "semana-grade" });
-  const draw = (day) => fill(area, day ? planDay(day, plan.hoje, show) : null,
-    plan.dias.filter((item) => item !== day).map((item) => planCard(item, plan.hoje, show)));
+  const area = h("div", {}), cycles = new Map();
+  for (const day of plan.dias) cycles.set(day.ciclo.fim, [...(cycles.get(day.ciclo.fim) || []), day]);
+  const draw = (day) => fill(area, [...cycles.values()].map((days) => {
+    const cycle = days[0].ciclo;
+    return h("section", { class: "plano-ciclo" },
+      h("h3", {}, CYCLES[cycle.situacao], h("span", {}, `${longDay(cycle.inicio)}, ${fmtDate(cycle.inicio)}, a ${longDay(cycle.fim)}, ${fmtDate(cycle.fim)}`)),
+      h("div", { class: "semana-grade" }, days.includes(day) ? planDay(day, plan.hoje, show) : null,
+        days.filter((item) => item !== day).map((item) => planCard(item, plan.hoje, show))));
+  }));
   const show = (day) => {  // troca só esta área, sem recarregar a página
     const previous = app.planoDia;
     app.planoDia = day?.data || null;
@@ -4243,8 +4281,10 @@ function weekPlan(plan, ref) {
   draw(open);
   app.planoContas = plan.contas;
   return [accountsPanel(plan.contas), plan.contas.map(accountWarning),
-    dayNav("semana", ref, 7, `Semana de ${fmtDate(plan.inicio)}`),
-    area];
+    openDays(plan.a_fechar),
+    dayNav("plano", ref, 7, `${fmtDate(plan.inicio)} a ${fmtDate(plan.dias[plan.dias.length - 1].data)}`),
+    area,
+    h("p", { class: "plano-marcas" }, "“Até” divide o limite de desenvolvimento pelos dias até a renovação. É só uma referência e nada trava.")];
 }
 
 function shiftDate(iso, days) {

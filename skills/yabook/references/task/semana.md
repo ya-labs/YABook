@@ -5,7 +5,7 @@ Nada aqui bloqueia trabalho, e a pessoa pode mudar de foco quando quiser.
 
 | Pedido | Serviço |
 | --- | --- |
-| ver a semana | `plano [--data <dia>]` |
+| ver sete dias a partir de hoje ou de `<dia>` | `plano [--data <dia>]` |
 | planejar um dia, inclusive futuro | `plano dia --fazer <texto ou "@n [texto]"> [--fazer ...] [--data <dia>]`: acrescenta, sem limite de quantidade |
 | tirar um compromisso ou esvaziar | `plano dia --tirar <n>` ou `--limpar [--fazer ...]` |
 | marcar como feito | `plano feito <n> [--data <dia>]` |
@@ -19,6 +19,9 @@ Nada aqui bloqueia trabalho, e a pessoa pode mudar de foco quando quiser.
 - **Feito e não feito:** grave só com a confirmação da pessoa, mesmo que o card
   esteja concluído. Traga o que encontrou pronto e pergunte o resto.
 - **Livre** vem da atividade capturada e nunca é digitado nem pede motivo.
+- **Ciclo:** fecha no dia da renovação do Claude pessoal (quarta, sem leitura) e recomeça no seguinte.
+- **`até X%` do dia:** o que falta para o limite de desenvolvimento, dividido pelos dias até a
+  renovação da conta; depois dela, o limite dividido por sete. Referência, não trava.
 - **Codex:** semana e 5 horas lidas das sessões locais, sem registro manual.
 - **Claude:** registre a semana (todos os modelos) e as 5 horas que o aplicativo
   informar (`get_usage` no desktop). Ele só informa a conta conectada na sessão; se não souber qual é,

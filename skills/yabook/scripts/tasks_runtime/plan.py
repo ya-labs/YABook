@@ -21,6 +21,7 @@ DEFAULT_ACCOUNTS = {"claude": "Claude pessoal", "claude-empresa": "Claude da emp
 LIMITS = (75, 90)  # desenvolvimento e máximo, até a pessoa mudar
 MAX_TEXT = 160
 MAX_NAME = 40
+CYCLE_ACCOUNT, CYCLE_WEEKDAY = "claude", 2  # a renovação desta conta fecha o ciclo; sem ela, quarta-feira
 WEEK_MINUTES, SHORT_MINUTES = 10080, 300
 RECENT_TRANSCRIPTS = 8  # conversa antiga retomada muda a ordem dos arquivos; as mais recentes bastam
 CARD = re.compile(r"^(@\d+)\b[\s:—-]*(.*)$", re.S)
@@ -141,19 +142,65 @@ def _situation(date, today, items):
     return "a_fechar" if any(item["estado"] == "pendente" for item in items) else "fechado"
 
 
+def _cycle(date, today, weekday):
+    """Ciclo de planejamento do dia. O dia da renovação fecha o ciclo; o seguinte abre outro."""
+    ends = [day + datetime.timedelta(days=(weekday - day.weekday()) % 7) for day in (date, today)]
+    state = "atual" if ends[0] == ends[1] else "anterior" if ends[0] < ends[1] else "a_planejar"
+    return dict(inicio=(ends[0] - datetime.timedelta(days=7)).isoformat(), fim=ends[0].isoformat(), situacao=state)
+
+
+def _cycle_weekday(entries):
+    renewals = [rounds._moment(e.get("renova")) for e in entries if e.get("tipo") == "uso" and e.get("conta") == CYCLE_ACCOUNT]
+    last = next((moment for moment in reversed(renewals) if moment), None)
+    return last.astimezone().weekday() if last else CYCLE_WEEKDAY
+
+
+def _day_usage(accounts, entries, date, today):
+    """Por conta: até onde ir no dia, de hoje em diante, ou a última leitura de um dia passado.
+
+    O que falta para o limite de desenvolvimento é dividido pelos dias até a renovação; depois dela,
+    o limite inteiro é dividido por sete. É referência: sem leitura não há número, e nada trava.
+    """
+    result = []
+    for account in accounts:
+        item = dict(conta=account["conta"], nome=account["nome"])
+        if date < today:
+            read = [e["usado"] for e in entries if e.get("tipo") == "uso" and e.get("conta") == account["conta"]
+                    and isinstance(e.get("usado"), (int, float)) and rounds._moment(e["ts"]).astimezone().date() == date]
+            if read:
+                item["usado"] = read[-1]
+        elif account.get("renova"):
+            renews = datetime.datetime.fromisoformat(account["renova"])
+            after = (date - renews.date()).days
+            if after >= 0 and after % 7 == 0:
+                item["renova"] = renews.strftime("%H:%M")
+            if "usado" in account:
+                limit, used = account["desenvolver"], account["usado"]
+                if after > 0:
+                    item["limite"] = round(limit * ((after - 1) % 7 + 1) / 7, 1)
+                else:
+                    share = ((date - today).days + 1) / ((renews.date() - today).days + 1)
+                    item["limite"] = round(used + (limit - used) * share, 1) if used < limit else limit
+        result.append(item)
+    return result
+
+
 def week(store, activity, today):
-    """Um bloco por dia. `activity` é a semana já capturada (`Board.week`); o que não é compromisso fica em Livre."""
+    """Um bloco por dia. `activity` são os dias já capturados (`Board._activity`); o que não é compromisso fica em Livre."""
     planned, tasks = _days(store), {t["data"]["id"]: t["data"] for t in store.list()}
-    days = []
-    for captured in activity["dias"]:
+    entries, accounts, days = _entries(store), usage(store), []
+    current, weekday = datetime.date.fromisoformat(today), _cycle_weekday(entries)
+    for captured in activity:
         date, items = captured["data"], planned.get(captured["data"], [])
         linked = {item.get("tarefa") for item in items}
         free = [dict(tarefa=t["tarefa"], titulo=t["titulo"], horas=round(t["horas"] + t["informado"], 6))
                 for t in captured["tarefas"] if t["tarefa"] not in linked]
         free.sort(key=lambda t: -t["horas"])
         days.append(dict(data=date, situacao=_situation(date, today, items), itens=_shown(store, items, tasks),
-                         livre=free))
-    return dict(inicio=activity["inicio"], hoje=today, contas=usage(store), dias=days)
+                         livre=free, ciclo=_cycle(datetime.date.fromisoformat(date), current, weekday),
+                         uso=_day_usage(accounts, entries, datetime.date.fromisoformat(date), current)))
+    return dict(inicio=days[0]["data"], hoje=today, contas=accounts, dias=days,
+                a_fechar=sorted(date for date, items in planned.items() if date < today and _situation(date, today, items) == "a_fechar"))
 
 
 # Contas, uso e limites --------------------------------------------------------

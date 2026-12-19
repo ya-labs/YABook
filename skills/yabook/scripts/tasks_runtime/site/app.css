@@ -2052,6 +2052,16 @@ button.metrica-nome { text-align: left; }
 .plano-card .plano-situacao { align-self: flex-start; }
 .plano-card .plano-item { font-size: 12px; }
 .plano-card .dia-vazio { margin: 0; padding-top: 0; }
+.plano-ciclo h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--esp-2); margin: var(--esp-3) 0 var(--esp-2); font-size: 13px; }
+.plano-ciclo h3 span { color: var(--texto-2); font-size: 12px; font-weight: 400; }
+.plano-ciclo .semana-grade { margin-bottom: var(--esp-3); }
+.plano-usos { display: grid; gap: 2px; font-size: 12px; color: var(--texto-2); }
+.plano-card .plano-usos { margin-top: auto; padding-top: var(--esp-2); border-top: 1px solid var(--borda-suave); }
+.plano-dia > .plano-usos { justify-content: start; margin-top: 10px; }
+.plano-uso { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--esp-2); }
+.plano-uso b { color: var(--texto); font-weight: 600; }
+.plano-renova { color: var(--link); }
+.plano-aviso .link { color: inherit; font-size: inherit; text-decoration: underline; }
 .plano-resumo { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .plano-dia { grid-column: 1 / -1; min-width: 0; padding: 14px 16px; border: 1px solid var(--borda); border-radius: 11px; background: var(--bg); }
 .plano-dia.hoje { border-color: var(--primario); }
