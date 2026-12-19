@@ -679,7 +679,10 @@ ISSUE_CREATE = re.compile(r"\b(?:gh\s+issue|tea\s+issues?)\s+create\b")
 ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)(?![\w/#?-])")
 SIZE_RETRIES = (30, 90, 180)  # segundos até o Size chegar ao Project depois da criação
 PR_CREATE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+create\b")
-PR_MERGE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+merge\s+(?:\S*/pull/)?(\d+)")
+PR_MERGE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+merge\s+(?:--(?:auto|squash|merge|rebase|admin|delete-branch)\s+)*"
+                      r"(?:\S*/pull/)?(\d+)")
+PR_URL = re.compile(r"https?://[^/\s]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls?/\d+")
+AUTO_MERGE_WAIT = 1800  # segundos que o segundo plano espera os checks de um `gh pr merge --auto`
 
 
 def shell_path(value, base=None, windows=None):
@@ -758,6 +761,19 @@ def worktree_target(command, cwd):
     return str(target) if target and target.is_dir() else None
 
 
+def worktree_branch(command, cwd):
+    """Branch `n-descricao` de um `git worktree add` cuja pasta veio de variável do shell, que o hook não resolve."""
+    match = WORKTREE_ADD.search(command)
+    cwd = command_dir(command, cwd, match.start()) if match else None
+    if not cwd or "$" not in match.group(2) or match.group(1).strip():
+        return None, None
+    names = [name.strip("\"'") for name in match.group(2).split()]
+    from tasks_runtime import issueflow
+    branch = next((name for name in names if re.match(r"\d+-", name)
+                   and issueflow._git(cwd, "rev-parse", "--verify", "--quiet", "refs/heads/" + name)), None)
+    return (cwd, branch) if branch else (None, None)
+
+
 def spawn_background(args, env=None):
     launch(args, env=env)
 
@@ -781,7 +797,27 @@ def tasks_missing_cards(store, cfg):
         record_stats("tasks.issue.missing", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
 
 
-def tasks_reconcile_merges():
+def tasks_schedule_moves():
+    """No fim do turno, agenda a conferência de branch, PR e merge feitos fora da conversa, a cada cinco minutos."""
+    cfg = config().get("tasks")
+    if not cfg or not cfg.get("root"):
+        return
+    stamp = Path(cfg["root"]).expanduser() / "local" / "merge-check"
+    try:
+        if not stamp.exists() or time.time() - stamp.stat().st_mtime >= TASKS_MERGE_CHECK_INTERVAL:
+            spawn_background([sys.executable, str(Path(__file__)), "--tasks-reconcile-merges", "--tasks-moves-only"])
+    except OSError:
+        pass
+
+
+def tasks_pr_opened(url):
+    from tasks_runtime import capture, issueflow, sync_worker
+    store, cfg = capture.open_store(config())
+    if store is not None and issueflow.opened_pr(store, cfg, url):
+        sync_worker.schedule(cfg, config_path())
+
+
+def tasks_reconcile_merges(moves_only=False):
     from memory_runtime.file_lock import file_lock
     from tasks_runtime import capture, issueflow, sync_worker
 
@@ -789,16 +825,22 @@ def tasks_reconcile_merges():
     if store is None:
         return
     local = store.root / "local"
-    stamp = local / "merge-check"
+    def due(name):
+        """Verdadeiro se a conferência `name` não rodou nos últimos cinco minutos; já marca a nova."""
+        stamp = local / name
+        if stamp.exists() and time.time() - stamp.stat().st_mtime < TASKS_MERGE_CHECK_INTERVAL:
+            return False
+        stamp.touch()
+        return True
+
     try:
         local.mkdir(exist_ok=True)
         with (local / "merge-check.lock").open("a+", encoding="utf-8") as stream:
             with file_lock(stream, blocking=False):
-                if stamp.exists() and time.time() - stamp.stat().st_mtime < TASKS_MERGE_CHECK_INTERVAL:
-                    return
-                stamp.touch()
-                if issueflow.reconcile_merges(store, cfg):
+                if due("merge-check") and issueflow.reconcile_merges(store, cfg):
                     sync_worker.schedule(cfg, config_path())
+                if moves_only or not due("cards-check"):
+                    return
                 tasks_missing_cards(store, cfg)
                 try:  # o contador da próxima retro lê este retrato (#701)
                     from tasks_runtime import flow
@@ -937,7 +979,9 @@ def tasks_issue_flow(event, session):
             cwd = folder_of(PR_MERGE)
             script = Path(__file__).with_name("yabook_tasks.py")
             spawn_background([sys.executable, str(script), "--config", str(config_path()), "issue", "--pr", merge.group(1),
-                              "--repo-dir", cwd])
+                              "--repo-dir", cwd]
+                             + (["--aguardar-merge", str(AUTO_MERGE_WAIT)]
+                                if re.match(r"[^;&|\n]*\s--auto\b", command[merge.start():]) else []))
         if PR_CREATE.search(command):
             cwd = folder_of(PR_CREATE)
             output = str((event.get("tool_response") or {}).get("stdout", "")) if isinstance(event.get("tool_response"), dict) else ""
@@ -949,21 +993,27 @@ def tasks_issue_flow(event, session):
                             else [f"https://github.com/{repo}/pull/" for repo in addresses(ref.rsplit("#", 1)[0])])
                 url = re.search("(?:%s)" % "|".join(map(re.escape, prefixes)) + r"\d+", output, re.I)
                 if url:
-                    issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0))
-        elif GIT_BRANCH.search(command) or (WORKTREE_ADD.search(command) and worktree_target(command, folder_of(WORKTREE_ADD))):
+                    issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0), automatic=True)
+            if opened := PR_URL.search(output):  # as outras issues que o PR encerra, sem o turno esperar a rede
+                spawn_background([sys.executable, str(Path(__file__)), "--tasks-pr-opened", opened.group(0)])
+        elif (GIT_BRANCH.search(command) or worktree_branch(command, origin)[1]
+              or (WORKTREE_ADD.search(command) and worktree_target(command, folder_of(WORKTREE_ADD)))):
             # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
             cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, folder_of(WORKTREE_ADD))
             branch = cwd and issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+            if not cwd and not GIT_BRANCH.search(command):
+                cwd, branch = worktree_branch(command, origin)
             ref = cwd and issueflow.ref_from_branch(cwd, branch)
             if ref:
                 active = capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
-                result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
+                result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session, automatic=True)
                 created, cache = None, {}
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
                     created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active,
                                                          session_context=context)
-                    result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session)
+                    result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
+                                               automatic=True)
                 # O resultado do vínculo informa; a cobrança de fatores da estimativa não vai ao agente (#841).
                 notice = (result or {}).get("aviso_retroativo", "")
                 if created:
@@ -1482,6 +1532,7 @@ def run(event):
         publish_automatic(config())
         tasks_capture("end_turn", path.stem)
         tasks_capture("stop", config_path())
+        tasks_schedule_moves()
     return {}
 
 
@@ -1495,9 +1546,14 @@ def main(argv=None, stream=None):
         parser.add_argument("--tasks-origin", help=argparse.SUPPRESS)
         parser.add_argument("--tasks-source", help=argparse.SUPPRESS)
         parser.add_argument("--tasks-reconcile-merges", action="store_true", help=argparse.SUPPRESS)
+        parser.add_argument("--tasks-moves-only", action="store_true", help=argparse.SUPPRESS)
+        parser.add_argument("--tasks-pr-opened", help=argparse.SUPPRESS)
         args = parser.parse_args(argv)
+        if args.tasks_pr_opened:
+            tasks_pr_opened(args.tasks_pr_opened)
+            return 0
         if args.tasks_reconcile_merges:
-            tasks_reconcile_merges()
+            tasks_reconcile_merges(args.tasks_moves_only)
             return 0
         if args.tasks_created:
             tasks_issue_created(args.tasks_created, args.tasks_origin, source=args.tasks_source or "hook_issue_create")

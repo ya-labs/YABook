@@ -19,6 +19,11 @@ def inherited(data, index, key):
     return next((d[key] for d in chain(data, index) if d.get(key)), None)
 
 
+def ticket(data, index):
+    """Chamado: demanda na própria tarefa ou acima dela. As colunas dele ficam com o agente (#918)."""
+    return bool(inherited(data, index, "demanda"))
+
+
 def personal(data, index):
     """`pessoal` marcado prevalece; sem marca, é pessoal o que não tem demanda nem projeto na cadeia."""
     if isinstance(data.get("pessoal"), bool):
