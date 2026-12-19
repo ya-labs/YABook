@@ -118,6 +118,10 @@ para hipótese e não exige do memory).
 Erro de ferramenta: o learn logo após a falha anexa o trecho do erro ao registro, e a
 mesma falha depois entrega o registro. Para registro antigo, logo após o erro,
 `learn-errors --id <id> --actor <agente> --workspace <raiz>` usa a falha recente.
+Fonte aberto: ao ler ou editar um arquivo, o hook entrega o registro cujo título, gatilho,
+palavra-chave ou apelido cita o nome exato dele, uma vez por conversa. Nomes comuns (`index.js`)
+e nomes curtos ficam de fora; para ligar o registro ao fonte, cite o nome do arquivo no título
+ou nos gatilhos.
 Escreva conhecimento e procedimento a partir do sintoma: `content` em sintoma →
 causa → onde está → como verificar, e `triggers` (obrigatório no learn) com frases
 como a pessoa descreveria o problema, ex.: "checklist não chega no supervisor".
