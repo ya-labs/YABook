@@ -103,7 +103,7 @@ class SubjectsTest(unittest.TestCase):
         code, first, synced = self.run_cli("ler", "memória")
         self.assertEqual((code, first["texto"], synced), (0, "# Falhas\n", False))
         new = Path(self.tmp.name) / "novo.md"
-        new.write_text("# Falhas\n\nação\n", encoding="utf-8")
+        new.write_bytes("# Falhas\n\nação\n".encode("utf-8"))  # no Windows, write_text gravaria \r\n
         code, saved, synced = self.run_cli("gravar", "Memória YABook", "--arquivo", str(new), "--versao", first["versao"])
         self.assertEqual((code, synced), (0, True))
         self.assertNotEqual(saved["versao"], first["versao"])
