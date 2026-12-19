@@ -6,11 +6,15 @@
 
 A fase nunca recua a tarefa (abrir a branch de uma tarefa em validação não a
 devolve para andamento) e repetir a mesma fase não duplica o registro.
+
+Quando quem move é o sistema (hook ou conciliação, `automatic`), chamado fica fora: a fase só é registrada e a
+coluna continua com o agente (#918).
 """
 import datetime
 import json
 import re
 import subprocess
+import time
 from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -25,6 +29,9 @@ from .store import Conflict, atomic_write, now
 PHASES = ("inicio", "revisao", "integrado")
 _RANK = {"entrada": 0, "pronto": 1, "ativo": 2, "validacao": 3, "concluido": 4, "arquivado": 5}
 _TARGET = {"inicio": "ativo", "revisao": "validacao", "integrado": "concluido"}
+REVIEW_STEP = "Revisar e integrar o PR"
+_PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
+_GITEA_PR_URL = re.compile(r"(https?://[^/\s]+)/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/(\d+)")
 _BRANCH = re.compile(r"^(\d+)-")
 _REMOTE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
@@ -106,7 +113,8 @@ def find(store, ref, *, cache=None):
     return None
 
 
-def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=None, relatorio=None, *, factors=None, reason=None, coverage=None):
+def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=None, relatorio=None, *, factors=None,
+            reason=None, coverage=None, automatic=False):
     """Aplica a fase à tarefa da issue; devolve None quando não há tarefa para a referência."""
     if fase not in PHASES:
         raise ValueError("Fase inválida: %s; use %s" % (fase, ", ".join(PHASES)))
@@ -114,11 +122,22 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
     if task is None:
         return None
     return _advance_task(store, cfg, task, fase, registro, pr, branch, session, relatorio,
-                         factors=factors, reason=reason, coverage=coverage)
+                         factors=factors, reason=reason, coverage=coverage, automatic=automatic)
+
+
+def _pass_stages(tasks, task, role, target):
+    """Registra as etapas que o PR já cumpriu e que ninguém viu, para o card não pular coluna (#918)."""
+    roles, names = tasks.roles(), {c["id"]: c["nome"] for c in tasks.store.columns()}
+    stages = [tasks.first_column(stage) for stage in ("ativo", "validacao")
+              if stage in roles.values() and _RANK.get(role, 0) < _RANK[stage] < _RANK[target]]
+    for position, column in enumerate(stages):
+        note = None if position else ("Etapas registradas junto com o PR: %s." % ", ".join(names[c] for c in stages))
+        tasks.edit(task["data"]["id"], dict(coluna=column), append=note)
+    return tasks.store.get(task["data"]["id"]) if stages else task
 
 
 def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, session=None, relatorio=None,
-                  *, factors=None, reason=None, coverage=None):
+                  *, factors=None, reason=None, coverage=None, automatic=False, activate=True):
     tasks = Tasks(store, cfg)
     roles = tasks.roles()
     data, role = task["data"], roles.get(task["data"].get("coluna"))
@@ -128,13 +147,14 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
             tasks.edit(data["id"], append=note, expected_revision=task["revision"])
         return dict(id=data["id"], fase=fase, coluna=data["coluna"], movida=False)
     target = _TARGET[fase]
+    held = automatic and tree.ticket(data, tree.index_of(store.list()))  # chamado: só registra
     from .calibration import start_fields, start_notice
     changes, unset = start_fields(factors, reason), []
     if changes and (fase != "inicio" or role not in ("entrada", "pronto")):
         raise ValueError("Registre os fatores na fase início, antes de começar a tarefa")
     if coverage and fase != "integrado":
         raise ValueError("Informe cobertura no fechamento da tarefa")
-    if fase == "integrado" and data.get("nivel") == "historia" and role != "concluido":
+    if fase == "integrado" and data.get("nivel") == "historia" and role != "concluido" and not held:
         open_children = [entry["data"] for entry in store.list()
                          if entry["data"].get("pai") == data["id"]
                          and roles.get(entry["data"]["coluna"]) not in ("concluido", "arquivado")]
@@ -145,16 +165,19 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
             if ("— " + entry) not in task["body"]:
                 tasks.edit(data["id"], append=entry, expected_revision=task["revision"])
             return dict(id=data["id"], fase=fase, coluna=data["coluna"], movida=False, aviso_filhas_abertas=warning)
-    if _RANK.get(role, 0) < _RANK[target] and role != "arquivado":
+    if _RANK.get(role, 0) < _RANK[target] and role != "arquivado" and not held:
+        if automatic and pr:
+            task = _pass_stages(tasks, task, role, target)
+            data = task["data"]
         changes["coluna"] = tasks.first_column(target)
     if fase == "revisao" and changes:
-        changes["proximo_passo"] = "Revisar e integrar o PR" if pr else "Revisar a implementação e abrir o PR"
+        changes["proximo_passo"] = REVIEW_STEP if pr else "Revisar a implementação e abrir o PR"
     if fase == "integrado":
         if coverage:
             changes["cobertura_estimativa"] = coverage
-        if role != "concluido":
+        if role != "concluido" and not held:
             unset = [k for k in ("proximo_passo", "aguardando") if k in data]
-        if relatorio and not (data.get("relatorio_conclusao") or "").strip() and not find_terms(relatorio, store.terms):
+        if relatorio and not held and not (data.get("relatorio_conclusao") or "").strip() and not find_terms(relatorio, store.terms):
             changes["relatorio_conclusao"] = relatorio
     note = registro or {"inicio": "Desenvolvimento iniciado%s." % (" na branch " + branch if branch else ""),
                         "revisao": "PR aberto: %s." % pr if pr else "Desenvolvimento concluído; aguardando revisão.",
@@ -167,7 +190,7 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
         updated = tasks.edit(data["id"], changes, unset, note, task["revision"])
         if warning := updated.get("aviso_cobertura"):
             result["aviso_cobertura"] = warning
-    if fase == "inicio":
+    if fase == "inicio" and activate:
         if notice := start_notice(store.get(data["id"])["data"]):
             result["aviso_estimativa"] = notice
         atomic_write(store.root / "local" / "ativa.json",
@@ -478,6 +501,7 @@ _CLOSES = re.compile(r"(?i)\bcloses:?\s+#([1-9][0-9]*)\b")
 
 
 def _closing_refs(repo, number):
+    """(issues encerradas, sabe), em que `sabe` diz que o GitHub respondeu e o PR é da branch padrão."""
     """Issues que o GitHub encerra com o PR. Fora da branch padrão, o merge não encerra nenhuma."""
     owner, name = repo.split("/")
     result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSING_ISSUES_QUERY,
@@ -485,9 +509,9 @@ def _closing_refs(repo, number):
     repository = (result.get("data") or {}).get("repository") or {}
     pull = repository.get("pullRequest") or {}
     if not pull or pull.get("baseRefName") != (repository.get("defaultBranchRef") or {}).get("name"):
-        return []
+        return [], False
     return ["%s#%d" % (item["repository"]["nameWithOwner"], item["number"])
-            for item in (pull.get("closingIssuesReferences") or {}).get("nodes") or [] if item]
+            for item in (pull.get("closingIssuesReferences") or {}).get("nodes") or [] if item], True
 
 
 def _branch_first(refs, branch_ref):
@@ -502,7 +526,9 @@ def _branch_first(refs, branch_ref):
 
 
 def merged_pr(cwd, number):
-    """Issues encerradas e relatório de um PR integrado; None se não integrado ou sem issue."""
+    """(issues, relatório, parcial) de um PR integrado; None se não integrado ou sem issue.
+
+    `parcial`: o PR entrou na branch padrão sem encerrar issue, e a da branch continua aberta (#918)."""
     if not repo_of(cwd):
         forge = gitea.repo_from_remote(_git(cwd, "remote", "get-url", "origin"))
         if forge and str(number).isdigit():
@@ -513,9 +539,12 @@ def merged_pr(cwd, number):
             body = info.get("body") or ""
             closed = [f"{origin}/{repository}/issues/{issue}" for line in _CLOSES_LINE.findall(body)
                       for issue in _CLOSES.findall(line)]
-            refs = _branch_first(closed, ref_from_branch(cwd, (info.get("head") or {}).get("ref")))
+            branch_ref = ref_from_branch(cwd, (info.get("head") or {}).get("ref"))
+            refs, base = _branch_first(closed, branch_ref), info.get("base") or {}
+            default = base.get("ref") and base["ref"] == (base.get("repo") or {}).get("default_branch")
+            partial = bool(default and branch_ref and not closed and (gitea.issue(branch_ref) or {}).get("state") != "closed")
             report = dict(number=number, url=info.get("html_url"), title=info.get("title"), body=body)
-            return (refs, _report_from_pr(report)) if refs and report["url"] and report["title"] else None
+            return (refs, _report_from_pr(report), partial) if refs and report["url"] and report["title"] else None
     try:
         result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,url,number,title,body"],
                                 cwd=str(cwd), capture_output=True, text=True, timeout=20)
@@ -526,16 +555,70 @@ def merged_pr(cwd, number):
     info = json.loads(result.stdout)
     if info.get("state") != "MERGED":
         return None
-    refs = _branch_first(_closing_refs(repo_of(cwd), info["number"]), ref_from_branch(cwd, info.get("headRefName")))
-    return (refs, _report_from_pr(info)) if refs else None
+    closed, known = _closing_refs(repo_of(cwd), info["number"])
+    branch_ref = ref_from_branch(cwd, info.get("headRefName"))
+    refs = _branch_first(closed, branch_ref)
+    partial = bool(known and branch_ref and not closed and _issue_state(branch_ref) != "CLOSED")
+    return (refs, _report_from_pr(info), partial) if refs else None
 
 
-def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None):
-    """Conclui a tarefa de cada issue encerrada pelo PR; registro e cobertura valem só para a principal."""
+def _issue_state(ref):
+    repo, number = ref.rsplit("#", 1)
+    return (_gh_json(["issue", "view", number, "-R", repo, "--json", "state"]) or {}).get("state")
+
+
+WAIT_STEP = 30  # segundos entre as consultas de um merge automático
+
+
+def _register_partial(store, cfg, ref, pr):
+    """PR que entregou só uma parte: fica no histórico, e a coluna não muda."""
+    task = find(store, ref)
+    if task is None:
+        return dict(id=None, ref=ref)
+    note = "Entrega parcial: PR %s integrado sem encerrar a issue." % pr
+    if ("— " + note) not in task["body"]:
+        stale = task["data"].get("proximo_passo") == REVIEW_STEP
+        Tasks(store, cfg).edit(task["data"]["id"], dict(proximo_passo="Continuar a issue: falta o que o PR %s não entregou" % pr)
+                               if stale else None, append=note, expected_revision=task["revision"])
+    return dict(id=task["data"]["id"], fase="integrado", coluna=task["data"]["coluna"], movida=False, ref=ref,
+                motivo="PR não encerra a issue, que continua aberta")
+
+
+def opened_pr(store, cfg, url):
+    """PR aberto: leva para validação o card de cada issue que ele vai encerrar, além do da branch."""
+    if match := _PR_URL.fullmatch(url):
+        refs = _closing_refs(match[1], int(match[2]))[0]
+    elif match := _GITEA_PR_URL.fullmatch(url):
+        info = gitea.request(match[1], f"/repos/{match[2]}/pulls/{match[3]}") or {}
+        refs = [f"{match[1]}/{match[2]}/issues/{issue}" for line in _CLOSES_LINE.findall(info.get("body") or "")
+                for issue in _CLOSES.findall(line)]
+    else:
+        refs = []
+    moved = []
+    for ref in refs:
+        task = find(store, ref)
+        if task and Tasks(store, cfg).roles().get(task["data"]["coluna"]) not in ("concluido", "arquivado"):
+            try:
+                moved.append(_advance_task(store, cfg, task, "revisao", pr=url, automatic=True)["id"])
+            except (ValueError, FileNotFoundError):  # inclui Conflict: uma falha não impede as outras
+                continue
+    return moved
+
+
+def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, sleep=time.sleep):
+    """Conclui a tarefa de cada issue encerrada pelo PR; registro e cobertura valem só para a principal.
+
+    `wait`: segundos para esperar o merge automático, que sai depois dos checks."""
     merged = merged_pr(cwd, number)
+    while not merged and wait > 0:
+        sleep(WAIT_STEP)
+        wait -= WAIT_STEP
+        merged = merged_pr(cwd, number)
     if not merged:
         return dict(id=None, motivo="PR não integrado ou sem issue vinculada")
-    refs, report = merged
+    refs, report, partial = merged
+    if partial:
+        return _register_partial(store, cfg, refs[0], "#%s" % number)
     pr, cache, found, results = "#%s" % number, {}, {}, {}
     for ref in refs:
         task = find(store, ref, cache=cache)
@@ -555,7 +638,7 @@ def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None):
             continue
         try:
             results[ref] = dict(_advance_task(store, cfg, task, "integrado", registro if main else None, pr,
-                                              relatorio=report, coverage=coverage if main else None), ref=ref)
+                                              relatorio=report, coverage=coverage if main else None, automatic=True), ref=ref)
         except (ValueError, FileNotFoundError) as error:  # uma falha não impede as outras
             results[ref] = dict(kept, motivo=str(error))
             failure = error if main else failure
@@ -602,75 +685,137 @@ def _latest_merged_pr(ref):
     return max((pr for pr in prs if pr and pr.get("mergedAt")), key=lambda pr: pr["mergedAt"], default=None)
 
 
-_CLOSED_ISSUES_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){%s}}"""
-_CLOSED_ISSUE_FIELD = ("i%d:issue(number:%d){state closedByPullRequestsReferences(last:20,includeClosedPrs:true)"
-                       "{nodes{number url title body mergedAt}}}")
+_ISSUES_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){%s}}"""
+_PR_FIELDS = "{nodes{number url title body state createdAt mergedAt}}"
+# `bN` acha a branch `N-...` e os PRs dela, mesmo quando o PR não declara encerrar a issue.
+_ISSUE_FIELD = ("i%d:issue(number:%d){state closedByPullRequestsReferences(last:20,includeClosedPrs:true)" + _PR_FIELDS + "} "
+                'b%d:refs(refPrefix:"refs/heads/",query:"%d-",first:10){nodes{name associatedPullRequests(first:10)' + _PR_FIELDS + "}}")
 _ISSUES_PER_QUERY = 25
 
 
-def _closed_by_pr(refs):
-    """Último PR integrado de cada issue fechada, com uma consulta por repositório do GitHub."""
-    found, groups = {}, {}
+def _nodes(value):
+    return [item for item in (value or {}).get("nodes") or [] if item]
+
+
+def _issue_facts(number, issue, refs):
+    """O que já aconteceu com a issue: PR integrado que a encerrou, PR aberto e branch ainda sem merge."""
+    prs, branch = _nodes(issue.get("closedByPullRequestsReferences")), None
+    merged = [pr for pr in prs if pr.get("mergedAt")] if issue.get("state") == "CLOSED" else []
+    for item in _nodes(refs):
+        if not item["name"].startswith("%d-" % number):
+            continue
+        own = _nodes(item.get("associatedPullRequests"))
+        if not any(pr.get("mergedAt") for pr in own):  # branch entregue e não apagada não é trabalho novo
+            branch = item["name"]
+        prs += own
+    waiting = [pr for pr in prs if pr.get("state") == "OPEN"] if issue.get("state") == "OPEN" else []
+    return dict(merged=max(merged, key=lambda pr: pr["mergedAt"], default=None),
+                open=max(waiting, key=lambda pr: pr["createdAt"], default=None), branch=branch)
+
+
+def _gitea_facts(ref, pulls):
+    """No Gitea, a branch sem PR fica com o hook: a listagem não diz se ela já foi entregue."""
+    origin, repository, number = gitea.parse_issue(ref)
+    state = (gitea.issue(ref) or {}).get("state")
+    if state == "closed":
+        return dict(merged=_latest_merged_pr(ref))
+    if state != "open":
+        return {}
+    key = origin, repository
+    if key not in pulls:
+        pulls[key] = gitea.open_pulls(origin, repository)
+    own = [pull for pull in pulls[key] if gitea.pull_of(pull, number)]
+    last = max(own, key=lambda pull: pull["created_at"], default=None)
+    return dict(open=last and dict(url=last["html_url"], createdAt=last["created_at"]))
+
+
+def _facts(refs):
+    """Situação de cada issue, com uma consulta por repositório do GitHub."""
+    found, groups, pulls = {}, {}, {}
     for ref in refs:
         if match := _ISSUE_REF.fullmatch(ref):
             groups.setdefault(identity(match[1]), set()).add(int(match[2]))
-        elif (gitea.issue(ref) or {}).get("state") == "closed":
-            found[identity(ref)] = _latest_merged_pr(ref)
+        elif gitea.parse_issue(ref):
+            found[identity(ref)] = _gitea_facts(ref, pulls)
     for repo, numbers in groups.items():
         owner, name = repo.split("/")
         numbers = sorted(numbers)
         for start in range(0, len(numbers), _ISSUES_PER_QUERY):
-            fields = " ".join(_CLOSED_ISSUE_FIELD % (n, n) for n in numbers[start:start + _ISSUES_PER_QUERY])
+            batch = numbers[start:start + _ISSUES_PER_QUERY]
             # Issue removida ou transferida vem nula, com erro, sem invalidar as outras.
-            result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSED_ISSUES_QUERY % fields,
+            result = _gh_json(["api", "graphql", "-f", "query=" + _ISSUES_QUERY % " ".join(_ISSUE_FIELD % ((n,) * 4) for n in batch),
                                "-f", "o=" + owner, "-f", "r=" + name], timeout=20, partial=True)
-            issues = ((result or {}).get("data") or {}).get("repository") or {}
-            for alias, issue in issues.items():
-                if not issue:
-                    continue
-                prs = (issue.get("closedByPullRequestsReferences") or {}).get("nodes") or []
-                merged = [pr for pr in prs if pr and pr.get("mergedAt")]
-                if issue.get("state") == "CLOSED" and merged:
-                    found["%s#%s" % (repo, alias[1:])] = max(merged, key=lambda pr: pr["mergedAt"])
+            answer = ((result or {}).get("data") or {}).get("repository") or {}
+            for number in batch:
+                if issue := answer.get("i%d" % number):
+                    found["%s#%d" % (repo, number)] = _issue_facts(number, issue, answer.get("b%d" % number))
     return found
 
 
-def _reconcile_open(store, cfg):
-    """Conclui a tarefa ainda em entrada ou andamento cujo merge o hook não viu (#808).
+def _last_choices(store, roles):
+    """{tarefa: instante} do último movimento da pessoa no quadro ou do último retorno da validação ou do Concluído:
+    a conciliação só age por fato posterior. Devolve também as tarefas que já saíram do Concluído."""
+    moments, reopened = {}, set()
+    for event in events.read_all(store.root):
+        if event.get("acao") != "mover":
+            continue
+        before, after = roles.get(event.get("de")), roles.get(event.get("para"))
+        if before == "concluido":
+            reopened.add(event.get("tarefa"))
+        if before == "concluido" or (before == "validacao" and after in ("entrada", "pronto", "ativo")) or event.get("origem") == "quadro":
+            moment = _instant(event["ts"])
+            moments[event.get("tarefa")] = max(moment, moments.get(event.get("tarefa"), moment))
+    return moments, reopened
 
-    Todas as issues dela precisam estar fechadas por PR integrado depois da criação do card. A que já foi
-    concluída e voltou é retrabalho: fica com a pessoa.
+
+def _reconcile_open(store, cfg):
+    """Move a tarefa em entrada ou andamento cuja branch, PR ou merge o hook não viu (#808, #918).
+
+    Para concluir, todas as issues dela precisam estar fechadas por PR integrado depois da criação do card. A que
+    já foi concluída e voltou é retrabalho: só um PR novo a move.
     """
     roles = {column["id"]: column["papel"] for column in store.columns()}
-    waiting = [task for task in store.list()
+    cards = store.list()
+    index = tree.index_of(cards)
+    waiting = [task for task in cards
                if roles.get(task["data"].get("coluna")) in ("entrada", "pronto", "ativo") and task["data"].get("issue")
                and task["data"].get("tipo") != "pergunta" and task["data"].get("nivel") != "epico"
-               and int(task["data"].get("rodada") or 1) == 1 and not task["data"].get("relatorio_conclusao")
-               and "— Integrado no PR" not in task["body"]]
+               and not tree.ticket(task["data"], index)]
     if not waiting:
         return False
-    merged = _closed_by_pr({ref for task in waiting for ref in task["data"]["issue"]})
-    ready = []
-    for task in waiting:
-        prs = [merged.get(identity(ref)) for ref in task["data"]["issue"]]
-        last = max(prs, key=lambda pr: _instant(pr["mergedAt"])) if all(prs) else None
-        if last and _instant(last["mergedAt"]) > _instant(task["data"]["criada"]):
-            ready.append((task, last))
-    if not ready:
-        return False
-    completed = {column for column, role in roles.items() if role == "concluido"}
-    reopened = {event.get("tarefa") for event in events.read_all(store.root)
-                if event.get("acao") == "mover" and event.get("de") in completed}
+    facts = _facts({ref for task in waiting for ref in task["data"]["issue"]})
+    chosen, reopened = _last_choices(store, roles)
     updated = False
-    for task, info in ready:
-        if task["data"]["id"] in reopened:
+    for task in waiting:
+        data, own = task["data"], [facts.get(identity(ref)) or {} for ref in task["data"]["issue"]]
+        step = _missed_step(task, own, roles[data["coluna"]], chosen.get(data["id"]), data["id"] in reopened)
+        if not step:
             continue
         try:
-            _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info))
+            _advance_task(store, cfg, task, automatic=True, **step)
             updated = True
         except (ValueError, FileNotFoundError):  # inclui Conflict: outra operação mudou a tarefa
             continue
     return updated
+
+
+def _missed_step(task, facts, role, chosen, reopened):
+    """Argumentos da fase que falta registrar; None quando o card já reflete os fatos."""
+    data, body = task["data"], task["body"]
+    merged = [item.get("merged") for item in facts]
+    if all(merged):
+        last = max(merged, key=lambda pr: _instant(pr["mergedAt"]))
+        if (_instant(last["mergedAt"]) > max(_instant(data["criada"]), chosen or _instant(data["criada"])) and not reopened
+                and not data.get("relatorio_conclusao") and "— Integrado no PR" not in body):
+            return dict(fase="integrado", pr="#%s" % last["number"], relatorio=_report_from_pr(last))
+        return None
+    for pr in [item["open"] for item in facts if item.get("open")]:
+        if "PR aberto: %s." % pr["url"] not in body and (not chosen or _instant(pr["createdAt"]) > chosen):
+            return dict(fase="revisao", pr=pr["url"])
+    branch = next((item["branch"] for item in facts if item.get("branch")), None)
+    if branch and role in ("entrada", "pronto") and not chosen and "Desenvolvimento iniciado" not in body:
+        return dict(fase="inicio", branch=branch, activate=False)
+    return None
 
 
 def _instant(value):
@@ -681,16 +826,20 @@ def _instant(value):
 def reconcile_merges(store, cfg):
     """Conclui tarefas cujo PR vinculado já fechou a issue, quando o aviso do merge não chegou."""
     updated = _reconcile_open(store, cfg)
-    for task in store.list():
+    cards = store.list()
+    index = tree.index_of(cards)
+    for task in cards:
         data = task["data"]
-        if data.get("coluna") != "testes" or data.get("tipo") == "pergunta" or data.get("nivel") == "epico":
+        if data.get("coluna") != "testes" or data.get("tipo") == "pergunta" or data.get("nivel") == "epico" \
+                or tree.ticket(data, index):
             continue
         for ref in data.get("issue", []):
             info = _latest_merged_pr(ref)
             if not info:
                 continue
             try:
-                _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info))
+                _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info),
+                              automatic=True)
             except (Conflict, FileNotFoundError):
                 break  # Outra operação alterou ou removeu a tarefa durante a consulta.
             updated = True

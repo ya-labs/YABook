@@ -21,6 +21,14 @@ de contexto e quando `task review` apontar contexto ausente ou antigo.
 - Conclua épicos pelo quadro ou CLI. Merge registra a integração, preservando
   sua coluna. História com filhas abertas continua aberta no merge. Histórias
   e tarefas com branch ou PR vinculado exigem merge antes da conclusão.
+- Com issue e PR, o sistema move o card: branch, Em andamento; PR aberto, Testes;
+  merge, Concluído; o que o agente devolve da validação, Ajustes. Não mova à mão.
+  Branch e PR feitos fora da conversa entram na conferência do início da conversa
+  e do fim do turno, a cada cinco minutos. O movimento da pessoa no quadro fica.
+- Chamado (`demanda` no card ou acima dele) e trabalho sem código seguem com o
+  agente: branch, PR e merge só entram no histórico do chamado.
+- PR na branch padrão sem `Closes` da issue da branch é entrega parcial: fica no
+  histórico, e o card e a issue continuam abertos.
 
 ## Quando o épico precisa de contexto
 
