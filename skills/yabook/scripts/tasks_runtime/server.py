@@ -27,7 +27,7 @@ SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
 POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
-WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes")
+WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
@@ -213,6 +213,11 @@ class Board:
                              informado=round(sum(informed.values()), 6), informado_com_horario=round(len(timed) / 60, 6),
                              acumulado=round(sum(hours.values()), 6), tarefas=entries))
         return dict(inicio=monday.isoformat(), dias=days)
+
+    def plan(self):
+        """Plano de hoje e limite semanal de uso, no topo da Semana (#927)."""
+        from . import plan
+        return plan.overview(self.store, today().isoformat())
 
     def history(self, limit=200):
         entries = events.read_all(self.store.root, months=2)
@@ -409,6 +414,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, self.board.sheet(query.get("data"), query.get("semana") == "1"))
             if url.path == "/api/semana":
                 return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
+            if url.path == "/api/plano":
+                return self._send(HTTPStatus.OK, self.board.plan())
             if url.path == "/api/estimativa":
                 from . import calibration, estimate
                 result = estimate.compare(self.board.store)

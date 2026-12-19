@@ -133,6 +133,15 @@ def build_parser():
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
+    plan = sub.add_parser("plano", help="Plano do dia e limite semanal de uso, no topo da tela Semana")
+    plan.add_argument("acao", nargs="?", choices=["mostrar", "dia", "uso"], default="mostrar")
+    plan.add_argument("--data", help="Dia do plano; padrão hoje")
+    plan.add_argument("--item", action="append", help="Card (id ou @n), até três; substitui os itens do dia")
+    plan.add_argument("--parada", help="Ponto de parada do dia")
+    plan.add_argument("--limpar", action="store_true", help="Esvazia o dia antes de gravar")
+    plan.add_argument("--provedor", choices=["claude", "codex"])
+    plan.add_argument("--usado", type=float, help="Percentual usado do limite semanal")
+    plan.add_argument("--renova", help="Renovação semanal: AAAA-MM-DD HH:MM, no fuso desta máquina")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
     agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "achados", "triar",
                                         "concluir", "retomar"])
@@ -583,6 +592,16 @@ def run(args):
         return dict(maquina=machine, lembretes=sorted(items, key=lambda item: item["criado"]),
                     nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)],
                     nao_entregues=[item["id"] for item in items if not item["exibido"] and not item["concluido"]])
+    if args.command == "plano":
+        from tasks_runtime import plan
+        from tasks_runtime.commands import parse_date, today
+        machine = cfg.get("machine")
+        if args.acao == "uso":
+            return plan.record_usage(store, machine, args.provedor, args.usado, args.renova)
+        day = parse_date(args.data) if args.data else today().isoformat()
+        if args.acao == "dia":
+            return plan.set_day(store, machine, day, args.item, args.parada, args.limpar)
+        return plan.overview(store, day)
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]
@@ -873,6 +892,7 @@ def main(argv=None):
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):

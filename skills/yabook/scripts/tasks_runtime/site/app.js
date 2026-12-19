@@ -3434,13 +3434,15 @@ const VIEWS = {
     icone: "semana",
     async render(estado) {
       const ref = app.semana || estado.hoje;
-      const [week, sheetWeek] = await Promise.all([api("/api/semana?data=" + ref), api("/api/ficha?semana=1&data=" + ref)]);
+      const [week, sheetWeek, plan] = await Promise.all([api("/api/semana?data=" + ref), api("/api/ficha?semana=1&data=" + ref),
+        SNAPSHOT ? null : api("/api/plano").catch(() => null)]);  // falha no plano não derruba a Semana
       const withTime = (day) => day.horas + (day.informado_com_horario || 0);
       const hasTimed = week.dias.some((day) => day.informado_com_horario > 0);
       const total = week.dias.reduce((sum, day) => sum + withTime(day), 0);
       const accumulated = week.dias.reduce((sum, d) => sum + (d.acumulado ?? d.horas), 0);
       const peak = Math.max(1, ...week.dias.map(withTime));
       return h("section", {},
+        plan ? weekPlan(plan) : null,
         dayNav("semana", ref, 7, `Semana de ${fmtDate(week.inicio)}`),
         // Resumo e rateio lado a lado, antes dos dias: o total e a divisão por código ficam juntos.
         h("div", { class: "semana-resumo" },
@@ -4071,6 +4073,30 @@ function hours(value) {
 
 function weekday(iso) {
   return ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(iso + "T12:00:00").getDay()];
+}
+
+// Topo da Semana (#927): plano de hoje e quanto resta do limite semanal de cada provedor.
+function usageText(item) {
+  if (item.estado === "sem_dados") return "sem dados";
+  if (item.estado === "renovado" || Date.parse(item.renova) <= Date.now()) return "renovou; sem leitura nova";
+  return `resta ${String(item.resta).replace(".", ",")}%`;
+}
+
+function weekPlan(plan) {
+  const day = plan.dia;
+  const names = { claude: "Claude", codex: "Codex" };
+  return h("div", { class: "semana-plano" },
+    h("section", { class: "plano-hoje" }, h("h2", {}, `Hoje · ${weekday(plan.data)} ${fmtDate(plan.data)}`),
+      day?.itens.length ? h("ol", {}, day.itens.map((item) => h("li", { class: item.concluido ? "feito" : null },
+        h("button", { class: "link", type: "button", onclick: () => openTask(item.id) },
+          `${item.numero ? "@" + item.numero + " " : ""}${item.titulo}`), item.concluido ? " · concluído" : null)))
+        : h("p", { class: "vazio" }, "Nada planejado. Peça ao agente, na conversa, para planejar o dia."),
+      day?.parada ? h("p", { class: "plano-parada" }, h("strong", {}, "Parar em: "), day.parada) : null),
+    h("section", { class: "plano-uso" }, h("h2", {}, "Limite semanal de uso"),
+      h("ul", {}, plan.uso.map((item) => h("li", {}, h("span", {}, names[item.provedor]), h("strong", {}, usageText(item)),
+        item.estado === "sem_dados" ? null : h("span", { class: "vazio" },
+          item.estado === "atual" && Date.parse(item.renova) > Date.now() ? `renova ${weekday(item.renova.slice(0, 10))} ${when(item.renova)} · ` : null,
+          "lido ", h("span", { "data-agente-ts": item.lido, title: when(item.lido) }, agentAgo(item.lido, Date.now()))))))));
 }
 
 function shiftDate(iso, days) {
