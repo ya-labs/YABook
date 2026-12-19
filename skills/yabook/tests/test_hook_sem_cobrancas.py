@@ -26,6 +26,32 @@ class OwnPromptTest(unittest.TestCase):
             self.assertEqual(hook.own_prompt(text), "", text)
             self.assertFalse(hook.needs_memory(text), text)
 
+    def test_editor_and_browser_text_is_not_the_request(self):
+        # #750: a busca parte do que a pessoa escreveu, não do arquivo aberto, da seleção nem das instruções do navegador.
+        editor = "<ide_opened_file>The user opened C:\\repo\\Cowork.md in the IDE.</ide_opened_file>\nvalida o commit"
+        selection = "<ide_selection>The user selected lines 1 to 9 from autor.py:\nautor do commit</ide_selection>\nexplica isso"
+        browser = "revisa a página\n<browser_instruction>Use Claude in Chrome tools. Cowork.</browser_instruction>"
+        self.assertEqual(hook.own_prompt(editor), "valida o commit")
+        self.assertEqual(hook.own_prompt(selection), "explica isso")
+        self.assertEqual(hook.own_prompt(browser), "revisa a página")
+        self.assertEqual(hook.own_prompt("<ide_opened_file>x</ide_opened_file>"), "")
+        self.assertFalse(hook.needs_memory("<ide_opened_file>Cowork autor commit</ide_opened_file> sim"))
+        quoted = "o editor manda `<ide_opened_file>x</ide_opened_file>` antes"  # citação no meio da linha
+        self.assertEqual(hook.own_prompt(quoted), quoted)
+        unclosed = "<ide_selection>sem fechamento\nvalida"
+        self.assertEqual(hook.own_prompt(unclosed), unclosed)
+
+    def test_search_uses_only_the_request_not_the_editor_text(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, YABOOK_CONFIG=tmp + "/config.json", YABOOK_STATE=tmp + "/s",
+                                                              YABOOK_QUEUE=tmp + "/q"), \
+                patch.object(hook, "git", return_value=""):
+            hook.write_json(hook.config_path(), {"memory_root": tmp})
+            empty = {"knowledge": [], "topics": [], "already_delivered": 0}
+            with patch("memory_runtime.retrieval.retrieve", return_value=empty) as retrieve:
+                hook.run(dict(session_id="s1", cwd=tmp, hook_event_name="UserPromptSubmit",
+                              prompt="<ide_opened_file>The user opened Cowork.md</ide_opened_file>\nchecklist do supervisor não chega"))
+            self.assertEqual(retrieve.call_args.args[1], "checklist do supervisor não chega")
+
     def test_person_text_mixed_with_a_notice_is_kept(self):
         self.assertEqual(hook.own_prompt("tokens voltaram\n" + AGENT), "tokens voltaram")
         self.assertEqual(hook.own_prompt(SYSTEM + "\n" + SUBAGENT + "\ncorrija o relatório"), "corrija o relatório")

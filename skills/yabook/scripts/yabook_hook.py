@@ -253,11 +253,17 @@ AUTOMATIC = re.compile(
     r"|^(?:<system-reminder>\s*)?\[SYSTEM NOTIFICATION\b.*?(?:</system-reminder>|\Z)", re.S | re.M)
 
 
+# Texto que o editor (arquivo aberto, seleção) e o navegador (instruções) põem na mensagem: em 27% das pistas do estudo
+# de 18/12/2026 a busca partiu dele, e não do pedido (#750). Só bloco fechado no começo da linha; citação no meio
+# da linha continua sendo da pessoa. As mesmas marcas o Tasks já separa ao ler conversas.
+HOST_CONTEXT = re.compile(r"^[ \t]*<(ide_opened_file|ide_selection|browser_instruction)\b[^>]*>.*?</\1>[ \t]*", re.S | re.M)
+
+
 def own_prompt(prompt):
-    """Só o que a pessoa escreveu: sem os avisos que o app põe antes (#779) nem avisos automáticos (#841).
-    Mensagem só de avisos fica vazia."""
+    """Só o que a pessoa escreveu: sem os avisos que o app põe antes (#779), avisos automáticos (#841) nem o
+    texto do editor e do navegador (#750). Mensagem só de avisos fica vazia."""
     own = re.sub(r"^(?:" + HOST_NOTICE + r")+\s*", "", prompt or "", flags=re.S)
-    return AUTOMATIC.sub("", own).strip()
+    return HOST_CONTEXT.sub("", AUTOMATIC.sub("", own)).strip()
 
 
 def task_asks(prompt):
