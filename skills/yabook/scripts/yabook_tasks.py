@@ -151,6 +151,18 @@ def build_parser():
     plan.add_argument("--renova-5h", help="Renovação do limite de 5 horas: AAAA-MM-DD HH:MM")
     plan.add_argument("--desenvolver", type=float, help="Limite de desenvolvimento, em percentual usado")
     plan.add_argument("--maximo", type=float, help="Limite máximo, em percentual usado")
+    usage = sub.add_parser("uso", help="Uso das contas do Claude: estimativa, leitura real, meta do dia e ordem de uso")
+    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "conta", "leitura", "calibrar", "erro"])
+    usage.add_argument("--conta", help="Nome da conta; em `conta`, nomeia a que está conectada")
+    usage.add_argument("--id", dest="identidade", help="Identificador mostrado em sem_nome, para nomear outra conta")
+    order = usage.add_mutually_exclusive_group()
+    order.add_argument("--reserva", dest="reserva", action="store_true", default=None, help="Conta maior, usada por último, com meta do dia")
+    order.add_argument("--primeiro", dest="reserva", action="store_false", help="Conta gasta primeiro, até 100%%")
+    usage.add_argument("--usado", type=float, help="Percentual usado da semana; sem ele, guarda só a renovação")
+    usage.add_argument("--renova", help="Renovação da semana: AAAA-MM-DD HH:MM, no fuso desta máquina")
+    usage.add_argument("--usado-5h", type=float, help="Percentual usado do limite de 5 horas")
+    usage.add_argument("--renova-5h", help="Renovação do limite de 5 horas: AAAA-MM-DD HH:MM")
+    usage.add_argument("--dias", type=int, default=7, help="Período de `erro`")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
     agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "achados", "triar",
                                         "concluir", "retomar"])
@@ -350,6 +362,7 @@ def build_parser():
     flow.add_argument("--fase", choices=["inicio", "revisao", "integrado"])
     flow.add_argument("--registro", help="Texto do registro; padrão conforme a fase")
     flow.add_argument("--pr", help="Número ou URL do PR")
+    flow.add_argument("--aguardar-merge", type=int, default=0, metavar="SEGUNDOS", help="Com --pr, espera o merge automático")
     flow.add_argument("--repo-dir", default=os.getcwd(), help="Checkout usado para branch, remoto e gh")
     flow.add_argument("--size-da-issue", action="store_true", help="Copia o Size da issue no Project para a tarefa")
     flow.add_argument("--criar", action="store_true", help="Garante a tarefa da issue. Sem fase, cria no Backlog sem ativar")
@@ -621,6 +634,16 @@ def run(args):
                                    parse_date(args.para) if args.para else None)
         from tasks_runtime.server import Board
         return Board(store, cfg).plan(day)
+    if args.command == "uso":
+        from tasks_runtime import accounts
+        machine = cfg.get("machine")
+        if args.acao == "conta":
+            return accounts.name_account(store, machine, args.conta, args.identidade, args.reserva)
+        if args.acao == "leitura":
+            return accounts.record_reading(store, machine, args.conta, args.usado, args.renova, args.usado_5h, args.renova_5h)
+        if args.acao == "calibrar":
+            return accounts.calibrate_history(store, machine)
+        return accounts.errors(store, machine, args.dias) if args.acao == "erro" else accounts.overview(store, machine)
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]
@@ -836,7 +859,8 @@ def run(args):
                                     or args.size_da_issue or (args.criar and not args.fase)):
             raise ValueError("Informe a cobertura no fechamento da tarefa")
         if args.pr and not args.fase:  # PR integrado: confere no GitHub antes de concluir
-            return issueflow.conclude_pr(store, cfg, args.repo_dir, args.pr, args.registro, args.cobertura_size)
+            return issueflow.conclude_pr(store, cfg, args.repo_dir, args.pr, args.registro, args.cobertura_size,
+                                         wait=args.aguardar_merge)
         ref = args.ref or issueflow.ref_from_branch(args.repo_dir)
         if args.gitea_estado or args.gitea_size:
             from tasks_runtime import gitea
@@ -912,6 +936,7 @@ def main(argv=None):
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
+    links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):

@@ -2191,6 +2191,33 @@ async function openChat(chat, button) {
   }
 }
 
+// Uso das contas do Claude (#815): real ou estimado, idade da leitura, renovação e meta do dia da reserva.
+function usageCard(account, connected) {
+  const share = (value) => String(Math.round(value)) + "%";
+  const known = account.estado !== "sem_dados";
+  const short = account.curta;
+  return h("li", { class: "caixa uso-conta" },
+    h("div", { class: "agente-item-topo" }, h("strong", {}, account.nome),
+      account.usar_agora ? h("span", { class: "selo cor-green" }, "usar agora") : null,
+      account.reserva ? h("span", { class: "selo neutro" }, "reserva") : null,
+      connected ? h("span", { class: "selo neutro" }, "conectada") : null),
+    h("p", {}, known ? `${share(account.usado)} da semana · ${account.estado}` : "Sem dados"),
+    known ? h("div", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, account.usado)}%` })) : null,
+    account.meta ? h("p", {}, `Hoje: ${share(account.meta.usado_hoje)} de ${share(account.meta.pontos)} da meta`) : null,
+    h("p", { class: "vazio" }, short ? `5 horas: ${share(short.usado)}, lido ${agentAgo(short.lido)}` : "5 horas: sem dados"),
+    h("p", { class: "vazio" }, [
+      account.renova ? `Renova ${new Date(account.renova).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${account.renova_aproximada ? " (aproximado)" : ""}` : "Renovação desconhecida",
+      account.lido ? `leitura real ${agentAgo(account.lido)}` : known ? "sem leitura real depois da renovação" : null,
+      account.sem_calibragem ? "gasto novo ainda sem calibração" : null].filter(Boolean).join(" · ")));
+}
+
+function usagePanel(data) {
+  const unnamed = data.sem_nome?.length || 0;
+  return h("section", { "aria-label": "Uso das contas do Claude" },
+    h("ul", { class: "uso-contas" }, (data.contas || []).map((account) => usageCard(account, account.conta === data.conectada))),
+    unnamed ? h("p", { class: "vazio" }, `${unnamed} conta(s) sem nome nesta leitura: peça ao agente para nomear com task uso conta.`) : null);
+}
+
 // Recorte da visão Agentes (#739), pela frente do agente: Trabalho, Pessoal, Tudo ou épicos escolhidos.
 const AGENT_SCOPES = [["trabalho", "Trabalho"], ["pessoal", "Pessoal"], ["tudo", "Tudo"], ["epicos", "Épicos"]];
 
@@ -2899,10 +2926,14 @@ function searchBoard(value) {
   render();
 }
 
+// Endereços do repositório do YABook tratados como um só; a lista é a de repo_identity.py.
+const YABOOK_ADDRESSES = ["ya-labs/YABook", "nicolasmacardoso/YABook"].map((address) => address.toLowerCase());
+
 function taskRepositories(task) {
   return (task.issue || []).flatMap((ref) => {
     const issue = issueRef({ issue: [ref] });
-    return issue?.url ? [issue.repository.toLowerCase()] : [];
+    const repository = issue?.url && issue.repository.toLowerCase();
+    return repository ? [YABOOK_ADDRESSES.includes(repository) ? YABOOK_ADDRESSES[0] : repository] : [];
   });
 }
 
@@ -3296,10 +3327,11 @@ const VIEWS = {
         app.agentesRecorteRegistrado = recorte;
         postAgent({ acao: "lista", recorte }).catch(() => {});
       }
+      const usage = await api("/api/uso").then(usagePanel, () => null);  // sem a leitura, a lista continua
       const rows = filterAgents(data.agentes || [], recorte, agentScopeEpics());
       app.contagem = rows.length;
-      if (!rows.length) return emptyState("Nenhum agente neste recorte", "Os agentes aparecem aqui quando um chat trabalha numa tarefa.");
-      return h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item" },
+      if (!rows.length) return h("div", {}, usage, emptyState("Nenhum agente neste recorte", "Os agentes aparecem aqui quando um chat trabalha numa tarefa."));
+      return h("div", {}, usage, h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item" },
         h("div", { class: "agente-item-topo" },
           h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
             onclick: () => openAgent(agent.chave, "lista") }, agent.referencia),
@@ -3309,7 +3341,7 @@ const VIEWS = {
           agent.frente?.pessoal ? h("span", { class: "selo cor-pink" }, "pessoal") : null),
         h("p", {}, agent.frente ? h("button", { class: "link", type: "button", onclick: () => openTask(agent.frente.id) },
           (agent.frente.numero ? `@${agent.frente.numero} ` : "") + (agent.frente.titulo || agent.frente.id)) : h("span", { class: "vazio" }, "Sem frente")),
-        h("p", { class: "vazio" }, `${agent.achados_pendentes} achado(s) pendente(s) · ${agent.lembretes_aguardando} lembrete(s) aguardando entrega`))));
+        h("p", { class: "vazio" }, `${agent.achados_pendentes} achado(s) pendente(s) · ${agent.lembretes_aguardando} lembrete(s) aguardando entrega`)))));
     },
   },
   conversas: {

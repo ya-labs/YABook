@@ -150,7 +150,8 @@ def _cycle(date, today, weekday):
 
 
 def _cycle_weekday(entries):
-    renewals = [rounds._moment(e.get("renova")) for e in entries if e.get("tipo") == "uso" and e.get("conta") == CYCLE_ACCOUNT]
+    renewals = [rounds._moment(e.get("renova")) for e in entries
+                if e.get("tipo") == "uso" and e.get("conta") == CYCLE_ACCOUNT and not e.get("aproximada")]
     last = next((moment for moment in reversed(renewals) if moment), None)
     return last.astimezone().weekday() if last else CYCLE_WEEKDAY
 

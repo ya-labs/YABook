@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { acquire } = require('../lib/update-lock');
-const { updateExtension } = require('../lib/extension-host-updater');
+const { updateExtension, ADDRESSES } = require('../lib/extension-host-updater');
 
 function release(version) {
   const bytes = Buffer.from(version);
@@ -25,6 +25,7 @@ test('baixa releases verificadas, preserva backup e confirma versão instalada',
   const calls = [];
   const run = async (exe, args, options) => {
     calls.push([exe, args, options]);
+    if (exe === 'gh' && args[0] === 'api' && args[2].startsWith(`repos/${ADDRESSES[0]}/`)) throw Object.assign(new Error('falhou'), { stderr: 'HTTP 404' });
     if (exe === 'gh' && args[0] === 'api') return { stdout: JSON.stringify([release('0.8.0'), release('0.9.0')]) };
     if (exe === 'gh' && args[0] === 'release') {
       const name = args[args.indexOf('-p') + 1];
@@ -51,6 +52,7 @@ test('baixa releases verificadas, preserva backup e confirma versão instalada',
   assert.equal(calls.filter(([, args]) => args.includes('--install-extension')).length, 1);
   assert.equal(calls.find(([, args]) => args.includes('--install-extension'))[2].timeout, undefined);
   assert.equal(calls.find(([exe]) => exe === 'gh')[2].timeout, 120000);
+  for (const [, args] of calls.filter(([, args]) => args[0] === 'release')) assert.equal(args[args.indexOf('-R') + 1], ADDRESSES[1]);
   assert.equal(fs.existsSync(path.join(home, '.local', 'share', 'yabook', 'locks', 'extension-update.lock')), true);
 });
 
@@ -69,6 +71,28 @@ test('verifica versão no perfil atual sem autorizar instalação', async (t) =>
       else assert.match(result.reason, /Confirme o perfil padrão/);
     });
   }
+});
+
+test('usa o outro endereço só quando o primeiro não existe e recusa qualquer outro', async () => {
+  const ask = async (existing, stderr = 'gh: Not Found (HTTP 404)') => {
+    const seen = [];
+    const run = async (exe, args) => {
+      seen.push(args[2]);
+      if (args[2] !== `repos/${existing}/releases?per_page=100`) throw Object.assign(new Error('falhou'), { stderr });
+      return { stdout: JSON.stringify([release('0.9.0')]) };
+    };
+    const result = await updateExtension({ loadedVersion: '0.9.0', profile: '', run }).catch((error) => error);
+    return { result, seen };
+  };
+  for (const [index, address] of ADDRESSES.entries()) {
+    const { result, seen } = await ask(address);
+    assert.equal(result.status, 'atualizada');
+    assert.equal(seen.length, index + 1);
+  }
+  const other = await ask('outra/YABook');
+  assert.ok(other.result instanceof Error);
+  assert.deepEqual(other.seen, ADDRESSES.map((address) => `repos/${address}/releases?per_page=100`));
+  assert.equal((await ask(ADDRESSES[1], 'gh: HTTP 503')).seen.length, 1);
 });
 
 test('pede confirmação do perfil quando a versão carregada é desconhecida', async () => {

@@ -11,6 +11,8 @@ import os
 import re
 from pathlib import Path
 
+from repo_identity import identity
+
 TEXT_LIMIT = 240
 TAIL_BYTES = 512 * 1024
 TURN_MINUTES = 45  # turno sem fim registrado por mais tempo que isso deixa de contar como em andamento
@@ -73,7 +75,7 @@ def _records(path, tail=TAIL_BYTES):
 
 
 def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None, commands=None,
-           agent_id=None):
+           agent_id=None, model=None, models=None):
     result, step = summarize(message)
     if not (result or step):
         return None
@@ -83,6 +85,10 @@ def record(store, machine, task_id, agent, conversation, transcript, message, wh
         entry["epico"] = epic
     if agent_id:
         entry["agente_id"] = agent_id  # `$n` da frente (#693)
+    if model:
+        entry["modelo"] = model
+    if models and len(models) > 1:
+        entry["modelos"] = list(models)
     if commands:
         entry["comandos"] = list(dict.fromkeys(commands))[-40:]  # hashes curtos, para medir retrabalho após troca
     folder = _folder(store, task_id)
@@ -502,7 +508,7 @@ def issue_status(store, ref, *, machine, hours=12, now=None, own=None):
     `sem_conversa` ou `nao_verificado`. O turno aberto em outra máquina não é visível daqui."""
     own = own or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
     cards = {task["data"]["id"] for task in store.list()
-             if ref.casefold() in (item.casefold() for item in task["data"].get("issue", []))}
+             if identity(ref) in (identity(item) for item in task["data"].get("issue", []))}
     result = dict(issue=ref, situacao="nao_verificado", conversas=[])
     if not cards:
         return dict(result, motivo="A issue não tem tarefa: as conversas não indicam quem trabalha nela.")

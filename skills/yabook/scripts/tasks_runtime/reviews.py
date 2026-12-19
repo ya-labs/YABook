@@ -11,6 +11,8 @@ import re
 from datetime import date
 from pathlib import Path
 
+from repo_identity import ADDRESSES, identity
+
 from .store import atomic_write
 
 NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-retro$")
@@ -18,7 +20,7 @@ REF = re.compile(r"^[\w.-]+/[\w.-]+#\d+$")
 GRADES = ("funciona", "parcial", "sem efeito", "não funciona", "sem dados")
 # Gatilho da próxima retro: por entregas, com piso de dias para o efeito ter uso a medir (#701).
 # Ajuste em `tasks.retro` da configuração da máquina.
-TRIGGER = dict(entregas=50, dias=3, repo="ya-labs/YABook")
+TRIGGER = dict(entregas=50, dias=3, repo=ADDRESSES[0])
 
 
 def _folder(store):
@@ -66,7 +68,7 @@ def resolve(meta, store, lookup=_closing_issues):
     cards, changed, missing = _cards(store), [], []
 
     def fix(ref):
-        if ref.lower() in cards:
+        if identity(ref) in cards:
             return [ref]
         issues = lookup(ref)
         if issues:
@@ -76,12 +78,12 @@ def resolve(meta, store, lookup=_closing_issues):
 
     for item in meta.get("avaliadas") or []:
         item["issues"] = list(dict.fromkeys(new for ref in item.get("issues") or [] for new in fix(ref)))
-        missing += [ref for ref in item["issues"] if ref.lower() not in cards]
+        missing += [ref for ref in item["issues"] if identity(ref) not in cards]
     for item in meta.get("propostas") or []:
         if item.get("issue"):
             found = fix(item["issue"])
             item["issue"] = found[0]
-            missing += [ref for ref in found[:1] if ref.lower() not in cards]
+            missing += [ref for ref in found[:1] if identity(ref) not in cards]
     return changed, sorted(set(missing))
 
 
@@ -117,7 +119,7 @@ def _cards(store):
         task = item["data"]
         for ref in task.get("issue") or []:
             if task.get("nivel") != "epico":
-                cards.setdefault(str(ref).lower(), dict(id=task["id"], numero=task.get("numero"),
+                cards.setdefault(identity(ref), dict(id=task["id"], numero=task.get("numero"),
                                                         titulo=task.get("titulo"), coluna=task.get("coluna")))
     return cards
 
@@ -153,11 +155,11 @@ def trigger(store, cfg=None, today=None):
     if not last:
         return None
     from . import flow
-    snapshot = flow.load(store.root).get("repos", {}).get(limits["repo"]) or {}
+    snapshot = flow.repositories(flow.load(store.root)).get(identity(limits["repo"])) or {}
     after = (last.get("cobertura") or {}).get("ate_pr", 0)
     non_delivery = flow.non_delivery_issues(store)
     delivered = sum(1 for row in snapshot.get("prs", []) if row["numero"] > after
-                    and not (row.get("issues") and all(ref.lower() in non_delivery for ref in row["issues"])))
+                    and not (row.get("issues") and all(identity(ref) in non_delivery for ref in row["issues"])))
     days = ((today or date.today()) - date.fromisoformat(last["data"])).days
     return dict(ultima=last["nome"], entregas=delivered, dias=days, minimo_entregas=int(limits["entregas"]),
                 minimo_dias=int(limits["dias"]), repo=limits["repo"], atualizado=snapshot.get("consultado"),
@@ -180,9 +182,9 @@ def detail(store, name):
     if meta is None:
         raise KeyError("Revisão não encontrada: " + name)
     cards = _cards(store)
-    card = lambda ref: dict(issue=ref, tarefa=cards.get(ref.lower()))
+    card = lambda ref: dict(issue=ref, tarefa=cards.get(identity(ref)))
     avaliadas = [dict(item, issues=[card(ref) for ref in item.get("issues") or []]) for item in meta.get("avaliadas") or []]
-    propostas = [dict(item, tarefa=cards.get(item["issue"].lower()) if item.get("issue") else None)
+    propostas = [dict(item, tarefa=cards.get(identity(item["issue"])) if item.get("issue") else None)
                  for item in meta.get("propostas") or []]
     try:
         document = (folder / (name + ".md")).read_text(encoding="utf-8")

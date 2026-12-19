@@ -5,6 +5,8 @@ import re
 import statistics
 import time
 
+from repo_identity import identity
+
 from .estimate import FAIXAS, compare, size_for
 from .precommit_hook import find_terms
 
@@ -17,14 +19,14 @@ _SCOPE = re.compile(r"(?:[a-z0-9_.-]+/[a-z0-9_.-]+|projeto:[0-9]+)")
 
 def scope_for(task):
     refs = task.get("issue", [])
-    return refs[0].split("#")[0].lower() if refs else ("projeto:" + task["projeto"] if task.get("projeto") else "")
+    return identity(refs[0].split("#")[0]) if refs else ("projeto:" + task["projeto"] if task.get("projeto") else "")
 
 
 def key(scope, factors):
     if not isinstance(scope, str) or not isinstance(factors, (list, tuple)) or any(
             not isinstance(factor, str) for factor in factors):
         raise ValueError("Informe um escopo e uma lista de fatores válidos")
-    scope = scope.lower()
+    scope = identity(scope)
     factors = sorted(set(factors))
     if not _SCOPE.fullmatch(scope) or not factors or set(factors) - set(FACTORS):
         raise ValueError("Informe o repositório dono/nome ou projeto:código e fatores válidos")
@@ -61,7 +63,7 @@ def rules(store):
 
 
 def _matching(rows, scope, factors):
-    return [row for row in rows if row["comparavel"] and row["estimativa"].get("escopo") == scope
+    return [row for row in rows if row["comparavel"] and identity(row["estimativa"].get("escopo") or "") == scope
             and row["estimativa"]["fatores"] == factors]
 
 
@@ -143,7 +145,7 @@ def update_rule(store, action, scope, factors, *, size=None, reason=None):
 def proposal(store):
     """Rascunho de contrato montado com sugestões comprovadas em dois escopos."""
     rows = compare(store)["amostra"]
-    scopes = {(row["estimativa"]["escopo"], tuple(row["estimativa"]["fatores"])) for row in rows
+    scopes = {(identity(row["estimativa"]["escopo"]), tuple(row["estimativa"]["fatores"])) for row in rows
               if row["comparavel"] and row["estimativa"].get("escopo")}
     groups = {}
     for scope, factors in sorted(scopes):

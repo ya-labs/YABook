@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from background import launch
+from repo_identity import identity
 from . import agents, epic_context, events, reminders, rounds, tokens
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
@@ -483,7 +484,7 @@ def prompt_focus(store, text):
         if number:
             matches = str(task.get("numero")) == number
         elif issue:
-            matches = issue in [v.lower() for v in task.get("issue", [])]
+            matches = identity(issue) in [identity(v) for v in task.get("issue", [])]
         elif kind == "issue":
             matches = any(v.rsplit("#", 1)[-1] == code for v in task.get("issue", []))
         else:
@@ -557,7 +558,7 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
         except OSError:
             pass
         message = message or (rounds.last_assistant(transcript) if transcript else "")
-        _record_tokens(store, tasks_cfg, session, turn, when, reply=message)
+        counts = _record_tokens(store, tasks_cfg, session, turn, when, reply=message) or {}
         path = _session_file(store, session)
         state = _read(path, {})
         current = state.get("ativa") or state.get("epico")
@@ -584,7 +585,8 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
             except (OSError, ValueError):
                 agent_id = None
         if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
-                         epic=state.get("epico"), commands=commands, agent_id=agent_id):
+                         epic=state.get("epico"), commands=commands, agent_id=agent_id,
+                         model=counts.get("modelo") or tokens.last_model(transcript), models=counts.get("modelos")):
             state["ultima_rodada"] = key
             # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
             state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
@@ -659,9 +661,9 @@ def _rework(state, current, commands):
 
 
 def _record_tokens(store, tasks_cfg, session, turn, when=None, reply=""):
-    """Tokens reais do turno em `tokens/AAAA-MM-<maquina>.jsonl`, só contagens, atribuídos à tarefa do turno.
+    """Tokens reais e modelo do turno em `tokens/AAAA-MM-<maquina>.jsonl`, atribuídos à tarefa do turno.
 
-    Da resposta final grava só o número de caracteres, nunca o texto."""
+    Da resposta final grava só o número de caracteres, nunca o texto. Devolve as contagens gravadas."""
     if not turn.get("transcricao") or "inicio" not in turn:
         return  # turno aberto por versão anterior: sem o início, o transcript inteiro seria contado
     try:
@@ -675,6 +677,7 @@ def _record_tokens(store, tasks_cfg, session, turn, when=None, reply=""):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+        return counts
     except (OSError, ValueError):
         pass  # medição nunca atrapalha o fim do turno
 

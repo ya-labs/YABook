@@ -15,13 +15,13 @@ Leia quando o assunto surgir:
 - [horas](task/horas.md): em `task log`, `task horas mover`, `task sheet` e na Ficha.
 - [size](task/size.md): ao estimar ou reestimar Size, em `task estimativa` e
   `task calibrar`.
-- [prioridade](task/prioridade.md): em `task fila`, ao escolher o que começar
+- [prioridade](task/prioridade.md): em `task fila`, ao escolher o próximo
   ou marcar `prioridade` (1–5).
-- [card](task/card.md): ao registrar informação nova confirmada (anotação,
-  anexo, link ou memória vinculada) e na edição pelo site.
+- [card](task/card.md): ao registrar informação confirmada (anotação,
+  anexo, link ou memória) e na edição no site.
 - [assuntos](task/assuntos.md): em `task assunto`, tema pelo nome.
-- [épicos](task/epicos.md): no anexo de contexto de épicos e nos avisos do review.
-- [semana](task/semana.md): em `task plano`.
+- [épicos](task/epicos.md): no contexto de épicos e nos avisos do review.
+- [semana](task/semana.md), [uso](task/uso.md): `task plano`, `task uso`.
 - [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
   `task retomar` e `task agente`.
 
@@ -144,4 +144,4 @@ Interprete o texto livre e passe campos estruturados.
 - `automatic`: grave direto e informe; nunca peça `do` ou confirmação para manter
   tarefas. Só `manual` aplica após `do task`. Consulta nunca exige `do`.
 - `clean` sem `--apply` só lista; duplicatas nunca são removidas sozinhas.
-- Merge conclui a entrega quando elegível. Veja [hierarquia e conclusão](task/epicos.md).
+- Com issue e PR, o sistema move o card. Veja [hierarquia e conclusão](task/epicos.md).

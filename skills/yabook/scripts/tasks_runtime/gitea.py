@@ -166,6 +166,24 @@ def update_issue_metadata(ref, *, state=None, issue_size=None, project=None):
     return dict(etiquetas=wanted, quadro=status)
 
 
+def pull_of(pull, number):
+    """O PR é da issue: a branch começa pelo número dela ou o texto declara `Closes #n`."""
+    return (((pull.get("head") or {}).get("ref") or "").startswith(number + "-")
+            or bool(re.search(rf"(?im)^\s*closes\s+#{number}\b", pull.get("body") or "")))
+
+
+def open_pulls(origin, repository, *, timeout=20):
+    found = []
+    for page in range(1, 101):
+        pulls = request(origin, f"/repos/{repository}/pulls?state=open&limit=50&page={page}", timeout=timeout)
+        if not isinstance(pulls, list):
+            return found
+        found += pulls
+        if len(pulls) < 50:
+            break
+    return found
+
+
 def issue_pulls(ref, *, timeout=20):
     origin, repository, number = parse_issue(ref)
     matches = []
@@ -173,11 +191,7 @@ def issue_pulls(ref, *, timeout=20):
         pulls = request(origin, f"/repos/{repository}/pulls?state=all&limit=50&page={page}", timeout=timeout)
         if not isinstance(pulls, list):
             return None
-        for pull in pulls:
-            branch = (pull.get("head") or {}).get("ref") or ""
-            body = pull.get("body") or ""
-            if branch.startswith(number + "-") or re.search(rf"(?im)^\s*closes\s+#{number}\b", body):
-                matches.append(pull)
+        matches += [pull for pull in pulls if pull_of(pull, number)]
         if len(pulls) < 50:
             return matches
     return None

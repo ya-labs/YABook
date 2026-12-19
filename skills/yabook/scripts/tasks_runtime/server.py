@@ -185,6 +185,11 @@ class Board:
         from . import agents
         return dict(agentes=agents.board_list(self.store, include_done))
 
+    def usage(self):
+        """Contas do Claude na visão Agentes (#815)."""
+        from . import accounts
+        return accounts.overview(self.store, self.cfg.get("machine"))
+
     def agent(self, key):
         """Ficha do agente `$n` (#738), pela chave do quadro."""
         from . import agents
@@ -411,6 +416,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, self.board.resume(unquote(url.path[len("/api/retomar/"):])))
             if url.path == "/api/agentes":
                 return self._send(HTTPStatus.OK, self.board.agent_list(query.get("concluidos") == "1"))
+            if url.path == "/api/uso":
+                return self._send(HTTPStatus.OK, self.board.usage())
             if url.path.startswith("/api/agente/"):
                 return self._send(HTTPStatus.OK, self.board.agent(unquote(url.path[len("/api/agente/"):])))
             if url.path.startswith("/api/tarefa/"):
