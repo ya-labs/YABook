@@ -1,6 +1,6 @@
 """Tokens reais de cada turno, lidos dos transcripts do Claude e do Codex.
 
-Só contagens: nada do texto da conversa sai do transcript. A leitura é incremental:
+Só contagens e o modelo: nada do texto da conversa sai do transcript. A leitura é incremental:
 o início do turno guarda o tamanho do arquivo e o fim lê só o trecho novo.
 Formatos desconhecidos viram zero, sem erro.
 """
@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 
 FIELDS = ("entrada", "cache_leitura", "cache_escrita", "saida")
+MARKS = (b"usage", b"token_count", b"turn_context")
+TAIL = 512 * 1024
 
 
 def offset(transcript):
@@ -18,10 +20,39 @@ def offset(transcript):
         return 0
 
 
+def entries(transcript, start=0, marks=MARKS, partial=True):
+    """(posição depois da linha, registro) do transcript a partir do byte `start`; None nas linhas sem uso.
+
+    Com `partial=False`, a última linha ainda sem quebra fica para a próxima leitura."""
+    with open(transcript, "rb") as stream:
+        position = start if 0 <= start <= stream.seek(0, 2) else 0
+        stream.seek(position)
+        for raw in stream:
+            if not partial and not raw.endswith(b"\n"):
+                return
+            position += len(raw)
+            entry = None
+            if any(mark in raw for mark in marks):
+                try:
+                    entry = json.loads(raw)
+                except ValueError:
+                    pass
+            yield position, entry if isinstance(entry, dict) else None
+
+
+def parts(usage):
+    """Passos da resposta do Claude; sem eles, o uso total."""
+    return [item for item in usage.get("iterations") or [] if isinstance(item, dict)] or [usage]
+
+
+def _model(value):
+    """Modelo informado pelo host; `<synthetic>` é mensagem do próprio Claude Code, sem modelo."""
+    return value if isinstance(value, str) and value and not value.startswith("<") else None
+
+
 def _claude(message):
     usage = message.get("usage") or {}
-    parts = [item for item in usage.get("iterations") or [] if isinstance(item, dict)] or [usage]
-    total = lambda key: sum(part.get(key) or 0 for part in parts)
+    total = lambda key: sum(part.get(key) or 0 for part in parts(usage))
     return dict(entrada=total("input_tokens"), cache_leitura=total("cache_read_input_tokens"),
                 cache_escrita=total("cache_creation_input_tokens"), saida=total("output_tokens"))
 
@@ -34,46 +65,63 @@ def _codex(info):
 
 
 def turn(transcript, start=0):
-    """Soma o uso de tokens do transcript a partir do byte `start`; mensagens repetidas contam uma vez."""
+    """Soma o uso de tokens do transcript a partir do byte `start`; mensagens repetidas contam uma vez.
+
+    `modelo` é o que gerou mais saída. Com mais de um modelo, ou com parte das requisições sem essa informação,
+    `modelos` traz a contagem de cada um conhecido. Sem informação nenhuma, os dois ficam ausentes."""
     total = dict.fromkeys(FIELDS, 0)
     total["requisicoes"] = 0
+    seen, models, current = set(), {}, None
     try:
-        stream = Path(transcript).open("rb")
-    except (OSError, TypeError):
-        return total
-    seen = set()
-    with stream:
-        stream.seek(start if 0 <= start <= offset(transcript) else 0)
-        for raw in stream:
-            if b"usage" not in raw and b"token_count" not in raw:
-                continue
-            try:
-                entry = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(entry, dict):
+        for _, entry in entries(transcript, start):
+            if entry is None:
                 continue
             payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+            if entry.get("type") in ("turn_context", "token_usage_record"):
+                # O Codex informa o modelo no início do turno e, nas versões novas, antes de cada contagem.
+                current = _model(payload.get("model")) or current
+                continue
             if payload.get("type") == "token_count":
                 # O Codex repete o evento sem nova requisição; o total acumulado identifica a requisição.
                 key = ("codex", ((payload.get("info") or {}).get("total_token_usage") or {}).get("total_tokens"))
                 if key in seen:
                     continue
                 seen.add(key)
-                counts = _codex(payload.get("info"))
+                counts, model = _codex(payload.get("info")), current
             elif entry.get("type") == "assistant" and isinstance(message.get("usage"), dict):
                 # O Claude grava um registro por bloco da resposta, todos com o mesmo uso.
                 key = message.get("id") or entry.get("requestId")
                 if key in seen:
                     continue
                 seen.add(key)
-                counts = _claude(message)
+                counts, model = _claude(message), _model(message.get("model"))
             else:
                 continue
             if not any(counts.values()):
                 continue
-            total["requisicoes"] += 1
-            for field in FIELDS:
-                total[field] += counts[field]
+            counts["requisicoes"] = 1
+            for bucket in (total, models.setdefault(model, dict.fromkeys(total, 0))):
+                for field, value in counts.items():
+                    bucket[field] += value
+    except (OSError, TypeError):
+        pass
+    known = {model: counts for model, counts in models.items() if model}
+    if known:
+        total["modelo"] = max(known, key=lambda model: known[model]["saida"])
+        if len(models) > 1:
+            total["modelos"] = known
     return total
+
+
+def last_model(transcript):
+    """Modelo da última resposta, quando o fim do turno não tem contagem própria; None sem essa informação."""
+    found = None
+    try:
+        for _, entry in entries(transcript, max(0, offset(transcript) - TAIL)):
+            source = (entry or {}).get("message" if (entry or {}).get("type") == "assistant" else "payload")
+            if isinstance(source, dict) and entry.get("type") in ("assistant", "turn_context", "token_usage_record"):
+                found = _model(source.get("model")) or found
+    except (OSError, TypeError):
+        pass
+    return found

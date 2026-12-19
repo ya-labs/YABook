@@ -1903,6 +1903,11 @@ button.metrica-nome { text-align: left; }
 .ficha-agente .caixa > p, .ficha-agente .caixa > ul { margin: 8px 16px; }
 .agente-achado { padding: 8px 0; border-top: 1px solid var(--borda-suave); }
 .agentes-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.uso-contas { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.uso-conta { padding: 10px 16px; }
+.uso-conta p { margin: 4px 0 0; }
+.uso-barra { height: 7px; margin: 8px 0; border-radius: 4px; background: var(--borda); }
+.uso-barra > i { display: block; height: 100%; border-radius: inherit; background: rgb(var(--c-blue)); }
 .agente-item { padding: 10px 16px; }
 .agente-item p { margin: 4px 0 0; }
 .agente-item-topo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
