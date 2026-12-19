@@ -332,6 +332,7 @@ def build_parser():
     flow.add_argument("--fase", choices=["inicio", "revisao", "integrado"])
     flow.add_argument("--registro", help="Texto do registro; padrão conforme a fase")
     flow.add_argument("--pr", help="Número ou URL do PR")
+    flow.add_argument("--aguardar-merge", type=int, default=0, metavar="SEGUNDOS", help="Com --pr, espera o merge automático")
     flow.add_argument("--repo-dir", default=os.getcwd(), help="Checkout usado para branch, remoto e gh")
     flow.add_argument("--size-da-issue", action="store_true", help="Copia o Size da issue no Project para a tarefa")
     flow.add_argument("--criar", action="store_true", help="Garante a tarefa da issue. Sem fase, cria no Backlog sem ativar")
@@ -798,7 +799,8 @@ def run(args):
                                     or args.size_da_issue or (args.criar and not args.fase)):
             raise ValueError("Informe a cobertura no fechamento da tarefa")
         if args.pr and not args.fase:  # PR integrado: confere no GitHub antes de concluir
-            return issueflow.conclude_pr(store, cfg, args.repo_dir, args.pr, args.registro, args.cobertura_size)
+            return issueflow.conclude_pr(store, cfg, args.repo_dir, args.pr, args.registro, args.cobertura_size,
+                                         wait=args.aguardar_merge)
         ref = args.ref or issueflow.ref_from_branch(args.repo_dir)
         if args.gitea_estado or args.gitea_size:
             from tasks_runtime import gitea

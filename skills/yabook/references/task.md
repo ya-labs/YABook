@@ -143,4 +143,4 @@ Interprete o texto livre e passe campos estruturados.
 - `automatic`: grave direto e informe; nunca peça `do` ou confirmação para manter
   tarefas. Só `manual` aplica após `do task`. Consulta nunca exige `do`.
 - `clean` sem `--apply` só lista; duplicatas nunca são removidas sozinhas.
-- Merge conclui a entrega quando elegível. Veja [hierarquia e conclusão](task/epicos.md).
+- Com issue e PR, o sistema move o card. Veja [hierarquia e conclusão](task/epicos.md).

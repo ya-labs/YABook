@@ -334,7 +334,7 @@ class IssueFlowTest(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(
                 state="MERGED", headRefName="12-agenda", url=url, number=30, title="Entregar agenda", body=body)), "")
             with patch("tasks_runtime.issueflow.repo_of", return_value="org/app"):
-                (ref,), report = issueflow.merged_pr(self.repo, 30)
+                (ref,), report, _ = issueflow.merged_pr(self.repo, 30)
             self.assertEqual(ref, "org/app#12")
             self.assertIn("## Informações para IA\n\nValidação realizada.", report)
             self.assertIn(f"[PR #30]({url})", report)
@@ -416,6 +416,178 @@ class IssueFlowTest(unittest.TestCase):
             self.conclude([12, 13])
         self.assertEqual(self.column("org/app#13"), "concluido")
 
+    def test_partial_pr_is_recorded_without_concluding(self):
+        """#918: o PR #911 não encerrava a #750, e o número da branch concluiu o card."""
+        issueflow.advance(self.store, self.cfg, "org/app#12", "revisao", pr="https://github.com/org/app/pull/30")
+        for _ in range(2):
+            result = self.conclude([])
+        card = self.data()
+        self.assertEqual((result["movida"], card["data"]["coluna"]), (False, "testes"))
+        self.assertEqual(card["body"].count("Entrega parcial: PR #30 integrado"), 1)
+        self.assertNotIn("relatorio_conclusao", card["data"])
+        self.assertIn("falta o que o PR #30 não entregou", card["data"]["proximo_passo"])
+        self.tasks.edit("issue-agenda", dict(coluna="andamento"))  # continuar a issue não é ajuste
+        self.assertEqual(self.column("org/app#12"), "andamento")
+        self.conclude([12], pr=31)
+        self.assertEqual(self.column("org/app#12"), "concluido")
+
+    def test_branch_issue_already_closed_is_not_partial(self):
+        with patch.object(issueflow, "_issue_state", return_value="CLOSED"):
+            self.conclude([])
+        self.assertEqual(self.column("org/app#12"), "concluido")
+
+    def moves(self, task="issue-agenda"):
+        return [event["para"] for event in issueflow.events.read_all(self.root)
+                if event.get("acao") == "mover" and event.get("tarefa") == task]
+
+    def test_merge_of_an_unseen_pr_goes_through_every_column(self):
+        self.conclude([12])
+        self.assertEqual(self.moves(), ["andamento", "testes", "concluido"])
+        self.assertIn("Etapas registradas junto com o PR: Em andamento, Testes.", self.data()["body"])
+
+    def test_ticket_columns_stay_with_the_agent(self):
+        parent = self.tasks.add("demanda", "Chamado", demanda="123456", nivel="epico")["id"]
+        self.tasks.edit("issue-agenda", dict(pai=parent, proximo_passo="Aplicar no cliente"))
+        issueflow.advance(self.store, self.cfg, "org/app#12", "inicio", branch="12-agenda", session="s1", automatic=True)
+        self.assertEqual(capture.active(self.store, "s1"), "issue-agenda")  # o vínculo da conversa continua
+        self.conclude([12])
+        card = self.data()
+        self.assertEqual((self.moves(), card["data"]["coluna"]), ([], "backlog"))
+        self.assertEqual(card["data"]["proximo_passo"], "Aplicar no cliente")
+        self.assertIn("Integrado no PR #30.", card["body"])
+        with patch.object(issueflow, "_gh_json", side_effect=AssertionError("chamado não é consultado")):
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        issueflow.advance(self.store, self.cfg, "org/app#12", "revisao")  # pedido do agente continua movendo
+        self.assertEqual(self.column("org/app#12"), "testes")
+
+    def board_with_adjustments(self):
+        board = self.root / "quadro.yml"
+        if "id: ajustes" not in board.read_text(encoding="utf-8"):
+            board.write_text(board.read_text(encoding="utf-8").rstrip() + "\n  - {id: ajustes, nome: Ajustes, papel: ativo}\n",
+                             encoding="utf-8")
+
+    def test_return_from_validation_goes_to_adjustments_except_for_the_person_and_tickets(self):
+        self.board_with_adjustments()
+        self.tasks.edit("issue-agenda", dict(coluna="testes"))
+        result = self.tasks.edit("issue-agenda", dict(coluna="andamento"))
+        self.assertEqual(result["coluna"], "ajustes")
+        self.assertIn("para Ajustes", self.data()["body"])
+        self.tasks.edit("issue-agenda", dict(coluna="testes"))
+        Tasks(self.store, self.cfg, origem="quadro").edit("issue-agenda", dict(coluna="andamento"))
+        self.assertEqual(self.column("org/app#12"), "andamento")
+        self.tasks.edit("issue-agenda", dict(coluna="testes", demanda="123456"))
+        self.tasks.edit("issue-agenda", dict(coluna="andamento"))
+        self.assertEqual(self.column("org/app#12"), "andamento")
+
+    def facts(self, number=12, branch="12-agenda", created="2999-01-01T00:00:00Z", **pr):
+        """Issue aberta com a branch `n-...` no GitHub e, se informado, o PR dela."""
+        pull = dict(dict(number=40, url="https://github.com/org/app/pull/40", title="Agenda", body="", state="OPEN",
+                         createdAt=created, mergedAt=None), **pr)
+        return dict(data=dict(repository={
+            f"i{number}": dict(state="OPEN", closedByPullRequestsReferences=dict(nodes=[])),
+            f"b{number}": dict(nodes=[dict(name=branch, associatedPullRequests=dict(nodes=[pull] if pr is not None and created else []))])}))
+
+    def test_branch_and_pr_made_outside_the_conversation_move_the_card_once(self):
+        self.board_with_adjustments()
+        with patch.object(issueflow, "_gh_json", return_value=self.facts(created=None)):
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(self.column("org/app#12"), "andamento")
+        self.assertFalse((self.root / "local" / "ativa.json").exists())  # não troca a tarefa de nenhuma conversa
+        with patch.object(issueflow, "_gh_json", return_value=self.facts()):
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertEqual(self.column("org/app#12"), "testes")
+            self.tasks.edit("issue-agenda", dict(coluna="andamento"))
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))  # o mesmo PR não tira de Ajustes
+        self.assertEqual(self.column("org/app#12"), "ajustes")
+
+    def test_only_a_merge_after_the_return_concludes_a_card_in_adjustments(self):
+        self.board_with_adjustments()
+        self.tasks.edit("issue-agenda", dict(coluna="testes"))
+        self.tasks.edit("issue-agenda", dict(coluna="ajustes"))
+        returned = [event["ts"] for event in issueflow.events.read_all(self.root) if event.get("para") == "ajustes"][0]
+        for merged, column in ((returned, "ajustes"), ("2999-01-01T00:00:00Z", "concluido")):
+            with patch.object(issueflow, "_gh_json", return_value=self.closed_issues(i12=("CLOSED", merged))):
+                issueflow.reconcile_merges(self.store, self.cfg)
+            self.assertEqual(self.column("org/app#12"), column)
+
+    def test_outside_facts_never_undo_the_person_or_revive_a_delivered_branch(self):
+        delivered = self.facts(state="MERGED", mergedAt="2026-12-18T00:00:00Z")
+        for answer in (delivered, self.facts(number=12, branch="112-outra", created=None)):
+            with patch.object(issueflow, "_gh_json", return_value=answer):
+                self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        board = Tasks(self.store, self.cfg, origem="quadro")
+        board.edit("issue-agenda", dict(coluna="andamento"))
+        board.edit("issue-agenda", dict(coluna="backlog"))
+        for answer in (self.facts(created=None), self.facts(created="2020-01-01T00:00:00Z")):
+            with patch.object(issueflow, "_gh_json", return_value=answer):
+                self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(self.column("org/app#12"), "backlog")
+
+    def test_opened_pr_moves_every_issue_it_will_close(self):
+        self.tasks.add("issue", "Outra", issue=["org/app#13"])
+        self.tasks.add("issue", "Pronta", issue=["org/app#14"], coluna="concluido")
+        url = "https://github.com/org/app/pull/30"
+        with patch.object(issueflow, "_closing_refs", return_value=(["org/app#12", "org/app#13", "org/app#14"], True)):
+            self.assertEqual(len(issueflow.opened_pr(self.store, self.cfg, url)), 2)
+        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 13, 14)], ["testes", "testes", "concluido"])
+        with patch.object(hook, "spawn_background") as spawn:
+            self.run_hook("gh pr create --base main --title X", url + "\n")
+        self.assertEqual(spawn.call_args.args[0][-2:], ["--tasks-pr-opened", url])
+
+    def test_automatic_merge_is_awaited_in_background(self):
+        with patch.object(hook, "spawn_background") as spawn:
+            self.run_hook("gh pr merge --auto --squash 30; ls")
+            self.assertIn("--aguardar-merge", spawn.call_args.args[0])
+            self.run_hook("gh pr merge 30 --squash; echo --auto")
+            self.assertNotIn("--aguardar-merge", spawn.call_args.args[0])
+        waits = []
+        with patch.object(issueflow, "merged_pr", side_effect=[None, None, (["org/app#12"], "Relatório", False)]):
+            issueflow.conclude_pr(self.store, self.cfg, self.repo, 30, wait=90, sleep=waits.append)
+        self.assertEqual((waits, self.column("org/app#12")), ([30, 30], "concluido"))
+        with patch.object(issueflow, "merged_pr", return_value=None) as check:
+            issueflow.conclude_pr(self.store, self.cfg, self.repo, 31, wait=60, sleep=waits.append)
+        self.assertEqual(check.call_count, 3)
+
+    def test_worktree_with_shell_variable_starts_the_task_by_its_branch(self):
+        subprocess.run(["git", "-C", str(self.repo), "branch", "12-agenda"], check=True)
+        self.run_hook('W=../app-12; git worktree add "$W" 99-inexistente')
+        self.assertEqual(self.column("org/app#12"), "backlog")
+        with patch.object(hook, "spawn_background"):
+            self.run_hook('W=../app-12; git worktree add "$W" 12-agenda')
+        self.assertEqual(self.column("org/app#12"), "andamento")
+
+    def test_end_of_turn_schedules_the_check_every_five_minutes(self):
+        command = [sys.executable, str(Path(hook.__file__)), "--tasks-reconcile-merges", "--tasks-moves-only"]
+        with patch.object(hook, "spawn_background") as spawn:
+            hook.tasks_schedule_moves()
+            spawn.assert_called_once_with(command)
+            with patch.object(issueflow, "reconcile_merges", return_value=False), \
+                    patch.object(hook, "tasks_missing_cards") as cards, patch("tasks_runtime.flow.refresh"):
+                hook.tasks_reconcile_merges(moves_only=True)
+                cards.assert_not_called()
+                hook.tasks_schedule_moves()
+                spawn.assert_called_once()
+                hook.tasks_reconcile_merges()  # a conferência leve não adia a de cards que faltam
+                cards.assert_called_once()
+
+    def test_gitea_open_and_partial_prs_follow_the_same_rule(self):
+        ref = "https://git.exemplo.local/org/app/issues/5"
+        self.tasks.add("issue", "No Gitea", issue=[ref])
+        pull = dict(html_url="https://git.exemplo.local/org/app/pulls/9", created_at="2999-01-01T00:00:00Z", body="",
+                    head=dict(ref="5-ajuste"))
+        with patch.object(issueflow, "_gh_json", return_value=None), \
+                patch.object(issueflow.gitea, "issue", return_value=dict(state="open")), \
+                patch.object(issueflow.gitea, "request", return_value=[pull]):
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(self.column(ref), "testes")
+        subprocess.run(["git", "-C", str(self.repo), "remote", "set-url", "origin", "https://git.exemplo.local/org/app.git"], check=True)
+        info = dict(pull, merged=True, title="Parte", base=dict(ref="main", repo=dict(default_branch="main")))
+        with patch.object(issueflow.gitea, "repo_from_remote", return_value=("https://git.exemplo.local", "org/app")), \
+                patch.object(issueflow.gitea, "request", side_effect=lambda origin, path, **k: info if "/pulls/" in path else dict(state="open")):
+            issueflow.conclude_pr(self.store, self.cfg, self.repo, 9)
+        self.assertEqual(self.column(ref), "testes")
+
     def test_gitea_merge_reads_every_closes_line(self):
         subprocess.run(["git", "-C", str(self.repo), "remote", "set-url", "origin", "https://git.exemplo.local/org/app.git"], check=True)
         body = "## Resumo\n\nTrata a #7 e não a encerra.\n\nCloses #4, closes #5\n- Closes: #6\n"
@@ -423,7 +595,7 @@ class IssueFlowTest(unittest.TestCase):
                     head=dict(ref="5-ajuste"))
         with patch.object(issueflow.gitea, "repo_from_remote", return_value=("https://git.exemplo.local", "org/app")), \
                 patch.object(issueflow.gitea, "request", return_value=info):
-            refs, _ = issueflow.merged_pr(self.repo, 9)
+            refs, _, partial = issueflow.merged_pr(self.repo, 9)
             self.assertEqual([ref.rsplit("/", 1)[1] for ref in refs], ["5", "4", "6"])
             info["body"] = "Trata a #7."
             self.assertEqual([ref.rsplit("/", 1)[1] for ref in issueflow.merged_pr(self.repo, 9)[0]], ["5"])
