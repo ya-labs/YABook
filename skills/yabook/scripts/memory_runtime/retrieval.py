@@ -2,10 +2,9 @@
 from .core import digest
 from .search import search
 from .sources import all_entries
-from .views import PERSONAL, bounded, clip, compact, key, kind, on_this_machine, ordered
+from .views import LEVELS, PERSONAL, bounded, clip, compact, covered, delivery_key, key, kind, on_this_machine, ordered
 
 
-LEVELS = ("index", "knowledge", "evidence")
 ENTITY_RECORDS = 2
 TOPICS = 3
 TOPIC_MEMBERS = 3
@@ -21,16 +20,6 @@ SUBJECT_POOL = 16  # com nome técnico na consulta, candidatos ao assunto do res
 SUBJECT_MIN = 4  # nota mínima do restante da frase para ocupar a vaga do assunto
 SHORT_WORDS = 12  # mensagem curta pode depender do contexto recente
 CLUE_MIN = 4  # força abaixo da qual pistas de mensagem curta não valem sem o contexto
-
-
-def delivery_key(entry):
-    return key(entry) + "@" + str(entry.get("revision"))
-
-
-def covered(delivered, entry, level):
-    """Nível entregue cobre os anteriores; índice não equivale a conhecimento."""
-    levels = delivered.get(delivery_key(entry), ())
-    return any(LEVELS.index(l) >= LEVELS.index(level) for l in levels if l in LEVELS)
 
 
 def delivered_levels(result, evidence=False):

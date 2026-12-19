@@ -571,6 +571,45 @@ def file_clue(event, state, session):
     return text
 
 
+def commit_clue(event, state, session, command):
+    """Regra do commit depois do primeiro git add, diff ou status do trecho (#939), e registro local de cada commit.
+    Só aviso: uma vez por conversa, de novo só depois de compactação; qualquer falha deixa a ferramenta como está."""
+    started = time.perf_counter()
+    text, details = "", {}
+    try:
+        from memory_runtime import commit_clue as clue
+        found = clue.git_commands(command)
+        if not found:
+            return ""
+        cfg = config()
+        entry = clue.rule(Path(cfg["memory_root"]).expanduser()) if cfg.get("memory_root") else None
+        if not entry:
+            return ""
+        from memory_runtime.views import covered, delivery_key  # sem a busca, que custa 170 ms para carregar
+        known = covered(state.get("delivered", {}), entry, "knowledge")
+        commits = [item for item in found if item[0] == "commit"]
+        if commits:  # a medida vem antes da entrega: regra entregue neste comando não ajudou este commit
+            _, position, call = commits[-1]
+            folder = command_dir(command, event.get("cwd") or os.getcwd(), position)
+            explicit = GIT_DIR.match(call)
+            folder = shell_path(explicit[1], folder) if folder and explicit else folder
+            made = clue.describe(git(folder, "log", "-1", "--format=%H%n%ct%n%D%n%B"), time.time()) if folder else None
+            if made and made["commit"] != state.get("commit_medido"):
+                state["commit_medido"] = made["commit"]
+                session.save(state)
+                record_stats("CommitCorpo", 0, sessao=SESSION["id"], regra=known, **made)
+        if known or len(commits) == len(found):
+            return ""
+        text = clue.notice(entry)
+        remember_delivery(state, {delivery_key(entry): ["knowledge"]})
+        session.save(state)
+        details = dict(result="entregue", ids=[entry["id"]])
+    except Exception as error:  # memória indisponível não atrapalha a ferramenta
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("MemoriaCommit", len(text), ms=round((time.perf_counter() - started) * 1000, 1), **details)
+    return text
+
+
 def remember_delivery(state, levels):
     delivered = state.setdefault("delivered", {})
     for item, values in levels.items():
@@ -1492,7 +1531,7 @@ def run(event):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
         issue_notice = tasks_issue_flow(event, path.stem)
         tasks_capture("return_to_epic", path.stem)  # a volta ao épico é registro; o agente não é avisado
-        clue = file_clue(event, state, session)
+        clue = file_clue(event, state, session) or commit_clue(event, state, session, command)
         learning = ""
         if runs_learn(command):
             learning = learn_notice(learn_result(event.get("tool_response")))
