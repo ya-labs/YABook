@@ -43,6 +43,8 @@ def describe(log, now):
     lines = (log or "").split("\n")
     if len(lines) < 4 or not lines[1].isdigit() or abs(now - int(lines[1])) > RECENT:
         return None
+    if lines[3].startswith("Merge "):  # mensagem gerada pelo Git, não escrita pelo agente
+        return None
     body = [line for line in lines[4:] if line.strip() and not _TRAILER.match(line.strip())]
     branch = re.search(r"HEAD -> ([^,]+)", lines[2])
     issue = re.match(r"(\d+)-", branch[1]) if branch else None

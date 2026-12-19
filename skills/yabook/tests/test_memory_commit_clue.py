@@ -103,6 +103,10 @@ class CommitClueTest(unittest.TestCase):
     def test_old_head_is_not_this_commit(self):
         self.assertIsNone(clue.describe("abc\n100\nHEAD -> 1-a\nfeat: x", now=5000))
 
+    def test_merge_message_written_by_git_is_not_measured(self):
+        self.assertIsNone(clue.describe("abc\n100\nHEAD -> 1-a\nMerge branch 'main' into 1-a", now=100))
+        self.assertIsNotNone(clue.describe("abc\n100\nHEAD -> 1-a\nfeat: x", now=100))
+
     def test_summary_separates_commits_that_may_have_body(self):
         row = lambda n, **f: dict(dict(event="CommitCorpo", commit=str(n), corpo=True, regra=False, tipo="issue", issue=1, sessao="a"), **f)
         self.assertEqual(clue.summary([row(1), row(1), row(2, regra=True, corpo=False), row(3, issue=9), row(4, tipo="bypass")], {9}),
