@@ -86,8 +86,34 @@ def project_scope(cfg, workspace):
     projects = cfg.get("projects", {})
     if workspace in projects:
         return projects[workspace]
+    registered = {same_path(key): scope for key, scope in projects.items()}
     target = same_path(workspace)
-    return next((scope for key, scope in projects.items() if same_path(key) == target), None)
+    if target in registered:
+        return registered[target]
+    main = main_worktree(workspace)  # worktree do Git: vale o projeto do repositório principal (#904)
+    return registered.get(same_path(main)) if main else None
+
+
+def main_worktree(folder):
+    """Raiz do repositório principal quando `folder` é uma worktree do Git; None nos demais casos.
+
+    Lê só os arquivos do Git, sem abrir processo: o hook roda a cada mensagem. Numa worktree, `.git` é um
+    arquivo `gitdir: <repo>/.git/worktrees/<nome>` e o `commondir` desse diretório aponta para `<repo>/.git`."""
+    try:
+        marker = Path(folder).expanduser().resolve() / ".git"
+        if not marker.is_file():
+            return None
+        text = marker.read_text(encoding="utf-8").strip()
+        if not text.startswith("gitdir:"):
+            return None
+        gitdir = (marker.parent / text[len("gitdir:"):].strip()).resolve()
+        common = gitdir / "commondir"
+        if not common.is_file():
+            return None  # submódulo ou outro uso de `.git` em arquivo: não é worktree
+        base = (gitdir / common.read_text(encoding="utf-8").strip()).resolve()
+        return str(base.parent) if base.name == ".git" else None
+    except (OSError, ValueError):
+        return None
 
 
 def scoped(scope, includes=(), excludes=()):
