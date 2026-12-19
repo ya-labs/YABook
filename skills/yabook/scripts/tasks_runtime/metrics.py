@@ -161,6 +161,7 @@ def _tokens(root, machine, day, injected):
     entrada = sum(total.get(field, 0) for field in ("entrada", "cache_leitura", "cache_escrita"))
     replies = sorted(item["resposta_chars"] for item in turns if item.get("resposta_chars"))
     return dict(turnos=len(turns), sessoes=len({item.get("sessao") for item in turns}), **total,
+                com_modelo=sum(1 for item in turns if item.get("modelo")),
                 por_tarefa=dict(tasks), por_agente=dict(agents),
                 resposta=dict(n=len(replies), mediana=_percentile(replies, .5) if replies else None,
                               p90=_percentile(replies, .9) if replies else None),
