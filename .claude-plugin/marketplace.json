@@ -1,14 +1,14 @@
 {
   "name": "ya-labs",
   "owner": {
-    "name": "YA LABS"
+    "name": "Nícolas Machado Cardoso"
   },
-  "description": "Plugins do Método YA LABS.",
+  "description": "Plugins do YABook.",
   "plugins": [
     {
       "name": "yabook",
       "source": "./plugins/yabook",
-      "description": "Método YA LABS e memória própria rastreável para agentes de desenvolvimento."
+      "description": "Método YABook e memória própria rastreável para agentes de desenvolvimento."
     },
     {
       "name": "yabook-memoria",

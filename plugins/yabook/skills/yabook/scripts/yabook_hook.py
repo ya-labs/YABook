@@ -21,7 +21,7 @@ from background import launch
 from memory_runtime.core import Vault, project_scope, read_json, write_json
 from session_state import SessionState
 
-METHOD = """YABook ativo. Aplique o método YA LABS no projeto conforme AGENTS.md local.
+METHOD = """YABook ativo. Aplique o Método YABook no projeto conforme AGENTS.md local.
 Antes de editar confira branch, worktree, staged/unstaged e último commit.
 Git e SVN seguem o pedido da pessoa e o roteamento, inferidos pelo contexto; na dúvida, pergunte.
 Comandos de prévia sem do não executam, inclusive em auto; linguagem natural pode autorizar execução.

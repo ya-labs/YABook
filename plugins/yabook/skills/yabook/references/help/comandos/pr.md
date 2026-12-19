@@ -1,6 +1,6 @@
 # `$yabook pr`
 
-Gera título e corpo do Pull Request no padrão YA LABS, com resumo, o que mudou,
+Gera título e corpo do Pull Request no Método YABook, com resumo, o que mudou,
 observações, vínculo `Closes #numero` e informações para IA. Com `do pr`, cria
 ou atualiza o PR.
 

@@ -1,9 +1,9 @@
 {
   "name": "yabook-memoria",
-  "version": "0.57.0",
+  "version": "0.57.1",
   "description": "Memória própria e rastreável do YABook, sem o método e sem o Tasks: consultar, aprender, revisar e sincronizar.",
   "skills": "./skills/",
   "author": {
-    "name": "YA LABS"
+    "name": "Nícolas Machado Cardoso"
   }
 }

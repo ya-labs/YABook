@@ -1,6 +1,6 @@
 interface:
   display_name: "YABook"
-  short_description: "Fluxo YA LABS, Git seguro e memória própria"
+  short_description: "Método YABook, Git seguro e memória própria"
   default_prompt: "Use $yabook para interpretar a intenção, selecionar a menor rota segura e carregar somente o contexto necessário. Preserve linguagem natural, regras de Git e autorizações explícitas."
 
 policy:

@@ -76,10 +76,10 @@ def write_marketplace(root):
         if data.get("name") != MARKETPLACE:
             raise ValueError("Marketplace local pertence a outro instalador")
         return False
-    write_json(manifest, {"name": MARKETPLACE, "owner": {"name": "YA LABS"},
-                          "description": "Marketplace local do plugin YABook (Método YA LABS e memória própria).",
+    write_json(manifest, {"name": MARKETPLACE, "owner": {"name": "Nícolas Machado Cardoso"},
+                          "description": "Marketplace local do plugin YABook (Método YABook e memória própria).",
                           "plugins": [{"name": "yabook", "source": "./plugins/yabook",
-                                       "description": "Método YA LABS e memória própria rastreável para agentes de desenvolvimento."}]})
+                                       "description": "Método YABook e memória própria rastreável para agentes de desenvolvimento."}]})
     return True
 
 
