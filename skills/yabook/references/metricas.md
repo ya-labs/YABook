@@ -15,3 +15,12 @@ python <skill>/scripts/yabook_metricas.py [--dias 7] [--maquina M] [--atualizar]
   refeito em seguida, memória injetada e pouco usada).
 - Sem Tasks configurado, informe que as métricas dependem dele (`task init`).
 - A aba Métricas da tela Análises do Tasks mostra o mesmo agregado; a aba Revisões mostra as `plan retro`.
+
+## Métrica da memória
+
+`python scripts/yabook_memory_metric.py {escondido|conversas|inicio} --codigo <repositório> --saida <arquivo>`
+roda o hook dessa pasta, sem modelo e num estado isolado, e imprime só contagens:
+`escondido` (pedido gerado do registro sem as palavras do título, mais pedidos sem registro),
+`conversas` (replay das mensagens e dos fontes abertos de conversas reais) e `inicio` (memória do início por
+projeto). `comparar --antes a.json --depois b.json` mostra o que mudou entre duas versões do código. A ligação
+entre pedido e registro é por palavras; o que depende de julgamento fica para revisão com modelo maior.
