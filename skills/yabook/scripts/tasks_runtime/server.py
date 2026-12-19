@@ -214,10 +214,10 @@ class Board:
                              acumulado=round(sum(hours.values()), 6), tarefas=entries))
         return dict(inicio=monday.isoformat(), dias=days)
 
-    def plan(self):
-        """Plano de hoje e limite semanal de uso, no topo da Semana (#927)."""
+    def plan(self, day=None):
+        """Aba Planejamento da Semana (#927): contas, limites e um bloco por dia."""
         from . import plan
-        return plan.overview(self.store, today().isoformat())
+        return plan.week(self.store, self.week(day), today().isoformat())
 
     def history(self, limit=200):
         entries = events.read_all(self.store.root, months=2)
@@ -415,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/semana":
                 return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
             if url.path == "/api/plano":
-                return self._send(HTTPStatus.OK, self.board.plan())
+                return self._send(HTTPStatus.OK, self.board.plan(query.get("data")))
             if url.path == "/api/estimativa":
                 from . import calibration, estimate
                 result = estimate.compare(self.board.store)

@@ -3429,30 +3429,30 @@ const VIEWS = {
     },
   },
   semana: {
-    titulo: "Atividade semanal",
-    descricao: "Atividade por dia e totais da ficha. Abra um dia para ver os detalhes.",
+    titulo: "Semana",
+    descricao: "Atividade por dia, totais da ficha e planejamento da semana.",
     icone: "semana",
     async render(estado) {
       const ref = app.semana || estado.hoje;
-      const [week, sheetWeek, plan] = await Promise.all([api("/api/semana?data=" + ref), api("/api/ficha?semana=1&data=" + ref),
-        SNAPSHOT ? null : api("/api/plano").catch(() => null)]);  // falha no plano não derruba a Semana
+      if (!SNAPSHOT && pref("semana.aba", "atividade") === "planejamento") {
+        const plan = await api("/api/plano?data=" + ref);
+        return h("section", {}, weekTabs("planejamento"), weekPlan(plan, ref));
+      }
+      const [week, sheetWeek] = await Promise.all([api("/api/semana?data=" + ref), api("/api/ficha?semana=1&data=" + ref)]);
       const withTime = (day) => day.horas + (day.informado_com_horario || 0);
       const hasTimed = week.dias.some((day) => day.informado_com_horario > 0);
       const total = week.dias.reduce((sum, day) => sum + withTime(day), 0);
       const accumulated = week.dias.reduce((sum, d) => sum + (d.acumulado ?? d.horas), 0);
       const peak = Math.max(1, ...week.dias.map(withTime));
       return h("section", {},
-        plan ? weekPlan(plan) : null,
+        SNAPSHOT ? null : weekTabs("atividade"),  // a cópia estática não leva o plano
         dayNav("semana", ref, 7, `Semana de ${fmtDate(week.inicio)}`),
         // Resumo e rateio lado a lado, antes dos dias: o total e a divisão por código ficam juntos.
         h("div", { class: "semana-resumo" },
           h("div", { class: "semana-totais" },
             h("div", { class: "numero" }, h("b", { title: recordedTime(total) }, summaryTime(total)), h("span", { class: "numero-icone" }, icon("ficha")), h("span", { class: "numero-nome" }, hasTimed ? "Tempo com horário" : "Capturado (estimativa)")),
             h("p", { class: "vazio" }, `Acumulado ${summaryTime(accumulated)}: soma as frentes simultâneas e os lançamentos sem horário.`)),
-          h("details", { class: "totais-semana ficha-detalhes", open: pref("semana.rateio", "0") === "1",
-            ontoggle: (event) => setPref("semana.rateio", event.currentTarget.open ? "1" : "0") },
-            h("summary", {}, icon("ficha"), h("span", {}, "Rateio sugerido na semana"),
-              sheetWeek.totais?.length ? h("span", { class: "ficha-detalhes-meta" }, `${sheetWeek.totais.length} ${sheetWeek.totais.length === 1 ? "código" : "códigos"}`) : null),
+          h("section", { class: "totais-semana" }, h("h2", {}, "Rateio sugerido na semana"),
             !Array.isArray(sheetWeek.totais) ? h("p", { class: "vazio" }, "Totais semanais disponíveis no painel local.")
               : sheetWeek.totais.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Tipo"), h("th", {}, "Código"), h("th", { class: "num" }, "Total"))),
               h("tbody", {}, sheetWeek.totais.map((r) => h("tr", {}, h("td", {}, label(r.tipo)), h("td", {}, r.codigo || "Sem código"), h("td", { class: "num" }, summaryTime(r.total))))))
@@ -4078,28 +4078,91 @@ function weekday(iso) {
   return ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(iso + "T12:00:00").getDay()];
 }
 
-// Topo da Semana (#927): plano de hoje e quanto resta do limite semanal de cada provedor.
-function usageText(item) {
-  if (item.estado === "sem_dados") return "sem dados";
-  if (item.estado === "renovado" || Date.parse(item.renova) <= Date.now()) return "renovou; sem leitura nova";
-  return `resta ${String(item.resta).replace(".", ",")}%`;
+// Semana (#927): abas e planejamento. O plano muda pela conversa; a tela só mostra.
+const LONG_DAYS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+
+function longDay(iso) {
+  return LONG_DAYS[new Date(iso.slice(0, 10) + "T12:00:00").getDay()];
 }
 
-function weekPlan(plan) {
-  const day = plan.dia;
-  const names = { claude: "Claude", codex: "Codex" };
-  return h("div", { class: "semana-plano" },
-    h("section", { class: "plano-hoje" }, h("h2", {}, `Hoje · ${weekday(plan.data)} ${fmtDate(plan.data)}`),
-      day?.itens.length ? h("ol", {}, day.itens.map((item) => h("li", { class: item.concluido ? "feito" : null },
-        h("button", { class: "link", type: "button", onclick: () => openTask(item.id) },
-          `${item.numero ? "@" + item.numero + " " : ""}${item.titulo}`), item.concluido ? " · concluído" : null)))
-        : h("p", { class: "vazio" }, "Nada planejado. Peça ao agente, na conversa, para planejar o dia."),
-      day?.parada ? h("p", { class: "plano-parada" }, h("strong", {}, "Parar em: "), day.parada) : null),
-    h("section", { class: "plano-uso" }, h("h2", {}, "Limite semanal de uso"),
-      h("ul", {}, plan.uso.map((item) => h("li", {}, h("span", {}, names[item.provedor]), h("strong", {}, usageText(item)),
-        item.estado === "sem_dados" ? null : h("span", { class: "vazio" },
-          item.estado === "atual" && Date.parse(item.renova) > Date.now() ? `renova ${weekday(item.renova.slice(0, 10))} ${when(item.renova)} · ` : null,
-          "lido ", h("span", { "data-agente-ts": item.lido, title: when(item.lido) }, agentAgo(item.lido, Date.now()))))))));
+function weekTabs(current) {
+  const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
+    onclick: () => { setPref("semana.aba", key); render(); } }, name);
+  return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas da semana" },
+    tab("atividade", "Atividade"), tab("planejamento", "Planejamento"));
+}
+
+function percent(value) {
+  return String(value).replace(".", ",") + "%";
+}
+
+function renewalText(iso) {
+  const [hour, minute] = iso.slice(11, 16).split(":");
+  return `Renova ${longDay(iso)}, ${Number(hour)}h${minute === "00" ? "" : minute}`;
+}
+
+function accountCard(account) {
+  const current = account.estado === "atual" && Date.parse(account.renova) > Date.now();
+  const expired = account.estado !== "sem_dados" && !current;
+  const status = current ? `${percent(account.usado)} usado` : expired ? "Sem leitura nova" : "Sem dados";
+  const renews = account.renova && Date.parse(account.renova) > Date.now() ? renewalText(account.renova) : expired ? "Já renovou" : null;
+  return h("section", { class: "plano-conta" },
+    h("div", { class: "plano-conta-topo" }, h("strong", {}, account.nome),
+      h("span", { title: current ? `Resta ${percent(account.resta)}` : null }, status)),
+    h("div", { class: "plano-barra " + ((current && account.aviso) || ""), "aria-hidden": "true" },
+      current ? h("i", { style: `width:${Math.min(100, account.usado)}%` }) : null,
+      h("b", { style: `left:${account.desenvolver}%` }), h("b", { style: `left:${account.maximo}%` })),
+    h("p", {}, renews, renews && account.lido ? " · " : null,
+      account.lido ? ["lido ", h("span", { "data-agente-ts": account.lido, title: when(account.lido) }, agentAgo(account.lido))] : null));
+}
+
+function accountWarning(account) {
+  if (!account.aviso || Date.parse(account.renova) <= Date.now()) return null;
+  return h("p", { class: "plano-aviso " + account.aviso, role: "status" }, account.aviso === "maximo"
+    ? `${account.nome} passou de ${percent(account.maximo)}: use outra conta ou um agente gratuito.`
+    : `${account.nome} passou de ${percent(account.desenvolver)}: só planejamento, conversa e trabalho urgente.`);
+}
+
+const COMMITMENT_STATES = { pendente: ["", "A fazer"], feito: ["✓", "Feito"], nao_feito: ["×", "Não feito"] };
+const DAY_STATES = { hoje: "Hoje", planejado: "Planejado", a_fechar: "A fechar", fechado: "Fechado", livre: "Dia livre" };
+
+function commitment(item) {
+  const [mark, name] = COMMITMENT_STATES[item.estado];
+  const text = (item.numero ? `@${item.numero} ` : "") + item.texto;
+  const note = [item.de ? `Veio de ${longDay(item.de)}, ${fmtDate(item.de)}.` : null,
+    item.motivo ? item.motivo.replace(/[.\s]*$/, ".") : null,
+    item.estado === "nao_feito" ? (item.para ? `Foi para ${longDay(item.para)}, ${fmtDate(item.para)}.` : "Saiu do plano.") : null].filter(Boolean);
+  return h("li", { class: "plano-item " + item.estado },
+    h("span", { class: "plano-marca", role: "img", "aria-label": name, title: name }, mark),
+    h("div", {}, item.tarefa ? h("button", { class: "link", type: "button", onclick: () => openTask(item.tarefa) }, text) : text,
+      note.length ? h("p", {}, note.join(" ")) : null));
+}
+
+function planDay(day, today) {
+  const empty = !day.itens.length && !day.livre.length && day.data !== today;
+  const name = longDay(day.data);
+  return h("article", { class: "plano-dia" + (day.data === today ? " hoje" : "") },
+    h("header", {}, h("h3", {}, `${name[0].toUpperCase()}${name.slice(1)}, ${fmtDate(day.data)}`),
+      h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao])),
+    empty ? null : h("div", { class: "plano-colunas" },
+      h("section", {}, h("h4", {}, "Preciso fazer"), day.itens.length ? h("ul", {}, day.itens.map(commitment))
+        : h("p", { class: "vazio" }, "Nenhum compromisso")),
+      h("section", {}, h("h4", {}, "Livre"), day.livre.length ? h("ul", {}, day.livre.map((task) => h("li", { class: "plano-livre" },
+          h("button", { class: "link", type: "button", onclick: () => openTask(task.tarefa) }, task.titulo), h("span", { title: recordedTime(task.horas) }, summaryTime(task.horas)))))
+        : h("p", { class: "vazio" }, day.data < today ? "Sem outra atividade" : "Aparece conforme você trabalha"),
+        day.livre_mais ? h("button", { class: "link dia-mais", type: "button",
+          onclick: () => { app.ficha = day.data; location.hash = "ficha"; } }, `+${day.livre_mais} na ficha`) : null)));
+}
+
+function weekPlan(plan, ref) {
+  const [first] = plan.contas;
+  const same = plan.contas.every((item) => item.desenvolver === first.desenvolver && item.maximo === first.maximo);
+  return [h("div", { class: "plano-contas" }, plan.contas.map(accountCard)),
+    h("p", { class: "plano-marcas" }, same ? `Marcas: ${percent(first.desenvolver)} para de desenvolver, ${percent(first.maximo)} troca de conta`
+      : "Marcas: a primeira para de desenvolver, a segunda troca de conta"),
+    plan.contas.map(accountWarning),
+    dayNav("semana", ref, 7, `Semana de ${fmtDate(plan.inicio)}`),
+    h("div", { class: "plano-dias" }, plan.dias.map((day) => planDay(day, plan.hoje)))];
 }
 
 function shiftDate(iso, days) {

@@ -133,15 +133,21 @@ def build_parser():
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
-    plan = sub.add_parser("plano", help="Plano do dia e limite semanal de uso, no topo da tela Semana")
-    plan.add_argument("acao", nargs="?", choices=["mostrar", "dia", "uso"], default="mostrar")
+    plan = sub.add_parser("plano", help="Planejamento da semana: compromissos por dia, uso das contas e limites")
+    plan.add_argument("acao", nargs="?", default="mostrar",
+                      choices=["mostrar", "dia", "feito", "nao-feito", "reabrir", "uso", "limites"])
+    plan.add_argument("numero", nargs="?", type=int, help="Posição do compromisso no dia (1 a 3)")
     plan.add_argument("--data", help="Dia do plano; padrão hoje")
-    plan.add_argument("--item", action="append", help="Card (id ou @n), até três; substitui os itens do dia")
-    plan.add_argument("--parada", help="Ponto de parada do dia")
+    plan.add_argument("--fazer", action="append", default=[], help="Texto livre ou \"@n [texto]\"; acrescenta, até três por dia")
+    plan.add_argument("--tirar", type=int, help="Posição do compromisso que sai do dia")
     plan.add_argument("--limpar", action="store_true", help="Esvazia o dia antes de gravar")
-    plan.add_argument("--provedor", choices=["claude", "codex"])
-    plan.add_argument("--usado", type=float, help="Percentual usado do limite semanal")
+    plan.add_argument("--motivo", help="Por que não foi feito")
+    plan.add_argument("--para", help="Novo dia do compromisso não feito; sem ele, sai do plano")
+    plan.add_argument("--conta", choices=["claude", "claude-empresa", "codex"])
+    plan.add_argument("--usado", type=float, help="Percentual usado do limite semanal; sem ele, guarda só a renovação")
     plan.add_argument("--renova", help="Renovação semanal: AAAA-MM-DD HH:MM, no fuso desta máquina")
+    plan.add_argument("--desenvolver", type=float, help="Limite de desenvolvimento, em percentual usado")
+    plan.add_argument("--maximo", type=float, help="Limite máximo, em percentual usado")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
     agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "achados", "triar",
                                         "concluir", "retomar"])
@@ -597,11 +603,18 @@ def run(args):
         from tasks_runtime.commands import parse_date, today
         machine = cfg.get("machine")
         if args.acao == "uso":
-            return plan.record_usage(store, machine, args.provedor, args.usado, args.renova)
+            return plan.record_usage(store, machine, args.conta, args.usado, args.renova)
+        if args.acao == "limites":
+            return plan.set_limits(store, machine, args.conta, args.desenvolver, args.maximo)
         day = parse_date(args.data) if args.data else today().isoformat()
         if args.acao == "dia":
-            return plan.set_day(store, machine, day, args.item, args.parada, args.limpar)
-        return plan.overview(store, day)
+            return plan.edit_day(store, machine, day, args.fazer, args.tirar, args.limpar)
+        if args.acao != "mostrar":
+            state = {"feito": "feito", "nao-feito": "nao_feito", "reabrir": "pendente"}[args.acao]
+            return plan.close_item(store, machine, day, args.numero, state, args.motivo,
+                                   parse_date(args.para) if args.para else None)
+        from tasks_runtime.server import Board
+        return Board(store, cfg).plan(day)
     if args.command == "retomar":
         from tasks_runtime import rounds
         data = store.get(args.id)["data"]

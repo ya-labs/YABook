@@ -1,4 +1,4 @@
-"""Plano do dia e limite semanal de uso (#927)."""
+"""Planejamento da semana e limites de uso (#927)."""
 import datetime
 import json
 import os
@@ -23,15 +23,138 @@ class PlanTest(unittest.TestCase):
         scaffold(self.root)
         self.store = TaskStore(self.root, terms=["Segredo"])
         tasks = Tasks(self.store, {})
-        for number in range(1, 5):
+        for number in range(1, 6):
             tasks.add("tarefa", "Tarefa %d" % number, size=1, descricao="Teste")
         env = mock.patch.dict(os.environ, {"CODEX_HOME": str(self.codex)})
         env.start()
         self.addCleanup(env.stop)
         self.now = datetime.datetime.now().astimezone()
+        monday = today() - datetime.timedelta(days=today().weekday())
+        self.days = [(monday + datetime.timedelta(days=n)).isoformat() for n in range(7)]
 
-    def provider(self, name, now=None):
-        return next(item for item in plan.usage(self.store, now) if item["provedor"] == name)
+    def week(self, current, activity=None):
+        """Semana vista no dia `current`, com atividade capturada opcional por data."""
+        days = [dict(data=date, tarefas=(activity or {}).get(date, [])) for date in self.days]
+        return {day["data"]: day for day in plan.week(self.store, dict(inicio=self.days[0], dias=days), current)["dias"]}
+
+    def account(self, name, now=None):
+        return next(item for item in plan.usage(self.store, now) if item["conta"] == name)
+
+    def reading(self, used, days=2, account="claude"):
+        renews = self.now + datetime.timedelta(days=days)
+        plan.record_usage(self.store, "casa", account, used, renews.strftime("%Y-%m-%d %H:%M"))
+        return renews
+
+    # Dias --------------------------------------------------------------------
+    def test_plan_made_in_the_conversation_reaches_the_board_and_the_other_machine(self):
+        board = server.Board(self.store)
+        before, future = board.fingerprint(), (today() + datetime.timedelta(days=9)).isoformat()
+        plan.edit_day(self.store, "casa", future, ["@1", "Enviar os convites"])
+        self.assertNotEqual(board.fingerprint(), before)  # o site é avisado
+        plan.edit_day(self.store, "trabalho", future, ["@2 Só a triagem"])
+        day = next(d for d in board.plan(future)["dias"] if d["data"] == future)
+        self.assertEqual([i["texto"] for i in day["itens"]], ["Tarefa 1", "Enviar os convites", "Só a triagem"])
+        self.assertEqual([i.get("numero") for i in day["itens"]], [1, None, 2])
+        self.assertEqual(day["situacao"], "planejado")
+        self.assertEqual(sorted(p.name for p in (self.root / "plano").iterdir()), ["casa.jsonl", "trabalho.jsonl"])
+
+    def test_situation_of_each_day(self):
+        past, done, current, future = self.days[0], self.days[1], self.days[3], self.days[4]
+        for date in (past, done, future):
+            plan.edit_day(self.store, "casa", date, ["Reunião"])
+        plan.close_item(self.store, "casa", done, 1, "feito")
+        week = self.week(current)
+        self.assertEqual([week[d]["situacao"] for d in self.days],
+                         ["a_fechar", "fechado", "livre", "hoje", "planejado", "livre", "livre"])
+
+    def test_item_not_done_needs_a_reason_and_goes_to_another_day(self):
+        monday, tuesday, wednesday = self.days[:3]
+        plan.edit_day(self.store, "casa", monday, ["@1 Convites"])
+        for reason, to in ((None, tuesday), ("Faltou a data", monday)):
+            with self.assertRaises(ValueError):
+                plan.close_item(self.store, "casa", monday, 1, "nao_feito", reason, to)
+        plan.close_item(self.store, "casa", monday, 1, "nao_feito", "Faltou a data", tuesday)
+        week = self.week(tuesday)
+        origin, moved = week[monday]["itens"][0], week[tuesday]["itens"][0]
+        self.assertEqual((origin["estado"], origin["motivo"], origin["para"]), ("nao_feito", "Faltou a data", tuesday))
+        self.assertEqual((moved["texto"], moved["estado"], moved["de"], moved["numero"]), ("Convites", "pendente", monday, 1))
+        self.assertEqual(week[monday]["situacao"], "fechado")
+        with self.assertRaises(ValueError):  # já está em outro dia: não duplica
+            plan.close_item(self.store, "casa", monday, 1, "nao_feito", "De novo", wednesday)
+
+    def test_full_day_refuses_a_moved_item_without_changing_the_origin(self):
+        monday, tuesday = self.days[:2]
+        plan.edit_day(self.store, "casa", monday, ["Convites"])
+        plan.edit_day(self.store, "casa", tuesday, ["A", "B", "C"])
+        with self.assertRaises(ValueError):
+            plan.close_item(self.store, "casa", monday, 1, "nao_feito", "Sem tempo", tuesday)
+        self.assertEqual(self.week(tuesday)[monday]["itens"][0]["estado"], "pendente")
+
+    def test_card_finished_does_not_confirm_the_commitment(self):
+        plan.edit_day(self.store, "casa", self.days[0], ["@1"])
+        card = self.store.get(self.store.resolve("@1"))
+        self.store.save(dict(card["data"], coluna=self.store.column_ids("concluido")[0]), card["body"], card["revision"])
+        self.assertEqual(self.week(self.days[1])[self.days[0]]["itens"][0]["estado"], "pendente")
+
+    def test_day_refuses_invalid_changes(self):
+        date = self.days[0]
+        for add, remove in ((["A", "B", "C", "D"], None), (["@99"], None), (["entregar Segredo"], None), ([" "], None),
+                            ([], 1), ([], None)):
+            with self.assertRaises((ValueError, KeyError)):
+                plan.edit_day(self.store, "casa", date, add, remove)
+        self.assertFalse((self.root / "plano").exists())
+        plan.edit_day(self.store, "casa", date, ["A", "B"])
+        self.assertEqual([i["texto"] for i in plan.edit_day(self.store, "casa", date, ["C"], 1)["itens"]], ["B", "C"])
+
+    def test_free_comes_from_captured_work_without_the_commitments(self):
+        date = self.days[0]
+        ids = [self.store.resolve("@%d" % n) for n in range(1, 6)]
+        captured = [dict(tarefa=key, titulo=key, horas=hours, informado=0) for key, hours in zip(ids, (3, .5, 2, 1, .2))]
+        plan.edit_day(self.store, "casa", date, ["@1"])
+        day = self.week(self.days[1], {date: captured})[date]
+        self.assertEqual([t["tarefa"] for t in day["livre"]], [ids[2], ids[3], ids[1]])
+        self.assertEqual(day["livre_mais"], 1)
+
+    # Uso e limites -----------------------------------------------------------
+    def test_without_source_there_is_no_percentage(self):
+        accounts = plan.usage(self.store)
+        self.assertEqual([a["conta"] for a in accounts], ["claude", "claude-empresa", "codex"])
+        for account in accounts:
+            self.assertEqual(account["estado"], "sem_dados")
+            self.assertNotIn("usado", account)
+
+    def test_accounts_are_separate_and_renewal_alone_is_not_a_reading(self):
+        self.reading(57)
+        self.reading(None, account="claude-empresa")
+        self.assertEqual(self.account("claude")["resta"], 43)
+        company = self.account("claude-empresa")
+        self.assertEqual(company["estado"], "sem_dados")
+        self.assertIn("renova", company)
+
+    def test_percentage_and_warning_disappear_after_renewal(self):
+        renews = self.reading(95)
+        self.assertEqual(self.account("claude")["aviso"], "maximo")
+        after = self.account("claude", renews + datetime.timedelta(minutes=1))
+        self.assertEqual(after["estado"], "renovado")
+        for key in ("usado", "resta", "aviso", "renova"):
+            self.assertNotIn(key, after)
+
+    def test_warnings_follow_editable_limits(self):
+        for used, expected in ((75, None), (76, "desenvolver"), (90, "desenvolver"), (91, "maximo")):
+            self.reading(used)
+            self.assertEqual(self.account("claude").get("aviso"), expected, used)
+        plan.set_limits(self.store, "casa", "claude", maximum=95)
+        self.assertEqual(self.account("claude")["aviso"], "desenvolver")
+        self.assertEqual([self.account("codex")[k] for k in ("desenvolver", "maximo")], [75, 90])
+        with self.assertRaises(ValueError):
+            plan.set_limits(self.store, "casa", develop=96)
+
+    def test_usage_refuses_invalid_reading(self):
+        valid = (self.now + datetime.timedelta(days=2)).isoformat()
+        past = (self.now - datetime.timedelta(hours=1)).isoformat()
+        for used, renews in ((101, valid), (10, past), (10, "quarta"), (10, None)):
+            with self.assertRaises(ValueError):
+                plan.record_usage(self.store, "casa", "claude", used, renews)
 
     def codex_session(self, number, read, used, renews, limit="codex"):
         folder = self.codex / "sessions"
@@ -42,54 +165,13 @@ class PlanTest(unittest.TestCase):
         name = "rollout-x-%08d-0000-0000-0000-000000000000.jsonl" % number
         (folder / name).write_text(json.dumps(event) + "\n", encoding="utf-8")
 
-    def test_day_plan_reaches_the_board_and_the_other_machine(self):
-        board = server.Board(self.store)
-        before, date = board.fingerprint(), today().isoformat()
-        self.assertIsNone(board.plan()["dia"])
-        plan.set_day(self.store, "casa", date, ["@1", "@2"], "PR aberto")
-        self.assertNotEqual(board.fingerprint(), before)  # o site é avisado
-        plan.set_day(self.store, "trabalho", date, stop="18h")  # mantém os itens da outra máquina
-        shown = board.plan()["dia"]
-        self.assertEqual([item["numero"] for item in shown["itens"]], [1, 2])
-        self.assertEqual(shown["parada"], "18h")
-        self.assertEqual(sorted(p.name for p in (self.root / "plano").iterdir()), ["casa.jsonl", "trabalho.jsonl"])
-        plan.set_day(self.store, "casa", date, clear=True)
-        self.assertIsNone(board.plan()["dia"])
-
-    def test_day_refuses_a_fourth_item_unknown_card_and_confidential_text(self):
-        date = today().isoformat()
-        for items, stop in ((["@1", "@2", "@3", "@4"], None), (["@99"], None), (None, "entregar Segredo")):
-            with self.assertRaises((ValueError, KeyError)):
-                plan.set_day(self.store, "casa", date, items, stop)
-        self.assertFalse((self.root / "plano").exists())
-
-    def test_without_source_there_is_no_percentage(self):
-        self.assertEqual(plan.usage(self.store), [dict(provedor="claude", estado="sem_dados"),
-                                                  dict(provedor="codex", estado="sem_dados")])
-
-    def test_percentage_disappears_after_renewal(self):
-        renews = self.now + datetime.timedelta(days=2)
-        plan.record_usage(self.store, "casa", "claude", 57, renews.strftime("%Y-%m-%d %H:%M"))
-        self.assertEqual(self.provider("claude")["resta"], 43)
-        after = self.provider("claude", renews + datetime.timedelta(minutes=1))
-        self.assertEqual(after["estado"], "renovado")
-        self.assertNotIn("usado", after)
-        self.assertNotIn("resta", after)
-
-    def test_usage_refuses_invalid_reading(self):
-        valid = (self.now + datetime.timedelta(days=2)).isoformat()
-        past = (self.now - datetime.timedelta(hours=1)).isoformat()
-        for used, renews in ((None, valid), (101, valid), (10, past), (10, "quarta"), (10, None)):
-            with self.assertRaises(ValueError):
-                plan.record_usage(self.store, "casa", "claude", used, renews)
-
     def test_codex_uses_the_latest_weekly_window_and_ignores_other_limits(self):
         renews = self.now + datetime.timedelta(days=3)
         self.codex_session(1, self.now - datetime.timedelta(hours=1), 20, renews)
         self.codex_session(2, self.now - datetime.timedelta(hours=5), 12, renews)
         self.codex_session(3, self.now, 80, renews, limit="outro-modelo")
-        self.assertEqual(self.provider("codex")["usado"], 20)
-        self.assertEqual(self.provider("codex", renews)["estado"], "renovado")
+        self.assertEqual(self.account("codex")["usado"], 20)
+        self.assertEqual(self.account("codex", renews)["estado"], "renovado")
 
 
 if __name__ == "__main__":

@@ -1,24 +1,28 @@
-"""Plano do dia e limite semanal de uso (#927), em `plano/<maquina>.jsonl`, somente acréscimo.
+"""Planejamento da semana e limites de uso por conta (#927), em `plano/<maquina>.jsonl`, somente acréscimo.
 
 Cada máquina grava só o próprio arquivo, então o sync nunca gera conflito; vale o registro mais
-recente entre todas. O Codex é lido das sessões locais; o Claude no aplicativo não tem fonte para
-programas, e o agente registra o percentual que o aplicativo informa a ele.
+recente entre todas: o dia inteiro em `dia`, a leitura da conta em `uso` e os limites em `limites`.
+O Codex é lido das sessões locais; o Claude no aplicativo não tem fonte para programas, e o agente
+registra o percentual que o aplicativo informa a ele.
 """
 import datetime
 import json
 import os
-from pathlib import Path
+import re
 
 from . import rounds
 from .events import _append, _machine
 from .precommit_hook import find_terms
 
 DIRECTORY = "plano"
-PROVIDERS = ("claude", "codex")
+ACCOUNTS = {"claude": "Claude pessoal", "claude-empresa": "Claude da empresa", "codex": "Codex"}
+LIMITS = (75, 90)  # desenvolvimento e máximo, até a pessoa mudar
 MAX_ITEMS = 3
-MAX_STOP = 160
+MAX_TEXT = 160
+FREE_ITEMS = 3
 WEEK_MINUTES = 10080
 RECENT_TRANSCRIPTS = 8  # conversa antiga retomada muda a ordem dos arquivos; as mais recentes bastam
+CARD = re.compile(r"^(@\d+)\b[\s:—-]*(.*)$", re.S)
 
 
 def _now():
@@ -26,10 +30,8 @@ def _now():
 
 
 def _record(store, machine, entry):
-    entry = dict(ts=_now().isoformat(timespec="milliseconds"), **entry)
-    with store.lock():
-        _append(store.root / DIRECTORY / (_machine(machine) + ".jsonl"), entry)
-    return entry
+    entry = dict(ts=_now().isoformat(timespec="microseconds"), **entry)
+    _append(store.root / DIRECTORY / (_machine(machine) + ".jsonl"), entry)
 
 
 def _entries(store):
@@ -48,46 +50,129 @@ def _entries(store):
     return [item for _, item in sorted(found, key=lambda pair: pair[0])]
 
 
-def day(store, date):
-    """Itens e ponto de parada do dia; None sem plano."""
-    entry = next((e for e in reversed(_entries(store)) if e.get("tipo") == "dia" and e.get("data") == date), None)
-    if not entry or not (entry.get("itens") or entry.get("parada")):
-        return None
-    tasks = {task["data"]["id"]: task["data"] for task in store.list()}
-    done = set(store.column_ids("concluido")) | set(store.column_ids("arquivado"))
-    items = [dict(id=key, numero=tasks[key].get("numero"), titulo=tasks[key].get("titulo"),
-                  concluido=tasks[key].get("coluna") in done)
-             for key in entry.get("itens") or [] if key in tasks]
-    return dict(data=date, itens=items, parada=entry.get("parada") or "", ts=entry["ts"])
+# Compromissos ----------------------------------------------------------------
+def _days(store):
+    return {e["data"]: e.get("itens") or [] for e in _entries(store) if e.get("tipo") == "dia" and e.get("data")}
 
 
-def set_day(store, machine, date, items=None, stop=None, clear=False):
-    """Grava o dia; o campo não informado continua como está."""
-    if items is None and stop is None and not clear:
-        raise ValueError("Informe --item, --parada ou --limpar")
-    current = None if clear else day(store, date)
-    if items is None:
-        items = [item["id"] for item in current["itens"]] if current else []
-    else:
-        items = list(dict.fromkeys(store.resolve(item) for item in items))
-        for item in items:
-            store.get(item)  # recusa card inexistente
+def _text(store, value, field):
+    value = " ".join((value or "").split())
+    if not value:
+        raise ValueError("Informe " + field)
+    if len(value) > MAX_TEXT:
+        raise ValueError("%s passa de %d caracteres" % (field, MAX_TEXT))
+    if find_terms(value, store.terms):
+        raise ValueError("%s com termo confidencial; reescreva" % field)
+    return value
+
+
+def _commitment(store, value):
+    """Texto livre, ou `@n [texto]` ligado a um card."""
+    value = _text(store, value, "--fazer")
+    card = CARD.match(value)
+    item = dict(texto=value, estado="pendente")
+    if card:
+        item.update(tarefa=store.get(store.resolve(card[1]))["data"]["id"], texto=card[2].strip())
+    return item
+
+
+def _fits(items, date):
     if len(items) > MAX_ITEMS:
-        raise ValueError("O dia aceita até %d itens" % MAX_ITEMS)
-    stop = (current["parada"] if current else "") if stop is None else " ".join(stop.split())
-    if len(stop) > MAX_STOP:
-        raise ValueError("O ponto de parada passa de %d caracteres" % MAX_STOP)
-    if find_terms(stop, store.terms):
-        raise ValueError("Ponto de parada com termo confidencial; reescreva")
-    _record(store, machine, dict(tipo="dia", data=date, itens=items, parada=stop))
-    return day(store, date)
+        raise ValueError("O dia %s aceita até %d compromissos" % (date, MAX_ITEMS))
 
 
-def record_usage(store, machine, provider, used, renews):
-    """Leitura semanal informada pelo aplicativo ao agente."""
-    if provider not in PROVIDERS:
-        raise ValueError("Informe --provedor: " + " ou ".join(PROVIDERS))
-    if used is None or not 0 <= used <= 100:
+def _position(items, number):
+    if not number or not 1 <= number <= len(items):
+        raise ValueError("Informe o número do compromisso no dia, de 1 a %d" % len(items) if items
+                         else "O dia não tem compromissos")
+    return number - 1
+
+
+def edit_day(store, machine, date, add=(), remove=None, clear=False):
+    """Acrescenta ou tira compromissos de um dia, inclusive futuro."""
+    if not add and remove is None and not clear:
+        raise ValueError("Informe --fazer, --tirar ou --limpar")
+    with store.lock():
+        items = [] if clear else list(_days(store).get(date, []))
+        if remove is not None:
+            items.pop(_position(items, remove))
+        items += [_commitment(store, value) for value in add]
+        _fits(items, date)
+        _record(store, machine, dict(tipo="dia", data=date, itens=items))
+    return dict(data=date, itens=_shown(store, items))
+
+
+def close_item(store, machine, date, number, state, reason=None, to=None):
+    """Confirmação da pessoa: feito, não feito com motivo (e, se houver, novo dia) ou reabertura."""
+    with store.lock():
+        days = _days(store)
+        items = list(days.get(date, []))
+        index = _position(items, number)
+        item = {k: v for k, v in items[index].items() if k not in ("motivo", "para")}
+        if items[index].get("para"):
+            raise ValueError("Este compromisso já foi para %s; altere naquele dia" % items[index]["para"])
+        item["estado"] = state
+        if state == "nao_feito":
+            item["motivo"] = _text(store, reason, "--motivo")
+            if to:
+                if to <= date:
+                    raise ValueError("O novo dia precisa ser depois de " + date)
+                arriving = {k: v for k, v in item.items() if k in ("texto", "tarefa")}
+                target = list(days.get(to, [])) + [dict(arriving, estado="pendente", de=date)]
+                _fits(target, to)  # recusa antes de gravar qualquer um dos dois dias
+                item["para"] = to
+                _record(store, machine, dict(tipo="dia", data=to, itens=target))
+        items[index] = item
+        _record(store, machine, dict(tipo="dia", data=date, itens=items))
+    return dict(data=date, itens=_shown(store, items))
+
+
+def _shown(store, items, tasks=None):
+    tasks = tasks if tasks is not None else {t["data"]["id"]: t["data"] for t in store.list()}
+    shown = []
+    for item in items:
+        card = tasks.get(item.get("tarefa")) or {}
+        shown.append(dict(item, texto=item.get("texto") or card.get("titulo") or item.get("tarefa", ""),
+                          **({"numero": card["numero"]} if card.get("numero") else {})))
+    return shown
+
+
+def _situation(date, today, items):
+    if date == today:
+        return "hoje"
+    if not items:
+        return "livre"
+    if date > today:
+        return "planejado"
+    return "a_fechar" if any(item["estado"] == "pendente" for item in items) else "fechado"
+
+
+def week(store, activity, today):
+    """Um bloco por dia. `activity` é a semana já capturada (`Board.week`); o que não é compromisso fica em Livre."""
+    planned, tasks = _days(store), {t["data"]["id"]: t["data"] for t in store.list()}
+    days = []
+    for captured in activity["dias"]:
+        date, items = captured["data"], planned.get(captured["data"], [])
+        linked = {item.get("tarefa") for item in items}
+        free = [dict(tarefa=t["tarefa"], titulo=t["titulo"], horas=round(t["horas"] + t["informado"], 6))
+                for t in captured["tarefas"] if t["tarefa"] not in linked]
+        free.sort(key=lambda t: -t["horas"])
+        days.append(dict(data=date, situacao=_situation(date, today, items), itens=_shown(store, items, tasks),
+                         livre=free[:FREE_ITEMS], livre_mais=max(0, len(free) - FREE_ITEMS)))
+    return dict(inicio=activity["inicio"], hoje=today, contas=usage(store), dias=days)
+
+
+# Uso e limites ---------------------------------------------------------------
+def _account(value):
+    if value not in ACCOUNTS:
+        raise ValueError("Informe --conta: " + ", ".join(ACCOUNTS))
+    return value
+
+
+def record_usage(store, machine, account, used, renews):
+    """Leitura semanal informada pelo aplicativo ao agente; sem `used`, guarda só a renovação."""
+    _account(account)
+    if used is not None and not 0 <= used <= 100:
         raise ValueError("Informe --usado entre 0 e 100")
     try:
         moment = datetime.datetime.fromisoformat((renews or "").strip().replace("Z", "+00:00"))
@@ -96,8 +181,38 @@ def record_usage(store, machine, provider, used, renews):
     moment = moment.astimezone()  # sem deslocamento, vale o fuso desta máquina
     if not _now() < moment <= _now() + datetime.timedelta(days=8):
         raise ValueError("A renovação semanal precisa estar nos próximos 8 dias")
-    _record(store, machine, dict(tipo="uso", provedor=provider, usado=used, renova=moment.isoformat(timespec="minutes")))
-    return next(item for item in usage(store) if item["provedor"] == provider)
+    entry = dict(tipo="uso", conta=account, renova=moment.isoformat(timespec="minutes"))
+    if used is not None:
+        entry["usado"] = used
+    with store.lock():
+        _record(store, machine, entry)
+    return next(item for item in usage(store) if item["conta"] == account)
+
+
+def set_limits(store, machine, account=None, develop=None, maximum=None):
+    """Limites de uma conta ou, sem `account`, de todas. O não informado continua como está."""
+    if develop is None and maximum is None:
+        raise ValueError("Informe --desenvolver ou --maximo")
+    accounts = [_account(account)] if account else list(ACCOUNTS)
+    with store.lock():
+        current, changes = _limits(_entries(store)), []
+        for name in accounts:
+            low = current[name][0] if develop is None else develop
+            high = current[name][1] if maximum is None else maximum
+            if not 0 < low < high <= 100:
+                raise ValueError("O limite de desenvolvimento precisa ser menor que o máximo, entre 0 e 100")
+            changes.append(dict(tipo="limites", conta=name, desenvolver=low, maximo=high))
+        for change in changes:
+            _record(store, machine, change)
+    return dict(contas=usage(store))
+
+
+def _limits(entries):
+    limits = dict.fromkeys(ACCOUNTS, LIMITS)
+    for entry in entries:
+        if entry.get("tipo") == "limites" and entry.get("conta") in ACCOUNTS:
+            limits[entry["conta"]] = (entry["desenvolver"], entry["maximo"])
+    return limits
 
 
 def _modified(path):
@@ -128,32 +243,32 @@ def _codex_usage():
 
 
 def usage(store, now=None):
-    """Uso semanal por provedor. Sem fonte não há percentual, e depois da renovação o antigo é omitido."""
-    now = now or _now()
-    readings = {}
-    for entry in _entries(store):
-        if entry.get("tipo") == "uso" and entry.get("provedor") in PROVIDERS:
-            renews = rounds._moment(entry.get("renova"))
-            if renews and isinstance(entry.get("usado"), (int, float)):
-                readings[entry["provedor"]] = (rounds._moment(entry["ts"]), entry["usado"], renews)
+    """Uso semanal por conta. Sem fonte não há percentual, e depois da renovação o antigo é omitido."""
+    now, entries = now or _now(), _entries(store)
+    readings, renewals, limits = {}, {}, _limits(entries)
+    for entry in entries:
+        renews = rounds._moment(entry.get("renova")) if entry.get("tipo") == "uso" else None
+        if not renews or entry.get("conta") not in ACCOUNTS:
+            continue
+        renewals[entry["conta"]] = renews
+        if isinstance(entry.get("usado"), (int, float)):
+            readings[entry["conta"]] = (rounds._moment(entry["ts"]), entry["usado"], renews)
     local = _codex_usage()
     if local and ("codex" not in readings or local[0] > readings["codex"][0]):
-        readings["codex"] = local
+        readings["codex"], renewals["codex"] = local, local[2]
     result = []
-    for provider in PROVIDERS:
-        if provider not in readings:
-            result.append(dict(provedor=provider, estado="sem_dados"))
-            continue
-        read, used, renews = readings[provider]
-        item = dict(provedor=provider, estado="atual", lido=read.astimezone().isoformat(timespec="seconds"),
-                    renova=renews.astimezone().isoformat(timespec="minutes"))
-        if renews <= now:
-            item["estado"] = "renovado"
-        else:
-            item.update(usado=used, resta=max(0, round(100 - used, 1)))
+    for account, name in ACCOUNTS.items():
+        develop, maximum = limits[account]
+        item = dict(conta=account, nome=name, estado="sem_dados", desenvolver=develop, maximo=maximum)
+        if account in renewals and renewals[account] > now:
+            item["renova"] = renewals[account].astimezone().isoformat(timespec="minutes")
+        if account in readings:
+            read, used, renews = readings[account]
+            item.update(estado="renovado" if renews <= now else "atual",
+                        lido=read.astimezone().isoformat(timespec="seconds"))
+            if renews > now:
+                item.update(usado=used, resta=max(0, round(100 - used, 1)))
+                if used > develop:
+                    item["aviso"] = "maximo" if used > maximum else "desenvolver"
         result.append(item)
     return result
-
-
-def overview(store, date):
-    return dict(data=date, dia=day(store, date), uso=usage(store))
