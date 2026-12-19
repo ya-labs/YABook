@@ -12,6 +12,8 @@ import subprocess
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from repo_identity import identity
+
 from .store import atomic_write
 
 FIRST_DAYS = 30
@@ -26,7 +28,7 @@ pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number headRefName merg
 mergeCommit{message parents{totalCount}}
 closingIssuesReferences(first:5){nodes{number repository{nameWithOwner}
 projectItems(first:10){nodes{fieldValueByName(name:"Size"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}}}}"""
-_COMMITS = """query($o:String!,$r:String!,$since:GitTimestamp!,$after:String){repository(owner:$o,name:$r){
+_COMMITS = """query($o:String!,$r:String!,$since:GitTimestamp!,$after:String){repository(owner:$o,name:$r){nameWithOwner
 defaultBranchRef{target{... on Commit{history(since:$since,first:100,after:$after){pageInfo{hasNextPage endCursor}
 nodes{oid committedDate associatedPullRequests(first:1){totalCount}}}}}}}}"""
 
@@ -40,6 +42,18 @@ def load(root):
         return json.loads(_path(root).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return dict(repos={})
+
+
+def repositories(snapshot):
+    """Retrato por repositório na forma de comparação: o mesmo PR gravado nos dois endereços conta uma vez."""
+    result = {}
+    for name, repo in (snapshot.get("repos") or {}).items():
+        group = result.setdefault(identity(name), dict(prs={}, diretos={}, consultado=None))
+        group["prs"].update((row["numero"], row) for row in repo.get("prs") or [])
+        group["diretos"].update((row["oid"], row) for row in repo.get("diretos") or [])
+        group["consultado"] = max(filter(None, (group["consultado"], repo.get("consultado"))), default=None)
+    return {name: dict(group, prs=list(group["prs"].values()), diretos=list(group["diretos"].values()))
+            for name, group in result.items()}
 
 
 def _graphql(query, **variables):
@@ -86,12 +100,15 @@ def _pr_row(node):
 def _repos(store, days):
     """Repositórios das issues dos cards mexidos no período: é onde o fluxo da pessoa acontece."""
     since = (date.today() - timedelta(days=days)).isoformat()
-    repos = set()
+    repos = {}
     for item in store.list():
         task = item["data"]
         if str(task.get("atualizada") or "")[:10] >= since:
-            repos.update(str(ref).split("#")[0] for ref in task.get("issue") or [] if "#" in str(ref))
-    return sorted(repos)
+            for ref in task.get("issue") or []:
+                if "#" in str(ref):
+                    repo = str(ref).split("#")[0]
+                    repos.setdefault(identity(repo), repo)
+    return sorted(repos.values())
 
 
 def refresh(store, days=FIRST_DAYS, query=_graphql, today=None):
@@ -101,24 +118,31 @@ def refresh(store, days=FIRST_DAYS, query=_graphql, today=None):
     repos, errors = snapshot.setdefault("repos", {}), {}
     for repo in _repos(store, days):
         owner, name = repo.split("/")
-        current = repos.setdefault(repo, dict(prs=[], diretos=[]))
+        saved = next((key for key in repos if identity(key) == identity(repo)), repo)  # continua o retrato já gravado
+        current = repos.setdefault(saved, dict(prs=[], diretos=[]))
         last = current.get("consultado")
         since = (date.fromisoformat(last) - timedelta(days=1)) if last else today - timedelta(days=days)
         try:
-            search = "repo:%s is:pr is:merged merged:>=%s" % (repo, since.isoformat())
-            prs = [_pr_row(node) for node in _pages(lambda after: query(_PRS, q=search, after=after)["search"]) if node]
             stamp = datetime.combine(since, datetime.min.time(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            history = lambda after: query(_COMMITS, o=owner, r=name, since=stamp, after=after)[
-                "repository"]["defaultBranchRef"]["target"]["history"]
+            address = repo
+
+            def history(after):
+                nonlocal address
+                found = query(_COMMITS, o=owner, r=name, since=stamp, after=after)["repository"]
+                address = found.get("nameWithOwner") or repo
+                return found["defaultBranchRef"]["target"]["history"]
             direct = [dict(oid=node["oid"][:10], data=node["committedDate"][:10]) for node in _pages(history)
                       if not node["associatedPullRequests"]["totalCount"]]
+            # A busca não segue o redirecionamento do repositório transferido: usa o endereço atual.
+            search = "repo:%s is:pr is:merged merged:>=%s" % (address, since.isoformat())
+            prs = [_pr_row(node) for node in _pages(lambda after: query(_PRS, q=search, after=after)["search"]) if node]
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             errors[repo] = str(exc)[:200]
             continue
         keep = (today - timedelta(days=KEEP_DAYS)).isoformat()
         merged = {row["numero"]: row for row in current["prs"] + prs if row["mergeado"] >= keep}
         commits = {row["oid"]: row for row in current["diretos"] + direct if row["data"] >= keep}
-        repos[repo] = dict(consultado=today.isoformat(), prs=sorted(merged.values(), key=lambda r: r["numero"]),
+        repos[saved] = dict(consultado=today.isoformat(), prs=sorted(merged.values(), key=lambda r: r["numero"]),
                            diretos=sorted(commits.values(), key=lambda r: r["data"]))
     snapshot["atualizado"] = today.isoformat()
     path = _path(store.root)
@@ -129,7 +153,7 @@ def refresh(store, days=FIRST_DAYS, query=_graphql, today=None):
 
 
 def _cards(store):
-    return {str(ref).lower() for item in store.list() for ref in item["data"].get("issue") or []}
+    return {identity(ref) for item in store.list() for ref in item["data"].get("issue") or []}
 
 
 def non_delivery_issues(store):
@@ -139,7 +163,7 @@ def non_delivery_issues(store):
     for item in cards:
         data = item["data"]
         refs = other if data.get("motivo_conclusao", "entregue") != "entregue" else delivery
-        refs.update(str(ref).lower() for ref in data.get("issue") or [])
+        refs.update(identity(ref) for ref in data.get("issue") or [])
     return other - delivery
 
 
@@ -153,9 +177,9 @@ def summarize(store, days=7, bypass=0, today=None):
     non_delivery = non_delivery_issues(store)
     skipped = dict.fromkeys(STEPS + ("commit_direto",), 0)
     total = complete = 0
-    for repo in snapshot["repos"].values():
+    for repo in repositories(snapshot).values():
         for row in repo.get("prs") or []:
-            if row["mergeado"] < since or (row["issues"] and all(ref.lower() in non_delivery for ref in row["issues"])):
+            if row["mergeado"] < since or (row["issues"] and all(identity(ref) in non_delivery for ref in row["issues"])):
                 continue
             total += 1
             misses = []
@@ -164,7 +188,7 @@ def summarize(store, days=7, bypass=0, today=None):
             else:
                 if not row["size"]:
                     misses.append("issue_sem_size")
-                if not all(ref.lower() in cards for ref in row["issues"]):
+                if not all(identity(ref) in cards for ref in row["issues"]):
                     misses.append("issue_sem_card")
                 if not row["branch"]:
                     misses.append("branch_sem_issue")

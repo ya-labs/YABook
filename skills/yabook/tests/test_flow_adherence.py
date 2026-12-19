@@ -74,7 +74,7 @@ class FlowTest(unittest.TestCase):
     def test_refresh_is_incremental_and_keeps_previous_rows(self):
         flow.refresh(self.store, query=self.query([pr(20, "10-a", [10])]), today=date(2026, 12, 12))
         flow.refresh(self.store, query=self.query([pr(21, "11-b", [11], merged="2026-12-13T09:00:00Z")]), today=TODAY)
-        self.assertIn("merged:>=2026-12-11", self.calls[-2]["q"])
+        self.assertIn("merged:>=2026-12-11", self.calls[-1]["q"])
         rows = flow.load(self.store.root)["repos"]["org/app"]["prs"]
         self.assertEqual([row["numero"] for row in rows], [20, 21])
 

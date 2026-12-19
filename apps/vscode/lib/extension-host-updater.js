@@ -10,15 +10,26 @@ const { acquire } = require('./update-lock');
 
 const execute = promisify(execFile);
 const MAX_BYTES = 50 * 1024 * 1024;
+// Endereços do repositório do YABook; a lista é a de repo_identity.py.
+const ADDRESSES = ['ya-labs/YABook', 'nicolasmacardoso/YABook'];
 
 async function updateExtension({ python, editorVersion, codeExecutable, appRoot, installedPath, loadedVersion, profile, home = os.homedir(), run = execute }) {
   const options = { encoding: 'utf8', timeout: 120000, maxBuffer: MAX_BYTES, windowsHide: true };
+  let address;
   const listReleases = async () => {
     // Todas as páginas: as releases do plugin dividem a lista com as da extensão.
-    const { stdout } = await run('gh', ['api', '--paginate', 'repos/ya-labs/YABook/releases?per_page=100'], options);
-    const available = JSON.parse(stdout);
-    if (!Array.isArray(available)) throw new Error('Lista de releases inválida');
-    return available;
+    for (const candidate of ADDRESSES) {
+      try {
+        const { stdout } = await run('gh', ['api', '--paginate', `repos/${candidate}/releases?per_page=100`], options);
+        const available = JSON.parse(stdout);
+        if (!Array.isArray(available)) throw new Error('Lista de releases inválida');
+        address = candidate;
+        return available;
+      } catch (error) {
+        // O outro endereço só entra quando este não existe.
+        if (candidate === ADDRESSES.at(-1) || !String(error.stderr || '').includes('HTTP 404')) throw error;
+      }
+    }
   };
 
   if (profile !== 'padrao') {
@@ -60,7 +71,7 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
       download: async (asset) => {
         const file = path.join(temporary, asset.name);
         files.add(file);
-        await run('gh', ['release', 'download', asset.tag, '-R', 'ya-labs/YABook', '-p', asset.name, '-D', temporary], options);
+        await run('gh', ['release', 'download', asset.tag, '-R', address, '-p', asset.name, '-D', temporary], options);
         const stat = await fs.lstat(file);
         if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error('VSIX não é um arquivo regular ou excede o limite');
         paths.set(asset.version, file);
@@ -106,4 +117,4 @@ async function updateExtension({ python, editorVersion, codeExecutable, appRoot,
   }
 }
 
-module.exports = { updateExtension };
+module.exports = { updateExtension, ADDRESSES };

@@ -9,6 +9,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from repo_identity import identity
+
 from . import issueflow, mirror
 
 _PREFIX = re.compile(r"^(?:feat|fix|docs|chore|refactor|ci|test|style|perf|build)(?:\([^)]*\))?!?:", re.I)
@@ -80,7 +82,7 @@ def create(store, cfg, repo_dir, *, title=None, body=None, labels=(), size=None,
     from .commands import Tasks
     tasks = Tasks(store, cfg)
     origin = store.get(store.resolve(task)) if task else None
-    if origin and not (ref and ref in origin["data"].get("issue", [])) and (
+    if origin and not (ref and identity(ref) in map(identity, origin["data"].get("issue", []))) and (
             origin["data"]["tipo"] == "pergunta" or origin["data"].get("issue")
             or tasks.roles().get(origin["data"]["coluna"]) in ("concluido", "arquivado")):
         raise ValueError("A tarefa %s precisa estar aberta e sem issue" % task)
