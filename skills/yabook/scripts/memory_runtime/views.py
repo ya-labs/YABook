@@ -190,3 +190,16 @@ def write_views(vault, snapshot):
                 raise ValueError("Arquivo independente em visões derivadas")
             path.unlink(); changed.append(relative)
     return changed
+
+
+LEVELS = ("index", "knowledge", "evidence")
+
+
+def delivery_key(entry):
+    return key(entry) + "@" + str(entry.get("revision"))
+
+
+def covered(delivered, entry, level):
+    """Nível entregue cobre os anteriores; índice não equivale a conhecimento."""
+    levels = delivered.get(delivery_key(entry), ())
+    return any(LEVELS.index(l) >= LEVELS.index(level) for l in levels if l in LEVELS)
