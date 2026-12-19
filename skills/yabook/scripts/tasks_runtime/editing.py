@@ -87,6 +87,9 @@ def handle(board, path, body):
     if path == "/api/conversas":
         from . import conversations
         return HTTPStatus.OK, conversations.action(board, body)
+    if path == "/api/plano/contas":
+        from . import plan
+        return HTTPStatus.OK, plan.handle(board.store, board.cfg.get("machine"), body)
     if path == "/api/filtros":
         from . import saved_filters
         return HTTPStatus.OK, saved_filters.handle(board.store, body)
