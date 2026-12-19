@@ -17,7 +17,6 @@ from .precommit_hook import find_terms
 DIRECTORY = "plano"
 ACCOUNTS = {"claude": "Claude pessoal", "claude-empresa": "Claude da empresa", "codex": "Codex"}
 LIMITS = (75, 90)  # desenvolvimento e máximo, até a pessoa mudar
-MAX_ITEMS = 3
 MAX_TEXT = 160
 FREE_ITEMS = 3
 WEEK_MINUTES = 10080
@@ -76,11 +75,6 @@ def _commitment(store, value):
     return item
 
 
-def _fits(items, date):
-    if len(items) > MAX_ITEMS:
-        raise ValueError("O dia %s aceita até %d compromissos" % (date, MAX_ITEMS))
-
-
 def _position(items, number):
     if not number or not 1 <= number <= len(items):
         raise ValueError("Informe o número do compromisso no dia, de 1 a %d" % len(items) if items
@@ -89,7 +83,7 @@ def _position(items, number):
 
 
 def edit_day(store, machine, date, add=(), remove=None, clear=False):
-    """Acrescenta ou tira compromissos de um dia, inclusive futuro."""
+    """Acrescenta ou tira compromissos de um dia, inclusive futuro, sem limite de quantidade."""
     if not add and remove is None and not clear:
         raise ValueError("Informe --fazer, --tirar ou --limpar")
     with store.lock():
@@ -97,7 +91,6 @@ def edit_day(store, machine, date, add=(), remove=None, clear=False):
         if remove is not None:
             items.pop(_position(items, remove))
         items += [_commitment(store, value) for value in add]
-        _fits(items, date)
         _record(store, machine, dict(tipo="dia", data=date, itens=items))
     return dict(data=date, itens=_shown(store, items))
 
@@ -119,7 +112,6 @@ def close_item(store, machine, date, number, state, reason=None, to=None):
                     raise ValueError("O novo dia precisa ser depois de " + date)
                 arriving = {k: v for k, v in item.items() if k in ("texto", "tarefa")}
                 target = list(days.get(to, [])) + [dict(arriving, estado="pendente", de=date)]
-                _fits(target, to)  # recusa antes de gravar qualquer um dos dois dias
                 item["para"] = to
                 _record(store, machine, dict(tipo="dia", data=to, itens=target))
         items[index] = item

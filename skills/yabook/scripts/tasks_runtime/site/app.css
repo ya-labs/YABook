@@ -1478,7 +1478,8 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .semana-resumo { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 2fr); align-items: start; gap: var(--esp-4); }
 .semana-totais { display: grid; gap: var(--esp-2); }
 .semana-resumo .totais-semana { margin: 0; }
-.semana-resumo .totais-semana h2 { font-size: 14px; margin: 0 0 var(--esp-2); }
+.totais-semana { background: var(--bg-subtle); border-radius: 8px; }
+.semana-resumo .totais-semana > .vazio { padding: 0 18px 16px; }
 .dia-card { padding: var(--esp-3); gap: 6px; }
 .dia-card.futuro { min-height: 0; align-self: start; }
 .dia-tarefas li { padding-block: 2px; }

@@ -3452,7 +3452,10 @@ const VIEWS = {
           h("div", { class: "semana-totais" },
             h("div", { class: "numero" }, h("b", { title: recordedTime(total) }, summaryTime(total)), h("span", { class: "numero-icone" }, icon("ficha")), h("span", { class: "numero-nome" }, hasTimed ? "Tempo com horário" : "Capturado (estimativa)")),
             h("p", { class: "vazio" }, `Acumulado ${summaryTime(accumulated)}: soma as frentes simultâneas e os lançamentos sem horário.`)),
-          h("section", { class: "totais-semana" }, h("h2", {}, "Rateio sugerido na semana"),
+          h("details", { class: "totais-semana ficha-detalhes", open: pref("semana.rateio", "0") === "1",
+            ontoggle: (event) => setPref("semana.rateio", event.currentTarget.open ? "1" : "0") },
+            h("summary", {}, icon("ficha"), h("span", {}, "Rateio sugerido na semana"),
+              sheetWeek.totais?.length ? h("span", { class: "ficha-detalhes-meta" }, `${sheetWeek.totais.length} ${sheetWeek.totais.length === 1 ? "código" : "códigos"}`) : null),
             !Array.isArray(sheetWeek.totais) ? h("p", { class: "vazio" }, "Totais semanais disponíveis no painel local.")
               : sheetWeek.totais.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Tipo"), h("th", {}, "Código"), h("th", { class: "num" }, "Total"))),
               h("tbody", {}, sheetWeek.totais.map((r) => h("tr", {}, h("td", {}, label(r.tipo)), h("td", {}, r.codigo || "Sem código"), h("td", { class: "num" }, summaryTime(r.total))))))

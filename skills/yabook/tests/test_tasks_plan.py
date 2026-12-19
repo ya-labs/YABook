@@ -82,13 +82,12 @@ class PlanTest(unittest.TestCase):
         with self.assertRaises(ValueError):  # já está em outro dia: não duplica
             plan.close_item(self.store, "casa", monday, 1, "nao_feito", "De novo", wednesday)
 
-    def test_full_day_refuses_a_moved_item_without_changing_the_origin(self):
+    def test_day_has_no_limit_of_commitments(self):
         monday, tuesday = self.days[:2]
         plan.edit_day(self.store, "casa", monday, ["Convites"])
-        plan.edit_day(self.store, "casa", tuesday, ["A", "B", "C"])
-        with self.assertRaises(ValueError):
-            plan.close_item(self.store, "casa", monday, 1, "nao_feito", "Sem tempo", tuesday)
-        self.assertEqual(self.week(tuesday)[monday]["itens"][0]["estado"], "pendente")
+        plan.edit_day(self.store, "casa", tuesday, ["Item %d" % n for n in range(12)])
+        plan.close_item(self.store, "casa", monday, 1, "nao_feito", "Sem tempo", tuesday)
+        self.assertEqual(len(self.week(tuesday)[tuesday]["itens"]), 13)
 
     def test_card_finished_does_not_confirm_the_commitment(self):
         plan.edit_day(self.store, "casa", self.days[0], ["@1"])
@@ -98,7 +97,7 @@ class PlanTest(unittest.TestCase):
 
     def test_day_refuses_invalid_changes(self):
         date = self.days[0]
-        for add, remove in ((["A", "B", "C", "D"], None), (["@99"], None), (["entregar Segredo"], None), ([" "], None),
+        for add, remove in ((["@99"], None), (["entregar Segredo"], None), ([" "], None),
                             ([], 1), ([], None)):
             with self.assertRaises((ValueError, KeyError)):
                 plan.edit_day(self.store, "casa", date, add, remove)

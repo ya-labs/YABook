@@ -6,7 +6,7 @@ Nada aqui bloqueia trabalho, e a pessoa pode mudar de foco quando quiser.
 | Pedido | Serviço |
 | --- | --- |
 | ver a semana | `plano [--data <dia>]` |
-| planejar um dia, inclusive futuro | `plano dia --fazer <texto ou "@n [texto]"> [--fazer ...] [--data <dia>]`: acrescenta, até três |
+| planejar um dia, inclusive futuro | `plano dia --fazer <texto ou "@n [texto]"> [--fazer ...] [--data <dia>]`: acrescenta, sem limite de quantidade |
 | tirar um compromisso ou esvaziar | `plano dia --tirar <n>` ou `--limpar [--fazer ...]` |
 | marcar como feito | `plano feito <n> [--data <dia>]` |
 | marcar como não feito | `plano nao-feito <n> --motivo <texto> [--para <novo dia>]`; sem `--para`, sai do plano |

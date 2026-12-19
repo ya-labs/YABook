@@ -136,9 +136,9 @@ def build_parser():
     plan = sub.add_parser("plano", help="Planejamento da semana: compromissos por dia, uso das contas e limites")
     plan.add_argument("acao", nargs="?", default="mostrar",
                       choices=["mostrar", "dia", "feito", "nao-feito", "reabrir", "uso", "limites"])
-    plan.add_argument("numero", nargs="?", type=int, help="Posição do compromisso no dia (1 a 3)")
+    plan.add_argument("numero", nargs="?", type=int, help="Posição do compromisso no dia")
     plan.add_argument("--data", help="Dia do plano; padrão hoje")
-    plan.add_argument("--fazer", action="append", default=[], help="Texto livre ou \"@n [texto]\"; acrescenta, até três por dia")
+    plan.add_argument("--fazer", action="append", default=[], help="Texto livre ou \"@n [texto]\"; acrescenta, sem limite de quantidade")
     plan.add_argument("--tirar", type=int, help="Posição do compromisso que sai do dia")
     plan.add_argument("--limpar", action="store_true", help="Esvazia o dia antes de gravar")
     plan.add_argument("--motivo", help="Por que não foi feito")
