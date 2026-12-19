@@ -3429,11 +3429,15 @@ const VIEWS = {
     },
   },
   semana: {
-    titulo: "Atividade semanal",
-    descricao: "Atividade por dia e totais da ficha. Abra um dia para ver os detalhes.",
+    titulo: "Semana",
+    descricao: "Atividade por dia, totais da ficha e planejamento da semana.",
     icone: "semana",
     async render(estado) {
       const ref = app.semana || estado.hoje;
+      if (!SNAPSHOT && pref("semana.aba", "atividade") === "planejamento") {
+        const plan = await api("/api/plano?data=" + ref);
+        return h("section", {}, weekTabs("planejamento"), weekPlan(plan, ref));
+      }
       const [week, sheetWeek] = await Promise.all([api("/api/semana?data=" + ref), api("/api/ficha?semana=1&data=" + ref)]);
       const withTime = (day) => day.horas + (day.informado_com_horario || 0);
       const hasTimed = week.dias.some((day) => day.informado_com_horario > 0);
@@ -3441,13 +3445,17 @@ const VIEWS = {
       const accumulated = week.dias.reduce((sum, d) => sum + (d.acumulado ?? d.horas), 0);
       const peak = Math.max(1, ...week.dias.map(withTime));
       return h("section", {},
+        SNAPSHOT ? null : weekTabs("atividade"),  // a cópia estática não leva o plano
         dayNav("semana", ref, 7, `Semana de ${fmtDate(week.inicio)}`),
         // Resumo e rateio lado a lado, antes dos dias: o total e a divisão por código ficam juntos.
         h("div", { class: "semana-resumo" },
           h("div", { class: "semana-totais" },
             h("div", { class: "numero" }, h("b", { title: recordedTime(total) }, summaryTime(total)), h("span", { class: "numero-icone" }, icon("ficha")), h("span", { class: "numero-nome" }, hasTimed ? "Tempo com horário" : "Capturado (estimativa)")),
             h("p", { class: "vazio" }, `Acumulado ${summaryTime(accumulated)}: soma as frentes simultâneas e os lançamentos sem horário.`)),
-          h("section", { class: "totais-semana" }, h("h2", {}, "Rateio sugerido na semana"),
+          h("details", { class: "totais-semana ficha-detalhes", open: pref("semana.rateio", "0") === "1",
+            ontoggle: (event) => setPref("semana.rateio", event.currentTarget.open ? "1" : "0") },
+            h("summary", {}, icon("ficha"), h("span", {}, "Rateio sugerido na semana"),
+              sheetWeek.totais?.length ? h("span", { class: "ficha-detalhes-meta" }, `${sheetWeek.totais.length} ${sheetWeek.totais.length === 1 ? "código" : "códigos"}`) : null),
             !Array.isArray(sheetWeek.totais) ? h("p", { class: "vazio" }, "Totais semanais disponíveis no painel local.")
               : sheetWeek.totais.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Tipo"), h("th", {}, "Código"), h("th", { class: "num" }, "Total"))),
               h("tbody", {}, sheetWeek.totais.map((r) => h("tr", {}, h("td", {}, label(r.tipo)), h("td", {}, r.codigo || "Sem código"), h("td", { class: "num" }, summaryTime(r.total))))))
@@ -4071,6 +4079,172 @@ function hours(value) {
 
 function weekday(iso) {
   return ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(iso + "T12:00:00").getDay()];
+}
+
+// Semana (#927): abas e planejamento. O plano muda pela conversa; a tela só mostra.
+const LONG_DAYS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+
+function longDay(iso) {
+  return LONG_DAYS[new Date(iso.slice(0, 10) + "T12:00:00").getDay()];
+}
+
+function weekTabs(current) {
+  const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
+    onclick: () => { setPref("semana.aba", key); render(); } }, name);
+  return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas da semana" },
+    tab("atividade", "Atividade"), tab("planejamento", "Planejamento"));
+}
+
+function percent(value) {
+  return String(value).replace(".", ",") + "%";
+}
+
+function renewalText(iso) {
+  const [hour, minute] = iso.slice(11, 16).split(":");
+  return `Renova ${longDay(iso)}, ${Number(hour)}h${minute === "00" ? "" : minute}`;
+}
+
+function usageWindow(name, data, marks) {
+  const current = data.estado === "atual" && Date.parse(data.renova) > Date.now();
+  const expired = data.estado !== "sem_dados" && !current;
+  const renews = data.renova && Date.parse(data.renova) > Date.now() ? (marks ? renewalText(data.renova) : `Renova às ${data.renova.slice(11, 16).replace(":", "h")}`)
+    : expired ? "Já renovou" : null;
+  return h("div", { class: "plano-janela" },
+    h("div", { class: "plano-conta-topo" }, h("span", {}, name),
+      h("span", { title: current ? `Resta ${percent(data.resta)}` : null }, current ? `${percent(data.usado)} usado` : expired ? "Sem leitura nova" : "Sem dados")),
+    h("div", { class: "plano-barra " + ((current && data.aviso) || ""), "aria-hidden": "true" },
+      current ? h("i", { style: `width:${Math.min(100, data.usado)}%` }) : null,
+      marks ? [h("b", { style: `left:${data.desenvolver}%` }), h("b", { style: `left:${data.maximo}%` })] : null),
+    h("p", {}, renews, renews && data.lido ? " · " : null,
+      data.lido ? ["lido ", h("span", { "data-agente-ts": data.lido, title: when(data.lido) }, agentAgo(data.lido))] : null));
+}
+
+async function changeAccounts(acao, conta) {
+  app.contaErro = "";
+  try {
+    const response = await fetch("/api/plano/contas", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ acao, conta }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || response.statusText);
+    if (acao === "adicionar") app.contaNova = "";
+    app.planoContas = result.contas;
+  } catch (error) { app.contaErro = error.message; }
+  document.querySelector(".plano-painel")?.replaceWith(accountsPanel(app.planoContas));  // os avisos vêm na atualização do quadro
+}
+
+function accountCard(account) {
+  return h("section", { class: "plano-conta" },
+    h("div", { class: "plano-conta-topo" }, h("strong", {}, account.nome),
+      h("button", { class: "link", type: "button", "aria-label": "Remover a conta " + account.nome,
+        onclick: () => { if (window.confirm(`Remover ${account.nome} da lista? Adicionar de novo com o mesmo nome traz as leituras de volta.`)) changeAccounts("remover", account.conta); } }, "Remover")),
+    usageWindow("Semana", account, true), usageWindow("5 horas", account.curta, false));
+}
+
+function accountsPanel(accounts) {
+  const current = (data) => data.estado === "atual" && Date.parse(data.renova) > Date.now();
+  const same = new Set(accounts.map((item) => `${item.desenvolver}/${item.maximo}`)).size === 1;
+  const summary = accounts.map((item) => `${item.nome} ${current(item) ? percent(item.usado) : "sem dados"}`).join(" · ");
+  const form = h("form", { class: "plano-conta-nova", onsubmit: (event) => { event.preventDefault(); changeAccounts("adicionar", app.contaNova || ""); } },
+    h("input", { type: "text", maxlength: 40, required: true, placeholder: "Nome da conta", "aria-label": "Nome da nova conta", "data-focus": "conta-nova",
+      value: app.contaNova || "", oninput: (event) => { app.contaNova = event.target.value; } }),
+    h("button", { class: "botao", type: "submit" }, "Adicionar conta"));
+  return h("details", { class: "ficha-detalhes plano-painel", open: pref("semana.contas", "0") === "1",
+    ontoggle: (event) => setPref("semana.contas", event.currentTarget.open ? "1" : "0") },
+    h("summary", {}, icon("historico"), h("span", {}, "Contas e limites"), h("span", { class: "ficha-detalhes-meta" }, summary || "nenhuma conta")),
+    h("div", { class: "ficha-detalhes-corpo" },
+      h("div", { class: "plano-contas" }, accounts.map(accountCard)),
+      accounts.length ? h("p", { class: "plano-marcas" }, same ? `Marcas da semana: ${percent(accounts[0].desenvolver)} para de desenvolver, ${percent(accounts[0].maximo)} troca de conta`
+        : "Marcas da semana: a primeira para de desenvolver, a segunda troca de conta") : null,
+      form, app.contaErro ? h("p", { class: "plano-erro", role: "alert" }, app.contaErro) : null));
+}
+
+function accountWarning(account) {
+  if (!account.aviso || Date.parse(account.renova) <= Date.now()) return null;
+  return h("p", { class: "plano-aviso " + account.aviso, role: "status" }, account.aviso === "maximo"
+    ? `${account.nome} passou de ${percent(account.maximo)}: use outra conta ou um agente gratuito.`
+    : `${account.nome} passou de ${percent(account.desenvolver)}: só planejamento, conversa e trabalho urgente.`);
+}
+
+const COMMITMENT_STATES = { pendente: ["", "A fazer"], feito: ["✓", "Feito"], nao_feito: ["×", "Não feito"] };
+const DAY_STATES = { hoje: "Hoje", planejado: "Planejado", a_fechar: "A fechar", fechado: "Fechado", livre: "Dia livre" };
+
+function commitment(item) {
+  const [mark, name] = COMMITMENT_STATES[item.estado];
+  const text = (item.numero ? `@${item.numero} ` : "") + item.texto;
+  const note = [item.de ? `Veio de ${longDay(item.de)}, ${fmtDate(item.de)}.` : null,
+    item.motivo ? item.motivo.replace(/[.\s]*$/, ".") : null,
+    item.estado === "nao_feito" ? (item.para ? `Foi para ${longDay(item.para)}, ${fmtDate(item.para)}.` : "Saiu do plano.") : null].filter(Boolean);
+  return h("li", { class: "plano-item " + item.estado },
+    h("span", { class: "plano-marca", role: "img", "aria-label": name, title: name }, mark),
+    h("div", {}, item.tarefa ? h("button", { class: "link", type: "button", onclick: () => openTask(item.tarefa) }, text) : text,
+      note.length ? h("p", {}, note.join(" ")) : null));
+}
+
+// Um dia na grade, no formato da Atividade; o clique expande o dia e leva os outros para baixo dele.
+function planCard(day, today, show) {
+  const free = day.livre.reduce((sum, task) => sum + task.horas, 0);
+  return h("button", { class: "dia-card plano-card" + (day.data === today ? " hoje" : ""), type: "button", "data-focus": "dia-" + day.data, "data-dia": day.data, "aria-expanded": "false",
+    "aria-label": `Abrir ${longDay(day.data)}, ${fmtDate(day.data)}: ${DAY_STATES[day.situacao]}`,
+    onclick: () => show(day) },
+    h("span", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
+    h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao]),
+    day.itens.slice(0, 3).map((item) => h("span", { class: "plano-item " + item.estado },
+      h("span", { class: "plano-marca", "aria-hidden": "true" }, COMMITMENT_STATES[item.estado][0]), h("span", { class: "plano-resumo" }, item.texto))),
+    day.itens.length > 3 ? h("span", { class: "dia-vazio" }, `+${day.itens.length - 3} a ver`) : null,
+    free ? h("span", { class: "dia-vazio" }, `Livre: ${summaryTime(free)}`) : null);
+}
+
+function planDay(day, today, show) {
+  const name = longDay(day.data), shown = day.livre.slice(0, 10), rest = day.livre.length - shown.length;
+  return h("article", { class: "plano-dia" + (day.data === today ? " hoje" : ""), "data-dia": day.data },
+    h("header", {}, h("h3", {}, `${name[0].toUpperCase()}${name.slice(1)}, ${fmtDate(day.data)}`),
+      h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao]),
+      h("button", { class: "botao", type: "button", "data-focus": "plano-fechar", "aria-expanded": "true", onclick: () => show(null) }, "Fechar")),
+    h("div", { class: "plano-colunas" },
+      h("section", {}, h("h4", {}, "Preciso fazer"), day.itens.length ? h("ul", {}, day.itens.map(commitment))
+        : h("p", { class: "vazio" }, "Nenhum compromisso")),
+      h("section", {}, h("h4", {}, "Livre"), shown.length ? h("ul", {}, shown.map((task) => h("li", { class: "plano-livre" },
+          h("button", { class: "link", type: "button", onclick: () => openTask(task.tarefa) }, task.titulo), h("span", { title: recordedTime(task.horas) }, summaryTime(task.horas)))))
+        : h("p", { class: "vazio" }, day.data < today ? "Sem outra atividade" : "Aparece conforme você trabalha"),
+        rest > 0 ? h("button", { class: "link dia-mais", type: "button",
+          onclick: () => { app.ficha = day.data; location.hash = "ficha"; } }, `+${rest} na ficha`) : null)));
+}
+
+// Anima cada dia da posição antiga para a nova; o que abriu ou fechou também muda de tamanho.
+function animateDays(area, change) {
+  const boxes = () => new Map([...area.querySelectorAll("[data-dia]")].map((node) => [node.dataset.dia, { node, box: node.getBoundingClientRect() }]));
+  const before = boxes();
+  change();
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const timing = { duration: 260, easing: "cubic-bezier(.2, .8, .2, 1)" };
+  for (const [key, { node, box }] of boxes()) {
+    const old = before.get(key);
+    if (!old || !box.width || !box.height) continue;
+    const resized = old.node.tagName !== node.tagName;
+    const scale = resized ? ` scale(${old.box.width / box.width}, ${old.box.height / box.height})` : "";
+    const layer = resized ? { zIndex: 1 } : {};  // o dia que abre ou fecha passa por cima dos outros
+    node.animate([{ ...layer, transformOrigin: "0 0", transform: `translate(${old.box.left - box.left}px, ${old.box.top - box.top}px)${scale}` },
+      { ...layer, transformOrigin: "0 0", transform: "none" }], timing);
+    if (resized) for (const child of node.children) child.animate([{ opacity: 0 }, { opacity: 0, offset: .35 }, { opacity: 1 }], timing);
+  }
+}
+
+function weekPlan(plan, ref) {
+  const open = plan.dias.find((day) => day.data === app.planoDia);
+  const area = h("div", { class: "semana-grade" });
+  const draw = (day) => fill(area, day ? planDay(day, plan.hoje, show) : null,
+    plan.dias.filter((item) => item !== day).map((item) => planCard(item, plan.hoje, show)));
+  const show = (day) => {  // troca só esta área, sem recarregar a página
+    const previous = app.planoDia;
+    app.planoDia = day?.data || null;
+    animateDays(area, () => draw(day));
+    area.querySelector(day ? '[data-focus="plano-fechar"]' : `[data-focus="dia-${previous}"]`)?.focus();
+  };
+  draw(open);
+  app.planoContas = plan.contas;
+  return [accountsPanel(plan.contas), plan.contas.map(accountWarning),
+    dayNav("semana", ref, 7, `Semana de ${fmtDate(plan.inicio)}`),
+    area];
 }
 
 function shiftDate(iso, days) {
