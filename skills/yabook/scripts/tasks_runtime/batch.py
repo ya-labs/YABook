@@ -16,6 +16,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from repo_identity import identity
+
 from . import events, tree
 from .commands import Tasks, _append_log, _plain, parse_date, validate_task_details
 from .description import validate_title
@@ -177,7 +179,10 @@ class Capture:
             changes = {}
             for key, value in fields.items():
                 if key in ("issue", "refs"):
-                    value = list(dict.fromkeys(_list(current.get(key)) + value))
+                    known = {}
+                    for ref in _list(current.get(key)) + value:  # o endereço já gravado fica
+                        known.setdefault(identity(ref) if key == "issue" else ref, ref)
+                    value = list(known.values())
                 if value != current.get(key):
                     changes[key] = value
             if column and roles.get(column) != roles.get(current.get("coluna")):
@@ -223,9 +228,9 @@ class Capture:
             if found is None:
                 raise ValueError("%s: tarefa inexistente ou arquivada: %s" % (where, item["id"]))
             return found
-        issues = set(fields.get("issue", []))
+        issues = set(map(identity, fields.get("issue", [])))
         if issues:
-            found = [t for t in existing if issues & set(_list(t["data"].get("issue")))]
+            found = [t for t in existing if issues & set(map(identity, _list(t["data"].get("issue"))))]
             if len(found) > 1:
                 raise ValueError("%s: issue em mais de uma tarefa (%s); informe `id`"
                                  % (where, ", ".join(t["data"]["id"] for t in found)))
