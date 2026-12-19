@@ -1,13 +1,13 @@
 # Uso de IA
 
-Este guia define como a YA LABS usa assistentes de IA sem perder padrão, rastreabilidade ou responsabilidade técnica.
+Este guia define como usar assistentes de IA sem perder padrão, rastreabilidade ou responsabilidade técnica.
 
 Use quando for pedir para IA criar issues, preparar PRs, alterar documentação, implementar tarefas ou revisar conformidade com o YABook.
 
 ## Princípios
 
 - A IA deve consultar o repositório antes de assumir arquitetura, stack ou padrão.
-- Em projetos YA LABS, a IA deve consultar o YABook quando a dúvida for sobre padrão organizacional.
+- Em projetos que usam o YABook, a IA deve consultá-lo quando a dúvida for sobre padrão do método.
 - Mudanças relevantes devem manter rastreabilidade entre issue, branch, commit e Pull Request.
 - A IA deve respeitar o padrão local do projeto.
 - A IA não deve inventar formato quando já houver padrão documentado.
@@ -17,7 +17,7 @@ Use quando for pedir para IA criar issues, preparar PRs, alterar documentação,
 
 ## Regras de Git
 
-Em projetos YA LABS, qualquer comando Git que altere estado local ou remoto
+Em projetos que usam o YABook, qualquer comando Git que altere estado local ou remoto
 exige uma chamada explícita `$yabook do <ação>` ou `$yabook dev` dentro do
 escopo de preparação e implementação da issue atual.
 

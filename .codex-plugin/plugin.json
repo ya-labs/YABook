@@ -1,17 +1,17 @@
 {
   "name": "yabook",
-  "version": "0.57.0",
-  "description": "Método YA LABS e memória própria rastreável para agentes de desenvolvimento.",
+  "version": "0.57.1",
+  "description": "Método YABook e memória própria rastreável para agentes de desenvolvimento.",
   "author": {
-    "name": "YA LABS"
+    "name": "Nícolas Machado Cardoso"
   },
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "YABook",
-    "shortDescription": "Método YA LABS e memória",
-    "longDescription": "Orquestra o Método YA LABS em projetos: issues, branches, commits e Pull Requests rastreáveis, regras de Git e modos de execução. Mantém memória própria versionada em repositório privado, com curadoria, busca por escopo e hooks que carregam contexto na sessão e solicitam aprendizado após entregas consolidadas.",
-    "developerName": "YA LABS",
+    "shortDescription": "Método YABook e memória",
+    "longDescription": "Orquestra o Método YABook em projetos: issues, branches, commits e Pull Requests rastreáveis, regras de Git e modos de execução. Mantém memória própria versionada em repositório privado, com curadoria, busca por escopo e hooks que carregam contexto na sessão e solicitam aprendizado após entregas consolidadas.",
+    "developerName": "Nícolas Machado Cardoso",
     "category": "Productivity",
     "capabilities": [
       "Interactive",

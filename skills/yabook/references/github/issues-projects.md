@@ -51,7 +51,7 @@ Código que cabe numa sessão é `1`; `2`+ exige motivo fora do código. Risco
 resolvido na sessão não conta; estimativa atribuída não é corrigida depois.
 
 `Size` é campo do Project, nunca label ou parte do título. Toda issue relevante
-recebe o valor quando o projeto usa YA LABS. Se a ferramenta não conseguir
+recebe o valor quando o projeto usa o YABook. Se a ferramenta não conseguir
 preenchê-lo, informe o valor para ajuste manual.
 
 Colunas recomendadas: `Backlog`, `Pendente`, `Em andamento`, `Concluído` e

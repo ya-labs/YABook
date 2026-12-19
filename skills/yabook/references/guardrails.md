@@ -39,7 +39,7 @@ ambíguo, pare sem escrever e informe a correção necessária.
 <!-- YABOOK-GUARDRAILS:START -->
 ## Comportamento padrão do YABook
 
-- Aplique o fluxo YABook em repositórios YA LABS mesmo quando `$yabook` não for
+- Aplique o fluxo YABook em projetos que o usam mesmo quando `$yabook` não for
   invocado explicitamente.
 - Comandos de prévia sem `do` não executam, inclusive em `auto`.
   Pedidos explícitos em linguagem natural autorizam seu objetivo. `dev` é

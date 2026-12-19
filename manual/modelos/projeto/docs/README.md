@@ -12,8 +12,8 @@ Crie apenas documentos e pastas que fizerem sentido para o momento atual. Não c
 - GitHub guarda trabalho executável: backlog, status, responsáveis, Project, milestones, issues e Pull Requests.
 - Documento bom ajuda alguém a executar, revisar, decidir ou continuar o trabalho.
 
-## Referência organizacional
+## Referência de trabalho
 
-Este projeto segue os padrões da YA LABS documentados no YABook.
+Este projeto segue o Método YABook.
 
 Use o YABook como referência para fluxo GitHub, padrões operacionais, uso de IA, condução de projetos e boas práticas de documentação técnica.
