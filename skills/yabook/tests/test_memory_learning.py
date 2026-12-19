@@ -37,6 +37,28 @@ class LearningTest(unittest.TestCase):
         write_json(self.cfg, dict(self.config, projects={str(self.root / "outra" / ".."): ["Demo"]}))
         self.assertEqual(self.run_learning()["status"], "memory_updated")
 
+    def test_worktree_uses_the_project_of_the_main_repository(self):
+        # #904: a pasta da worktree não está cadastrada; vale o projeto do repositório principal.
+        import subprocess
+        from memory_runtime.core import project_scope
+        main = self.root / "principal"; main.mkdir()
+        def git(*args, cwd=main):
+            subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+        git("init", "-q"); git("commit", "-q", "--allow-empty", "-m", "início")
+        tree = self.root / "ramo" / "principal"
+        git("worktree", "add", "-q", "-b", "ramo", str(tree))
+        outro = self.root / "outro"; outro.mkdir(); git("init", "-q", cwd=outro)
+        cfg = dict(self.config, projects={str(main): ["Demo"]})
+        write_json(self.cfg, cfg)
+        self.assertEqual(project_scope(cfg, str(tree)), ["Demo"])
+        self.assertEqual(project_scope(cfg, str(main)), ["Demo"])
+        self.assertIsNone(project_scope(cfg, str(outro)))
+        self.assertIsNone(project_scope(cfg, str(self.root / "sem-git")))
+        submodule = self.root / "submodulo"; submodule.mkdir()
+        (submodule / ".git").write_text("gitdir: " + str(main / ".git" / "modules" / "x"), encoding="utf-8")
+        self.assertIsNone(project_scope(cfg, str(submodule)))
+        self.assertEqual(learn(self.vault, self.payload, "test-agent", self.cfg, tree)["status"], "memory_updated")
+
     def test_confirmed_learning_history_views_and_idempotence(self):
         result = self.run_learning()
         self.assertEqual(result["status"], "memory_updated")
