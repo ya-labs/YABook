@@ -259,8 +259,8 @@ sozinho nem substitui a curadoria de `memory sync`. Não há daemon diário impl
 
 `index --scope <Org/Projeto>` mostra o índice por tipo e assunto.
 `contract-review --repo <raiz> --base <ref> [--term <t>]` lista registros que citam
-trechos de código removidos da documentação (`gone`: saíram do contrato;
-`changed`: saíram de um trecho). São candidatos: leia e decida antes do learn.
+trechos de código removidos da documentação e funções retiradas do código, sem as
+que só mudaram de arquivo (`gone`: saíram de vez; `changed`: ainda são citados). São candidatos: leia e decida antes do learn.
 `context --scope <Org/Projeto> --budget 4500` monta, nesta ordem, todas as
 preferências permanentes, perfil resumido, dois assuntos do projeto e índice;
 SessionStart carrega esse contexto automaticamente.
