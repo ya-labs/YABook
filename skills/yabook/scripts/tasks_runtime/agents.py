@@ -173,6 +173,7 @@ def touch(store, data, provider, conversation, task, when=None):
     if task:
         recent = [item for item in data.get("tarefas", []) if item != task] + [task]
         data["tarefas"] = recent[-RECENT_TASKS:]
+        data["frente"] = data.get("frente") or task  # criado pela mensagem, antes de haver tarefa ativa (#919)
     data["atualizado"] = stamp
     return save(store, data)
 
@@ -384,6 +385,14 @@ def title(store, data, task_id=None):
     if len(label) > TITLE_LIMIT:
         label = label[:TITLE_LIMIT - 1].rstrip() + "…"
     return " ".join(filter(None, (str(code[1]) if code else "", label)))
+
+
+def numbered(store, data, name):
+    """`$n <nome>` para o aplicativo do Claude (#919). Troca só o `$n` de um agente que existe: `$100 de desconto` é nome."""
+    prefix = re.match(r"\$(\d+)(?:\s+|$)", name)
+    if prefix and any(item["numero"] == int(prefix.group(1)) for item in all_agents(store)):
+        name = name[prefix.end():]
+    return ("$%d %s" % (data["numero"], name)).strip()
 
 
 def resume(store, number, rounds_per_task=3):
