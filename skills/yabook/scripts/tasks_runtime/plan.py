@@ -389,17 +389,38 @@ def _codex_usage():
     return latest
 
 
-def _window(entries, account, part, local, now):
-    """Estado de uma janela. Sem fonte não há percentual, e depois da renovação o antigo é omitido."""
-    reading = renewal = None
+def _renewal_of(moment, renewal, length, repeats):
+    """Renovação do ciclo em que caiu `moment`, a partir da última conhecida; None se for de um ciclo anterior.
+
+    A semana do Claude volta sempre no mesmo horário, então uma renovação já passada avança de semana em semana.
+    A janela de 5 horas começa no primeiro uso e não se repete sozinha."""
+    while repeats and renewal <= moment:
+        renewal += length
+    return renewal if renewal - length <= moment < renewal else None
+
+
+def _window(entries, account, part, local, now, length=datetime.timedelta(minutes=WEEK_MINUTES), repeats=True):
+    """Estado de uma janela. Sem fonte não há percentual, e depois da renovação o antigo é omitido.
+
+    A leitura do aplicativo pode chegar sem a renovação (#950): ela usa a renovação conhecida da conta."""
+    reading = renewal = undated = None
     dateless = False
     for entry in entries:
         data = (part(entry) or {}) if entry.get("tipo") == "uso" and entry.get("conta") == account else {}
         renews = rounds._moment(data.get("renova"))
+        used = data.get("usado") if isinstance(data.get("usado"), (int, float)) else None
         if renews:
             renewal, dateless = renews, bool(data.get("sem_hora"))
-            if isinstance(data.get("usado"), (int, float)):
-                reading = (rounds._moment(entry["ts"]), data["usado"], renews)
+            if used is not None:
+                reading = (rounds._moment(entry["ts"]), used, renews)
+        elif used is not None:
+            undated = (rounds._moment(entry["ts"]), used)
+    if undated and renewal and (not reading or undated[0] > reading[0]):
+        cycle = _renewal_of(undated[0], renewal, length, repeats)
+        if cycle:
+            reading = (undated[0], undated[1], cycle)
+            if cycle > renewal:
+                renewal, dateless = cycle, False
     if local and (not reading or local[0] > reading[0]):
         reading, renewal, dateless = local, local[2], False
     item = dict(estado="sem_dados")
@@ -426,7 +447,8 @@ def usage(store, now=None):
         own = local if account == "codex" else {}
         item = dict(conta=account, nome=name, desenvolver=develop, maximo=maximum,
                     **_window(entries, account, lambda entry: entry, own.get(WEEK_MINUTES), now),
-                    curta=_window(entries, account, lambda entry: entry.get("curta"), own.get(SHORT_MINUTES), now))
+                    curta=_window(entries, account, lambda entry: entry.get("curta"), own.get(SHORT_MINUTES), now,
+                                  datetime.timedelta(minutes=SHORT_MINUTES), repeats=False))
         if item.get("usado", 0) > develop:
             item["aviso"] = "maximo" if item["usado"] > maximum else "desenvolver"
         result.append(item)
