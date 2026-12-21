@@ -57,8 +57,11 @@ function forWorkspace(sessions, folders) {
   return sessions.filter((s) => folders.some((f) => within(f, s.projeto) || within(s.projeto, f)));
 }
 
+// Espelha diff_runtime/store.py:target. Fora do projeto: unidade do Windows, rede ou raiz do sistema.
 function target(session, rel) {
-  return rel.startsWith(OUTSIDE) ? '/' + rel.slice(OUTSIDE.length) : path.join(session.projeto, rel);
+  if (!rel.startsWith(OUTSIDE)) return path.join(session.projeto, rel);
+  const rest = rel.slice(OUTSIDE.length);
+  return /^([A-Za-z]:)?\//.test(rest) ? rest : '/' + rest;
 }
 
 function read(file) {
