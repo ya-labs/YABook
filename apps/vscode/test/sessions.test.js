@@ -108,3 +108,10 @@ test('a descrição de cada rodada mostra a própria data e hora', () => {
   assert.equal(sessions.roundDescription({ inicio: '2026-11-30T16:41:00-03:00' }), '30/11 16:41');
   assert.equal(sessions.roundDescription({ pedido: 'Rodada antiga' }), 'Rodada antiga');
 });
+
+test('arquivo fora do projeto: unidade do Windows, rede e raiz do sistema', () => {
+  const session = { projeto: '/p/x' };
+  assert.equal(sessions.target(session, '_externos/C:/x/a.p'), 'C:/x/a.p');
+  assert.equal(sessions.target(session, '_externos///servidor/pasta/a.p'), '//servidor/pasta/a.p');
+  assert.equal(sessions.target(session, '_externos/home/x/a.p'), '/home/x/a.p');
+});
