@@ -3,10 +3,12 @@ import contextlib
 import datetime
 import hashlib
 import os
+import pickle
 import re
 import shutil
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from . import fmt, materials
@@ -63,6 +65,7 @@ GITIGNORE = """local/
 ATTRIBUTES = "anexos-tasks/** -text\n"
 
 DATA_DIRS = ("tarefas", "eventos", "horas", "fichas")
+FRESH_NS = 2_000_000_000  # duas gravações próximas podem ter a mesma data de alteração
 
 
 class Conflict(ValueError):
@@ -224,6 +227,7 @@ class TaskStore:
         self.terms = load_terms(terms) if isinstance(terms, (str, Path)) else terms
         self._mutex = threading.RLock()
         self._depth = 0
+        self._parsed = {}
 
     # Configuração -------------------------------------------------------
     def config(self):
@@ -327,11 +331,22 @@ class TaskStore:
         return dict(data=data, body=body, revision=revision(text))
 
     def list(self):
-        tasks = []
+        """Todas as tarefas. Só relê o arquivo que mudou; cada chamada devolve cópias próprias."""
+        tasks, known, parsed = [], self._parsed, {}
         for path in sorted((self.root / "tarefas").glob("*.md")):
+            stat = path.stat()  # antes da leitura: se o arquivo mudar no meio, a próxima chamada relê
+            stamp, entry = (stat.st_mtime_ns, stat.st_size), known.get(path.name)
+            if entry and entry[0] == stamp:
+                parsed[path.name] = entry
+                tasks.append(pickle.loads(entry[1]))
+                continue
             text = path.read_text(encoding="utf-8")
             data, body = fmt.split_frontmatter(text)
-            tasks.append(dict(data=data, body=body, revision=revision(text)))
+            task = dict(data=data, body=body, revision=revision(text))
+            if time.time_ns() - stat.st_mtime_ns > FRESH_NS:
+                parsed[path.name] = (stamp, pickle.dumps(task, pickle.HIGHEST_PROTOCOL))
+            tasks.append(task)
+        self._parsed = parsed  # troca única: o servidor lê em várias threads
         return tasks
 
     def exists(self, identifier):

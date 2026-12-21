@@ -2,12 +2,14 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tasks_runtime import fmt
+from tasks_runtime.commands import Tasks
 from tasks_runtime.store import Conflict, TaskStore, scaffold
 
 GIT_ENV = dict(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
@@ -48,6 +50,57 @@ class StoreTest(unittest.TestCase):
 
     def task(self, **extra):
         return dict(dict(id="demanda-1001", tipo="demanda", titulo="Ajustar limite", coluna="backlog"), **extra)
+
+    def aged(self, name, text=None, seconds=60):
+        """Grava como outro processo faria e envelhece o arquivo, para ele poder ser reaproveitado."""
+        path = self.root / "tarefas" / (name + ".md")
+        if text is not None:
+            path.write_text(text, encoding="utf-8", newline="\n")
+        stamp = time.time() - seconds
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def task_text(self, name, title):
+        return fmt.join_frontmatter(dict(id=name, tipo="tarefa", titulo=title, coluna="backlog"), "", ("id",))
+
+    def titles(self):
+        return [task["data"]["titulo"] for task in self.store.list()]
+
+    def test_list_reads_again_only_what_changed(self):
+        self.aged("a", self.task_text("a", "Um"))
+        self.aged("b", self.task_text("b", "Dois"))
+        self.assertEqual(self.titles(), ["Um", "Dois"])
+        with patch.object(fmt, "split_frontmatter", wraps=fmt.split_frontmatter) as parse:
+            self.assertEqual(self.titles(), ["Um", "Dois"])
+            self.assertEqual(parse.call_count, 0)
+            self.aged("b", self.task_text("b", "Três"), seconds=30)
+            self.assertEqual(self.titles(), ["Um", "Três"])
+            self.assertEqual(parse.call_count, 1)
+        self.aged("c", self.task_text("c", "Novo"))
+        (self.root / "tarefas" / "a.md").unlink()
+        self.assertEqual(self.titles(), ["Três", "Novo"])
+
+    def test_list_does_not_trust_a_recent_file(self):
+        path = self.aged("a", self.task_text("a", "Um"), seconds=0)
+        stat = path.stat()
+        self.assertEqual(self.titles(), ["Um"])
+        path.write_text(self.task_text("a", "Ja"), encoding="utf-8", newline="\n")
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # mesma data e mesmo tamanho
+        self.assertEqual(path.stat().st_size, stat.st_size)
+        self.assertEqual(self.titles(), ["Ja"])
+
+    def test_list_returns_independent_copies(self):
+        self.aged("a", self.task_text("a", "Um"))
+        self.store.list()
+        self.store.list()[0]["data"]["titulo"] = "Alterado fora"
+        self.assertEqual(self.titles(), ["Um"])
+
+    def test_summary_skips_duplicates_and_review_keeps_them(self):
+        tasks = Tasks(self.store, {})
+        with patch.object(Tasks, "suspected_duplicates", return_value=["par"]) as search:
+            tasks.summary()
+            search.assert_not_called()
+            self.assertEqual(tasks.review()["possiveis_duplicatas"], ["par"])
 
     def test_save_get_and_normalize(self):
         rev = self.store.save(self.task(demanda=1001, issue="org/repo#1"), "corpo")

@@ -198,7 +198,7 @@ class Tasks:
         for task in tasks:
             if task["data"].get("coluna") in columns:
                 columns[task["data"]["coluna"]]["total"] += 1
-        review, index = self.review(tasks), tree.index_of(tasks)
+        review, index = self.review(tasks, duplicates=False), tree.index_of(tasks)
         current = [self.brief(t, index) for t in tasks if roles.get(t["data"].get("coluna")) == "ativo"]
         result = dict(hoje=day.isoformat(), ativas=current, epicos=self.epics(tasks, index),
                       prazos=review["atrasadas"] + review["proximas"], perguntas=review["perguntas"], colunas=columns)
@@ -317,7 +317,7 @@ class Tasks:
             and (similar(original, linked, "titulo") or similar(original, linked, "descricao"))
         ]
 
-    def review(self, tasks=None, stale_days=7, soon_days=2):
+    def review(self, tasks=None, stale_days=7, soon_days=2, duplicates=True):
         tasks, roles, day = tasks or self.store.list(), self.roles(), today()
         index = tree.index_of(tasks)
         result = dict(perguntas=[], atrasadas=[], proximas=[], sem_prazo=[], paradas=[], aguardando=[],
@@ -372,7 +372,8 @@ class Tasks:
             self.brief(task, index) for task in tasks if task["data"].get("nivel") == "historia"
             and any(d.get("pai") == task["data"]["id"] and d.get("nivel") == "historia" for d in index.values())
         ]
-        result["possiveis_duplicatas"] = self.suspected_duplicates(tasks, roles)
+        if duplicates:  # compara textos aos pares: caro para quem não usa
+            result["possiveis_duplicatas"] = self.suspected_duplicates(tasks, roles)
         result["perguntas_por_destinatario"] = group_questions(result["perguntas"])
         return result
 
