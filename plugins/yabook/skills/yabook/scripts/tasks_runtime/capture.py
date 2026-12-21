@@ -617,13 +617,64 @@ def _record_round(store, tasks_cfg, session, agent, conversation, transcript, me
     return rework or ""
 
 
-def chat_title(cfg, session, agent="", conversation="", current=""):
+def _app_agent(store, tasks_cfg, state, agent, conversation, text=""):
+    """Agente criado já na mensagem, só no aplicativo do Claude (#919). Sem relação com o Tasks, nada é criado."""
+    if state.get("sem_tarefa"):
+        return None
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    task = state.get("ativa") or state.get("epico")
+    if task and (not store.exists(task) or roles.get(store.get(task)["data"].get("coluna")) in ("concluido", "arquivado")):
+        task = None
+    cited = set() if task else _cited_tasks(store, text)
+    if not task and not cited:
+        return None
+    # Com várias tarefas citadas, a frente fica para a primeira que a conversa assumir.
+    return agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, task or (cited.pop() if len(cited) == 1 else None))
+
+
+def _app_title(store, path, state, data, automatic, current):
+    """`$n` na frente do nome do chat. Só o nome automático do YABook acompanha a tarefa; qualquer outro é mantido."""
+    applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
+    own = not current or current in applied or bool(agents.OLD_TITLE.match(current))
+    name = automatic if own else current
+    desired = agents.numbered(store, data, name) if name else ""
+    # Uma vez por nome: se o aplicativo recusar ou a pessoa tirar o `$n`, o YABook não insiste.
+    if not desired or desired == current or state.get("titulo_pedido") == desired:
+        return ""
+    state.update(titulo_pedido=desired, agente_id=data["numero"])
+    if own:
+        state.update(titulo_aplicado=desired, titulos_anteriores=applied[:5])
+    _write_session(path, state)
+    return desired
+
+
+def app_number(cfg, session, agent="", conversation=""):
+    """Número da conversa que assumiu uma tarefa no meio da resposta; vazio se o `$n` já foi pedido."""
+    store, tasks_cfg = open_store(cfg)
+    if store is None or not conversation:
+        return ""
+    with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        if state.get("titulo_pedido") or state.get("numero_pedido"):
+            return ""
+        data = agents.find_chat(store, agent, conversation) or _app_agent(store, tasks_cfg, state, agent, conversation)
+        if not data:
+            return ""
+        state.update(numero_pedido=data["numero"], agente_id=data["numero"])
+        _write_session(path, state)
+        return "$%d" % data["numero"]
+
+
+def chat_title(cfg, session, agent="", conversation="", current="", app=False, text=""):
     """Título automático a aplicar nesta conversa.
 
     Conversa que assumiu um chamado mantém o título dele, mesmo com outra tarefa ativa ou renomeada (#804).
     Nas demais, vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa: fora dos últimos títulos
-    aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`."""
-    store, _ = open_store(cfg)
+    aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`.
+
+    `app`: no aplicativo do Claude o agente nasce já na mensagem e o nome, de quem for, recebe o `$n` (#919)."""
+    store, tasks_cfg = open_store(cfg)
     if store is None or not conversation:
         return ""
     with store.lock():
@@ -635,6 +686,8 @@ def chat_title(cfg, session, agent="", conversation="", current=""):
                 data = agents.get(store, state["agente_id"])
             except (KeyError, ValueError):
                 data = None
+        if not data and app:
+            data = _app_agent(store, tasks_cfg, state, agent, conversation, text)
         if not data or data.get("estado") == "mesclado":
             return ""
         task = state.get("ativa") or state.get("epico")
@@ -644,6 +697,8 @@ def chat_title(cfg, session, agent="", conversation="", current=""):
             state["chamado"] = ticket
             _write_session(path, state)
         desired = agents.title(store, data, ticket or task)
+        if app:
+            return _app_title(store, path, state, data, desired, current)
         applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
         named = not ticket and current and current not in applied and not agents.OLD_TITLE.match(current)
         renamed = ticket and current and current != desired
@@ -739,6 +794,36 @@ def _round_notice(store, state, task, agent, conversation):
     return ("YABook Tasks: %s teve rodada em outra conversa (%s, %s, %s)%s. Se precisar do contexto dessa conversa, "
             "rode task retomar %s." % (ref, last.get("agente"), last.get("maquina") or "?", when,
                                        (": " + details) if details else "", ref))
+
+
+CHAT_REQUEST = re.compile(WORK_REQUEST.pattern + r"|\b(?:retom|continu|trabalh|planej|revis|analis|ajust|finaliz)\w*", re.I)
+
+
+def _cited_tasks(store, text):
+    """Tarefas abertas citadas num pedido de trabalho: a conversa é do Tasks antes mesmo do `task start` (#919)."""
+    clean = _plain(text)
+    refs = [match.groups() for match in FOCUS_REF.finditer(clean)]
+    if not refs or administrative(text) or not CHAT_REQUEST.search(clean):
+        return set()
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    found = set()
+    for item in store.list():
+        task = item["data"]
+        if task.get("tipo") == "pergunta" or roles.get(task.get("coluna")) in ("concluido", "arquivado"):
+            continue
+        issues = [identity(value) for value in task.get("issue", [])]
+        for kind, code, number, issue in refs:
+            if number:
+                cited = str(task.get("numero")) == number
+            elif issue:
+                cited = identity(issue) in issues
+            elif kind.lower() == "issue":
+                cited = any(value.rsplit("#", 1)[-1] == code for value in issues)
+            else:
+                cited = str(task.get("projeto" if kind.lower() == "projeto" else "demanda")) == code
+            if cited:
+                found.add(task["id"])
+    return found
 
 
 def _front_notice(store, current, agent, conversation):
