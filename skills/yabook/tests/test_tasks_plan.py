@@ -227,6 +227,36 @@ class PlanTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan.set_limits(self.store, "casa", develop=96)
 
+    def app_reading(self, used, read, account="claude", **extra):
+        """Leitura que o aplicativo grava sem a renovação, como `_import` em accounts.py."""
+        entry = dict(ts=read.isoformat(), tipo="uso", conta=account, usado=used, fonte="aplicativo", **extra)
+        (self.root / "plano").mkdir(exist_ok=True)
+        with (self.root / "plano" / "trabalho.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+
+    def test_app_reading_without_renewal_uses_the_renewal_informed_later(self):
+        self.app_reading(56, self.now - datetime.timedelta(hours=5))
+        renews = self.reading(None)
+        account = self.account("claude")
+        self.assertEqual((account["estado"], account["usado"]), ("atual", 56))
+        self.assertEqual(account["renova"], renews.isoformat(timespec="minutes"))
+
+    def test_app_reading_after_the_renewal_falls_in_the_next_week(self):
+        renews = self.reading(95, days=1)
+        later = renews + datetime.timedelta(days=1)
+        self.app_reading(0, later, curta=dict(usado=0))
+        account = self.account("claude", later + datetime.timedelta(hours=1))
+        self.assertEqual((account["estado"], account["usado"]), ("atual", 0))
+        self.assertEqual(account["renova"], (renews + datetime.timedelta(days=7)).isoformat(timespec="minutes"))
+        self.assertEqual(account["curta"]["estado"], "sem_dados")  # a janela de 5 horas não se repete sozinha
+
+    def test_app_reading_from_before_the_last_renewal_stays_hidden(self):
+        renews = self.reading(None)
+        self.app_reading(56, renews - datetime.timedelta(days=8))
+        account = self.account("claude")
+        self.assertEqual(account["estado"], "sem_dados")
+        self.assertNotIn("usado", account)
+
     def test_usage_refuses_invalid_reading(self):
         valid = (self.now + datetime.timedelta(days=2)).isoformat()
         past = (self.now - datetime.timedelta(hours=1)).isoformat()
