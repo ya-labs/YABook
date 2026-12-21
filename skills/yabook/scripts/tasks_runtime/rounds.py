@@ -12,11 +12,13 @@ import re
 from pathlib import Path
 
 from repo_identity import identity
+from .tokens import FIELDS
 
 TEXT_LIMIT = 240
 TAIL_BYTES = 512 * 1024
 TURN_MINUTES = 45  # turno sem fim registrado por mais tempo que isso deixa de contar como em andamento
 MESSAGE_LIMIT = 1500
+USAGE = FIELDS + ("requisicoes",)  # tokens do turno na rodada (#949)
 LIMIT_TAIL = 64 * 1024  # no Codex, depois do fim de turno pelo limite só vêm linhas curtas de estado
 LIMIT_WAIT = "limite de uso"
 SUBAGENT_IDLE = 15  # minutos sem gravar: a ferramenta mais longa do Claude termina em 10, então ele foi interrompido
@@ -75,7 +77,7 @@ def _records(path, tail=TAIL_BYTES):
 
 
 def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None, commands=None,
-           agent_id=None, model=None, models=None):
+           agent_id=None, model=None, models=None, usage=None):
     result, step = summarize(message)
     if not (result or step):
         return None
@@ -89,6 +91,9 @@ def record(store, machine, task_id, agent, conversation, transcript, message, wh
         entry["modelo"] = model
     if models and len(models) > 1:
         entry["modelos"] = list(models)
+    if usage is not None:
+        # Tokens do turno da rodada (#949); vazio quando o turno não trouxe uso: a ficha mostra "sem dado".
+        entry["tokens"] = {field: usage[field] for field in USAGE if field in usage} or None
     if commands:
         entry["comandos"] = list(dict.fromkeys(commands))[-40:]  # hashes curtos, para medir retrabalho após troca
     folder = _folder(store, task_id)
@@ -558,7 +563,8 @@ def task_conversations(store, task_id, per_conversation=3, conversations=3):
         groups.setdefault(key, []).append(item)
     ordered = sorted(groups.items(), key=lambda pair: pair[1][-1]["ts"], reverse=True)[:conversations]
     return [dict(agente=agent, conversa=conversation, maquina=items[-1].get("maquina", ""), ultima_rodada=items[-1]["ts"],
-                 rodadas=[dict(ts=item["ts"], resultado=item.get("resultado", ""), proxima_etapa=item.get("proxima_etapa", ""))
+                 rodadas=[dict(ts=item["ts"], resultado=item.get("resultado", ""), proxima_etapa=item.get("proxima_etapa", ""),
+                               modelo=item.get("modelo"), tokens=item.get("tokens"))
                           for item in reversed(items[-per_conversation:])])
             for (agent, conversation), items in ordered]
 

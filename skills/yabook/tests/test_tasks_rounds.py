@@ -505,7 +505,7 @@ class RoundsTest(unittest.TestCase):
         self.assertEqual([c["conversa"] for c in history], ["chat-b", "chat-a"])
         self.assertEqual(history[1]["rodadas"], [dict(ts=(WHEN + datetime.timedelta(minutes=2)).isoformat(timespec="seconds"),
                                                       resultado="Implementei o registro de rodadas.",
-                                                      proxima_etapa="rodar a suíte completa.")])
+                                                      proxima_etapa="rodar a suíte completa.", modelo=None, tokens=None)])
 
     def test_resume_text_carries_card_rounds_and_local_messages(self):
         transcript = self.base / "claude.jsonl"

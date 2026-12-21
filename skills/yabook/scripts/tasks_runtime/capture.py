@@ -558,39 +558,62 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
         except OSError:
             pass
         message = message or (rounds.last_assistant(transcript) if transcript else "")
-        counts = _record_tokens(store, tasks_cfg, session, turn, when, reply=message) or {}
-        path = _session_file(store, session)
-        state = _read(path, {})
-        current = state.get("ativa") or state.get("epico")
-        if state.get("sem_tarefa") or not current or not store.exists(current):
-            return ""
-        # Tarefa já integrada não recebe os turnos seguintes da conversa (#597).
-        roles = {column["id"]: column["papel"] for column in store.columns()}
-        if roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
-            return ""
-        # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
-        key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
-        if not message or state.get("ultima_rodada") == key:
-            return ""
-        rework = _rework(state, current, commands or [])
-        if rework is not None:
-            _write_session(path, state)
-        when = when or datetime.datetime.now().astimezone()
-        agent_id = None
-        if any(rounds.summarize(message)):
-            # A primeira rodada da conversa cria o agente `$n`, com a tarefa como frente (#693).
-            try:
-                agent_id = agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, current, when)["numero"]
-                state["agente_id"] = agent_id
-            except (OSError, ValueError):
-                agent_id = None
-        if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
-                         epic=state.get("epico"), commands=commands, agent_id=agent_id,
-                         model=counts.get("modelo") or tokens.last_model(transcript), models=counts.get("modelos")):
-            state["ultima_rodada"] = key
-            # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
-            state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
-            _write_session(path, state)
+        counts = _turn_tokens(turn)
+        found = {}
+        try:
+            return _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands,
+                                 counts or {}, found)
+        finally:
+            # Os tokens do turno são gravados mesmo sem rodada, com o `$n` da conversa (#949).
+            if counts:
+                state = _read(_session_file(store, session), {})
+                number = found.get("agente_id") or state.get("agente_id")
+                if number is None:
+                    try:
+                        chat = agents.find_chat(store, agent, conversation)
+                    except (OSError, ValueError):
+                        chat = None
+                    number = chat["numero"] if chat else None
+                task = turn.get("tarefa") or (None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico"))
+                _record_tokens(store, tasks_cfg, session, dict(turn, tarefa=task), when, reply=message,
+                               agent_id=number, counts=counts)
+
+
+def _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands, counts, found):
+    """Rodada da tarefa ativa; `found` recebe o `$n` criado ou tocado nesta rodada."""
+    path = _session_file(store, session)
+    state = _read(path, {})
+    current = state.get("ativa") or state.get("epico")
+    if state.get("sem_tarefa") or not current or not store.exists(current):
+        return ""
+    # Tarefa já integrada não recebe os turnos seguintes da conversa (#597).
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    if roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
+        return ""
+    # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
+    key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
+    if not message or state.get("ultima_rodada") == key:
+        return ""
+    rework = _rework(state, current, commands or [])
+    if rework is not None:
+        _write_session(path, state)
+    when = when or datetime.datetime.now().astimezone()
+    agent_id = None
+    if any(rounds.summarize(message)):
+        # A primeira rodada da conversa cria o agente `$n`, com a tarefa como frente (#693).
+        try:
+            agent_id = agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, current, when)["numero"]
+            state["agente_id"] = found["agente_id"] = agent_id
+        except (OSError, ValueError):
+            agent_id = None
+    if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
+                     epic=state.get("epico"), commands=commands, agent_id=agent_id,
+                     model=counts.get("modelo") or tokens.last_model(transcript), models=counts.get("modelos"),
+                     usage=counts):
+        state["ultima_rodada"] = key
+        # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
+        state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
+        _write_session(path, state)
     return rework or ""
 
 
@@ -715,19 +738,27 @@ def _rework(state, current, commands):
     return repeated
 
 
-def _record_tokens(store, tasks_cfg, session, turn, when=None, reply=""):
-    """Tokens reais e modelo do turno em `tokens/AAAA-MM-<maquina>.jsonl`, atribuídos à tarefa do turno.
+def _turn_tokens(turn):
+    """Contagens e modelo do turno; None sem uso de tokens ou com turno aberto por versão anterior."""
+    if not turn.get("transcricao") or "inicio" not in turn:
+        return None  # sem o início, o transcript inteiro seria contado
+    counts = tokens.turn(turn["transcricao"], turn.get("inicio") or 0)
+    return counts if counts["requisicoes"] else None
+
+
+def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_id=None, counts=None):
+    """Tokens reais e modelo do turno em `tokens/AAAA-MM-<maquina>.jsonl`, atribuídos à tarefa e ao agente `$n`.
 
     Da resposta final grava só o número de caracteres, nunca o texto. Devolve as contagens gravadas."""
-    if not turn.get("transcricao") or "inicio" not in turn:
-        return  # turno aberto por versão anterior: sem o início, o transcript inteiro seria contado
     try:
-        counts = tokens.turn(turn["transcricao"], turn.get("inicio") or 0)
-        if not counts["requisicoes"]:
+        counts = counts or _turn_tokens(turn)
+        if not counts:
             return
         when = when or datetime.datetime.now().astimezone()
         entry = dict(ts=when.isoformat(timespec="seconds"), desde=turn.get("desde"), sessao=session,
                      agente=turn.get("agente"), tarefa=turn.get("tarefa"), resposta_chars=len(reply or ""), **counts)
+        if agent_id is not None:
+            entry["agente_id"] = agent_id
         path = store.root / "tokens" / ("%s-%s.jsonl" % (when.strftime("%Y-%m"), events._machine(tasks_cfg.get("machine"))))
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as stream:
