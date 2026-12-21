@@ -52,6 +52,27 @@ class DiffCaptureTest(unittest.TestCase):
         self.assertEqual((change["estado"], change["adicionadas"], change["removidas"]), ("alterado", 1, 1))
         self.assertIn("+segunda ação", compare.unified(change))
 
+    def test_file_outside_the_project_keeps_previous_version(self):
+        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="edita fora"))
+        # Mesmo nome em duas pastas: as cópias não podem se misturar.
+        files = [self.home / "outra" / name / "tela.p" for name in ("a", "b")]
+        for source in files:
+            source.parent.mkdir(parents=True); source.write_text(source.parent.name + "\n", encoding="utf-8")
+            self.tool("PreToolUse", "Edit", file_path=str(source))
+            source.write_text("depois\n", encoding="utf-8")
+        folder, data = self.session()
+        self.assertEqual([store.target(data["projeto"], i["caminho"]) for i in data["arquivos"]],
+                         [f.resolve() for f in files])
+        for items in (data["arquivos"], data["rodadas"][0]["arquivos"]):
+            self.assertEqual([(folder / i["antes"]).read_text(encoding="utf-8") for i in items], ["a\n", "b\n"])
+        self.assertEqual([c["estado"] for c in compare.changes(folder, data)], ["alterado", "alterado"])
+
+    def test_target_of_outside_paths(self):
+        for rel, expected in (("_externos/C:/x/a.p", "C:/x/a.p"), ("_externos///servidor/pasta/a.p", "//servidor/pasta/a.p"),
+                              ("_externos/home/x/a.p", "/home/x/a.p")):
+            self.assertEqual(store.target("/projeto", rel), Path(expected))
+            self.assertNotIn(":", store.copy_name(rel))
+
     def test_new_file_and_unchanged_file(self):
         new, same = self.root / "novo.md", self.root / "igual.txt"
         same.write_text("x\n", encoding="utf-8")
@@ -179,11 +200,12 @@ class DiffCaptureTest(unittest.TestCase):
         self.prompt("primeira")
         self.tool("PreToolUse", "Edit", file_path=str(source)); source.write_text("v2\n", encoding="utf-8")
         self.prompt("segunda via edita")
-        scratch = self.root / "claude-1001/s/demo/scratchpad/spec.txt"
-        scratch.parent.mkdir(parents=True)
-        with patch.object(hook.diff_capture.tempfile, "gettempdir", return_value=str(self.root)):
-            self.tool("PreToolUse", "Write", file_path=str(scratch))
-        scratch.write_text("arquivo temporário", encoding="utf-8")
+        for folder in ("claude-1001", "claude"):  # Linux e macOS; Windows não leva número
+            scratch = self.root / folder / "s/demo/scratchpad/spec.txt"
+            scratch.parent.mkdir(parents=True)
+            with patch.object(hook.diff_capture.tempfile, "gettempdir", return_value=str(self.root)):
+                self.tool("PreToolUse", "Write", file_path=str(scratch))
+            scratch.write_text("arquivo temporário", encoding="utf-8")
         command = "python3 edita.py x.p --tag t"
         self.tool("PreToolUse", "Bash", command=command)
         backup = self.root / "backup" / "x.p.bak-20261125-101500-t"; backup.parent.mkdir(); backup.write_text("v2\n", encoding="utf-8")
