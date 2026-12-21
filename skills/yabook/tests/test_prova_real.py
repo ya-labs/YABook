@@ -53,7 +53,7 @@ class ProvaRealTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/testes.yml").read_text(encoding="utf-8")
         self.assertIn("types: [opened, synchronize, reopened, edited]", workflow)
         self.assertIn("skills/yabook/scripts/*|plugins/*.py) scripts=true", workflow)
-        self.assertIn("github.event_name == 'pull_request' && env.SCRIPTS == 'true'", workflow)
+        self.assertIn("- if: env.SCRIPTS == 'true'\n        name: Prova real no PR", workflow)
         self.assertNotIn("github.event.pull_request.body", workflow)  # corpo só pelo arquivo do evento
 
 

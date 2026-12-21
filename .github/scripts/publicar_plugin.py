@@ -146,6 +146,14 @@ def previous_tag(value):
     return max(older, key=number, default=None)
 
 
+def newer_release(value):
+    """Tag de versão mais nova já publicada, ou None."""
+    tags = run("gh", "release", "list", "--limit", "50", "--json", "tagName", "--jq", ".[].tagName").stdout.split()
+    number = lambda tag: tuple(map(int, tag[1:].split(".")))
+    newer = [tag for tag in tags if re.fullmatch(r"v\d+\.\d+\.\d+", tag) and number(tag) > number("v" + value)]
+    return max(newer, key=number, default=None)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--montar", metavar="PASTA", help="só monta o conteúdo do branch numa pasta nova, sem publicar")
@@ -160,6 +168,10 @@ def main(argv=None):
     tag = "v" + value
     if run("gh", "release", "view", tag, check=False).returncode == 0:
         print("A versão %s já está publicada." % value)
+        return 0
+    newer = newer_release(value)
+    if newer:  # a suíte de um merge anterior pode terminar depois da de um mais novo (#916)
+        print("A versão %s é mais nova e já está publicada; a %s não será publicada." % (newer, value))
         return 0
     changed = push_branch(value, run("git", "remote", "get-url", "origin").stdout.strip())
     older = previous_tag(value)

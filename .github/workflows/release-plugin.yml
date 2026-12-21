@@ -6,13 +6,20 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: release-plugin
+  contents: read
 
 jobs:
+  suite:
+    uses: ./.github/workflows/suite.yml
+
+  # Só roda com a suíte verde neste mesmo commit; sem isso, a versão anterior continua publicada (#916).
   publicar:
+    needs: suite
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    concurrency:
+      group: release-plugin
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -33,3 +40,33 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           gh auth setup-git  # o push do branch `plugins` sai de outro repositório local
           python3 .github/scripts/publicar_plugin.py
+
+  # A menção faz o GitHub avisar quem integrou, por e-mail e no aplicativo, sem ninguém procurar.
+  avisar:
+    needs: [suite, publicar]
+    if: always() && github.event_name == 'push' && (needs.suite.result != 'success' || needs.publicar.result == 'failure')
+    permissions:
+      contents: write  # comentário no commit, quando ele não veio de PR
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Avisar no PR integrado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUITE: ${{ needs.suite.result }}
+          PESSOA: ${{ github.actor }}
+          EXECUCAO: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$SUITE" = "success" ]; then
+            motivo="A suíte passou, mas a publicação do plugin falhou no commit ${GITHUB_SHA::7}. Rode a execução de novo para completar."
+          else
+            motivo="A suíte completa não passou depois do merge, no commit ${GITHUB_SHA::7}. O plugin não foi publicado; a versão anterior continua valendo."
+          fi
+          texto="@$PESSOA $motivo Veja o erro: $EXECUCAO"
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f body="$texto"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" -f body="$texto"
+          fi
