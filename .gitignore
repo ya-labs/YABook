@@ -8,3 +8,4 @@ tmp/context-dashboard.json
 tmp/runtime-capture-test.json
 tmp/runtime-report-test.json
 tmp/runtime-report.generated*.json
+skills/yabook/tests/fluxos/resultados/
