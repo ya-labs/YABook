@@ -2098,3 +2098,6 @@ button.metrica-nome { text-align: left; }
 .plano-livre { display: flex; justify-content: space-between; gap: var(--esp-2); }
 .plano-livre span { flex: none; color: var(--texto-2); }
 @media (max-width: 760px) { .plano-colunas { grid-template-columns: 1fr; } }
+.uso-modelos .tabela-rolagem { margin: 0; border: 0; border-radius: 0; }
+.uso-modelos .tabela-rolagem th, .uso-modelos .tabela-rolagem td { padding: 9px 10px; white-space: nowrap; overflow-wrap: normal; min-width: 0; }
+.uso-modelos > p { padding: 10px 16px; margin: 0; }
