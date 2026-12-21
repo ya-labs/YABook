@@ -71,7 +71,7 @@ def by_key(store, key):
 def sheet(store, key, now=None):
     """Ficha do agente para o quadro (#738): o contexto do `retomar`, os chats com o aviso de uso
     concorrente e os lembretes do agente que já valem e ainda não foram concluídos."""
-    from . import reminders
+    from . import model_usage, reminders
     data = by_key(store, key)
     ref = reference(data)
     result = resume(store, ref)
@@ -81,7 +81,8 @@ def sheet(store, key, now=None):
     pending = [item for item in reminders.pending(store.root)
                if item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in targets and reminders.is_due(item)]
     return dict(result, chave=data.get("_arquivo"), referencia=ref, chats=chats,
-                aviso_concorrente=len(recent) > 1, lembretes=sorted(pending, key=lambda item: item["criado"]))
+                aviso_concorrente=len(recent) > 1, lembretes=sorted(pending, key=lambda item: item["criado"]),
+                uso_modelos=model_usage.by_agent(store, data))
 
 
 def board_list(store, include_done=False):
@@ -172,6 +173,7 @@ def touch(store, data, provider, conversation, task, when=None):
     if task:
         recent = [item for item in data.get("tarefas", []) if item != task] + [task]
         data["tarefas"] = recent[-RECENT_TASKS:]
+        data["frente"] = data.get("frente") or task  # criado pela mensagem, antes de haver tarefa ativa (#919)
     data["atualizado"] = stamp
     return save(store, data)
 
@@ -383,6 +385,14 @@ def title(store, data, task_id=None):
     if len(label) > TITLE_LIMIT:
         label = label[:TITLE_LIMIT - 1].rstrip() + "…"
     return " ".join(filter(None, (str(code[1]) if code else "", label)))
+
+
+def numbered(store, data, name):
+    """`$n <nome>` para o aplicativo do Claude (#919). Troca só o `$n` de um agente que existe: `$100 de desconto` é nome."""
+    prefix = re.match(r"\$(\d+)(?:\s+|$)", name)
+    if prefix and any(item["numero"] == int(prefix.group(1)) for item in all_agents(store)):
+        name = name[prefix.end():]
+    return ("$%d %s" % (data["numero"], name)).strip()
 
 
 def resume(store, number, rounds_per_task=3):

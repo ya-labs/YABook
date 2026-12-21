@@ -558,49 +558,123 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
         except OSError:
             pass
         message = message or (rounds.last_assistant(transcript) if transcript else "")
-        counts = _record_tokens(store, tasks_cfg, session, turn, when, reply=message) or {}
-        path = _session_file(store, session)
-        state = _read(path, {})
-        current = state.get("ativa") or state.get("epico")
-        if state.get("sem_tarefa") or not current or not store.exists(current):
-            return ""
-        # Tarefa já integrada não recebe os turnos seguintes da conversa (#597).
-        roles = {column["id"]: column["papel"] for column in store.columns()}
-        if roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
-            return ""
-        # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
-        key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
-        if not message or state.get("ultima_rodada") == key:
-            return ""
-        rework = _rework(state, current, commands or [])
-        if rework is not None:
-            _write_session(path, state)
-        when = when or datetime.datetime.now().astimezone()
-        agent_id = None
-        if any(rounds.summarize(message)):
-            # A primeira rodada da conversa cria o agente `$n`, com a tarefa como frente (#693).
-            try:
-                agent_id = agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, current, when)["numero"]
-                state["agente_id"] = agent_id
-            except (OSError, ValueError):
-                agent_id = None
-        if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
-                         epic=state.get("epico"), commands=commands, agent_id=agent_id,
-                         model=counts.get("modelo") or tokens.last_model(transcript), models=counts.get("modelos")):
-            state["ultima_rodada"] = key
-            # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
-            state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
-            _write_session(path, state)
+        counts = _turn_tokens(turn)
+        found = {}
+        try:
+            return _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands,
+                                 counts or {}, found)
+        finally:
+            # Os tokens do turno são gravados mesmo sem rodada, com o `$n` da conversa (#949).
+            if counts:
+                state = _read(_session_file(store, session), {})
+                number = found.get("agente_id") or state.get("agente_id")
+                if number is None:
+                    try:
+                        chat = agents.find_chat(store, agent, conversation)
+                    except (OSError, ValueError):
+                        chat = None
+                    number = chat["numero"] if chat else None
+                task = turn.get("tarefa") or (None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico"))
+                _record_tokens(store, tasks_cfg, session, dict(turn, tarefa=task), when, reply=message,
+                               agent_id=number, counts=counts)
+
+
+def _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands, counts, found):
+    """Rodada da tarefa ativa; `found` recebe o `$n` criado ou tocado nesta rodada."""
+    path = _session_file(store, session)
+    state = _read(path, {})
+    current = state.get("ativa") or state.get("epico")
+    if state.get("sem_tarefa") or not current or not store.exists(current):
+        return ""
+    # Tarefa já integrada não recebe os turnos seguintes da conversa (#597).
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    if roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
+        return ""
+    # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
+    key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
+    if not message or state.get("ultima_rodada") == key:
+        return ""
+    rework = _rework(state, current, commands or [])
+    if rework is not None:
+        _write_session(path, state)
+    when = when or datetime.datetime.now().astimezone()
+    agent_id = None
+    if any(rounds.summarize(message)):
+        # A primeira rodada da conversa cria o agente `$n`, com a tarefa como frente (#693).
+        try:
+            agent_id = agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, current, when)["numero"]
+            state["agente_id"] = found["agente_id"] = agent_id
+        except (OSError, ValueError):
+            agent_id = None
+    if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
+                     epic=state.get("epico"), commands=commands, agent_id=agent_id,
+                     model=counts.get("modelo") or tokens.last_model(transcript), models=counts.get("modelos"),
+                     usage=counts):
+        state["ultima_rodada"] = key
+        # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
+        state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
+        _write_session(path, state)
     return rework or ""
 
 
-def chat_title(cfg, session, agent="", conversation="", current=""):
+def _app_agent(store, tasks_cfg, state, agent, conversation, text=""):
+    """Agente criado já na mensagem, só no aplicativo do Claude (#919). Sem relação com o Tasks, nada é criado."""
+    if state.get("sem_tarefa"):
+        return None
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    task = state.get("ativa") or state.get("epico")
+    if task and (not store.exists(task) or roles.get(store.get(task)["data"].get("coluna")) in ("concluido", "arquivado")):
+        task = None
+    cited = set() if task else _cited_tasks(store, text)
+    if not task and not cited:
+        return None
+    # Com várias tarefas citadas, a frente fica para a primeira que a conversa assumir.
+    return agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, task or (cited.pop() if len(cited) == 1 else None))
+
+
+def _app_title(store, path, state, data, automatic, current):
+    """`$n` na frente do nome do chat. Só o nome automático do YABook acompanha a tarefa; qualquer outro é mantido."""
+    applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
+    own = not current or current in applied or bool(agents.OLD_TITLE.match(current))
+    name = automatic if own else current
+    desired = agents.numbered(store, data, name) if name else ""
+    # Uma vez por nome: se o aplicativo recusar ou a pessoa tirar o `$n`, o YABook não insiste.
+    if not desired or desired == current or state.get("titulo_pedido") == desired:
+        return ""
+    state.update(titulo_pedido=desired, agente_id=data["numero"])
+    if own:
+        state.update(titulo_aplicado=desired, titulos_anteriores=applied[:5])
+    _write_session(path, state)
+    return desired
+
+
+def app_number(cfg, session, agent="", conversation=""):
+    """Número da conversa que assumiu uma tarefa no meio da resposta; vazio se o `$n` já foi pedido."""
+    store, tasks_cfg = open_store(cfg)
+    if store is None or not conversation:
+        return ""
+    with store.lock():
+        path = _session_file(store, session)
+        state = _read(path, {})
+        if state.get("titulo_pedido") or state.get("numero_pedido"):
+            return ""
+        data = agents.find_chat(store, agent, conversation) or _app_agent(store, tasks_cfg, state, agent, conversation)
+        if not data:
+            return ""
+        state.update(numero_pedido=data["numero"], agente_id=data["numero"])
+        _write_session(path, state)
+        return "$%d" % data["numero"]
+
+
+def chat_title(cfg, session, agent="", conversation="", current="", app=False, text=""):
     """Título automático a aplicar nesta conversa.
 
     Conversa que assumiu um chamado mantém o título dele, mesmo com outra tarefa ativa ou renomeada (#804).
     Nas demais, vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa: fora dos últimos títulos
-    aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`."""
-    store, _ = open_store(cfg)
+    aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`.
+
+    `app`: no aplicativo do Claude o agente nasce já na mensagem e o nome, de quem for, recebe o `$n` (#919)."""
+    store, tasks_cfg = open_store(cfg)
     if store is None or not conversation:
         return ""
     with store.lock():
@@ -612,6 +686,8 @@ def chat_title(cfg, session, agent="", conversation="", current=""):
                 data = agents.get(store, state["agente_id"])
             except (KeyError, ValueError):
                 data = None
+        if not data and app:
+            data = _app_agent(store, tasks_cfg, state, agent, conversation, text)
         if not data or data.get("estado") == "mesclado":
             return ""
         task = state.get("ativa") or state.get("epico")
@@ -621,6 +697,8 @@ def chat_title(cfg, session, agent="", conversation="", current=""):
             state["chamado"] = ticket
             _write_session(path, state)
         desired = agents.title(store, data, ticket or task)
+        if app:
+            return _app_title(store, path, state, data, desired, current)
         applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
         named = not ticket and current and current not in applied and not agents.OLD_TITLE.match(current)
         renamed = ticket and current and current != desired
@@ -660,19 +738,27 @@ def _rework(state, current, commands):
     return repeated
 
 
-def _record_tokens(store, tasks_cfg, session, turn, when=None, reply=""):
-    """Tokens reais e modelo do turno em `tokens/AAAA-MM-<maquina>.jsonl`, atribuídos à tarefa do turno.
+def _turn_tokens(turn):
+    """Contagens e modelo do turno; None sem uso de tokens ou com turno aberto por versão anterior."""
+    if not turn.get("transcricao") or "inicio" not in turn:
+        return None  # sem o início, o transcript inteiro seria contado
+    counts = tokens.turn(turn["transcricao"], turn.get("inicio") or 0)
+    return counts if counts["requisicoes"] else None
+
+
+def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_id=None, counts=None):
+    """Tokens reais e modelo do turno em `tokens/AAAA-MM-<maquina>.jsonl`, atribuídos à tarefa e ao agente `$n`.
 
     Da resposta final grava só o número de caracteres, nunca o texto. Devolve as contagens gravadas."""
-    if not turn.get("transcricao") or "inicio" not in turn:
-        return  # turno aberto por versão anterior: sem o início, o transcript inteiro seria contado
     try:
-        counts = tokens.turn(turn["transcricao"], turn.get("inicio") or 0)
-        if not counts["requisicoes"]:
+        counts = counts or _turn_tokens(turn)
+        if not counts:
             return
         when = when or datetime.datetime.now().astimezone()
         entry = dict(ts=when.isoformat(timespec="seconds"), desde=turn.get("desde"), sessao=session,
                      agente=turn.get("agente"), tarefa=turn.get("tarefa"), resposta_chars=len(reply or ""), **counts)
+        if agent_id is not None:
+            entry["agente_id"] = agent_id
         path = store.root / "tokens" / ("%s-%s.jsonl" % (when.strftime("%Y-%m"), events._machine(tasks_cfg.get("machine"))))
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as stream:
@@ -708,6 +794,36 @@ def _round_notice(store, state, task, agent, conversation):
     return ("YABook Tasks: %s teve rodada em outra conversa (%s, %s, %s)%s. Se precisar do contexto dessa conversa, "
             "rode task retomar %s." % (ref, last.get("agente"), last.get("maquina") or "?", when,
                                        (": " + details) if details else "", ref))
+
+
+CHAT_REQUEST = re.compile(WORK_REQUEST.pattern + r"|\b(?:retom|continu|trabalh|planej|revis|analis|ajust|finaliz)\w*", re.I)
+
+
+def _cited_tasks(store, text):
+    """Tarefas abertas citadas num pedido de trabalho: a conversa é do Tasks antes mesmo do `task start` (#919)."""
+    clean = _plain(text)
+    refs = [match.groups() for match in FOCUS_REF.finditer(clean)]
+    if not refs or administrative(text) or not CHAT_REQUEST.search(clean):
+        return set()
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    found = set()
+    for item in store.list():
+        task = item["data"]
+        if task.get("tipo") == "pergunta" or roles.get(task.get("coluna")) in ("concluido", "arquivado"):
+            continue
+        issues = [identity(value) for value in task.get("issue", [])]
+        for kind, code, number, issue in refs:
+            if number:
+                cited = str(task.get("numero")) == number
+            elif issue:
+                cited = identity(issue) in issues
+            elif kind.lower() == "issue":
+                cited = any(value.rsplit("#", 1)[-1] == code for value in issues)
+            else:
+                cited = str(task.get("projeto" if kind.lower() == "projeto" else "demanda")) == code
+            if cited:
+                found.add(task["id"])
+    return found
 
 
 def _front_notice(store, current, agent, conversation):

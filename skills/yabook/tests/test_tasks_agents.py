@@ -259,7 +259,8 @@ class AgentsTest(unittest.TestCase):
         self.cli("agente", "vincular", "$1")
         with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="claude"):
             result = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
-            hook.apply_chat_title(dict(session_id="chat-claude"), "claude-s", result)
+            with patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT="claude-vscode"):
+                hook.apply_chat_title(dict(session_id="chat-claude"), "claude-s", result)
         self.assertEqual(result["hookSpecificOutput"]["sessionTitle"], "Épico de agentes")
         with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="codex"), \
                 patch.object(hook, "codex_thread_name", return_value="Nome gerado"), \
@@ -274,6 +275,66 @@ class AgentsTest(unittest.TestCase):
             with patch.object(hook, "codex_thread_name", return_value="Renomeado pela pessoa"):
                 hook.apply_chat_title(dict(session_id="chat-codex"), "codex-s", result)
             spawn.assert_not_called()
+
+    def app_prompt(self, session, text, current="", entry="claude-desktop"):
+        event = dict(session_id="chat-" + session, prompt=text, session_title=current)
+        result = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "antes"}}
+        with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="claude"), \
+                patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT=entry):
+            hook.apply_chat_title(event, session, result)
+        output = result["hookSpecificOutput"]
+        return output.get("sessionTitle"), output["additionalContext"]
+
+    def test_app_chat_opened_by_another_agent_gets_the_number_on_the_first_message(self):
+        text = "<system-reminder>Linked sessions now</system-reminder>\nContexto.\nDesenvolva o card @2."
+        title, notice = self.app_prompt("nova", text, "Nome dado pelo agente")
+        self.assertEqual(title, "$1 Nome dado pelo agente")
+        self.assertIn('renomeie a conversa para "$1 Nome dado pelo agente"', notice)
+        self.assertTrue(notice.startswith("antes\n"))
+        self.assertEqual(agents.get(self.store, 1)["frente"], self.fix)
+        for current in ("$1 Nome dado pelo agente", "Nome dado pelo agente"):  # aceito, ou recusado: não insiste
+            self.assertEqual(self.app_prompt("nova", "siga", current), (None, "antes"))
+        self.assertEqual(self.app_prompt("nova", "siga", "Outro nome")[0], "$1 Outro nome")
+        capture.set_active(self.store, "nova", self.epic)  # nome dado não acompanha a tarefa
+        self.assertEqual(self.app_prompt("nova", "siga", "$1 Outro nome"), (None, "antes"))
+        self.assertEqual(len(agents.all_agents(self.store)), 1)
+
+    def test_app_automatic_title_follows_the_task_with_the_number(self):
+        self.assertEqual(self.app_prompt("claude-s", "siga"), ("$1 Épico de agentes", "antes"))
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Épico de agentes"), (None, "antes"))
+        capture.set_active(self.store, "claude-s", self.fix)
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Épico de agentes")[0], "$1 Ajuste fora do épico")
+
+    def test_app_replaces_only_the_number_of_an_existing_agent(self):
+        agents.create(self.store, "codex", "casa", "outra", self.fix)
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Meu nome")[0], "$2 Meu nome")
+        self.assertEqual(self.app_prompt("claude-s", "siga", "$100 de desconto")[0], "$2 $100 de desconto")
+
+    def test_app_chat_unrelated_to_tasks_creates_no_agent(self):
+        self.tasks.edit(self.fix, dict(coluna=self.tasks.first_column("concluido")))
+        for text in ("Atualize meu currículo", "Desenvolva o @2", "Desenvolva o @999", "Como está o @1?", "task show @1"):
+            self.assertEqual(self.app_prompt("solta", text, "Nome"), (None, "antes"), text)
+        self.assertEqual(agents.all_agents(self.store), [])
+
+    def test_app_chat_citing_several_tasks_takes_the_first_one_it_starts_as_front(self):
+        self.assertEqual(self.app_prompt("nova", "Planeje o @1 e o @2", "Plano")[0], "$1 Plano")
+        self.assertIsNone(agents.get(self.store, 1)["frente"])
+        capture.set_active(self.store, "nova", self.fix)
+        capture.record_round(self.cfg, "nova", "claude", "chat-nova", "", ANSWER, WHEN)
+        self.assertEqual(agents.get(self.store, 1)["frente"], self.fix)
+
+    def test_app_number_is_asked_once_when_the_task_starts_in_the_middle_of_the_answer(self):
+        self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
+        capture.set_active(self.store, "nova", self.fix)
+        self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "$1")
+        self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
+
+    def test_vscode_title_stays_without_number_and_without_agent_on_the_first_message(self):
+        self.assertEqual(self.app_prompt("claude-s", "Desenvolva o @2", entry="claude-vscode"), (None, "antes"))
+        self.assertEqual(agents.all_agents(self.store), [])
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude-s", "", ANSWER, WHEN)
+        self.assertEqual(self.app_prompt("claude-s", "siga", entry="claude-vscode"), ("Épico de agentes", "antes"))
+        self.assertEqual(self.app_prompt("claude-s", "siga", "Meu nome", entry="claude-vscode"), (None, "antes"))
 
     def test_reminder_to_an_agent_follows_it_across_providers_and_skips_other_agents(self):
         capture.set_active(self.store, "outro-s", self.fix)

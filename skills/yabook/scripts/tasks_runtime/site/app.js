@@ -412,6 +412,32 @@ async function copyResume(id, button) {
   }
 }
 
+// Uso por modelo (#949): turnos e tokens somados dos turnos da tarefa ou do agente.
+const COMPACT = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
+const tokenSum = (item) => ["entrada", "cache_leitura", "cache_escrita", "saida"].reduce((sum, key) => sum + (item?.[key] || 0), 0);
+
+function roundUsage(round) {
+  if (!round.tokens) return h("span", { class: "vazio rodada-uso" }, " · sem dado");
+  const t = round.tokens;
+  return h("span", { class: "vazio rodada-uso", title: `Entrada ${t.entrada || 0}, cache lido ${t.cache_leitura || 0}, cache escrito ${t.cache_escrita || 0}, saída ${t.saida || 0}` },
+    ` · ${round.modelo || "modelo desconhecido"} · ${COMPACT.format(tokenSum(t))} tokens, saída ${COMPACT.format(t.saida || 0)}`);
+}
+
+function modelUsageSection(usage) {
+  if (!usage || (!usage.total?.turnos && !usage.sem_dado)) return null;
+  const cell = (value) => h("td", { class: "num" }, COMPACT.format(value || 0));
+  const row = (label, item) => h("tr", {}, h("td", {}, label), h("td", { class: "num" }, String(item.turnos || 0)),
+    cell(item.entrada), cell(item.cache_leitura), cell(item.cache_escrita), cell(item.saida), cell(tokenSum(item)));
+  return h("section", { class: "caixa uso-modelos" },
+    h("header", {}, icon("grafico"), h("h3", {}, "Uso por modelo")),
+    h("div", { class: "tabela-rolagem" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Modelo", "Turnos", "Entrada", "Cache lido", "Cache escrito", "Saída", "Total"]
+        .map((label, index) => h("th", index ? { class: "num" } : {}, label)))),
+      h("tbody", {}, usage.modelos.map((item) => row(item.modelo || "modelo desconhecido", item)),
+        usage.modelos.length > 1 ? row(h("strong", {}, "Total"), usage.total) : null))),
+    usage.sem_dado ? h("p", { class: "vazio" }, `${usage.sem_dado} ${usage.sem_dado === 1 ? "turno" : "turnos"} sem dado de uso.`) : null);
+}
+
 // Ficha: estado atual e rodadas de cada conversa, com o contexto de retomada para outro agente.
 function chatsSection(task, detail) {
   const live = taskChats(task);
@@ -442,6 +468,7 @@ function chatsSection(task, detail) {
           machine ? h("span", { class: "vazio" }, "· " + machine) : null),
         chat.rodadas.length ? h("ul", { class: "conversa-rodadas" }, chat.rodadas.map((round) => h("li", {},
           h("span", { class: "vazio" }, (when(round.ts).split(" ")[1] || "") + " "), round.resultado || "(sem resultado)",
+          roundUsage(round),
           round.proxima_etapa ? h("span", { class: "conversa-proxima" }, icon("seta"), round.proxima_etapa) : null)))
           : h("p", { class: "vazio conversa-vazia" }, "Primeiro turno em andamento; a rodada aparece quando ele terminar."));
     }));
@@ -1673,6 +1700,7 @@ async function openTask(id, detail = null) {
               taskReminders(data.id),
               detail.body ? h("details", { class: "historico-agente" }, h("summary", {}, icon("historico"), "Histórico do agente"), h("div", { class: "markdown" }, taskDocument(detail.body))) : null)),
           data.tipo !== "pergunta" ? chatsSection(task, detail) : null,
+          data.tipo !== "pergunta" ? modelUsageSection(detail.uso_modelos) : null,
           // Atalho fixo no rodapé enquanto a lista de filhas está fora da tela.
           childCount ? h("div", { class: "ir-filhos" },
             h("button", { class: "ir-filhos-botao", type: "button", title: `Ir para ${childrenLabel.toLowerCase()}`,
@@ -1957,6 +1985,7 @@ async function openAgent(key, origin = "") {
         h("p", {}, taskLink(front), agent.estado && agent.estado !== "ativo" ? ` · ${agent.estado}` : ""),
         front?.proximo_passo ? h("p", { class: "vazio" }, "Próximo passo: " + front.proximo_passo) : null,
         front?.registro?.length ? h("ul", { class: "agente-registro" }, front.registro.map((line) => h("li", {}, line.replace(/^- /, "")))) : null),
+      modelUsageSection(data.uso_modelos),
       data.tarefas_recentes?.length ? h("section", { class: "caixa" }, h("header", {}, icon("historico"), h("h3", {}, "Tarefas recentes")),
         h("ul", {}, data.tarefas_recentes.map((item) => h("li", {}, taskLink(item))))) : null,
       h("section", { class: "caixa" }, h("header", {}, icon("usuario"), h("h3", {}, "Chats")),

@@ -172,6 +172,8 @@ class Board:
         if task["data"].get("tipo") != "pergunta":
             result["horas"] = sheet.recorded_hours_by_task(self.store.root).get(task["data"]["id"], {})
             result["conversas"] = rounds.task_conversations(self.store, task["data"]["id"])
+            from . import model_usage
+            result["uso_modelos"] = model_usage.by_task(self.store, task["data"]["id"])
         return result
 
     def activity(self):

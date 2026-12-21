@@ -1094,6 +1094,15 @@ def codex_thread_name(thread):
     return name
 
 
+def claude_app(agent):
+    """Conversa no aplicativo do Claude; na extensão do VS Code o valor é `claude-vscode`."""
+    return agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop"
+
+
+RENAME_CHAT = ("YABook Tasks: esta conversa é do agente %s. Antes de responder, %s, com a ferramenta set_session_title "
+               "(ccd_session_mgmt) e session_id self. Se ela faltar ou for recusada, siga sem insistir.")
+
+
 def apply_chat_title(event, session, result):
     """Título automático no chat: Claude pelo `sessionTitle`; Codex pelo app-server."""
     agent, thread = host(event), event.get("session_id", "")
@@ -1103,11 +1112,17 @@ def apply_chat_title(event, session, result):
         current = codex_thread_name(thread) if tasks_title_applied(session) else ""
     else:
         return
-    title = tasks_capture("chat_title", session, agent, thread, current)
+    app = claude_app(agent)
+    extra = (True, friction.own_text(own_prompt(event.get("prompt", "")))) if app else ()
+    title = tasks_capture("chat_title", session, agent, thread, current, *extra)
     if not title:
         return
     if agent == "claude":
-        result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})["sessionTitle"] = title
+        output = result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
+        output["sessionTitle"] = title
+        if app and current:  # o aplicativo ignora o `sessionTitle` em nome dado por outro agente ou pela pessoa (#919)
+            line = RENAME_CHAT % (title.split()[0], "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
+            output["additionalContext"] = "\n".join(filter(None, (output.get("additionalContext"), line)))
         return
     try:  # Subir o app-server leva cerca de 1 s: roda separado, sem atrasar o prompt.
         flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -1549,6 +1564,10 @@ def run(event):
             if not failed and ("movida_para" in reply or not reply):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
         issue_notice = tasks_issue_flow(event, path.stem)
+        if (activated or issue_notice) and claude_app(host(event)):  # tarefa assumida no meio da resposta (#919)
+            if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", "")):
+                line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome)" % number)
+                issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
         tasks_capture("return_to_epic", path.stem)  # a volta ao épico é registro; o agente não é avisado
         clue = file_clue(event, state, session) or commit_clue(event, state, session, command)
         learning = ""
