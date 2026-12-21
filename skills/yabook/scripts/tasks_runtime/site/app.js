@@ -533,6 +533,77 @@ function cardCode(task, tasks, kind) {
   return null;
 }
 
+const taskIndexes = new WeakMap();
+
+function taskIndex(tasks) {
+  if (!taskIndexes.has(tasks)) taskIndexes.set(tasks, new Map(tasks.map((task) => [task.id, task])));
+  return taskIndexes.get(tasks);
+}
+
+// Assunto do card (#892): o próprio ou o do ancestral mais próximo, como em tree.py; fora do cadastro, não conta.
+function cardSubject(task, tasks) {
+  const index = taskIndex(tasks), seen = new Set();
+  for (let current = task; current && !seen.has(current.id); current = index.get(current.pai)) {
+    const subject = current.assunto && (app.estado?.assuntos || []).find((item) => item.id === current.assunto);
+    if (subject) return { ...subject, dono: current };
+    seen.add(current.id);
+  }
+  return null;
+}
+
+// Rótulo do assunto; o clique abre a lista para trocar. Sem assuntos cadastrados, nada aparece.
+function subjectBadge(task, tasks, className = "card-assunto") {
+  if (!app.estado?.assuntos?.length || task.tipo === "pergunta") return null;
+  const current = cardSubject(task, tasks), owner = current?.dono;
+  const title = !current ? "Sem assunto" : `Assunto: ${current.nome}`
+    + (owner.id === task.id ? "" : `, herdado de ${[owner.numero ? `@${owner.numero}` : "", owner.titulo].filter(Boolean).join(" ")}`);
+  const content = [icon("etiqueta"), h("span", { class: "card-pai-numero" }, current?.nome || "Sem assunto")];
+  const cls = className + (current ? "" : " sem-assunto");
+  // No painel em edição, a troca é pelo campo do formulário.
+  if (SNAPSHOT || !TOKEN || (app.editando && className !== "card-assunto")) return h("span", { class: cls, role: "img", title, "aria-label": title }, content);
+  const button = boardCardAction(cls, `${title} · Trocar`, () => openSubjectMenu(button, task, tasks), content);
+  button.setAttribute("aria-haspopup", "true");
+  return button;
+}
+
+function openSubjectMenu(anchor, task, tasks) {
+  const parent = taskIndex(tasks).get(task.pai), inherited = parent && cardSubject(parent, tasks);
+  const inPanel = Boolean(anchor.closest("#painel"));
+  const own = cardSubject(task, tasks)?.dono.id === task.id ? task.assunto : null;
+  const option = (value, text) => h("button", { type: "button", class: "botao", "aria-pressed": String(value === own),
+    onclick: () => { menu.remove(); if (value !== own) setSubject(task.id, value, inPanel); } },
+    value === own ? icon("check") : null, text);
+  const menu = openCardMenu(anchor, {}, "menu-assunto", app.estado.assuntos.map((item) => option(item.id, item.nome)),
+    option(null, inherited ? `Seguir o pai: ${inherited.nome}` : "Sem assunto"));
+}
+
+// No modo Editar a troca entra no rascunho; fora dele, grava na hora.
+async function setSubject(id, value, inPanel) {
+  if (app.salvando) return;
+  if (app.editando) {
+    draftField(id, "assunto", value);
+    await render();
+  } else {
+    const task = app.estado.tarefas.find((item) => item.id === id);
+    app.salvando = true;
+    announce("Salvando o assunto…");
+    try {
+      const response = await fetch("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
+        body: JSON.stringify({ tarefas: [{ id, revision: task.revision, campos: { assunto: value } }] }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || response.statusText);
+      announce(value ? `Assunto: ${app.estado.assuntos.find((item) => item.id === value)?.nome}.` : "O card ficou sem assunto próprio.");
+    } catch (error) {
+      announce("O assunto não foi gravado: " + error.message);
+    } finally {
+      app.salvando = false;
+    }
+    await refresh();
+  }
+  if (inPanel) openTask(id);
+  else document.querySelector(`.card[data-id="${id}"] .card-assunto`)?.focus({ preventScroll: true });
+}
+
 function codeBadge(kind, code, task, tasks) {
   const owner = sheetTask({ tipo: kind, codigo: code, tarefas: [task.id] }, tasks);
   const isProject = kind === "projeto";
@@ -630,6 +701,9 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   const priority = app.editando && task.tipo !== "pergunta" && !CLOSED.includes(task.papel) ? prioritySelect(task) : priorityBadge(task);
   if (priority) selos.push(priority);
   if (task.size) selos.push(sizeNumber(task, true));
+  // Card encerrado sem assunto não ganha o rótulo: não há o que organizar nele.
+  const subject = !CLOSED.includes(task.papel) || cardSubject(task, tasks) ? subjectBadge(task, tasks) : null;
+  if (subject) selos.push(subject);
   const completion = completionBadge(task);
   if (completion) selos.push(completion);
   for (const [amount, label, symbol] of [
@@ -733,13 +807,15 @@ function prioritySelect(task) {
 }
 
 // Voltar ao valor gravado retira a mudança do rascunho.
-function draftPriority(id, value) {
+const draftPriority = (id, value) => draftField(id, "prioridade", value);
+
+function draftField(id, name, value) {
   if (app.salvando) return;
   const original = app.estado.tarefas.find((t) => t.id === id);
-  if ((original.prioridade || null) !== value) { draftTask(id, { prioridade: value }); return; }
+  if ((original[name] || null) !== value) { draftTask(id, { [name]: value }); return; }
   const entry = app.rascunho.tarefas[id];
   if (!entry) return;
-  delete entry.campos.prioridade;
+  delete entry.campos[name];
   const extras = Object.keys(entry).some((key) => !["revision", "campos", "unset", "anotacoes"].includes(key));
   if (!Object.keys(entry.campos).length && !entry.unset?.length && !entry.anotacoes?.length && !extras) delete app.rascunho.tarefas[id];
   persistDraft();
@@ -1607,6 +1683,7 @@ async function openTask(id, detail = null) {
         ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.name) : null,
         task.prioridade ? h("span", { class: "selo neutro forte grande", title: priorityTitle(task.prioridade) }, icon("bandeira"), `Prioridade ${task.prioridade}`) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
+        subjectBadge(task, effectiveState().tarefas, "selo neutro forte grande"),
         task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null),
       h("div", { class: "painel-colunas" },
         h("div", { class: "painel-principal" },
@@ -2473,7 +2550,7 @@ function boardMachineFilter(machines) {
 }
 
 const BOARD_FILTER_DEFAULTS = {
-  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "",
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "",
   ocultas: "[]", repositoriosOcultos: "[]",
 };
 
@@ -2616,6 +2693,8 @@ function activeBoardFilters(estado) {
   const levels = { epico: "Épicos", historia: "Histórias", tarefa: "Tarefas", "-": "Sem nível" };
   if (value("nivel")) add(`Nível: ${levels[value("nivel")] || value("nivel")}`, reset("nivel"));
   if (value("prioridade")) add(value("prioridade") === "-" ? "Sem prioridade" : `Prioridade: P${value("prioridade")}`, reset("prioridade"));
+  if (value("assunto")) add(value("assunto") === "-" ? "Sem assunto"
+    : `Assunto: ${(estado.assuntos || []).find((item) => item.id === value("assunto"))?.nome || value("assunto")}`, reset("assunto"));
   if (value("arquivadas") === "1") add("Com arquivadas", reset("arquivadas"));
   const modes = { 1: "Só", ocultar: "Sem" };
   if (modes[value("chamados")]) add(`${modes[value("chamados")]} chamados`, reset("chamados"));
@@ -2757,12 +2836,26 @@ function boardCodeAction(task, className, code, content) {
   return button;
 }
 
+// Menu suspenso de um botão do card, na posição do clique ou abaixo do botão.
+function openCardMenu(button, position, className, ...content) {
+  document.getElementById("menu-codigo-tarefa")?.remove();
+  const menu = h("div", { id: "menu-codigo-tarefa", class: "menu-codigo-tarefa " + className, popover: "auto" }, content);
+  menu.addEventListener("toggle", (toggle) => { if (toggle.newState === "closed") menu.remove(); });
+  document.body.append(menu);
+  menu.showPopover({ source: button });
+  const anchor = button.getBoundingClientRect();
+  const x = position.clientX || anchor.left, y = position.clientY || anchor.bottom;
+  menu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
+  menu.querySelector("button")?.focus();
+  return menu;
+}
+
 function boardHideAction(className, title, action, content, filter, value) {
   const button = boardCardAction(className, title, action, content);
   const openMenu = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    document.getElementById("menu-codigo-tarefa")?.remove();
     const hide = h("button", { type: "button", class: "botao", onclick: () => {
       const hidden = hiddenBoardValues(filter);
       hidden.add(value);
@@ -2770,15 +2863,7 @@ function boardHideAction(className, title, action, content, filter, value) {
       applyBoardFilter(filter, JSON.stringify([...hidden]));
       document.querySelector(".quadro-ocultas summary")?.focus();
     } }, "Ocultar");
-    const menu = h("div", { id: "menu-codigo-tarefa", class: "menu-codigo-tarefa", popover: "auto" }, hide);
-    menu.addEventListener("toggle", (toggle) => { if (toggle.newState === "closed") menu.remove(); });
-    document.body.append(menu);
-    menu.showPopover({ source: button });
-    const anchor = button.getBoundingClientRect();
-    const x = event.clientX || anchor.left, y = event.clientY || anchor.bottom;
-    menu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
-    menu.style.top = `${Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
-    hide.focus();
+    const menu = openCardMenu(button, event, "", hide);
   };
   button.addEventListener("contextmenu", openMenu);
   button.addEventListener("keydown", (event) => {
@@ -3248,6 +3333,8 @@ const VIEWS = {
           return node;
         })(),
         boardSelect("prioridade", "Prioridade", [["", "Prioridade: todas"], ...PRIORITIES.map((n) => [String(n), `P${n}`]), ["-", "Sem prioridade"]]),
+        estado.assuntos?.length || pref("quadro.assunto", "") ? boardSelect("assunto", "Assunto", [["", "Assunto: todos"],
+          ...(estado.assuntos || []).map((item) => [item.id, item.nome]), ["-", "Sem assunto"]]) : null,
         boardSelect("chamados", "Chamados", [["0", "Incluir chamados"], ["1", "Só chamados"], ["ocultar", "Ocultar chamados"]]),
         h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
@@ -3275,6 +3362,7 @@ const VIEWS = {
       const repository = pref("quadro.repositorio", "");
       const parent = pref("quadro.pai", "");
       const priorityFilter = pref("quadro.prioridade", "");
+      const subjectFilter = pref("quadro.assunto", "");
       const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
@@ -3293,6 +3381,7 @@ const VIEWS = {
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
         (!priorityFilter || (priorityFilter === "-" ? !t.prioridade : String(t.prioridade) === priorityFilter)) &&
+        (!subjectFilter || (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
       const columns = estado.colunas.filter((c) => showArchived || c.papel !== "arquivado");
       // Épicos ficam numa coluna própria no fim (ativos primeiro), com o status do fluxo em cada card.
@@ -4428,7 +4517,7 @@ function when(ts) {
 }
 
 const FIELD_LABELS = { documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
-  aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", size: "size", pai: "faz parte de",
+  aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", assunto: "assunto", size: "size", pai: "faz parte de",
   nivel: "nível", issue: "issue", demanda: "demanda", projeto: "projeto", pessoal: "pessoal", ordem: "ordem", resposta: "resposta" };
 
 function eventDetail(e, titles) {
@@ -4743,11 +4832,17 @@ function cycleTheme() {
   renderTheme();
 }
 
-async function refresh() {
+// Leitura ultrapassada por outra espera a mais recente: quem chamou segue já com o estado novo.
+function refresh() {
+  app.refreshing = readState();
+  return app.refreshing;
+}
+
+async function readState() {
   const request = app.refreshRequest = (app.refreshRequest || 0) + 1;
   try {
     const [state] = await Promise.all([api("/api/estado"), loadActivity(false)]);
-    if (request !== app.refreshRequest) return;
+    if (request !== app.refreshRequest) return app.refreshing;
     app.estado = state;
     app.cache = {};
     document.getElementById("maquina").textContent = app.estado.maquina || "local";
@@ -4758,7 +4853,7 @@ async function refresh() {
     loadReminders();
     importLocalBoardFilters();
   } catch (error) {
-    if (request !== app.refreshRequest) return;
+    if (request !== app.refreshRequest) return app.refreshing;
     const main = document.getElementById("conteudo");
     main.setAttribute("aria-busy", "false");
     main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Falha ao ler as tarefas: " + error.message),
@@ -4877,7 +4972,7 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("click", (event) => {
   const panel = document.getElementById("painel");
   if (app.abrindoPainel) { app.abrindoPainel = false; return; }
-  if (app.visualizador || event.composedPath().some(node => node instanceof Element && node.matches("dialog.visualizador"))) return;
+  if (app.visualizador || event.composedPath().some(node => node instanceof Element && node.matches("dialog.visualizador, .menu-codigo-tarefa"))) return;
   if (!panel.hidden && !event.composedPath().includes(panel)) closePanel(false);
 });
 document.addEventListener("DOMContentLoaded", () => {
@@ -5157,6 +5252,7 @@ function editForm(task, originalReport) {
     compare("demanda", values.demanda.trim(), original.demanda);
     compare("nivel", values.nivel, original.nivel);
     compare("pai", values.pai, original.pai);
+    if ("assunto" in values) compare("assunto", values.assunto, original.assunto);
     const refs = new FormData(e.target).getAll("dependencias");
     if (JSON.stringify([...refs].sort()) !== JSON.stringify([...(original.dependencias || [])].sort())) {
       campos.dependencias = refs.length ? refs : null;
@@ -5211,6 +5307,9 @@ function editForm(task, originalReport) {
         .map(([v, n]) => h("option", { value: v, selected: (task.nivel || "") === v }, n)))),
       field("pai", "Faz parte de", h("select", { name: "pai" }, h("option", { value: "" }, "—"),
         parents.map((p) => h("option", { value: p.id, selected: p.id === task.pai }, `${p.nivel === "epico" ? "Épico" : "História"}: ${p.titulo}`)))),
+      app.estado.assuntos?.length ? field("assunto", "Assunto", h("select", { name: "assunto" },
+        h("option", { value: "" }, task.pai ? "O mesmo do pai" : "Sem assunto"),
+        app.estado.assuntos.map((item) => h("option", { value: item.id, selected: item.id === task.assunto }, item.nome)))) : null,
       field("pessoal", "Pessoal", h("select", { name: "pessoal" }, [["auto", "Automático"], ["sim", "Sim"], ["nao", "Não"]]
         .map(([v, n]) => h("option", { value: v, selected: marked === v }, n))))),
     field("dependencias", "Dependências (selecione com Ctrl ou ⌘ para múltiplas tarefas)", h("select",

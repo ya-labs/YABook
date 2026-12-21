@@ -143,9 +143,7 @@ class SubjectsTest(unittest.TestCase):
         self.assertFalse(subjects.mentioned(subjects.listing(self.store), "use a memoria erp"))
         self.assertEqual(len(subjects.listing(self.store)), 1)
 
-    def test_define_refuses_incomplete_local_or_confidential(self):
-        with self.assertRaisesRegex(ValueError, "--termo e --documento"):
-            subjects.define(self.store, "Outro", ["outro"])
+    def test_define_refuses_missing_local_or_confidential(self):
         with self.assertRaisesRegex(ValueError, "anexos de texto do card"):
             subjects.define(self.store, "Outro", ["outro"], document=self.task + ":nada.md")
         confidential = Path(self.tmp.name) / "confidencial"

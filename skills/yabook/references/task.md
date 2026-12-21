@@ -98,8 +98,8 @@ a criação; `task review --sobre <tarefa>` inclui ancestrais e descendentes.
 Escreva um título que descreva o trabalho. Informe o número do chamado no
 campo `demanda` para que o quadro exiba o rótulo. Vale também
 em captura e alterações. Exemplo: título “Transferir carteira
-de clientes sem compra”, campo `demanda: 123456`. Outros números que descrevem
-o trabalho, como versões, podem aparecer no título.
+de clientes sem compra”, campo `demanda: 123456`. Outros números, como
+versões, podem aparecer no título.
 
 ## Comandos
 
@@ -109,9 +109,9 @@ Interprete o texto livre e passe campos estruturados.
 | --- | --- |
 | `task` | `summary`: ativas, tarefa ativa, prazos, perguntas e colunas |
 | `task show <id>` | `show`; inclui o complemento confidencial quando existe |
-| `task search <termo>` | `search [--tipo] [--coluna] [--projeto] [--nivel] [--pai]`; `--projeto` inclui herdados |
+| `task search <termo>` | `search [--tipo] [--coluna] [--projeto] [--nivel] [--pai] [--assunto]`; `--projeto` inclui herdados |
 | `task review` | `review`: perguntas abertas, atrasadas, próximas, sem prazo, sem `size`, sem `descricao` e paradas |
-| `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
+| `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --assunto --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
 | `task edit <id> <mudança>` | `edit <id> [campos] [--unset] [--append <registro>] [--revision]` |
 | `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `documento-geral`, `memorias` | sintaxe em [card](task/card.md) |
 | `task metricas` | sintaxe em [métricas](task/metricas.md) |
