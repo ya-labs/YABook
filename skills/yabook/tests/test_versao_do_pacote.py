@@ -79,10 +79,10 @@ class PackageVersionTest(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "-m", "merge do PR", "pr")
         self.assertEqual(len(versao_do_pacote.check("HEAD^1", "HEAD", self.root)), 1)
 
-    def test_workflow_compares_the_merge_with_main_only_in_pull_requests(self):
+    def test_workflow_compares_the_merge_with_main(self):
         workflow = (ROOT / ".github/workflows/testes.yml").read_text(encoding="utf-8")
         step = workflow.split("name: Versão do pacote")[0].rsplit("- if:", 1)[1]
-        self.assertIn("github.event_name == 'pull_request' && env.CODIGO == 'true'", step)
+        self.assertIn("env.CODIGO == 'true'", step)
         self.assertIn("run: python3 .github/scripts/versao_do_pacote.py", workflow)
         self.assertIn("fetch-depth: 2", workflow)
 

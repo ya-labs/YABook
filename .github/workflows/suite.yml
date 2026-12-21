@@ -1,0 +1,51 @@
+name: Suíte completa
+
+on:
+  # Depois do merge, chamada por `release-plugin.yml` no commit integrado: a publicação espera por ela (#916).
+  # Sem `concurrency`: um merge logo em seguida não cancela a suíte do anterior.
+  workflow_call:
+  # Todo dia (06:00 em Brasília) e sob demanda.
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: Suíte · Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.x"]  # o mínimo do guia de instalação e a versão atual
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      # A extensão roda no Node embutido do VS Code 1.90+, que é o 20.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: Identidade Git para os repositórios temporários dos testes
+        run: |
+          git config --global user.name "YABook CI"
+          git config --global user.email "ci@yabook.invalid"
+
+      - name: Orçamento de contexto
+        working-directory: skills/yabook
+        run: python tests/check_context_budget.py --verbose
+
+      - name: Suíte da skill
+        working-directory: skills/yabook/tests
+        run: python -m unittest discover -s .
+
+      - name: Testes da extensão do VS Code
+        if: ${{ !cancelled() }}  # as duas falhas aparecem na mesma execução
+        run: npm run vscode:test

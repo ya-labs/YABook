@@ -6,10 +6,6 @@ on:
     branches: [main]
     # `edited`: corrigir só o corpo do PR roda de novo a conferência da Prova real.
     types: [opened, synchronize, reopened, edited]
-  # A matriz completa roda todo dia (06:00 em Brasília) e sob demanda; o PR já testou o que entra na main.
-  schedule:
-    - cron: "0 9 * * *"
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # PR só de documentação não roda a suíte; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
+  # PR só de documentação não tem o que conferir; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
   mudancas:
     name: Mudanças de código
     runs-on: ubuntu-latest
@@ -34,7 +30,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          if [ -z "$PR" ]; then echo "codigo=true" >> "$GITHUB_OUTPUT"; echo "scripts=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' > arquivos.txt
           codigo=false
           scripts=false
@@ -52,20 +47,16 @@ jobs:
           echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
           echo "Mudança de código: $codigo ($(wc -l < arquivos.txt) arquivo(s))" >> "$GITHUB_STEP_SUMMARY"
 
-  testes:
-    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+  # Conferências rápidas (#916). A suíte e os testes da extensão rodam depois do merge, em `suite.yml`, e a
+  # publicação do plugin espera por eles. O nome do job é o check exigido pela main; trocá-lo prende os PRs abertos.
+  rapidas:
+    name: ubuntu-latest · Python 3.x
     needs: mudancas
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     env:
       CODIGO: ${{ needs.mudancas.outputs.codigo }}
       SCRIPTS: ${{ needs.mudancas.outputs.scripts }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        # PR roda só a versão atual; 3.10, o mínimo do guia de instalação, entra na execução diária e sob demanda.
-        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.x"]' || '["3.10", "3.x"]') }}
     steps:
       - if: env.CODIGO == 'true'
         uses: actions/checkout@v7
@@ -74,49 +65,23 @@ jobs:
 
       # Mudança de comportamento (#748): o PR traz o comando rodado na máquina real e o resultado observado.
       # Fica no job exigido pela main.
-      - if: github.event_name == 'pull_request' && env.SCRIPTS == 'true'
+      - if: env.SCRIPTS == 'true'
         name: Prova real no PR
         run: python3 .github/scripts/prova_real.py
 
       # Pacote alterado sem versão nova não chega a quem já instalou (#760). Documentação e testes não contam.
-      - if: github.event_name == 'pull_request' && env.CODIGO == 'true'
+      - if: env.CODIGO == 'true'
         name: Versão do pacote
         run: python3 .github/scripts/versao_do_pacote.py
 
       - if: env.CODIGO == 'true'
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-
-      # A extensão roda no Node embutido do VS Code 1.90+, que é o 20.
-      - if: env.CODIGO == 'true'
-        uses: actions/setup-node@v7
-        with:
-          node-version: 20
-
-      - if: env.CODIGO == 'true'
-        name: Identidade Git para os repositórios temporários dos testes
-        run: |
-          git config --global user.name "YABook CI"
-          git config --global user.email "ci@yabook.invalid"
-
-      - if: env.CODIGO == 'true'
         name: Orçamento de contexto
         working-directory: skills/yabook
-        run: python tests/check_context_budget.py --verbose
-
-      - if: env.CODIGO == 'true'
-        name: Suíte da skill
-        working-directory: skills/yabook/tests
-        run: python -m unittest discover -s .
-
-      - if: env.CODIGO == 'true'
-        name: Testes da extensão do VS Code
-        run: npm run vscode:test
+        run: python3 tests/check_context_budget.py --verbose
 
       - name: Sem mudança de código
         if: env.CODIGO != 'true'
-        run: echo "PR só de documentação; a suíte não roda." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "PR só de documentação; não há o que conferir." >> "$GITHUB_STEP_SUMMARY"
 
   plugin:
     name: Validação do plugin
