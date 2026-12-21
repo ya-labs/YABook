@@ -1,6 +1,7 @@
 """Sessões de diff: a versão de cada arquivo antes da primeira edição do agente na sessão.
 
-Layout: `<base>/<projeto>/<sessão>/manifest.json` e `antes/<caminho relativo>`. A cópia mantém a
+Layout: `<base>/<projeto>/<sessão>/manifest.json` e `antes/<caminho relativo>`; arquivo de fora do
+projeto vai para `antes/_externos/<hash do caminho>/<nome>`. A cópia mantém a
 extensão original para o VS Code aplicar a mesma associação de linguagem e encoding (ex.: ABL em
 ISO-8859-1). Nada aqui chama modelo: a captura roda no hook, sem custo de tokens.
 """
@@ -68,7 +69,18 @@ def relative(path, root):
     path, root = Path(path).resolve(), Path(root).resolve()
     if path == root or root in path.parents:
         return path.relative_to(root).as_posix()
-    return OUTSIDE + "/" + path.as_posix().lstrip("/")
+    text = path.as_posix()
+    # `C:/...` e `//servidor/...` ficam inteiros, para `target` achar o arquivo; `/home/...` perde a barra inicial.
+    return OUTSIDE + "/" + (text if text.startswith("//") else text.lstrip("/"))
+
+
+def copy_name(rel):
+    """Onde guardar a cópia: o próprio caminho; fora do projeto, pasta curta e única.
+
+    O caminho completo não serve de pasta no Windows: `C:` é inválido no meio e o total passa do limite de tamanho."""
+    if not rel.startswith(OUTSIDE + "/"):
+        return rel
+    return "/".join((OUTSIDE, hashlib.sha256(rel.encode("utf-8", "surrogateescape")).hexdigest()[:16], rel.rsplit("/", 1)[-1]))
 
 
 def read_manifest(folder):
@@ -118,7 +130,7 @@ class Session:
         if self.has(rel):
             return False
         data = self.manifest()
-        before = "antes/" + rel
+        before = "antes/" + copy_name(rel)
         destination = self.folder / before
         destination.parent.mkdir(parents=True, exist_ok=True)
         new = source is None or not Path(source).exists()
@@ -143,7 +155,7 @@ class Session:
         current = rounds[-1]
         if any(item["caminho"] == rel for item in current["arquivos"]):
             return False
-        before = "rodadas/%d/antes/%s" % (current["numero"], rel)
+        before = "rodadas/%d/antes/%s" % (current["numero"], copy_name(rel))
         new = source is None or not Path(source).exists()
         if not new:
             destination = self.folder / before
@@ -187,7 +199,8 @@ def view_items(data, view=None):
 def target(root, rel):
     """Arquivo atual correspondente a um caminho do manifesto."""
     if rel.startswith(OUTSIDE + "/"):
-        return Path("/" + rel[len(OUTSIDE) + 1:])
+        rest = rel[len(OUTSIDE) + 1:]
+        return Path(rest if rest.startswith("//") or re.match(r"[A-Za-z]:/", rest) else "/" + rest)
     return Path(root) / rel
 
 

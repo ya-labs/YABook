@@ -150,7 +150,7 @@ def is_scratchpad(path):
             relative = path.resolve().relative_to(base).as_posix()
         except ValueError:
             continue
-        if re.fullmatch(r"claude-\d+/s/[^/]+/scratchpad/.+", relative):
+        if re.fullmatch(r"claude(?:-\d+)?/s/[^/]+/scratchpad/.+", relative):
             return True
     return False
 
