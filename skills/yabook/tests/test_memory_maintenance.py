@@ -59,20 +59,34 @@ class MaintenanceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "maintenance"):
             self.vault.prepare([dict(collection="metadata", id="memory", value=dict(owner="outro"))], ASSESSMENT, "test")
 
-    def test_session_start_recommends_cleanup_once_when_due(self):
+    def test_session_start_omits_cleanup_but_clean_check_keeps_it(self):
+        """#960: com a base acima do limite, nem Claude nem Codex recebem o aviso; `clean-check` continua recomendando."""
         import os
-        from datetime import timedelta
         from unittest.mock import patch
         import yabook_hook as hook
-        write_json(self.cfg_path, dict(self.cfg, learning=dict(self.cfg["learning"], cleanup=dict(problems=1))))
+        cfg = dict(self.cfg, learning=dict(self.cfg["learning"], cleanup=dict(problems=1)))
+        write_json(self.cfg_path, cfg)
         self.apply([dict(collection="records", id="SOLTO", value=dict(read_json(self.vault.root / "records/R1.json"),
                          title="Solto", content="Registro sem grupo."))])
-        environment = dict(YABOOK_CONFIG=str(self.cfg_path), YABOOK_STATE=str(self.root / "sessions"), YABOOK_QUEUE=str(self.root / "q"))
-        with patch.dict(os.environ, environment), patch.object(hook, "git", return_value=""):
-            text = hook.run(dict(session_id="s", cwd=str(self.root), hook_event_name="SessionStart", source="startup"))
-        context = text["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("Faxina da memória recomendada (1 problema acumulado)", context)
-        self.assertIn("memory clean", context)
+        base = dict(YABOOK_CONFIG=str(self.cfg_path), YABOOK_QUEUE=str(self.root / "q"))
+        hosts = dict(claude=dict(CLAUDECODE="1"), codex=dict(CODEX_HOME=str(self.root / "codex")))
+        for host, extra in hosts.items():
+            with self.subTest(host=host):
+                environment = dict(base, YABOOK_STATE=str(self.root / ("sessions-" + host)), **extra)
+                with patch.dict(os.environ, environment), patch.object(hook, "git", return_value=""), \
+                        patch.object(hook.subprocess, "Popen"):
+                    if host == "claude":
+                        os.environ.pop("CODEX_HOME", None)
+                    self.assertEqual(hook.host(), host)
+                    text = hook.run(dict(session_id="s-" + host, cwd=str(self.root), hook_event_name="SessionStart",
+                                         source="startup"))
+                context = text["hookSpecificOutput"]["additionalContext"]
+                self.assertNotIn("Faxina", context)
+                self.assertNotIn("memory clean", context)
+                self.assertIn("\nMemória: {", context)  # o restante do contexto de memória continua
+        report = maintenance.check(self.vault, cfg)
+        self.assertTrue(report["due"])
+        self.assertEqual(report["reasons"], ["1 problema acumulado"])
 
     def test_portable_evidence_summary_is_validated_and_clears_diagnosis(self):
         base = read_json(self.vault.root / "records/R1.json")
