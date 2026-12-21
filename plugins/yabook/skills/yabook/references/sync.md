@@ -16,11 +16,11 @@ Local: checkout atual de `YA-LABS/YABook`, `YABOOK_REPO_PATH` ou checkout conhec
 Valide identidade, versão, manifestos, hooks, skill e arquivos referenciados.
 Uma árvore contendo somente a skill é incompatível; não reduza o pacote.
 
-Remote: branch principal de `https://github.com/YA-LABS/YABook`.
-`sync remote` consulta árvore e conteúdos pela API, sem clone/fetch, temporários
-ou mutações. Em `do sync remote`, baixe o pacote completo para diretório temporário
-e valide; não use pull nem altere o checkout local. Se a branch principal ainda
-não contiver o plugin, informe origem incompatível.
+Remote: versão publicada, `plugins/yabook` do branch `plugins` de
+`https://github.com/YA-LABS/YABook`, gerado após a suíte verde.
+`sync remote` consulta a árvore pela API, sem clone nem mutações. `do sync
+remote` roda `yabook_remote_update.py --apply`, que baixa e valida em pasta
+temporária. A `main` fica em `0.0.0`; o número vem da publicação.
 
 ## Destino e comparação
 
