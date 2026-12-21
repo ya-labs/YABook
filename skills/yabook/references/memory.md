@@ -348,9 +348,10 @@ tema (`prepare` e `apply` com hash literal, grupos por último) e termine com
 `clean-done --batches <n> --actor <agente>`. Ele recusa lotes negativos, acima
 dos aplicados desde a última faxina, ou zero com pendência mecânica, e grava na
 base a data, o diagnóstico antes e depois e as pendências de julgamento mantidas.
-SessionStart recomenda a faxina por tempo e volume, problemas ou tempo com
-alteração (`learning.cleanup`: `days` 14, `changes` 10, `problems` 10,
-`max_days` 30); sugira uma vez na sessão e não limpe sem pedido. No `learn`,
+`clean-check` diz se a faxina está recomendada e por quê: tempo e volume,
+problemas ou tempo com alteração (`learning.cleanup`: `days` 14, `changes` 10,
+`problems` 10, `max_days` 30). O início da conversa não avisa; não limpe sem
+pedido. No `learn`,
 `group` na mudança encaixa o registro no grupo e atualiza o resumo; confira se o
 texto do resumo cobre o registro. Mudança só em termos de busca ou evidência
 mantém o resumo válido.
