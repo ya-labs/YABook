@@ -39,10 +39,12 @@ fila. Operações remotas, revisão exigida e proteções continuam valendo.
    sem repetir a suíte inteira, que fica com o CI, no PR ou depois do merge.
    Integre após aprovações e checks aplicáveis, conforme a estratégia
    do [repositório](github/pr-release.md). Respeite proteções e revisões exigidas.
-4. Para uma entrega do plugin YABook, sincronize pelo [fluxo gerenciado](sync.md)
-   a partir do commit integrado e verifique a revisão, a versão e o estado de
-   cada instalação presente. Se a branch remota avançou, use uma origem local
-   validada no commit integrado. Repita apenas a etapa pendente em caso de falha.
+4. Para uma entrega do plugin YABook, espere o workflow `Release do plugin` do
+   commit integrado. Com a suíte verde e a versão publicada, rode `do sync remote`
+   pelo [fluxo gerenciado](sync.md), que instala só o branch `plugins`, e
+   verifique a revisão, a versão e o estado de cada instalação presente. Suíte
+   vermelha ou rodando: não instale e informe a etapa pendente. Merge sem mudança
+   no pacote não publica nem pede sync. Em falha, repita só a etapa pendente.
 5. Confirmado o merge, limpe a worktree e as branches local e remota entregues conforme
    [worktree](git/worktree.md), também na entrega parcial com a issue aberta.
 

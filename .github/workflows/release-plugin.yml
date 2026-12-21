@@ -18,6 +18,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
+      pull-requests: read  # etiqueta `feature` do PR e das issues que ele fecha sobe o minor (#959)
+      issues: read
     concurrency:
       group: release-plugin
     runs-on: ubuntu-latest
@@ -25,14 +27,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # as notas partem da tag da versão anterior
+          fetch-depth: 0  # o cálculo e as notas partem da tag da última versão publicada
 
       - uses: actions/setup-python@v7
         with:
           python-version: 3.x
 
-      # Sem versão nova nos manifestos, termina sem publicar nada.
-      - name: Publicar a versão dos manifestos
+      # A versão sai da última publicada (#959). Sem mudança no pacote, ou com o commit já publicado, não publica.
+      - name: Calcular e publicar a versão
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

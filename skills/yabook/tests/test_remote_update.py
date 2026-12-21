@@ -136,11 +136,13 @@ class RemoteUpdateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             archive = root / 'archive.tar.gz'
-            make_archive(archive, [('repo/.codex-plugin/plugin.json', b'{}', None),
-                                   ('repo/plugin.json', b'{}', None),
-                                   ('repo/skills/yabook/SKILL.md', b'content', None),
-                                   ('repo/skills/yabook/tests/test.py', b'ignore', None),
-                                   ('repo/unrelated.txt', b'ignore', None)])
+            make_archive(archive, [('repo/plugins/yabook/.codex-plugin/plugin.json', b'{}', None),
+                                   ('repo/plugins/yabook/plugin.json', b'{}', None),
+                                   ('repo/plugins/yabook/skills/yabook/SKILL.md', b'content', None),
+                                   ('repo/plugins/yabook/skills/yabook/tests/test.py', b'ignore', None),
+                                   ('repo/plugins/yabook/unrelated.txt', b'ignore', None),
+                                   ('repo/plugins/yabook-memoria/skills/yabook/SKILL.md', b'other', None),
+                                   ('repo/skills/yabook/SKILL.md', b'main', None)])
             destination = root / 'package'
             destination.mkdir()
             with patch.object(update, 'validate_package') as validate:
@@ -156,7 +158,8 @@ class RemoteUpdateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             archive = root / 'archive.tar.gz'
-            make_archive(archive, [(f'repo/{name}/file.txt', name.encode(), None) for name in plugin_sync.ROOTS])
+            make_archive(archive, [(f'repo/plugins/yabook/{name}/file.txt', name.encode(), None)
+                                   for name in plugin_sync.ROOTS])
             destination = root / 'package'
             destination.mkdir()
             with patch.object(update, 'validate_package'):
@@ -165,9 +168,19 @@ class RemoteUpdateTest(unittest.TestCase):
                 self.assertEqual((destination / name / 'file.txt').read_bytes(), name.encode())
             self.assertTrue((destination / 'kilo/file.txt').is_file())
 
+    def test_reads_the_published_branch(self):
+        calls = []
+
+        def gh(path, *args, **kwargs):
+            calls.append(path)
+            return subprocess.CompletedProcess([], 0, b'a' * 40 + b'\n')
+        with patch.object(update, 'gh', side_effect=gh):
+            self.assertEqual(update.published_revision()[1], 'a' * 40)
+        self.assertTrue(calls[0].endswith('/commits/plugins'))
+
     def test_rejects_traversal_and_symlinks(self):
-        for entry in [('repo/skills/yabook/../../escape', b'bad', None),
-                      ('repo/skills/yabook/link', b'', '../../outside')]:
+        for entry in [('repo/plugins/yabook/skills/yabook/../../escape', b'bad', None),
+                      ('repo/plugins/yabook/skills/yabook/link', b'', '../../outside')]:
             with self.subTest(entry=entry), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 archive = root / 'archive.tar.gz'
