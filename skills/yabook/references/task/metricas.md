@@ -52,7 +52,11 @@ memória:
   turno fica em `tokens/AAAA-MM-<máquina>.jsonl`, com as contagens e o `modelo`
   que gerou mais saída; `modelos` traz a contagem de cada um quando houve mais
   de um. Modelo não informado pelo host fica ausente. Subagentes não entram
-  nesses totais. `com_modelo`: turnos com o modelo registrado.
+  nesses totais. `com_modelo`: turnos com o modelo registrado. O turno também
+  leva o `agente_id` (`$n`) da conversa, e a rodada guarda o modelo e os
+  `tokens` do seu turno, vazios quando o turno não trouxe uso. As fichas da
+  tarefa e do agente mostram o uso por modelo (turnos, entrada, cache e saída),
+  somado desses registros de todas as máquinas, e quantos turnos ficaram sem dado.
 - `custo_ms`: custo do próprio cálculo.
 
 O log bruto (`hook-stats.jsonl`) continua só na máquina.

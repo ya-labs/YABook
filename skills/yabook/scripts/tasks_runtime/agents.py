@@ -71,7 +71,7 @@ def by_key(store, key):
 def sheet(store, key, now=None):
     """Ficha do agente para o quadro (#738): o contexto do `retomar`, os chats com o aviso de uso
     concorrente e os lembretes do agente que já valem e ainda não foram concluídos."""
-    from . import reminders
+    from . import model_usage, reminders
     data = by_key(store, key)
     ref = reference(data)
     result = resume(store, ref)
@@ -81,7 +81,8 @@ def sheet(store, key, now=None):
     pending = [item for item in reminders.pending(store.root)
                if item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in targets and reminders.is_due(item)]
     return dict(result, chave=data.get("_arquivo"), referencia=ref, chats=chats,
-                aviso_concorrente=len(recent) > 1, lembretes=sorted(pending, key=lambda item: item["criado"]))
+                aviso_concorrente=len(recent) > 1, lembretes=sorted(pending, key=lambda item: item["criado"]),
+                uso_modelos=model_usage.by_agent(store, data))
 
 
 def board_list(store, include_done=False):
