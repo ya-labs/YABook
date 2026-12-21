@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / ".github" / "scripts"))
+import publicar_plugin
 import versao_do_pacote
 
 CLAUDE, CODEX = ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"
@@ -22,7 +23,7 @@ class PackageVersionTest(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Teste")
         self.git("config", "user.email", "teste@yabook.invalid")
-        self.commit({CLAUDE: "0.9.0", CODEX: "0.9.0", EXTENSION: "0.2.0", SCRIPT: "a", "apps/vscode/extension.js": "a"})
+        self.commit({CLAUDE: "0.0.0", CODEX: "0.0.0", EXTENSION: "0.2.0", SCRIPT: "a", "apps/vscode/extension.js": "a"})
         self.git("checkout", "-q", "-b", "pr")
 
     def git(self, *args):
@@ -47,19 +48,22 @@ class PackageVersionTest(unittest.TestCase):
         self.assertIn("0.2.0", problems[0])
         self.assertEqual(self.check({EXTENSION: "0.2.1"}), [])
 
-    def test_plugin_needs_the_new_version_in_both_manifests(self):
-        self.assertIn(CODEX, self.check({SCRIPT: "b"})[0])
-        self.assertNotIn(CLAUDE + " (", self.check({CLAUDE: "0.10.0"})[0])  # 0.10.0 é maior que 0.9.0
-        self.assertEqual(self.check({CODEX: "0.10.0"}), [])
+    def test_plugin_change_passes_without_writing_the_version(self):
+        # A versão do plugin sai na publicação, depois do merge (#959).
+        self.assertEqual(self.check({SCRIPT: "b"}), [])
 
-    def test_lower_version_fails(self):
-        self.assertEqual(len(self.check({SCRIPT: "b", CLAUDE: "0.8.9", CODEX: "0.8.9"})), 1)
+    def test_plugin_version_written_in_the_pr_fails(self):
+        problems = self.check({SCRIPT: "b", CLAUDE: "0.10.0"})
+        self.assertEqual(len(problems), 1)
+        self.assertIn(CLAUDE + " (0.10.0)", problems[0])
+        self.assertNotIn(CODEX, problems[0])
+        self.assertIn("0.0.0", problems[0])
 
     def test_skill_text_and_memory_plugin_count_as_package(self):
         for name in ("skills/yabook/references/task.md", "plugins/yabook-memoria/hooks/hooks.txt"):
-            with self.subTest(name):
-                self.assertEqual(len(self.check({name: "x"})), 1)
-                self.git("reset", "-q", "--hard", "main")
+            self.assertTrue(publicar_plugin.packaged(name), name)
+        for name in ("skills/yabook/tests/test_x.py", "manual/guia.md", ".github/scripts/x.py"):
+            self.assertFalse(publicar_plugin.packaged(name), name)
 
     def test_docs_tests_and_workflows_do_not_count(self):
         self.assertEqual(self.check({
@@ -73,9 +77,9 @@ class PackageVersionTest(unittest.TestCase):
 
     def test_version_already_used_by_main_fails_in_the_merge(self):
         # Outro PR entrou na main com a mesma versão: o merge não tem conflito, mas a versão deixa de ser nova.
-        self.commit({SCRIPT: "b", CLAUDE: "0.10.0", CODEX: "0.10.0"})
+        self.commit({"apps/vscode/extension.js": "b", EXTENSION: "0.2.1"})
         self.git("checkout", "-q", "main")
-        self.commit({"hooks/hooks.txt": "b", CLAUDE: "0.10.0", CODEX: "0.10.0"})
+        self.commit({EXTENSION: "0.2.1"})
         self.git("merge", "-q", "--no-ff", "-m", "merge do PR", "pr")
         self.assertEqual(len(versao_do_pacote.check("HEAD^1", "HEAD", self.root)), 1)
 

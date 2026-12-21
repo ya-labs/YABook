@@ -89,9 +89,7 @@ jobs:
     if: needs.mudancas.outputs.codigo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Informativo: o modo estrito aponta hosts de rede não declarados em plugin.json (network.hosts); remover o
-    # continue-on-error depois de decidir e declarar os hosts.
-    continue-on-error: true
+    # Barra o PR com o pacote inválido (#959): é check obrigatório da main.
     steps:
       - uses: actions/checkout@v7
 

@@ -49,6 +49,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("if: github.ref == 'refs/heads/main'\n", publish)
         self.assertNotRegex(publish, r"always\(|failure\(|cancelled\(")  # qualquer uma publicaria com a suíte vermelha
 
+    def test_plugin_validation_blocks_the_pull_request(self):
+        self.assertNotIn("continue-on-error", job(workflow("testes.yml"), "plugin"))
+
+    def test_publication_reads_the_feature_label(self):
+        publish = job(workflow("release-plugin.yml"), "publicar")
+        for item in ("pull-requests: read", "issues: read", "fetch-depth: 0"):
+            self.assertIn(item, publish)
+
     def test_suite_runs_daily_after_the_merge_and_fails_for_real(self):
         text = workflow("suite.yml")
         for item in ("workflow_call:", 'cron: "0 9 * * *"', "unittest discover -s .", "npm run vscode:test"):
@@ -72,23 +80,6 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for item in ("repos/o/r/" + target, "body=@fulano ", text, "abcdef1.", "http://x/1"):
                     self.assertIn(item, out)
-
-
-class PublishOrderTest(unittest.TestCase):
-    def test_older_version_does_not_replace_a_newer_release(self):
-        tags = "vscode-v9.0.0\nv0.10.0\nv0.9.0\n"
-        with patch.object(publicar_plugin, "run", return_value=subprocess.CompletedProcess([], 0, tags, "")):
-            self.assertEqual(publicar_plugin.newer_release("0.9.1"), "v0.10.0")
-            self.assertIsNone(publicar_plugin.newer_release("0.10.1"))
-
-        def run(*command, **options):
-            self.assertNotEqual(command[:3], ("gh", "release", "create"))
-            return subprocess.CompletedProcess(command, int(command[2] == "view"), "v99.0.0\n", "")
-        with patch.object(publicar_plugin, "run", run), patch.object(publicar_plugin, "push_branch") as push, \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(publicar_plugin.main([]), 0)
-        push.assert_not_called()
-        self.assertIn("v99.0.0 é mais nova", output.getvalue())
 
 
 class ChangedTestsTest(unittest.TestCase):

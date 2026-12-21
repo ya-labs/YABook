@@ -194,16 +194,16 @@ class UpdateTest(unittest.TestCase):
             return subprocess.CompletedProcess([], 0, b"a" * 40 + b"\n")
         with patch.object(update, "gh", side_effect=gh):
             try:
-                return update.main_revision(), calls
+                return update.published_revision(), calls
             except subprocess.CalledProcessError:
                 return None, calls
 
     def test_uses_the_address_that_exists_and_no_other(self):
-        self.assertEqual(self.revision(OLD), ((OLD, "a" * 40), ["repos/%s/commits/main" % OLD]))
+        self.assertEqual(self.revision(OLD), ((OLD, "a" * 40), ["repos/%s/commits/plugins" % OLD]))
         self.assertEqual(self.revision(NEW)[0], (NEW, "a" * 40))
         result, calls = self.revision("outra/YABook")
         self.assertIsNone(result)
-        self.assertEqual(calls, ["repos/%s/commits/main" % address for address in ADDRESSES])
+        self.assertEqual(calls, ["repos/%s/commits/plugins" % address for address in ADDRESSES])
 
     def test_other_failures_do_not_change_the_address(self):
         result, calls = self.revision(NEW, b"gh: HTTP 503")

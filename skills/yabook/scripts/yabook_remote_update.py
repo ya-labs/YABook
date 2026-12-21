@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Atualiza instalações gerenciadas usando um snapshot imutável da main pública."""
+"""Atualiza instalações gerenciadas com a versão publicada: um commit imutável do branch `plugins` (#959).
+
+O branch só recebe commit depois da suíte verde, com o número da versão já calculado nos manifestos.
+"""
 import argparse
 import hashlib
 import json
@@ -25,6 +28,8 @@ MAX_ARCHIVE = 80 * 1024 * 1024
 MAX_EXPANDED = 160 * 1024 * 1024
 # Extrai exatamente o que o empacotamento copia; o manifesto anterior entra só para a validação recusá-lo.
 ROOTS = PACKAGE_ROOTS + (PREVIOUS_MANIFEST,)
+BRANCH = 'plugins'
+PACKAGE = 'plugins/yabook'  # pasta do pacote dentro do branch publicado
 
 
 def package_digest(root):
@@ -39,8 +44,9 @@ def package_digest(root):
     return digest.hexdigest()
 
 
-def extract_package(archive, destination):
+def extract_package(archive, destination, package=PACKAGE):
     destination = Path(destination).resolve()
+    skip = len(PurePosixPath(package).parts) if package else 0
     total = 0
     root = None
     with tarfile.open(archive, 'r:gz') as tar:
@@ -55,10 +61,13 @@ def extract_package(archive, destination):
                 root = parts[0]
             if parts[0] != root:
                 raise ValueError('Pacote remoto tem múltiplas raízes')
-            relative = '/'.join(parts[1:])
+            if skip and parts[1:1 + skip] != PurePosixPath(package).parts:
+                continue
+            inner = parts[1 + skip:]
+            relative = '/'.join(inner)
             if not any(relative == prefix or relative.startswith(prefix + '/') for prefix in ROOTS):
                 continue
-            if '__pycache__' in parts or 'tests' in parts or relative.endswith('.pyc'):
+            if '__pycache__' in inner or 'tests' in inner or relative.endswith('.pyc'):
                 continue
             if member.isdir():
                 continue
@@ -67,7 +76,7 @@ def extract_package(archive, destination):
             total += member.size
             if member.size > 30 * 1024 * 1024 or total > MAX_EXPANDED:
                 raise ValueError('Pacote remoto excede o limite')
-            target = destination.joinpath(*parts[1:])
+            target = destination.joinpath(*inner)
             if destination not in target.resolve().parents:
                 raise ValueError('Caminho fora do pacote temporário')
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -135,11 +144,11 @@ def download_attempt(command, output):
             process.stdout.close()
 
 
-def main_revision():
-    """Endereço que responde e o commit da main. O outro endereço só entra quando o primeiro não existe (404)."""
+def published_revision():
+    """Endereço que responde e o commit publicado. O outro endereço só entra quando o primeiro não existe (404)."""
     for address in ADDRESSES:
         try:
-            answer = gh(f'repos/{address}/commits/main', '--jq', '.sha', stdout=subprocess.PIPE)
+            answer = gh(f'repos/{address}/commits/{BRANCH}', '--jq', '.sha', stdout=subprocess.PIPE)
             return address, answer.stdout.decode('utf-8').strip()
         except subprocess.CalledProcessError as error:
             if address == ADDRESSES[-1] or b'HTTP 404' not in (error.stderr or b''):
@@ -164,7 +173,7 @@ def download_archive(revision, output, address=ADDRESSES[0]):
 def update(home=None, apply=False):
     home = Path(home or Path.home()).expanduser().resolve()
     with tempfile.TemporaryDirectory(prefix='yabook-remote-') as temp:
-        address, revision = main_revision()
+        address, revision = published_revision()
         if not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise ValueError('Revisão remota inválida')
         listing = subprocess.run(
