@@ -1,4 +1,5 @@
-"""Assuntos do YABook Tasks e o documento principal de cada um (#897), um arquivo por assunto em `assuntos/`.
+"""Assuntos do YABook Tasks, um arquivo por assunto em `assuntos/`: a lista que os cards usam (#892) e o
+documento principal de cada um (#897). A pessoa edita a lista; documento e palavras são opcionais.
 
 O agente chega ao documento pelo nome do assunto, sem código de card. Quando a mensagem da pessoa cita o
 assunto, o hook indica o documento uma vez por conversa; é aviso, nunca trava.
@@ -51,10 +52,10 @@ def listing(store):
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            document = data["documento"]
-            item = dict(id=path.stem, nome=str(data["nome"]), termos=[str(v) for v in data["termos"]],
+            document = data.get("documento")
+            item = dict(id=path.stem, nome=str(data["nome"]), termos=[str(v) for v in data.get("termos") or []],
                         excecoes=[str(v) for v in data.get("excecoes") or []],
-                        documento=dict(tarefa=str(document["tarefa"]), nome=str(document["nome"])))
+                        documento=dict(tarefa=str(document["tarefa"]), nome=str(document["nome"])) if document else None)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue  # arquivo inválido não derruba os outros
         items.append(item)
@@ -76,9 +77,19 @@ def find(store, name):
         "ambíguo" if found else "inexistente", name, ", ".join(item["nome"] for item in items) or "nenhum"))
 
 
+def resolve(store, name):
+    """Id do assunto que vai para o card, pelo nome, id ou palavra dele."""
+    try:
+        return find(store, str(name))["id"]
+    except KeyError as error:
+        raise ValueError(error.args[0]) from None
+
+
 def _attachment(store, subject):
     """(tarefa, anexo) do documento atual do assunto."""
     document = subject["documento"]
+    if not document:
+        raise KeyError("O assunto %s ainda não tem documento. Indique um com task assunto definir --documento" % subject["nome"])
     reason = "a tarefa %s não existe" % document["tarefa"]
     if store.exists(document["tarefa"]):
         task = store.get(document["tarefa"])
@@ -110,21 +121,40 @@ def _document(store, value):
 
 
 def _write(store, item):
-    content = {key: item[key] for key in ("nome", "termos", "excecoes", "documento")}
+    content = {key: item[key] for key in ("nome", "termos", "excecoes", "documento") if item[key] is not None}
     atomic_write(_path(store, item["id"]), json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
 
 
-def define(store, name, terms=None, exceptions=None, document=None):
-    """Cria o assunto ou altera só o que foi informado; a lista nova substitui a anterior."""
-    name = re.sub(r"\s+", " ", name or "").strip()
-    if not _plain(name) or len(name) > MAX_NAME:
+def _name(value):
+    value = re.sub(r"\s+", " ", value or "").strip()
+    if not _plain(value) or len(value) > MAX_NAME:
         raise ValueError("O nome do assunto precisa ter entre 1 e %d caracteres" % MAX_NAME)
+    return value
+
+
+def define(store, name, terms=None, exceptions=None, document=None, rename=None):
+    """Cria o assunto ou altera só o que foi informado; a lista nova substitui a anterior.
+
+    Renomear preserva o id, que é o que os cards guardam."""
+    name, rename = _name(name), None if rename is None else _name(rename)
     with store.lock():
-        identifier = slug(name, limit=60)
-        current = next((item for item in listing(store) if item["id"] == identifier), None)
-        if current is None and not (terms and document):
-            raise ValueError("Assunto novo precisa de --termo e --documento")
-        item = dict(current or dict(excecoes=[]), id=identifier, nome=name)
+        items = listing(store)
+        same = lambda value: next((item for item in items if _plain(item["nome"]) == _plain(value)), None)
+        named = same(name)
+        current = named or next((item for item in items if item["id"] == name), None)
+        if rename is not None:
+            if current is None:
+                raise ValueError("Assunto inexistente: " + name)
+            if (other := same(rename)) and other["id"] != current["id"]:
+                raise ValueError("Já existe o assunto " + other["nome"])
+        if current is None:
+            base = identifier = slug(name, limit=56)
+            counter = 2
+            while _path(store, identifier).exists():  # id de um assunto que foi renomeado
+                identifier, counter = "%s-%d" % (base, counter), counter + 1
+            current = dict(id=identifier, termos=[], excecoes=[], documento=None, criado=True)
+        created = current.pop("criado", False)
+        item = dict(current, nome=rename or (name if named or created else current["nome"]))
         if terms is not None:
             item["termos"] = _words(terms, "Palavra")
             if not item["termos"]:
@@ -133,18 +163,19 @@ def define(store, name, terms=None, exceptions=None, document=None):
             item["excecoes"] = _words([value for value in exceptions if value], "Exceção")
         if document is not None:
             item["documento"] = _document(store, document)
-        if find_terms("\n".join([name, *item["termos"], *item["excecoes"]]), store.terms):
+        if find_terms("\n".join([item["nome"], *item["termos"], *item["excecoes"]]), store.terms):
             raise ValueError("Assunto com termo confidencial; use palavras genéricas")
         _write(store, item)
-        return dict(item, criado=current is None)
+        return dict(item, criado=created)
 
 
 def delete(store, name):
-    """Remove só o cadastro; o documento continua no card."""
+    """Remove só o cadastro; o documento continua no card, e os cards do assunto voltam a seguir o pai."""
     with store.lock():
         item = find(store, name)
         _path(store, item["id"]).unlink()
-        return dict(excluido=item["id"], documento=item["documento"])
+        used = sum(task["data"].get("assunto") == item["id"] for task in store.list())
+        return dict(excluido=item["id"], documento=item["documento"], cards_afetados=used)
 
 
 def read(store, cfg, name):
@@ -183,7 +214,7 @@ def follow(store, identifier, renamed):
     """Anexo renomeado continua sendo o documento do assunto."""
     for item in listing(store) if renamed else ():
         document = item["documento"]
-        if document["tarefa"] == identifier and document["nome"] in renamed:
+        if document and document["tarefa"] == identifier and document["nome"] in renamed:
             _write(store, dict(item, documento=dict(document, nome=renamed[document["nome"]])))
 
 
@@ -205,8 +236,8 @@ def _whole(phrase):
 
 
 def notice(store, text, shown):
-    """Linha do hook e os ids citados agora que esta conversa ainda não viu."""
-    fresh = [item for item in mentioned(listing(store), text) if item["id"] not in shown]
+    """Linha do hook e os ids citados agora que esta conversa ainda não viu. Sem documento, não há o que indicar."""
+    fresh = [item for item in mentioned(listing(store), text) if item["documento"] and item["id"] not in shown]
     if not fresh:
         return "", []
     lines = ["YABook Tasks: a mensagem cita %s. Se o pedido for sobre isso, leia o documento do assunto antes de agir "

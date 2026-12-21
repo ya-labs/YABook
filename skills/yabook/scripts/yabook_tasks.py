@@ -169,6 +169,7 @@ def build_parser():
     search.add_argument("--projeto", help="Inclui as tarefas que herdam o projeto pelo pai")
     search.add_argument("--nivel", choices=["epico", "historia", "tarefa"])
     search.add_argument("--pai")
+    search.add_argument("--assunto", help="Assunto próprio ou herdado; \"-\" traz os cards sem assunto")
     search.add_argument("--limit", type=int, default=20)
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
@@ -216,6 +217,8 @@ def build_parser():
         command.add_argument("--ordem", type=int)
         command.add_argument("--nivel", choices=["epico", "historia", "tarefa"])
         command.add_argument("--pai", help="Id do épico ou da história acima")
+        command.add_argument("--assunto", help="Assunto cadastrado (task assunto list); sem ele, segue o do pai"
+                             + ("" if command is add else ". --unset assunto volta a seguir o pai"))
         command.add_argument("--pessoal", choices=["sim", "nao"], help="Sem a opção, vem calculado; --unset pessoal volta ao cálculo")
     add.add_argument("--body", default="")
     annotations = sub.add_parser("anotacao", help="Cria, edita ou exclui uma anotação numerada")
@@ -260,12 +263,13 @@ def build_parser():
     download.add_argument("id")
     download.add_argument("anexo")
     download.add_argument("--output", required=True)
-    subject = sub.add_parser("assunto", help="Documento principal de cada assunto, pelo nome, sem código de card")
+    subject = sub.add_parser("assunto", help="Lista de assuntos dos cards e o documento principal de cada um")
     subject.add_argument("acao", choices=["list", "ler", "gravar", "definir", "excluir"])
     subject.add_argument("nome", nargs="?", help="Nome do assunto, ou uma palavra dele")
     subject.add_argument("--output", help="ler: salva o documento num arquivo novo em vez de mostrar o texto")
     subject.add_argument("--arquivo", help="gravar: arquivo com o conteúdo novo do documento inteiro")
     subject.add_argument("--versao", help="gravar: versão devolvida por ler; recusa se o documento mudou")
+    subject.add_argument("--novo-nome", help="definir: renomeia o assunto; os cards dele continuam ligados")
     subject.add_argument("--documento", metavar="@N:ANEXO", help="definir: anexo de texto compartilhado do card")
     subject.add_argument("--termo", action="append", help="definir: palavra que cita o assunto, repetível; a lista nova "
                                                          "substitui a anterior")
@@ -382,7 +386,7 @@ def build_parser():
     return parser
 
 
-FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
 
 
 def fields(args, existing=None):
@@ -400,17 +404,17 @@ def fields(args, existing=None):
 
 def subject_command(args, store, cfg, tasks):
     from tasks_runtime import subjects
-    allowed = dict(list=(), ler=("output",), gravar=("arquivo", "versao"), definir=("termo", "excecao", "documento"), excluir=())
-    extra = [key for key in ("output", "arquivo", "versao", "termo", "excecao", "documento")
+    allowed = dict(list=(), ler=("output",), gravar=("arquivo", "versao"), definir=("termo", "excecao", "documento", "novo_nome"), excluir=())
+    extra = [key for key in ("output", "arquivo", "versao", "termo", "excecao", "documento", "novo_nome")
              if getattr(args, key) is not None and key not in allowed[args.acao]]
     if extra:
-        raise ValueError("--%s não vale em assunto %s" % (extra[0], args.acao))
+        raise ValueError("--%s não vale em assunto %s" % (extra[0].replace("_", "-"), args.acao))
     if args.acao == "list":
         return dict(assuntos=subjects.listing(store))
     if not args.nome:
         raise ValueError("Informe o nome do assunto")
     if args.acao == "definir":
-        return subjects.define(store, args.nome, args.termo, args.excecao, args.documento)
+        return subjects.define(store, args.nome, args.termo, args.excecao, args.documento, args.novo_nome)
     if args.acao == "excluir":
         return subjects.delete(store, args.nome)
     if args.acao == "gravar":
@@ -613,7 +617,7 @@ def run(args):
         card = {key: data.get(key) for key in ("id", "numero", "titulo", "coluna", "proximo_passo", "aguardando", "issue")}
         return dict(tarefa=card, **rounds.resume(store, args.id, args.rodadas, args.mensagens))
     if args.command == "search":
-        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai)
+        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai, args.assunto)
     if args.command == "recent":
         return tasks.recent(args.limit)
     if args.command == "fila":

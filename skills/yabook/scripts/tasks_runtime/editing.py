@@ -22,7 +22,7 @@ from .description import validate_title
 from .precommit_hook import find_terms
 from .store import NIVEIS, Conflict, atomic_write, validate_quadro
 
-EDITABLE = ("titulo", "coluna", "ordem", "prazo", "proximo_passo", "projeto", "demanda", "issue", "nivel", "pai", "pessoal", "ficha",
+EDITABLE = ("titulo", "coluna", "ordem", "prazo", "proximo_passo", "projeto", "demanda", "issue", "nivel", "pai", "assunto", "pessoal", "ficha",
             "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "links", "dependencias")
 TEXT_FIELDS = ("titulo", "descricao", "relatorio_conclusao", "proximo_passo", "ficha", "aguardando", "projeto", "demanda", "issue", "links")
 COMMIT_MESSAGE = "chore: salva alterações do quadro"
@@ -225,6 +225,8 @@ def _validate(store, cfg, tasks, changes, columns, complements):
             fields["issue"] = [i.strip() for i in fields["issue"].split(",") if i.strip()]
         if "nivel" in fields and fields["nivel"] not in NIVEIS:
             raise ValueError("%s: nível inválido" % identifier)
+        if "assunto" in fields:
+            fields["assunto"] = subjects.resolve(store, fields["assunto"])
         if "pessoal" in fields and not isinstance(fields["pessoal"], bool):
             raise ValueError("%s: pessoal precisa ser verdadeiro ou falso" % identifier)
         if "size" in fields:

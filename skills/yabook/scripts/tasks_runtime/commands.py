@@ -15,7 +15,7 @@ from pathlib import Path
 
 from repo_identity import identity
 
-from . import dependencies, epic_context, events, remote, tree
+from . import dependencies, epic_context, events, remote, subjects, tree
 from .description import MODEL_COMMANDS, description_issues
 from .materials import SAO_PAULO
 from .precommit_hook import find_terms
@@ -146,7 +146,7 @@ class Tasks:
 
     def brief(self, task, index=None):
         data = task["data"]
-        keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
+        keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
                 "aguardando", "aguardando_desde", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
@@ -228,18 +228,29 @@ class Tasks:
         else:
             index, roles = tree.index_of(self.store.list()), self.roles()
             result["dependencias"] = [dependencies.describe(ref, index, roles) for ref in data.get("dependencias", [])]
+            names = {item["id"]: item["nome"] for item in subjects.listing(self.store)}
+            subject, owner = tree.subject(data, index, names)
+            if subject:
+                result["assunto"] = dict(id=subject, nome=names[subject])
+                if owner != data["id"]:
+                    result["assunto"]["herdado_de"] = owner
             result["bloqueia"] = [dependencies.describe(item["id"], index, roles) for item in index.values()
                                   if data["id"] in item.get("dependencias", [])]
         if result["complemento"] is None:
             result.pop("complemento")
         return result
 
-    def search(self, query="", tipo=None, coluna=None, projeto=None, limit=20, nivel=None, pai=None):
+    def search(self, query="", tipo=None, coluna=None, projeto=None, limit=20, nivel=None, pai=None, assunto=None):
         needle = _plain(query)
         found, tasks = [], self.store.list()
         index = tree.index_of(tasks)
+        if assunto:  # "-" traz os cards sem assunto próprio nem herdado
+            known = {item["id"] for item in subjects.listing(self.store)}
+            wanted = None if assunto == "-" else subjects.resolve(self.store, assunto)
         for task in tasks:
             data = task["data"]
+            if assunto and (data.get("tipo") == "pergunta" or tree.subject(data, index, known)[0] != wanted):
+                continue
             if tipo and data.get("tipo") != tipo or coluna and data.get("coluna") != coluna:
                 continue
             if projeto and tree.inherited(data, index, "projeto") != str(projeto):
@@ -381,6 +392,8 @@ class Tasks:
             raise ValueError("Tipo inválido: %r" % (tipo,))
         code = (fields.get("demanda") if tipo == "demanda" else fields.get("projeto") if tipo == "projeto"
                 else fields.get("demanda") or fields.get("projeto") if tipo == "especificacao" else None)
+        if fields.get("assunto"):
+            fields["assunto"] = subjects.resolve(self.store, fields["assunto"])
         identifier = fields.pop("id", None) or self.store.new_id(tipo, code, titulo)
         column = coluna or self.first_column("entrada")
         data = dict(fields, id=identifier, tipo=tipo, titulo=titulo, coluna=column, ordem=self.next_order(column))
@@ -418,6 +431,8 @@ class Tasks:
                     raise ValueError("Campo não editável: " + key)
                 if key == "destinatario":
                     value = question_recipient(value)
+                elif key == "assunto" and value:
+                    value = subjects.resolve(self.store, value)
                 elif key in ("prazo", "enviada_em") and value:
                     value = parse_date(value)
                 data[key] = value
@@ -549,7 +564,7 @@ class Tasks:
             parent = current.get("pai")
 
     def update_materials(self, identifier, operations=(), uploads=(), expected_revision=None):
-        from . import materials, subjects
+        from . import materials
 
         with self.store.lock():
             task = self.store.get(identifier)

@@ -1,7 +1,25 @@
-# Documento por assunto
+# Assuntos
 
-Cada assunto do Tasks tem um documento principal, achado pelo nome, sem código
-de card. É um anexo `.md` ou `.txt` compartilhado de qualquer tarefa, mesmo
+Assunto é uma área permanente, como Memória ou Docs. A pessoa cria e edita a
+lista na base de tarefas; o agente só sugere. Ele organiza os cards e pode ter
+um documento principal.
+
+## Assunto do card
+
+Cada card tem um assunto: o próprio ou, sem ele, o do ancestral mais próximo.
+O próprio permanece quando o card muda de épico.
+
+- Definir ou trocar: `add` ou `edit <id> --assunto <nome>`.
+- Voltar a seguir o pai: `edit <id> --unset assunto`.
+- Consultar: `search "" --assunto <nome>`; `--assunto -` traz os sem assunto.
+- `show` mostra o assunto atual e, se vier de cima, `herdado_de`.
+
+Assunto nunca trava nada: sem ele, o card segue no quadro. Não classifique
+cards em massa sem mostrar a prévia e receber o ok da pessoa.
+
+## Documento do assunto
+
+O documento é achado pelo nome, sem código de card. É um anexo `.md` ou `.txt` compartilhado de qualquer tarefa, mesmo
 concluída. Use quando a pessoa pedir para anotar, consultar ou tratar algo de
 um assunto cadastrado, ou quando o hook indicar o documento.
 
@@ -10,8 +28,9 @@ um assunto cadastrado, ou quando o hook indicar o documento.
 | Ver os assuntos | `assunto list` |
 | Ler | `assunto ler <nome> [--output <arquivo-novo>]` |
 | Registrar | `assunto gravar <nome> --arquivo <arquivo> --versao <versao>` |
-| Criar ou mudar | `assunto definir <nome> --termo ... [--excecao ...] --documento @n:<anexo>` |
-| Excluir o cadastro | `assunto excluir <nome>`; o documento continua no card |
+| Criar ou mudar | `assunto definir <nome> [--termo ...] [--excecao ...] [--documento @n:<anexo>]` |
+| Renomear | `assunto definir <nome> --novo-nome <nome>`; os cards seguem ligados |
+| Excluir o cadastro | `assunto excluir <nome>`; o documento fica, e os cards voltam a seguir o pai |
 
 `<nome>` aceita o nome do assunto, parte dele ou uma das palavras cadastradas.
 
@@ -25,8 +44,8 @@ um assunto cadastrado, ou quando o hook indicar o documento.
 
 ## Indicação pelo hook
 
-Quando a mensagem da pessoa cita uma das palavras, o hook indica o documento uma
-vez por conversa, e de novo após a compactação do contexto. Só conta o começo do
+Quando a mensagem da pessoa cita uma das palavras de um assunto com documento, o
+hook indica o documento uma vez por conversa, e de novo após a compactação do contexto. Só conta o começo do
 que ela escreveu, sem colagens. É aviso: se o pedido for de outra coisa, siga sem ler.
 
 - Palavra vale inteira, sem diferença de acento ou caixa, com plural simples.
