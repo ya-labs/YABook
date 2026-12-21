@@ -19,6 +19,13 @@ def inherited(data, index, key):
     return next((d[key] for d in chain(data, index) if d.get(key)), None)
 
 
+def subject(data, index, known):
+    """(assunto, card de onde ele vem): o do próprio card ou o do ancestral mais próximo (#892).
+
+    Assunto que saiu do cadastro (`known`) não conta; sem nenhum, devolve (None, None)."""
+    return next(((d["assunto"], d["id"]) for d in chain(data, index) if d.get("assunto") in known), (None, None))
+
+
 def ticket(data, index):
     """Chamado: demanda na própria tarefa ou acima dela. As colunas dele ficam com o agente (#918)."""
     return bool(inherited(data, index, "demanda"))
