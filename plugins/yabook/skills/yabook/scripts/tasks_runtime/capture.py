@@ -579,6 +579,18 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
                                agent_id=number, counts=counts)
 
 
+def front_checkpoint(cfg, session, cwd):
+    """Fim de resposta: código do card do plano que ainda não saiu deste computador (#964)."""
+    from . import fronts
+    store, tasks_cfg = open_store(cfg)
+    state = _read(_session_file(store, session), {}) if store else {}
+    task = None if state.get("sem_tarefa") else state.get("ativa")
+    if not task or not store.exists(task):
+        return ""
+    fronts.checkpoint(store, tasks_cfg.get("machine"), task, cwd)
+    return ""
+
+
 def _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands, counts, found):
     """Rodada da tarefa ativa; `found` recebe o `$n` criado ou tocado nesta rodada."""
     path = _session_file(store, session)

@@ -37,6 +37,7 @@ usam o mesmo `$n`; o provedor é só rótulo de cada chat.
   usou `$n` nas últimas 2 horas.
 - `task retomar $n` (ou `task agente retomar $n`): frente, tarefas recentes,
   últimas linhas do Registro, rodadas e achados, sem depender da transcrição.
+  Agente dono de [frente](frentes.md) retoma pelo plano dela.
 - `task agente achado $n --texto ... [--tarefa @n] [--impacto ...] [--destino @n|nova]`:
   registra o que apareceu fora da frente, com origem (a frente, por padrão),
   impacto e destino sugerido. Vira tarefa só quando a pessoa decidir.
