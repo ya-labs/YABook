@@ -704,6 +704,7 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   // Card encerrado sem assunto não ganha o rótulo: não há o que organizar nele.
   const subject = !CLOSED.includes(task.papel) || cardSubject(task, tasks) ? subjectBadge(task, tasks) : null;
   if (subject) selos.push(subject);
+  selos.unshift(...planBadges(task));
   const completion = completionBadge(task);
   if (completion) selos.push(completion);
   for (const [amount, label, symbol] of [
@@ -2550,7 +2551,7 @@ function boardMachineFilter(machines) {
 }
 
 const BOARD_FILTER_DEFAULTS = {
-  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "",
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "", plano: "",
   ocultas: "[]", repositoriosOcultos: "[]",
 };
 
@@ -2712,6 +2713,91 @@ function activeFilterChips(estado) {
     h("span", { class: "filtro-ativo-rotulo" }, label),
     h("button", { type: "button", class: "filtro-ativo-remover", title: `Remover ${label}`, "aria-label": `Remover filtro ${label}`,
       onclick: remove }, "×")));
+}
+
+// Planos das frentes (#964): a ordem vem de `frentes/`, e a etapa, do próprio card.
+const plansByState = new WeakMap();  // cada card consulta o plano; o cálculo é um por estado
+
+function boardPlans(estado) {
+  if (!estado?.frentes?.length) return [];
+  if (!plansByState.has(estado)) plansByState.set(estado, readPlans(estado));
+  return plansByState.get(estado);
+}
+
+function readPlans(estado) {
+  const index = taskIndex(estado.tarefas);
+  return estado.frentes.map((front) => {
+    const itens = front.cards.map((entry) => ({ ...entry, tarefa: index.get(entry.id) }))
+      .filter((entry) => entry.tarefa && entry.tarefa.papel !== "arquivado")
+      .map((entry, position) => ({ ...entry, posicao: position + 1, feito: entry.tarefa.papel === "concluido" }));
+    return { id: front.id, nome: front.nome, itens, feitos: itens.filter((item) => item.feito).length,
+      espera: itens.filter((item) => item.espera && !item.feito).length };
+  }).filter((plan) => plan.itens.length);
+}
+
+function selectedPlan(estado) {
+  const id = pref("quadro.plano", "");
+  return id ? boardPlans(estado).find((plan) => plan.id === id) || null : null;
+}
+
+function planBadges(task) {
+  return boardPlans(effectiveState()).flatMap((plan) => {
+    const item = plan.itens.find((entry) => entry.id === task.id);
+    if (!item) return [];
+    const title = `Plano ${plan.nome}: ${item.posicao} de ${plan.itens.length}`;
+    return [h("span", { class: "card-plano", role: "img", title, "aria-label": title },
+      h("strong", {}, plan.nome), ` · ${item.posicao} de ${plan.itens.length}`)];
+  });
+}
+
+// O nome filtra o quadro; a seta abre e fecha a lista, com ou sem o filtro.
+function planControl(plan) {
+  const active = pref("quadro.plano", "") === plan.id, open = pref("quadro.planoAberto", "") === plan.id;
+  const listTitle = `${open ? "Fechar" : "Abrir"} a lista do plano ${plan.nome}`;
+  return h("span", { class: "plano" + (active ? " ativo" : "") },
+    h("button", { type: "button", class: "plano-filtrar", "aria-pressed": String(active), "data-focus": `plano:${plan.id}`,
+      title: active ? "Mostrar todos os cards" : `Mostrar só os cards do plano ${plan.nome}`,
+      onclick: () => applyBoardFilter("plano", active ? "" : plan.id) },
+      h("strong", {}, plan.nome),
+      h("span", { class: "plano-progresso", "aria-hidden": "true" }, h("i", { style: `width:${plan.feitos / plan.itens.length * 100}%` })),
+      h("span", { class: "plano-conta" }, `${plan.feitos} de ${plan.itens.length}`),
+      plan.espera ? h("span", { class: "plano-espera" }, `${plan.espera} espera${plan.espera > 1 ? "m" : ""} você`) : null,
+      active ? h("span", { class: "plano-limpar", "aria-hidden": "true" }, "×") : null),
+    h("button", { type: "button", class: "plano-expandir", "aria-expanded": String(open), "aria-controls": "plano-lista",
+      title: listTitle, "aria-label": listTitle, "data-focus": `plano-lista:${plan.id}`,
+      onclick: () => { setPref("quadro.planoAberto", open ? "" : plan.id); render(); } }, h("i", { "aria-hidden": "true" })));
+}
+
+function planList(plan) {
+  const all = Boolean(app.planoConcluidos), shown = all ? plan.itens : plan.itens.filter((item) => !item.feito);
+  const row = ({ tarefa, posicao, feito, espera, depois }) => {
+    const waits = espera && !feito;
+    return h("li", {}, h("button", { type: "button",
+      class: "plano-linha" + (feito ? " feito" : waits ? " espera" : tarefa.papel === "ativo" ? " atual" : ""),
+      title: `Abrir ${[tarefa.numero ? `@${tarefa.numero}` : "", tarefa.titulo].filter(Boolean).join(" ")}`,
+      onclick: () => openTask(tarefa.id) },
+      h("span", { class: "plano-posicao" }, feito ? icon("check") : String(posicao)),
+      h("span", { class: "plano-titulo" }, tarefa.titulo),
+      depois ? h("span", { class: "plano-depois" }, "entrou depois") : null,
+      h("span", { class: "plano-etapa" }, waits ? "Espera seu ok" : columnName(tarefa.coluna))));
+  };
+  return [h("header", {}, h("strong", {}, `Plano do ${plan.nome}`),
+    h("span", {}, `${plan.feitos} de ${plan.itens.length} pronto${plan.feitos === 1 ? "" : "s"}`),
+    plan.feitos ? h("button", { type: "button", class: "link", "aria-expanded": String(all), "data-focus": "plano-concluidos",
+      onclick: () => { app.planoConcluidos = !all; render(); } },
+      all ? "Recolher concluídos" : `Mostrar ${plan.feitos} concluído${plan.feitos > 1 ? "s" : ""}`) : null),
+  shown.length ? h("ol", { style: `--linhas:${Math.ceil(shown.length / 2)}` }, shown.map(row)) : null];
+}
+
+function fillPlans(estado, board) {
+  const bar = document.getElementById("planos"), list = document.getElementById("plano-lista");
+  if (!bar || !list) return;
+  const plans = board ? boardPlans(estado) : [];
+  const open = plans.find((plan) => plan.id === pref("quadro.planoAberto", ""));
+  bar.hidden = !plans.length;
+  fill(bar, plans.map(planControl));
+  list.hidden = !open;
+  fill(list, open ? planList(open) : []);
 }
 
 const ANALYSIS_TABS = [["metricas", "Métricas"], ["revisoes", "Revisões"]];
@@ -3363,6 +3449,9 @@ const VIEWS = {
       const parent = pref("quadro.pai", "");
       const priorityFilter = pref("quadro.prioridade", "");
       const subjectFilter = pref("quadro.assunto", "");
+      const plan = selectedPlan(estado);
+      const planOrder = plan && new Map(plan.itens.map((item, index) => [item.id, index]));
+      const order = planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id) : boardOrder;
       const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
@@ -3371,7 +3460,7 @@ const VIEWS = {
       const hiddenRoots = hiddenBoardValues("ocultas");
       const hiddenRepositories = hiddenBoardValues("repositoriosOcultos");
       const hidden = hiddenRoots.size ? descendantIds(tasks, hiddenRoots) : hiddenRoots;
-      const visible = boardSearch(tasks).filter((t) => !hidden.has(t.id) && inBoardContext(t, context) && (waitingFilter !== "1" || t.aguardando) &&
+      const visible = boardSearch(tasks).filter((t) => !hidden.has(t.id) && (!planOrder || planOrder.has(t.id)) && inBoardContext(t, context) && (waitingFilter !== "1" || t.aguardando) &&
         (waitingFilter !== "ocultar" || !t.aguardando) &&
         (callsFilter !== "1" || (t.tipo !== "projeto" && t.demanda)) &&
         (callsFilter !== "ocultar" || (t.tipo === "projeto" || !t.demanda)) &&
@@ -3395,7 +3484,7 @@ const VIEWS = {
         h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
         h("div", { class: "itens" }, epicCards()));
       return h("div", { class: "quadro" }, columns.map((column) => {
-        const cards = items.filter((t) => t.coluna === column.id).sort(boardOrder);
+        const cards = items.filter((t) => t.coluna === column.id).sort(order);
         const shown = closedPreview(column, cards);
         if (!cards.length && !app.editando) {  // coluna vazia vira faixa estreita com nome e quantidade
           return h("div", { class: `coluna coluna-vazia papel-${column.papel}`, "data-coluna": column.id, title: `${column.nome}: nenhum item` },
@@ -4710,6 +4799,7 @@ async function render() {
     saved.hidden = !chips.length;
     fill(saved, chips);
   }
+  fillPlans(estado, name === "quadro");
   app.contagem = null;
   let loading;
   try {

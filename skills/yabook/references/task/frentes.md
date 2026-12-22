@@ -1,0 +1,35 @@
+# Frentes e plano
+
+Frente é uma área de trabalho contínua, como `+Tasks`, com um agente dono e um
+plano: os cards em ordem. O plano fica em `frentes/<frente>.json`, na base de
+tarefas. A etapa nunca é copiada; vem de cada card.
+
+| Pedido | Serviço |
+| --- | --- |
+| "continue a +Tasks" | `frente continuar +Tasks`: assume o número da frente neste chat e devolve o necessário |
+| Ver o plano | `frente mostrar +Tasks`, sem assumir |
+| Criar ou mudar | `frente definir +Tasks [--agente '$n'] [--assunto <nome>] [--documento <página>]` |
+| Gravar o plano fechado | `frente definir +Tasks --plano <arquivo.json>`; substitui os cards do anterior |
+| Pôr ou mover um card | `frente incluir +Tasks @n --posicao <número\|agora\|seguida\|fim>` |
+| Tirar um card | `frente retirar +Tasks @n`; ele volta ao Backlog |
+| Cards do assunto fora do plano | `frente sem-plano +Tasks` |
+| Listar ou excluir | `frente list`; `frente excluir +Tasks`, que mantém os cards |
+
+Formato do arquivo: `{"frente": "+Tasks", "agente": "$58", "assunto": "tasks",
+"documentos": ["tasks/README.md"], "cards": [{"card": 679}]}`.
+
+## Continuar em outro chat
+
+1. Rode `frente continuar` e leia as páginas de `documentos` no Docs.
+2. Siga `atual`: etapa, branch, PR e o que falta. `proximo` é o card seguinte.
+3. Diga à pessoa cada item de `avisos` antes de editar: outro chat com o mesmo
+   número ou código que ficou em outro computador.
+
+Card que entra depois do plano fechado fica marcado. A posição é decisão da
+pessoa; sem resposta, use `fim`.
+
+O quadro mostra o plano ao lado dos filtros: o nome filtra, a seta abre a lista.
+"Espera seu ok" vem de pergunta aberta para a pessoa, de `aguardando` dela ou da
+primeira coluna de validação. O início, o PR e o merge chegam ao card pelo fluxo
+da issue. Ao fim de cada resposta, o hook anota se o card do plano tem código
+que ainda não saiu do computador.

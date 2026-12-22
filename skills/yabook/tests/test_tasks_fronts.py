@@ -1,0 +1,234 @@
+"""Frentes e seus planos (#964): dados, ordem, continuação e ponto de parada."""
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import yabook_tasks as cli
+from tasks_runtime import agents, capture, fronts, subjects
+from tasks_runtime.commands import Tasks
+from tasks_runtime.server import Board
+from tasks_runtime.store import TaskStore, scaffold
+from test_tasks_store import GIT_ENV
+
+SITE = Path(__file__).resolve().parents[1] / "scripts/tasks_runtime/site/app.js"
+
+
+class FrontsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = patch.dict(os.environ, GIT_ENV)
+        env.start(); self.addCleanup(env.stop)
+        self.root = Path(self.tmp.name) / "dados"
+        scaffold(self.root)
+        self.store = TaskStore(self.root, terms=["Segredo"])
+        self.cfg = dict(tasks=dict(root=str(self.root), machine="casa"))
+        self.tasks = Tasks(self.store, self.cfg["tasks"])
+        subjects.define(self.store, "Tasks")
+        self.agent = agents.create(self.store, "claude", "casa", "chat-antigo", None)
+        self.ids = [self.tasks.add("issue", "Item %d" % n, assunto="tasks", issue=["dono/repo#%d" % (100 + n)])["id"]
+                    for n in range(1, 5)]
+        self.numbers = [self.data(task)["numero"] for task in self.ids]
+        fronts.define(self.store, "+Tasks", plan=self.plan())
+
+    def data(self, task):
+        return self.store.get(task)["data"]
+
+    def plan(self, **extra):
+        return dict(dict(frente="+Tasks", agente=1, assunto="tasks", fechado_em="2026-12-21", documentos=["tasks/README.md"],
+                         cards=[dict(card=n, titulo="x") for n in self.numbers[:3]]), **extra)
+
+    def order(self):
+        return [card["tarefa"] for card in fronts.find(self.store, "tasks")["cards"]]
+
+    def run_cli(self, *args, caller=None):
+        config = Path(self.tmp.name) / "config.json"
+        config.write_text(json.dumps(self.cfg), encoding="utf-8")
+        output = io.StringIO()
+        with patch("tasks_runtime.sync_worker.schedule") as schedule, patch.object(agents, "caller", return_value=caller or {}), \
+                redirect_stdout(output):
+            code = cli.main(["--config", str(config), *args])
+        return code, json.loads(output.getvalue()), schedule.called
+
+    # Dados
+    def test_plan_keeps_only_the_order_and_the_stage_follows_the_card(self):
+        saved = json.loads((self.root / "frentes" / "tasks.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["cards"], [dict(tarefa=task) for task in self.ids[:3]])
+        self.assertEqual((saved["agente"], saved["assunto"]), ("$1@casa", "tasks"))
+        before = (self.root / "frentes" / "tasks.json").read_bytes()
+        self.assertEqual(fronts.resume(self.store, "tasks")["progresso"], "0 de 3")
+        self.tasks.merge_confirmed = True
+        self.tasks.edit(self.ids[0], dict(coluna="concluido"))
+        self.assertEqual(fronts.resume(self.store, "tasks")["progresso"], "1 de 3")
+        self.assertEqual((self.root / "frentes" / "tasks.json").read_bytes(), before)
+
+    def test_invalid_plans_are_refused_and_keep_the_previous_one(self):
+        epic = self.tasks.add("projeto", "Épico", nivel="epico")["id"]
+        for cards, text in (([dict(card=None, titulo="Falta criar")], "sem card"), ([], "entre 1"),
+                            ([self.numbers[0]] * 2, "repetido"), ([self.data(epic)["numero"]], "épico"), ([9999], "inexistente")):
+            with self.subTest(text=text), self.assertRaisesRegex((ValueError, KeyError), text):
+                fronts.define(self.store, "+Tasks", plan=self.plan(cards=cards))
+        self.assertEqual(self.order(), self.ids[:3])
+        with self.assertRaisesRegex(ValueError, "confidencial"):
+            fronts.define(self.store, "Segredo")
+        agents.create(self.store, "claude", "casa", "outro", None)
+        with self.assertRaisesRegex(ValueError, "já está no plano"):
+            fronts.define(self.store, "+Docs", plan=dict(agente=2, cards=[self.numbers[0]]))
+
+    def test_positions_and_late_cards(self):
+        self.tasks.edit(self.ids[1], dict(coluna="andamento"))
+        fronts.include(self.store, "+Tasks", "@%d" % self.numbers[3], "seguida")
+        self.assertEqual(self.order(), [self.ids[0], self.ids[1], self.ids[3], self.ids[2]])
+        for position, expected in (("agora", 1), ("1", 0), ("fim", 3), ("50", 3)):
+            fronts.include(self.store, "+Tasks", str(self.numbers[3]), position)
+            self.assertEqual(self.order().index(self.ids[3]), expected, position)
+        late = [card["tarefa"] for card in fronts.find(self.store, "tasks")["cards"] if card.get("entrou_depois")]
+        self.assertEqual(late, [self.ids[3]])
+        with self.assertRaisesRegex(ValueError, "Posição"):
+            fronts.include(self.store, "+Tasks", str(self.numbers[3]), "ontem")
+
+    def test_withdrawn_card_returns_to_backlog_and_shows_without_plan(self):
+        self.tasks.edit(self.ids[0], dict(coluna="andamento"))
+        fronts.withdraw(self.tasks, "+Tasks", self.numbers[0])
+        self.assertEqual(self.data(self.ids[0])["coluna"], "backlog")
+        self.assertEqual([item["numero"] for item in fronts.without_plan(self.store, "tasks")], [self.numbers[0], self.numbers[3]])
+        with self.assertRaisesRegex(ValueError, "não está no plano"):
+            fronts.withdraw(self.tasks, "+Tasks", self.numbers[0])
+
+    # Quadro
+    def test_board_marks_who_waits_for_the_person(self):
+        def waiting():
+            return [card["id"] for card in Board(self.store).state()["frentes"][0]["cards"] if card["espera"]]
+        self.assertEqual(waiting(), [])
+        question = self.tasks.ask("Pode integrar?", self.ids[0])
+        self.assertEqual(waiting(), [self.ids[0]])
+        self.tasks.answer(question["id"], "sim")
+        self.tasks.edit(self.ids[1], dict(aguardando="Você"))
+        self.assertEqual(waiting(), [self.ids[1]])
+        self.tasks.edit(self.ids[1], dict(aguardando="outra pessoa"))
+        self.assertEqual(waiting(), [])
+        self.tasks.edit(self.ids[2], dict(coluna="testes"))
+        self.assertEqual(waiting(), [self.ids[2]])
+
+    def test_board_ignores_archived_missing_and_broken_files(self):
+        board = Board(self.store)
+        before = board.fingerprint()
+        self.tasks.forget(self.ids[0])
+        (self.root / "frentes" / "quebrada.json").write_text("{", encoding="utf-8")
+        (self.root / "frentes" / "lista.json").write_text("[]", encoding="utf-8")
+        self.assertEqual([card["id"] for card in board.state()["frentes"][0]["cards"]], self.ids[1:3])
+        self.assertNotEqual(board.fingerprint(), before)
+
+    # Continuação
+    def test_a_new_chat_takes_the_front_and_gets_only_what_it_needs(self):
+        self.tasks.edit(self.ids[0], dict(coluna="andamento", proximo_passo="Fazer a tela"),
+                        append="Desenvolvimento iniciado na branch 101-item.")
+        self.tasks.edit(self.ids[1], dict(aguardando="outra pessoa"))
+        caller = dict(sessao="s9", provedor="claude", conversa="chat-novo")
+        code, result, synced = self.run_cli("frente", "continuar", "+Tasks", caller=caller)
+        self.assertEqual((code, synced), (0, True))
+        self.assertEqual({key: result["atual"][key] for key in ("numero", "branch", "falta")},
+                         dict(numero=self.numbers[0], branch="101-item", falta="Fazer a tela"))
+        self.assertEqual(result["proximo"]["numero"], self.numbers[2])
+        self.assertEqual(result["documentos"], ["tasks/README.md"])
+        self.assertTrue(any("Outro chat usou $1" in item for item in result["avisos"]), result["avisos"])
+        self.assertEqual(agents.find_chat(self.store, "claude", "chat-novo")["numero"], 1)
+        state = json.loads((self.root / "local" / "sessoes" / "s9.json").read_text(encoding="utf-8"))
+        self.assertEqual((state["agente_id"], state["ativa"]), (1, self.ids[0]))
+
+    def test_the_agent_number_leads_to_the_same_plan(self):
+        for args in (("frente", "continuar", "$1"), ("agente", "retomar", "$1"), ("retomar", "$1"), ("frente", "mostrar", "tasks")):
+            with self.subTest(args=args):
+                code, result, _ = self.run_cli(*args)
+                self.assertEqual((code, result["frente"], result["progresso"]), (0, "+Tasks", "0 de 3"))
+        agents.create(self.store, "codex", "casa", "sem-frente", self.ids[3])
+        self.assertIn("tarefas_recentes", self.run_cli("retomar", "$2")[1])
+
+    def test_cli_reads_the_plan_file_and_refuses_misplaced_options(self):
+        path = Path(self.tmp.name) / "plano.json"
+        path.write_text(json.dumps(self.plan(cards=[self.numbers[3]])), encoding="utf-8")
+        self.assertEqual(self.run_cli("frente", "definir", "+Tasks", "--plano", str(path))[0], 0)
+        self.assertEqual(self.order(), [self.ids[3]])
+        for args in (("frente", "incluir", "+Tasks"), ("frente", "mostrar", "+Tasks", "--posicao", "1"),
+                     ("frente", "definir", "+Tasks", "--plano", "nao-existe.json"), ("frente", "mostrar", "outra")):
+            with self.subTest(args=args):
+                code, result, synced = self.run_cli(*args)
+                self.assertEqual((code, synced), (1, False))
+                self.assertIn("error", result)
+
+    # Ponto de parada
+    def test_unsent_code_is_recorded_once_and_warns_the_other_computer(self):
+        base = Path(self.tmp.name)
+        git = lambda folder, *args: subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(base / "remoto")], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(base / "repo")], check=True)
+        repo, tree = base / "repo", base / "101"
+        git(repo, "commit", "-q", "--allow-empty", "-m", "inicio")
+        git(repo, "remote", "add", "origin", str(base / "remoto"))
+        git(repo, "push", "-q", "origin", "main")
+        git(repo, "worktree", "add", "-q", "-b", "101-item", str(tree))
+        capture._write_session(capture._session_file(self.store, "s1"), dict(ativa=self.ids[0]))
+        path = self.root / "frentes" / "paradas" / "casa.json"
+        stop = lambda: capture.front_checkpoint(self.cfg, "s1", str(repo))  # a conversa está em outra pasta do repositório
+        stop()
+        self.assertEqual(fronts.resume(self.store, "tasks", "trabalho")["avisos"], [])
+        (tree / "novo.txt").write_text("x", encoding="utf-8")
+        stop()
+        first = path.read_bytes()
+        (tree / "outro.txt").write_text("x", encoding="utf-8")
+        stop()
+        self.assertEqual(path.read_bytes(), first)
+        warning = fronts.resume(self.store, "tasks", "trabalho")["avisos"][0]
+        for text in ("código sem commit", "computador casa", "101-item", "por lá"):
+            self.assertIn(text, warning)
+        git(tree, "add", "."); git(tree, "commit", "-q", "-m", "novo")
+        stop()
+        self.assertIn("commit sem envio", fronts.resume(self.store, "tasks", "casa")["avisos"][0])
+        git(tree, "push", "-q", "origin", "101-item")
+        stop()
+        self.assertEqual(fronts.resume(self.store, "tasks", "casa")["avisos"], [])
+
+    def test_card_outside_a_plan_or_folder_without_the_branch_records_nothing(self):
+        for task, cwd in ((self.ids[3], str(self.root)), (self.ids[0], self.tmp.name), (self.ids[0], "")):
+            self.assertFalse(fronts.checkpoint(self.store, "casa", task, cwd))
+        self.assertFalse((self.root / "frentes" / "paradas").exists())
+
+    # Tela
+    @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
+    def test_site_counts_the_plan_from_the_cards(self):
+        script = r'''
+const fs = require("node:fs"), vm = require("node:vm");
+const context = vm.createContext({ window: { addEventListener() {} }, document: { querySelector() { return null; }, addEventListener() {},
+  createElement() { return { style: {}, setAttribute(k, v) { this[k] = v; } }; } } });
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+process.stdout.write(JSON.stringify(vm.runInContext(`
+  h = (tag, attrs, ...children) => ({ tag, attrs, children });
+  const text = (node) => [node].flat(9).map((n) => n && typeof n === "object" ? text(n.children) : n ?? "").join("");
+  app.estado = { colunas: [{ id: "testes", nome: "Testes" }, { id: "backlog", nome: "Backlog" }],
+    tarefas: [{ id: "a", papel: "concluido", titulo: "A" }, { id: "b", papel: "validacao", coluna: "testes", titulo: "B" },
+      { id: "x", papel: "arquivado", titulo: "X" }, { id: "c", papel: "entrada", coluna: "backlog", titulo: "C" }],
+    frentes: [{ id: "tasks", nome: "+Tasks", cards: [{ id: "a" }, { id: "x" }, { id: "b", espera: true }, { id: "c", depois: true }, { id: "sumiu" }] }] };
+  const plan = boardPlans(app.estado)[0];
+  ({ feitos: plan.feitos, espera: plan.espera, total: plan.itens.length, rotulo: text(planBadges({ id: "b" })), fora: planBadges({ id: "x" }).length,
+     botao: text(planControl(plan)), lista: text(planList(plan)) })`, context)));
+'''
+        result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
+        found = json.loads(result.stdout)
+        self.assertEqual([found[key] for key in ("feitos", "espera", "total", "rotulo", "fora")], [1, 1, 3, "+Tasks · 2 de 3", 0])
+        self.assertIn("1 espera você", found["botao"])
+        self.assertIn("2BEspera seu ok", found["lista"])
+        self.assertIn("3Centrou depoisBacklog", found["lista"])
+        self.assertNotIn("Recolher", found["lista"])
+
+
+if __name__ == "__main__":
+    unittest.main()
