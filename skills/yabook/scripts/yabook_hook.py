@@ -1601,6 +1601,7 @@ def run(event):
         apply_learning_queue()
         publish_automatic(config())
         tasks_capture("end_turn", path.stem)
+        tasks_capture("front_checkpoint", path.stem, event.get("cwd", ""))
         notice = account_usage(event)  # antes do `stop`, para ir no mesmo commit
         tasks_capture("stop", config_path())
         tasks_schedule_moves()
