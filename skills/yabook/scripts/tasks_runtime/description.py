@@ -126,7 +126,11 @@ def description_issues(text):
 
 
 _NOT_PROSE = re.compile(r"^\s*(?:#|>|\||<|[-*+]\s|\d+[.)]\s|(?:-{3,}|\*{3,})\s*$"
-                        r"|YABook-Tasks-(?:Pai|Origem):|(?:closes|fixes|resolves):?\s+\S*#\d+[\s.]*$)", re.I)
+                        r")", re.I)
+# Título ou vínculo entre issues, que pode vir colado no parágrafo.
+_LEAD = re.compile(r"^\s*(?:#|YABook-Tasks-(?:Pai|Origem):"
+                   r"|(?:(?:closes|fixes|resolves):?\s+\S*(?:#|/issues/)\d+[\s.,]*)+$)", re.I)
+_HIDDEN = re.compile(r"<!--.*?-->|<details\b.*?</details>", re.S | re.I)
 
 
 def open_ai_block(text):
@@ -136,19 +140,20 @@ def open_ai_block(text):
 
 
 def _first_paragraph(text):
-    """(primeiro parágrafo corrido, se ele abre o texto); título, lista, citação, código e vínculo não contam."""
-    fence, opening = "", True
-    for block in re.split(r"\n[ \t]*\n", text):
+    """(primeiro parágrafo corrido, se ele abre o texto); título, lista, citação, código, vínculo, comentário
+    e bloco recolhido não contam."""
+    fence = ""
+    for block in re.split(r"\n[ \t]*\n", _HIDDEN.sub("", text)):
         markers = [match[1][:3] for line in block.splitlines() if (match := _FENCE.match(line))]
         inside = bool(fence)
         for marker in markers:
             fence = "" if fence == marker else fence or marker
         lines = block.strip().splitlines()
-        while lines and lines[0].lstrip().startswith("#"):  # título colado no parágrafo
-            lines, opening = lines[1:], False
+        while lines and _LEAD.match(lines[0]):
+            lines = lines[1:]
         if not inside and not markers and lines and not _NOT_PROSE.match(lines[0]) and _has_text(lines[0]):
-            return "\n".join(lines), opening
-        opening = False
+            paragraph = "\n".join(lines)
+            return paragraph, text.startswith(paragraph)
     return "", False
 
 

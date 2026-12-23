@@ -113,9 +113,10 @@ class Source:
                 break
             if after == "validacao":
                 opened.setdefault(task, item["ts"])
-            inside = day >= first and (self.index.get(task) or {}).get("issue")
+            card = self.index.get(task) or {}
+            inside = card if day >= first and card.get("issue") else None
             if after == "concluido":
-                if inside:
+                if inside and inside.get("motivo_conclusao", "entregue") == "entregue":  # cancelada ou repassada não tem etapas
                     done += 1
                     skipped += task not in opened
                     if task in opened:
@@ -167,8 +168,7 @@ def report(store, prs, bugs=(), today=None):
     deliveries, groups = {}, {}
     for pr in prs:
         refs = [identity(ref) for ref in pr["issues"]]
-        cards = [source.by_issue[ref] for ref in refs if ref in source.by_issue]
-        options = [choose(card, source.index, subjects, bug=any(ref in bugs for ref in refs)) for card in cards]
+        options = [choose(source.by_issue[ref], source.index, subjects, bug=ref in bugs) for ref in refs if ref in source.by_issue]
         key, reason = next((item for item in options if item[0]),
                            options[0] if options else (None, "defeito" if any(ref in bugs for ref in refs) else "sem card"))
         merged = date.fromisoformat(pr["dia"])
