@@ -99,16 +99,16 @@ def inbox(store, name, now=None):
     for state, data in found:
         body = store.get(data["id"])["body"]
         note = (_NOTES[state].findall(body) or [None])[-1] if state in _NOTES else None
+        questions = reading.questions.get(data["id"], [])
         if state == "bloqueada":
-            questions = reading.questions[data["id"]]
-            since = min((item.get("criada") or "" for item in questions), default="")
-            extra = dict(perguntas=[_brief(item) for item in questions])
+            since, extra = min(item.get("criada") or "" for item in questions), {}
         else:
             since = (note[0] if state == "plano" and note else moved.get((data["id"], data["coluna"]))) or data.get("atualizada")
             extra = dict(texto=note[1]) if note else {}
         if state == "conferir":
             extra.update(branch=fronts._last(fronts._NOTE_BRANCH, body), pr=fronts._last(fronts._NOTE_PR, body))
-        extra["subetapas"] = substeps.progress(data)
+        # Card pra conferir também pode ter pergunta aberta; sem ela aqui, a pergunta se perderia.
+        extra.update(perguntas=[_brief(item) for item in questions], subetapas=substeps.progress(data))
         items.append((since or "", dict(_brief(data), estado=state, espera=_waited(since, now),
                                         **{key: value for key, value in extra.items() if value})))
     items.sort(key=lambda entry: _moment(entry[0]))
@@ -129,7 +129,7 @@ def _cut(title):
 
 
 def notice(store, name):
-    """(linhas, perguntas citadas): até três linhas, uma por estado, só com quantidade, número e título cortado."""
+    """(linhas, ids dos cards da caixa e das perguntas que os bloqueiam): até três linhas, uma por estado, só com quantidade, número e título cortado."""
     reading, lines = _Reading(store, name), []
     for state, label in STATES.items():
         found = [data for data in reading.cards if reading.state(data) == state]
@@ -139,8 +139,9 @@ def notice(store, name):
         lines.append("%s, %s (%d): %s%s" % (
             head, label, len(found), "; ".join("%s %s" % (fronts._number(data), _cut(data["titulo"])) for data in found[:SHOWN]),
             " e mais %d" % (len(found) - SHOWN) if len(found) > SHOWN else ""))
-    asked = {item["id"] for data in reading.cards if reading.state(data) == "bloqueada" for item in reading.questions[data["id"]]}
-    return lines, asked
+    states = {data["id"]: reading.state(data) for data in reading.cards}
+    shown = {task for task, state in states.items() if state}
+    return lines, shown | {item["id"] for task in shown if states[task] == "bloqueada" for item in reading.questions[task]}
 
 
 def session_notice(store, state):

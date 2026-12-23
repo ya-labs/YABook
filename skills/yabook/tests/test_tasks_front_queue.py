@@ -1,4 +1,5 @@
 """Frente com coordenador e desenvolvedor: fila, subetapas, devolução e aviso do início da sessão."""
+import datetime
 import json
 import sys
 import unittest
@@ -103,6 +104,12 @@ class FrontQueueTest(unittest.TestCase):
         self.assertEqual([item["motivo"] for item in result["puladas"]],
                          ["depende de @%d" % self.numbers[3], "aguardando outra pessoa"])
 
+    def test_next_task_in_the_same_chat_replaces_the_previous_one(self):
+        self.assume("desenvolvedor", "dev")
+        self.give_back(0, "conferir")
+        self.assertEqual(self.assume("desenvolvedor", "dev")["atual"]["numero"], self.numbers[1])
+        self.assertEqual(self.session("dev")["ativa"], self.ids[1])
+
     def test_paused_queue_delivers_nothing_until_resumed(self):
         self.ok("frente", "pausar", "+Tasks")
         result = self.assume("desenvolvedor", "dev")
@@ -128,6 +135,25 @@ class FrontQueueTest(unittest.TestCase):
         self.tasks.answer(self.tasks.review()["perguntas"][0]["id"], "Dez")
         self.tasks.edit(self.ids[2], unset=["aguardando"])
         self.assertEqual(self.ok("frente", "caixa", "+Tasks")["total"], 0)
+
+    def test_question_about_a_delivered_card_stays_in_the_inbox(self):
+        self.give_back(0, "conferir", "Feito")
+        self.give_back(0, "bloqueada", "Falta algo?")
+        item = self.ok("frente", "caixa", "+Tasks")["itens"][0]
+        self.assertEqual((item["estado"], item["texto"]), ("conferir", "Feito"))
+        self.assertEqual([question["titulo"] for question in item["perguntas"]], ["Falta algo?"])
+
+    def test_inbox_counts_the_wait_from_the_move_and_starts_with_the_oldest(self):
+        self.give_back(0, "bloqueada", "Qual limite?")
+        self.give_back(1, "conferir")
+        path = next((self.root / "eventos").glob("*.jsonl"))
+        entries = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        for entry in entries:
+            if entry["acao"] == "mover":
+                entry["ts"] = (datetime.datetime.fromisoformat(entry["ts"]) - datetime.timedelta(days=3)).isoformat()
+        path.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+        items = self.ok("frente", "caixa", "+Tasks")["itens"]
+        self.assertEqual([(item["estado"], item["espera"]) for item in items], [("conferir", "3d"), ("bloqueada", "0 min")])
 
     def test_give_back_refuses_what_the_coordinator_could_not_read(self):
         number = "@%d" % self.numbers[0]
@@ -155,6 +181,16 @@ class FrontQueueTest(unittest.TestCase):
         self.assume("desenvolvedor", "dev")
         for other in ("dev", "sem-agente"):
             self.assertNotIn("Caixa da", self.start(other))
+
+    def test_card_in_the_notice_is_not_repeated_as_waiting(self):
+        self.tasks.ask("PERGUNTA-DO-CARD", self.ids[0], recipient="Alan")
+        self.give_back(1, "plano")
+        self.tasks.edit(self.ids[2], dict(aguardando="Outra equipe"))
+        self.assume("coordenador", "coord")
+        text = self.start()
+        self.assertNotIn("PERGUNTA-DO-CARD", text)
+        self.assertNotIn(front_queue.PLAN_WAIT, text)
+        self.assertIn("Outra equipe", text)
 
     def test_notice_is_absent_when_empty_and_counts_the_rest(self):
         self.assume("coordenador", "coord")

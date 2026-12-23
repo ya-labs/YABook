@@ -391,9 +391,10 @@ def session_start(cfg, session, source="startup"):
         if source == "compact" and state.pop("assuntos_avisados", None):
             _write_session(path, state)  # o aviso saiu do contexto junto com o resto da conversa
     # A compactação não é um início: o aviso da caixa sai uma vez e não volta no meio da conversa.
-    inbox, inbox_questions = front_queue.session_notice(store, state) if source != "compact" else ([], set())
+    inbox, in_inbox = front_queue.session_notice(store, state) if source != "compact" else ([], set())
     lines[1:1] = inbox
-    review["perguntas"] = [question for question in review["perguntas"] if question["id"] not in inbox_questions]
+    for key in ("perguntas", "aguardando"):  # `aguardando` leva o texto da pergunta, que não entra neste aviso
+        review[key] = [item for item in review[key] if item["id"] not in in_inbox]
     machine_reminders = reminders.for_machine(store.root, tasks_cfg.get("machine"))
     if machine_reminders:
         reminders.record_shown(store.root, tasks_cfg.get("machine"), machine_reminders)

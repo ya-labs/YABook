@@ -496,7 +496,8 @@ def assume_agent(number, origin, store, cfg, tasks):
             active = None  # o card atual é do desenvolvedor; as rodadas daqui não são dele
         elif resumed.get("papel"):
             active = (resumed["atual"] or {}).get("id")  # sem fila, não volta a uma task antiga
-        if active and store.exists(active) and not state.get("ativa"):
+        # O desenvolvedor troca de task a cada `continuar`; manter a anterior poria as rodadas no card errado.
+        if active and store.exists(active) and (resumed.get("papel") or not state.get("ativa")):
             state["ativa"] = active
         session.parent.mkdir(parents=True, exist_ok=True)
         session.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
