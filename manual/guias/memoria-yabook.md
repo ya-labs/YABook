@@ -248,7 +248,8 @@ A cada prompt, as pistas trazem o que casou com a pergunta no projeto atual e at
 dois registros de outros projetos com correspondência forte, marcados com a origem.
 O arquivo local `hook-stats.jsonl`, ao lado da configuração, registra por evento o
 host (Claude ou Codex), o tamanho injetado, o resultado da busca e o motivo de
-falhas, sem guardar o texto do prompt.
+falhas, sem guardar o texto do prompt. Da busca ficam a melhor nota, o mínimo, o
+motivo de entregar ou não e as palavras do pedido que o melhor registro também tem.
 
 Não há comando `memory load` necessário no fluxo com hooks ativos. A configuração
 local associa raiz de projeto a escopo; veja o manual de instalação. Sem essa
@@ -1330,4 +1331,6 @@ do título, que pode errar).
   `yabook metricas` mostra com os restaurados depois.
 - O hook só injeta quando a melhor correspondência atinge a nota mínima
   (`usage.FLOOR`) ou quando um assunto casa por apelido ou gatilho; abaixo disso,
-  nada é injetado.
+  nada é injetado. Na nota, a palavra comum na base vale menos, e cada palavra
+  perde valor quando a mensagem é longa; mensagem com até três palavras úteis fica
+  de fora desse desconto.

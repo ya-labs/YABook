@@ -210,7 +210,8 @@ def harvest_case(event, state, command):
 
 def record_stats(event_name, characters, *, config_file=None, **details):
     """Tamanho injetado, resultado e host por evento, para medir custo e diagnosticar falhas.
-    Fica só nesta máquina; nunca grava o texto do prompt nem conteúdo da memória."""
+    Fica só nesta máquina; nunca grava o texto do prompt nem conteúdo da memória.
+    Da busca da memória ficam só as palavras do pedido que o melhor registro também tem (#925)."""
     try:
         path = (Path(config_file).expanduser().resolve().parent if config_file else config_path().parent) / "hook-stats.jsonl"
         if path.exists() and path.stat().st_size > 2_000_000:
@@ -1469,7 +1470,8 @@ def run(event):
                     details["escopo"] = "/".join(scope)
                 vault = Vault(cfg["memory_root"])
                 scopes = [["Pessoa"]] + ([scope] if scope else [])
-                options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2, floor=usage.FLOOR)
+                options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2, floor=usage.FLOOR,
+                               explain=True)
                 if cfg.get("memory_authority"):  # #599: multiplicador de autoridade, desligado por padrão
                     from memory_runtime import importance
                     options.update(authority=float(cfg["memory_authority"]),
@@ -1480,10 +1482,11 @@ def run(event):
                     result, contextual = with_recent(prompt, result, recent_memory.get("text"),
                                                      lambda query: retrieve(vault, query, scopes, **options))
                 weak = result.pop("strength", 0) < CLUE_MIN  # a força decide; não vai ao agente
+                match = result.pop("match", {})  # nota, motivo e palavras que casaram: só no log local
                 remember_delivery(state, delivered_levels(result))
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
-                               repeated=result["already_delivered"])
+                               repeated=result["already_delivered"], **match)
                 state["memory_injected"] = usage.injected(result)
                 state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
                 session.save(state)

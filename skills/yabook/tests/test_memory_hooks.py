@@ -224,6 +224,19 @@ class HooksTest(unittest.TestCase):
         self.assertIn("Pistas fracas", context)
         self.assertNotIn("strength", context)
 
+    def test_match_reason_goes_to_the_local_log_only(self):
+        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
+        match = dict(nota=2.4, minimo=3, motivo="abaixo_do_minimo", palavras=["checklist"])
+        found = dict(knowledge=[], topics=[], already_delivered=0, strength=2.4, match=match)
+        with patch("memory_runtime.retrieval.retrieve", return_value=found) as retrieve:
+            output = hook.run(dict(self.event, hook_event_name="UserPromptSubmit",
+                                   prompt="o checklist não chega no supervisor depois da sincronização"))
+        self.assertTrue(retrieve.call_args.kwargs["explain"])
+        self.assertNotIn("abaixo_do_minimo", json.dumps(output))
+        stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()
+        row = next(json.loads(line) for line in stats if '"UserPromptSubmit"' in line)
+        self.assertEqual({key: row[key] for key in match}, match)
+
     def test_short_continuation_skips_memory_lookup(self):
         self.assertFalse(hook.needs_memory("pode implementar"))
         self.assertFalse(hook.needs_memory("certo, prossiga"))

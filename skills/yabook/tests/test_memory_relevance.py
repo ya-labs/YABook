@@ -233,6 +233,34 @@ class RelevanceTest(unittest.TestCase):
         self.assertEqual(found["knowledge"][0]["id"], "ETAPAS")
         self.assertGreaterEqual(found["strength"], 4)
 
+    def test_long_message_with_only_common_words_gets_nothing(self):
+        options = dict(budget=3500, excerpt=300, floor=3, explain=True)
+        # "detalhe", "chega" e "falha" estão em todos os registros da base.
+        chat = ("olha esse detalhe da conversa: amanhã talvez alguém chega cedo, prepara café, arruma cadeira, "
+                "abre janela, escolhe música, e quando falha a gente ri bastante")
+        quiet = retrieve(self.v, chat, [["Org", "App"]], **options)
+        self.assertEqual((quiet["knowledge"], quiet["topics"]), ([], []))
+        self.assertEqual(quiet["match"]["motivo"], "abaixo_do_minimo")
+        self.assertEqual(sorted(quiet["match"]["palavras"]), ["chega", "detalhe", "falha"])
+        self.assertLess(quiet["match"]["nota"], quiet["match"]["minimo"])
+        # As mesmas palavras numa mensagem curta são o assunto dela.
+        short = retrieve(self.v, "detalhe chega falha", [["Org", "App"]], **options)
+        self.assertTrue(short["knowledge"])
+        self.assertEqual((short["match"]["nota"], short["match"]["motivo"]), (3, "nota"))
+        self.assertNotIn("match", retrieve(self.v, chat, [["Org", "App"]]))
+
+    def test_rare_words_deliver_even_in_a_long_message(self):
+        changes = [dict(collection="records", id="RARO", value=dict(
+            scope=["Org", "App"], kind="knowledge", state="confirmed", evidence=EVIDENCE, application="Aplicar",
+            title="Etiqueta térmica borrada na impressora", content="Limpar o cabeçote.", triggers=["etiqueta borrada"]))]
+        assessment = dict(verdict="add", reason="t", utility="t", application="t", evidence_status="t")
+        p = self.v.prepare(changes, assessment, "test"); self.v.apply(p["id"], p["approval_hash"])
+        chat = ("bom dia, ontem alguém comentou desse detalhe comigo: a impressora solta etiqueta térmica borrada, "
+                "chega cliente reclamando, falha toda semana, preciso resolver hoje cedo antes da visita")
+        found = retrieve(self.v, chat, [["Org", "App"]], budget=3500, excerpt=300, floor=3, explain=True)
+        self.assertEqual([k["id"] for k in found["knowledge"]], ["RARO"])
+        self.assertEqual(set(found["match"]["palavras"]), {"impressora", "etiqueta", "termica", "borrada"})
+
     def test_short_message_uses_recent_context_by_strength(self):
         from memory_runtime.retrieval import with_recent
         weak = dict(strength=3, knowledge=[dict(id="A"), dict(id="B"), dict(id="C")], already_delivered=0)

@@ -80,9 +80,16 @@ def cosine(a, b):
     return sum(x*y for x,y in zip(a,b)) / math.sqrt(sum(x*x for x in a)*sum(y*y for y in b))
 
 
+def frequencies(connection, terms):
+    """Em quantos registros cada palavra aparece, pelo mesmo índice da busca."""
+    return {term: connection.execute("SELECT count(*) FROM memory WHERE memory MATCH ?", ('"' + term + '"',)).fetchone()[0]
+            for term in terms}
+
+
 def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=None,
            endpoint="http://127.0.0.1:11434/api/embed", expand=True, kinds=(), level="all", explain=False,
-           authority=0.0, usage=None):
+           authority=0.0, usage=None, count_terms=False):
+    """count_terms: inclui em `frequency` quantos dos `total` registros têm cada palavra da consulta."""
     if not 1 <= limit <= 50 or budget < 256 or budget > 100000:
         raise ValueError("Limite/orçamento inválido")
     entries = all_entries(vault, includes, excludes)
@@ -99,7 +106,9 @@ def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=N
         connection.execute("CREATE VIRTUAL TABLE memory USING fts5(id UNINDEXED, body)")
         connection.executemany("INSERT INTO memory VALUES (?,?)", [(uid(e), text(e)) for e in entries])
         connection.commit()
-        terms = [t for t in re.findall(r"[\w-]+", query, flags=re.UNICODE) if t.casefold() not in STOPWORDS][:32]
+        every = [t for t in re.findall(r"[\w-]+", query, flags=re.UNICODE) if t.casefold() not in STOPWORDS]
+        counted = frequencies(connection, {fold(t) for t in every}) if count_terms else {}
+        terms = every[:32]
         fts_query = " OR ".join('"'+term+'"' for term in terms)
         lexical = [row[0] for row in connection.execute("SELECT id FROM memory WHERE memory MATCH ? ORDER BY bm25(memory) LIMIT 50", (fts_query,))] if terms else []
         # Um termo solto (ex.: "app") não torna o registro relevante: exige dois termos casados.
@@ -199,7 +208,8 @@ def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=N
             hit["content"] = content[:low]
             if len(json.dumps(result+[hit],ensure_ascii=False)) > budget: break
         result.append(hit)
-    return dict(mode=mode, level=level, degraded=degraded, results=result, characters=len(json.dumps(result,ensure_ascii=False)))
+    found = dict(mode=mode, level=level, degraded=degraded, results=result, characters=len(json.dumps(result,ensure_ascii=False)))
+    return dict(found, frequency=counted, total=len(entries)) if count_terms else found
 
 
 def export_vectors(vault, destination):
