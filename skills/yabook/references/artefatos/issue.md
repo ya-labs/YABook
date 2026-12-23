@@ -26,33 +26,15 @@ criar, registre o diagnóstico validado que a originou, se for novidade, por
 Ajustes pontuais via `bypass` ou `auto` podem dispensar issue; consulte essas
 referências conforme a autorização ativa, sem criar vínculo fictício.
 
-```md
-## Resumo rápido
-
-- Tarefa:
-- Entrega esperada:
-- Limite:
-
-## Escopo
-
--
-
-## Critérios de aceite
-
--
-
-```
+Escreva o corpo com o mínimo de
+[Conteúdo de issue e PR](contratos.md#conteúdo-de-issue-e-pr), em formato livre.
 
 Inclua `Como medir` quando um indicador automático puder orientar uma decisão.
 Registre o indicador, a decisão que ele orienta e a fonte dos dados. Se a fonte
 ainda não coletar esse dado, inclua a coleta no escopo e nos critérios de aceite.
 Quando os critérios de aceite bastarem para validar a entrega e não houver uma
-decisão que dependa de indicador, omita a seção e registre o motivo em
-`Informações para IA` (`Como medir — omitido: <motivo>`). Filha de épico ou de
+decisão que dependa de indicador, omita a seção. Filha de épico ou de
 planejamento com decisão pendente de uso costuma ter indicador.
-
-Inclua sempre o bloco `Informações para IA` de `contratos.md`. Use-o somente
-para contexto factual que altere execução ou continuidade.
 
 ## Saída de `$yabook issue`
 

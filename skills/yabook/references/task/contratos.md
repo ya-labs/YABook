@@ -5,9 +5,9 @@ Leia ao criar uma tarefa pelo agente, ao atualizar `descricao` ou ao preencher
 
 ## Contrato da descrição
 
-Preencha `descricao` em Markdown com os mesmos campos do corpo de uma
-[issue do YABook](../artefatos/issue.md). Em uma tarefa com issue vinculada,
-aproveite os fatos da issue e delimite a parte que pertence à tarefa.
+Preencha `descricao` em Markdown com as seções abaixo ao criar um card direto no Tasks.
+O card criado de uma issue guarda o texto dela, em qualquer formato; com issue
+vinculada, aproveite os fatos e delimite a parte que pertence à tarefa.
 Título, código, vínculo com a issue e tamanho continuam nos campos do card.
 Preencha com fatos confirmados e indique o que ainda precisa ser definido.
 
@@ -54,7 +54,7 @@ fontes ou uma regra de negócio.
 ## Contrato do relatório de conclusão
 
 Ao concluir uma tarefa, preencha `relatorio_conclusao` com fatos confirmados
-da entrega. Use a estrutura do [corpo de um PR do YABook](../artefatos/pr-release.md):
+da entrega. O PR integrado preenche o relatório com o próprio texto; sem PR, use:
 
 ```md
 ## Resumo rápido

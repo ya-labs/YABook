@@ -135,3 +135,39 @@ def measure_missing(text):
     """Verdadeiro quando o corpo não tem a seção ## Como medir preenchida."""
     body = _sections(text or "").get(MEASURE.casefold(), [])
     return not any(_has_text(line) for line in body)
+
+
+_NOT_PROSE = re.compile(r"^\s*(?:#|>|\||<|[-*+]\s|\d+[.)]\s|(?:-{3,}|\*{3,})\s*$"
+                        r"|YABook-Tasks-(?:Pai|Origem):|(?:closes|fixes|resolves):?\s+\S*#\d+[\s.]*$)", re.I)
+
+
+def open_ai_block(text):
+    """O bloco recolhido `Informações para IA` vira seção; outros blocos recolhidos ficam como estão."""
+    return re.sub(r"<details>\s*<summary>Informações para IA</summary>(.*?)(?:</details>|\Z)",
+                  lambda block: "## Informações para IA\n\n" + block[1].strip(), text, flags=re.S)
+
+
+def _first_paragraph(text):
+    """(primeiro parágrafo corrido, se ele abre o texto); título, lista, citação, código e vínculo não contam."""
+    fence, opening = "", True
+    for block in re.split(r"\n[ \t]*\n", text):
+        markers = [match[1][:3] for line in block.splitlines() if (match := _FENCE.match(line))]
+        inside = bool(fence)
+        for marker in markers:
+            fence = "" if fence == marker else fence or marker
+        lines = block.strip().splitlines()
+        while lines and lines[0].lstrip().startswith("#"):  # título colado no parágrafo
+            lines, opening = lines[1:], False
+        if not inside and not markers and lines and not _NOT_PROSE.match(lines[0]) and _has_text(lines[0]):
+            return "\n".join(lines), opening
+        opening = False
+    return "", False
+
+
+def with_summary(text, title):
+    """Texto com `## Resumo rápido`: o que já tem a seção não muda; no livre, ela traz o primeiro parágrafo."""
+    if any(_has_text(line) for line in _sections(text).get(SUMMARY.casefold(), [])):
+        return text
+    paragraph, opening = _first_paragraph(text)
+    lead = "" if opening else (paragraph or title) + "\n\n"
+    return (f"## {SUMMARY}\n\n" + lead + text).strip()
