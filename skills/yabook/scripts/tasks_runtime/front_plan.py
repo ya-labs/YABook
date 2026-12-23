@@ -19,6 +19,7 @@ WORK = Path(".local/share/yabook/planos")  # dentro da casa: a conversa não vai
 TIMEOUT = 1800
 MAX_TEXT = 6000
 MAX_EXCERPT = 400_000
+CUT = "\n[… trecho cortado …]\n"
 PERSON, AGENT, VOICE = "PESSOA", "AGENTE", "ASSISTENTE DE VOZ"
 SPOKEN = re.compile(r"(?:^|\n)\s*(User|Claude) \(voice\):\s*(.*?)(?=\n\s*(?:User|Claude) \(voice\):|\Z)", re.S)
 FROM_CALL = re.compile(r"^Spoken on a voice call[^:]*:\s*")
@@ -73,6 +74,11 @@ def parse_moment(text, today=None):
 
 def _plain(text):
     return re.sub(r"\W+", "", text).casefold()
+
+
+def _clip(text):
+    """Fala longa fica com o começo e o fim: a aprovação costuma vir depois do texto colado."""
+    return text if len(text) <= MAX_TEXT else text[:MAX_TEXT // 2] + CUT + text[-MAX_TEXT // 2:]
 
 
 def _blocks(item):
@@ -131,7 +137,7 @@ def read(path):
                 continue
             for who, text, relayed in _codex(item) if item.get("type") == "response_item" else _claude(item, asked):
                 if text := SECRET.sub("[senha]", text.strip()):
-                    found.append(dict(em=moment, quem=who, texto=text[:MAX_TEXT], voz=item.get("type") == "system", repetida=relayed))
+                    found.append(dict(em=moment, quem=who, texto=_clip(text), voz=item.get("type") == "system", repetida=relayed))
     found.sort(key=lambda line: line["em"])
     spoken = "".join(_plain(line["texto"]) for line in found if line["voz"] and line["quem"] == PERSON)
     return [{key: line[key] for key in ("em", "quem", "texto")} for line in found
@@ -314,10 +320,8 @@ def _plan_page(name, closed, goal, deliveries, decided, json_name):
     return "\n\n".join(parts) + "\n"
 
 
-def _with_block(text, heading, body):
-    """Página com o bloco do plano no fim; gravar o mesmo plano de novo troca o bloco."""
-    text = re.sub(r"(?ms)^%s[ \t]*\n.*?(?=^#{1,2} |\Z)" % re.escape(heading), "", text.replace("\r\n", "\n")).rstrip()
-    return "%s\n\n%s\n\n%s\n" % (text, heading, body)
+def _without_block(text, heading):
+    return re.sub(r"(?ms)^%s[ \t]*\n.*?(?=^#{1,2} |\Z)" % re.escape(heading), "", text).rstrip() + "\n"
 
 
 def _pages(root, folder, name, closed, answer, deliveries, decided, drafts, front):
@@ -336,11 +340,14 @@ def _pages(root, folder, name, closed, answer, deliveries, decided, drafts, fron
             ("README.md", [item for item in decided if in_page(item)], lambda item: "- %s ([plano](%s), aprovado em %s)" % (
                 item["texto"], "planos/%s.md" % stem if item["assunto"] == folder else "../" + plan, item["prova"][0])),
             ("rascunho.md", drafts, lambda item: "- **%s:** %s" % (kinds[item["tipo"]], item["texto"]))):
-        for subject in sorted({item["assunto"] or folder for item in items}):
+        for subject in _folders(root):
             path = root / subject / file
             text = path.read_text(encoding="utf-8") if path.exists() else "# %s: rascunho\n" % subject.capitalize()
-            pages["%s/%s" % (subject, file)] = _with_block(
-                text, heading, "\n".join(line(item) for item in items if (item["assunto"] or folder) == subject))
+            body = "\n".join(line(item) for item in items if (item["assunto"] or folder) == subject)
+            if body:
+                pages["%s/%s" % (subject, file)] = "%s\n%s\n\n%s\n" % (_without_block(text, heading), heading, body)
+            elif heading in text.splitlines():  # o mesmo plano, escrito de novo, não tem mais nada para esta página
+                pages["%s/%s" % (subject, file)] = _without_block(text, heading)
     return pages
 
 
@@ -384,6 +391,8 @@ def write(store, name, settings=None, *, conversation=None, since=None, until=No
     deliveries, decided, drafts, warnings = check(answer, lines, cards)
     if not deliveries:
         raise ValueError("Nenhuma entrega com aprovação da pessoa nesta conversa; nada foi gravado no Docs. Resposta do Codex em %s" % work)
+    if cut := sum(CUT in line["texto"] for line in spoken):
+        warnings.append("%d fala(s) da pessoa passaram de %d caracteres e foram ao Codex sem o meio; confira se faltou decisão" % (cut, MAX_TEXT))
     pages = _pages(root, folder, front["nome"], closed, answer, deliveries, decided, drafts, front)
     for relative in pages:  # o que ainda não estava em commit também pode voltar
         if (root / relative).exists():

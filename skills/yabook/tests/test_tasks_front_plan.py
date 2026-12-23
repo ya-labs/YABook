@@ -98,6 +98,21 @@ class FrontPlanTest(unittest.TestCase):
         self.assertEqual(lines[2]["texto"], "Não. Arquivo em uma pasta só.")
         self.assertNotIn("segredo123", str(lines))
 
+    def test_until_includes_the_whole_minute_and_stops_there(self):
+        self.chat.write_text(self.chat.read_text(encoding="utf-8").replace("00:53:00Z", "00:53:40Z"), encoding="utf-8")
+        lines = front_plan.excerpt(self.chat, until=front_plan.parse_moment("2026-12-21 21:52"))
+        self.assertEqual(lines[-1]["texto"], "Não. Arquivo em uma pasta só.")
+        with self.assertRaisesRegex(ValueError, r"Recorte vazio.*até 21/12/2026 21:00"):
+            self.write(since=None, until="2026-12-21 21:00")
+        self.assertEqual(self.asked, [])
+
+    def test_long_speech_keeps_the_approval_at_the_end_and_warns(self):
+        rows = [*ROWS[:-1], person("2026-12-22T00:55:00Z", "Colei: " + "x " * front_plan.MAX_TEXT + "Certo. Fechado.")]
+        self.chat.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        result = self.write()
+        self.assertEqual(result["entregas"], 2)
+        self.assertIn("1 fala(s) da pessoa passaram de", " ".join(result["avisos"]))
+
     def test_answer_given_by_button_counts_as_the_person(self):
         question = dict(type="tool_use", id="t1", name="AskUserQuestion", input=dict(questions=[dict(question="Posso fechar?")]))
         rows = [dict(agent("2026-12-22T00:50:00Z", ""), message=dict(role="assistant", content=[question])),
@@ -151,6 +166,16 @@ class FrontPlanTest(unittest.TestCase):
         page = self.page("memoria/README.md")
         self.assertEqual((page.count("Lição curta"), page.count("Fica."), page.count("Texto da pessoa.")), (1, 1, 1))
         self.assertTrue((Path(result["trabalho"]) / "antes/memoria/README.md").exists())
+
+    def test_writing_again_drops_what_changed_from_the_other_pages(self):
+        self.write()
+        answer = self.answer()
+        answer["itens"] = [dict(answer["itens"][0], texto="Mapa entra depois.")]
+        result = self.write(answer)
+        self.assertIn("- Mapa entra depois.", self.page(result["plano"]))
+        self.assertNotIn("Mapa entra depois.", self.page("docs/rascunho.md"))
+        self.assertEqual(self.page("memoria/README.md"), "# memoria\n\nTexto da pessoa.\n")
+        self.assertIn("Lição curta", (Path(result["trabalho"]) / "antes/memoria/README.md").read_text(encoding="utf-8"))
 
     def test_approval_not_said_by_the_person_goes_to_the_draft(self):
         answer = self.answer()
