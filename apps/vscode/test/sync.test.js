@@ -152,3 +152,11 @@ test('falha registra motivo do stderr sem URLs, credenciais nem caminhos locais'
   assert.equal(result.plugin.reason, reason);
   assert.equal(failureReason(''), undefined);
 });
+
+test('conflito do Tasks mostra os arquivos envolvidos', async () => {
+  const stdout = JSON.stringify({ error: 'x', codigo: 'conflito', arquivos: ['tarefas/issue-agenda.md'] });
+  const sync = createCoordinator({ tasks: async () => { throw Object.assign(new Error('x'), { stdout, stderr: '' }); } });
+  const { tasks } = await sync.sync();
+  assert.equal(tasks.error, 'conflito');
+  assert.equal(tasks.reason, 'Arquivos em conflito: tarefas/issue-agenda.md');
+});
