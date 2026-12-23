@@ -57,6 +57,12 @@ def protect_rounds(root, git, confidential, terms):
     return held
 
 
+def _lines(text):
+    """Só `\\n` separa: `splitlines` também quebra em U+2028 e parecidos, que são parte do texto."""
+    lines = (text or "").split("\n")
+    return lines if lines[-1] else lines[:-1]
+
+
 def _kept(base, ours, theirs):
     """Entradas da base, que os dois lados precisam manter. A ordem não conta: ao integrar vários commits
     seguidos, o lado já juntado tem entradas novas entre as antigas."""
@@ -68,7 +74,7 @@ def _kept(base, ours, theirs):
 
 def _merge_rows(base, ours, theirs):
     """Registros append-only: as linhas novas dos dois lados, sem repetir."""
-    base, ours, theirs = ((text or "").splitlines() for text in (base, ours, theirs))
+    base, ours, theirs = map(_lines, (base, ours, theirs))
     kept = _kept(base, ours, theirs)
     appended = {}
     for line in [line for line in ours + theirs if line not in kept]:
@@ -99,7 +105,7 @@ def _split_log(body):
     if not match:
         return body.strip("\n"), []
     entries = []
-    for line in body[match.end():].strip("\n").splitlines():
+    for line in _lines(body[match.end():].strip("\n")):
         if line.startswith("## "):
             raise ValueError("Seção depois do registro")
         if _ENTRY.match(line) or not entries:

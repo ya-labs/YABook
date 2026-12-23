@@ -129,6 +129,12 @@ class MergeCardTest(unittest.TestCase):
         self.assertEqual(self.merge(base, ours, theirs), expected)
         self.assertEqual(self.merge(base, theirs, ours), expected)
 
+    def test_unicode_line_separator_is_kept_as_text(self):
+        entry, row = "um\u2028dois", json.dumps(dict(id="a", texto="um\u2028dois"), ensure_ascii=False) + "\n"
+        merged = self.merge(self.card(), self.card(log=[("09:00", entry)]), self.card(log=[("10:00", "Outra.")]))
+        self.assertIn(entry, merged)
+        self.assertEqual(sync_data._merge_rows("", row, '{"id": "b"}\n'), row + '{"id": "b"}\n')
+
     def test_contradiction_or_rewritten_log_is_left_to_the_person(self):
         first = ("09:00", "Texto a remover.")
         base = self.card(log=[first], text="Contexto", proximo_passo="Antes")
@@ -251,6 +257,21 @@ class TwoMachinesTest(unittest.TestCase):
         self.assertEqual(self.card(self.home)["data"]["proximo_passo"], "Testar")
         self.assertIn("Publicar", self.git(self.home, "show", "origin/main:" + name))
         self.assertFalse((self.home / ".git" / "rebase-merge").exists())
+
+    def test_manual_sync_conflict_blocks_the_check_and_keeps_files_whole(self):
+        self.save_flow(self.work, "2026-12-21", [1, 2], ["a"])
+        self.sync(self.work)
+        self.save_flow(self.home, "2026-12-20", [1, 4], ["a"])  # ainda sem commit
+        before = flow.load(self.home)
+        manual = dict(self.cfg(self.home), sync_automatico=False)
+        for _ in range(2):  # a segunda conferência também encontra o conflito
+            self.assertFalse(sync_worker.receive(TaskStore(self.home), manual))
+            self.assertEqual(flow.load(self.home), before)
+        self.assertEqual(self.git(self.home, "stash", "list"), "")
+        self.sync(self.home)  # a sincronização manual junta os dois lados
+        self.assertEqual([row["numero"] for row in flow.load(self.home)["repos"]["org/app"]["prs"]], [1, 2, 4])
+        self.git(self.home, "checkout", "-q", "--detach")  # como fica durante um rebase parado
+        self.assertFalse(sync_worker.receive(TaskStore(self.home), manual))
 
     def reconcile(self, root):
         hook.write_json(hook.config_path(), dict(tasks=self.cfg(root)))
