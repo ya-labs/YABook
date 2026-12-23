@@ -249,7 +249,9 @@ dois registros de outros projetos com correspondência forte, marcados com a ori
 O arquivo local `hook-stats.jsonl`, ao lado da configuração, registra por evento o
 host (Claude ou Codex), o tamanho injetado, o resultado da busca e o motivo de
 falhas, sem guardar o texto do prompt. Da busca ficam a melhor nota, o mínimo, o
-motivo de entregar ou não e as palavras do pedido que o melhor registro também tem.
+motivo de entregar ou não e as palavras do pedido que o melhor registro também tem. Em
+mensagem curta, `com_contexto` indica que a busca somou o pedido anterior, e as
+palavras podem vir dele.
 
 Não há comando `memory load` necessário no fluxo com hooks ativos. A configuração
 local associa raiz de projeto a escopo; veja o manual de instalação. Sem essa

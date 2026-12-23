@@ -236,6 +236,14 @@ class HooksTest(unittest.TestCase):
         stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()
         row = next(json.loads(line) for line in stats if '"UserPromptSubmit"' in line)
         self.assertEqual({key: row[key] for key in match}, match)
+        self.assertFalse(row["com_contexto"])
+        # Mensagem curta que só achou algo somando o pedido anterior: o log avisa, porque as palavras vêm dos dois.
+        context = dict(found, knowledge=[dict(id="A", revision=1)], strength=5)
+        with patch("memory_runtime.retrieval.retrieve", side_effect=[found, context]):
+            hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="e a tela do coletor?"))
+        stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()
+        rows = [json.loads(line) for line in stats if '"UserPromptSubmit"' in line]
+        self.assertTrue(rows[-1]["com_contexto"])
 
     def test_short_continuation_skips_memory_lookup(self):
         self.assertFalse(hook.needs_memory("pode implementar"))

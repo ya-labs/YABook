@@ -1486,7 +1486,7 @@ def run(event):
                 remember_delivery(state, delivered_levels(result))
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
-                               repeated=result["already_delivered"], **match)
+                               repeated=result["already_delivered"], com_contexto=contextual, **match)
                 state["memory_injected"] = usage.injected(result)
                 state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
                 session.save(state)
