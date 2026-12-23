@@ -1,3 +1,6 @@
+import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -7,8 +10,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from tasks_runtime import sync_worker
+import yabook_hook as hook
+from tasks_runtime import commands, flow, issueflow, sync_data, sync_worker
+from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, atomic_write, scaffold
+from test_tasks_store import GIT_ENV
 
 
 class SyncWorkerTest(unittest.TestCase):
@@ -79,5 +85,193 @@ class SyncWorkerTest(unittest.TestCase):
             with patch("tasks_runtime.remote.url", return_value=str(remote)), patch.object(sync_worker.time, "sleep"):
                 sync_worker.work(TaskStore(root), "owner/tasks")
         self.assertEqual(sync_worker.status(TaskStore(work)), "revisao")
+        atomic_write(work / "local" / sync_worker.PENDING, "0")
+        self.assertIn("conflito para revisar em card.md", sync_worker.overdue(TaskStore(work)))
         self.assertEqual((work / "card.md").read_text(encoding="utf-8"), "edição concorrente no trabalho\n")
         self.assertFalse((work / ".git" / "rebase-merge").exists())
+
+    def test_session_start_does_not_wait_for_the_check(self):
+        order = []
+        with patch.dict(os.environ, YABOOK_CONFIG=str(self.root / "config.json"), YABOOK_STATE=str(self.root / "estado")), \
+                patch.object(hook, "spawn_background", side_effect=lambda args, **options: order.append(args[-1])), \
+                patch.object(hook, "tasks_capture", side_effect=lambda name, *args: order.append(name) or ""):
+            hook.write_json(hook.config_path(), dict(tasks=dict(root=str(self.root), machine="casa")))
+            hook.run(dict(hook_event_name="SessionStart", session_id="s", cwd=str(self.root), source="startup"))
+        self.assertLess(order.index("session_start"), order.index("--tasks-reconcile-merges"))
+
+
+class MergeCardTest(unittest.TestCase):
+    """Regras da junção do card, sem Git."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        scaffold(tmp.name)
+        self.store = TaskStore(tmp.name)
+
+    def card(self, hour="10:00", log=(), text="", **fields):
+        data = dict(dict(id="issue-agenda", numero=1, tipo="issue", titulo="Agenda", coluna="backlog", ordem=1,
+                         atualizada="2026-12-21T%s:00-03:00" % hour), **fields)
+        lines = "".join("- 2026-12-21 %s — %s\n" % entry for entry in log)
+        return self.store.render(data, text + ("\n\n## Registro\n\n" + lines if log else ""))
+
+    def merge(self, *versions):
+        return sync_data._merge_card(self.store, *versions)
+
+    def test_different_fields_and_log_entries_are_joined_by_time(self):
+        first, late, early = ("09:00", "Criada."), ("15:00", "Fim.\ncom detalhe"), ("14:00", "Meio.")
+        base = self.card(log=[first], proximo_passo="Antes")
+        ours = self.card("15:00", [first, late], coluna="concluido", ordem=9, motivo_conclusao="entregue")
+        theirs = self.card("14:00", [first, early], proximo_passo="Antes", coluna="concluido", ordem=7,
+                           motivo_conclusao="entregue", memorias=["kn-a"])
+        expected = self.card("15:00", [first, early, late], coluna="concluido", ordem=9, motivo_conclusao="entregue",
+                             memorias=["kn-a"])
+        self.assertEqual(self.merge(base, ours, theirs), expected)
+        self.assertEqual(self.merge(base, theirs, ours), expected)
+
+    def test_contradiction_or_rewritten_log_is_left_to_the_person(self):
+        first = ("09:00", "Texto a remover.")
+        base = self.card(log=[first], text="Contexto", proximo_passo="Antes")
+        added = self.card(log=[first, ("11:00", "Nova.")], text="Contexto", proximo_passo="Antes")
+        cases = dict(
+            campo=(self.card(proximo_passo="A", log=[first]), self.card(proximo_passo="B", log=[first])),
+            removido=(self.card(log=[first]), self.card(proximo_passo="B", log=[first])),
+            coluna=(self.card(coluna="testes", log=[first]), self.card(coluna="concluido", log=[first])),
+            texto=(self.card(text="A", log=[first]), self.card(text="B", log=[first])),
+            registro=(added, self.card(log=[("09:00", "Removido.")], text="Contexto", proximo_passo="Antes")))
+        for name, (ours, theirs) in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.merge(base, ours, theirs)
+
+
+class TwoMachinesTest(unittest.TestCase):
+    """Casa e trabalho com a mesma base e um remoto local, sem rede (#957)."""
+
+    CARD = "issue-agenda"
+    REF = "org/app#12"
+    REMOTE = "../remoto"
+
+    @classmethod
+    def setUpClass(cls):
+        """Monta os dois clones uma vez; cada teste usa uma cópia, com o remoto em caminho relativo."""
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, GIT_ENV)
+        env.start()
+        cls.addClassCleanup(env.stop)
+        cls.model = Path(tmp.name) / "modelo"
+        home = cls.model / "casa"
+        scaffold(home)
+        cls.tasks(home).add("issue", "Agenda", issue=[cls.REF], size=2)
+        cls.save_flow(home, "2026-12-18", [1], ["a"])
+        cls.git(cls.model, "init", "-q", "--bare", "-b", "main", "remoto")
+        cls.git(home, "init", "-q", "-b", "main")
+        cls.git(home, "remote", "add", "origin", cls.REMOTE)
+        cls.git(home, "add", "-A")
+        cls.git(home, "commit", "-qm", "inicio")
+        cls.git(home, "push", "-q", "-u", "origin", "main")
+        shutil.copytree(home, cls.model / "trabalho")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name) / "base"
+        shutil.copytree(self.model, self.base)
+        self.home, self.work, self.remote = (self.base / name for name in ("casa", "trabalho", "remoto"))
+        for item in (patch.dict(os.environ, YABOOK_CONFIG=str(self.base / "config.json")),
+                     patch("tasks_runtime.remote.url", return_value=self.REMOTE)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    @staticmethod
+    def git(directory, *args):
+        return subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True, text=True,
+                              encoding="utf-8").stdout
+
+    @staticmethod
+    def cfg(root):
+        return dict(root=str(root), machine=Path(root).name, repository="org/tarefas")
+
+    @staticmethod
+    def tasks(root):
+        return Tasks(TaskStore(root), TwoMachinesTest.cfg(root))
+
+    def card(self, root):
+        return TaskStore(root).get(self.CARD)
+
+    @staticmethod
+    def save_flow(root, day, prs, commits):
+        atomic_write(root / "metricas" / "fluxo.json", json.dumps(dict(atualizado=day, repos={"org/app": dict(
+            consultado=day, prs=[dict(numero=n, mergeado=day, issues=[]) for n in prs],
+            diretos=[dict(oid=oid, data=day) for oid in commits])}), indent=1))
+
+    def sync(self, root):
+        return commands.sync(root, repository="org/tarefas")
+
+    def conclude(self, root, hour):
+        with patch("tasks_runtime.store.now", return_value="2026-12-21T%s:00-03:00" % hour):
+            issueflow.advance(TaskStore(root), self.cfg(root), self.REF, "integrado", pr="#42", relatorio="Entregue.",
+                              automatic=True)
+
+    def test_both_machines_conclude_the_same_card(self):
+        self.tasks(self.work).add("issue", "Outra", issue=["org/app#13"], coluna="concluido")  # muda a posição calculada
+        self.tasks(self.work).edit(self.CARD, append="Correção feita no trabalho.")
+        self.conclude(self.work, "14:21")
+        self.tasks(self.work).edit(self.CARD, dict(proximo_passo="Atualizar o plugin"))
+        self.save_flow(self.work, "2026-12-21", [1, 2, 3], ["a", "b"])
+        self.sync(self.work)
+        self.conclude(self.home, "15:29")
+        self.save_flow(self.home, "2026-12-20", [1, 2, 4], ["a", "c"])
+        self.git(self.home, "add", "-A")
+        self.git(self.home, "commit", "-qm", "conclusão em casa")  # commits acumulados de tentativas anteriores
+        self.tasks(self.home).edit(self.CARD, append="Conferido em casa.")
+        self.sync(self.home)
+        self.git(self.work, "pull", "-q", "--ff-only")
+        merged = self.card(self.home)
+        self.assertEqual(merged, self.card(self.work))
+        self.assertEqual((merged["data"]["coluna"], merged["data"]["proximo_passo"], merged["data"]["relatorio_conclusao"]),
+                         ("concluido", "Atualizar o plugin", "Entregue."))
+        for text in ("Correção feita no trabalho.", "Conferido em casa."):
+            self.assertEqual(merged["body"].count(text), 1)
+        repo = flow.load(self.work)["repos"]["org/app"]
+        self.assertEqual([row["numero"] for row in repo["prs"]], [1, 2, 3, 4])
+        self.assertEqual(sorted(row["oid"] for row in repo["diretos"]), ["a", "b", "c"])
+        self.assertEqual(repo["consultado"], "2026-12-20")  # a próxima busca cobre o que só um lado consultou
+
+    def test_same_field_with_different_values_waits_for_the_person(self):
+        self.tasks(self.work).edit(self.CARD, dict(proximo_passo="Publicar"))
+        self.sync(self.work)
+        self.tasks(self.home).edit(self.CARD, dict(proximo_passo="Testar"))
+        name = "tarefas/%s.md" % self.CARD
+        with self.assertRaises(commands.SyncConflict) as raised:
+            self.sync(self.home)
+        self.assertEqual((raised.exception.code, raised.exception.files), ("conflito", [name]))
+        self.assertIn(name, str(raised.exception))
+        self.assertNotIn("Testar", str(raised.exception))
+        self.assertEqual(self.card(self.home)["data"]["proximo_passo"], "Testar")
+        self.assertIn("Publicar", self.git(self.home, "show", "origin/main:" + name))
+        self.assertFalse((self.home / ".git" / "rebase-merge").exists())
+
+    def reconcile(self, root):
+        hook.write_json(hook.config_path(), dict(tasks=self.cfg(root)))
+        for name in ("merge-check", "cards-check"):
+            (root / "local" / name).unlink(missing_ok=True)
+        pr = dict(number=42, url="https://github.com/org/app/pull/42", title="Agenda", body="", mergedAt="2999-01-01T00:00:00Z")
+        facts = {self.REF: dict(merged=pr)}
+        with patch.object(issueflow, "_facts", side_effect=lambda refs: facts) as asked, \
+                patch.object(sync_worker, "launch"), patch.object(hook, "tasks_missing_cards") as cards, \
+                patch.object(flow, "refresh") as refresh:
+            hook.tasks_reconcile_merges()
+        return asked.called, cards.called, refresh.called
+
+    def test_late_machine_only_checks_after_receiving(self):
+        self.conclude(self.work, "14:21")
+        self.sync(self.work)
+        before = self.card(self.home)
+        away = self.remote.rename(self.base / "fora")
+        self.assertEqual(self.reconcile(self.home), (False, False, False))  # sem rede, nada é gravado
+        self.assertEqual(self.card(self.home), before)
+        away.rename(self.remote)
+        self.assertEqual(self.reconcile(self.home), (False, True, True))  # o card já chegou concluído
+        self.assertEqual(self.card(self.home), self.card(self.work))
+        self.assertEqual(self.git(self.home, "status", "--porcelain", "-b").strip(), "## main...origin/main")
