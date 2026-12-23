@@ -19,6 +19,7 @@ DIRECT = 8  # correspondências diretas que disputam a ordem
 SUBJECT_POOL = 16  # com nome técnico na consulta, candidatos ao assunto do restante da frase
 SUBJECT_MIN = 4  # nota mínima do restante da frase para ocupar a vaga do assunto
 SHORT_WORDS = 12  # mensagem curta pode depender do contexto recente
+EXPLAINED_WORDS = 8  # palavras por registro no motivo gravado no log
 CLUE_MIN = 4  # força abaixo da qual pistas de mensagem curta não valem sem o contexto
 
 
@@ -67,6 +68,39 @@ def quality(entry, query, informative=False):
     return score
 
 
+def matched_words(entry, query):
+    """Palavras da consulta que estão nos campos que dão nota ao registro (título, gatilhos e conteúdo)."""
+    import re
+    from .search import STOPWORDS, fold, identifiers
+    values = [entry.get(field) for field in (*STRONG_FIELDS, "content", "application")]
+    body = fold(" ".join(" ".join(map(str, v)) if isinstance(v, list) else str(v or "") for v in values))
+    names = [name for name in map(fold, identifiers(query)) if name in body]
+    terms = [fold(t) for t in re.findall(r"[\w-]+", query) if t.casefold() not in STOPWORDS]
+    return list(dict.fromkeys(names + [t for t in terms if re.search(r"\b" + re.escape(t) + r"\b", body)]))
+
+
+def explained(direct, by_key, query, by_score, order, items, fresh, sent, muted):
+    """Motivo de cada entrega ou recusa, para o log local (#925): nota, palavras que casaram e a etapa que decidiu."""
+    scores = {}
+    for score, _, identifier in direct:
+        scores[identifier] = max(score, scores.get(identifier, 0))
+    found, fresh = {key(e) for e in items}, {key(e) for e in fresh}
+    rows = []
+    for identifier in dict.fromkeys([*sorted(scores, key=lambda i: -scores[i]), *(key(e) for e in items)]):
+        entry = by_key.get(identifier)
+        if not entry or entry["collection"] != "records": continue
+        if identifier in found:
+            if identifier not in fresh: reason = "ja_entregue"
+            elif identifier not in sent: reason = "orcamento"
+            else:  # pela nota; pelo assunto que casou; ou vizinho de um registro escolhido
+                reason = "entregue" if identifier in by_score else "assunto" if identifier in order else "relacao"
+        else:
+            reason = "perfil" if kind(entry) == "profile" else "piso" if muted else "corte"
+        rows.append(dict(id=entry["id"], nota=round(scores.get(identifier, quality(entry, query)), 2),
+                         palavras=matched_words(entry, query)[:EXPLAINED_WORDS], motivo=reason))
+    return rows
+
+
 def other_projects(vault, query, includes, limit, model=None):
     """Registros próprios fora dos escopos da sessão que casam fortemente com a consulta."""
     from .core import scoped
@@ -83,11 +117,12 @@ def other_projects(vault, query, includes, limit, model=None):
 
 
 def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence=False, model=None, delivered=None,
-             excerpt=None, other=0, floor=0, authority=0.0, usage=None):
+             excerpt=None, other=0, floor=0, authority=0.0, usage=None, explain=False):
     """excerpt limita content/application por item (pistas do hook); show/retrieve aprofundam.
     other: quantos registros de outros projetos podem entrar, marcados com a origem.
     floor: força mínima (melhor nota sem letra solta nem número curto); abaixo dela nada é entregue.
     O resultado traz essa força em `strength`, para o hook decidir se busca com o contexto recente.
+    explain: acrescenta `explanation`, o motivo por registro, fora do orçamento; é para o log, não para o agente.
     authority/usage: peso do multiplicador de autoridade e dias de uso por id (#599); peso 0 é neutro."""
     if not 512 <= budget <= 100000: raise ValueError("Orçamento inválido")
     if evidence and not experiences: raise ValueError("Evidências exigem nível de experiência")
@@ -142,6 +177,7 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
         best = max((score for score, _, _ in direct), default=0)
     for score, _, identifier in sorted(direct, key=lambda item: (-item[0], item[1])):
         if not muted and score >= best * WEAK_SHARE: add(identifier)
+    by_score = set(order)
     # O nome de um fonte soma muito na nota e o corte relativo escondia o assunto do resto da frase:
     # a melhor correspondência do restante, se relevante, fica logo após a primeira.
     if names and not muted:
@@ -214,13 +250,17 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
     level = "evidence" if evidence else "knowledge"
     fresh = [e for e in items if not covered(delivered, e, "index" if e["collection"] == "groups" else level)]
     # A consulta volta resumida: o prompt inteiro (ex.: texto colado) estourava o orçamento.
-    return bounded(dict(revision=digest(vault.snapshot()), query=clip(query, QUERY_CHARS),
-                        degraded=topics["degraded"] or knowledge["degraded"], strength=strength,
-                        already_delivered=len(items) - len(fresh),
-                        # Conhecimento ocupa o orçamento antes do índice de assuntos.
-                        knowledge=[content(e) for e in fresh if e["collection"] in ("records", "entities")],
-                        topics=compact((e for e in fresh if e["collection"] == "groups"), summary=200),
-                        experiences=[content(e) for e in fresh if e["collection"] == "episodes" and experiences]), budget)
+    result = bounded(dict(revision=digest(vault.snapshot()), query=clip(query, QUERY_CHARS),
+                          degraded=topics["degraded"] or knowledge["degraded"], strength=strength,
+                          already_delivered=len(items) - len(fresh),
+                          # Conhecimento ocupa o orçamento antes do índice de assuntos.
+                          knowledge=[content(e) for e in fresh if e["collection"] in ("records", "entities")],
+                          topics=compact((e for e in fresh if e["collection"] == "groups"), summary=200),
+                          experiences=[content(e) for e in fresh if e["collection"] == "episodes" and experiences]), budget)
+    if explain:
+        sent = {e.get("source", "own") + ":" + e["id"] for e in result["knowledge"]}
+        result["explanation"] = explained(direct, by_key, query, by_score, order, items, fresh, sent, muted)
+    return result
 
 
 def with_recent(prompt, result, recent, again):

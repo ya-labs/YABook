@@ -233,6 +233,25 @@ class RelevanceTest(unittest.TestCase):
         self.assertEqual(found["knowledge"][0]["id"], "ETAPAS")
         self.assertGreaterEqual(found["strength"], 4)
 
+    def test_explains_why_each_record_was_delivered_or_refused(self):
+        self.add_file_and_subject()
+        options = dict(includes=[["Org", "App"]], budget=3500, excerpt=300, floor=3)
+        plain = retrieve(self.v, "rel123x.p fontes antigas", **options)
+        self.assertNotIn("explanation", plain)
+        result = retrieve(self.v, "rel123x.p fontes antigas", explain=True, **options)
+        rows = {row["id"]: row for row in result.pop("explanation")}
+        self.assertEqual(result, plain)  # explicar não muda a entrega
+        self.assertEqual((rows["FONTE"]["motivo"], rows["FONTE"]["palavras"][0]), ("entregue", "rel123x.p"))
+        self.assertEqual((rows["RUIDO"]["motivo"], rows["RUIDO"]["palavras"]), ("corte", ["fontes", "antigas"]))
+        self.assertLess(rows["RUIDO"]["nota"], rows["FONTE"]["nota"])
+        muted = retrieve(self.v, "rel123x.p fontes antigas", explain=True, **dict(options, floor=999))["explanation"]
+        self.assertEqual({row["motivo"] for row in muted}, {"piso"})
+        again = retrieve(self.v, "rel123x.p fontes antigas", explain=True,
+                         delivered={"own:FONTE@1": {"knowledge"}}, **options)
+        self.assertIn(("FONTE", "ja_entregue"), [(row["id"], row["motivo"]) for row in again["explanation"]])
+        subject = retrieve(self.v, "download rel123x.p e rel123d.p do repositório de fontes", explain=True, **options)
+        self.assertIn(("ASSUNTO", "assunto"), [(row["id"], row["motivo"]) for row in subject["explanation"]])
+
     def test_short_message_uses_recent_context_by_strength(self):
         from memory_runtime.retrieval import with_recent
         weak = dict(strength=3, knowledge=[dict(id="A"), dict(id="B"), dict(id="C")], already_delivered=0)

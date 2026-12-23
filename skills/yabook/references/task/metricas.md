@@ -59,7 +59,9 @@ memória:
   somado desses registros de todas as máquinas, e quantos turnos ficaram sem dado.
 - `custo_ms`: custo do próprio cálculo.
 
-O log bruto (`hook-stats.jsonl`) continua só na máquina.
+O log bruto (`hook-stats.jsonl`) continua só na máquina. Em cada busca da memória
+ele traz a `nota` e, por registro, as `palavras` que casaram e o `motivo` da
+entrega ou da recusa.
 
 `yabook metricas` e a aba Métricas também mostram as issues concluídas no
 período (último movimento para Concluído), calculadas na leitura a partir dos

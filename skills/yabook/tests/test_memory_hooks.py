@@ -224,6 +224,21 @@ class HooksTest(unittest.TestCase):
         self.assertIn("Pistas fracas", context)
         self.assertNotIn("strength", context)
 
+    def test_log_shows_score_and_matched_words_and_the_agent_does_not(self):
+        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
+        reasons = [dict(id="a1", nota=5, palavras=["checklist"], motivo="entregue"),
+                   dict(id="a2", nota=1, palavras=["chega"], motivo="corte")]
+        found = dict(knowledge=[{"id": "a1", "revision": 1}], topics=[], already_delivered=0, strength=5, explanation=reasons)
+        with patch("memory_runtime.retrieval.retrieve", return_value=found) as retrieve:
+            output = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="o checklist não chega no supervisor"))
+        self.assertTrue(retrieve.call_args.kwargs["explain"])
+        self.assertNotIn("explanation", output["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("a2", output["hookSpecificOutput"]["additionalContext"])
+        stats = (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8")
+        row = next(r for r in map(json.loads, stats.splitlines()) if r["event"] == "UserPromptSubmit")
+        self.assertEqual((row["nota"], row["registros"]), (5, reasons))
+        self.assertNotIn("supervisor", stats)  # palavra que não casou continua fora do log
+
     def test_short_continuation_skips_memory_lookup(self):
         self.assertFalse(hook.needs_memory("pode implementar"))
         self.assertFalse(hook.needs_memory("certo, prossiga"))
