@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from stdio_utf8 import utf8_stdio
+from tasks_runtime import indicators, init as task_init
 from tasks_runtime.reviews import TRIGGER
+from tasks_runtime.store import TaskStore
 
 INITIAL_MARKER = (390, "2026-12-03")
+CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
 METRICS_SCRIPT = Path(__file__).with_name("yabook_metricas.py")
 
 FRICTION_GUIDANCE = {
@@ -100,7 +105,40 @@ def _format_metrics(data):
     ]
 
 
-def render_draft(repo, marker, prs, data, today, elapsed_seconds):
+def _outcome(key, item):
+    """Valor observado e resultado de uma entrega ou de um conjunto."""
+    if item["resultado"] == "em medição":
+        return f"em medição até {item['pronto_em']:%d/%m}"
+    return f"{indicators.text(key, item['atual'])}: {item['resultado']}"
+
+
+def _indicator_lines(measured):
+    """Resumo por indicador: o conjunto das entregas, quem ficou sem e quais indicadores não ajudam."""
+    if measured is None:
+        return ["Tasks indisponível nesta máquina: nenhum indicador foi medido."]
+    deliveries, groups = measured["entregas"], measured["conjuntos"]
+    lines = ["Partida: 7 dias antes do primeiro merge. Atual: 7 dias depois do último ou, se for recente, os últimos 7 completos. "
+             "O número é do conjunto; não atribua a mudança a uma entrega só.", ""]
+    if groups:
+        lines += ["| Indicador | Entregas | Partida | Meta | Atual e resultado |", "|---|---|---|---|---|"]
+        for key, item in sorted(groups.items(), key=lambda pair: -len(pair[1]["prs"])):
+            lines.append(f"| {indicators.CATALOG[key].nome} (`{key}`) | {len(item['prs'])}: "
+                         + ", ".join(f"#{number}" for number in item["prs"])
+                         + f" | {indicators.text(key, item['partida'])} | {indicators.CATALOG[key].meta} | {_outcome(key, item)} |")
+        lines.append("")
+    without = Counter(item["motivo"] for item in deliveries.values() if not item["indicador"])
+    lines.append(f"- Sem indicador: {sum(without.values())} de {len(deliveries)} entregas"
+                 + (" (" + ", ".join(f"{reason}: {count}" for reason, count in without.most_common()) + ")" if without else "") + ".")
+    results = {key: {deliveries[number]["resultado"] for number in item["prs"]} - {"em medição"} for key, item in groups.items()}
+    for label, expected in (("Nunca mudaram", "igual"), ("Sem dado", "sem dado")):
+        names = [f"`{key}`" for key, found in results.items() if found == {expected}]
+        lines.append(f"- {label}: {', '.join(names) or 'nenhum'}.")
+    lines.append(f"- Fora de uso no período: {', '.join(f'`{key}`' for key in indicators.CATALOG if key not in groups) or 'nenhum'}.")
+    lines.append("- Preencher na revisão: quais indicadores ajudaram a decidir e quais devem sair ou ser trocados.")
+    return lines
+
+
+def render_draft(repo, marker, prs, data, today, elapsed_seconds, measured=None):
     last = prs[-1] if prs else None
     end_pr = int(last["number"]) if last else marker[0]
     end_date = last["mergedAt"][:10] if last else marker[1]
@@ -144,12 +182,18 @@ def render_draft(repo, marker, prs, data, today, elapsed_seconds):
             lines.append(f"- `{row['nome']}`: {row['total']} bloqueios; {release_count} liberados depois.")
     else:
         lines.append("Nenhuma regra de bloqueio agregada no período; o hook não registra texto de prompt nem conteúdo de contratos observados.")
+    lines += ["", "## Indicadores", ""] + _indicator_lines(measured)
     lines += ["", "## Melhorias avaliadas", "",
               "| Entrega (issue fechada pelo PR) | Efeito pretendido | Observado | Avaliação |", "|---|---|---|---|"]
     if prs:
         for pr in prs:
             refs = ", ".join(f"[{ref}](https://github.com/{ref.replace('#', '/issues/')})" for ref in _issue_refs(pr)) or "sem issue"
-            lines.append(f"| PR #{pr['number']} — {refs} | Conferir a métrica `Como medir` da issue | Preencher com a fonte e o valor observado | `sem dados` até revisão humana |")
+            item = ((measured or {}).get("entregas") or {}).get(pr["number"]) or {}
+            key = item.get("indicador")
+            wanted = (f"{indicators.CATALOG[key].nome}: {indicators.CATALOG[key].meta} a partir de {indicators.text(key, item['partida'])}"
+                      if key else f"Sem indicador ({item.get('motivo', 'não medido')})")
+            observed = _outcome(key, item) if key else "Preencher com a fonte e o valor observado"
+            lines.append(f"| PR #{pr['number']} — {refs} | {wanted} | {observed} | `sem dados` até revisão humana |")
     else:
         lines.append("| Sem novas entregas | — | — | — |")
     lines += ["", "## Propostas", "",
@@ -164,7 +208,26 @@ def render_draft(repo, marker, prs, data, today, elapsed_seconds):
     return "\n".join(lines)
 
 
-def generate(repo, folder, *, config=None, today=None, runner=_run, save=True):
+def _open_store(config):
+    root = (task_init.read_config(config or CONFIG).get("tasks") or {}).get("root")
+    return TaskStore(root) if root else None
+
+
+def _measure(store, repo, prs, today, runner):
+    """Indicadores das entregas; None sem o Tasks. Sem a lista de defeitos, ninguém é tratado como defeito."""
+    if store is None or not prs:
+        return None if store is None else dict(entregas={}, conjuntos={})
+    try:
+        found = json.loads(runner(["gh", "issue", "list", "--repo", repo, "--state", "closed", "--label", "bug",
+                                   "--search", "closed:>=" + prs[0]["mergedAt"][:10], "--json", "number", "--limit", "1000"]))
+        bugs = [f"{repo}#{item['number']}" for item in found]
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        bugs = []
+    rows = [dict(numero=pr["number"], dia=pr["mergedAt"][:10], issues=_issue_refs(pr)) for pr in prs]
+    return indicators.report(store, rows, bugs, today)
+
+
+def generate(repo, folder, *, config=None, today=None, runner=_run, save=True, store=None):
     started = time.monotonic()
     today = today or date.today()
     marker = previous_marker(folder)
@@ -189,8 +252,9 @@ def generate(repo, folder, *, config=None, today=None, runner=_run, save=True):
             data = {}
     except (RuntimeError, ValueError, OSError):
         data = {}
+    measured = _measure(store, repo, prs, today, runner)
     elapsed = time.monotonic() - started
-    draft = render_draft(repo, marker, prs, data, today, elapsed)
+    draft = render_draft(repo, marker, prs, data, today, elapsed, measured)
     if not save:
         return draft
     output = Path(folder) / (today.isoformat() + "-retro-rascunho.md")
@@ -211,7 +275,7 @@ def main(argv=None):
     try:
         repo = args.repo or _run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], cwd=args.repo_dir).strip()
         output = generate(repo, args.repo_dir / "produto" / "revisoes", config=args.config,
-                          save=args.gravar_rascunho)
+                          save=args.gravar_rascunho, store=_open_store(args.config))
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Erro ao preparar o rascunho: {exc}", file=sys.stderr)
         return 1

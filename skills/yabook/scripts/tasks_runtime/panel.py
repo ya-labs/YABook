@@ -93,7 +93,6 @@ def build(rows):
     memory, learning, modes, triggers = Counter(), Counter(), Counter(), Counter()
     hook_events, errors, blocks, released = Counter(), Counter(), Counter(), Counter()
     frictions = Counter()
-    issues = Counter()
     cleanup = Counter()
     issue_size_sync = {}
     latency, context, reply = {}, Counter(), dict(n=0, mediana=0.0, p90=0.0)
@@ -149,7 +148,6 @@ def build(rows):
         _sum(blocks, hook.get("bloqueios"))
         _sum(released, hook.get("liberados"))
         _sum(frictions, hook.get("atritos"))
-        _sum(issues, hook.get("issues"))
         for source, statuses in (hook.get("issue_size_sync") or {}).items():
             _sum(issue_size_sync.setdefault(source, Counter()), statuses)
         for name, values in (hook.get("latencia_ms") or {}).items():
@@ -219,8 +217,6 @@ def build(rows):
                                    if hook_events["UserPromptSubmit"] else None,
                                    agente_pct=_rate(frictions["autocorrecao"],
                                                     frictions["correcao"] + frictions["autocorrecao"])),
-                    issues=dict(com_medir=issues["com_medir"], sem_medir=issues["sem_medir"], correcao=issues["correcao"],
-                                taxa_medir=_rate(issues["com_medir"], issues["com_medir"] + issues["sem_medir"])),
                     issue_size_sync={source: dict(statuses) for source, statuses in sorted(issue_size_sync.items())},
                     latencia_ms={name: dict(n=v["n"], p50=round(v["p50"] / v["n"], 1), p95=round(v["p95"] / v["n"], 1))
                                  for name, v in sorted(latency.items()) if v["n"]},
@@ -325,8 +321,6 @@ def render(panel):
         f"({'—' if plugin['correcoes']['reincidencia_pct'] is None else str(round(plugin['correcoes']['reincidencia_pct'] * 100)) + '%'}).",
         f"- Reflexão em correções: {plugin['correcoes']['reflexoes']}/{plugin['correcoes']['pessoa']} turnos com causa e ajuste "
         f"({'—' if plugin['correcoes']['reflexao_pct'] is None else str(round(plugin['correcoes']['reflexao_pct'] * 100)) + '%'}).",
-        f"- Issues criadas: {plugin['issues']['com_medir']} com Como medir, {plugin['issues']['sem_medir']} sem, "
-        f"{plugin['issues']['correcao']} correções.",
         f"- Sincronização de Size por caminho: {_issue_size_sync_line(plugin.get('issue_size_sync') or {})}.",
         f"- Contexto injetado: {_number(plugin['contexto_tokens'])} tokens estimados ({_items(plugin['contexto'])}).",
         "",

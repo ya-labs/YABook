@@ -927,34 +927,6 @@ def issue_size(ref):
     return next((size for node in (issue_project_items(ref) or []) if (size := item_size(node))), None)
 
 
-def issue_create_measure(command, cwd):
-    """Labels e presença de ## Como medir num `gh issue create`; None se não der para ler o corpo."""
-    from .description import measure_missing
-    try:
-        gh = next(index for index, part in enumerate(command) if Path(part).name in ("gh", "gh.exe"))
-        issue = command.index("issue", gh + 1)
-    except (StopIteration, ValueError):
-        return None
-    if command[issue:issue + 2] != ["issue", "create"]:
-        return None
-    labels, body, args = [], None, iter(command[issue + 2:])
-    for part in args:
-        flag, _, inline = part.partition("=") if part.startswith("--") else (part, "", "")
-        if flag in ("--label", "-l"):
-            labels += [label.strip().casefold() for label in (inline or next(args, "")).split(",") if label.strip()]
-        elif flag in ("--body-file", "-F"):
-            name = inline or next(args, "")
-            path = Path(name) if Path(name).is_absolute() else Path(cwd) / name
-            if name == "-" or not path.is_file():
-                return None
-            body = path.read_text(encoding="utf-8", errors="replace")
-        elif flag in ("--body", "-b"):
-            body = inline or next(args, "")
-    if body is None:
-        return None
-    return dict(correcao="bug" in labels, medir=not measure_missing(body))
-
-
 def sync_size(store, cfg, ref, size=None, *, cache=None):
     """Copia o `Size` da issue para a tarefa; tamanho marcado pela pessoa prevalece."""
     task = find(store, ref, cache=cache)

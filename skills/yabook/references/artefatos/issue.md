@@ -29,12 +29,9 @@ referências conforme a autorização ativa, sem criar vínculo fictício.
 Escreva o corpo com o mínimo de
 [Conteúdo de issue e PR](contratos.md#conteúdo-de-issue-e-pr), em formato livre.
 
-Inclua `Como medir` quando um indicador automático puder orientar uma decisão.
-Registre o indicador, a decisão que ele orienta e a fonte dos dados. Se a fonte
-ainda não coletar esse dado, inclua a coleta no escopo e nos critérios de aceite.
-Quando os critérios de aceite bastarem para validar a entrega e não houver uma
-decisão que dependa de indicador, omita a seção. Filha de épico ou de
-planejamento com decisão pendente de uso costuma ter indicador.
+Não escreva métrica no corpo: a retro mede cada entrega por um indicador de lista
+pronta, escolhido pelo assunto do card. Quem planeja pode trocá-lo com
+`task edit @n --indicador <id>`; as opções estão em `task edit --help`.
 
 ## Saída de `$yabook issue`
 

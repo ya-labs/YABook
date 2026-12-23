@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tasks_runtime import epic_context, init as task_init
 from tasks_runtime.description import TITLE_RULE, description_help, description_model
+from tasks_runtime.indicators import CATALOG, NONE as NO_INDICATOR
 from tasks_runtime.store import TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
@@ -27,8 +28,6 @@ def open_store(config_path):
 
 def new_issue(args, store, cfg, issueflow):
     from tasks_runtime import issue_new
-    from tasks_runtime.description import measure_missing
-    from yabook_hook import record_stats
     if args.fase or args.pr or args.criar or args.size_da_issue:
         raise ValueError("Use issue criar sem --fase, --pr, --criar nem --size-da-issue")
     try:
@@ -36,13 +35,10 @@ def new_issue(args, store, cfg, issueflow):
     except (OSError, UnicodeDecodeError) as error:
         raise ValueError("Não foi possível ler o arquivo de --corpo: " + args.corpo) from error
     labels = [label.strip() for value in args.label for label in value.split(",") if label.strip()]
-    result = issue_new.create(store, cfg, args.repo_dir, title=args.titulo, body=body, labels=labels, size=args.size,
-                              parent=args.pai, task=args.tarefa, repo=args.repo, project=args.projeto, status=args.status,
-                              assignee=args.responsavel, ref=args.ref,
-                              register=lambda _store, _cfg, ref: register_issue_with_size_retry(args, store, cfg, issueflow, ref))
-    if body:  # mesma contagem que o hook faz em gh issue create
-        record_stats("IssueCriada", 0, result="ok", correcao="bug" in labels, medir=not measure_missing(body))
-    return result
+    return issue_new.create(store, cfg, args.repo_dir, title=args.titulo, body=body, labels=labels, size=args.size,
+                            parent=args.pai, task=args.tarefa, repo=args.repo, project=args.projeto, status=args.status,
+                            assignee=args.responsavel, ref=args.ref,
+                            register=lambda _store, _cfg, ref: register_issue_with_size_retry(args, store, cfg, issueflow, ref))
 
 
 def register_issue_with_size_retry(args, store, cfg, issueflow, ref):
@@ -246,6 +242,10 @@ def build_parser():
         command.add_argument("--pai", help="Id do épico ou da história acima")
         command.add_argument("--assunto", help="Assunto cadastrado (task assunto list); sem ele, segue o do pai"
                              + ("" if command is add else ". --unset assunto volta a seguir o pai"))
+        command.add_argument("--indicador", choices=[*CATALOG, NO_INDICATOR],
+                             help="Troca o indicador que o assunto daria à entrega na retro: "
+                             + "; ".join(f"{key} = {item.nome}" for key, item in CATALOG.items()).replace("%", "%%")
+                             + f"; {NO_INDICATOR} dispensa" + ("" if command is add else ". --unset indicador volta à regra"))
         command.add_argument("--pessoal", choices=["sim", "nao"], help="Sem a opção, vem calculado; --unset pessoal volta ao cálculo")
     add.add_argument("--body", default="")
     annotations = sub.add_parser("anotacao", help="Cria, edita ou exclui uma anotação numerada")
@@ -413,7 +413,7 @@ def build_parser():
     return parser
 
 
-FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "indicador", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
 
 
 def fields(args, existing=None):
