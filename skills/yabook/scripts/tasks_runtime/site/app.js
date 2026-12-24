@@ -3785,10 +3785,15 @@ const VIEWS = {
   },
   semana: {
     titulo: "Semana",
-    descricao: "Limites de uso, metas de cada dia e atividade da semana.",
+    descricao: "Limites de uso, atividade e rotinas da semana.",
     icone: "semana",
     async render(estado) {
-      if (!SNAPSHOT && pref("semana.aba", "limites") !== "atividade") {
+      const tab = SNAPSHOT ? "atividade" : pref("semana.aba", "limites");  // a cópia estática só leva a atividade
+      if (tab === "rotinas") {
+        const day = app.rotinas || estado.hoje;
+        return h("section", { class: "rotinas" }, weekTabs("rotinas"), weekRoutines(await api("/api/rotinas?data=" + day), day));
+      }
+      if (tab !== "atividade") {
         const first = app.plano || estado.hoje;  // período próprio: abre em hoje e não muda o da Atividade
         return h("section", {}, weekTabs("limites"), weekLimits(await api("/api/plano?data=" + first), first));
       }
@@ -4651,7 +4656,7 @@ function weekTabs(current) {
   const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
     onclick: () => { setPref("semana.aba", key); render(); } }, name);
   return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas da semana" },
-    tab("limites", "Limites"), tab("atividade", "Atividade"));
+    tab("limites", "Limites"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
 }
 
 function percent(value) {
@@ -4822,6 +4827,169 @@ function weekLimits(plan, ref) {
     h("div", { class: "plano-linha", style: `--dias:${plan.dias.length}` }, plan.dias.map((day) => limitDay(day, plan.hoje))),
     h("p", { class: "plano-marcas" }, `Concluídos nos últimos ${done.dias} dias: ${done.do_plano} do plano e ${done.fora_do_plano} fora do plano. As metas são uma referência e nada trava.`),
     accountsPanel(plan.contas)];
+}
+
+// Aba Rotinas (#926): hoje, semana e o que ainda não funciona. Só mostra e registra; nada é agendado aqui.
+const ROUTINE_DAYS = { seg: "segunda", ter: "terça", qua: "quarta", qui: "quinta", sex: "sexta", sab: "sábado", dom: "domingo" };
+const ROUTINE_STATES = { vai: ["→", "Vai rodar"], agora: ["→", "No horário"], rodou: ["✓", "Rodou"], falhou: ["✕", "Falhou"], sem_registro: ["!", "Sem registro"] };
+
+function routineRule(item) {
+  const rule = item.quando;
+  if (!rule) return "Horário a definir";
+  if (rule === "entregas") return "Por quantidade de entregas";
+  if (rule === "sem-dia") return "Sem dia fixo";
+  const [days, time] = rule.split(" ");
+  const names = days === "todo-dia" ? "Todo dia" : days === "seg,ter,qua,qui,sex" ? "Segunda a sexta"
+    : days.split(",").map((day) => ROUTINE_DAYS[day]).join(", ").replace(/^./, (letter) => letter.toUpperCase());
+  if (!time) return names;
+  const [from, to] = time.split("-");
+  return `${names}, ${to ? `das ${shortHour(from)} às ${shortHour(to)}` : `às ${shortHour(from)}`}`;
+}
+
+function routineTag(item) {
+  const days = item.quando.split(" ")[0];
+  const [kind, name] = !days ? ["definir", "horário a definir"] : days === "entregas" ? ["entregas", "por entregas"] : days === "sem-dia" ? ["so", "só neste dia"]
+    : days === "todo-dia" || days === "seg,ter,qua,qui,sex" ? ["diaria", "diária"] : ["semanal", "semanal"];
+  return h("span", { class: "selo neutro rotina-tipo", "data-tipo": kind }, name);
+}
+
+function routineState(state) {
+  const [mark, name] = ROUTINE_STATES[state];
+  return h("span", { class: "rotina-estado", "data-estado": state }, h("b", { "aria-hidden": "true" }, mark), name);
+}
+
+function routineMoment(value) {
+  const [date, time] = value.split(" ");
+  const distance = daysUntil(date);
+  const day = { "-1": "ontem", 0: "hoje", 1: "amanhã" }[distance] || `${longDay(date)}, ${fmtDate(date)}`;
+  return day + (time && time !== "00:00" ? ", às " + shortHour(time) : "");
+}
+
+function routineCounter(item) {
+  if (!item.contador) return "Ainda sem revisão gravada para contar";
+  const { entregas, dias, minimo_entregas: deliveries, minimo_dias: days, pronta } = item.contador;
+  const count = `${entregas} de ${deliveries} entregas`;
+  if (pronta) return `${count}. Pronta para rodar`;
+  const missing = [entregas < deliveries ? `${deliveries - entregas} entrega(s)` : "", dias < days ? `${days - dias} dia(s)` : ""].filter(Boolean);
+  return `${count}. Falta: ${missing.join(" e ")}`;
+}
+
+function routineNext(item) {
+  if (item.situacao !== "ativa") return item.situacao === "proposta" ? "Depois de aprovada" : "Depois de ligada";
+  if (item.quando === "entregas") return routineCounter(item);
+  return item.proxima ? routineMoment(item.proxima) : "Sem data marcada";
+}
+
+function routineName(item) {
+  return h("button", { class: "link rotina-nome", type: "button", "data-focus": "rotina-" + item.id, title: "Ver o histórico", onclick: () => openRoutine(item) }, item.nome);
+}
+
+function routineCards(run) {
+  return run.tarefas.length ? h("span", { class: "rotina-cards" }, "Cards: ", run.tarefas.map((task, index) => [index ? ", " : null,
+    h("button", { class: "link", type: "button", title: task.titulo, onclick: () => { closePreview(); openTask(task.id); } }, task.numero ? `@${task.numero}` : task.titulo)])) : null;
+}
+
+function routineDocument(run) {
+  if (run.confidencial) {
+    if (!run.disponivel) return h("span", { class: "vazio" }, run.nesta_maquina ? "Original confidencial não encontrado nesta máquina" : `Original confidencial em outra máquina: ${run.maquina}`);
+    return h("button", { class: "link", type: "button", onclick: () => openRoutineOriginal(run) }, "Abrir o original, só nesta máquina");
+  }
+  const url = taskLinkUrl(run.documento);
+  return url ? h("a", { href: url.href, target: "_blank", rel: "noopener noreferrer" }, "Abrir o documento") : null;
+}
+
+async function openRoutineOriginal(run) {
+  try {
+    const response = await fetch("/api/rotinas/documento?vez=" + encodeURIComponent(run.id), { headers: { "X-YABook-Token": TOKEN } });
+    if (!response.ok) throw new Error((await response.json()).error);
+    const name = decodeURIComponent((response.headers.get("Content-Disposition") || "").split("UTF-8''")[1] || "documento");
+    const blob = await response.blob();
+    openPreview([{ nome: name, tamanho: blob.size, nota: "só nesta máquina", load: async () => blob }], 0);
+  } catch (error) { announce("Não foi possível abrir o documento: " + error.message); }
+}
+
+async function decideRoutine(run, button) {
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/rotinas", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ vez: run.id }) });
+    if (!response.ok) throw new Error((await response.json()).error || response.statusText);
+    announce("Marcada como decidida");
+    render();
+  } catch (error) { button.disabled = false; announce("Não foi possível marcar: " + error.message); }
+}
+
+// Histórico, cards que nasceram e quantas vezes a rotina deu em alguma coisa.
+function openRoutine(item) {
+  closePreview();
+  const close = h("button", { type: "button", class: "botao pequeno", "aria-label": "Fechar", title: "Fechar (Esc)" }, icon("fechar"));
+  const dialog = h("dialog", { class: "rotina-detalhe", "aria-label": "Rotina: " + item.nome },
+    h("header", {}, h("h2", {}, item.nome), close),
+    h("p", { class: "vazio" }, [routineRule(item), item.onde, item.quem_nome].filter(Boolean).join(" · ")),
+    item.nota ? h("p", {}, item.nota) : null,
+    h("p", {}, h("strong", {}, "Próxima: "), routineNext(item)),
+    item.atrasada ? h("p", { class: "rotina-atraso" }, "Atrasada: sem registro desde " + routineMoment(item.atrasada)) : null,
+    h("p", {}, `${item.vezes} ${item.vezes === 1 ? "vez registrada" : "vezes registradas"}; ${item.geraram} ${item.geraram === 1 ? "gerou" : "geraram"} tarefa ou decisão.`),
+    h("h3", {}, "Histórico"),
+    item.historico.length ? h("ul", {}, item.historico.map((run) => h("li", {},
+      h("div", { class: "rotina-vez" }, h("strong", {}, routineMoment(run.data)), routineState(run.situacao)),
+      h("span", {}, run.resultado),
+      run.pendente ? h("span", {}, "Ficou pendente: " + run.pendente) : null,
+      run.decisao ? h("span", {}, (run.decidida ? "Decidido: " : "Para decidir: ") + run.decisao + (run.resposta ? ` (${run.resposta})` : "")) : null,
+      routineCards(run), routineDocument(run))))
+      : h("p", { class: "vazio" }, "Nenhuma vez registrada."));
+  const state = { dialog };
+  app.visualizador = state;
+  close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", () => { dialog.remove(); if (app.visualizador === state) app.visualizador = null; });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function routineToday(entry, item) {
+  const run = entry.vez;
+  return h("li", { "data-estado": entry.estado }, h("span", { class: "rotina-hora" }, entry.hora ? shortHour(entry.hora) : "—"),
+    h("div", {}, routineName(item),
+      run ? [h("span", { class: "rotina-trouxe" }, run.resultado), run.pendente ? h("span", { class: "vazio" }, "Ficou pendente: " + run.pendente) : null, routineCards(run), routineDocument(run)]
+        : item.nota ? h("span", { class: "vazio" }, item.nota) : null),
+    routineTag(item), routineState(entry.estado));
+}
+
+function routineGroup(title, rows, hint) {
+  return h("section", {}, h("h3", {}, `${title} (${rows.length})`), h("p", { class: "vazio" }, hint),
+    rows.length ? h("ul", {}, rows.map((item) => h("li", {}, routineName(item), routineTag(item),
+      h("span", { class: "vazio" }, [routineRule(item), item.nota].filter(Boolean).join(". "))))) : null);
+}
+
+function weekRoutines(data, ref) {
+  if (!data.rotinas.length) return emptyState("Nenhuma rotina ainda", "Peça ao agente para criar uma rotina, dizendo o nome e quando ela acontece.");
+  const byId = Object.fromEntries(data.rotinas.map((item) => [item.id, item]));
+  const active = data.rotinas.filter((item) => item.situacao === "ativa");
+  const next = active.filter((item) => item.proxima).sort((a, b) => a.proxima.localeCompare(b.proxima))[0];
+  const late = active.filter((item) => item.atrasada), counted = active.filter((item) => item.quando === "entregas");
+  const undated = active.filter((item) => !item.quando || (item.quando === "sem-dia" && !item.proxima));
+  return [
+    data.decisoes.length ? h("section", { class: "rotinas-decidir" }, h("h2", {}, `Precisa de você (${data.decisoes.length})`),
+      h("ul", {}, data.decisoes.map(({ rotina, vez }) => h("li", {}, h("div", {}, h("strong", {}, vez.decisao),
+        h("span", { class: "vazio" }, routineName(byId[rotina]), " · ", routineMoment(vez.data)), routineCards(vez), routineDocument(vez)),
+        h("button", { class: "botao", type: "button", "data-focus": "decidir-" + vez.id, "aria-label": "Já decidi: " + vez.decisao,
+          onclick: (event) => decideRoutine(vez, event.currentTarget) }, "Já decidi"))))) : null,
+    h("section", {}, h("h2", {}, `Hoje, ${longDay(data.hoje)}, ${fmtDate(data.hoje)}`),
+      data.itens_hoje.length ? h("ul", { class: "rotinas-hoje" }, data.itens_hoje.map((entry) => routineToday(entry, byId[entry.rotina])))
+        : h("p", { class: "rotinas-nada" }, "Nenhuma rotina roda hoje.", next ? h("span", { class: "vazio" }, `Próxima: ${next.nome}, ${routineMoment(next.proxima)}.`) : null),
+      late.length ? h("p", { class: "rotina-atraso" }, "Atrasadas, sem registro: ", late.map((item, index) => [index ? "; " : null, routineName(item), ` desde ${routineMoment(item.atrasada)}`])) : null),
+    h("section", {}, h("h2", {}, "Semana"), dayNav("rotinas", ref, 7, `${fmtDate(data.dias[0].data)} a ${fmtDate(data.dias[6].data)}`),
+      h("div", { class: "plano-linha rotinas-semana", style: "--dias:7" }, data.dias.map((day) =>
+        h("article", { class: "dia-card" + (day.data === data.hoje ? " hoje" : ""), "aria-label": `${longDay(day.data)}, ${fmtDate(day.data)}` },
+          h("div", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
+          day.itens.length ? h("ul", {}, day.itens.map((entry) => h("li", {}, entry.hora ? h("span", { class: "rotina-hora" }, shortHour(entry.hora)) : null,
+            routineName(byId[entry.rotina]), routineTag(byId[entry.rotina]), routineState(entry.estado)))) : h("p", { class: "vazio" }, "Nada roda")))),
+      counted.map((item) => h("p", { class: "rotinas-nada" }, h("span", {}, routineName(item), " ", routineTag(item)), h("span", { class: "vazio" }, "Sem dia: " + routineCounter(item)))),
+      undated.map((item) => h("p", { class: "rotinas-nada" }, routineName(item), h("span", { class: "vazio" }, item.quando ? "Sem dia fixo e sem data marcada" : "Horário a definir")))),
+    h("section", {}, h("h2", {}, "Ainda não funcionam"), h("div", { class: "rotinas-faltam" },
+      routineGroup("Falta ligar", data.rotinas.filter((item) => item.situacao === "desligada"), "Já existem, mas não rodam sozinhas."),
+      routineGroup("Só proposta", data.rotinas.filter((item) => item.situacao === "proposta"), "Ainda são ideia ou desenho.")))];
 }
 
 function shiftDate(iso, days) {
