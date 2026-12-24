@@ -50,6 +50,18 @@ class ImportanceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             importance.mark(self.vault, "usado", "talvez")
 
+    def test_damaged_marks_file_is_not_overwritten(self):
+        importance.mark(self.vault, "usado", "errado")
+        importance.mark(self.vault, "ignorado", "util")
+        path = self.vault.local / importance.FILE
+        damaged = path.read_bytes()[:-3]  # gravação interrompida
+        path.write_bytes(damaged)
+        try:
+            importance.mark(self.vault, "novo", "util")
+        except ValueError:
+            pass  # recusar ou guardar cópia: o que não pode é perder as outras marcas
+        self.assertIn(damaged, [p.read_bytes() for p in self.vault.local.glob("*") if p.is_file()])
+
     def test_cleanup_lists_marked_and_rarely_useful_records(self):
         importance.mark(self.vault, "usado", "desatualizado")
         self.assertEqual(maintenance._feedback(self.vault, self.stats),
