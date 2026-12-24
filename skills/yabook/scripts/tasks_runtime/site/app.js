@@ -1609,9 +1609,13 @@ function taskMemories(detail) {
     }
   } }, "Vincular memória");
   return sideSection("Memórias relacionadas",
-    records.length ? records.map((item) => h("div", { class: "relacao" },
+    records.length ? records.map((item) => h("div", { class: item.disponivel && !item.proposital ? "relacao duas-acoes" : "relacao" },
       item.disponivel ? h("a", { href: "/memoria?id=" + encodeURIComponent(item.id) }, item.titulo)
         : h("span", {}, item.titulo + " · indisponível"),
+      item.disponivel && !item.proposital ? h("button", { type: "button", class: "botao",
+        "aria-label": "Levar à pista " + item.titulo,
+        title: "Vinculada pelo uso. Leve à pista para o agente receber esta tarefa junto com a memória.",
+        onclick: () => write("vincular", item.id) }, "Levar à pista") : null,
       h("button", { type: "button", class: "botao", "aria-label": "Desvincular " + item.titulo,
         onclick: () => write("desvincular", item.id) }, "Desvincular")))
       : h("p", { class: "vazio" }, "Nenhuma memória vinculada."),
