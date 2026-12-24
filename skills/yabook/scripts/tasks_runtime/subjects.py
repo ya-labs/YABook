@@ -85,6 +85,13 @@ def resolve(store, name):
         raise ValueError(error.args[0]) from None
 
 
+def resolve_many(store, names):
+    """Ids dos assuntos secundários, sem repetir."""
+    if not isinstance(names, list):
+        raise ValueError("Informe os assuntos secundários como lista")
+    return list(dict.fromkeys(resolve(store, name) for name in names))
+
+
 def _attachment(store, subject):
     """(tarefa, anexo) do documento atual do assunto."""
     document = subject["documento"]

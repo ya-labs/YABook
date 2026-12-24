@@ -146,7 +146,7 @@ class Tasks:
 
     def brief(self, task, index=None):
         data = task["data"]
-        keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
+        keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
                 "aguardando", "aguardando_desde", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
@@ -234,22 +234,29 @@ class Tasks:
                 result["assunto"] = dict(id=subject, nome=names[subject])
                 if owner != data["id"]:
                     result["assunto"]["herdado_de"] = owner
+            if others := tree.secondary(data, index, names):
+                result["assuntos_secundarios"] = [dict(id=item, nome=names[item]) for item in others]
             result["bloqueia"] = [dependencies.describe(item["id"], index, roles) for item in index.values()
                                   if data["id"] in item.get("dependencias", [])]
         if result["complemento"] is None:
             result.pop("complemento")
         return result
 
-    def search(self, query="", tipo=None, coluna=None, projeto=None, limit=20, nivel=None, pai=None, assunto=None):
+    def search(self, query="", tipo=None, coluna=None, projeto=None, limit=20, nivel=None, pai=None, assunto=None, tipo_trabalho=None):
         needle = _plain(query)
-        found, tasks = [], self.store.list()
+        found, also, tasks = [], [], self.store.list()
         index = tree.index_of(tasks)
         if assunto:  # "-" traz os cards sem assunto próprio nem herdado
             known = {item["id"] for item in subjects.listing(self.store)}
             wanted = None if assunto == "-" else subjects.resolve(self.store, assunto)
         for task in tasks:
             data = task["data"]
-            if assunto and (data.get("tipo") == "pergunta" or tree.subject(data, index, known)[0] != wanted):
+            if (assunto or tipo_trabalho) and data.get("tipo") == "pergunta":
+                continue
+            main = not assunto or tree.subject(data, index, known)[0] == wanted
+            if not main and wanted not in tree.secondary(data, index, known):
+                continue
+            if tipo_trabalho and data.get("tipo_trabalho", "-") != tipo_trabalho:
                 continue
             if tipo and data.get("tipo") != tipo or coluna and data.get("coluna") != coluna:
                 continue
@@ -259,7 +266,8 @@ class Tasks:
                 continue
             haystack = _plain(" ".join(str(v) for v in data.values()) + " " + task["body"])
             if needle in haystack:
-                found.append(self.brief(task, index))
+                (found if main else also).append(self.brief(task, index))
+        found += also  # quem só mexe no assunto vem depois de quem é dele
         return dict(total=len(found), tarefas=found[:limit])
 
     def recent(self, limit=10):
@@ -395,6 +403,8 @@ class Tasks:
                 else fields.get("demanda") or fields.get("projeto") if tipo == "especificacao" else None)
         if fields.get("assunto"):
             fields["assunto"] = subjects.resolve(self.store, fields["assunto"])
+        if fields.get("assuntos_secundarios"):
+            fields["assuntos_secundarios"] = subjects.resolve_many(self.store, fields["assuntos_secundarios"])
         identifier = fields.pop("id", None) or self.store.new_id(tipo, code, titulo)
         column = coluna or self.first_column("entrada")
         data = dict(fields, id=identifier, tipo=tipo, titulo=titulo, coluna=column, ordem=self.next_order(column))
@@ -434,6 +444,8 @@ class Tasks:
                     value = question_recipient(value)
                 elif key == "assunto" and value:
                     value = subjects.resolve(self.store, value)
+                elif key == "assuntos_secundarios" and value:
+                    value = subjects.resolve_many(self.store, value)
                 elif key in ("prazo", "enviada_em") and value:
                     value = parse_date(value)
                 data[key] = value

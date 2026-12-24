@@ -88,6 +88,36 @@ class SubjectCardTest(unittest.TestCase):
         self.board(self.loose, assunto=None)
         self.assertNotIn("assunto", self.data(self.loose))
 
+    def test_secondary_subjects_come_after_the_main_ones(self):
+        subjects.define(self.store, "Docs")
+        self.assertEqual(self.cli("edit", self.loose, "--assunto", "Docs", "--assunto-secundario", "Plugin",
+                                  "--assunto-secundario", "docs")[0], 0)
+        self.assertEqual(self.data(self.loose)["assuntos_secundarios"], ["plugin", "docs"])
+        self.assertEqual(self.tasks.show(self.loose)["assuntos_secundarios"], [dict(id="plugin", nome="Plugin")])  # sem o principal
+        found = [t["titulo"] for t in self.tasks.search(assunto="Plugin")["tarefas"]]
+        self.assertEqual((len(found), found[-1]), (4, "Solta"))
+        self.assertEqual(self.titles("-"), [])
+        self.board(self.loose, assuntos_secundarios=["memoria"])
+        self.assertEqual(self.data(self.loose)["assuntos_secundarios"], ["memoria"])
+        with self.assertRaisesRegex(ValueError, "Cadastrados"):
+            self.board(self.loose, assuntos_secundarios=["nada"])
+        subjects.delete(self.store, "Memória")
+        self.assertNotIn("assuntos_secundarios", self.tasks.show(self.loose))
+        self.tasks.edit(self.loose, dict(titulo="Outra"))  # secundário fora do cadastro não trava
+        self.board(self.loose, assuntos_secundarios=None)
+        self.assertNotIn("assuntos_secundarios", self.data(self.loose))
+
+    def test_work_type_is_set_searched_and_refused_when_unknown(self):
+        self.assertEqual(self.cli("edit", self.child, "--tipo-trabalho", "correcao")[0], 0)
+        self.board(self.story, tipo_trabalho="estudo")
+        found = self.cli("search", "", "--assunto", "Plugin", "--tipo-trabalho", "correcao")[1]["tarefas"]
+        self.assertEqual([(t["titulo"], t["tipo_trabalho"]) for t in found], [("Medir a busca", "correcao")])
+        self.assertEqual(self.tasks.search(tipo_trabalho="-")["total"], 3)
+        for change in (lambda: self.board(self.child, tipo_trabalho="outro"),
+                       lambda: self.tasks.edit(self.child, dict(tipo_trabalho="outro"))):
+            with self.assertRaisesRegex(ValueError, "ipo de trabalho"):
+                change()
+
     def test_missing_subject_never_blocks_other_changes(self):
         self.tasks.edit(self.child, dict(assunto="memoria"))
         self.assertEqual(subjects.delete(self.store, "Memória")["cards_afetados"], 2)
@@ -201,6 +231,56 @@ class SubjectSiteTest(unittest.TestCase):
         """)
         self.assertEqual(result[0], ["Memória", "Memória", "Memória", "Memória", None, None])
         self.assertEqual(result[1:], [["Plugin", "Plugin", "Memória", "Memória", None, None], 0])
+
+    def test_click_filters_by_subject_and_editing_offers_the_change(self):
+        result = self.evaluate("""
+            render = () => {}; app.view = "quadro";
+            const plain = h;  // o rótulo recebe atributo e evento depois de criado
+            h = (...args) => { const node = plain(...args); node.addEventListener = () => {};
+              node.setAttribute = (key, value) => { node.attrs[key] = value; }; return node; };
+            const badge = id => find(card(app.estado.tarefas.find(task => task.id === id)), "card-assunto")[0];
+            const click = id => { badge(id).attrs.onclick({ stopPropagation() {} }); return prefs["yabook.quadro.assunto"]; };
+            const clicks = [click("neta"), badge("propria").attrs["aria-pressed"], click("propria"), click("solta"), click("solta")];
+            const select = VIEWS.quadro.opcoes(app.estado).some(node => node?.attrs["aria-label"] === "Assunto");
+            const panel = subjectBadge(tasks[0], app.estado.tarefas, "selo").tag;
+            app.editando = true;
+            let opened = 0; openSubjectMenu = () => { opened += 1; };
+            badge("neta").attrs.onclick({ stopPropagation() {} });
+            [clicks, select, panel, opened, prefs["yabook.quadro.assunto"]]
+        """)
+        self.assertEqual(result, [["memoria", "true", "", "-", ""], False, "span", 1, ""])
+
+    def test_filter_brings_secondary_after_the_main_and_combines_with_type(self):
+        tasks = [dict(id="docs", titulo="A", assunto="plugin", assuntos_secundarios=["memoria", "plugin"], tipo_trabalho="correcao"),
+                 dict(id="busca", titulo="B", assunto="memoria", tipo_trabalho="correcao"),
+                 dict(id="livre", titulo="C", assunto="memoria")]
+        result = self.evaluate("""
+            let drawn;
+            const original = card;
+            card = task => drawn.push(task.id);
+            const visible = (subject, kind = "") => {
+              drawn = []; prefs["yabook.quadro.assunto"] = subject; prefs["yabook.quadro.tipo_trabalho"] = kind;
+              prefs["yabook.quadro.ordem"] = "manual"; VIEWS.quadro.render(app.estado); return drawn;
+            };
+            const lists = [visible(""), visible("memoria"), visible("memoria", "correcao"), visible("", "-")];
+            [lists, find(original(app.estado.tarefas[0]), "secundario").map(node => node.attrs["aria-label"]),
+              activeBoardFilters(app.estado).map(chip => chip.label)]
+        """, tasks)
+        self.assertEqual(result, [[["docs", "busca", "livre"], ["busca", "livre", "docs"], ["busca", "docs"], ["livre"]],
+                                  ["Também mexe em: Memória"], ["Sem tipo de trabalho"]])
+
+    def test_card_without_issue_says_which_ancestor_brought_the_repository(self):
+        tasks = [dict(id="epico", numero=1, titulo="Equipe", nivel="epico", issue=["ya-labs/YABook#1"]),
+                 dict(id="filha", titulo="Filha", pai="epico"),
+                 dict(id="propria", titulo="Própria", pai="epico", issue=["ya-labs/YABook#2"])]
+        result = self.evaluate("""
+            const source = id => find(repositoryOrigin(app.estado.tarefas.find(task => task.id === id), app.estado.tarefas,
+              prefs["yabook.quadro.repositorio"]), "card-pai-numero")[0]?.children[0] || null;
+            const before = source("filha");
+            prefs["yabook.quadro.repositorio"] = "ya-labs/yabook";
+            [before, source("filha"), source("propria"), source("epico")]
+        """, tasks)
+        self.assertEqual(result, [None, "YABook, pelo épico", None, None])
 
 
 if __name__ == "__main__":

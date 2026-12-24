@@ -72,9 +72,25 @@ def _issue_info(ref, cache):
     key = ref.lower()
     if key not in cache:
         match = _ISSUE_REF.fullmatch(ref)
-        cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body"])
+        cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body,labels"])
                       if match else gitea.issue(ref))
     return cache[key] or {}
+
+
+def work_type(labels):
+    """Tipo de trabalho pelas etiquetas da issue (#892); None quando nenhuma diz."""
+    names = {(label.get("name") or "").lower() for label in labels or ()}
+    return "correcao" if "bug" in names else "feature" if "feature" in names else None
+
+
+def _fill_work_type(store, task_id, kind):
+    """Preenche só o card sem tipo: a marcação da pessoa prevalece. Não conta como alteração do card."""
+    with store.lock():
+        task = store.get(task_id)
+        if not kind or task["data"].get("tipo_trabalho"):
+            return False
+        store.save(dict(task["data"], tipo_trabalho=kind), task["body"], task["revision"], touch=False)
+        return True
 
 
 def _canonical_ref(info):
@@ -333,6 +349,8 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
     reuse = re.search(r"^YABook-Tasks-Origem:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
     parent = None if reuse or forge else issue_parent(store, owner, name, number)
     fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
+    if kind := work_type(info.get("labels")):
+        fields["tipo_trabalho"] = kind
     if parent:
         fields["pai"] = parent["data"]["id"]
     with store.lock():
@@ -406,6 +424,7 @@ def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", t
             current = store.get(data["id"])["data"]
             if tasks.roles().get(current["coluna"]) == "ativo":
                 tasks._start_ancestors(current)
+    _fill_work_type(store, data["id"], work_type((cache.get(ref.lower()) or {}).get("labels")))
     result = sync_size(store, cfg, canonical, cache=cache)
     if result.get("status") == "sincronizado":
         status = "sincronizado"
@@ -665,7 +684,8 @@ def _latest_merged_pr(ref):
 _ISSUES_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){%s}}"""
 _PR_FIELDS = "{nodes{number url title body state createdAt mergedAt}}"
 # `bN` acha a branch `N-...` e os PRs dela, mesmo quando o PR não declara encerrar a issue.
-_ISSUE_FIELD = ("i%d:issue(number:%d){state closedByPullRequestsReferences(last:20,includeClosedPrs:true)" + _PR_FIELDS + "} "
+_ISSUE_FIELD = ("i%d:issue(number:%d){state labels(first:20){nodes{name}} "
+                "closedByPullRequestsReferences(last:20,includeClosedPrs:true)" + _PR_FIELDS + "} "
                 'b%d:refs(refPrefix:"refs/heads/",query:"%d-",first:10){nodes{name associatedPullRequests(first:10)' + _PR_FIELDS + "}}")
 _ISSUES_PER_QUERY = 25
 
@@ -687,7 +707,8 @@ def _issue_facts(number, issue, refs):
         prs += own
     waiting = [pr for pr in prs if pr.get("state") == "OPEN"] if issue.get("state") == "OPEN" else []
     return dict(merged=max(merged, key=lambda pr: pr["mergedAt"], default=None),
-                open=max(waiting, key=lambda pr: pr["createdAt"], default=None), branch=branch)
+                open=max(waiting, key=lambda pr: pr["createdAt"], default=None), branch=branch,
+                tipo=work_type(_nodes(issue.get("labels"))))
 
 
 def _gitea_facts(ref, pulls):
@@ -765,6 +786,13 @@ def _reconcile_open(store, cfg):
     updated = False
     for task in waiting:
         data, own = task["data"], [facts.get(identity(ref)) or {} for ref in task["data"]["issue"]]
+        kind = next((item["tipo"] for item in own if item.get("tipo")), None)
+        if kind and not data.get("tipo_trabalho"):
+            try:
+                updated = _fill_work_type(store, data["id"], kind) or updated
+                task = store.get(data["id"])
+            except (ValueError, KeyError, FileNotFoundError):  # inclui Conflict; a próxima conciliação tenta de novo
+                continue
         step = _missed_step(task, own, roles[data["coluna"]], chosen.get(data["id"]), data["id"] in reopened)
         if not step:
             continue

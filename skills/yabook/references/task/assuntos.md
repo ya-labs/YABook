@@ -12,6 +12,10 @@ O próprio permanece quando o card muda de épico.
 - Definir ou trocar: `add` ou `edit <id> --assunto <nome>`.
 - Voltar a seguir o pai: `edit <id> --unset assunto`.
 - Consultar: `search "" --assunto <nome>`; `--assunto -` traz os sem assunto.
+- Também mexe em outro assunto: `--assunto-secundario <nome>`, repetível. O
+  principal diz de qual frente é o card; o secundário só o traz no filtro.
+- Tipo de trabalho: `--tipo-trabalho ideia|feature|correcao|estudo`. Sem ele, vale
+  a etiqueta `feature` ou `bug` da issue. `search` também filtra por ele.
 - `show` mostra o assunto atual e, se vier de cima, `herdado_de`.
 
 Assunto nunca trava nada: sem ele, o card segue no quadro. Não classifique

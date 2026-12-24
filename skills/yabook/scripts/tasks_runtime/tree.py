@@ -26,6 +26,12 @@ def subject(data, index, known):
     return next(((d["assunto"], d["id"]) for d in chain(data, index) if d.get("assunto") in known), (None, None))
 
 
+def secondary(data, index, known):
+    """Assuntos em que o card também mexe: só os do próprio card, sem o principal e sem os fora do cadastro."""
+    main = subject(data, index, known)[0]
+    return [item for item in data.get("assuntos_secundarios", []) if item in known and item != main]
+
+
 def ticket(data, index):
     """Chamado: demanda na própria tarefa ou acima dela. As colunas dele ficam com o agente (#918)."""
     return bool(inherited(data, index, "demanda"))

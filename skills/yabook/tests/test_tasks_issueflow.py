@@ -501,6 +501,25 @@ class IssueFlowTest(unittest.TestCase):
             self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))  # o mesmo PR não tira de Ajustes
         self.assertEqual(self.column("org/app#12"), "ajustes")
 
+    def test_issue_labels_fill_the_work_type_without_replacing_the_person(self):
+        answer = self.facts(created=None)
+        answer["data"]["repository"]["i12"]["labels"] = dict(nodes=[dict(name="docs"), dict(name="bug")])
+        before = self.data()["data"].get("atualizada")
+        with patch.object(issueflow, "_gh_json", return_value=answer):
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertEqual(self.data()["data"]["tipo_trabalho"], "correcao")
+            self.tasks.edit("issue-agenda", dict(tipo_trabalho="estudo"))
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(self.data()["data"]["tipo_trabalho"], "estudo")
+        self.assertEqual(issueflow.work_type([dict(name="Feature")]), "feature")
+        self.assertIsNone(issueflow.work_type([dict(name="docs")]))
+        self.assertIsNotNone(before)
+        info = dict(title="Exportar a agenda", body="", labels=[dict(name="feature")])
+        with patch.object(issueflow, "_gh_json", side_effect=lambda args, **_: info if args[0] == "issue" else None), \
+                patch.object(issueflow, "issue_size", return_value=2):
+            created = issueflow.register_issue(self.store, self.cfg, "org/app#77")["criada"]
+        self.assertEqual(self.store.get(created)["data"]["tipo_trabalho"], "feature")
+
     def test_only_a_merge_after_the_return_concludes_a_card_in_adjustments(self):
         self.board_with_adjustments()
         self.tasks.edit("issue-agenda", dict(coluna="testes"))

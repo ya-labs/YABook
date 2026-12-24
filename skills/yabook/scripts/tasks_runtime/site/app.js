@@ -551,7 +551,23 @@ function cardSubject(task, tasks) {
   return null;
 }
 
-// Rótulo do assunto; o clique abre a lista para trocar. Sem assuntos cadastrados, nada aparece.
+// Assuntos em que o card também mexe: só os do próprio card, sem repetir o principal (tree.py).
+function cardSecondary(task, tasks) {
+  const main = cardSubject(task, tasks)?.id;
+  return (app.estado?.assuntos || []).filter((item) => item.id !== main && task.assuntos_secundarios?.includes(item.id));
+}
+
+// Rótulo que filtra o quadro; o segundo clique limpa. Fora do quadro, só mostra.
+function filterBadge(cls, title, filter, value, content) {
+  if (app.view !== "quadro" || app.editando) return h("span", { class: cls, role: "img", title, "aria-label": title }, content);
+  const active = pref("quadro." + filter, "") === value;
+  const button = boardCardAction(cls, `${title} · ${active ? "Remover filtro" : "Filtrar"}`,
+    () => applyBoardFilter(filter, active ? "" : value), content);
+  button.setAttribute("aria-pressed", String(active));
+  return button;
+}
+
+// Rótulo do assunto: filtra o quadro e, no modo Editar, abre a lista para trocar. Sem assuntos cadastrados, nada aparece.
 function subjectBadge(task, tasks, className = "card-assunto") {
   if (!app.estado?.assuntos?.length || task.tipo === "pergunta") return null;
   const current = cardSubject(task, tasks), owner = current?.dono;
@@ -559,49 +575,54 @@ function subjectBadge(task, tasks, className = "card-assunto") {
     + (owner.id === task.id ? "" : `, herdado de ${[owner.numero ? `@${owner.numero}` : "", owner.titulo].filter(Boolean).join(" ")}`);
   const content = [icon("etiqueta"), h("span", { class: "card-pai-numero" }, current?.nome || "Sem assunto")];
   const cls = className + (current ? "" : " sem-assunto");
-  // No painel em edição, a troca é pelo campo do formulário.
-  if (SNAPSHOT || !TOKEN || (app.editando && className !== "card-assunto")) return h("span", { class: cls, role: "img", title, "aria-label": title }, content);
+  if (className !== "card-assunto") return h("span", { class: cls, role: "img", title, "aria-label": title }, content);
+  if (app.view !== "quadro" || !app.editando) return filterBadge(cls, title, "assunto", current?.id || "-", content);
   const button = boardCardAction(cls, `${title} · Trocar`, () => openSubjectMenu(button, task, tasks), content);
   button.setAttribute("aria-haspopup", "true");
   return button;
 }
 
+function secondaryBadges(task, tasks) {
+  return cardSecondary(task, tasks).map((item) => filterBadge("card-assunto secundario", `Também mexe em: ${item.nome}`, "assunto", item.id,
+    h("span", { class: "card-pai-numero" }, `+ ${item.nome}`)));
+}
+
 function openSubjectMenu(anchor, task, tasks) {
   const parent = taskIndex(tasks).get(task.pai), inherited = parent && cardSubject(parent, tasks);
-  const inPanel = Boolean(anchor.closest("#painel"));
   const own = cardSubject(task, tasks)?.dono.id === task.id ? task.assunto : null;
   const option = (value, text) => h("button", { type: "button", class: "botao", "aria-pressed": String(value === own),
-    onclick: () => { menu.remove(); if (value !== own) setSubject(task.id, value, inPanel); } },
+    onclick: () => { menu.remove(); if (value !== own) setSubject(task.id, value); } },
     value === own ? icon("check") : null, text);
   const menu = openCardMenu(anchor, {}, "menu-assunto", app.estado.assuntos.map((item) => option(item.id, item.nome)),
     option(null, inherited ? `Seguir o pai: ${inherited.nome}` : "Sem assunto"));
 }
 
-// No modo Editar a troca entra no rascunho; fora dele, grava na hora.
-async function setSubject(id, value, inPanel) {
+// A troca entra no rascunho e é gravada pelo Salvar.
+async function setSubject(id, value) {
   if (app.salvando) return;
-  if (app.editando) {
-    draftField(id, "assunto", value);
-    await render();
-  } else {
-    const task = app.estado.tarefas.find((item) => item.id === id);
-    app.salvando = true;
-    announce("Salvando o assunto…");
-    try {
-      const response = await fetch("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
-        body: JSON.stringify({ tarefas: [{ id, revision: task.revision, campos: { assunto: value } }] }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || response.statusText);
-      announce(value ? `Assunto: ${app.estado.assuntos.find((item) => item.id === value)?.nome}.` : "O card ficou sem assunto próprio.");
-    } catch (error) {
-      announce("O assunto não foi gravado: " + error.message);
-    } finally {
-      app.salvando = false;
-    }
-    await refresh();
+  draftField(id, "assunto", value);
+  await render();
+  document.querySelector(`.card[data-id="${id}"] .card-assunto`)?.focus({ preventScroll: true });
+}
+
+const WORK_TYPES = [["ideia", "Ideia"], ["feature", "Feature"], ["correcao", "Correção"], ["estudo", "Estudo"]];
+const workTypeName = (value) => WORK_TYPES.find(([id]) => id === value)?.[1] || value;
+
+// Card sem issue própria que entrou no filtro pelo repositório de quem está acima: diz de onde ele veio.
+function repositoryOrigin(task, tasks, repository) {
+  if (!repository || taskRepositories(task).length) return null;
+  const index = taskIndex(tasks), seen = new Set([task.id]);
+  for (let current = index.get(task.pai); current && !seen.has(current.id); current = index.get(current.pai)) {
+    seen.add(current.id);
+    const ref = (current.issue || []).find((item) => taskRepositories({ issue: [item] }).includes(repository));
+    if (!ref) continue;
+    const from = { epico: "pelo épico", historia: "pela história" }[current.nivel] || "pelo pai";
+    const { repo, name } = issueRef({ issue: [ref] });
+    const title = `Repositório ${name}, ${from} ${[current.numero ? `@${current.numero}` : "", current.titulo].filter(Boolean).join(" ")}`;
+    return h("span", { class: "card-origem", role: "img", title, "aria-label": title },
+      h("span", { class: "card-pai-numero" }, `${repo}, ${from}`));
   }
-  if (inPanel) openTask(id);
-  else document.querySelector(`.card[data-id="${id}"] .card-assunto`)?.focus({ preventScroll: true });
+  return null;
 }
 
 function codeBadge(kind, code, task, tasks) {
@@ -704,6 +725,11 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   // Card encerrado sem assunto não ganha o rótulo: não há o que organizar nele.
   const subject = !CLOSED.includes(task.papel) || cardSubject(task, tasks) ? subjectBadge(task, tasks) : null;
   if (subject) selos.push(subject);
+  selos.push(...secondaryBadges(task, tasks));
+  if (task.tipo_trabalho) {
+    const name = workTypeName(task.tipo_trabalho);
+    selos.push(filterBadge("card-trabalho", `Tipo de trabalho: ${name}`, "tipo_trabalho", task.tipo_trabalho, name));
+  }
   selos.unshift(...planBadges(task));
   const completion = completionBadge(task);
   if (completion) selos.push(completion);
@@ -747,6 +773,8 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     && (issueRef(task) || String(task.codigo) !== String(project))))) {
     selos.push(codeBadge("projeto", project, task, tasks));
   }
+  const source = app.view === "quadro" ? repositoryOrigin(task, tasks, pref("quadro.repositorio", "")) : null;
+  if (source) selos.push(source);
   const pending = pendingDependencies(task, tasks);
   if (pending.length) {
     const target = pending[0];
@@ -1685,6 +1713,9 @@ async function openTask(id, detail = null) {
         task.prioridade ? h("span", { class: "selo neutro forte grande", title: priorityTitle(task.prioridade) }, icon("bandeira"), `Prioridade ${task.prioridade}`) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
         subjectBadge(task, effectiveState().tarefas, "selo neutro forte grande"),
+        cardSecondary(task, effectiveState().tarefas).map((item) =>
+          h("span", { class: "selo neutro grande", title: "Também mexe em: " + item.nome }, "+ " + item.nome)),
+        task.tipo_trabalho ? h("span", { class: "selo neutro forte grande", title: "Tipo de trabalho" }, workTypeName(task.tipo_trabalho)) : null,
         task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null),
       h("div", { class: "painel-colunas" },
         h("div", { class: "painel-principal" },
@@ -2551,7 +2582,7 @@ function boardMachineFilter(machines) {
 }
 
 const BOARD_FILTER_DEFAULTS = {
-  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "", plano: "",
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "", tipo_trabalho: "", plano: "",
   ocultas: "[]", repositoriosOcultos: "[]",
 };
 
@@ -2696,6 +2727,7 @@ function activeBoardFilters(estado) {
   if (value("prioridade")) add(value("prioridade") === "-" ? "Sem prioridade" : `Prioridade: P${value("prioridade")}`, reset("prioridade"));
   if (value("assunto")) add(value("assunto") === "-" ? "Sem assunto"
     : `Assunto: ${(estado.assuntos || []).find((item) => item.id === value("assunto"))?.nome || value("assunto")}`, reset("assunto"));
+  if (value("tipo_trabalho")) add(value("tipo_trabalho") === "-" ? "Sem tipo de trabalho" : `Tipo: ${workTypeName(value("tipo_trabalho"))}`, reset("tipo_trabalho"));
   if (value("arquivadas") === "1") add("Com arquivadas", reset("arquivadas"));
   const modes = { 1: "Só", ocultar: "Sem" };
   if (modes[value("chamados")]) add(`${modes[value("chamados")]} chamados`, reset("chamados"));
@@ -2710,7 +2742,7 @@ function activeBoardFilters(estado) {
 
 function activeFilterChips(estado) {
   return activeBoardFilters(estado).map(({ label, remove }) => h("span", { class: "filtro-ativo-chip", title: label },
-    h("span", { class: "filtro-ativo-rotulo" }, label),
+    h("span", { class: "filtro-ativo-rotulo", onclick: remove }, label),
     h("button", { type: "button", class: "filtro-ativo-remover", title: `Remover ${label}`, "aria-label": `Remover filtro ${label}`,
       onclick: remove }, "×")));
 }
@@ -3427,8 +3459,7 @@ const VIEWS = {
           return node;
         })(),
         boardSelect("prioridade", "Prioridade", [["", "Prioridade: todas"], ...PRIORITIES.map((n) => [String(n), `P${n}`]), ["-", "Sem prioridade"]]),
-        estado.assuntos?.length || pref("quadro.assunto", "") ? boardSelect("assunto", "Assunto", [["", "Assunto: todos"],
-          ...(estado.assuntos || []).map((item) => [item.id, item.nome]), ["-", "Sem assunto"]]) : null,
+        boardSelect("tipo_trabalho", "Tipo de trabalho", [["", "Tipo: todos"], ...WORK_TYPES, ["-", "Sem tipo"]]),
         boardSelect("chamados", "Chamados", [["0", "Incluir chamados"], ["1", "Só chamados"], ["ocultar", "Ocultar chamados"]]),
         h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
@@ -3457,9 +3488,14 @@ const VIEWS = {
       const parent = pref("quadro.pai", "");
       const priorityFilter = pref("quadro.prioridade", "");
       const subjectFilter = pref("quadro.assunto", "");
+      const workFilter = pref("quadro.tipo_trabalho", "");
+      const ofSubject = (t) => (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter;
       const plan = selectedPlan(estado);
       const planOrder = plan && new Map(plan.itens.map((item, index) => [item.id, index]));
-      const order = planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id) : boardOrder;
+      const order = planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id)
+        // No filtro por assunto, primeiro os cards dele. Ao arrastar na ordem manual, vale só a posição gravada.
+        : subjectFilter && !(app.editando && pref("quadro.ordem", "recentes") === "manual")
+          ? (a, b) => ofSubject(b) - ofSubject(a) || boardOrder(a, b) : boardOrder;
       const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
@@ -3478,7 +3514,8 @@ const VIEWS = {
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
         (!priorityFilter || (priorityFilter === "-" ? !t.prioridade : String(t.prioridade) === priorityFilter)) &&
-        (!subjectFilter || (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter) &&
+        (!subjectFilter || ofSubject(t) || cardSecondary(t, estado.tarefas).some((item) => item.id === subjectFilter)) &&
+        (!workFilter || (t.tipo_trabalho || "-") === workFilter) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
       const columns = estado.colunas.filter((c) => showArchived || c.papel !== "arquivado");
       // Épicos ficam numa coluna própria no fim (ativos primeiro), com o status do fluxo em cada card.
@@ -4621,7 +4658,7 @@ function when(ts) {
 }
 
 const FIELD_LABELS = { documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
-  aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", assunto: "assunto", size: "size", pai: "faz parte de",
+  aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", assunto: "assunto", assuntos_secundarios: "assuntos secundários", tipo_trabalho: "tipo de trabalho", size: "size", pai: "faz parte de",
   nivel: "nível", issue: "issue", demanda: "demanda", projeto: "projeto", pessoal: "pessoal", ordem: "ordem", resposta: "resposta" };
 
 function eventDetail(e, titles) {
@@ -5419,7 +5456,15 @@ function editForm(task, originalReport) {
     compare("demanda", values.demanda.trim(), original.demanda);
     compare("nivel", values.nivel, original.nivel);
     compare("pai", values.pai, original.pai);
-    if ("assunto" in values) compare("assunto", values.assunto, original.assunto);
+    if ("assunto" in values) {
+      compare("assunto", values.assunto, original.assunto);
+      const known = app.estado.assuntos.map((item) => item.id), marked = new FormData(e.target).getAll("assuntos_secundarios");
+      const chosen = known.filter((item) => item !== values.assunto && marked.includes(item));
+      if (chosen.join() !== known.filter((item) => original.assuntos_secundarios?.includes(item)).join()) {
+        campos.assuntos_secundarios = chosen.length ? chosen : null;
+      }
+    }
+    compare("tipo_trabalho", values.tipo_trabalho, original.tipo_trabalho);
     const refs = new FormData(e.target).getAll("dependencias");
     if (JSON.stringify([...refs].sort()) !== JSON.stringify([...(original.dependencias || [])].sort())) {
       campos.dependencias = refs.length ? refs : null;
@@ -5477,8 +5522,13 @@ function editForm(task, originalReport) {
       app.estado.assuntos?.length ? field("assunto", "Assunto", h("select", { name: "assunto" },
         h("option", { value: "" }, task.pai ? "O mesmo do pai" : "Sem assunto"),
         app.estado.assuntos.map((item) => h("option", { value: item.id, selected: item.id === task.assunto }, item.nome)))) : null,
+      field("tipo_trabalho", "Tipo de trabalho", h("select", { name: "tipo_trabalho" }, [["", "Sem tipo"], ...WORK_TYPES]
+        .map(([v, n]) => h("option", { value: v, selected: (task.tipo_trabalho || "") === v }, n)))),
       field("pessoal", "Pessoal", h("select", { name: "pessoal" }, [["auto", "Automático"], ["sim", "Sim"], ["nao", "Não"]]
         .map(([v, n]) => h("option", { value: v, selected: marked === v }, n))))),
+    app.estado.assuntos?.length ? h("fieldset", { class: "campo campo-marcar" }, h("legend", {}, "Também mexe em (opcional)"),
+      app.estado.assuntos.map((item) => h("label", {}, h("input", { type: "checkbox", name: "assuntos_secundarios", value: item.id,
+        checked: Boolean(task.assuntos_secundarios?.includes(item.id)) }), item.nome))) : null,
     field("dependencias", "Dependências (selecione com Ctrl ou ⌘ para múltiplas tarefas)", h("select",
       { name: "dependencias", multiple: true, size: 5 },
       [...new Set([...(task.dependencias || []), ...effectiveState().tarefas

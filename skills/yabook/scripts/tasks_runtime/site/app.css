@@ -390,6 +390,10 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
 .quadro-ocultas-item[hidden], .quadro-ocultas-repo[hidden], .quadro-ocultas-grupo[hidden] { display: none; }
 .quadro-ocultas-vazio { margin: 8px 0; font-size: 12px; text-align: center; color: var(--texto-2); }
 .menu-codigo-tarefa { position: fixed; inset: auto; margin: 0; padding: 4px; border: 1px solid var(--borda); border-radius: 8px; background: var(--bg); }
+.formulario .campo-marcar { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; border: 0; }
+.formulario .campo-marcar label { display: inline-flex; align-items: center; gap: 6px; }
+.formulario .campo-marcar input { width: auto; min-height: 0; }
+.filtro-ativo-chip .filtro-ativo-rotulo { cursor: pointer; }
 .menu-assunto:popover-open { display: grid; gap: 2px; max-height: 70vh; overflow-y: auto; }
 .menu-assunto .botao { justify-content: start; border-color: transparent; background: transparent; }
 .menu-assunto .botao:is(:hover, :focus-visible) { background: var(--bg-subtle); }
@@ -1277,7 +1281,7 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
   overflow: visible;
 }
-.card-selos > :is(.card-prioridade, .size-numero, .card-anexos, .card-links, .card-pai, .card-demanda, .card-projeto, .card-assunto, .card-dependencia, .card-espera, .card-idade, .card-rodada) {
+.card-selos > :is(.card-prioridade, .size-numero, .card-anexos, .card-links, .card-pai, .card-demanda, .card-projeto, .card-assunto, .card-trabalho, .card-origem, .card-dependencia, .card-espera, .card-idade, .card-rodada) {
   display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; min-width: 0;
   min-height: 24px; padding: 2px 6px; border: 0; border-radius: 4px; color: var(--texto);
   background: color-mix(in srgb, var(--cor-selo) 9%, transparent);
@@ -1307,6 +1311,8 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
 }
 .card-selos > button { cursor: pointer; }
 .card-selos > .card-assunto.sem-assunto { background: transparent; color: var(--texto-2); outline: 1px dashed var(--borda); outline-offset: -1px; }
+.card-selos > :is(.card-assunto.secundario, .card-origem) { background: transparent; color: var(--texto-2); }
+.card-selos > :is(.card-assunto, .card-trabalho)[aria-pressed="true"] { outline: 1px solid var(--cor-selo); outline-offset: -1px; }
 .card-selos > button:hover .card-pai-numero { text-decoration: underline; }
 
 /* Tipografia sem negrito no site inteiro: títulos e destaques em peso médio. */
@@ -1779,7 +1785,7 @@ tbody tr:hover td { background: var(--tema-sutil); }
 .selo { padding: 1px 7px; border: 0; border-radius: 6px; font-size: 11px; font-weight: 650;
   color: rgb(var(--lc, var(--c-gray))); background: rgba(var(--lc, var(--c-gray)), .13); }
 .selo.neutro { background: var(--tema-sutil); color: var(--tema-texto-2); }
-.card :is(.card-pai, .card-demanda, .card-projeto, .card-assunto, .card-dependencia, .card-anexos, .card-links, .card-rodada) { border-radius: 6px; }
+.card :is(.card-pai, .card-demanda, .card-projeto, .card-assunto, .card-trabalho, .card-dependencia, .card-anexos, .card-links, .card-rodada) { border-radius: 6px; }
 .segmentos { height: 4px; gap: 3px; }
 .segmentos i { background: var(--tema-linha-forte); border-radius: 999px; }
 .segmentos i.feito { background: var(--tema-acento); }

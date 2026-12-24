@@ -9,7 +9,7 @@ from pathlib import Path
 from tasks_runtime import epic_context, init as task_init
 from tasks_runtime.description import TITLE_RULE, description_help, description_model
 from tasks_runtime.indicators import CATALOG, NONE as NO_INDICATOR
-from tasks_runtime.store import TaskStore, atomic_write, now
+from tasks_runtime.store import TIPOS_TRABALHO, TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
 
@@ -206,7 +206,9 @@ def build_parser():
     search.add_argument("--projeto", help="Inclui as tarefas que herdam o projeto pelo pai")
     search.add_argument("--nivel", choices=["epico", "historia", "tarefa"])
     search.add_argument("--pai")
-    search.add_argument("--assunto", help="Assunto próprio ou herdado; \"-\" traz os cards sem assunto")
+    search.add_argument("--assunto", help="Assunto próprio ou herdado; \"-\" traz os cards sem assunto. "
+                        "Quem só o tem como secundário vem depois")
+    search.add_argument("--tipo-trabalho", choices=[*TIPOS_TRABALHO, "-"], help="\"-\" traz os cards sem tipo de trabalho")
     search.add_argument("--limit", type=int, default=20)
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
@@ -256,6 +258,11 @@ def build_parser():
         command.add_argument("--pai", help="Id do épico ou da história acima")
         command.add_argument("--assunto", help="Assunto cadastrado (task assunto list); sem ele, segue o do pai"
                              + ("" if command is add else ". --unset assunto volta a seguir o pai"))
+        command.add_argument("--assunto-secundario", action="append", dest="assuntos_secundarios", metavar="ASSUNTO",
+                             help="Outro assunto em que o card também mexe, repetível"
+                             + ("" if command is add else "; a lista nova substitui a anterior. --unset assuntos_secundarios limpa"))
+        command.add_argument("--tipo-trabalho", choices=TIPOS_TRABALHO,
+                             help="Sem a opção, vem da etiqueta feature ou bug da issue")
         command.add_argument("--indicador", choices=[*CATALOG, NO_INDICATOR],
                              help="Troca o indicador que o assunto daria à entrega na retro: "
                              + "; ".join(f"{key} = {item.nome}" for key, item in CATALOG.items()).replace("%", "%%")
@@ -427,7 +434,7 @@ def build_parser():
     return parser
 
 
-FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "indicador", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
 
 
 def fields(args, existing=None):
@@ -773,7 +780,8 @@ def run(args):
         card = {key: data.get(key) for key in ("id", "numero", "titulo", "coluna", "proximo_passo", "aguardando", "issue")}
         return dict(tarefa=card, **rounds.resume(store, args.id, args.rodadas, args.mensagens))
     if args.command == "search":
-        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai, args.assunto)
+        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai, args.assunto,
+                            args.tipo_trabalho)
     if args.command == "recent":
         return tasks.recent(args.limit)
     if args.command == "fila":
