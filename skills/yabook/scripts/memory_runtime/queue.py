@@ -59,6 +59,24 @@ def _locked(directory):
             yield
 
 
+def _blocked(vault):
+    """Motivo pelo qual a base não aceita gravação agora; vale para qualquer lote, então eles esperam."""
+    from .gitstore import clean, pending_automatic
+    with vault.lock():  # sob a trava, uma transação aberta é mesmo interrompida, e não de outro processo
+        if (vault.local / "transaction.json").exists():
+            return "Transação interrompida na base de memória; execute recover"
+        try:
+            clean(vault, (pending_automatic(vault) or {}).get("paths", ()))
+        except ValueError as error:
+            return str(error)
+    return None
+
+
+def _log(directory, outcome):
+    with open(directory / "results.jsonl", "a", encoding="utf-8") as log:
+        log.write(json.dumps(outcome, ensure_ascii=False) + "\n")
+
+
 def apply_queue(config_path):
     """Aplica lotes enfileirados para a base configurada; resultado fica em results.jsonl.
 
@@ -77,7 +95,16 @@ def apply_queue(config_path):
     if (vault.local / "publication.json").exists() and not pending_automatic(vault):
         return results  # envio já commitado em andamento: os lotes esperam na fila, sem falhar
     with _locked(directory):
-        for path in sorted(directory.glob("*.json")):
+        waiting = sorted(directory.glob("*.json"))
+        reason = _blocked(vault) if waiting else None
+        if reason:
+            notice = dict(file=None, workspace=None, status="failed", topic="fila de aprendizado",
+                          error=(reason + ". Os lotes continuam na fila.")[:300])
+            log = directory / "results.jsonl"
+            if not log.is_file() or json.dumps(notice, ensure_ascii=False) not in log.read_text(encoding="utf-8").splitlines():
+                _log(directory, notice)  # um aviso por início de sessão, e não um por ferramenta
+            return results
+        for path in waiting:
             outcome = dict(file=path.name)
             try:
                 _private(path)
@@ -94,8 +121,9 @@ def apply_queue(config_path):
                                      item["workspace"], queue=False, publish=False))
             except Exception as error:  # Falha fica registrada e é avisada no início da sessão.
                 outcome.update(status="failed", error=str(error)[:300])
-            with open(directory / "results.jsonl", "a", encoding="utf-8") as log:
-                log.write(json.dumps(outcome, ensure_ascii=False) + "\n")
+            if outcome.get("status") == "sandbox_read_only":
+                break  # este processo também não grava na base: o lote espera um que grave
+            _log(directory, outcome)
             path.unlink(missing_ok=True)
             results.append(outcome)
     return results

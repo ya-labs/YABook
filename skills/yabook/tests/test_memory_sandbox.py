@@ -108,6 +108,20 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(len(pending_notices()), 2)
         self.assertFalse(other.exists())
 
+    def test_batch_waits_in_queue_while_base_needs_recovery(self):
+        from memory_runtime.queue import apply_queue, enqueue
+        vault, config, payload = self.read_only_setup()
+        other = json.loads(json.dumps(payload["changes"]))
+        other[0]["id"] = "R0"
+        other[0]["value"].update(title="Outro assunto", content="outro", triggers=["tela em branco"])
+        write_json(vault.local / "transaction.json", vault.prepare(other, payload["assessment"], "test"))
+        enqueue(vault.root, payload, "test", config, self.root)
+        apply_queue(config)
+        self.assertEqual(len(list((self.root / "queue").glob("*.json"))), 1)
+        vault.recover()
+        self.assertEqual([r["status"] for r in apply_queue(config)], ["memory_updated"])
+        self.assertEqual(list((self.root / "queue").glob("*.json")), [])
+
     def test_hook_never_sees_half_written_batch(self):
         from memory_runtime import queue
         vault, config, payload = self.read_only_setup()
