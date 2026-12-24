@@ -6,6 +6,7 @@ from .views import LEVELS, PERSONAL, bounded, clip, compact, covered, delivery_k
 
 
 ENTITY_RECORDS = 2
+TITLES = 4  # com limite, quantos dos demais registros vão só com id e título
 TOPICS = 3
 TOPIC_MEMBERS = 3
 FOREIGN_MIN = 4  # nota mínima para registro de outro projeto entrar
@@ -25,7 +26,7 @@ CLUE_MIN = 4  # força abaixo da qual pistas de mensagem curta não valem sem o 
 def delivered_levels(result, evidence=False):
     """Níveis entregues por item, para o hook não reinjetar o mesmo conteúdo na sessão."""
     levels = {}
-    for item in result.get("topics", []) + result.get("index", []) + result.get("conditional", []):
+    for item in result.get("topics", []) + result.get("others", []) + result.get("index", []) + result.get("conditional", []):
         levels.setdefault(delivery_key(item), set()).add("index")
     for item in result.get("knowledge", []) + result.get("experiences", []) + result.get("profile", []) + result.get("preferences", []):
         levels.setdefault(delivery_key(item), set()).add("evidence" if evidence else "knowledge")
@@ -83,10 +84,13 @@ def other_projects(vault, query, includes, limit, model=None):
 
 
 def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence=False, model=None, delivered=None,
-             excerpt=None, other=0, floor=0, authority=0.0, usage=None):
+             excerpt=None, other=0, floor=0, limit=0, authority=0.0, usage=None):
     """excerpt limita content/application por item (pistas do hook); show/retrieve aprofundam.
     other: quantos registros de outros projetos podem entrar, marcados com a origem.
     floor: força mínima (melhor nota sem letra solta nem número curto); abaixo dela nada é entregue.
+    limit: máximo de registros com conteúdo, os mais fortes; os seguintes vão em `others`, só com id e título, e os
+    assuntos só entram sem registro nenhum. O já entregue ocupa a vaga, para a mensagem seguinte não trazer os
+    mais fracos. 0 não limita.
     O resultado traz essa força em `strength`, para o hook decidir se busca com o contexto recente.
     authority/usage: peso do multiplicador de autoridade e dias de uso por id (#599); peso 0 é neutro."""
     if not 512 <= budget <= 100000: raise ValueError("Orçamento inválido")
@@ -177,6 +181,8 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
             if related and related["collection"] == "records" and kind(related) != "profile" \
                     and target not in order and target not in chosen:
                 chosen.append(target); break
+    others = chosen[limit:][:TITLES] if limit else []
+    if others: chosen = chosen[:limit]
     # Assuntos que casaram com a pergunta e o do melhor resultado, para orientar; os grupos
     # de cada registro encontrado viravam recheio.
     groups = [] if muted else [key(e) for e in topics["results"] if e["collection"] == "groups"]
@@ -185,7 +191,7 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
         parents = [g for g in entries if g["collection"] == "groups" and entry["id"] in g.get("members", [])]
         if entry.get("parent"): parents += [by_key.get(entry.get("source", "own") + ":" + entry["parent"])]
         groups += [key(g) for g in parents if g]
-    selected = chosen + list(dict.fromkeys(groups))[:TOPICS]
+    selected = chosen + ([] if limit and chosen else list(dict.fromkeys(groups))[:TOPICS])
     if experiences:
         for entry in entries:
             if entry["collection"] == "episodes" and any(entry.get("source", "own") + ":" + r in selected for r in entry.get("learnings", [])):
@@ -213,12 +219,20 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
     delivered = delivered or {}
     level = "evidence" if evidence else "knowledge"
     fresh = [e for e in items if not covered(delivered, e, "index" if e["collection"] == "groups" else level)]
+    titles = []
+    for entry in (by_key[i] for i in others):
+        if covered(delivered, entry, "index"): continue
+        item = {k: entry[k] for k in ("id", "revision", "title")}
+        if entry.get("source", "own") != "own": item["source"] = entry["source"]
+        if key(entry) in foreign: item["project"] = " / ".join(entry["scope"][:2])
+        titles.append(item)
     # A consulta volta resumida: o prompt inteiro (ex.: texto colado) estourava o orçamento.
     return bounded(dict(revision=digest(vault.snapshot()), query=clip(query, QUERY_CHARS),
                         degraded=topics["degraded"] or knowledge["degraded"], strength=strength,
                         already_delivered=len(items) - len(fresh),
                         # Conhecimento ocupa o orçamento antes do índice de assuntos.
                         knowledge=[content(e) for e in fresh if e["collection"] in ("records", "entities")],
+                        **(dict(others=titles) if titles else {}),
                         topics=compact((e for e in fresh if e["collection"] == "groups"), summary=200),
                         experiences=[content(e) for e in fresh if e["collection"] == "episodes" and experiences]), budget)
 

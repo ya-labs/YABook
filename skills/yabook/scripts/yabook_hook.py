@@ -978,10 +978,6 @@ def tasks_issue_flow(event, session):
             if re.search(r"\btea\s+issues?\s+create\b", command):
                 refs.extend(url for url in gitea.ISSUE_URL.findall(output) if gitea.parse_issue(url))
             created = list(dict.fromkeys(refs))
-            measured = created and issueflow.issue_create_measure(
-                command_parts(re.sub(r"(&&|\|\||;|\|)", r" \1 ", command)) or [], cwd)
-            if measured:  # só contagens: se a issue criada trouxe Como medir ou é correção
-                record_stats("IssueCriada", 0, result="ok", **measured)
             # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
             single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
             for ref in created:
@@ -1473,7 +1469,8 @@ def run(event):
                     details["escopo"] = "/".join(scope)
                 vault = Vault(cfg["memory_root"])
                 scopes = [["Pessoa"]] + ([scope] if scope else [])
-                options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2, floor=usage.FLOOR)
+                options = dict(budget=3500, excerpt=300, delivered=state.get("delivered", {}), other=2,
+                               **usage.clue_options(cfg))
                 if cfg.get("memory_authority"):  # #599: multiplicador de autoridade, desligado por padrão
                     from memory_runtime import importance
                     options.update(authority=float(cfg["memory_authority"]),
@@ -1486,17 +1483,20 @@ def run(event):
                 weak = result.pop("strength", 0) < CLUE_MIN  # a força decide; não vai ao agente
                 remember_delivery(state, delivered_levels(result))
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
+                               titulos=len(result.get("others", [])),
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
                                repeated=result["already_delivered"])
                 state["memory_injected"] = usage.injected(result)
                 state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
                 session.save(state)
-                if result["topics"] or result["knowledge"]:
+                if result["topics"] or result["knowledge"] or result.get("others"):
                     details["result"] = "pistas"
                     details["ids"] = [item["id"] for item in state["memory_injected"]]
                     details["tokens"] = len(json.dumps(result, ensure_ascii=False)) // 4
                     lines.append("Pistas de memória para esta tarefa (confirmar condições e fontes atuais): "
                                  + json.dumps(result, ensure_ascii=False))
+                    if result.get("others"):
+                        lines.append("`others` traz só o título; se servir, abra com show <id>.")
                 elif result["already_delivered"]:
                     details["result"] = "ja_entregue"
                     lines.append("Memórias relacionadas já entregues nesta sessão; use retrieve para aprofundar.")

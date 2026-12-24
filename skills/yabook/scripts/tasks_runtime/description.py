@@ -6,9 +6,6 @@ SCOPE = "Escopo"
 ACCEPTANCE = "Critérios de aceite"
 NOTES = "Observações"
 AI_INFO = "Informações para IA"
-MEASURE = "Como medir"
-MEASURE_RULE = ("Inclua ## Como medir quando um indicador automático orientar uma decisão. Registre o indicador, a decisão "
-                "que ele orienta e a fonte dos dados. Se os critérios de aceite bastarem para validar a entrega, omita a seção.")
 
 SUMMARY_FIELDS = (
     ("Tarefa", "O que precisa ser feito."),
@@ -56,9 +53,6 @@ def description_model(*, package=False):
     else:
         sections += [(SCOPE, "- Mudanças incluídas nesta tarefa."),
                      (ACCEPTANCE, "- Condições verificáveis para considerar a entrega concluída.")]
-    if not package:
-        sections.append((MEASURE, "Inclua quando um indicador automático orientar uma decisão. "
-                                  "Ao omitir, registre o motivo em `Informações para IA`."))
     sections.append((AI_INFO, AI_FIELDS))
     return "\n\n".join(
         f"## {title}\n\n" + (body if isinstance(body, str) else
@@ -70,7 +64,7 @@ def description_model(*, package=False):
 def description_help():
     return ("Descrição de tarefas novas em Markdown. Substitua os exemplos por informações da tarefa.\n\n"
             "Modelo de issue:\n\n" + description_model() + "\n\n"
-            "Modelo de issue pacote:\n\n" + description_model(package=True) + "\n\n" + MEASURE_RULE)
+            "Modelo de issue pacote:\n\n" + description_model(package=True))
 
 
 def _sections(text):
@@ -131,7 +125,41 @@ def description_issues(text):
     return issues
 
 
-def measure_missing(text):
-    """Verdadeiro quando o corpo não tem a seção ## Como medir preenchida."""
-    body = _sections(text or "").get(MEASURE.casefold(), [])
-    return not any(_has_text(line) for line in body)
+_NOT_PROSE = re.compile(r"^\s*(?:#|>|\||<|[-*+]\s|\d+[.)]\s|(?:-{3,}|\*{3,})\s*$)")
+# Título ou vínculo entre issues, que pode vir colado no parágrafo.
+_LEAD = re.compile(r"^\s*(?:#|YABook-Tasks-(?:Pai|Origem):"
+                   r"|(?:(?:closes|fixes|resolves):?\s+\S*(?:#|/issues/)\d+[\s.,]*)+$)", re.I)
+_HIDDEN = re.compile(r"<!--.*?-->|<details\b.*?</details>", re.S | re.I)
+
+
+def open_ai_block(text):
+    """O bloco recolhido `Informações para IA` vira seção; outros blocos recolhidos ficam como estão."""
+    return re.sub(r"<details>\s*<summary>Informações para IA</summary>(.*?)(?:</details>|\Z)",
+                  lambda block: "## Informações para IA\n\n" + block[1].strip(), text, flags=re.S)
+
+
+def _first_paragraph(text):
+    """(primeiro parágrafo corrido, se ele abre o texto); título, lista, citação, código, vínculo, comentário
+    e bloco recolhido não contam."""
+    fence = ""
+    for block in re.split(r"\n[ \t]*\n", _HIDDEN.sub("", text)):
+        markers = [match[1][:3] for line in block.splitlines() if (match := _FENCE.match(line))]
+        inside = bool(fence)
+        for marker in markers:
+            fence = "" if fence == marker else fence or marker
+        lines = block.strip().splitlines()
+        while lines and _LEAD.match(lines[0]):
+            lines = lines[1:]
+        if not inside and not markers and lines and not _NOT_PROSE.match(lines[0]) and _has_text(lines[0]):
+            paragraph = "\n".join(lines)
+            return paragraph, text.startswith(paragraph)
+    return "", False
+
+
+def with_summary(text, title):
+    """Texto com `## Resumo rápido`: o que já tem a seção não muda; no livre, ela traz o primeiro parágrafo."""
+    if any(_has_text(line) for line in _sections(text).get(SUMMARY.casefold(), [])):
+        return text
+    paragraph, opening = _first_paragraph(text)
+    lead = "" if opening else (paragraph or title) + "\n\n"
+    return (f"## {SUMMARY}\n\n" + lead + text).strip()

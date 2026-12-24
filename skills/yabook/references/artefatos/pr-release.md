@@ -11,29 +11,9 @@ Antes da prévia, confira em `recent` o aprendizado da entrega inteira e registr
 o que faltar, por `memory.md` com `learning.trigger: pr`. Se o PR muda contrato
 (regra, comando, fluxo), rode `contract-review --repo <raiz> --base <base>` e
 atualize ou substitua os registros que o contradizem, no mesmo lote.
-Use texto e bullets simples para explicar entregas e validações, sem checklists
-ou caixas de progresso no corpo, inclusive em `Informações para IA`.
-
-```md
-## Resumo rápido
-
-- Objetivo:
-- Entrega:
-- Issue:
-
-Closes #numero
-
-## O que mudou
-
--
-
-## Observações
-
--
-```
-
-Inclua sempre o bloco `Informações para IA` de `contratos.md`, com contexto
-factual útil para revisão ou continuidade.
+Escreva o corpo com o mínimo de
+[Conteúdo de issue e PR](contratos.md#conteúdo-de-issue-e-pr), em formato livre e
+sem checklists ou caixas de progresso.
 
 PR de issue pacote consolida entregas e validações e usa merge commit para
 preservar commits e descrições. Leia assuntos e corpos dos commits da branch
@@ -61,7 +41,7 @@ Para conteúdo textual, use issue, diff e commits relevantes. Para criar,
 atualizar, validar ou integrar, carregue `github/pr-release.md`,
 `git/checkpoint.md` e `git/mutacoes.md`.
 
-Em `do pr`, valide título, corpo, vínculo com a issue e contexto de IA antes de
+Em `do pr`, valide título, corpo, vínculo com a issue e o mínimo do corpo antes de
 criar ou atualizar o Pull Request.
 
 No squash merge, defina o assunto do commit como `Título do PR (#PR)`.

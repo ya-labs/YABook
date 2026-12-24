@@ -8,7 +8,7 @@ de demandas iniciais, limites ou encerramento; pergunte só por contexto indispe
 
 - Identifique o pacote no resumo e preserve sua descrição durante o trabalho.
 - Não liste as demandas do documento recebido, nem copie seus pontos para
-  escopo, critérios de aceite, checklist ou bloco de IA.
+  escopo, critérios de aceite ou checklist.
 - Documento e pedido atual orientam o desenvolvimento; podem ser referenciados
   quando útil, sem duplicar seu conteúdo na issue.
 - Novas demandas são executadas a partir dos pedidos autorizados, sem atualizar
@@ -18,21 +18,12 @@ de demandas iniciais, limites ou encerramento; pergunte só por contexto indispe
 - Use merge commit para preservar esses registros. O merge do PR encerra o
   pacote; novas entregas após o encerramento entram em outro pacote.
 
-Estrutura própria, sem `Escopo` ou `Critérios de aceite` obrigatórios:
+Exemplo de corpo completo, sem escopo nem critérios por demanda:
 
 ```md
-## Resumo rápido
-
-- Tarefa: reunir ajustes e melhorias do projeto em um pacote de trabalho.
-- Entrega esperada: uma branch com commits documentados e um PR consolidado.
-
-## Observações
-
-- A issue identifica o pacote; as entregas realizadas ficam nos commits e no PR.
+Reunir ajustes e melhorias do projeto em uma branch, com commits documentados e
+um PR consolidado. As entregas realizadas ficam nos commits e no PR.
 ```
-
-Inclua `Informações para IA` conforme `contratos.md`, só com contexto geral
-estável. Não converta os tópicos desse bloco em acompanhamento de tarefas.
 
 ## Trabalho em dupla
 
