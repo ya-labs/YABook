@@ -124,6 +124,25 @@ class IssueFlowTest(unittest.TestCase):
         data = self.store.get(linked)["data"]
         self.assertEqual((data.get("issue"), data.get("tipo_trabalho")), (["org/app#21"], "correcao"))
 
+    def test_hook_link_gives_the_work_type_of_the_label(self):
+        """O hook vincula com `create_from_issue`; depois disso, chamado e épico não passam pela conciliação."""
+        def create(number, title, body="", **options):
+            info = dict(id="I%d" % number, url="https://github.com/org/app/issues/%d" % number, title=title, body=body,
+                        labels=[dict(name="bug")])
+            with patch.object(issueflow, "_gh_json", return_value=info), patch.object(issueflow, "issue_parent", return_value=None):
+                self.assertIsNone(issueflow.create_from_issue(self.store, self.cfg, "org/app#%d" % number, **options))
+
+        marked = self.tasks.add("tarefa", "Pelo marcador", demanda="1")["id"]
+        create(30, "Outro", "YABook-Tasks-Origem: @%d" % self.store.get(marked)["data"]["numero"])
+        active = self.tasks.add("tarefa", "Pela conversa")["id"]
+        create(31, "Mais um", active=active, single=True)
+        named = self.tasks.add("tarefa", "Pelo título", tipo_trabalho="estudo")["id"]
+        create(32, "Pelo título")
+        found = {key: (data["issue"], data.get("tipo_trabalho")) for key in (marked, active, named)
+                 for data in [self.store.get(key)["data"]]}
+        self.assertEqual(found, {marked: (["org/app#30"], "correcao"), active: (["org/app#31"], "correcao"),
+                                 named: (["org/app#32"], "estudo")})
+
     def test_reconcile_leaves_reopened_tasks_with_the_person(self):
         answer = self.closed_issues(i12=("CLOSED", "2999-01-01T00:00:00Z"))
         for column in ("andamento", "backlog"):

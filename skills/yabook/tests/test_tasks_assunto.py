@@ -160,6 +160,8 @@ class SubjectCardTest(unittest.TestCase):
         self.assertEqual((data["assunto"], data["assuntos_secundarios"], data["tipo_trabalho"]), ("memoria", ["plugin"], "correcao"))
         with self.assertRaisesRegex(ValueError, "tipo_trabalho"):
             Capture(self.store, self.cfg).plan(dict(itens=[dict(item, tipo_trabalho="outro")]))
+        with self.assertRaisesRegex(ValueError, "tipo_trabalho"):
+            Capture(self.store, self.cfg).plan(dict(itens=[dict(item, tipo_trabalho=["ideia"])]))
 
 
 SUBJECTS = [dict(id="memoria", nome="Memória"), dict(id="plugin", nome="Plugin")]

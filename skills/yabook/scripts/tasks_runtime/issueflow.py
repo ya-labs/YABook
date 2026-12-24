@@ -351,8 +351,14 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
     reuse = re.search(r"^YABook-Tasks-Origem:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
     parent = None if reuse or forge else issue_parent(store, owner, name, number)
     fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
-    if kind := work_type(info):
+    kind = work_type(info)
+    if kind:
         fields["tipo_trabalho"] = kind
+
+    def link(data):
+        """Campos do card que recebe a issue; o tipo que ele já tem prevalece."""
+        return dict(issue=[canonical], **({"tipo_trabalho": kind} if kind and not data.get("tipo_trabalho") else {}))
+
     if parent:
         fields["pai"] = parent["data"]["id"]
     with store.lock():
@@ -370,7 +376,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
             if (data["tipo"] == "pergunta" or data.get("issue")
                     or tasks.roles().get(data["coluna"]) in ("concluido", "arquivado")):
                 raise ValueError("Origem %s precisa ser uma tarefa aberta e sem issue." % reuse[1])
-            tasks.edit(data["id"], {"issue": [canonical]}, expected_revision=origin["revision"])
+            tasks.edit(data["id"], link(data), expected_revision=origin["revision"])
             return None
         entries = store.list()
         index = tree.index_of(entries)
@@ -382,7 +388,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
             elif not child and not parent:
                 if (_same_scope(origin, info["title"], fields["descricao"])
                         or single and _linkable_active(origin) and origin.get("nivel") != "historia"):
-                    tasks.edit(active, {"issue": [canonical]})
+                    tasks.edit(active, link(origin))
                     return None
                 if origin.get("nivel") not in ("epico", "historia"):
                     cache["ativa"] = number
@@ -390,7 +396,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
             matches = [entry for entry in entries if entry["data"]["id"] != active and _reusable(tasks, entry["data"])
                        and _same_scope(entry["data"], info["title"], fields["descricao"])]
             if len(matches) == 1:
-                tasks.edit(matches[0]["data"]["id"], {"issue": [canonical]}, expected_revision=matches[0]["revision"])
+                tasks.edit(matches[0]["data"]["id"], link(matches[0]["data"]), expected_revision=matches[0]["revision"])
                 return None
             cache["duplicadas"] = sorted(f"@{entry['data'].get('numero')}" for entry in matches)
             if not matches:
@@ -426,7 +432,6 @@ def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", t
             current = store.get(data["id"])["data"]
             if tasks.roles().get(current["coluna"]) == "ativo":
                 tasks._start_ancestors(current)
-    _fill_work_type(store, store.get(data["id"]), work_type(cache.get(ref.lower()) or {}))
     result = sync_size(store, cfg, canonical, cache=cache)
     if result.get("status") == "sincronizado":
         status = "sincronizado"

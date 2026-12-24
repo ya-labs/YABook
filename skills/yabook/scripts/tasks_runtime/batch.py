@@ -165,7 +165,7 @@ class Capture:
         if "assuntos_secundarios" in fields:
             fields["assuntos_secundarios"] = subjects.resolve_many(self.store, _list(fields["assuntos_secundarios"]))
         if "tipo_trabalho" in fields:
-            fields["tipo_trabalho"] = _plain(fields["tipo_trabalho"])
+            fields["tipo_trabalho"] = _plain(str(fields["tipo_trabalho"]))
             if fields["tipo_trabalho"] not in TIPOS_TRABALHO:
                 raise ValueError("%s.tipo_trabalho: use %s" % (where, ", ".join(TIPOS_TRABALHO)))
         if "prazo" in fields:
