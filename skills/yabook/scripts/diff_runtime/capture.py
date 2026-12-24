@@ -9,7 +9,6 @@ registra a versão anterior de cada arquivo que o comando alterou, criou ou remo
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
