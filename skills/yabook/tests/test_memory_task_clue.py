@@ -74,6 +74,16 @@ class ClueTest(Base):
         self.link(task)
         self.assertEqual(self.tarefa("kn-a"), ["@1 Entrega de exemplo · documentos: %s, roteiro.pdf" % PAGE])
 
+    def test_pages_are_found_however_the_card_cites_them(self):
+        page = "YABook-docs-exemplo/a/p.md"
+        for text, expected in (("C:\\casa\\YABook-docs-exemplo\\a\\p.md", [page]),
+                               ("%s,YABook-docs-exemplo/b.md;%s#fim" % (page, page), [page, "YABook-docs-exemplo/b.md", page + "#fim"]),
+                               ("**%s#fim** e _%s_" % (page, page), [page + "#fim", page]),
+                               (URL.replace("plano.md", "a%C3%A7%C3%A3o.md?plain=1"), ["YABook-docs-exemplo/entregas/ação.md#2-prazo"]),
+                               (page + "x", [])):
+            with self.subTest(text):
+                self.assertEqual(memory_clue.documents({}, text), expected)
+
     def test_extra_documents_become_a_count(self):
         text = " ".join("YABook-docs-exemplo/a/p%d.md" % n for n in range(5))
         self.link(self.card(descricao=text))

@@ -18,7 +18,8 @@ NAME_CHARS = 160
 TITLE_CHARS = 80
 MARK = b"\nmemorias_proposito:"
 # Página do Docs citada no card, pelo endereço no GitHub ou pelo caminho: `YABook-docs-x/assunto/plano.md#secao`.
-PAGE = re.compile(r"(YABook-docs-[\w.-]+)/(?:blob/[^/\s]+/)?([^\s()\[\]<>\"'`|#?]+\.md)(?:\?[^\s#()]*)?(#[^\s()\[\]<>\"'`|,;]+)?")
+PAGE = re.compile(r"(YABook-docs-[\w.-]+)[/\\](?:blob/[^/\s]+/)?([^\s()\[\]<>\"'`|#?*,;]+\.md)(?![A-Za-z0-9])"
+                  r"(?:\?[^\s#()]*)?(#[^\s()\[\]<>\"'`|*,;]+)?")
 
 
 def documents(data, body):
@@ -26,7 +27,8 @@ def documents(data, body):
     links = [item["url"] if isinstance(item, dict) else item for item in data.get("links", [])]
     notes = [note["texto"] for note in data.get("anotacoes", [])]
     text = "\n".join([*links, data.get("descricao", ""), data.get("proximo_passo", ""), *notes, body])
-    pages = [unquote("%s/%s%s" % (repo, path, (section or "").rstrip(".:"))) for repo, path, section in PAGE.findall(text)]
+    pages = [unquote("%s/%s%s" % (repo, path.replace("\\", "/"), (section or "").rstrip(".:")))
+             for repo, path, section in PAGE.findall(text)]
     return list(dict.fromkeys([*pages, *(item["nome"] for item in data.get("anexos", []))]))
 
 
