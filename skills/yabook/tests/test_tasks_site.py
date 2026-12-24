@@ -49,6 +49,30 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertEqual(result[:2], ["filho", ["filho", "raiz"]])
         self.assertEqual(result[2], "1 de 1 tarefas concluídas")
 
+    def test_week_shows_the_limit_the_old_reading_and_the_deadlines_without_charging(self):
+        text = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            const at = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
+            app.estado = { hoje: "2026-12-24", tarefas: [{ id: "a", numero: 3, titulo: "Entregar", prazo: "2026-12-24", papel: "pronto" },
+                { id: "b", numero: 4, titulo: "Entregue", prazo: "2026-12-24", papel: "concluido" }] };
+            const uso = [{ conta: "claude", nome: "Claude pessoal", limite: 35.4 }];
+            const janela = (lido, renova) => ({ estado: "atual", usado: 28, resta: 72, lido: at(lido), renova: at(renova) });
+            const conta = { ...janela(-180, 3000), conta: "claude", nome: "Claude pessoal", desenvolver: 75, maximo: 90, meta: uso[0], curta: janela(-2, 60) };
+            const vencida = { ...conta, curta: janela(-180, -1) };
+            words(weekLimits({ hoje: "2026-12-24", inicio: "2026-12-24", contas: [conta], concluidos: { dias: 7, do_plano: 2, fora_do_plano: 1 },
+                pegar: [{ plano: "+Tasks", card: { id: "c", numero: 9, titulo: "Próximo" }, andamento: [] }],
+                dias: [{ data: "2026-12-24", uso, lembretes: [{ texto: "Reunião", hora: "09:30" }] }] }, "2026-12-24"))
+              + "|" + words(limitCard(vencida));
+        """, [])
+        text, expired = text.split("|")
+        for expected in ("28%", "até 35%", "leitura antiga, de ", "lido às ", "@9 Próximo", "9h30 ", "Prazo: @3 Entregar", "2 do plano e 1 fora"):
+            self.assertIn(expected, text)
+        for word in ("@4", "atrasad", "Não feito", "A fechar"):
+            self.assertNotIn(word, text)
+        self.assertEqual(expired.count("28%"), 1)  # as 5 horas renovaram: o percentual anterior some
+        self.assertIn("Sem leitura nova", expired)
+
     def test_shortcuts_explain_icons_used_by_the_site(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
