@@ -518,8 +518,7 @@ def prompt(cfg, session, when=None, text="", agent="", conversation="", transcri
         return ""
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
-        cited = _cited_tasks(store, text if own is None else own, request=False)
-        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, cited)
+        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, text if own is None else own)
         if notice := _subject_notice(store, session, text if own is None else own):
             reply = "\n".join(filter(None, (reply, notice)))
         # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
@@ -822,13 +821,34 @@ def _round_notice(store, state, task, agent, conversation):
 CHAT_REQUEST = re.compile(WORK_REQUEST.pattern + r"|\b(?:retom|continu|trabalh|planej|revis|analis|ajust|finaliz)\w*", re.I)
 
 
+def cited_refs(text):
+    """Referências a cards no texto, sem ler os cards: roda a cada mensagem."""
+    return [match.groups() for match in FOCUS_REF.finditer(_plain(text))]
+
+
+def cites(refs, task):
+    """Se alguma referência de `cited_refs` aponta para o card."""
+    issues = [identity(value) for value in task.get("issue", [])]
+    for kind, code, number, issue in refs:
+        if number:
+            cited = str(task.get("numero")) == number
+        elif issue:
+            cited = identity(issue) in issues
+        elif kind.lower() == "issue":
+            cited = any(value.rsplit("#", 1)[-1] == code for value in issues)
+        else:
+            cited = str(task.get("projeto" if kind.lower() == "projeto" else "demanda")) == code
+        if cited:
+            return True
+    return False
+
+
 def _cited_tasks(store, text, request=True):
     """Tarefas abertas citadas num pedido de trabalho: a conversa é do Tasks antes mesmo do `task start` (#919).
 
     `request=False` aceita qualquer mensagem que cite o card, para a origem da escolha (#917)."""
-    clean = _plain(text)
-    refs = [match.groups() for match in FOCUS_REF.finditer(clean)]
-    if not refs or request and (administrative(text) or not CHAT_REQUEST.search(clean)):
+    refs = cited_refs(text)
+    if not refs or request and (administrative(text) or not CHAT_REQUEST.search(_plain(text))):
         return set()
     roles = {column["id"]: column["papel"] for column in store.columns()}
     found = set()
@@ -836,18 +856,8 @@ def _cited_tasks(store, text, request=True):
         task = item["data"]
         if task.get("tipo") == "pergunta" or roles.get(task.get("coluna")) in ("concluido", "arquivado"):
             continue
-        issues = [identity(value) for value in task.get("issue", [])]
-        for kind, code, number, issue in refs:
-            if number:
-                cited = str(task.get("numero")) == number
-            elif issue:
-                cited = identity(issue) in issues
-            elif kind.lower() == "issue":
-                cited = any(value.rsplit("#", 1)[-1] == code for value in issues)
-            else:
-                cited = str(task.get("projeto" if kind.lower() == "projeto" else "demanda")) == code
-            if cited:
-                found.add(task["id"])
+        if cites(refs, task):
+            found.add(task["id"])
     return found
 
 
@@ -891,7 +901,7 @@ def _next_notice(store, tasks_cfg, session, state, agent, conversation):
         for item in found)
 
 
-def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", cited=()):
+def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", own=""):
     path = _session_file(store, session)
     state = _read(path, {})
     returned = _return_to_epic(store, session)
@@ -920,8 +930,8 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ci
         elif blocked:
             lines.append("YABook Tasks: pedido com referência ambígua, ausente ou encerrada; "
                          "não foi capturada janela. Resolva a tarefa e rode task start antes de trabalhar.")
-    if cited:
-        state["citadas"] = sorted(cited)
+    if refs := cited_refs(own):
+        state["citadas"] = refs  # resolvidas só quando um card começa (`choice.source`)
     if (text or "").strip() and not admin:
         ended = state.pop("terminou", None)
         last = state.get("ativa")
@@ -929,7 +939,7 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ci
             columns = {c["id"]: c["papel"] for c in store.columns()}
             if columns.get(store.get(last)["data"].get("coluna")) == "concluido":
                 ended = state["fila_avisada"] = last
-        if ended and not cited and not blocked and not state.get("sem_tarefa"):
+        if ended and not blocked and not state.get("sem_tarefa") and not _cited_tasks(store, own, request=False):
             if notice := _next_notice(store, tasks_cfg, session, state, agent, conversation):
                 lines.append(notice)
     eligible = bool((text or "").strip() and not admin and not blocked and not state.get("sem_tarefa"))

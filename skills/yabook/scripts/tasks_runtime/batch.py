@@ -316,7 +316,7 @@ class Capture:
             plan = self.plan(batch)
             if approval_hash and approval_hash != plan["approval_hash"]:
                 raise Conflict("Tarefas ou lote mudaram desde o plano; gere a prévia de novo")
-            created, updated = [], []
+            created, updated, started = [], [], []
             for op in plan["operacoes"]:
                 if op["acao"] == "criar":
                     body = _append_log("", op["registro"]) if op.get("registro") else ""
@@ -330,7 +330,7 @@ class Capture:
                     if "coluna" in op["mudancas"]:
                         data["ordem"] = self.tasks.next_order(op["mudancas"]["coluna"])
                     body = _append_log(task["body"], op["registro"]) if op.get("registro") else task["body"]
-                    self.store.save(data, body, task["revision"])
+                    self._save(task, data, body, started)
                     updated.append(op["id"])
                     if "pessoal" in op["mudancas"]:
                         updated.extend(i for i in self.tasks.cascade_personal(data) if i not in updated)
@@ -349,9 +349,9 @@ class Capture:
             for entry in plan["horas"]:
                 self._write_hours(entry)
             if plan["ativa"]:
-                self._set_active(plan["ativa"])
+                self._set_active(plan["ativa"], started)
             events.record(self.store.root, self.cfg.get("machine"), "agente", "capturar", criadas=created,
-                          atualizadas=updated, perguntas=asked, ativa=plan["ativa"])
+                          atualizadas=updated, perguntas=asked, ativa=plan["ativa"], inicios=started or None)
             return dict(criadas=created, atualizadas=updated, perguntas=asked, ativa=plan["ativa"],
                         horas=len(plan["horas"]))
 
@@ -369,12 +369,18 @@ class Capture:
         with path.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
 
-    def _set_active(self, identifier):
+    def _save(self, task, data, body, started):
+        """Grava e anota em `started` a origem da escolha do card que começa no lote (#917)."""
+        _, chosen = self.tasks.save_start(task["data"].get("coluna"), data, body, task["revision"])
+        if chosen:
+            started.append(dict(chosen, tarefa=data["id"]))
+
+    def _set_active(self, identifier, started):
         roles = self.tasks.roles()
         task = self.store.get(identifier)
         if roles.get(task["data"].get("coluna")) in ("entrada", "pronto"):
             data = dict(task["data"], coluna=self.tasks.first_column("ativo"))
             data["ordem"] = self.tasks.next_order(data["coluna"])
-            self.store.save(data, task["body"], task["revision"])
+            self._save(task, data, task["body"], started)
         state = self.store.root / "local" / "ativa.json"
         atomic_write(state, json.dumps(dict(id=identifier, desde=now(), origem="capture"), ensure_ascii=False) + "\n")

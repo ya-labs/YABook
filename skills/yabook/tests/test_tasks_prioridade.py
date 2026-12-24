@@ -163,6 +163,33 @@ class PriorityTest(unittest.TestCase):
         self.assertEqual(self.starts(), {
             ids[0]: ("prioridade", 1), ids[1]: ("outra", 1), ids[3]: ("pedido", 2), ids[2]: ("pedido", 1)})
 
+    def test_citing_a_card_does_not_read_every_card(self):
+        current = self.add("Atual", coluna="andamento")
+        capture.set_active(self.store, "s1", current)
+        config = dict(tasks=dict(root=str(self.root), machine="trabalho", sync_automatico=False))
+        capture.prompt(config, "s1", text="primeira")
+        with patch.object(TaskStore, "list", side_effect=AssertionError("leu todos os cards")):
+            capture.prompt(config, "s1", text="terminei o chamado 1001 e vi o @1")
+
+    def test_refused_start_keeps_the_queue_delivery(self):
+        task = self.add("Card", prioridade=1)
+        agents.mark_call(self.store, "s1", "claude", "c1", None)
+        self.cli("fila")
+        with self.assertRaises(ValueError):
+            self.tasks.edit(task, dict(coluna="andamento", size=99))
+        self.cli("start", task)
+        self.assertEqual(self.starts(), {task: ("prioridade", 1)})
+
+    def test_capture_records_the_origin_of_what_it_starts(self):
+        first, second = self.add("Pelo estado", prioridade=1), self.add("Pela ativa", prioridade=2)
+        agents.mark_call(self.store, "s1", "claude", "c1", None)
+        self.cli("fila")
+        Capture(self.store, self.cfg).apply(dict(itens=[dict(id=first, tipo="tarefa", estado="ativo")], ativa=second))
+        for task in (first, second):
+            self.tasks.move(task, "concluido")
+        self.assertEqual([(t["titulo"], t["origem"], t["posicao"]) for t in choice.delivered(self.store, 7)],
+                         [("Pelo estado", "prioridade", 1), ("Pela ativa", "outra", 1)])
+
     def test_delivered_lists_the_origin_and_leaves_tickets_out(self):
         self.add("Aberta")
         done = self.add("Pronta")

@@ -316,8 +316,19 @@ class Tasks:
         return dict(total=len(ready), sem_prioridade=len(without), tarefas=shown,
                     epicos_sem_prioridade=sorted(epics.values(), key=lambda item: -item["na_fila"])[:5])
 
+    def save_start(self, before, data, body, revision):
+        """Grava o card e devolve (revisão, origem da escolha e posição na fila); origem vazia quando ele não está começando."""
+        from . import choice
+        roles = self.roles()
+        if (roles.get(before) not in ("entrada", "pronto") or roles.get(data.get("coluna")) != "ativo"
+                or data.get("nivel") == "epico" or data.get("tipo") == "pergunta"):
+            return self.store.save(data, body, revision), {}
+        chosen = self._choice(data["id"])  # a posição é a de antes de o card sair da fila
+        saved = self.store.save(data, body, revision)
+        choice.consume(self.store, self.origem)
+        return saved, chosen
+
     def _choice(self, identifier):
-        """Origem da escolha e posição na fila de um card que está começando, para o evento `mover`."""
         from . import choice
         tasks = self.store.list()
         ids = [task["data"]["id"] for task in self._ready(tasks, tree.index_of(tasks))]
@@ -537,10 +548,10 @@ class Tasks:
             if round_note:
                 body = _append_log(body, round_note)
             before = task["data"].get("coluna")
-            starting = (chosen and roles.get(before) in ("entrada", "pronto") and roles.get(data.get("coluna")) == "ativo"
-                        and data.get("nivel") != "epico" and data.get("tipo") != "pergunta")
-            choice = self._choice(data["id"]) if starting else {}  # a posição é a de antes de o card sair da fila
-            revision = self.store.save(data, body, task["revision"])
+            if chosen:
+                revision, choice = self.save_start(before, data, body, task["revision"])
+            else:
+                revision, choice = self.store.save(data, body, task["revision"]), {}
             if before != data["coluna"]:
                 self._event("mover", tarefa=identifier, de=before, para=data["coluna"], **choice)
             elif data.get("ordem") != task["data"].get("ordem"):

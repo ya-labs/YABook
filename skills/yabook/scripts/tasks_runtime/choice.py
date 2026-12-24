@@ -1,6 +1,6 @@
 """Origem da escolha: por que um card começou e em que posição da fila ele estava (#917).
 
-O sistema grava no evento `mover`, sem depender do agente: `prioridade` quando o card estava entre os que a fila
+O sistema grava no evento `mover` (em `inicios` do `capturar`, no lote), sem depender do agente: `prioridade` quando o card estava entre os que a fila
 entregou à conversa, `pedido` quando a pessoa citou o card ou o moveu no quadro, e `outra` nos demais casos.
 """
 import json
@@ -33,20 +33,28 @@ def offer(store, identifiers, session=None):
 
 
 def source(store, identifier, origin):
-    """Origem do início de `identifier`. A entrega da fila vale para um início só."""
+    """Origem do início de `identifier`. Só lê: um início recusado não gasta a entrega da fila."""
     if origin == "quadro":
         return "pedido"
     session = agents.caller(store).get("sessao")
     if not session:
         return "outra"
+    state = _state(_path(store, session))
+    if identifier in (state.get("fila_entregue") or ()):
+        return "prioridade"
+    from .capture import cites
+    return "pedido" if cites(state.get("citadas") or (), store.get(identifier)["data"]) else "outra"
+
+
+def consume(store, origin):
+    """Depois do início gravado: a entrega da fila vale para um início só."""
+    session = None if origin == "quadro" else agents.caller(store).get("sessao")
+    if not session:
+        return
     path = _path(store, session)
     state = _state(path)
-    offered = state.pop("fila_entregue", None)
-    if offered is not None:
+    if state.pop("fila_entregue", None) is not None:
         atomic_write(path, json.dumps(state, ensure_ascii=False) + "\n")
-    if identifier in (offered or ()):
-        return "prioridade"
-    return "pedido" if identifier in (state.get("citadas") or ()) else "outra"
 
 
 def delivered(store, days, today=None):
@@ -55,6 +63,8 @@ def delivered(store, days, today=None):
     for event in events.read_all(store.root):
         if event.get("acao") == "mover" and event.get("escolha"):
             started[event.get("tarefa")] = event
+        for start in event.get("inicios") or () if event.get("acao") == "capturar" else ():
+            started[start["tarefa"]] = start
     found = []
     for identifier in fronts.finished(store, days, today):
         data, event = index[identifier], started.get(identifier)
