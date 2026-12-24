@@ -158,7 +158,9 @@ class AutosaveTest(unittest.TestCase):
                    "x" * 7000 + " a password é jasmim " + "x" * 7000: "jasmim",
                    "DB_PASSWORD=abc!defg": "abc!defg", "dbPassword: 'xk29fjs'": "xk29fjs", "usa lampiao como senha": "lampiao",
                    "o código de verificação é 553201": "553201", "chave pix: 8899aabb": "8899aabb", "a senha nova ficou jacaranda": "jacaranda",
-                   "entra com user root / senha tigre": "tigre", "Trovao#9 no servidor, senha nova": "Trovao#9"}
+                   "entra com user root / senha tigre": "tigre", "Trovao#9 no servidor, senha nova": "Trovao#9",
+                   "senha (papoula)": "papoula", "a senha “begonia”": "begonia", "senha -> hortensia": "hortensia",
+                   "curl -u admin:lavanda http://servidor": "lavanda"}
         self.chat(*secrets, ("assistant", "Qual a senha do servidor?"), "crisantemo", "Contato: ana@exemplo.com.br", RULE)
         self.on()
         line = len(secrets) + 4
@@ -196,7 +198,7 @@ class AutosaveTest(unittest.TestCase):
 
     def test_long_pasted_text_does_not_hang_the_filter(self):
         started = time.perf_counter()
-        for text in ("x" * 200_000, "aB3/" * 50_000):
+        for text in ("x" * 200_000, "aB3/" * 50_000, "_" * 20_000, "x_" * 10_000, "senha_" * 1_500):
             Filter().clean(text)
         self.assertLess(time.perf_counter() - started, 10)
 
@@ -246,6 +248,76 @@ class AutosaveTest(unittest.TestCase):
         self.assertEqual(self.listing()["contagem"], dict(conversa_sem_leitura=1))
         self.assertIn("sem acesso à conta", self.session()[0]["systemMessage"])
 
+    def test_account_without_access_keeps_the_conversation_waiting(self):
+        self.chat(RULE)
+        self.on()
+
+        def blocked(*_):
+            raise autosave.ModelError("limite do plano", 0, True)
+        for _ in range(autosave.ATTEMPTS + 1):
+            self.assertIn("limite do plano", self.run_once(ask=blocked)["motivo"])
+            autosave._update(self.vault, lambda state: state.update(parada=None))
+        self.assertEqual(self.listing()["gasto_hoje"], 0)
+        self.run_once()
+        self.assertEqual(self.listing()["contagem"], dict(gravada=1))
+
+    def repository(self):
+        def git(*arguments):
+            subprocess.run(["git", "-C", str(self.vault.root), *arguments], check=True, capture_output=True)
+        for arguments in (("init", "-b", "main"), ("config", "user.name", "Teste"), ("config", "user.email", "teste@exemplo.invalid"),
+                          ("add", "-A"), ("commit", "-m", "base"), ("remote", "add", "origin", str(self.base / "sem-rede.git"))):
+            git(*arguments)
+
+    def test_without_network_every_lesson_is_saved(self):
+        self.repository()
+        self.chat(RULE, "Os botões principais são sempre azuis.")
+        self.on()
+        self.lessons = [lesson(), lesson(titulo="Cor azul nos botões principais", conteudo="Botões azuis.", gatilhos=["cor do botão"],
+                                         palavras=["azul"], fala=2, trecho="Os botões principais são sempre azuis")]
+        self.assertEqual(self.run_once(), dict(status="concluida"))
+        self.assertEqual(self.listing()["contagem"], dict(gravada=2))
+
+    def test_memory_that_refuses_writing_stops_before_the_model(self):
+        self.repository()
+        loose = self.vault.root / "solto.txt"
+        loose.write_text("x", encoding="utf-8")
+        self.chat(RULE)
+        self.on()
+        self.assertIn("Alterações independentes", self.run_once()["motivo"])
+        self.assertEqual(self.requests, [])
+        loose.unlink()
+        self.run_once()
+        self.assertEqual(self.listing()["contagem"], dict(gravada=1))
+
+    def test_memory_that_locks_during_the_reading_does_not_lose_the_lesson(self):
+        self.repository()
+        loose = self.vault.root / "solto.txt"
+        self.chat(RULE)
+        self.on()
+
+        def locks(*arguments):
+            loose.write_text("x", encoding="utf-8")
+            return self.ask(*arguments)
+        self.assertEqual(self.run_once(ask=locks)["status"], "parada")
+        loose.unlink()
+        self.run_once()
+        self.assertEqual(self.listing()["contagem"], dict(gravada=1))
+
+    def test_spending_is_recorded_before_the_call_and_survives_a_locked_file(self):
+        self.chat(RULE)
+        self.chat(RULE, identifier=OTHER)
+        self.on()
+        with patch.object(autosave, "_spend", side_effect=OSError("disco cheio")):
+            self.run_once()
+        self.assertEqual(self.requests, [])
+        autosave._update(self.vault, lambda state: state.update(parada=None))
+        self.run_once()
+        before, read = autosave._state(self.vault), autosave.read_json
+        with patch.object(autosave, "read_json", side_effect=PermissionError("preso")), self.assertRaises(PermissionError):
+            autosave._update(self.vault, lambda state: None)
+        self.assertEqual(read(self.vault.local / "gravacao.json"), before)
+        self.assertEqual(before["gastos"], {autosave.now().strftime("%Y-%m-%d"): 2000})
+
     def test_person_erases_automatic_records_only(self):
         self.chat(RULE)
         self.on()
@@ -287,6 +359,7 @@ class AutosaveTest(unittest.TestCase):
                 self.assertEqual(autosave.ask_model(agent, None, "conversa"), (dict(licoes=[]), 17))
                 self.assertLessEqual(set(flags[agent]), set(call.call_args.args[0]))
                 self.assertNotIn("conversa", call.call_args.args[0])
+                self.assertFalse([item for item in call.call_args.args[0] if "\n" in item])  # o `.cmd` do Windows cortaria ali
                 environment = call.call_args.args[3]
                 self.assertEqual(environment[autosave.CHILD], "1")
                 self.assertFalse({"CLAUDECODE", "CLAUDE_CODE_SESSION_ID"} & set(environment))
@@ -294,6 +367,13 @@ class AutosaveTest(unittest.TestCase):
         with patch.object(autosave, "_call", return_value=(failed, "")):
             with self.assertRaisesRegex(autosave.ModelError, "limite do plano"):
                 autosave.ask_model("codex", None, "conversa")
+        failures = dict(claude=json.dumps(dict(is_error=True, api_error_status=429, result="limite", usage=dict(input_tokens=0, output_tokens=0))),
+                        codex=json.dumps(dict(type="turn.failed", error=dict(message="You've hit your usage limit."))))
+        for agent, output in failures.items():
+            with self.subTest(agent=agent), patch.object(autosave, "_call", return_value=(output, "")):
+                with self.assertRaises(autosave.ModelError) as raised:
+                    autosave.ask_model(agent, None, "conversa")
+                self.assertEqual((raised.exception.blocked, raised.exception.tokens), (True, 0))
 
     def test_timeout_also_ends_the_processes_the_model_opened(self):
         mark = self.base / "vivo"

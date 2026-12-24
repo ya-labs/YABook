@@ -89,7 +89,8 @@ python3 "$SCRIPT" --root "$BASE" gravacao desligar
   todo caso. Código longo, como id ou hash, também é trocado por uma marca.
 - **Limite de gasto:** tokens por dia, 200 mil se nada for informado. Antes de cada leitura, o programa estima o gasto e
   para se passar do limite. O motivo aparece na próxima conversa e em `gravacao`.
-- **Falha:** para e tenta de novo depois de uma hora, até três vezes por trecho.
+- **Falha:** para e tenta de novo depois de uma hora, até três vezes por trecho. Conta sem acesso, limite do plano ou
+  memória que não aceita gravação não contam: a conversa espera na fila.
 - **Apagar:** tira o registro da memória e das buscas. O histórico da base e o Git ainda guardam o texto antigo.
 
 O plugin `yabook-memoria`, só com a memória, ainda não tem esta função.

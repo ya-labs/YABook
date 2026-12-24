@@ -8,8 +8,9 @@ from .core import SECRET
 MARK = "[acesso]"
 MARKS = (MARK, "[senha]")
 HIDDEN = "[fala retirada: parecia ter senha ou acesso]"
-_CORE = (r"\w*(?:senha|password|passwd|passphrase|secret|credencia[li]s?|credential)\w*|\w*token|segredo|pwd|pin|pass(?:code)?"
-         r"|\w*(?:api|access|private)[ _-]?key|chaves? (?:de |da |do )?(?:api|acesso|secreta|privada|ssh|pix|licen[cç]a|seguran[cç]a)"
+# `{0,40}` em vez de `*`: uma linha longa de sublinhados deixava a busca lenta a ponto de parar a passada.
+_CORE = (r"\w{0,40}(?:senha|password|passwd|passphrase|secret|credencia[li]s?|credential)\w{0,40}|\w{0,40}token|segredo|pwd|pin|pass(?:code)?"
+         r"|\w{0,40}(?:api|access|private)[ _-]?key|chaves? (?:de |da |do )?(?:api|acesso|secreta|privada|ssh|pix|licen[cç]a|seguran[cç]a)"
          r"|c[oó]digo (?:de |do )?(?:acesso|verifica[cç][aã]o|seguran[cç]a|confirma[cç][aã]o|autentica[cç][aã]o)")
 KEY = r"(?<![^\W_])(?:%s)(?![^\W_])" % _CORE
 ANY_KEY = r"(?<![^\W_])(?:%s|tokens)(?![^\W_])" % _CORE
@@ -22,14 +23,17 @@ FORMATS = (
     # Usuário e senha na mesma frase, sem dois-pontos: "entra com user root / senha tigre".
     re.compile(r"\b(?:login|usu[aá]rio|user(?:name)?)\b[^\n]{0,60}\b(?:senha|password)\s+\S{4,}", re.I),
     re.compile(r"(?<=://)[^\s/@:]*:[^\s/@]+(?=@)"),
+    re.compile(r"(?<=\s-u )[^\s:]+:\S+|(?<=--user )[^\s:]+:\S+"),  # curl -u usuario:senha
     re.compile(r"(?<=bearer )[\w.~+/=-]{8,}|(?<=basic )[A-Za-z0-9+/=]{12,}", re.I),
     re.compile(r"(?<![\w+/=-])(?=[\w+/=]*\d)(?=[\w+/=]*[a-z])(?=[\w+/=]*[A-Z])(?:[\w+=]{20,}|[\w+/=]{40,})"),
 )
 # Código longo pode ser chave, mas também id de conversa, commit ou nome de branch: sai ele, e a fala fica.
 LONG = re.compile(r"(?<![\w+/=-])(?=[\w+=-]*\d)(?=[\w+=-]*[A-Za-z])[\w+=-]{32,}")
 # "a senha do banco é X", "DB_PASSWORD=X", "troque a senha para X": tudo até o fim da frase.
-ASSIGNED = re.compile(KEY + r"""[^\n:=]{0,60}?(?:[:=]+>?|(?<!\w)(?:é|eh|is|será|foi|era|virou|ficou|fica|para|pra|to)(?!\w))"""
+ASSIGNED = re.compile(KEY + r"""[^\n:=]{0,60}?(?:[:=]+>?|-+>|→|(?<!\w)(?:é|eh|is|será|foi|era|virou|ficou|fica|para|pra|to)(?!\w))"""
                       r"""[\s"'`*_:=]*(?P<value>(?!\[acesso\])[^\s,;][^\n,;]{0,80}?)(?=[\n,;]|[.!?](?:\s|$)|$|(?<=.{80}))""", re.I)
+# "senha (X)", "senha “X”": o que vem entre aspas ou parênteses logo depois.
+QUOTED = re.compile(KEY + r"""\s+["'“‘`(](?P<value>(?!\[acesso\])[^\s"'”’`)][^\n"'”’`)]{3,80})""", re.I)
 # "X é a senha", "usa X como senha".
 REVERSED = re.compile(r"(?<![^\s,;:])(?P<value>[^\s,;:]{4,})\s+(?:é|eh|is|como|as)\s+(?:(?:a|o|the|minha|my|sua|nossa|nova)\s+)*" + KEY, re.I)
 LOGIN = re.compile(r"(?<!\w)(?:login|usu[aá]rio|user(?:name)?|chave|acesso)[\s\"'`*_]*[:=][\s\"'`*_]*(?P<value>(?!\[acesso\])[^\s,;]{2,})", re.I)
@@ -70,7 +74,7 @@ class Filter:
     def mask(self, text):
         for pattern in (*FORMATS, LONG):
             text = pattern.sub(MARK, text)
-        for pattern in (ASSIGNED, REVERSED, LOGIN):
+        for pattern in (ASSIGNED, QUOTED, REVERSED, LOGIN):
             text = pattern.sub(self._value, text)
         return self._near(text)
 
