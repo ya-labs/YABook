@@ -37,3 +37,20 @@ O quadro mostra o plano ao lado dos filtros: o nome filtra, a seta abre a lista.
 primeira coluna de validação. O início, o PR e o merge chegam ao card pelo fluxo
 da issue. Ao fim de cada resposta, o hook anota se o card do plano tem código
 que ainda não saiu do computador.
+
+## Dois papéis
+
+Desligado por padrão. `frente definir +Tasks --desenvolvedor novo` liga: o agente
+dono vira o coordenador e o desenvolvedor ganha um `$n`. `--desenvolvedor -` desliga.
+
+| Pedido | Serviço |
+| --- | --- |
+| Assumir um papel | `frente continuar +Tasks --papel coordenador\|desenvolvedor`; o desenvolvedor recebe só a task atual e o resumo |
+| Ver a fila e por que uma task foi pulada | `frente fila +Tasks` |
+| Pausar ou liberar a fila | `frente pausar +Tasks`; `frente retomar +Tasks` |
+| Devolver um card | `frente devolver +Tasks @n --estado conferir\|bloqueada\|plano --texto "..."` |
+| Caixa de entrada | `frente caixa +Tasks` |
+| Subetapas | `subetapa @n incluir --titulo "..."`; `subetapa @n marcar --numero 1 --estado feita` |
+
+O item sai da caixa quando o card muda: `conferir` ao deixar a primeira validação,
+`bloqueada` com `task answer` e `plano` com `task edit @n --unset aguardando`.
