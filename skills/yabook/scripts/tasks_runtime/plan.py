@@ -10,7 +10,7 @@ import json
 import os
 
 from . import fronts, reminders, rounds
-from .accounts import DEFAULT_ACCOUNTS as CLAUDE_ACCOUNTS, DEFAULT_RESERVE, GOAL, MORNING, OLD, day_goal
+from .accounts import DEFAULT_ACCOUNTS as CLAUDE_ACCOUNTS, DEFAULT_RESERVE, GOAL, MORNING, OLD, day_goal, day_start
 from .events import _append, _machine
 from .precommit_hook import find_terms
 from .store import slug
@@ -24,7 +24,6 @@ MAX_NAME = 40
 WEEK_MINUTES, SHORT_MINUTES = 10080, 300
 RECENT_TRANSCRIPTS = 8  # conversa antiga retomada muda a ordem dos arquivos; as mais recentes bastam
 DAYS = 8  # hoje e os sete seguintes
-NIGHT = datetime.timedelta(hours=12)  # leitura da véspera que ainda serve como começo do dia
 
 
 def _now():
@@ -71,15 +70,10 @@ def _roles(entries):
 
 
 def _start(entries, account, renews, now):
-    """Uso no começo de hoje: a leitura da noite anterior ou a primeira do dia. Zero se a semana começou hoje."""
-    begin = renews - datetime.timedelta(minutes=WEEK_MINUTES)
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    if begin >= midnight:
-        return 0
-    read = [(rounds._moment(e["ts"]), e["usado"]) for e in entries if e.get("tipo") == "uso" and e.get("conta") == account
+    """Uso no começo de hoje, pela mesma conta dos avisos de `accounts.py`."""
+    read = [(rounds._moment(e["ts"]).timestamp(), e["usado"]) for e in entries if e.get("tipo") == "uso" and e.get("conta") == account
             and isinstance(e.get("usado"), (int, float))]
-    night = [used for moment, used in read if max(begin, midnight - NIGHT) <= moment < midnight]
-    return night[-1] if night else next((used for moment, used in read if midnight <= moment <= now), None)
+    return day_start(read, (renews - datetime.timedelta(minutes=WEEK_MINUTES)).timestamp(), now.timestamp())
 
 
 def _goal(start, used, renews, date, today):

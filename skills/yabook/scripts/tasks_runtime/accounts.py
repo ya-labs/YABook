@@ -45,6 +45,7 @@ SNAPSHOT = 90  # o Claude Code reaproveita a própria leitura por cerca de um mi
 WAIT = 20  # espera máxima pela leitura; costuma levar um segundo
 GOAL = 94  # meta até a manhã da renovação; o resto é garantia, para gastar antes da hora em que renova
 MORNING = 1 / 3  # parte do dia da renovação que entra na divisão da meta
+NIGHT = 12 * HOUR  # leitura da véspera que ainda serve como começo do dia
 MIN_POINTS = 3  # pontos percentuais observados antes de confiar na calibração
 # Dólar por milhão de tokens: entrada, saída e leitura de cache. A escrita custa 1,25x (5 min) ou 2x (1 h) a entrada.
 PRICES = {"fable": (8, 40, .2), "opus": (4, 20, .2), "sonnet": (2, 10, .1), "haiku": (.1, .5, .01)}
@@ -325,11 +326,13 @@ class Book:
                     sem_calibragem=not rate and spent >= 0.01)
 
     def short(self, account, now):
-        """Última leitura da janela de 5 horas que ainda vale."""
-        for at, item in reversed(self.readings.get(account, ())):
+        """Última leitura da janela de 5 horas que ainda vale. A do aplicativo vem sem renovação e usa a já conhecida."""
+        rows = self.readings.get(account, ())
+        known = [_epoch((item.get("curta") or {}).get("renova")) for _, item in rows]
+        for at, item in reversed(rows):
             data = item.get("curta") or {}
             if isinstance(data.get("usado"), (int, float)):
-                end = _epoch(data.get("renova"))
+                end = _epoch(data.get("renova")) or next((end for end in reversed(known) if end and end - SHORT <= at < end), None)
                 return (data["usado"], at, end) if at <= now < (end or at + SHORT) else None
         return None
 
@@ -448,6 +451,7 @@ def _run_usage(folder):
                "CLAUDE_CODE_MESSAGING_TOKEN")
     quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # Modo seguro: sem hooks, plugins nem MCP, este comando não chama a si mesmo nem deixa conversa gravada.
+    folder.mkdir(parents=True, exist_ok=True)
     process = subprocess.Popen([binary, "-p", "/usage", "--safe-mode", "--no-session-persistence"], cwd=folder,
                                env={key: value for key, value in os.environ.items() if key not in session},
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **quiet)
@@ -628,6 +632,18 @@ def _full(item):
     return item.get("usado", 0) >= 99.5 or (item.get("curta") or {}).get("usado", 0) >= 99.5
 
 
+def day_start(readings, begin, now):
+    """Uso no começo de hoje, pelas leituras reais [(momento, usado)] da semana que começou em `begin`.
+
+    Vale a da noite anterior, a primeira do dia ou a última que houver. Zero se a semana começou hoje; None sem leitura."""
+    midnight = datetime.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    if begin >= midnight:
+        return 0
+    inside = [row for row in readings if begin <= row[0] <= now]
+    night = [used for at, used in inside if midnight - NIGHT <= at < midnight]
+    return night[-1] if night else next((used for at, used in inside if at >= midnight), inside[-1][1] if inside else None)
+
+
 def day_goal(start, days):
     """Até onde ir hoje: o que faltava para GOAL no começo do dia, em partes iguais até a manhã da renovação, em `days` dias."""
     return start + (GOAL - start) * min(1, 1 / (days + MORNING)) if start < GOAL else GOAL
@@ -635,13 +651,9 @@ def day_goal(start, days):
 
 def _goal(book, account, now, cycle, used):
     """Meta do dia, a mesma da tela Semana. A sobra passa adiante; na manhã da renovação ela chega a GOAL."""
-    midnight = datetime.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    begin = max(midnight, cycle[0])
-    start = (book.week(account, begin) or {}).get("usado", 0) if begin > cycle[0] else 0
-    if book.since(account) > begin:  # instalado hoje: o gasto anterior é desconhecido e vale a primeira leitura do dia
-        start = next((item["usado"] for at, item in book.readings.get(account, ())
-                      if at >= begin and isinstance(item.get("usado"), (int, float))), used)
-    start = min(start, used)
+    start = day_start([(at, item["usado"]) for at, item in book.readings.get(account, ())
+                       if isinstance(item.get("usado"), (int, float))], cycle[0], now)
+    start = used if start is None else min(start, used)
     date = lambda moment: datetime.date.fromtimestamp(moment)
     until = day_goal(start, (date(cycle[1]) - date(now)).days)
     return dict(pontos=round(max(0, until - start), 1), usado_hoje=round(used - start, 1), ate=round(until, 1))
@@ -699,6 +711,8 @@ def due(book, accounts, now):
                     name, _clock(item["renova"]), _percent(100 - real)))])
             continue
         goal, today, steps = _goal(book, item["conta"], now, bounds, real), _iso(now)[:10], []
+        if not goal["pontos"]:  # o dia já começou acima da meta: os avisos de 75% e 90% cobrem
+            continue
         if goal["usado_hoje"] >= goal["pontos"]:
             steps.append(("meta", today, "Meta de hoje atingida em %s: %s usados. Está em %s." % (
                 name, _percent(goal["usado_hoje"]), used)))

@@ -15,7 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import real_config
 import yabook_hook
-from tasks_runtime import accounts
+from tasks_runtime import accounts, plan
 from tasks_runtime.store import TaskStore, scaffold
 
 HOUR, DAY = 3600, 86400
@@ -340,6 +340,31 @@ class NoticeTest(AccountsCase):
                 self.spend(.01)
         self.assertEqual([text.split(" em ")[0] for text in self.shown], ["Perto da meta de hoje", "Meta de hoje atingida"])
 
+    def goal_at(self, *readings):
+        """Avisos e resumo às 9h05 de 20/12/2026, com renovação na quarta às 16h, e a meta da tela Semana."""
+        moment = lambda text: datetime.datetime.fromisoformat(text).timestamp()
+        self.track(since=moment("2026-12-10T00:00:00"))
+        for at, used in readings:
+            self.reading("claude", used, moment=moment(at), renews=moment("2026-12-23T16:00:00"))
+        now = moment("2026-12-20T09:05:00")
+        book = accounts.Book(self.store, "casa")
+        summary = accounts.summary(book, now)
+        week = plan.week(self.store, "2026-12-20", "2026-12-20", "casa", datetime.datetime.fromtimestamp(now).astimezone())
+        find = lambda items: next(item["meta"] for item in items if item["conta"] == "claude")
+        return [notice for _, notice, *_ in accounts.due(book, summary, now)], find(summary), find(week["contas"])
+
+    def test_goal_of_the_notice_is_the_one_on_the_week_screen(self):
+        for hour in ("10", "22"):
+            with self.subTest(hour):
+                (self.root / "plano" / "casa.jsonl").unlink(missing_ok=True)
+                _, goal, screen = self.goal_at(("2026-12-19T%s:00:00" % hour, 60), ("2026-12-20T09:00:00", 70))
+                self.assertEqual(goal["ate"], screen["limite"])
+
+    def test_day_that_starts_above_the_goal_has_no_goal_notice(self):
+        notices, *_ = self.goal_at(("2026-12-19T22:00:00", 95), ("2026-12-20T09:00:00", 95))
+        self.assertIn("90", notices)
+        self.assertFalse({"meta", "meta-perto"} & set(notices))
+
     def test_leftover_before_renewal_is_suggested_instead_of_the_goal(self):
         self.track()
         self.connect(PERSONAL)
@@ -413,6 +438,19 @@ class ClaudeReadingTest(AccountsCase):
         self.assertEqual(account["renova"][:16], iso(self.now + 2 * DAY)[:16])  # a data mudou junto
         self.assertIn("renova", account["curta"])
         self.assertEqual(len(accounts.Book(self.store, "casa").readings["claude-empresa"]), 2)
+
+    def test_short_reading_without_renewal_ends_at_the_known_one(self):
+        self.track()
+        self.reading("claude", 40, moment=self.now - 2 * HOUR, curta=dict(usado=80, renova=iso(self.now - 600)))
+        self.reading("claude", 41, moment=self.now - 3000, curta=dict(usado=100))  # do aplicativo, antes de renovar
+        self.assertEqual(self.account("claude", self.now - 1200)["curta"]["usado"], 100)
+        self.assertIsNone(self.account("claude")["curta"])
+
+    def test_first_reading_of_a_machine_creates_the_local_folder(self):
+        folder = self.root / "nova" / "local"
+        with patch("host_claude.find_claude", return_value=sys.executable), patch.dict(os.environ, CLAUDE_CODE_EXECPATH=""):
+            self.assertFalse(accounts._run_usage(folder))  # o Python recusa as opções e termina sem leitura
+        self.assertTrue(folder.is_dir())
 
     def test_reading_of_another_login_is_never_attributed(self):
         for fields in (dict(account="outra"), dict(organization=PERSONAL)):
