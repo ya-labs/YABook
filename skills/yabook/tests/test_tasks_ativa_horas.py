@@ -61,6 +61,16 @@ class ActiveAndHoursTest(unittest.TestCase):
         current = {(row["janela"], row["tarefa"]) for row in sheet.window_records(self.root, DAY)[0] if not row["ignorar"]}
         self.assertEqual(current, {("09:00", story), ("10:00", story), ("10:00", other), ("11:00", source), ("11:00", story)})
 
+    def test_correction_of_a_row_reaches_the_windows_joined_in_it(self):
+        source, story, other = "projeto-5723", "demanda-320321", "tarefa-outra"
+        for start, correction, expected in (("09:00", dict(ignorar=True), {}), ("10:00", dict(para=other), {other: .25})):
+            with self.subTest(correction):
+                self.windows(source, [start])
+                self.windows(story, [start])
+                sheet.move_windows(self.store, "trabalho", DAY, source, story, {start})
+                sheet.correct_windows(self.store, "trabalho", DAY, [dict(correction, janela=start, tarefa=story)])
+                self.assertEqual(sheet.activity(self.root, DAY)[0], expected)
+
     def test_mixed_durations_share_only_the_overlapping_time(self):
         story = "demanda-320321"
         self.windows("projeto-5723", ["09:00", "09:15"])
