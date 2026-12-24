@@ -29,8 +29,29 @@ GIT_WORKTREE = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout|pull|merge|rebase|r
                           r"apply|am|clone)\b")
 
 
-def _git(cwd, *args, env=None):
-    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, timeout=GIT_TIMEOUT, env=env)
+def _git(cwd, *args, env=None, input=None):
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, timeout=GIT_TIMEOUT, env=env, input=input)
+
+
+def _contents(top, tree, paths):
+    """Conteúdo de cada caminho na árvore, com um processo só para todos."""
+    paths = [path for path in paths if "\n" not in path]  # a quebra de linha separa os pedidos
+    if not paths:
+        return {}
+    request = "".join("%s:%s\n" % (tree, path) for path in paths).encode("utf-8", "surrogateescape")
+    output, found, position = _git(top, "cat-file", "--batch", input=request).stdout, {}, 0
+    for path in paths:
+        end = output.find(b"\n", position)
+        if end < 0:
+            break
+        header = output[position:end].rsplit(b" ", 2)
+        position = end + 1
+        if header[-1] == b"missing":
+            continue
+        size = int(header[-1])
+        found[path] = output[position:position + size]
+        position += size + 1
+    return found
 
 
 def git_snapshot(root):
@@ -85,19 +106,19 @@ def after_shell(cfg, root, event, state):
     if not changes:
         return 0
     current, _ = session(cfg, root, event, state.get("diff_round"))
-    recorded = 0
+    # Versão anterior vem da árvore do retrato; arquivo criado não tem.
+    contents = _contents(before["top"], before["tree"], [rel for status, rel in changes if status != "A"])
+    pairs = []
     with tempfile.TemporaryDirectory() as folder:
-        for status, rel in changes:
-            target = Path(before["top"]) / rel
+        for number, (status, rel) in enumerate(changes):
             source = None
-            if status != "A":  # versão anterior vem da árvore do retrato; arquivo criado não tem
-                content = _git(before["top"], "show", "%s:%s" % (before["tree"], rel)).stdout
-                source = Path(folder) / rel
-                source.parent.mkdir(parents=True, exist_ok=True)
-                source.write_bytes(content)
-            recorded += current.record(target, source, origin="shell")
-            current.record_round(state.get("diff_round"), target, source, origin="shell")
-    return recorded
+            if status != "A":
+                if rel not in contents:
+                    continue  # sem a versão anterior, o registro diria que o arquivo é novo
+                source = Path(folder) / str(number)
+                source.write_bytes(contents[rel])
+            pairs.append((Path(before["top"]) / rel, source))
+        return current.record_all(pairs, state.get("diff_round"), origin="shell")
 
 
 def session(cfg, root, event, round_info=None):

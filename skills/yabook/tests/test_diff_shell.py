@@ -74,6 +74,23 @@ class DiffShellTest(unittest.TestCase):
         self.assertEqual(self.sessions(), [])
         self.assertIsNone(capture.git_snapshot(Path(self.tmp.name)))
 
+    def test_many_files_do_not_cost_one_process_and_one_manifest_each(self):
+        files = [self.repo / ("f%d.txt" % index) for index in range(12)]
+        for path in files:
+            path.write_text("antes\n", encoding="utf-8")
+
+        def change():
+            for path in files:
+                path.write_text("depois\n", encoding="utf-8")
+
+        with patch.object(capture, "_git", wraps=capture._git) as git, \
+                patch.object(store, "write_manifest", wraps=store.write_manifest) as manifest:
+            self.run_shell("python3 gerar.py", change)
+        [(_, data)] = self.sessions()
+        self.assertEqual((len(data["arquivos"]), len(data["rodadas"][0]["arquivos"])), (12, 12))
+        self.assertLess(git.call_count, 12)
+        self.assertLess(manifest.call_count, 12)
+
     def test_worktree_inside_the_project_is_not_recorded_as_file(self):
         def change():
             self.git("worktree", "add", "-q", "arvore", "-b", "outra")
