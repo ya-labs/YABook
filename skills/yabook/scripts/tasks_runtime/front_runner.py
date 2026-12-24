@@ -229,7 +229,7 @@ class Runner:
         if refused:
             used, renews = 1, refused[-1].get("resetsAt") or renews
         if isinstance(used, (int, float)):
-            self.write_usage(round(used * 100 if used <= 1 else used, 1), renews)
+            self.write_usage(round(used * 100, 1), renews)  # vem como fração, e passa de 1 com uso extra
 
     def write_usage(self, used, renews=None):
         _write(self.usage, dict(usado=used, renova=renews or time.time() + accounts.SHORT, lido=time.time(),

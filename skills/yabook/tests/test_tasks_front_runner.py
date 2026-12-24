@@ -184,6 +184,16 @@ class FrontRunnerTest(unittest.TestCase):
         first, second = self.calls()[:2]
         self.assertEqual((second["modo"], second["conversa"], second["pasta"]), ("--resume", first["conversa"], first["pasta"]))
 
+    def test_reading_of_the_window_and_of_a_refusal(self):
+        runner, renews = front_runner.Runner(self.tasks, "+Tasks", command=""), time.time() + 600
+        for used, status, expected in ((0.01, "allowed", 1), (0.7, "allowed", 70), (1.05, "allowed", 105), (0.2, "rejected", 100)):
+            with self.subTest(used=used, status=status):
+                runner.note_usage(dict(rate_limit_info=dict(status=status, resetsAt=renews, unifiedWindows=dict(
+                    five_hour=dict(utilization=used, resetsAt=renews, status="allowed")))))
+                self.assertEqual(runner.used(), expected)
+        with patch.dict(os.environ, CLAUDE_CODE_ORGANIZATION_UUID="outra"):  # o limite é de cada conta
+            self.assertEqual(runner.used(), 0)
+
     def test_refusal_that_comes_only_as_text_also_suspends(self):
         self.script(dict(erro="You've hit your session limit"))
         self.assertEqual((self.go()["parou"], self.paused(), len(self.calls())), ("a fila está pausada", True, 1))
