@@ -51,7 +51,14 @@ dono vira o coordenador e o desenvolvedor ganha um `$n`. `--desenvolvedor -` des
 | Pausar ou liberar a fila | `frente pausar +Tasks`; `frente retomar +Tasks` |
 | Devolver um card | `frente devolver +Tasks @n --estado conferir\|bloqueada\|plano --texto "..."` |
 | Caixa de entrada | `frente caixa +Tasks` |
-| Subetapas | `subetapa @n incluir --titulo "..."`; `subetapa @n marcar --numero 1 --estado feita` |
+| Subetapas | `subetapa @n incluir --titulo "..." [--teste "<comando>" --arquivo <caminho>]`; `subetapa @n marcar --numero 1 --estado feita` |
+| Entrega num commit só | `entrega @n definir --teste "<comando>" --arquivo <caminho>`; `entrega @n fechar` |
+| Conferir sem devolver | `entrega @n conferir` |
+
+Com teste indicado, `marcar --estado feita` e `entrega fechar` testam e fazem o commit
+só dos arquivos indicados. Sem teste em nenhuma subetapa, o commit é um só, com o teste
+da task; `devolver --estado conferir` o faz se faltar e confere antes da caixa.
+Fora da raiz do repositório, use `--repo-dir`.
 
 O item sai da caixa quando o card muda: `conferir` ao deixar a primeira validação,
 `bloqueada` com `task answer` e `plano` com `task edit @n --unset aguardando`.
