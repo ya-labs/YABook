@@ -264,6 +264,10 @@ class Capture:
         ref = str(ref)
         if ref in keys:
             return keys[ref]
+        try:
+            ref = self.store.resolve(ref)  # @n vira o id; gravado cru, horas e perguntas ficariam sem card
+        except KeyError:
+            pass
         if self.store.exists(ref):
             return ref
         raise ValueError("%s: referência desconhecida %r; use a chave de um item ou o id de uma tarefa" % (where, ref))

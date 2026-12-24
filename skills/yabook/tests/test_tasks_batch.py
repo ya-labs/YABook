@@ -176,6 +176,12 @@ class BatchTest(unittest.TestCase):
             self.capture.apply(batch)
         self.assertEqual(self.ids(), [])
 
+    def test_task_number_is_recorded_as_the_task_id(self):
+        target = Tasks(self.store, self.cfg).add("tarefa", "Alvo")["id"]
+        plan = self.capture.plan(dict(perguntas=[dict(texto="Qual layout?", sobre="@1")], ativa="@1",
+                                      horas=[dict(tarefa="@1", data="2026-12-01", horas=2)]))
+        self.assertEqual((plan["perguntas"][0]["sobre"], plan["ativa"], plan["horas"][0]["tarefa"]), (target,) * 3)
+
     def test_stale_plan_is_refused(self):
         plan = self.capture.plan(conversation())
         Tasks(self.store, self.cfg).add("demanda", "Criada em paralelo", demanda="1001")
