@@ -278,6 +278,34 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             search="@7", numberPressedAfter="true", searchCleared="",
         ))
 
+    def test_waiting_cards_stay_in_a_closed_group_at_the_end_of_the_backlog(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            globalThis.matchMedia = () => ({matches: false});
+            globalThis.localStorage = { getItem: () => null };
+            render = () => {};
+            card = task => "@" + task.id;
+            const words = node => Array.isArray(node) ? node.map(words).flat() : node?.children ? words(node.children) : node ? [node] : [];
+            const find = (node, name) => Array.isArray(node) ? node.map(n => find(n, name)).find(Boolean)
+              : node?.attrs?.class === name ? node : node?.children ? find(node.children, name) : null;
+            const colunas = [["backlog", "entrada"], ["pronto", "pronto"], ["andamento", "ativo"]].map(([id, papel]) => ({id, nome: id, papel}));
+            const draw = list => VIEWS.quadro.render({colunas, tarefas: list.map(t => ({...t, titulo: t.id,
+              papel: colunas.find(c => c.id === t.coluna).papel}))});
+            const columns = node => node.children[0].map(c => words(c));
+            const closed = draw(tasks);
+            find(closed, "grupo-espera-titulo").attrs.onclick();
+            const open = draw(tasks);
+            [columns(closed), columns(open), columns(draw(tasks.map(t => ({...t, aguardando: null}))))]
+        """, [dict(id="ideia", coluna="backlog"), dict(id="b", coluna="backlog", aguardando="QA"),
+              dict(id="p", coluna="pronto", aguardando="cliente"), dict(id="livre", coluna="pronto"),
+              dict(id="a", coluna="andamento", aguardando="QA")])
+        closed, opened, free = result
+        self.assertEqual(closed[0], ["backlog", "3", "@ideia", "▸", "Em espera", "2"])
+        self.assertEqual(closed[1:], [["pronto", "1", "@livre"], ["andamento", "1", "@a"]])
+        self.assertEqual(opened[0], ["backlog", "3", "@ideia", "▾", "Em espera", "2",
+                                     "Aguardando: QA", "@b", "Aguardando: cliente", "@p"])
+        self.assertEqual([column[1] for column in free], ["2", "2", "1"])
+
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, children});
