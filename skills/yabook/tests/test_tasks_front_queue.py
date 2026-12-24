@@ -64,6 +64,35 @@ class FrontQueueTest(unittest.TestCase):
         self.assertEqual(again["desenvolvedor"], "$2@casa")
         self.assertEqual(len(agents.all_agents(self.store)), 2)
 
+    # Plano fechado
+    def test_closed_plan_sends_only_free_cards_to_ready(self):
+        free, waiting, dependent = self.ids[:3]
+        self.tasks.edit(waiting, dict(aguardando="QA"))
+        self.tasks.edit(dependent, dict(dependencias=[self.ids[3]]))
+        plan = self.root.parent / "plano.json"
+        plan.write_text(json.dumps(self.plan()), encoding="utf-8")
+        close = lambda: self.ok("frente", "definir", "+Tasks", "--plano", str(plan))
+        columns = lambda: [self.data(task)["coluna"] for task in self.ids]
+        result = close()
+        self.assertEqual(columns(), ["pronto", "backlog", "backlog", "backlog"])
+        self.assertEqual([item["numero"] for item in result["prontos"]], [self.numbers[0]])
+        self.assertEqual([item["motivo"] for item in result["ficaram_no_backlog"]],
+                         ["aguardando QA", "depende de @%d" % self.numbers[3]])
+        self.tasks.start(free, self.root / "local" / "ativa.json")
+        self.tasks.edit(waiting, unset=["aguardando"])
+        self.tasks.edit(self.ids[3], dict(coluna="concluido", motivo_conclusao="cancelada"))
+        close()  # o que já começou não volta
+        self.assertEqual(columns(), ["andamento", "pronto", "pronto", "concluido"])
+
+    def test_only_a_plan_moves_cards_and_a_board_without_the_column_stays(self):
+        self.ok("frente", "definir", "+Tasks", "--documento", "tasks/plano.md")
+        self.assertEqual(self.data(self.ids[0])["coluna"], "backlog")
+        board = self.root / "quadro.yml"
+        board.write_text("".join(line for line in board.read_text(encoding="utf-8").splitlines(True) if "id: pronto" not in line),
+                         encoding="utf-8")
+        self.assertEqual(front_queue.release(self.tasks, "+Tasks"), dict(prontos=[], ficaram_no_backlog=[]))
+        self.assertEqual(self.data(self.ids[0])["coluna"], "backlog")
+
     # Papéis
     def test_developer_gets_only_the_current_task_and_the_summary(self):
         self.ok("subetapa", "@%d" % self.numbers[0], "incluir", "--titulo", "Dados")
