@@ -400,7 +400,9 @@ class IssueFlowTest(unittest.TestCase):
         session = self.run_hook("git switch -c 12-agenda")
         self.assertEqual(self.data()["data"]["coluna"], "andamento")
         self.assertEqual(capture.active(self.store, session), "issue-agenda")
-        self.run_hook("gh pr create --base main --title X", "https://github.com/org/app/pull/30\n")
+        with patch.object(hook, "spawn_background") as opened:  # o processo de verdade seguraria a trava na limpeza
+            self.run_hook("gh pr create --base main --title X", "https://github.com/org/app/pull/30\n")
+        self.assertEqual(opened.call_args[0][0][-2:], ["--tasks-pr-opened", "https://github.com/org/app/pull/30"])
         self.assertEqual(self.data()["data"]["coluna"], "testes")
         with patch.object(hook, "spawn_background") as popen:
             self.run_hook("gh pr merge 30 --squash")
