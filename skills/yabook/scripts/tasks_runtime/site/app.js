@@ -1363,6 +1363,7 @@ function taskMaterials(detail, editable) {
       try {
         baseline = decodeText(await (edit.file || await fetchAttachment(id, item)).arrayBuffer());
         text.value = baseline;
+        baseline = text.value; // o campo troca \r\n por \n; comparar com o original marcaria edição sem ter havido
         text.disabled = false;
         text.placeholder = "";
       } catch (err) {

@@ -1119,6 +1119,34 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
         for change in sent:
             self.assertIn(change, [["r1", "Original e a minha linha"], ["r2", "Texto do agente e a minha linha"]])
 
+    def test_renaming_or_replacing_a_crlf_attachment_does_not_rewrite_its_text(self):
+        renamed, error, replaced = self.draft_page(r"""
+ctx.saved = new Blob(["\ufeffnome;valor\r\nação;1\r\n"]);
+ctx.detail = {revision: "r1", data: {id: "t1", anexos: [{id: "a", nome: "dados.csv", local: false, tamanho: 26}]}};
+vm.runInContext("app.estado = {hoje: '2026-12-23'}; fetchAttachment = async () => saved;", ctx);
+(async () => {
+  const open = async () => {
+    vm.runInContext("app.anexosRascunho = {}", ctx);
+    const nodes = flatten({childNodes: vm.runInContext("taskMaterials(detail, true)", ctx)});
+    const box = nodes.find(n => n.tag === "details" && n.textContent.includes("Substituir arquivo"));
+    box.open = true;
+    box.events.toggle();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return flatten(box).find(n => n.tag === "form");
+  };
+  const edit = () => vm.runInContext("app.anexosRascunho.t1?.edits.a", ctx);
+  let form = await open();
+  inputs(form, "input")[0].value = "novo.csv";
+  submit(form);
+  const renamed = Object.keys(edit());
+  form = await open();
+  inputs(form, "input")[1].files = [new Blob(["novo"])];
+  submit(form);
+  process.stdout.write(JSON.stringify([renamed, flatten(form).find(n => n.role === "status").textContent, edit()?.file?.size ?? null]));
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual((renamed, error, replaced), (["nome"], "", 4))
+
     def test_same_date_only_shows_parent(self):
         self.assertEqual(self.deadlines(self.task("epico", "2026-12-18"),
                                         self.task("historia", "2026-12-18", "epico")), ["epico"])
