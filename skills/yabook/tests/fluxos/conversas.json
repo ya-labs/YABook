@@ -1,0 +1,50 @@
+{
+ "registros": [
+  {"id": "REG-PREF-CURTO", "kind": "preference", "scope": ["Pessoa"], "authority": "explicit", "activation": "always", "title": "Respostas curtas", "content": "A pessoa prefere respostas curtas, com o resultado na primeira linha."},
+  {"id": "REG-COMISSAO", "title": "Relatório de comissão diverge com devolução", "content": "A comissão diverge quando o pedido tem devolução parcial; some as devoluções antes de aplicar o percentual.", "triggers": ["relatório de comissão diverge"]},
+  {"id": "REG-COMISSAO-PRAZO", "title": "Comissão paga só depois da entrega", "content": "O pagamento da comissão espera a confirmação da entrega do pedido.", "triggers": ["quando a comissão é paga"]},
+  {"id": "REG-FRETE", "title": "Cálculo de frete por região", "content": "O frete usa a tabela da região de entrega; endereço sem região cai na tarifa mais alta.", "triggers": ["frete por região"]},
+  {"id": "REG-CUPOM", "title": "Cupom não acumula com promoção", "content": "O carrinho aplica só o maior desconto entre cupom e promoção.", "triggers": ["cupom não aplica desconto"]},
+  {"id": "REG-ESTOQUE", "title": "Estoque negativo depois da importação", "content": "A importação da planilha soma a baixa duas vezes quando o pedido já foi faturado.", "triggers": ["estoque negativo"]},
+  {"id": "REG-NOTA", "title": "emissor_nota.py: numeração da nota fiscal", "content": "O número da nota vem da sequência do banco; não calcule pelo maior número existente.", "triggers": ["nota fiscal com número repetido"]},
+  {"id": "REG-LOGIN", "title": "Sessão expira no meio do pedido", "content": "O login dura 30 minutos; o carrinho precisa renovar a sessão a cada ação.", "triggers": ["cliente deslogado no carrinho"]},
+  {"id": "REG-RELATORIO", "title": "Relatório mensal em planilha", "content": "O relatório mensal sai em CSV com ponto e vírgula, por causa da planilha do escritório.", "triggers": ["exportar relatório mensal"]},
+  {"id": "REG-TELEFONE", "title": "Máscara do telefone no cadastro", "content": "O campo aceita oito ou nove dígitos; a máscara muda durante a digitação.", "triggers": ["máscara do telefone"]},
+  {"id": "REG-OUTRO-FRETE", "scope": ["Exemplo", "Transportadora"], "title": "Frete por região na transportadora", "content": "No outro projeto, a região vem do CEP de origem.", "triggers": ["frete por região"]}
+ ],
+ "tarefas": [
+  {"chave": "epico", "tipo": "issue", "titulo": "Melhorar a loja", "nivel": "epico"},
+  {"chave": "cadastro", "tipo": "tarefa", "titulo": "Corrigir o cadastro de clientes", "pai": "epico", "coluna": "pronto"}
+ ],
+ "conversas": [
+  {"id": "assunto", "nome": "Pergunta, continuação e troca de assunto", "passos": [
+   {"pessoa": "o relatório de comissão diverge do valor esperado, investigue", "esperado": ["REG-COMISSAO"]},
+   {"agente": "A devolução parcial não é descontada.\n\n**Próxima etapa:** corrigir o cálculo."},
+   {"pessoa": "pode seguir", "esperado": []},
+   {"pessoa": "essa comissão com devolução vale para pedido cancelado também?", "esperado": ["REG-COMISSAO"]},
+   {"pessoa": "agora o estoque negativo que apareceu depois da importação da planilha", "esperado": ["REG-ESTOQUE"]}
+  ]},
+  {"id": "outras-palavras", "nome": "Problema descrito sem os termos do registro", "passos": [
+   {"pessoa": "tem gente pagando caro demais para receber em casa", "esperado": ["REG-FRETE"]},
+   {"pessoa": "o desconto que mandamos por e-mail some quando o produto já está em oferta", "esperado": ["REG-CUPOM"]},
+   {"pessoa": "o cliente precisa entrar de novo com a senha antes de fechar a compra", "esperado": ["REG-LOGIN"]}
+  ]},
+  {"id": "sem-memoria", "nome": "Mensagens que não precisam de memória", "passos": [
+   {"pessoa": "obrigado, ficou bom", "esperado": []},
+   {"pessoa": "renomeie a variável total para soma no arquivo carrinho.py", "esperado": []},
+   {"pessoa": "crie um relatório com os commits de hoje", "esperado": []},
+   {"pessoa": "<task-notification>\nO teste do relatório de comissão terminou.\n</task-notification>", "esperado": []}
+  ]},
+  {"id": "arquivo", "nome": "Registro ligado ao arquivo que o agente abre", "passos": [
+   {"pessoa": "revise o código que gera os documentos do pedido", "esperado": []},
+   {"le": "emissor_nota.py", "esperado": ["REG-NOTA"]},
+   {"le": "carrinho.py", "esperado": []}
+  ]},
+  {"id": "tarefa", "nome": "Conversa com tarefa assumida e go", "passos": [
+   {"assume": "cadastro"},
+   {"pessoa": "vamos corrigir a máscara do telefone no cadastro", "esperado": ["REG-TELEFONE"]},
+   {"agente": "Achei a causa.\n\n**Próxima etapa:** ajustar a máscara do telefone."},
+   {"pessoa": "go", "esperado": ["REG-TELEFONE"]}
+  ]}
+ ]
+}
