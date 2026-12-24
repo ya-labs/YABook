@@ -83,7 +83,8 @@ def today():
 def parse_date(text, base=None, past=False):
     """Aceita AAAA-MM-DD, DD/MM[/AAAA], hoje, amanhã, +Nd e dia da semana.
 
-    Sem ano, DD/MM é a próxima data (prazo); com `past`, a última (horas lançadas, pergunta enviada)."""
+    Sem ano, DD/MM é a próxima data (prazo); com `past`, a última (horas lançadas, pergunta enviada).
+    O dia da semana segue a mesma regra: com `past`, o próprio dia é hoje; como prazo, é o da semana que vem."""
     base = base or today()
     value = _plain(str(text)).replace("-feira", "").replace(" feira", "")
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
@@ -114,7 +115,7 @@ def parse_date(text, base=None, past=False):
         if value.startswith(prefix):
             value = value[len(prefix):]
     if value in WEEKDAYS:
-        delta = (WEEKDAYS.index(value) - base.weekday()) % 7 or 7
+        delta = -((base.weekday() - WEEKDAYS.index(value)) % 7) if past else (WEEKDAYS.index(value) - base.weekday()) % 7 or 7
         return (base + datetime.timedelta(days=delta)).isoformat()
     raise ValueError("Prazo não reconhecido: %r; use AAAA-MM-DD, DD/MM, hoje, amanhã, +Nd ou dia da semana" % text)
 

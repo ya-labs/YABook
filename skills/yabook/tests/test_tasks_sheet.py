@@ -198,6 +198,10 @@ class SheetTest(unittest.TestCase):
                 stream.write(json.dumps(dict(tipo="janela", data="2026-12-31", janela="08:00", tarefa="demanda-1001")) + "\n")
             moved = self.cli("horas", "mover", "--data", "31/12", "--de", "demanda-1001", "--para", "projeto-2001")
             self.assertEqual(moved[1]["data"], "2026-12-31")
+            for text, day in (("sexta", "2027-01-01"), ("segunda-feira", "2027-01-04"), ("terça", "2027-01-05")):
+                self.assertEqual(self.tasks.log("demanda-1001", 1, day=text)["data"], day)  # hoje é terça
+            self.tasks.edit("demanda-1001", dict(prazo="terça"))
+            self.assertEqual(self.store.get("demanda-1001")["data"]["prazo"], "2027-01-12")
             self.tasks.edit("demanda-1001", dict(prazo="31/12"))  # prazo continua no futuro
             self.assertEqual(self.store.get("demanda-1001")["data"]["prazo"], "2027-12-31")
 
