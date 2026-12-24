@@ -73,15 +73,20 @@ def resolve(page, path):
     return normpath(path.lstrip("/") or ".") if path.startswith("/") else normpath((dirname(page) or ".") + "/" + path)
 
 
-def anchors(text):
-    """Endereços das seções, como o GitHub os monta."""
-    found, count = set(re.findall(r"<a\s+(?:id|name)=[\"']([^\"']+)", text)), {}
-    for title in HEADING.findall(FENCE.sub(blank, text)):
-        title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", title).replace("`", "").replace("*", "")
+def sections(text):
+    """[(endereço, início, fim)] das seções, na ordem, com o endereço que o GitHub monta para o título."""
+    found, count = [], {}
+    for match in HEADING.finditer(FENCE.sub(blank, text)):
+        title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", match.group(1)).replace("`", "").replace("*", "")
         base = re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
         count[base] = count.get(base, -1) + 1
-        found.add("%s-%d" % (base, count[base]) if count[base] else base)
+        found.append(("%s-%d" % (base, count[base]) if count[base] else base, match.start(), match.end()))
     return found
+
+
+def anchors(text):
+    """Endereços das seções, como o GitHub os monta."""
+    return set(re.findall(r"<a\s+(?:id|name)=[\"']([^\"']+)", text)) | {name for name, _, _ in sections(text)}
 
 
 def line_of(text, position):

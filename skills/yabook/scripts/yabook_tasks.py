@@ -304,6 +304,22 @@ def build_parser():
     download.add_argument("id")
     download.add_argument("anexo")
     download.add_argument("--output", required=True)
+    document = sub.add_parser("documento", help="Liga o card a uma página do Docs, ou a uma seção dela, nos dois sentidos")
+    document.add_argument("acao", choices=["ligar", "desligar", "ver", "conferir"],
+                          help="ver: cards da página, com a situação atual; conferir: completa o lado que falta e mostra o que sumiu")
+    document.add_argument("alvo", nargs="?", help="ligar e desligar: card; ver: endereço no Docs")
+    document.add_argument("endereco", nargs="?", help="pasta/pagina.md ou pasta/pagina.md#secao")
+    document.add_argument("--corrigir", action="store_true", help="conferir: grava as correções, sem commit no Docs")
+    transfer = sub.add_parser("transferir-anexos", help="Passa anexos dos cards para o Docs; sem --apply, só mostra a lista")
+    transfer.add_argument("cards", nargs="*", help="Cards, por id ou @n")
+    transfer.add_argument("--todos", action="store_true", help="Todos os cards com anexo")
+    transfer.add_argument("--pasta", help="Pasta do Docs; sem ela, a do assunto do card")
+    transfer.add_argument("--planos", action="store_true", help="Textos vão para planos/ em vez de registros/")
+    transfer.add_argument("--conferido", action="append", default=[], metavar="CHAVE",
+                          help="Anexo que a pessoa abriu e liberou, repetível; a chave está na lista")
+    transfer.add_argument("--retirar", action="store_true", help="Tira do card o anexo cuja cópia já está no servidor do Docs")
+    transfer.add_argument("--apply", action="store_true")
+    transfer.add_argument("--approval-hash")
     subject = sub.add_parser("assunto", help="Lista de assuntos dos cards e o documento principal de cada um")
     subject.add_argument("acao", choices=["list", "ler", "gravar", "definir", "excluir"])
     subject.add_argument("nome", nargs="?", help="Nome do assunto, ou uma palavra dele")
@@ -633,6 +649,28 @@ def front_command(args, store, cfg, tasks):
     return result
 
 
+def document_command(args, store, tasks):
+    """Vínculo com o Docs e passagem dos anexos para lá (#973)."""
+    from tasks_runtime import doc_links, doc_transfer
+    settings = task_init.read_config(args.config).get("plano")
+    if args.command == "transferir-anexos":
+        if bool(args.cards) == args.todos:
+            raise ValueError("Informe os cards ou --todos")
+        return doc_transfer.run(tasks, doc_links.open_docs(settings), args.cards, folder=args.pasta, reviewed=args.conferido,
+                                plans=args.planos, retire=args.retirar, apply=args.apply, approval_hash=args.approval_hash)
+    wanted = dict(ligar=2, desligar=2, ver=1, conferir=0)[args.acao]
+    if sum(item is not None for item in (args.alvo, args.endereco)) != wanted:
+        raise ValueError("Use documento %s%s" % (args.acao, {2: " <card> <endereço>", 1: " <endereço>", 0: " [--corrigir]"}[wanted]))
+    if args.corrigir and args.acao != "conferir":
+        raise ValueError("--corrigir só vale em documento conferir")
+    docs = doc_links.open_docs(settings)
+    if args.acao == "ver":
+        return doc_links.view(store, docs, args.alvo)
+    if args.acao == "conferir":
+        return doc_links.check(tasks, docs, args.corrigir)
+    return (doc_links.link if args.acao == "ligar" else doc_links.unlink)(tasks, docs, args.alvo, args.endereco)
+
+
 def run(args):
     if args.command == "model":
         return dict(issue=description_model(), pacote=description_model(package=True))
@@ -671,6 +709,8 @@ def run(args):
         return agent_command(args, store, cfg, tasks)
     if args.command == "frente":
         return front_command(args, store, cfg, tasks)
+    if args.command in ("documento", "transferir-anexos"):
+        return document_command(args, store, tasks)
     for key in ("id", "sobre", "pai"):  # `@n` vira o id da tarefa antes de qualquer serviço
         if isinstance(getattr(args, key, None), str):
             setattr(args, key, store.resolve(getattr(args, key)))
@@ -691,7 +731,15 @@ def run(args):
             return memory_links.origins(store).get(args.id, [])
         return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
     if args.command == "show":
-        return tasks.show(args.id)
+        result = tasks.show(args.id)
+        if result["data"].get("documentos"):
+            from tasks_runtime import doc_links
+            try:
+                docs = doc_links.open_docs(task_init.read_config(args.config).get("plano"))
+                result["documentos"] = doc_links.places(docs, result["data"])
+            except ValueError as error:  # máquina sem o Docs ainda mostra o card
+                result["aviso_documentos"] = str(error)
+        return result
     if args.command == "conversas":
         from tasks_runtime import rounds
         if args.issue:
@@ -1055,10 +1103,11 @@ def main(argv=None):
         return 1
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
               "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar", "subetapa"}
-    previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral"}
+    previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral", "transferir-anexos"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "documento" and (args.acao in {"ligar", "desligar"} or args.corrigir))
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from memory_runtime.file_lock import file_lock
-from . import fmt, materials, substeps
+from . import doc_links, fmt, materials, substeps
 from .precommit_hook import find_terms, load_terms
 
 FORMAT = 1
@@ -23,7 +23,7 @@ NIVEIS = ("epico", "historia", "tarefa")
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -379,6 +379,7 @@ class TaskStore:
     def validate(self, data):
         materials.validate(data)
         substeps.validate(data.get("subetapas", []))
+        doc_links.validate(data.get(doc_links.FIELD, []))
         if "contexto_epico_decisao" in data and (data.get("nivel") != "epico"
                                                  or type(data["contexto_epico_decisao"]) is not bool):
             raise ValueError("A decisão de contexto deve ser um valor booleano em um épico")

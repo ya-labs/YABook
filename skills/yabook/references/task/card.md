@@ -12,6 +12,8 @@ link ou memória vinculada) e ao orientar a edição pelo site.
 | `task editar-anexo <id> <chave>` | `editar-anexo <id> <chave> --revision ... --nome ...\|--arquivo ...\|--excluir` |
 | `task documento-geral <id> <chave\|doc-…>` | `documento-geral <id> <chave> [--classificacao interna\|confidencial\|restrita] [--resumo ...\|--arquivo ...] [--omitido ...] [--vincular <chave>\|--excluir] [--apply --approval-hash ...]` |
 | `task baixar-anexo <id> <chave>` | `baixar-anexo <id> <chave> --output <arquivo-novo>` |
+| `task documento` | `documento ligar\|desligar <card> <pasta/pagina.md#secao>`, `documento ver <endereço>` e `documento conferir [--corrigir]` |
+| `task transferir-anexos` | `transferir-anexos <cards>\|--todos [--pasta ...] [--planos] [--conferido <chave>] [--retirar] [--apply --approval-hash ...]` |
 | `task memorias` | `memorias tarefas ID_DA_MEMORIA`, `memorias vincular @N --memoria ID --revision REVISAO` e `memorias desvincular` com os mesmos argumentos |
 
 No site, `task forget` equivale a Arquivar no card em modo Editar: informe o
