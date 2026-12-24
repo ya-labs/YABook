@@ -1,19 +1,21 @@
 # Prioridade
 
 Campo opcional `prioridade`: de 1 (mais urgente) a 5 (menos urgente). Responde
-"por onde começar"; não altera prazo, Size nem a ordem manual do quadro, não é
-herdado do épico e não vai para o GitHub Project.
+"por onde começar"; não altera prazo, Size nem a ordem manual do quadro e não
+vai para o GitHub Project.
+
+O sistema calcula na leitura, sem regravar cards: vale a do próprio card; sem ela,
+defeito (`tipo_trabalho: correcao`) é P2, ou P1 em épico P1, e o resto herda do
+ancestral mais próximo. Chamado só usa a do próprio card. Sem encaixe, fim da fila.
 
 - Definir e limpar: `task edit @n --prioridade 1-5` e `--unset prioridade`.
   No quadro, pela tela da tarefa ou direto no card, no modo Editar.
-- Quem decide é a pessoa. Grave prioridade só a pedido dela ou depois que ela
-  confirmar a sua proposta; a política `automatic` não dispensa isso.
-- Ao propor para várias tarefas, mostre uma tabela com a prioridade e o motivo
-  de cada uma. Reserve P1 para poucas: se tudo é urgente, a ordem não ajuda.
+- Sugira só a prioridade dos épicos em `epicos_sem_prioridade`, com o motivo; a
+  pessoa confirma antes de gravar. Reserve P1 para poucos.
 
 ## `task fila`
 
-`fila [--limit 5] [--recorte trabalho|pessoal]` lista o que começar, das colunas
+`fila [--limit 3] [--recorte trabalho|pessoal]` lista o que começar, das colunas
 com papel `entrada` e `pronto`. Use quando a pessoa perguntar qual é a próxima
 tarefa ou o que fazer agora.
 
@@ -23,8 +25,9 @@ tarefa ou o que fazer agora.
 - Prazo não entra na ordem: confira `prazo` nos itens antes de sugerir o primeiro.
 - Ficam de fora épicos, perguntas, tarefas com `aguardando` e tarefas com
   dependência não concluída.
-- `sem_prioridade` conta quantas da fila ainda não foram marcadas. Se forem
-  muitas, ofereça uma proposta em vez de tratar a ordem como decidida.
+- `prioridade_motivo` diz de onde veio a prioridade; `sem_prioridade` conta as sem encaixe.
 
-O início de sessão mostra `Urgentes (P1)` com as P1 abertas que não aparecem em
-`Prazos`. É aviso: não troque a tarefa ativa por causa dele.
+Quando a tarefa da conversa termina, o hook entrega as três primeiras uma vez. Com
+trabalho em andamento, nem a fila nem `Urgentes (P1)` entram no contexto. O evento
+`mover` do início guarda `escolha` (`prioridade`, `pedido` ou `outra`) e `posicao`;
+`plan retro` lista as entregas por origem.

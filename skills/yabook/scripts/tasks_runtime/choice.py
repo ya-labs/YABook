@@ -1,0 +1,64 @@
+"""Origem da escolha: por que um card começou e em que posição da fila ele estava (#917).
+
+O sistema grava no evento `mover`, sem depender do agente: `prioridade` quando o card estava entre os que a fila
+entregou à conversa, `pedido` quando a pessoa citou o card ou o moveu no quadro, e `outra` nos demais casos.
+"""
+import json
+
+from . import agents, events, fronts, tree
+from .store import atomic_write
+
+LABELS = dict(prioridade="Prioridade", pedido="Pedido da pessoa", outra="Outra")
+
+
+def _path(store, session):
+    return store.root / "local" / "sessoes" / (session + ".json")
+
+
+def _state(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def offer(store, identifiers, session=None):
+    """Guarda na conversa os cards que a fila acabou de entregar. Sem conversa identificada, nada é gravado."""
+    session = session or agents.caller(store).get("sessao")
+    if not session:
+        return
+    with store.lock():
+        path = _path(store, session)
+        atomic_write(path, json.dumps(dict(_state(path), fila_entregue=list(identifiers)), ensure_ascii=False) + "\n")
+
+
+def source(store, identifier, origin):
+    """Origem do início de `identifier`. A entrega da fila vale para um início só."""
+    if origin == "quadro":
+        return "pedido"
+    session = agents.caller(store).get("sessao")
+    if not session:
+        return "outra"
+    path = _path(store, session)
+    state = _state(path)
+    offered = state.pop("fila_entregue", None)
+    if offered is not None:
+        atomic_write(path, json.dumps(state, ensure_ascii=False) + "\n")
+    if identifier in (offered or ()):
+        return "prioridade"
+    return "pedido" if identifier in (state.get("citadas") or ()) else "outra"
+
+
+def delivered(store, days, today=None):
+    """Entregas do período com a origem do último início, para a pessoa marcar as importantes na retro. Sem chamados."""
+    index, started = tree.index_of(store.list()), {}
+    for event in events.read_all(store.root):
+        if event.get("acao") == "mover" and event.get("escolha"):
+            started[event.get("tarefa")] = event
+    found = []
+    for identifier in fronts.finished(store, days, today):
+        data, event = index[identifier], started.get(identifier)
+        if event and not tree.ticket(data, index):
+            found.append(dict(numero=data.get("numero"), titulo=data["titulo"], issue=data.get("issue") or [],
+                              origem=event["escolha"], posicao=event.get("posicao")))
+    return sorted(found, key=lambda item: (list(LABELS).index(item["origem"]), item["numero"] or 0))

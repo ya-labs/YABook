@@ -13,7 +13,7 @@ pegar agora. É referência: nada aqui bloqueia trabalho.
 - **Não há tarefa por dia.** A ordem do trabalho fica no plano da [frente](frentes.md);
   prazo fica no card; reunião é [lembrete](lembretes.md) com data. A tela lê os três.
 - **Pegar agora:** o primeiro card de cada plano que ainda não começou, sem espera nem
-  dependência aberta. Entre os planos vale a `prioridade` do card. É recomendação.
+  dependência aberta. Entre os planos vale a [prioridade](prioridade.md) calculada. É recomendação.
 - **Do plano e fora do plano:** cards concluídos, contados sozinhos, também em
   `yabook metricas`. Serve à retrospectiva; card fora do plano não é erro.
 - **`até X%` do dia:** a conta gasta primeiro sobe 35% por dia desde a renovação; sem leitura, aparece

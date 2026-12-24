@@ -36,6 +36,25 @@ def ticket(data, index):
     return bool(inherited(data, index, "demanda"))
 
 
+DEFECT_PRIORITY = 2  # alta; P1 fica para o que a pessoa marcar
+
+
+def priority(data, index):
+    """(prioridade, motivo) por regra (#917): a do próprio card; defeito nasce alta; os demais herdam do ancestral.
+
+    Calculada na leitura, sem regravar cards. Chamado só usa a do próprio card; sem encaixe, (None, None)."""
+    if data.get("prioridade"):
+        return data["prioridade"], "definida no card"
+    if ticket(data, index):
+        return None, None
+    source = next((d for d in chain(data, index)[1:] if d.get("prioridade")), None)
+    if data.get("tipo_trabalho") == "correcao" and (not source or source["prioridade"] >= DEFECT_PRIORITY):
+        return DEFECT_PRIORITY, "defeito"
+    if source:
+        return source["prioridade"], "herdada de %s" % ("@%s" % source["numero"] if source.get("numero") else source["titulo"])
+    return None, None
+
+
 def personal(data, index):
     """`pessoal` marcado prevalece; sem marca, é pessoal o que não tem demanda nem projeto na cadeia."""
     if isinstance(data.get("pessoal"), bool):

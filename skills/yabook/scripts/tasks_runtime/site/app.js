@@ -822,12 +822,22 @@ function priorityTitle(value) {
   return `Prioridade ${value}` + ({ 1: ", mais urgente", 5: ", menos urgente" }[value] || "");
 }
 
-function priorityBadge(task) {
-  if (!task.prioridade) return null;
-  const title = priorityTitle(task.prioridade);
-  return h("span", { class: `card-prioridade prioridade-${task.prioridade}`, role: "img", title, "aria-label": title },
-    icon("bandeira"), `P${task.prioridade}`);
+// A do card prevalece; sem ela, a calculada pelo servidor (`tree.priority`): defeito ou herança do épico.
+const effectivePriority = (task) => task.prioridade || task.prioridade_regra?.valor || null;
+
+function priorityReason(task) {
+  return priorityTitle(effectivePriority(task)) + (task.prioridade ? "" : ` · pela regra: ${task.prioridade_regra.motivo}`);
 }
+
+function priorityBadge(task) {
+  const value = effectivePriority(task);
+  if (!value) return null;
+  const title = priorityReason(task);
+  return h("span", { class: `card-prioridade prioridade-${value}` + (task.prioridade ? "" : " pela-regra"), role: "img", title, "aria-label": title },
+    icon("bandeira"), `P${value}`);
+}
+
+const noPriorityLabel = (task, fallback) => task.prioridade_regra ? `P${task.prioridade_regra.valor} pela regra` : fallback;
 
 // Modo Editar: marca vários cards sem abrir a tarefa. O arraste do card pausa sobre o seletor.
 function prioritySelect(task) {
@@ -843,7 +853,7 @@ function prioritySelect(task) {
       // Na ordem por prioridade o card muda de lugar; o foco acompanha e a coluna não rola.
       document.querySelector(`.card[data-id="${task.id}"] .card-prioridade-editar`)?.focus({ preventScroll: true });
     } },
-    h("option", { value: "" }, "Prioridade"),
+    h("option", { value: "" }, noPriorityLabel(task, "Prioridade")),
     PRIORITIES.map((n) => h("option", { value: String(n), selected: task.prioridade === n }, `P${n}`)));
 }
 
@@ -1726,7 +1736,8 @@ async function openTask(id, detail = null) {
           stateIcon(parent), `Faz parte de: ${parent.titulo}${parentRef ? " #" + parentRef.number : ""}`) : null,
         task.codigo && (!ref || task.codigo !== ref.full) ? h("span", { class: "selo neutro forte grande" }, icon("repo"), task.codigo) : null,
         ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.name) : null,
-        task.prioridade ? h("span", { class: "selo neutro forte grande", title: priorityTitle(task.prioridade) }, icon("bandeira"), `Prioridade ${task.prioridade}`) : null,
+        effectivePriority(task) ? h("span", { class: "selo neutro forte grande", title: priorityReason(task) }, icon("bandeira"),
+          `Prioridade ${effectivePriority(task)}` + (task.prioridade ? "" : ` · ${task.prioridade_regra.motivo}`)) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
         subjectBadge(task, effectiveState().tarefas, "selo neutro forte grande"),
         secondaryBadges(task, effectiveState().tarefas, "selo neutro grande"),
@@ -2490,7 +2501,7 @@ function byRecent(a, b) {
 
 // Mesma ordem de `priority_key` (commands.py): prioridade e última alteração; sem prioridade vai para o fim.
 function byPriority(a, b) {
-  return (a.prioridade || 9) - (b.prioridade || 9) || byRecent(a, b);
+  return (effectivePriority(a) || 9) - (effectivePriority(b) || 9) || byRecent(a, b);
 }
 
 const BOARD_ORDERS = [["recentes", "Ordenar: última alteração"], ["prioridade", "Ordenar: prioridade"], ["manual", "Ordenar: manual"]];
@@ -3536,7 +3547,7 @@ const VIEWS = {
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
         inQueueFilter(t, queueFilter) &&
-        (!priorityFilter || (priorityFilter === "-" ? !t.prioridade : String(t.prioridade) === priorityFilter)) &&
+        (!priorityFilter || (priorityFilter === "-" ? !effectivePriority(t) : String(effectivePriority(t)) === priorityFilter)) &&
         (!subjectFilter || (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter
           || secondarySubjects(t, estado.tarefas).some((item) => item.id === subjectFilter)) &&
         (!typeFilter || (t.tipo_trabalho || "-") === typeFilter) &&
@@ -4744,6 +4755,7 @@ function pickNow(items) {
   const link = (card) => h("button", { class: "link", type: "button", onclick: () => openTask(card.id) }, (card.numero ? `@${card.numero} ` : "") + card.titulo);
   return h("section", { class: "pegar-agora" }, h("h2", {}, "Pegar agora"),
     items.length ? h("ul", {}, items.map((item) => h("li", {}, h("span", { class: "selo neutro" }, item.plano), link(item.card),
+      item.card.prioridade ? h("span", { class: "vazio" }, `P${item.card.prioridade}, ${item.card.prioridade_motivo}`) : null,
       item.andamento.length ? h("span", { class: "vazio" }, "em andamento: ", item.andamento.map((card, index) => [index ? ", " : null,
         h("button", { class: "link", type: "button", title: card.titulo, onclick: () => openTask(card.id) }, card.numero ? `@${card.numero}` : card.titulo)])) : null)))
       : h("p", { class: "vazio" }, "Nenhum plano com card pronto para começar."));
@@ -5656,7 +5668,7 @@ function editForm(task, originalReport) {
           ? app.rascunho.tarefas[id]?.campos.coluna || original.coluna : task.coluna) }, c.nome)))),
     h("div", { class: "campos-linha" },
       field("prazo", "Prazo", h("input", { name: "prazo", type: "date", value: task.prazo || "" })),
-      field("prioridade", "Prioridade", h("select", { name: "prioridade" }, h("option", { value: "" }, "Sem prioridade"),
+      field("prioridade", "Prioridade", h("select", { name: "prioridade" }, h("option", { value: "" }, noPriorityLabel(task, "Sem prioridade")),
         PRIORITIES.map((n) => h("option", { value: String(n), selected: task.prioridade === n }, `P${n}` + ({ 1: " · mais urgente", 5: " · menos urgente" }[n] || ""))))),
       field("size", "Tamanho (entrega com agentes)", h("select", { name: "size" }, h("option", { value: "" }, "Sem tamanho"),
         [1, 2, 3, 4, 5].map((n) => h("option", { value: String(n), selected: task.size === n }, String(n)))))),

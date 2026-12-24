@@ -112,6 +112,10 @@ class Board:
             for key in ("refs", "sobre", "resposta", "pessoal", "size_manual"):
                 if key in data:
                     item[key + ("_marcado" if key == "pessoal" else "")] = data[key]
+            if not data.get("prioridade") and data.get("tipo") != "pergunta" and item["papel"] not in ("concluido", "arquivado"):
+                value, reason = tree.priority(data, index)
+                if value:
+                    item["prioridade_regra"] = dict(valor=value, motivo=reason)
             since = moved.get((data["id"], data.get("coluna")))
             if since:
                 item["coluna_desde"] = since

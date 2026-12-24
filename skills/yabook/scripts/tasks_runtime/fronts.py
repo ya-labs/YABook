@@ -298,12 +298,15 @@ def without_plan(store, name):
 
 def next_cards(store):
     """O próximo card de cada plano ativo, para pegar agora. É recomendação: o primeiro que ainda não começou, na ordem
-    do plano, sem espera nem dependência aberta. Entre os planos vale a prioridade do card."""
+    do plano, sem espera nem dependência aberta. Entre os planos vale a prioridade calculada do card."""
     tasks = store.list()
     index, roles = tree.index_of(tasks), _roles(store)
     paused = {item["id"] for item in listing(store) if item["pausada"]}
     role = lambda ref: roles.get(index[ref].get("coluna")) if ref in index else None
-    brief = lambda data: {key: data[key] for key in ("id", "numero", "titulo", "prioridade") if data.get(key)}
+    def brief(data):
+        value, reason = tree.priority(data, index)
+        return dict({key: data[key] for key in ("id", "numero", "titulo") if data.get(key)},
+                    **(dict(prioridade=value, prioridade_motivo=reason) if value else {}))
     found = []
     for plan in board(store, tasks):
         if plan["id"] in paused:
@@ -317,17 +320,22 @@ def next_cards(store):
     return sorted(found, key=lambda item: (item["card"].get("prioridade") or 9, item["plano"].casefold()))
 
 
-def delivered(store, days=7, today=None):
-    """Cards concluídos no período, separados em do plano e fora do plano, para a retrospectiva. Fora do plano não é erro."""
+def finished(store, days=7, today=None):
+    """Ids dos cards concluídos no período."""
     since = ((today or date.today()) - timedelta(days=days - 1)).isoformat()
-    roles, planned = _roles(store), {card["tarefa"] for item in listing(store) for card in item["cards"]}
-    moved = {}
+    roles, moved = _roles(store), {}
     for event in events.read_all(store.root):
         if event.get("acao") == "mover" and roles.get(event.get("para")) == "concluido":
             moved[event.get("tarefa")] = max(moved.get(event.get("tarefa"), ""), str(event.get("ts") or ""))
-    done = [data["id"] for data in (task["data"] for task in store.list())
+    return [data["id"] for data in (task["data"] for task in store.list())
             if roles.get(data.get("coluna")) == "concluido" and data.get("tipo") != "pergunta" and data.get("nivel") != "epico"
             and (moved.get(data["id"]) or str(data.get("atualizada") or ""))[:10] >= since]
+
+
+def delivered(store, days=7, today=None):
+    """Cards concluídos no período, separados em do plano e fora do plano, para a retrospectiva. Fora do plano não é erro."""
+    planned = {card["tarefa"] for item in listing(store) for card in item["cards"]}
+    done = finished(store, days, today)
     inside = sum(identifier in planned for identifier in done)
     return dict(dias=days, do_plano=inside, fora_do_plano=len(done) - inside)
 

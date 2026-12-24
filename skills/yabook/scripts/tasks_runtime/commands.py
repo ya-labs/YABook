@@ -47,14 +47,14 @@ def validate_task_details(fields, *, required=False, location=""):
         raise ValueError(". ".join(errors))
 
 
-def priority_key(data):
+def priority_key(data, value=None):
     """Ordem por prioridade e, em seguida, pela última alteração; sem prioridade vai para o fim.
 
-    O quadro repete esta ordem em `byPriority` (site/app.js).
+    `value` é a prioridade calculada (`tree.priority`). O quadro repete esta ordem em `byPriority` (site/app.js).
     """
     changed = data.get("atualizada") or data.get("criada")
     recent = -datetime.datetime.fromisoformat(changed).timestamp() if changed else float("inf")
-    return data.get("prioridade") or 9, recent, data.get("ordem") or 0, data["titulo"].casefold()
+    return value or data.get("prioridade") or 9, recent, data.get("ordem") or 0, data["titulo"].casefold()
 
 
 def question_recipient(value):
@@ -279,10 +279,9 @@ class Tasks:
         index = tree.index_of(tasks)
         return [dict(self.brief(t, index), atualizada=t["data"].get("atualizada")) for t in tasks[:limit]]
 
-    def queue(self, limit=5, recorte=None):
-        """Próximas tarefas a começar, na ordem de `priority_key`."""
-        tasks, roles = self.store.list(), self.roles()
-        index = tree.index_of(tasks)
+    def _ready(self, tasks, index, recorte=None):
+        """Tarefas que podem começar, na ordem de `priority_key`."""
+        roles = self.roles()
         ready = []
         for task in tasks:
             data = task["data"]
@@ -294,11 +293,36 @@ class Tasks:
             if any(dependencies.describe(ref, index, roles).get("papel") != "concluido" for ref in data.get("dependencias", [])):
                 continue
             ready.append(task)
-        ready.sort(key=lambda task: priority_key(task["data"]))
-        keys = ("id", "numero", "titulo", "codigo", "coluna", "prioridade", "prazo", "size", "pessoal", "proximo_passo")
-        shown = [self.brief(task, index) for task in ready[:max(0, limit)]]
-        return dict(total=len(ready), sem_prioridade=sum("prioridade" not in task["data"] for task in ready),
-                    tarefas=[{key: item[key] for key in keys if key in item} for item in shown])
+        return sorted(ready, key=lambda task: priority_key(task["data"], tree.priority(task["data"], index)[0]))
+
+    def queue(self, limit=3, recorte=None):
+        """Próximas tarefas a começar, com a prioridade calculada e o motivo dela."""
+        tasks = self.store.list()
+        index = tree.index_of(tasks)
+        ready = self._ready(tasks, index, recorte)
+        keys = ("id", "numero", "titulo", "codigo", "coluna", "prioridade", "prioridade_motivo", "prazo", "size", "pessoal", "proximo_passo")
+        shown = []
+        for task in ready[:max(0, limit)]:
+            value, reason = tree.priority(task["data"], index)
+            item = dict(self.brief(task, index), **(dict(prioridade=value, prioridade_motivo=reason) if value else {}))
+            shown.append({key: item[key] for key in keys if key in item})
+        without = [task["data"] for task in ready if not tree.priority(task["data"], index)[0]]
+        # Épicos que dariam prioridade a esses cards: o agente sugere a deles, e a pessoa confirma.
+        epics = {}
+        for data in without:
+            epic = next((d for d in tree.chain(data, index)[1:] if d.get("nivel") == "epico"), None)
+            if epic and not tree.ticket(data, index):
+                epics.setdefault(epic["id"], dict(numero=epic.get("numero"), titulo=epic["titulo"], na_fila=0))["na_fila"] += 1
+        return dict(total=len(ready), sem_prioridade=len(without), tarefas=shown,
+                    epicos_sem_prioridade=sorted(epics.values(), key=lambda item: -item["na_fila"])[:5])
+
+    def _choice(self, identifier):
+        """Origem da escolha e posição na fila de um card que está começando, para o evento `mover`."""
+        from . import choice
+        tasks = self.store.list()
+        ids = [task["data"]["id"] for task in self._ready(tasks, tree.index_of(tasks))]
+        return dict(escolha=choice.source(self.store, identifier, self.origem),
+                    posicao=ids.index(identifier) + 1 if identifier in ids else None)
 
     def suspected_duplicates(self, tasks, roles):
         by_day = {}
@@ -433,7 +457,7 @@ class Tasks:
             return None
         return target
 
-    def edit(self, identifier, changes=None, unset=(), append=None, expected_revision=None, *, cascade=True):
+    def edit(self, identifier, changes=None, unset=(), append=None, expected_revision=None, *, cascade=True, chosen=True):
         if {"anotacoes", "anotacoes_seq", "anexos", "documentos_gerais"} & set(unset):
             raise ValueError("Use os comandos de anotação e anexos para alterar materiais da tarefa")
         with self.store.lock():
@@ -512,10 +536,13 @@ class Tasks:
                 body = _append_log(body, append)
             if round_note:
                 body = _append_log(body, round_note)
-            revision = self.store.save(data, body, task["revision"])
             before = task["data"].get("coluna")
+            starting = (chosen and roles.get(before) in ("entrada", "pronto") and roles.get(data.get("coluna")) == "ativo"
+                        and data.get("nivel") != "epico" and data.get("tipo") != "pergunta")
+            choice = self._choice(data["id"]) if starting else {}  # a posição é a de antes de o card sair da fila
+            revision = self.store.save(data, body, task["revision"])
             if before != data["coluna"]:
-                self._event("mover", tarefa=identifier, de=before, para=data["coluna"])
+                self._event("mover", tarefa=identifier, de=before, para=data["coluna"], **choice)
             elif data.get("ordem") != task["data"].get("ordem"):
                 self._event("reordenar", tarefa=identifier, coluna=data["coluna"], ordem=data.get("ordem"))
             changed = sorted(k for k in set(data) | set(task["data"])
@@ -577,7 +604,7 @@ class Tasks:
             seen.add(parent)
             current = self.store.get(parent)["data"]
             if roles.get(current.get("coluna")) in ("entrada", "pronto"):
-                self.edit(current["id"], dict(coluna=self.first_column("ativo")), append=note)
+                self.edit(current["id"], dict(coluna=self.first_column("ativo")), append=note, chosen=False)
             parent = current.get("pai")
 
     def update_materials(self, identifier, operations=(), uploads=(), expected_revision=None):
