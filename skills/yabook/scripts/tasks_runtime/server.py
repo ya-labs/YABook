@@ -123,6 +123,7 @@ class Board:
                     item["concluida_em"] = since
             item["perguntas_abertas"] = open_questions.get(data["id"], 0)
             item["anexos_total"] = len(data.get("anexos", []))
+            item["documentos_total"] = len(data.get("documentos", []))
             item["links_total"] = len(data.get("links", []))
             confidential = self.confidential_state(data)
             if confidential:
@@ -156,6 +157,9 @@ class Board:
         if task["data"].get("documentos_gerais"):
             from .general_docs import listing
             result["documentos_gerais"] = listing(self.store, self.cfg, task)
+        if task["data"].get("tipo") != "pergunta":
+            from . import card_docs
+            result["docs"] = card_docs.shown(self.store, self.cfg, task["data"], index)
         complement = self.tasks.complement(identifier) if self.base() else None
         if complement:
             result["complemento"] = complement
@@ -400,6 +404,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
                     "Content-Disposition": "attachment; filename*=UTF-8''" + quote(item["nome"], safe=""),
                 })
+            if url.path == "/api/documento":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import card_docs
+                name, data = card_docs.read(self.board.store, self.board.cfg, query["tarefa"], query["pagina"])
+                return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
+                    "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.state())
             if url.path == "/api/materiais":

@@ -26,6 +26,7 @@ TEXT = materials.TEXT_EXTENSIONS
 OFFICE = {".docx": "word/document.xml", ".xlsx": "xl/workbook.xml", ".pptx": "ppt/presentation.xml",
           ".odt": "content.xml", ".ods": "content.xml"}
 MAX_UNPACKED = 100_000_000
+UNREAD = "tem imagem ou parte que o programa não lê"
 IMAGES = {".png": rb"\x89PNG\r\n\x1a\n.*IEND", ".jpg": rb"\xff\xd8\xff", ".jpeg": rb"\xff\xd8\xff", ".gif": rb"GIF8[79]a",
           ".webp": rb"RIFF.{4}WEBP"}
 # Formato que só existe em chave de verdade: nunca é copiado.
@@ -121,7 +122,7 @@ def secret(name, raw):
     table = Path(name).suffix.lower() not in TEXT - {".csv"}  # em tabela, o valor fica em outra célula
     if found := (ANY if table else GUESS).search(text):
         return "parece ter senha ou token" + line(found), False
-    return (None if whole else "tem imagem ou parte que o programa não lê"), False
+    return (None if whole else UNREAD), False
 
 
 def _in_use(data, item, subject_documents):
@@ -155,6 +156,12 @@ def _row(data, item):
     return dict(row, confidencial=True) if item["local"] else row
 
 
+def folder_of(data, index, names, folders):
+    """Pasta do Docs do assunto do card, próprio ou herdado; None quando não há."""
+    own = tree.subject(data, index, names)[0]
+    return next((name for name in (own, slug(names.get(own) or "-")) if name in folders), None)
+
+
 def _destination(data, item, folder, taken):
     """Texto em `planos/` ou `registros/`, com data; o resto em `arquivos/`. O número do card evita nomes iguais."""
     path = Path(item["nome"])
@@ -172,6 +179,32 @@ def _destination(data, item, folder, taken):
     return target
 
 
+def place(tasks, docs, card, name, target, raw, attachment=None):
+    """Grava o arquivo no Docs, confere a abertura e liga ao card; sem a ligação, o arquivo não fica.
+
+    Devolve um aviso quando o card foi ligado e só faltou a marca na página."""
+    path = docs.root / target
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "xb") as stream:
+        stream.write(raw)
+    try:
+        saved = path.read_bytes()
+        if saved != raw or broken(name, saved):
+            raise ValueError("a cópia não abriu")
+        docs.files.add(target)
+        if target.endswith(".md"):
+            docs.pages[target] = docs.read(target)
+        doc_links.connect(tasks, docs.root, card, target, attachment, docs)
+    except (OSError, KeyError, ValueError):
+        if any(link["pagina"] == target for link in tasks.store.get(card)["data"].get(doc_links.FIELD, [])):
+            return "falta citar o card na página: rode yabook_docs.py conferir --corrigir"
+        path.unlink()
+        docs.files.discard(target)
+        docs.pages.pop(target, None)
+        raise
+    return None
+
+
 def copy(tasks, root, references=(), *, subject=None, confidential=False, seen=(), apply=False, approval_hash=None):
     """Lista do que vai para o Docs e, com a lista aprovada, copia, confere a abertura e liga ao card."""
     store, cfg = tasks.store, tasks.cfg
@@ -184,8 +217,7 @@ def copy(tasks, root, references=(), *, subject=None, confidential=False, seen=(
         taken, going, look, staying, done = {name.casefold() for name in docs.files}, [], [], [], []
         for data in _cards(store, references):
             linked = {link["anexo"]: link["pagina"] for link in data.get(doc_links.FIELD, []) if link.get("anexo")}
-            own = tree.subject(data, index, names)[0]
-            folder = subject or next((name for name in (own, slug(names.get(own) or "-")) if name in folders), None)
+            folder = subject or folder_of(data, index, names, folders)
             for item in data["anexos"]:
                 row = _row(data, item)
                 if (page := docs.follow(linked.get(item["id"], ""))) in docs.files:
@@ -228,32 +260,11 @@ def copy(tasks, root, references=(), *, subject=None, confidential=False, seen=(
             raise ValueError("Mostre a lista à pessoa e aplique com o --approval-hash dela; a lista mudou ou não foi aprovada")
         copied, failed = [], []
         for row, shown in zip(going, public):
-            path = docs.root / row["destino"]
             try:
                 raw = materials.read_attachment(store, cfg, row["_card"], row["_anexo"])[1]
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with open(path, "xb") as stream:
-                    stream.write(raw)
+                notice = place(tasks, docs, row["_card"], row["nome"], row["destino"], raw, row["_anexo"])
+                copied.append(dict(shown, aviso=notice) if notice else shown)
             except (OSError, KeyError, ValueError) as error:
-                failed.append(dict(shown, motivo=str(error).strip("'\"")))
-                continue
-            try:
-                saved = path.read_bytes()
-                if saved != raw or broken(row["nome"], saved):
-                    raise ValueError("a cópia não abriu")
-                docs.files.add(row["destino"])
-                if row["destino"].endswith(".md"):
-                    docs.pages[row["destino"]] = docs.read(row["destino"])
-                doc_links.connect(tasks, docs.root, row["_card"], row["destino"], row["_anexo"], docs)
-                copied.append(shown)
-            except (OSError, KeyError, ValueError) as error:
-                task = store.get(row["_card"])
-                if any(link.get("anexo") == row["_anexo"] for link in task["data"].get(doc_links.FIELD, [])):
-                    copied.append(dict(shown, aviso="falta citar o card na página: rode yabook_docs.py conferir --corrigir"))
-                    continue
-                path.unlink()
-                docs.files.discard(row["destino"])
-                docs.pages.pop(row["destino"], None)
                 failed.append(dict(shown, motivo=str(error).strip("'\"")))
         return dict(result, copiar=[], copiados=copied, falharam=failed, gravado=bool(copied),
                     aviso="Os anexos continuam nos cards. Depois do commit e do push do Docs, rode documento retirar.")

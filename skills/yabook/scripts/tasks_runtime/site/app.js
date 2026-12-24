@@ -748,7 +748,7 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   const completion = completionBadge(task);
   if (completion) selos.push(completion);
   for (const [amount, label, symbol] of [
-    [task.anexos_total, "anexo", "clipe"], [task.links_total, "link", "corrente"],
+    [task.documentos_total, "documento", "clipe"], [task.anexos_total, "anexo", "clipe"], [task.links_total, "link", "corrente"],
   ]) {
     if (amount > 0) {
       const title = `${amount} ${label}${amount === 1 ? "" : "s"}`;
@@ -1009,7 +1009,7 @@ function stateLabel(task) {
 
 function sideSection(title, ...content) {
   const body = content.flat(Infinity).filter(Boolean);
-  const symbols = { "Campos": "campos", "Relacionamentos": "relacoes", "Anexos": "clipe", "Links": "corrente", "Anotações": "livro" };
+  const symbols = { "Campos": "campos", "Relacionamentos": "relacoes", "Documentos": "clipe", "Links": "corrente", "Anotações": "livro" };
   return h("section", { class: "lateral-secao" }, h("h4", {}, icon(symbols[title] || "mais"), title), body.length ? body : h("p", { class: "vazio" }, "Nenhum"));
 }
 
@@ -1169,16 +1169,23 @@ function previewContent(kind, buffer, url, name) {
   return h("pre", { class: "visualizador-texto", tabindex: "0" }, text);
 }
 
-// entries: [{ nome, tamanho, nota, load: () => Promise<Blob> }]; abre em `index`.
+// Rola até o título `position` do Markdown aberto: é a parte da página ligada ao card.
+function showHeading(body, position) {
+  const heading = body.querySelectorAll(".visualizador-markdown > :is(h3, h4, h5, h6)")[position];
+  heading?.classList.add("parte-ligada");
+  heading?.scrollIntoView({ block: "start" });
+}
+
+// entries: [{ nome, tamanho, nota, posicao, load: () => Promise<Blob> }]; abre em `index`.
 function openPreview(entries, index) {
   closePreview();
   const body = h("div", { class: "visualizador-corpo" });
   const title = h("h2", {}), info = h("span", { class: "visualizador-info" });
-  const prev = h("button", { type: "button", class: "botao pequeno", title: "Anterior (←)", "aria-label": "Anexo anterior" }, "‹");
-  const next = h("button", { type: "button", class: "botao pequeno", title: "Próximo (→)", "aria-label": "Próximo anexo" }, "›");
+  const prev = h("button", { type: "button", class: "botao pequeno", title: "Anterior (←)", "aria-label": "Arquivo anterior" }, "‹");
+  const next = h("button", { type: "button", class: "botao pequeno", title: "Próximo (→)", "aria-label": "Próximo arquivo" }, "›");
   const download = h("button", { type: "button", class: "botao pequeno" }, "Baixar");
   const close = h("button", { type: "button", class: "botao pequeno", "aria-label": "Fechar visualizador", title: "Fechar (Esc)" }, icon("fechar"));
-  const dialog = h("dialog", { class: "visualizador", "aria-label": "Visualizar anexo" },
+  const dialog = h("dialog", { class: "visualizador", "aria-label": "Visualizar arquivo" },
     h("header", { class: "visualizador-topo" }, h("div", { class: "visualizador-titulo" }, title, info),
       h("div", { class: "visualizador-acoes" }, entries.length > 1 ? [prev, next] : null, download, close)),
     body);
@@ -1202,8 +1209,9 @@ function openPreview(entries, index) {
       fill(body, kind ? previewContent(kind, kind === "pdf" || kind === "imagem" ? null : await blob.arrayBuffer(), state.url, entry.nome)
         : h("div", { class: "visualizador-vazio" }, h("p", {}, "Este formato não tem visualização no navegador."),
           h("button", { type: "button", class: "botao pequeno", onclick: () => saveBlob(blob, entry.nome) }, "Baixar arquivo")));
+      if (entry.posicao != null) showHeading(body, entry.posicao);
     } catch (error) {
-      if (generation === state.generation) fill(body, h("p", { class: "aviso erro" }, "Não foi possível abrir o anexo: " + error.message));
+      if (generation === state.generation) fill(body, h("p", { class: "aviso erro" }, "Não foi possível abrir o arquivo: " + error.message));
     }
   };
   prev.addEventListener("click", () => show(state.index - 1));
@@ -1211,7 +1219,7 @@ function openPreview(entries, index) {
   close.addEventListener("click", () => dialog.close());
   download.addEventListener("click", async () => {
     const entry = entries[state.index];
-    try { saveBlob(state.blob || await entry.load(), entry.nome); } catch (error) { announce("Falha ao baixar anexo: " + error.message); }
+    try { saveBlob(state.blob || await entry.load(), entry.nome); } catch (error) { announce("Falha ao baixar o arquivo: " + error.message); }
   });
   dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener("keydown", event => {
@@ -1305,6 +1313,90 @@ function taskLinks(detail, editable) {
   return sideSection("Links", list, editable ? linkForm() : null);
 }
 
+async function cardDocuments(body) {
+  const response = await fetch("/api/documentos", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Não foi possível falar com o Docs.");
+  return result;
+}
+
+async function fetchDocument(id, page) {
+  const response = await fetch("/api/documento?" + new URLSearchParams({ tarefa: id, pagina: page }), { headers: { "X-YABook-Token": TOKEN } });
+  if (!response.ok) throw new Error((await response.json()).error);
+  return response.blob();
+}
+
+// Documentos do Docs ligados ao card (#967). Guardar vale na hora, sem passar pelo rascunho.
+function docsPages(detail, editable) {
+  const id = detail.data.id, docs = detail.docs || {}, items = docs.documentos || [];
+  const status = h("p", { class: "vazio", role: "status" }, app.docsAviso?.id === id ? app.docsAviso.texto : docs.aviso || "");
+  app.docsAviso = null;
+  const run = async (button, body, waiting) => {
+    button.disabled = true;
+    status.textContent = waiting;
+    try {
+      const result = await cardDocuments({ tarefa: id, ...body });
+      if (result.confirmar) return result;
+      app.docsAviso = { id, texto: result.aviso || "" };
+      // Quem já abriu outro card não é trazido de volta.
+      if (status.isConnected) await openTask(id);
+      announce(result.aviso || "Docs atualizado.");
+      return result;
+    } catch (error) {
+      status.textContent = error.message;
+      if (!status.isConnected) announce(error.message);
+    } finally { button.disabled = false; }
+  };
+  const viewable = items.filter(item => item.disponivel && previewKind(item.nome)).map(item => ({ item, nome: item.nome, tamanho: item.tamanho,
+    nota: [item.titulo_secao ? "Parte: " + item.titulo_secao : null, item.pagina].filter(Boolean).join(" · "), posicao: item.posicao,
+    load: () => fetchDocument(id, item.pagina) }));
+  const row = item => {
+    const index = viewable.findIndex(entry => entry.item === item);
+    const action = (text, acao, waiting) => h("button", { type: "button", class: "botao pequeno",
+      onclick: event => run(event.currentTarget, { acao, pagina: item.pagina }, waiting) }, text);
+    return h("div", { class: "material-anexo" },
+      h("div", { class: "material-arquivo" },
+        h("span", { title: item.pagina }, item.nome, item.titulo_secao || item.secao ? h("small", { class: "sub" }, "Parte: " + (item.titulo_secao || item.secao)) : null),
+        index < 0 ? null : h("button", { type: "button", class: "botao pequeno", onclick: () => openPreview(viewable, index) }, "Visualizar"),
+        item.disponivel ? h("button", { type: "button", class: "botao pequeno", onclick: async () => {
+          try { saveBlob(await fetchDocument(id, item.pagina), item.nome); } catch (error) { announce("Falha ao baixar o arquivo: " + error.message); }
+        } }, "Baixar") : null,
+        item.disponivel && !item.enviado ? action("Enviar", "enviar", "Enviando ao Docs…") : null,
+        !item.disponivel && docs.ligado ? action("Atualizar o Docs", "receber", "Atualizando o Docs…") : null),
+      item.disponivel && !item.enviado ? h("p", { class: "vazio" }, "Só nesta máquina: falta enviar ao Docs.") : null,
+      !item.disponivel ? h("p", { class: "vazio" }, docs.ligado ? "Ainda não está no Docs desta máquina." : "O Docs não está nesta máquina.")
+        : item.aviso ? h("p", { class: "vazio" }, "Aviso: " + item.aviso + ".") : null);
+  };
+  const form = () => {
+    const file = h("input", { type: "file", required: true, accept: ATTACHMENT_ACCEPT });
+    const folder = h("select", { required: true }, h("option", { value: "" }, "Escolha a pasta"),
+      docs.pastas.map(name => h("option", { value: name, selected: name === docs.pasta }, name)));
+    const confirm = h("div", {}), submit = h("button", { type: "submit", class: "botao pequeno" }, "Guardar no Docs");
+    let blob = null;
+    const send = async (button, conferido) => {
+      const selected = file.files[0];
+      confirm.replaceChildren();
+      if (!selected) return;
+      if (!selected.size || selected.size > 1000000) { status.textContent = "Cada arquivo deve ter entre 1 byte e 1 MB."; return; }
+      blob = selected;
+      const base64 = await fileBase64(selected);
+      const result = await run(button, { acao: "adicionar", nome: selected.name, base64, pasta: folder.value, conferido }, "Guardando no Docs…");
+      if (!result?.confirmar || blob !== selected) return;
+      status.textContent = result.confirmar;
+      confirm.replaceChildren(h("button", { type: "button", class: "botao pequeno", onclick: event => send(event.currentTarget, true) }, "Guardar assim mesmo"));
+    };
+    file.addEventListener("change", () => { blob = null; confirm.replaceChildren(); status.textContent = ""; });
+    return h("details", { class: "material-item" }, h("summary", {}, "Adicionar arquivo"),
+      h("form", { class: "material-form", onsubmit: event => { event.preventDefault(); send(submit, false); } },
+        h("label", { class: "campo" }, h("span", {}, "Arquivo, até 1 MB"), file),
+        h("label", { class: "campo" }, h("span", {}, docs.pasta ? "Pasta no Docs" : "Este card não tem assunto com pasta no Docs. Onde guardar?"), folder),
+        submit, confirm));
+  };
+  const empty = docs.ligado && !items.length && !(detail.data.anexos || []).length;
+  return h("div", { class: "material-lista" }, items.map(row), empty ? h("p", { class: "vazio" }, "Nenhum documento.") : null, docs.ligado && !editable ? form() : null, status);
+}
+
 function taskMaterials(detail, editable) {
   const data = detail.data, id = data.id;
   const notesPanel = h("div", { class: "material-lista" });
@@ -1355,7 +1447,7 @@ function taskMaterials(detail, editable) {
     const name = h("input", { maxlength: 145 });
     const storage = h("select", { required: true }, h("option", { value: "" }, "Escolha onde guardar"),
       h("option", { value: "local", disabled: !app.estado.base_confidencial }, "Base confidencial local"),
-      h("option", { value: "compartilhado" }, "Repositório privado de tarefas"));
+      detail.docs?.ligado ? null : h("option", { value: "compartilhado" }, "Repositório privado de tarefas"));
     const error = h("p", { class: "vazio", role: "status" });
     return h("form", { class: "material-form", onsubmit: event => {
       event.preventDefault();
@@ -1563,14 +1655,17 @@ function taskMaterials(detail, editable) {
         }) : null)),
       documents.filter(doc => doc.original === "sem_vinculo").map(doc => generalDocument(doc, { nota: "sem anexo",
         original: `O anexo deste documento foi trocado por uma versão antiga do plugin. Peça ao agente para vincular ${doc.id}.` })),
-      !files.length && !staged.length ? h("p", { class: "vazio" }, "Nenhum anexo.") : null,
-      editable ? h("details", { class: "material-item" }, h("summary", {}, "Anexar arquivo"),
-        h("p", { class: "vazio" }, "Até 1 MB por arquivo. Use a base local para material interno. Salve antes de recarregar."),
+      !files.length && !staged.length && !detail.docs?.ligado && !detail.docs?.documentos?.length ? h("p", { class: "vazio" }, "Nenhum documento.") : null,
+      editable ? h("details", { class: "material-item" }, h("summary", {}, detail.docs?.ligado ? "Anexar confidencial" : "Anexar arquivo"),
+        h("p", { class: "vazio" }, detail.docs?.ligado
+          ? "Até 1 MB. Fica só nesta máquina. Para guardar no Docs, saia da edição e use Adicionar arquivo."
+          : "Até 1 MB por arquivo. Use a base local para material interno. Salve antes de recarregar."),
         fileForm()) : null);
   }
   renderNotes();
   renderFiles();
-  return [sideSection("Anexos", filesPanel), taskLinks(detail, editable), sideSection("Anotações", notesPanel)];
+  const attached = (data.anexos || []).length && detail.docs?.ligado;
+  return [sideSection("Documentos", docsPages(detail, editable), attached ? h("p", { class: "vazio" }, "Anexos guardados no card") : null, filesPanel), taskLinks(detail, editable), sideSection("Anotações", notesPanel)];
 }
 
 // Bytes pendentes no rascunho de anexos (envios novos e substituições), limitados por salvamento.
@@ -5098,7 +5193,7 @@ function when(ts) {
   return `${fmtDate(date)} ${time.slice(0, 5)}`;
 }
 
-const FIELD_LABELS = { documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
+const FIELD_LABELS = { documentos: "documentos", documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
   aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", assunto: "assunto", assuntos_secundarios: "assuntos secundários", tipo_trabalho: "tipo de trabalho", size: "size", pai: "faz parte de",
   nivel: "nível", issue: "issue", demanda: "demanda", projeto: "projeto", pessoal: "pessoal", ordem: "ordem", resposta: "resposta" };
 
@@ -5543,7 +5638,7 @@ function openFromLink() {
 function shortcutIconLegend() {
   const cards = [
     ["usuario", "Pessoal"], ["bandeira", "Prioridade, P1 é a mais urgente"], ["escala", "Tamanho"], ["etiqueta", "Código do chamado"], ["camadas", "Código do projeto"],
-    ["clipe", "Anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
+    ["clipe", "Documentos ou anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
     [LEVEL.historia[2], "História, descrição ou anotação"], [LEVEL.tarefa[2], "Tarefa"],
     ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],
     ["cadeado", "Informação confidencial"], ["pergunta", "Pergunta ou pendência"],

@@ -67,6 +67,9 @@ def handle(board, path, body):
                                          body["memoria"], body["acao"], body["revision"])
         except Conflict as error:
             return HTTPStatus.CONFLICT, dict(error=str(error))
+    if path == "/api/documentos":
+        from . import card_docs
+        return HTTPStatus.OK, card_docs.handle(board.store, board.cfg, body)
     if path == "/api/calibracao/regra":
         from .calibration import update_rule
         if not isinstance(body, dict) or body.get("acao") not in ("desativar", "reverter"):
