@@ -12,7 +12,7 @@ from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 from stdio_utf8 import utf8_stdio
-from tasks_runtime import indicators, init as task_init
+from tasks_runtime import choice, indicators, init as task_init
 from tasks_runtime.materials import SAO_PAULO
 from tasks_runtime.reviews import TRIGGER
 from tasks_runtime.store import TaskStore
@@ -139,7 +139,30 @@ def _indicator_lines(measured):
     return lines
 
 
-def render_draft(repo, marker, prs, data, today, elapsed_seconds, measured=None):
+def _choice_lines(repo, found):
+    """Entregas por origem da escolha; a pessoa preenche a última coluna. O rascunho é público: só cita card com issue deste repositório."""
+    if found is None:
+        return ["Tasks indisponível nesta máquina: a origem das entregas não foi lida."]
+    if not found:
+        return ["- Nenhuma entrega do período tem a origem gravada."]
+    totals = Counter(item["origem"] for item in found)
+    lines = ["- " + "; ".join(f"{name}: {totals[key]}" for key, name in choice.LABELS.items()) + ".",
+             "- Marque as importantes com `sim`. Limite combinado: manter a regra com pelo menos 15 em 20 das escolhidas pela prioridade.", ""]
+    rows = []
+    for item in found:
+        ref = next((ref for ref in item["issue"] if ref.lower().startswith(repo.lower() + "#")), None)
+        if ref:
+            title = item["titulo"].replace("|", "/")
+            rows.append(f"| {choice.LABELS[item['origem']]} | {item['posicao'] or '—'} | "
+                        f"[{title}](https://github.com/{ref.replace('#', '/issues/')}) | |")
+    if rows:
+        lines += ["| Origem | Posição na fila | Entrega | Importante |", "|---|---|---|---|"] + rows
+    if len(rows) < len(found):
+        lines += ["", f"- Outras {len(found) - len(rows)} entregas, sem issue deste repositório, entram só na contagem."]
+    return lines
+
+
+def render_draft(repo, marker, prs, data, today, elapsed_seconds, measured=None, choices=None):
     last = prs[-1] if prs else None
     end_pr = int(last["number"]) if last else marker[0]
     end_date = last["mergedAt"][:10] if last else marker[1]
@@ -184,6 +207,7 @@ def render_draft(repo, marker, prs, data, today, elapsed_seconds, measured=None)
     else:
         lines.append("Nenhuma regra de bloqueio agregada no período; o hook não registra texto de prompt nem conteúdo de contratos observados.")
     lines += ["", "## Indicadores", ""] + _indicator_lines(measured)
+    lines += ["", "## Entregas por origem da escolha", ""] + _choice_lines(repo, choices)
     lines += ["", "## Melhorias avaliadas", "",
               "| Entrega (issue fechada pelo PR) | Efeito pretendido | Observado | Avaliação |", "|---|---|---|---|"]
     if prs:
@@ -259,8 +283,9 @@ def generate(repo, folder, *, config=None, today=None, runner=_run, save=True, s
     except (RuntimeError, ValueError, OSError):
         data = {}
     measured = _measure(store, repo, prs, today, runner)
+    choices = choice.delivered(store, days, today) if store else None
     elapsed = time.monotonic() - started
-    draft = render_draft(repo, marker, prs, data, today, elapsed, measured)
+    draft = render_draft(repo, marker, prs, data, today, elapsed, measured, choices)
     if not save:
         return draft
     output = Path(folder) / (today.isoformat() + "-retro-rascunho.md")
