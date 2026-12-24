@@ -380,6 +380,28 @@ class TwoMachinesTest(unittest.TestCase):
         self.assertEqual(sync_worker.status(TaskStore(self.home)), "sincronizado")
         self.assertIn("novo", [row["acao"] for row in events.read_all(self.home)])
 
+    def test_agent_used_on_both_machines_is_joined(self):
+        agents.create(TaskStore(self.home), "claude", "casa", "c1", self.CARD)
+        self.sync(self.home)
+        self.sync(self.work)
+        agents.bind(TaskStore(self.work), "$1", "codex", "trabalho", "c2")
+        self.sync(self.work)
+        later = datetime.datetime.now().astimezone() + datetime.timedelta(minutes=5)
+        agents.ensure(TaskStore(self.home), "claude", "casa", "c1", self.CARD, later)
+        self.sync(self.home)
+        chats = {chat["conversa"]: chat["ultimo"] for chat in agents.get(TaskStore(self.home), 1)["chats"]}
+        self.assertEqual(sorted(chats), ["c1", "c2"])
+        self.assertEqual(chats["c1"], later.isoformat(timespec="seconds"))
+
+    def test_size_rules_calculated_on_both_machines_are_joined(self):
+        for root, median in ((self.work, 60), (self.home, 75)):
+            rule = {"3": dict(sugerido=2, mediana_min=median, amostra=10, dentro=1)}
+            with patch.object(calibration, "by_size", return_value=rule):
+                calibration.size_rules(TaskStore(root), rows=[])
+            self.sync(root)
+        saved = json.loads((self.home / "calibracao" / "por-size" / "regras.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(item["regras"]["3"]["mediana_min"] for item in saved["historico"] if item["regras"]), [60, 75])
+
     def test_flow_received_during_the_query_is_kept(self):
         page, today = dict(nodes=[], pageInfo=dict(hasNextPage=False)), datetime.date.today().isoformat()
 

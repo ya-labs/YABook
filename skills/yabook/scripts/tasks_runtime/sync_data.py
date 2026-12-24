@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 
 from . import flow, fmt, precommit_hook
+from .agents import RECENT_TASKS
 from .store import TaskStore, atomic_write
 
 
@@ -168,6 +169,47 @@ def _merge_card(store, base, ours, theirs):
     return store.render(data, _merge_body(old_body, our_body, their_body))
 
 
+def _merge_size_rules(base, ours, theirs):
+    """Regras calculadas das horas: valem as do cálculo mais recente, com o histórico dos dois lados."""
+    entries = {json.dumps(item, sort_keys=True): item
+               for side in (ours, theirs) for item in json.loads(side)["historico"]}
+    history = sorted(entries.values(), key=lambda item: datetime.fromisoformat(item["em"]))
+    return json.dumps(dict(regras=history[-1]["regras"], historico=history), ensure_ascii=False, indent=2) + "\n"
+
+
+def _merge_agent(base, ours, theirs):
+    """Agente usado nas duas máquinas: junta chats, tarefas e achados; o resto segue a regra dos cards."""
+    old, our, their = (json.loads(text) if text else {} for text in (base, ours, theirs))
+    when = datetime.fromisoformat
+    older, newer = sorted((our, their), key=lambda side: when(side["atualizado"]))
+
+    def by(key, side, name):
+        return {key(item): item for item in side.get(name, [])}
+
+    def joined(key, name, both):
+        known, left, right = (by(key, side, name) for side in (old, our, their))
+        result = []
+        for identity in dict.fromkeys([*left, *right]):
+            if identity in left and identity in right:
+                result.append(both(known.get(identity), left[identity], right[identity]))
+            elif identity not in known:  # estava na base e falta num lado: foi retirado lá
+                result.append(left.get(identity) or right[identity])
+        return result
+
+    def chat(_, left, right):
+        return dict(left, desde=min(left["desde"], right["desde"], key=when), ultimo=max(left["ultimo"], right["ultimo"], key=when))
+
+    special = dict(
+        atualizado=newer["atualizado"],
+        chats=joined(lambda item: (item["provedor"], item["conversa"]), "chats", chat),
+        achados=joined(lambda item: item["id"], "achados", _pick),
+        tarefas=([task for task in older.get("tarefas", []) if task not in newer.get("tarefas", [])]
+                 + newer.get("tarefas", []))[-RECENT_TASKS:])
+    data = {key: special[key] if key in special else _pick(old.get(key), our.get(key), their.get(key))
+            for key in dict.fromkeys([*our, *their])}
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+
+
 def merge_conflicts(root, git):
     """Resolve os conflitos que não se contradizem. Devolve (resolveu, arquivos que precisam de revisão)."""
     store = TaskStore(root)
@@ -177,6 +219,10 @@ def merge_conflicts(root, git):
             merge = _merge_rows
         elif name == "metricas/fluxo.json":
             merge = _merge_flow
+        elif name == "calibracao/por-size/regras.json":
+            merge = _merge_size_rules
+        elif name.startswith("agentes/") and name.endswith(".json"):
+            merge = _merge_agent
         elif name.startswith("tarefas/") and name.endswith(".md"):
             merge = partial(_merge_card, store)
         else:
