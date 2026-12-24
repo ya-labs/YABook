@@ -369,8 +369,10 @@ class AutosaveTest(unittest.TestCase):
                 autosave.ask_model("codex", None, "conversa")
         failures = dict(claude=json.dumps(dict(is_error=True, api_error_status=429, result="limite", usage=dict(input_tokens=0, output_tokens=0))),
                         codex=json.dumps(dict(type="turn.failed", error=dict(message="You've hit your usage limit."))))
-        for agent, output in failures.items():
-            with self.subTest(agent=agent), patch.object(autosave, "_call", return_value=(output, "")):
+        offline = json.dumps(dict(is_error=True, api_error_status=None, terminal_reason="api_error", result="API Error: Connection refused",
+                                  usage=dict(input_tokens=0, output_tokens=0)))
+        for agent, output in (*failures.items(), ("claude", offline)):
+            with self.subTest(agent=agent, output=output), patch.object(autosave, "_call", return_value=(output, "")):
                 with self.assertRaises(autosave.ModelError) as raised:
                     autosave.ask_model(agent, None, "conversa")
                 self.assertEqual((raised.exception.blocked, raised.exception.tokens), (True, 0))
