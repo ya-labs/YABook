@@ -290,6 +290,17 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             [press("ficha", "ArrowDown"), press("quadro", "ArrowUp"), press("quadro", "End"), press("ficha", "Home")]
         """, []), ["quadro", "ficha", "ficha", "quadro"])
 
+    def test_organizer_hands_focus_to_the_menu_button_before_opening(self):
+        self.assertEqual(self.evaluate(self.MENU + """
+            menuShown();
+            const steps = [], node = id => ({ classList: { toggle() {} }, setAttribute() {}, focus() { steps.push("foco " + id); } });
+            document.getElementById = node;
+            document.querySelector = node;
+            showMenuOrganizer = () => steps.push("painel");
+            app.menu.organize.onclick();
+            steps
+        """, []), ["foco menu-visoes", "painel"])
+
     def test_pinned_views_are_kept_and_lead_the_shortcuts(self):
         result = self.evaluate(self.MENU + """
             const menuRead = value => { menuSaved["yabook.menu.fixas"] = value; return pinnedViews(); };

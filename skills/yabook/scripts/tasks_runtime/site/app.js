@@ -4686,7 +4686,8 @@ function buildMenu(nav) {
     buttons: Object.fromEntries(ORDER.map((name) => [name, button(name)])), sum,
     toggle: h("button", { type: "button", class: "nav-mais", title: "Mais telas", onclick: () => { app.maisTelas = !app.maisTelas; renderTabs(); } },
       icon("mais"), h("span", { class: "nav-texto" }, "Mais telas"), sum, h("i", { "aria-hidden": "true" })),
-    organize: h("button", { type: "button", class: "nav-organizar", title: "Organizar menu", onclick: () => { setMenuOpen(false); showMenuOrganizer(); } },
+    // No celular o menu fecha e esconde este botão: o foco passa ao botão Menu, para onde o painel devolve ao fechar.
+    organize: h("button", { type: "button", class: "nav-organizar", title: "Organizar menu", onclick: () => { setMenuOpen(false, true); showMenuOrganizer(); } },
       icon("editar"), h("span", { class: "nav-texto" }, "Organizar menu")),
     pinned: h("div", { class: "nav-grupo", role: "group", "aria-label": "Telas fixas" }),
     more: h("div", { class: "nav-grupo", role: "group", "aria-label": "Mais telas" }),
