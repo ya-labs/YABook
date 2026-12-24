@@ -82,7 +82,6 @@ def _canonical_ref(info):
     return "%s#%s" % match.groups() if match else None
 
 
-
 def work_type(issue):
     """Tipo de trabalho pelas etiquetas da issue: `bug` é correção e `feature`, feature; sem elas, None."""
     labels = issue.get("labels") or []
@@ -427,6 +426,7 @@ def register_issue(store, cfg, ref, *, active=None, source="cli_issue_create", t
             current = store.get(data["id"])["data"]
             if tasks.roles().get(current["coluna"]) == "ativo":
                 tasks._start_ancestors(current)
+    _fill_work_type(store, store.get(data["id"]), work_type(cache.get(ref.lower()) or {}))
     result = sync_size(store, cfg, canonical, cache=cache)
     if result.get("status") == "sincronizado":
         status = "sincronizado"

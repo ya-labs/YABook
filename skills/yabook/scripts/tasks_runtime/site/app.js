@@ -588,7 +588,7 @@ function secondaryBadges(task, tasks, className = "card-assunto") {
   if (task.tipo === "pergunta") return [];
   return secondarySubjects(task, tasks).map((item) => {
     const title = `Também mexe em: ${item.nome}`, cls = className + " secundario";
-    const content = [icon("etiqueta"), h("span", { class: "card-pai-numero" }, className === "card-assunto" ? item.nome : title)];
+    const content = h("span", { class: "card-pai-numero" }, `+ ${item.nome}`);
     return app.editando || className !== "card-assunto" ? h("span", { class: cls, role: "img", title, "aria-label": title }, content)
       : boardFilterBadge(cls, title, "assunto", item.id, content);
   });
@@ -611,10 +611,12 @@ function inheritedRepository(task, tasks) {
   if (!wanted) return null;
   const index = taskIndex(tasks), seen = new Set([task.id]);
   for (let owner = index.get(task.pai); owner && !seen.has(owner.id); owner = index.get(owner.pai)) {
-    if (taskRepositories(owner).includes(wanted)) {
+    const ref = (owner.issue || []).find((item) => taskRepositories({ issue: [item] }).includes(wanted));
+    if (ref) {
       const from = { epico: "pelo épico", historia: "pela história" }[owner.nivel] || "pelo pai";
-      return h("span", { class: "card-repositorio-herdado", title: `${issueRef(owner).name}, ${from} ${owner.titulo}` },
-        `${issueRef(owner).repo}, ${from}`);
+      const { repo, name } = issueRef({ issue: [ref] });
+      const title = `${name}, ${from} ${[owner.numero ? `@${owner.numero}` : "", owner.titulo].filter(Boolean).join(" ")}`;
+      return h("span", { class: "card-repositorio-herdado", title }, `${repo}, ${from}`);
     }
     seen.add(owner.id);
   }
@@ -2735,8 +2737,8 @@ function activeBoardFilters(estado) {
   if (value("prioridade")) add(value("prioridade") === "-" ? "Sem prioridade" : `Prioridade: P${value("prioridade")}`, reset("prioridade"));
   if (value("assunto")) add(value("assunto") === "-" ? "Sem assunto"
     : `Assunto: ${(estado.assuntos || []).find((item) => item.id === value("assunto"))?.nome || value("assunto")}`, reset("assunto"));
-  if (value("tipoTrabalho")) add({ "*": "Com ideias", "-": "Sem tipo" }[value("tipoTrabalho")]
-    || `Tipo: ${workTypeName(value("tipoTrabalho")) || value("tipoTrabalho")}`, reset("tipoTrabalho"));
+  if (value("tipoTrabalho")) add(value("tipoTrabalho") === "-" ? "Sem tipo"
+    : `Tipo: ${workTypeName(value("tipoTrabalho")) || value("tipoTrabalho")}`, reset("tipoTrabalho"));
   if (value("arquivadas") === "1") add("Com arquivadas", reset("arquivadas"));
   const modes = { 1: "Só", ocultar: "Sem" };
   if (modes[value("chamados")]) add(`${modes[value("chamados")]} chamados`, reset("chamados"));
@@ -2751,7 +2753,7 @@ function activeBoardFilters(estado) {
 
 function activeFilterChips(estado) {
   return activeBoardFilters(estado).map(({ label, remove }) => h("span", { class: "filtro-ativo-chip", title: label },
-    h("span", { class: "filtro-ativo-rotulo" }, label),
+    h("span", { class: "filtro-ativo-rotulo", onclick: remove }, label),
     h("button", { type: "button", class: "filtro-ativo-remover", title: `Remover ${label}`, "aria-label": `Remover filtro ${label}`,
       onclick: remove }, "×")));
 }
@@ -3468,7 +3470,7 @@ const VIEWS = {
           return node;
         })(),
         boardSelect("prioridade", "Prioridade", [["", "Prioridade: todas"], ...PRIORITIES.map((n) => [String(n), `P${n}`]), ["-", "Sem prioridade"]]),
-        boardSelect("tipoTrabalho", "Tipo de trabalho", [["", "Tipo: todos, menos ideias"], ["*", "Tipo: todos, com ideias"], ...WORK_TYPES, ["-", "Sem tipo"]]),
+        boardSelect("tipoTrabalho", "Tipo de trabalho", [["", "Tipo: todos"], ...WORK_TYPES, ["-", "Sem tipo"]]),
         boardSelect("chamados", "Chamados", [["0", "Incluir chamados"], ["1", "Só chamados"], ["ocultar", "Ocultar chamados"]]),
         h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
@@ -3501,11 +3503,11 @@ const VIEWS = {
       const plan = selectedPlan(estado);
       const planOrder = plan && new Map(plan.itens.map((item, index) => [item.id, index]));
       // No filtro por assunto, o card que só mexe nele vem depois dos que são dele.
-      const secondary = (t) => Boolean(subjectFilter) && subjectFilter !== "-" && cardSubject(t, estado.tarefas)?.id !== subjectFilter;
+      // Ao arrastar na ordem manual, vale só a posição gravada.
+      const dragging = app.editando && pref("quadro.ordem", "recentes") === "manual";
+      const secondary = (t) => Boolean(subjectFilter) && !dragging && subjectFilter !== "-" && cardSubject(t, estado.tarefas)?.id !== subjectFilter;
       const bySubject = (next) => (a, b) => secondary(a) - secondary(b) || next(a, b);
       const order = bySubject(planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id) : boardOrder);
-      // Ideia fica fora do quadro até ser pedida pelo filtro, pela busca ou pelo plano.
-      const ideas = Boolean(typeFilter || planOrder || (app.busca || "").trim());
       const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
@@ -3526,7 +3528,7 @@ const VIEWS = {
         (!priorityFilter || (priorityFilter === "-" ? !t.prioridade : String(t.prioridade) === priorityFilter)) &&
         (!subjectFilter || (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter
           || secondarySubjects(t, estado.tarefas).some((item) => item.id === subjectFilter)) &&
-        (typeFilter && typeFilter !== "*" ? (t.tipo_trabalho || "-") === typeFilter : ideas || t.tipo_trabalho !== "ideia") &&
+        (!typeFilter || (t.tipo_trabalho || "-") === typeFilter) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
       const columns = estado.colunas.filter((c) => showArchived || c.papel !== "arquivado");
       // Épicos ficam numa coluna própria no fim (ativos primeiro), com o status do fluxo em cada card.
@@ -5535,9 +5537,9 @@ function editForm(task, originalReport) {
         WORK_TYPES.map(([value, name]) => h("option", { value, selected: value === task.tipo_trabalho }, name)))),
       field("pessoal", "Pessoal", h("select", { name: "pessoal" }, [["auto", "Automático"], ["sim", "Sim"], ["nao", "Não"]]
         .map(([v, n]) => h("option", { value: v, selected: marked === v }, n))))),
-    app.estado.assuntos?.length ? field("assuntos_secundarios", "Também mexe em (assuntos secundários; Ctrl ou ⌘ para mais de um)",
-      h("select", { name: "assuntos_secundarios", multiple: true, size: Math.min(5, app.estado.assuntos.length) },
-        app.estado.assuntos.map((item) => h("option", { value: item.id, selected: (task.assuntos_secundarios || []).includes(item.id) }, item.nome)))) : null,
+    app.estado.assuntos?.length ? h("fieldset", { class: "campo campo-marcar" }, h("legend", {}, "Também mexe em (opcional)"),
+      app.estado.assuntos.map((item) => h("label", {}, h("input", { type: "checkbox", name: "assuntos_secundarios", value: item.id,
+        checked: Boolean(task.assuntos_secundarios?.includes(item.id)) }), item.nome))) : null,
     field("dependencias", "Dependências (selecione com Ctrl ou ⌘ para múltiplas tarefas)", h("select",
       { name: "dependencias", multiple: true, size: 5 },
       [...new Set([...(task.dependencias || []), ...effectiveState().tarefas

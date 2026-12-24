@@ -24,8 +24,7 @@ cards em massa sem mostrar a prévia e receber o ok da pessoa.
 
 `--tipo-trabalho` aceita `ideia`, `feature`, `correcao` ou `estudo` em `add`,
 `edit` e `search`. Card de issue sem tipo recebe `feature` ou `correcao` pelas
-etiquetas `feature` e `bug`. Ideia fica fora do Quadro até ser pedida no filtro
-de tipo, na busca ou no plano.
+etiquetas `feature` e `bug`.
 
 ## Documento do assunto
 

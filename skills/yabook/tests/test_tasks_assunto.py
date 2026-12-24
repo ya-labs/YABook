@@ -254,7 +254,7 @@ class SubjectSiteTest(unittest.TestCase):
         """)
         self.assertEqual(result, [["memoria", "", "-", ""], "span", 0, 1, False, True])
 
-    def test_filter_brings_secondary_after_main_and_hides_ideas_until_asked(self):
+    def test_filter_brings_secondary_after_main_and_combines_with_type(self):
         tasks = [dict(id="outro", titulo="Outro", assunto="plugin", assuntos_secundarios=["memoria"], tipo_trabalho="feature"),
                  dict(id="dela", titulo="Dela", assunto="memoria"),
                  dict(id="ideia", titulo="Ideia", assunto="memoria", tipo_trabalho="ideia")]
@@ -268,14 +268,16 @@ class SubjectSiteTest(unittest.TestCase):
               drawn = []; prefs["yabook.quadro.assunto"] = subject; prefs["yabook.quadro.tipoTrabalho"] = type; app.busca = search;
               VIEWS.quadro.render(app.estado); return drawn;
             };
-            [others, visible("", ""), visible("memoria", ""), visible("memoria", "*"), visible("", "ideia"), visible("memoria", "feature"),
-              visible("", "-"), visible("", "", "ideia"), activeBoardFilters(app.estado).map(chip => chip.label)]
+            [others, visible("", ""), visible("memoria", ""), visible("", "ideia"), visible("memoria", "feature"),
+              visible("", "-"), visible("", "", "ideia"), activeBoardFilters(app.estado).map(chip => chip.label),
+              (app.editando = true, visible("memoria", ""))]
         """, tasks)
-        self.assertEqual(result, [["Também mexe em: Memória · Filtrar"], ["outro", "dela"], ["dela", "outro"], ["dela", "ideia", "outro"],
-                                  ["ideia"], ["outro"], ["dela"], ["ideia"], ["Busca: ideia"]])
+        # Na ordem manual em edição, a coluna segue a posição gravada para o arraste não embaralhar.
+        self.assertEqual(result, [["Também mexe em: Memória · Filtrar"], ["outro", "dela", "ideia"], ["dela", "ideia", "outro"],
+                                  ["ideia"], ["outro"], ["dela"], ["ideia"], ["Busca: ideia"], ["outro", "dela", "ideia"]])
 
     def test_card_brought_by_the_repository_of_the_epic_says_so(self):
-        tasks = [dict(id="epico", titulo="Equipe", nivel="epico", issue=["ya-labs/YABook#1"]),
+        tasks = [dict(id="epico", titulo="Equipe", nivel="epico", issue=["org/app#1", "ya-labs/YABook#1"]),
                  dict(id="filha", titulo="Filha", pai="epico"), dict(id="propria", titulo="Própria", pai="epico", issue=["org/app#2"])]
         result = self.evaluate("""
             app.view = "quadro";

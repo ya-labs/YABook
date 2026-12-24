@@ -85,7 +85,6 @@ def resolve(store, name):
         raise ValueError(error.args[0]) from None
 
 
-
 def resolve_many(store, names):
     """Ids dos assuntos secundários do card, sem repetição."""
     if not isinstance(names, (list, tuple)):

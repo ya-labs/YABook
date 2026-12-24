@@ -115,6 +115,14 @@ class IssueFlowTest(unittest.TestCase):
         with patch.object(issueflow, "_gh_json", return_value=info), patch.object(issueflow, "issue_parent", return_value=None):
             created = issueflow.create_from_issue(self.store, self.cfg, "org/app#20")
         self.assertEqual(self.store.get(created)["data"]["tipo_trabalho"], "feature")
+        # Card sem issue que recebe a issue pelo título também ganha o tipo.
+        linked = self.tasks.add("tarefa", "Exportar a agenda")["id"]
+        info = dict(info, id="I21", url="https://github.com/org/app/issues/21", title="Exportar a agenda", labels=[dict(name="bug")])
+        with patch.object(issueflow, "_gh_json", return_value=info), patch.object(issueflow, "issue_parent", return_value=None), \
+                patch.object(issueflow, "issue_size", return_value=2):
+            issueflow.register_issue(self.store, self.cfg, "org/app#21")
+        data = self.store.get(linked)["data"]
+        self.assertEqual((data.get("issue"), data.get("tipo_trabalho")), (["org/app#21"], "correcao"))
 
     def test_reconcile_leaves_reopened_tasks_with_the_person(self):
         answer = self.closed_issues(i12=("CLOSED", "2999-01-01T00:00:00Z"))
