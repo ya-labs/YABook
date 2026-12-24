@@ -74,6 +74,20 @@ def listing(root):
     return dict(candidatos=_read(root), casos=len(cases(root)), arquivo=str(CASES).replace("\\", "/"))
 
 
+def _editable(root):
+    """Conjunto aprovado para regravar; ilegível é recusado, porque regravar apagaria os casos antigos."""
+    path = Path(root) / CASES
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as error:
+        raise ValueError("Casos ilegíveis em " + str(path) + "; corrija ou restaure o arquivo antes de aprovar") from error
+    if not isinstance(data, list):
+        raise ValueError("Casos em formato inesperado em " + str(path))
+    return data
+
+
 def _take(root, ids):
     rows = _read(root)
     wanted = set(ids)
@@ -93,13 +107,15 @@ def approve(vault, ids, publish=None):
     missing = [row["esperados"][0] for row in rows if row["id"] in set(ids) and row["esperados"][0] not in records]
     if missing:
         raise ValueError("Registro esperado não existe mais: " + ", ".join(missing))
+    current = _editable(vault.root)
     taken = _take(vault.root, ids)
-    current = cases(vault.root)
     for row in taken:
         current.append(dict(prompt=row["prompt"], esperados=row["esperados"], origem=row["origem"]))
     path = vault.root / CASES
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(current, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(current, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    tmp.replace(path)
     if publish is None:
         from .gitstore import publish
     publication = publish(vault, [str(CASES).replace("\\", "/")], "memória: %d casos do avaliador" % len(taken))
