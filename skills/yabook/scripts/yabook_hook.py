@@ -1369,13 +1369,35 @@ def tasks_started(event, session):
     return ""
 
 
+def direto(name, *args):
+    """Modo Direto (yabook_direto.py): uma falha aqui não atrapalha a conversa e entra na medição."""
+    try:
+        import yabook_direto
+        return getattr(yabook_direto, name)(*args) or ""
+    except Exception as error:
+        record_stats("Direto", 0, result="erro", etapa=name, error=type(error).__name__ + ": " + str(error)[:160])
+        return ""
+
+
+def direto_task(session):
+    """Card da conversa, para medir por entrega; None sem Tasks ou sem card."""
+    try:
+        from tasks_runtime import capture
+        store, _ = capture.open_store(config())
+        state = capture._read(capture._session_file(store, session), {}) if store else {}
+        return None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
+    except Exception:
+        return None
+
+
 def follow_project(state, event, root):
     """Estado lido de outro projeto recomeça; vale também para o que outro hook gravar antes desta gravação.
     Só a Próxima etapa segue para o `go`, que pode ser digitado com o workspace já trocado."""
     if state.get("project") == root:
         return state
     step = state.get("proxima_etapa")
-    state = {"project": root}
+    # O Direto é da conversa: entrar numa worktree não o desliga.
+    state = {"project": root, **{key: state[key] for key in ("direto", "direto_turno") if key in state}}
     if step and event["hook_event_name"] == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
         state["proxima_etapa"] = step
     return state
@@ -1438,6 +1460,7 @@ def run(event):
             state.pop("delivered", None)
             state.pop("tarefas_entregues", None)
         state["startup_seen"] = True
+        direct = direto("session_start", state, event.get("source", "startup"), cwd)
         session.save(state)
         cfg = config()
         text = METHOD
@@ -1497,7 +1520,7 @@ def run(event):
         else:
             memory_block = "\nMemória ainda não configurada: proponha $yabook memory init."
         text = text[:CONTEXT_OTHER_LIMIT]
-        text += memory_block
+        text += direct + memory_block
         parts["memoria"] = len(memory_block)
         parts["regras"] = max(0, len(text) - sum(parts.values()))
         output = context(event_name, text, parts=parts)
@@ -1519,6 +1542,7 @@ def run(event):
         state["turno_cobranca"] = bool(friction.CHALLENGE.search(friction.fold(friction.own_text(prompt))))
         state.pop("turno_reflexao_medida", None)
         state["turno_comandos"] = []
+        direto("turn_start", state, event.get("transcript_path", ""))
         state.pop("turno_acoes", None)
         state.pop("turno_memoria", None)
         state.pop("turno_tarefas", None)
@@ -1680,6 +1704,9 @@ def run(event):
                                state.pop("turno_comandos", None))
         if isinstance(rework, int) and rework:
             record_friction(["retrabalho_pos_troca"] * rework)
+        if "direto_turno" in state:
+            level = (event.get("effort") or {}).get("level") or os.environ.get("CLAUDE_EFFORT")
+            direto("turn_end", state, SESSION["id"], event.get("transcript_path", ""), level, direto_task(path.stem))
         session.save(state)
         mark_memory_use(state, session, event)
         apply_learning_queue()
