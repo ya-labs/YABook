@@ -43,9 +43,11 @@ def enqueue(root, payload, actor, config_path, workspace):
     item["digest"] = digest(item)
     name = item["queued_at"].replace(":", "").replace("+", "_") + "-" + item["digest"][:12] + ".json"
     path = directory / name
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    temporary = path.with_suffix(".tmp")  # o hook só lê *.json: nunca vê o lote pela metade
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         json.dump(item, stream, ensure_ascii=False)
+    os.replace(temporary, path)
     return path
 
 

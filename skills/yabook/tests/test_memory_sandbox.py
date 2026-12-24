@@ -108,6 +108,22 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(len(pending_notices()), 2)
         self.assertFalse(other.exists())
 
+    def test_hook_never_sees_half_written_batch(self):
+        from memory_runtime import queue
+        vault, config, payload = self.read_only_setup()
+        dump, seen = json.dump, []
+
+        def slow(value, stream, **options):
+            stream.write("{"); stream.flush()
+            seen.extend(path.name for path in (self.root / "queue").glob("*.json"))  # o que o hook leria agora
+            stream.seek(0); stream.truncate()
+            dump(value, stream, **options)
+
+        with patch("json.dump", slow):
+            queue.enqueue(vault.root, payload, "test", config, self.root)
+        self.assertEqual(seen, [])
+        self.assertEqual([r["status"] for r in queue.apply_queue(config)], ["memory_updated"])
+
     def test_invalid_batch_is_rejected_before_queue_and_notices_stay_per_project(self):
         from memory_runtime.queue import apply_queue, enqueue, pending_notices
         vault, config, payload = self.read_only_setup()
