@@ -1,0 +1,11 @@
+{
+  "name": "yabook-docs",
+  "description": "YABook Docs: planos e decisões por assunto.",
+  "skills": "./skills/",
+  "author": {
+    "name": "Nícolas Machado Cardoso"
+  },
+  "dependencies": [
+    "yabook-base"
+  ]
+}
