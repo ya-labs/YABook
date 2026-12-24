@@ -116,6 +116,17 @@ class GitMemoryTest(unittest.TestCase):
     def candidate(self, vault):
         return cases.add_candidate(vault.root, "por que o relatório diverge?", "R1", "retrieve")
 
+    def test_recover_publishes_everything_written_before_the_crash(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = self.single(Path(d))
+            entry = dict(title="Registro R1", scope=["Demo"], content="c", application="a", state="hypothesis")
+            with patch("memory_runtime.gitstore.publication_intent", side_effect=OSError("queda")):
+                with self.assertRaises(OSError):
+                    self.batch(a, [dict(collection="records", id="R1", value=entry)])
+            a.recover()
+            self.assertEqual(publish(a)["status"], "pending_push")  # commit feito; só falta o remoto
+            self.assertEqual(self.dirty(a), "")
+
     def test_group_created_and_archived_before_commit_is_published(self):
         with tempfile.TemporaryDirectory() as d:
             a = self.single(Path(d))
