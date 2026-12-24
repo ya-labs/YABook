@@ -199,7 +199,7 @@ def quality(root, stats, day, machine=None, days=QUALITY_DAYS):
             item = change.get("id")
             if item not in created or str(receipt.get("created_at")) <= created[item]:
                 continue
-            if change.get("delete") or (change.get("after") or {}).get("status") in ("archived", "superseded"):
+            if change.get("delete") or (change.get("after") or {}).get("state") in ("archived", "superseded"):
                 removed.add(item)
             elif change.get("before") is not None:
                 changed.add(item)
