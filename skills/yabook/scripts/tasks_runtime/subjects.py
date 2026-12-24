@@ -85,6 +85,13 @@ def resolve(store, name):
         raise ValueError(error.args[0]) from None
 
 
+def resolve_many(store, names):
+    """Ids dos assuntos secundários do card, sem repetição."""
+    if not isinstance(names, (list, tuple)):
+        raise ValueError("Informe os assuntos secundários como lista")
+    return list(dict.fromkeys(resolve(store, name) for name in names))
+
+
 def _attachment(store, subject):
     """(tarefa, anexo) do documento atual do assunto."""
     document = subject["documento"]
@@ -174,7 +181,8 @@ def delete(store, name):
     with store.lock():
         item = find(store, name)
         _path(store, item["id"]).unlink()
-        used = sum(task["data"].get("assunto") == item["id"] for task in store.list())
+        used = sum(item["id"] in (task["data"].get("assunto"), *task["data"].get("assuntos_secundarios", []))
+                   for task in store.list())
         return dict(excluido=item["id"], documento=item["documento"], cards_afetados=used)
 
 
