@@ -2,8 +2,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from memory_runtime.core import Vault
+from memory_runtime import cases
+from memory_runtime.core import Vault, write_json
 from memory_runtime.gitstore import git, apply_and_publish, publish, inventory
 from memory_runtime.sources import sync
 
@@ -70,6 +72,49 @@ class GitMemoryTest(unittest.TestCase):
             self.assertEqual((result["own"]["status"], result["own"]["records"]), ("conflict", ["R1"]))
             self.assertEqual(git(b.root, "rev-parse", "HEAD").stdout.strip(), head)
             self.assertIn("versão B", (b.root / "records/R1.json").read_text(encoding="utf-8"))
+
+    def single(self, root):
+        """Uma máquina sem remoto: o envio fica pendente, o commit não."""
+        vault = Vault(root / "a"); vault.bootstrap("demo")
+        git(root, "init", "-q", "-b", "main", str(vault.root))
+        git(vault.root, "config", "user.name", "a"); git(vault.root, "config", "user.email", "a@x.invalid")
+        git(vault.root, "add", "-A"); git(vault.root, "commit", "-q", "-m", "docs: base")
+        return vault
+
+    def dirty(self, vault):
+        return git(vault.root, "status", "--porcelain", "-uall").stdout.strip()
+
+    def batch(self, vault, changes, **options):
+        """Lote automático, como o do hook."""
+        assessment = dict(verdict="add", reason="r", utility="u", application="a", evidence_status="e",
+                          learning=dict(execution="automatic"))
+        p = vault.prepare(changes, assessment, "test")
+        return apply_and_publish(vault, p["id"], p["approval_hash"], automatic=True, **options)
+
+    def test_sync_keeps_local_base_when_merged_result_is_invalid(self):
+        """A apaga R1 enquanto B cria relação para ele: o Git junta sem conflito, mas a base fica inválida."""
+        with tempfile.TemporaryDirectory() as d:
+            a, b = self.machines(Path(d))
+            self.learn(a, "R1", "base")
+            self.assertEqual(sync(b)["own"]["status"], "updated")
+            assessment = dict(verdict="delete", reason="r", utility="u", application="a", evidence_status="e")
+            p = a.prepare([dict(collection="records", id="R1", delete=True)], assessment, "test")
+            self.assertEqual(apply_and_publish(a, p["id"], p["approval_hash"])["publication"]["status"], "published")
+            entry = dict(title="Registro R2", scope=["Demo"], content="depende de R1", application="Investigar",
+                         state="hypothesis", relations=[dict(type="related", target="R1")])
+            self.batch(b, [dict(collection="records", id="R2", value=entry)])
+            head = git(b.root, "rev-parse", "HEAD").stdout.strip()
+            try:
+                status = sync(b)["own"]["status"]
+            except ValueError as error:
+                status = str(error)
+            self.assertEqual(git(b.root, "rev-parse", "HEAD").stdout.strip(), head, status)
+            self.assertEqual(status, "conflict")
+            self.assertEqual({e["id"] for e in b.entries()}, {"R1", "R2"})
+            self.assertFalse(self.dirty(b))
+
+    def candidate(self, vault):
+        return cases.add_candidate(vault.root, "por que o relatório diverge?", "R1", "retrieve")
 
     def test_inventory_reports_missing_and_sensitive(self):
         with tempfile.TemporaryDirectory() as d:
