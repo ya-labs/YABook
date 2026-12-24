@@ -94,6 +94,9 @@ class Capture:
             raise ValueError("Complemento sem base confidencial nesta máquina; omita `complemento` ou configure a base")
         current = {t["data"]["id"]: t["data"] for t in self.store.list()}
         finals = [o["dados"] if o["acao"] == "criar" else dict(current.get(o["id"], {}), **o.get("mudancas", {})) for o in ops]
+        for op, final in zip(ops, finals):
+            if op["acao"] != "sem-alteracao":
+                self.store.check_final(final)
         warnings = [w for w in (tree.mixed_code_warning(d) for d in finals) if w]
         result = dict(operacoes=ops, avisos=warnings, perguntas=plan_questions, ativa=active, horas=hours)
         result["approval_hash"] = self._hash(batch, ops)

@@ -170,6 +170,12 @@ class BatchTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             home.plan(dict(itens=[new_item("tarefa", "x", complemento="y")]))
 
+    def test_invalid_issue_in_the_second_item_creates_nothing(self):
+        batch = dict(itens=[new_item("tarefa", "Um"), new_item("tarefa", "Dois", issue="sem-numero")])
+        with self.assertRaisesRegex(ValueError, "Issue inválida"):
+            self.capture.apply(batch)
+        self.assertEqual(self.ids(), [])
+
     def test_stale_plan_is_refused(self):
         plan = self.capture.plan(conversation())
         Tasks(self.store, self.cfg).add("demanda", "Criada em paralelo", demanda="1001")
