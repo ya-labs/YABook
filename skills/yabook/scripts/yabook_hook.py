@@ -975,10 +975,6 @@ def tasks_issue_flow(event, session):
             if re.search(r"\btea\s+issues?\s+create\b", command):
                 refs.extend(url for url in gitea.ISSUE_URL.findall(output) if gitea.parse_issue(url))
             created = list(dict.fromkeys(refs))
-            measured = created and issueflow.issue_create_measure(
-                command_parts(re.sub(r"(&&|\|\||;|\|)", r" \1 ", command)) or [], cwd)
-            if measured:  # só contagens: se a issue criada trouxe Como medir ou é correção
-                record_stats("IssueCriada", 0, result="ok", **measured)
             # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
             single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
             for ref in created:

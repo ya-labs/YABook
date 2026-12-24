@@ -54,7 +54,7 @@ Antes de orientar ou executar uma alteração relevante, verifique se existe uma
 `issue package` mantém descrição estável e genérica, sem listar demandas ou
 pendências. Novos pedidos orientam entregas registradas em commits documentados
 e no PR por merge commit. Em dupla, use a mesma branch por turnos. Issues e PRs
-não contêm checklists, inclusive nos blocos para IA. Ajustes via `bypass` dispensam
+não contêm checklists. Ajustes via `bypass` dispensam
 issue e
 branch própria; após implementar, sugira mensagem e descrição em blocos separados.
 Em `mode: auto` explicitamente ativo, escolha o caminho adequado e execute o

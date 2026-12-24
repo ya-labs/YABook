@@ -792,8 +792,7 @@ class IssueFlowTest(unittest.TestCase):
         self.assertEqual(spawn.call_args.args[0][2:], ["--tasks-created", "org/app#14", "--tasks-source", "cli_issue_create"])
         self.assertFalse((self.root / "local" / "ativa.json").exists())
         data = self.store.get(first["id"])["data"]
-        self.assertEqual(description_issues(data["descricao"]), [])
-        self.assertIn("Detalhe original da issue", data["descricao"])
+        self.assertEqual(data["descricao"], "## Resumo rápido\n\nDetalhe original da issue")
         issueflow.record_size_sync(self.store, self.cfg, "org/app#14", "cli_issue_create",
                                    dict(status="pendente", motivo="size_indisponivel"))
         parent = dict(data=dict(repository=dict(issue=dict(parent=dict(number=12)))))

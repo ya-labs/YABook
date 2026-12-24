@@ -1,7 +1,7 @@
 # `$yabook pr`
 
-Gera título e corpo do Pull Request no Método YABook, com resumo, o que mudou,
-observações, vínculo `Closes #numero` e informações para IA. Com `do pr`, cria
+Gera título e corpo do Pull Request no Método YABook, com o que mudou e por
+quê, a prova e o vínculo `Closes #numero`. Com `do pr`, cria
 ou atualiza o PR.
 
 ## Quando usar
@@ -45,39 +45,10 @@ $yabook dev & do pr
 
 ## Contrato
 
-Título objetivo, sem prefixo de tipo. Corpo:
-
-```md
-## Resumo rápido
-
-- Objetivo:
-- Entrega:
-- Issue:
-
-Closes #numero
-
-## O que mudou
-
--
-
-## Observações
-
--
-```
-
-Termina com o mesmo bloco recolhido das issues:
-
-```md
-<details>
-<summary>Informações para IA</summary>
-
-- **Contexto confirmado e objetivo:**
-- **Decisões, limites e premissas:**
-- **Abordagem e pontos relevantes para continuidade:**
-- **Validações executadas ou esperadas:**
-- **Riscos, dependências e pendências:**
-</details>
-```
+Título objetivo, sem prefixo de tipo. O corpo é livre, desde que diga o que mudou e por
+quê, como foi provado e o que não foi testado, o que o próximo agente precisa saber e a
+issue (`Closes #numero`). Contrato completo em
+[Conteúdo de issue e PR](../../artefatos/contratos.md#conteúdo-de-issue-e-pr).
 
 Integração: PR de issue individual usa squash, com título
 `Título do PR (#PR)` e o histórico de commits da branch no corpo; PR de
