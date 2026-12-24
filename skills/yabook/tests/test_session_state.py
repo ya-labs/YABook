@@ -208,6 +208,14 @@ class AccessErrorTest(Base):
         self.assertEqual(self.state()["recent_memory_query"]["text"], "relatório de comissão diverge")
         self.assertIn("sem_trava", [row["result"] for row in self.stats()])
 
+    def test_empty_state_file_starts_over_instead_of_stopping_every_hook(self):
+        path = hook.state_path(self.event)
+        path.parent.mkdir(parents=True)
+        path.write_text("", encoding="utf-8")
+        self.run_main(self.tool("make build"))
+        self.assertTrue(path.read_text(encoding="utf-8"), "o hook parou no estado vazio")
+        self.assertTrue(self.state()["pretool_seen"])
+
 
 class MergeTest(unittest.TestCase):
     def test_accumulated_values_join_and_other_values_stay_whole(self):
