@@ -108,6 +108,12 @@ def approve(vault, ids, publish=None):
     if missing:
         raise ValueError("Registro esperado não existe mais: " + ", ".join(missing))
     current = _editable(vault.root)
+    from .gitstore import clean, publish as publish_git
+    versioned = (vault.root / ".git").exists()
+    if versioned:  # recusa antes de mexer: depois, o caso ficaria fora do commit e travaria a base
+        if (vault.local / "publication.json").exists():
+            raise ValueError("Publicação pendente; execute publish antes de aprovar casos")
+        clean(vault)
     taken = _take(vault.root, ids)
     for row in taken:
         current.append(dict(prompt=row["prompt"], esperados=row["esperados"], origem=row["origem"]))
@@ -116,9 +122,10 @@ def approve(vault, ids, publish=None):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(current, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     tmp.replace(path)
-    if publish is None:
-        from .gitstore import publish
-    publication = publish(vault, [str(CASES).replace("\\", "/")], "memória: %d casos do avaliador" % len(taken))
+    if publish is None and not versioned:
+        publication = dict(status="local_only")
+    else:
+        publication = (publish or publish_git)(vault, [CASES.as_posix()], "memória: %d casos do avaliador" % len(taken))
     return dict(aprovados=[row["id"] for row in taken], casos=len(current), publicacao=publication)
 
 

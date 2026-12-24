@@ -116,6 +116,32 @@ class GitMemoryTest(unittest.TestCase):
     def candidate(self, vault):
         return cases.add_candidate(vault.root, "por que o relatório diverge?", "R1", "retrieve")
 
+    def test_case_approval_with_pending_publication_does_not_dirty_base(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = self.single(Path(d))
+            entry = dict(title="Registro R1", scope=["Demo"], content="c", application="a", state="hypothesis")
+            self.batch(a, [dict(collection="records", id="R1", value=entry)], publish_now=False)  # envio agendado pelo hook
+            key = self.candidate(a)
+            try:
+                cases.approve(a, [key])
+            except ValueError:  # recusar também serve, desde que nada mude
+                self.assertEqual([row["id"] for row in cases.listing(a.root)["candidatos"]], [key])
+                self.assertEqual(cases.cases(a.root), [])
+            else:
+                self.assertNotIn("casos.json", self.dirty(a))
+
+    def test_case_approval_refused_by_publication_keeps_candidate(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = self.single(Path(d))
+            write_json(a.path("records", "R1"), dict(id="R1", title="Registro R1", scope=["Demo"], content="c", application="a"))
+            git(a.root, "add", "-A"); git(a.root, "commit", "-q", "-m", "docs: registro")
+            key = self.candidate(a)
+            (a.root / "nota.txt").write_text("alheio", encoding="utf-8"); git(a.root, "add", "nota.txt")
+            with self.assertRaisesRegex(ValueError, "independentes"):
+                cases.approve(a, [key])
+            self.assertEqual([row["id"] for row in cases.listing(a.root)["candidatos"]], [key])
+            self.assertEqual(cases.cases(a.root), [])
+
     def test_recover_publishes_everything_written_before_the_crash(self):
         with tempfile.TemporaryDirectory() as d:
             a = self.single(Path(d))
