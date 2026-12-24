@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from memory_runtime.file_lock import file_lock
-from . import doc_links, fmt, materials, substeps
+from . import fmt, materials, substeps
 from .precommit_hook import find_terms, load_terms
 
 FORMAT = 1
@@ -379,7 +379,9 @@ class TaskStore:
     def validate(self, data):
         materials.validate(data)
         substeps.validate(data.get("subetapas", []))
-        doc_links.validate(data.get(doc_links.FIELD, []))
+        if "documentos" in data:  # importado só aqui: os hooks abrem este módulo a cada mensagem
+            from . import doc_links
+            doc_links.validate(data["documentos"])
         if "contexto_epico_decisao" in data and (data.get("nivel") != "epico"
                                                  or type(data["contexto_epico_decisao"]) is not bool):
             raise ValueError("A decisão de contexto deve ser um valor booleano em um épico")
