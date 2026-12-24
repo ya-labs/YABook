@@ -1,6 +1,6 @@
 # Memória própria do YABook
 
-Use para `memory`, `search|index|context|retrieve|show|add|edit|forget|review|recent|policy|init|source|sync|map|clean`
+Use para `memory`, `search|index|context|retrieve|show|add|edit|forget|review|recent|policy|gravacao|init|source|sync|map|clean`
 dentro da família `memory`, e `do memory`.
 `memory init` prepara a migração detalhada; `do memory init` aplica somente o
 plano aprovado. Use o mesmo repositório pessoal em casa e no trabalho. Aceite
@@ -88,6 +88,10 @@ autoriza aprendizado cotidiano na base, sem `do memory` para cada descoberta.
 Configurações antigas sem `learning` continuam manuais. `do memory policy automatic`
 ou `do memory policy manual` autoriza `learning-policy --mode <modo>` uma vez.
 A política é configuração local, separada do modo operacional `auto`.
+
+`memory gravacao` mostra a gravação automática de conversas paradas (`gravacao ver`), desligada por padrão.
+`do memory gravacao ligar|desligar|apagar <id>` executa `gravacao <ação>`; ao ligar, `--agente claude|codex`,
+`--modelo`, `--limite <tokens por dia>` e `--dias <n>`; ao apagar, `--motivo`. Só a pessoa liga.
 
 Após uma etapa relevante, faça curadoria compacta e envie um lote para
 `learn --input <json> --actor <agente> --workspace <raiz-projeto>`. O payload contém
