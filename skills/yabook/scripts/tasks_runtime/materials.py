@@ -319,7 +319,7 @@ def prepare(store, cfg, task, operations, uploads):
         items[key] = item
         if old is not None:
             order[order.index(old["id"])] = key  # mantém a posição do anexo editado
-        else:
+        elif key not in order:  # excluído e recolocado no mesmo salvamento já tem posição
             order.append(key)
         blobs[path] = raw
         if old is not None and document:
