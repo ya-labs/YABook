@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CLI do YABook Tasks; o agente interpreta o pedido e chama os serviços."""
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -173,7 +174,8 @@ def build_parser():
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
     front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
-                                       "sem-plano", "excluir", "fila", "pausar", "retomar", "caixa", "devolver"])
+                                       "sem-plano", "excluir", "fila", "pausar", "retomar", "caixa", "devolver", "rodar"])
+    front.add_argument("--continuo", action="store_true", help="rodar: não termina; olha a fila de novo a cada minuto")
     front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono")
     front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card")
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
@@ -588,6 +590,8 @@ def front_command(args, store, cfg, tasks):
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
+    if args.continuo and args.acao != "rodar":
+        raise ValueError("--continuo vale só em frente rodar")
     if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver")):
         raise ValueError("Informe a frente e o card" if not args.card else "frente %s não recebe card" % args.acao)
     if args.acao == "list":
@@ -627,6 +631,8 @@ def front_command(args, store, cfg, tasks):
         result = front_queue.view(store, front["nome"], cfg.get("machine"), owner)
         result["avisos"].append("Conversa não identificada: rode task agente vincular '%s' para assumir o número." % owner)
         return result
+    elif args.acao == "rodar":
+        return run_front(args, store, cfg, tasks)
     elif args.acao == "escrever":
         from tasks_runtime import front_plan
         result = front_plan.write(store, args.nome, task_init.read_config(args.config).get("plano"), conversation=args.conversa,
@@ -644,6 +650,22 @@ def front_command(args, store, cfg, tasks):
         result = fronts.delete(store, args.nome)
     tasks._event("frente_" + args.acao, alvo=result.get("nome") or result.get("excluida"))
     return result
+
+
+def run_front(args, store, cfg, tasks):
+    """O desenvolvedor sozinho: o programa decide sem modelo e liga cada sessão nova ao `$n` da frente."""
+    from tasks_runtime import front_runner, fronts, sync_worker
+    config = Path(args.config).expanduser().resolve()
+    owner = fronts.find(store, args.nome)["desenvolvedor"]
+
+    def assume(conversation):
+        session = hashlib.sha256(conversation.encode()).hexdigest()  # o nome que o hook dá à sessão
+        assume_agent(owner, dict(provedor="claude", conversa=conversation, sessao=session), store, cfg, tasks)
+
+    return front_runner.run(tasks, args.nome, continuous=args.continuo, assume=assume,
+                            command='"%s" "%s" --config "%s"' % tuple(
+                                Path(path).as_posix() for path in (sys.executable, Path(__file__).resolve(), config)),
+                            changed=lambda: sync_worker.schedule(machine_config(args.config), args.config))
 
 
 def delivery_command(args, store, tasks):
