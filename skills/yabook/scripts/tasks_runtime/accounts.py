@@ -446,7 +446,8 @@ def after_reply(cfg, transcript, limited=False):
             state["aplicativo"] = stamp
         published = _json(store.root / DIRECTORY / ("gasto-%s.json" % _machine(machine))).get("calibragem") or {}
         if calibration is not None:  # dias sem o aplicativo deixam poucos pontos na janela: vale a calibração já publicada
-            kept = {key: value for key, value in published.items() if calibration.get(key, {}).get("pontos", 0) < MIN_POINTS}
+            kept = {key: value for key, value in published.items()
+                    if calibration.get(key, {}).get("pontos", 0) < min(MIN_POINTS, value.get("pontos", 0))}
             calibration = {**calibration, **kept}
         _publish(store, machine, state, published if calibration is None else calibration,
                  force=calibration is not None and calibration != published)

@@ -282,6 +282,17 @@ class EstimateTest(AccountsCase):
         self.finish()
         self.assertEqual(accounts.Book(self.store, "casa").rate("claude-empresa"), 1)
 
+    def test_calibration_with_few_points_keeps_growing(self):
+        self.track(since=self.now - 20 * DAY)
+        path = self.root / "plano" / "gasto-casa.json"
+        key = accounts._short(COMPANY)
+        path.write_text(json.dumps(dict(gasto={}, calibragem={key: dict(custo=1, pontos=1)})), encoding="utf-8")
+        self.app((self.now - 60, COMPANY, 1, 5))
+        self.write(reply("m1", self.now - 30))
+        with patch.object(accounts, "_calibrate", return_value={key: dict(custo=2, pontos=2)}):
+            self.finish()
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["calibragem"][key]["pontos"], 2)
+
     def test_informed_reading_uses_the_week_screen_format(self):
         self.track()
         renews = datetime.datetime.fromtimestamp(self.now + 2 * DAY).strftime("%Y-%m-%d %H:%M")
