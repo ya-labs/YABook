@@ -43,7 +43,7 @@ def spawn_background(*_args, **_options):
 def run(event):
     """Textos da base e das partes para um evento, na ordem base e depois partes."""
     function = EVENTS.get(event.get("hook_event_name"))
-    if not function or partes.complete_active(event.get("cwd")):
+    if not function or partes.complete_active():
         return ""
     cfg, texts = partes._read(config_path()), []
     event = dict(event, sessao=hashlib.sha256(str(event.get("session_id") or "").encode()).hexdigest())

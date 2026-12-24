@@ -25,10 +25,23 @@ def _read(path):
         return {}
 
 
-def enabled(project=None):
+def _project():
+    """Projeto da conversa. Fora do hook, a pasta acima mais próxima com configuração; a da pessoa não é projeto."""
+    if os.environ.get("CLAUDE_PROJECT_DIR"):
+        return Path(os.environ["CLAUDE_PROJECT_DIR"])
+    current = Path.cwd()
+    for folder in (current, *current.parents):
+        if folder == Path.home():
+            break
+        if any((folder / ".claude" / name).is_file() for name in ("settings.json", "settings.local.json")):
+            return folder
+    return current
+
+
+def enabled():
     """`enabledPlugins` do Claude Code; projeto local vence projeto, que vence usuário."""
     home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
-    project = Path(project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    project = _project()
     found = {}
     for path in (home / "settings.json", project / ".claude/settings.json", project / ".claude/settings.local.json"):
         plugins = _read(path).get("enabledPlugins")
@@ -37,9 +50,9 @@ def enabled(project=None):
     return found
 
 
-def complete_active(project=None):
+def complete_active():
     """Com o plugin completo ligado, a base fica quieta: ele já faz tudo."""
-    return any(value is True and name.split("@")[0] == COMPLETE for name, value in enabled(project).items())
+    return any(value is True and name.split("@")[0] == COMPLETE for name, value in enabled().items())
 
 
 def _installed():
@@ -82,7 +95,8 @@ def connect():
 def missing_part(error):
     """Parte que tem o módulo que faltou, pelo mapa gravado na montagem; None quando a falha é outra."""
     owners = _read(SCRIPTS / "modulos.json")
-    name = getattr(error, "name", None) or ""
+    # até o Python 3.13, o `runpy` não preenche `name` quando o comando inteiro falta
+    name = getattr(error, "name", None) or (re.findall(r"No module named '?([\w.]+)", str(error)) or [""])[0]
     imported = getattr(error, "name_from", None) or (re.findall(r"cannot import name '(\w+)'", str(error)) or [None])[0]
     for module in (name + "." + imported if imported else name, name):
         if module in owners and owners[module] not in ("base", *installed()):

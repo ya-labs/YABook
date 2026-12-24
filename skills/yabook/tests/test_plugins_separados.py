@@ -1,5 +1,6 @@
 """Protótipo dos plugins separados (#847): cada parte só com a base, em processos reais e numa pasta temporária."""
 import compileall
+import datetime
 import json
 import os
 import shutil
@@ -144,6 +145,14 @@ class SeparatedPluginsTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 3, result.stderr)
                 self.assertIn("yabook-" + part, result.stderr)
 
+    def test_missing_command_is_recognized_on_older_python(self):
+        """Até o Python 3.13, o `runpy` levanta o erro sem `name`; é o caso da maioria dos computadores."""
+        self.install("agentes")
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import partes\n"
+                "print(partes.missing_part(ImportError('No module named yabook_docs')), partes.missing_part(ImportError('outra falha')))")
+        result = self.run_script("-c", code, self.scripts)
+        self.assertEqual(result.stdout.split(), ["docs", "None"], result.stderr)
+
     # Cada parte só com a base -------------------------------------------------
     def test_base_alone_has_cards_queue_and_number(self):
         self.install()
@@ -151,6 +160,29 @@ class SeparatedPluginsTest(unittest.TestCase):
         self.work(card["id"])
         self.assertEqual(self.cards("agente", "lista")["agentes"][0]["numero"], 1)
         self.assertIn("Partes instaladas: nenhuma.", self.hook("SessionStart", source="startup"))
+        self.assertIn(card["id"], json.dumps(self.cards("agente", "retomar", "$1@casa")))
+        self.cards("subetapa", card["id"], "incluir", "--titulo", "Conferir")
+        done = self.cards("subetapa", card["id"], "marcar", "--numero", "1", "--estado", "feita")
+        self.assertEqual([item["estado"] for item in done["subetapas"]], ["feita"])
+        tested = self.run_script(self.scripts / "yabook.py", "cards", "subetapa", card["id"], "incluir", "--titulo", "Testar",
+                                 "--teste", "python -V")
+        self.assertEqual(tested.returncode, 3, tested.stdout + tested.stderr)
+        self.assertIn("yabook-agentes", tested.stderr)
+
+    def test_removing_parts_keeps_the_metrics_already_saved(self):
+        self.install()
+        day = datetime.date.today().isoformat()
+        path = self.data / "metricas" / (day[:7] + "-casa.jsonl")
+        path.parent.mkdir(exist_ok=True)
+        saved = dict(memoria=dict(aprendizado=dict(n=3), faxina=dict(n=1), qualidade=dict(n=2)), tarefas=dict(lembretes=dict(n=4)))
+        path.write_text(json.dumps(dict(saved, dia=day, maquina="casa")) + "\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.data), "init", "-q"], check=True, capture_output=True)
+        self.add()
+        self.hook("Stop", last_assistant_message="Feito.")
+        row = json.loads(path.read_text(encoding="utf-8"))
+        self.assertIn("eventos", row["tarefas"])  # a linha do dia foi mesmo regravada
+        for group, values in saved.items():
+            self.assertEqual({key: row[group].get(key) for key in values}, values)
 
     def test_removing_tasks_keeps_every_card_and_reminder(self):
         self.install("tasks")
@@ -205,6 +237,19 @@ class SeparatedPluginsTest(unittest.TestCase):
         settings.parent.mkdir()
         settings.write_text(json.dumps(dict(enabledPlugins={"yabook@ya-labs": True})), encoding="utf-8")
         self.assertEqual(self.hook("SessionStart", source="startup"), "")
+        self.assertEqual(self.stats(), [])
+
+    def test_complete_plugin_enabled_only_in_the_project_counts_from_a_subfolder(self):
+        self.install("agentes")
+        settings = self.project / ".claude/settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps(dict(enabledPlugins={"yabook@ya-labs": True})), encoding="utf-8")
+        root, self.project = self.project, self.project / "src"
+        self.project.mkdir()
+        for project in (None, root):  # comando no terminal e hook, que recebe a pasta do projeto
+            if project:
+                self.env["CLAUDE_PROJECT_DIR"] = str(project)
+            self.assertEqual(self.hook("SessionStart", source="startup"), "")
         self.assertEqual(self.stats(), [])
 
     def test_only_plugins_in_the_claude_registry_count_as_installed(self):

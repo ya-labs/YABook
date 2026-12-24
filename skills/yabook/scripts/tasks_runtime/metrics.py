@@ -216,6 +216,11 @@ def write(root, summary):
     if previous and summary.get("tarefas", {}).get("epicos_contexto") is None \
             and (previous.get("tarefas") or {}).get("epicos_contexto") is not None:
         summary["tarefas"]["epicos_contexto"] = previous["tarefas"]["epicos_contexto"]
+    # Sem a parte da Memória ou do Tasks, o que ela já tinha contado no dia continua gravado.
+    for group, keys in (("memoria", ("aprendizado", "faxina", "qualidade")), ("tarefas", ("lembretes",))):
+        kept = {key: value for key, value in ((previous or {}).get(group) or {}).items() if key in keys}
+        if kept:
+            summary[group] = {**kept, **(summary.get(group) or {})}
     if previous and {k: v for k, v in previous.items() if k != "custo_ms"} == \
             {k: v for k, v in summary.items() if k != "custo_ms"}:
         return False
