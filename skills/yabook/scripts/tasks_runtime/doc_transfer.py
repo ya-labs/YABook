@@ -13,9 +13,11 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from memory_runtime.core import SECRET
+import yabook_docs
 from . import doc_links, epic_context, general_docs, materials, subjects, tree
 from .front_plan import _folders
 from .store import slug
@@ -30,12 +32,12 @@ IMAGES = {".png": rb"\x89PNG\r\n\x1a\n.*IEND", ".jpg": rb"\xff\xd8\xff", ".jpeg"
 KEYS = re.compile(SECRET.pattern + r"|\bglpat-[\w-]{20,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bAIza[\w-]{35}|\bxox[abeprs]-[\w-]{10,}"
                   r"|\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}")
 # Palavra seguida de valor: pode ser só explicação, então a pessoa abre e decide.
-WORD = (r"(?:(?<![^\W_])|(?-i:(?<=[a-z])(?=[A-Z])))(?:senhas?|password|passwd|passphrase|pwd|secret|segredo|token(?!s)"
+WORD = (r"(?:(?<![^\W_])|(?-i:(?<=[a-z])(?=[A-Z])))(?:senhas?|password|passwd|passphrase|pwd|pass(?=[ \t*_`\"']*(?:[:=|,;]|\r?$))|secret|segredo|token(?!s)"
         r"|credencia(?:l|is)|(?:api|access)[_ -]?key|chave de (?:acesso|api))")
 ADDRESS = r"|\bbearer\s+[\w.~+/-]{12,}|://[^\s/:@]+:[^\s/@]+@"
 GUESS = re.compile(WORD + r"[^\n:=|]{0,40}(?:[:=|]|\s(?:é|eh|is)\s)[\s*_`\"'|:-]*(?![\[\s*_`\"'|:-])\S"
                    r"|^#+[ \t]*" + WORD + r"[\W_]*\n\s*\S" + ADDRESS, re.I | re.M)
-ANY = re.compile(WORD + ADDRESS, re.I)
+ANY = re.compile(WORD + ADDRESS, re.I | re.M)
 
 
 def _decode(raw):
@@ -96,13 +98,14 @@ def _text(name, raw):
         parts, whole = [], True
         with zipfile.ZipFile(io.BytesIO(raw)) as package:
             for item in package.namelist():
-                if item.endswith((".xml", ".rels")):
-                    text = package.read(item).decode("utf-8", "replace")
+                if item.endswith((".xml", ".rels", ".vml", ".rdf")):
+                    content = package.read(item)
+                    text = content.decode("utf-16" if content[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")
                     text = re.sub(r"</(?:\w+:)?(?:p|si|c|row|h|table-cell|comment)>|<(?:\w+:)?(?:br|tab)\b[^>]*>", "\n", text)
                     links = " ".join(re.findall(r"Target=\"([^\"]*)\"", text))
                     parts.append(html.unescape(re.sub(r"<[^>]*>", "", text) + "\n" + links))
-                elif re.search(r"(?:media|embeddings|Pictures)/.", item) or item.endswith(".bin"):
-                    whole = False
+                elif not re.search(r"/$|^mimetype$|^layout-cache$|^Thumbnails/|^docProps/thumbnail\.", item):
+                    whole = False  # imagem, objeto ou texto de outro formato (HTML, RTF)
         return "\n".join(parts), whole
     return "", False
 
@@ -118,7 +121,7 @@ def secret(name, raw):
     table = Path(name).suffix.lower() not in TEXT - {".csv"}  # em tabela, o valor fica em outra célula
     if found := (ANY if table else GUESS).search(text):
         return "parece ter senha ou token" + line(found), False
-    return (None if whole else "não dá para procurar senha em imagem"), False
+    return (None if whole else "tem imagem ou parte que o programa não lê"), False
 
 
 def _in_use(data, item, subject_documents):
@@ -207,6 +210,9 @@ def copy(tasks, root, references=(), *, subject=None, confidential=False, seen=(
                     staying.append(dict(row, motivo=reason or doubt))
                     continue
                 row["destino"] = _destination(data, item, folder, taken)
+                if yabook_docs.git(docs.root, "check-ignore", "--", row["destino"], check=False).strip():
+                    staying.append(dict(row, motivo="o .gitignore do Docs deixa este arquivo fora do envio"))
+                    continue
                 if doubt and not _seen(seen, item):
                     look.append(dict(row, motivo=doubt))
                 else:
@@ -269,8 +275,8 @@ def _same(name, original, copy):
     """A página ganhou a marca do card e pode ter crescido; nela, vale não ter perdido nenhuma linha."""
     kind = Path(name).suffix.lower()
     if kind == ".md":
-        lines = lambda raw: {line.strip() for line in (_decode(raw) or "").splitlines()} - {""}
-        return lines(original) <= lines(copy)
+        lines = lambda raw: Counter(filter(None, map(str.strip, (_decode(raw) or "").splitlines())))
+        return not lines(original) - lines(copy)
     if kind in TEXT:  # o Git pode trocar a quebra de linha
         original, copy = original.replace(b"\r\n", b"\n"), copy.replace(b"\r\n", b"\n")
     return original == copy
@@ -292,6 +298,8 @@ def withdraw(tasks, root, references=(), *, seen=(), apply=False, approval_hash=
                 reason, copy_ = _in_use(data, item, used), published(row["destino"])
                 if not reason and item["id"] in covered:
                     reason = "tem documento geral no card, que sairia junto e não está no Docs"
+                if not reason and row["destino"] not in docs.files:
+                    reason = "a cópia não está mais nesta pasta do Docs"
                 if not reason and copy_ is None:
                     reason = "a cópia ainda não foi enviada: faça o commit e o push do Docs"
                 if not reason and broken(item["nome"], copy_):

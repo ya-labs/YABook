@@ -199,8 +199,10 @@ class CardDocumentTest(unittest.TestCase):
 
     def test_number_of_another_card_is_not_linked(self):
         self.write("docs/README.md", "# Docs\n\n> Card @1 · Título de outro card\n")
+        before = self.store.get(self.card)["revision"]
         todo, problems = self.check(True)
         self.assertEqual((todo, self.links()), ([], []))
+        self.assertEqual(self.store.get(self.card)["revision"], before)  # aviso não regrava o card
         self.assertIn("confira o número", problems[0])
         self.assertIn("Título de outro card", self.read("docs/README.md"))
 
@@ -210,6 +212,15 @@ class CardDocumentTest(unittest.TestCase):
                 self.tasks.edit(self.card, dict(documentos=[dict(pagina=page)]))
         with self.assertRaisesRegex(ValueError, "Seções: a-ordem"):
             self.connect("docs/plano.md#nada")
+
+    def test_file_list_title_is_reused(self):
+        self.write("docs/a.pdf", "x")
+        self.connect("docs/a.pdf")
+        listed = self.read("docs/README.md")
+        doc_links.disconnect(self.tasks, self.docs, self.card, "docs/a.pdf")
+        self.connect("docs/a.pdf")
+        self.assertEqual(self.read("docs/README.md").split(), listed.split())
+        self.assertEqual(self.check(), ([], []))
 
     def test_mark_is_not_a_repeated_passage(self):
         self.tasks.edit(self.card, dict(titulo="Título comprido " + "x" * 100))
@@ -272,6 +283,38 @@ class CardDocumentTest(unittest.TestCase):
         self.assertEqual(sorted("não abre" in row["motivo"] for row in result["ficam"]), [False, True])
         self.assertEqual([row["nome"] for row in self.withdraw(seen=[key[:12]])["retirar"]], ["nota.md"])
 
+    def test_copy_deleted_from_the_docs_keeps_the_attachment(self):
+        self.attach("nota.md", "# Nota\n")
+        self.copy()
+        self.commit()
+        next((self.docs / "docs/registros").glob("*nota.md")).unlink()  # apagada aqui; a versão enviada ainda existe
+        result = self.withdraw()
+        self.assertEqual(result["retirar"], [])
+        self.assertIn("não está mais", result["ficam"][0]["motivo"])
+
+    def test_lost_repeated_line_is_noticed(self):
+        original = b"# A\n- ok\n# B\n- ok\n"
+        self.assertTrue(doc_transfer._same("a.md", original, b"# A\r\n\r\n> Card @1 \r\n- ok\r\n# B\r\n- ok\r\n"))
+        self.assertFalse(doc_transfer._same("a.md", original, b"# A\n- ok\n# B\n"))
+
+    def test_file_ignored_by_the_docs_is_not_copied(self):
+        self.write(".gitignore", "*.docx\n")
+        self.attach("Carta.docx", docx("Bom dia"))
+        result = self.copy()
+        self.assertEqual((result["copiados"], result["falharam"]), ([], []))
+        self.assertIn(".gitignore", result["ficam"][0]["motivo"])
+        self.assertFalse(list(self.docs.rglob("*.docx")))
+
+    def test_every_part_of_an_office_file_is_searched(self):
+        def package(name, raw):
+            out = io.BytesIO(docx("Bom dia"))
+            with zipfile.ZipFile(out, "a") as parts:
+                parts.writestr(name, raw)
+            return doc_transfer.secret("a.docx", out.getvalue())
+        self.assertEqual(package("word/header1.xml", ("<w:p>%s</w:p>" % FAKE_KEY).encode("utf-16")), ("tem token ou chave", True))
+        self.assertIn("não lê", package("word/afchunk.html", FAKE_KEY)[0])
+        self.assertEqual(package("docProps/thumbnail.jpeg", b"x"), (None, False))
+
     def test_secrets_are_never_copied_nor_shown(self):
         names = {"chave.md": "# Acesso\n\n" + FAKE_KEY, "Chave.docx": docx("usar " + FAKE_KEY), "Chave.pdf": pdf(FAKE_KEY)}
         keys = [self.attach(name, raw)[:12] for name, raw in names.items()]
@@ -294,9 +337,10 @@ class CardDocumentTest(unittest.TestCase):
                   "c.csv": "nome,senha\nana,abacaxi", "d.docx": docx("Senha", "abacaxi"), "e.docx": docx("Bom dia", image=True),
                   "f.png": PNG, "g.md": "http://ana:abacaxi@servidor/x", "h.md": "a senha é abacaxi", "i.md": "DB_PASSWORD=abacaxi",
                   "j.md": "**Senha:** `abacaxi`", "k.docx": docx("http://ana:abacaxi@servidor/x"),
-                  "l.md": '"accessToken": "abacaxi"', "m.md": "segredo: abacaxi", "n.md": "## Senha\n\nabacaxi"}
+                  "l.md": '"accessToken": "abacaxi"', "m.md": "segredo: abacaxi", "n.md": "## Senha\n\nabacaxi",
+                  "o.md": "SMTP_PASS=abacaxi", "p.csv": "user,pass\nana,abacaxi"}
         keys = {name: self.attach(name, raw) for name, raw in doubts.items()}
-        self.attach("livre.md", "# Gasto\n\nTokens: 500 por dia. Troque a senha quando pedir. Senha: [senha]\n")
+        self.attach("livre.md", "# Gasto\n\nTokens: 500 por dia. Troque a senha quando pedir. Senha: [senha] O teste vai de pass a fail.\n")
         result = doc_transfer.copy(self.tasks, self.docs, [self.card])
         self.assertEqual(sorted(row["nome"] for row in result["precisam_de_voce"]), sorted(doubts))
         self.assertEqual([row["nome"] for row in result["copiar"]], ["livre.md"])

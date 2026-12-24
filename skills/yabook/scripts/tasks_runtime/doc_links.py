@@ -105,10 +105,13 @@ def _mark(docs, key, data):
         text = docs.pages.get(page) or "# %s\n" % (Path(dirname(target)).name or "Arquivos").capitalize()
         end = "\r\n" if "\r\n" in text else "\n"
         entry = "- [%s](%s) · %s" % (re.sub(r"[\[\]]", "", Path(target).name), quoted(relpath(target, dirname(page) or ".")), label)
-        entries = list(ENTRY.finditer(FENCE.sub(blank, text)))
+        clean = FENCE.sub(blank, text)
+        entries = list(ENTRY.finditer(clean))
         if entries:
             cut = entries[-1].end()
             text = text[:cut] + end + entry + text[cut:]
+        elif title := re.search(r"^%s[ \t]*(?=\r?$)" % FILES, clean, re.M):  # a lista ficou vazia
+            text = text[:title.end()] + end * 2 + entry + text[title.end():]
         else:
             text = text.rstrip() + end * 2 + FILES + end * 2 + entry + end
         return _write(docs, page, text)
@@ -338,12 +341,12 @@ def check(tasks, root, correct=False):
                 problems.append("%s cita @%s no arquivo %s, que não existe" % (where, mark["card"], mark["alvo"]))
                 continue
             data, key = found[0], (mark["alvo"], mark["secao"])
-            links = changed.setdefault(data["id"], [dict(entry) for entry in data.get(FIELD, [])])
+            links = changed.get(data["id"], data.get(FIELD, []))
             if key not in map(_key, links):
                 if mark["titulo"] != _title(data):  # número errado ligaria o card de outra atividade
                     problems.append("%s cita @%s com outro título (%s); confira o número" % (where, mark["card"], mark["titulo"]))
                     continue
-                links.append(_entry(key))
+                changed[data["id"]] = [*map(dict, links), _entry(key)]
                 todo.append("%s: falta apontar para %s" % (_name(data), _address(key)))
             retitle(mark, data)
         if correct:
