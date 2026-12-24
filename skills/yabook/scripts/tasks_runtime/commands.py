@@ -950,7 +950,7 @@ def _issue_info(ref):
         return None, None
     try:
         result = subprocess.run(["gh", "issue", "view", match.group(2), "-R", match.group(1), "--json", "title"],
-                                capture_output=True, text=True, timeout=20)
+                                capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
         title = json.loads(result.stdout).get("title") if not result.returncode else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         title = None

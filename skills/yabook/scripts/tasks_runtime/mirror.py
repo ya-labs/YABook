@@ -57,7 +57,7 @@ def gh_graphql(query, **variables):
     args = ["gh", "api", "graphql", "-f", "query=" + query]
     for key, value in variables.items():
         args += ["-F" if isinstance(value, int) else "-f", "%s=%s" % (key, value)]
-    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(args, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout).strip()[:300])
     return json.loads(result.stdout).get("data") or {}
