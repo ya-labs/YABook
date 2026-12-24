@@ -23,6 +23,7 @@ from repo_identity import identity
 
 from . import events, gitea, tree
 from .commands import Tasks
+from .description import open_ai_block, with_summary
 from .precommit_hook import find_terms
 from .store import Conflict, atomic_write, now
 
@@ -203,33 +204,14 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
     return result
 
 
-def issue_description(body, title=None):
-    """Corpo de issue YABook no contrato da descrição da tarefa (bloco de IA vira seção)."""
-    text = (body or "").replace("\r\n", "\n").strip()
+def issue_description(body, title):
+    """Corpo da issue como descrição do card: o texto fica como foi escrito, e o livre ganha o resumo."""
+    text = open_ai_block((body or "").replace("\r\n", "\n").strip())
     text = re.sub(r"^- (Tarefa|Entrega esperada|Limite|Objetivo|Entrega): ", r"- **\1** — ", text, flags=re.M)
-    text = re.sub(r"<details>\s*<summary>Informações para IA</summary>\s*", "## Informações para IA\n\n", text)
-    text = text.replace("</details>", "")
     text = re.sub(r"^- \*\*(.+?):\*\* ", r"- **\1** — ", text, flags=re.M).strip()
     for alias, field in (("Objetivo", "Tarefa"), ("Entrega", "Entrega esperada")):
         text = re.sub(r"^- \*\*" + alias + r"\*\*(?: *[—–:] *)?", f"- **{field}** — ", text, flags=re.M)
-    if title is None:
-        return text
-    from .description import AI_FIELDS, description_issues
-
-    if not description_issues(text):
-        return text
-    original = "\n".join("> " + line for line in text.splitlines()) or "Corpo da issue ainda vazio."
-    context = (
-        "Consulte o texto da issue reproduzido nas Observações.",
-        "Confirme os limites ainda ausentes na issue antes de implementar.",
-        "Use a issue vinculada como fonte das atualizações de escopo.",
-        "Use os critérios da issue quando forem definidos.",
-        "Complemente os pontos ainda não registrados na issue.",
-    )
-    ai = "\n".join(f"- **{label}** — {value}" for (label, _), value in zip(AI_FIELDS, context))
-    return (f"## Resumo rápido\n\n- **Tarefa** — {title}\n"
-            "- **Entrega esperada** — A entrega descrita na issue vinculada.\n\n"
-            f"## Observações\n\n{original}\n\n## Informações para IA\n\n{ai}")
+    return with_summary(text, title)
 
 
 def _gh_json(args, timeout=6, partial=False):
@@ -483,14 +465,9 @@ def record_size_sync(store, cfg, ref, source, result):
 
 
 def _report_from_pr(info):
-    body = (info.get("body") or "").replace("\r\n", "\n").strip()
-    body = re.sub(r"^<details>[^\S\n]*\n<summary>Informações para IA</summary>(.*?)^</details>[^\S\n]*$",
-                  lambda block: "## Informações para IA\n\n" + block[1].strip(), body, flags=re.M | re.S)
+    body = open_ai_block((info.get("body") or "").replace("\r\n", "\n").strip())
     link = "[PR #%s](%s)" % (info["number"], info["url"])
-    if re.match(r"^## Resumo rápido[^\S\n]*(?:\n|$)", body):
-        return body + "\n\nPR integrado — " + link
-    report = "## Resumo rápido\n\n- **Entrega** — %s\n- **PR integrado** — %s" % (info["title"], link)
-    return report + "\n\n## O que mudou\n\n" + body if body else report
+    return with_summary(body, info["title"]) + "\n\nPR integrado — " + link
 
 
 _CLOSING_ISSUES_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){
@@ -948,34 +925,6 @@ def issue_size(ref):
     if gitea.parse_issue(ref):
         return gitea.size(gitea.issue(ref) or {})
     return next((size for node in (issue_project_items(ref) or []) if (size := item_size(node))), None)
-
-
-def issue_create_measure(command, cwd):
-    """Labels e presença de ## Como medir num `gh issue create`; None se não der para ler o corpo."""
-    from .description import measure_missing
-    try:
-        gh = next(index for index, part in enumerate(command) if Path(part).name in ("gh", "gh.exe"))
-        issue = command.index("issue", gh + 1)
-    except (StopIteration, ValueError):
-        return None
-    if command[issue:issue + 2] != ["issue", "create"]:
-        return None
-    labels, body, args = [], None, iter(command[issue + 2:])
-    for part in args:
-        flag, _, inline = part.partition("=") if part.startswith("--") else (part, "", "")
-        if flag in ("--label", "-l"):
-            labels += [label.strip().casefold() for label in (inline or next(args, "")).split(",") if label.strip()]
-        elif flag in ("--body-file", "-F"):
-            name = inline or next(args, "")
-            path = Path(name) if Path(name).is_absolute() else Path(cwd) / name
-            if name == "-" or not path.is_file():
-                return None
-            body = path.read_text(encoding="utf-8", errors="replace")
-        elif flag in ("--body", "-b"):
-            body = inline or next(args, "")
-    if body is None:
-        return None
-    return dict(correcao="bug" in labels, medir=not measure_missing(body))
 
 
 def sync_size(store, cfg, ref, size=None, *, cache=None):

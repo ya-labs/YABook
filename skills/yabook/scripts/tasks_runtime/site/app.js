@@ -3159,6 +3159,8 @@ function boardSearch(tasks) {
   const query = (app.busca || "").trim().toLowerCase();
   if (!query) return tasks;
   const matches = /^@\d+$/.test(query) ? tasks.filter((t) => `@${t.numero}` === query) : filtered(tasks, true);
+  // `#n` mostra só os cards da issue: as filhas podem ter outro número.
+  if (ISSUE_QUERY.test(query)) return matches;
   const ids = descendantIds(tasks, matches.map((task) => task.id));
   return tasks.filter((task) => ids.has(task.id));
 }
@@ -3217,9 +3219,15 @@ function boardColumnShortcuts(board) {
   return observer;
 }
 
+// `#n` na busca é o número inteiro da issue, em qualquer repositório.
+const ISSUE_QUERY = /^#\d+$/;
+
 function filtered(tasks, includeBoardCodes = false) {
   const text = (app.busca || "").trim().toLowerCase();
   if (!text) return tasks;
+  if (ISSUE_QUERY.test(text)) {
+    return tasks.filter((t) => (t.issue || []).some((ref) => "#" + issueRef({ issue: [ref] }).number === text));
+  }
   return tasks.filter((t) => [t.numero ? "@" + t.numero : "", t.titulo, t.codigo, t.id, t.proximo_passo,
     (t.issue || []).join(" "), ...(includeBoardCodes ? [t.demanda, t.projeto] : [])].join(" ").toLowerCase().includes(text));
 }
@@ -4037,10 +4045,6 @@ const VIEWS = {
                     `${num(plugin.correcoes.reflexoes ?? 0)} de ${num(plugin.correcoes.pessoa)} turnos com causa e ajuste`),
                 stat("reincidências", num(plugin.correcoes.reincidencias ?? 0), "Correções parecidas com outra dos últimos 30 dias"),
                 stat("taxa de reincidência", pct(plugin.correcoes.reincidencia_pct))) : null,
-              plugin.issues ? h("div", { class: "metrica-numeros" },
-                stat("issues com Como medir", `${num(plugin.issues.com_medir)}/${num(plugin.issues.com_medir + plugin.issues.sem_medir)}`,
-                  "Issues de funcionalidade criadas com a seção Como medir; correções ficam à parte"),
-                stat("correções", num(plugin.issues.correcao))) : null,
               bars("Sincronização de Size por caminho", sizeSync, "Nenhuma sincronização registrada.")),
             card("Tokens", "alvo",
               h("div", { class: "metrica-numeros" }, stat("turnos", num(tokens.turnos)), stat("requisições", num(tokens.requisicoes)),

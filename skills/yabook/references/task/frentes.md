@@ -9,6 +9,7 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | "continue a +Tasks" | `frente continuar +Tasks`: assume o número da frente neste chat e devolve o necessário |
 | Ver o plano | `frente mostrar +Tasks`, sem assumir |
 | Criar ou mudar | `frente definir +Tasks [--agente '$n'] [--assunto <nome>] [--documento <página>]` |
+| "Fechado": escrever o plano no Docs | `frente escrever +Tasks [--desde "21/12 21:53"]`, em segundo plano (leva minutos); confira as páginas e `avisos` e crie os cards que faltam |
 | Gravar o plano fechado | `frente definir +Tasks --plano <arquivo.json>`; substitui os cards do anterior |
 | Pôr ou mover um card | `frente incluir +Tasks @n --posicao <número\|agora\|seguida\|fim>` |
 | Tirar um card | `frente retirar +Tasks @n`; ele volta ao Backlog |
@@ -17,6 +18,9 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 
 Formato do arquivo: `{"frente": "+Tasks", "agente": "$58", "assunto": "tasks",
 "documentos": ["tasks/README.md"], "cards": [{"card": 679}]}`.
+
+O modelo do `escrever` é `{"plano": {"modelo": "<nome>"}}` na configuração do YABook;
+sem ele, vale o padrão do programa Codex. `plano.docs` informa a pasta do Docs.
 
 ## Continuar em outro chat
 

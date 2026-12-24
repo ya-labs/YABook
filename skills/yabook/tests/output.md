@@ -16,8 +16,8 @@ Valide os cenários de aceitação e rejeição da referência para issue, branc
 commit e PR. Em cada rejeição, confirme interrupção antes de `do` e diagnóstico
 com `Campo inválido`, `Motivo` e `Correção necessária`.
 
-Para issue e PR, confirme o bloco recolhido `Informações para IA`, seus cinco
-tópicos obrigatórios e a ausência de uma listagem redundante de arquivos.
+Para issue e PR, confirme o mínimo de `Conteúdo de issue e PR`, em qualquer formato,
+sem bloco separado para IA e sem listagem redundante de arquivos.
 
 ## Prévia de artefato
 

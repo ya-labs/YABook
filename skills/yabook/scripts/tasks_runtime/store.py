@@ -20,7 +20,7 @@ MOTIVOS_CONCLUSAO = ("entregue", "repassada", "cancelada")
 PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
-ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
+ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas",
          "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
@@ -421,6 +421,10 @@ class TaskStore:
             raise ValueError("`prioridade` precisa ser inteiro de 1 (mais urgente) a 5")
         if "assunto" in data and (not isinstance(data["assunto"], str) or not _ID.fullmatch(data["assunto"])):
             raise ValueError("Assunto precisa ser o id de um assunto cadastrado")
+        if "indicador" in data:
+            from .indicators import CATALOG, NONE
+            if data["indicador"] not in (*CATALOG, NONE):
+                raise ValueError("Indicador precisa ser um destes: " + ", ".join((*CATALOG, NONE)))
         if "fatores_estimativa" in data:
             from .calibration import FACTORS
             factors = data["fatores_estimativa"]

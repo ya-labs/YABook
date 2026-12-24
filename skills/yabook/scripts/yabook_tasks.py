@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tasks_runtime import epic_context, init as task_init
 from tasks_runtime.description import TITLE_RULE, description_help, description_model
+from tasks_runtime.indicators import CATALOG, NONE as NO_INDICATOR
 from tasks_runtime.store import TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
@@ -27,8 +28,6 @@ def open_store(config_path):
 
 def new_issue(args, store, cfg, issueflow):
     from tasks_runtime import issue_new
-    from tasks_runtime.description import measure_missing
-    from yabook_hook import record_stats
     if args.fase or args.pr or args.criar or args.size_da_issue:
         raise ValueError("Use issue criar sem --fase, --pr, --criar nem --size-da-issue")
     try:
@@ -36,13 +35,10 @@ def new_issue(args, store, cfg, issueflow):
     except (OSError, UnicodeDecodeError) as error:
         raise ValueError("Não foi possível ler o arquivo de --corpo: " + args.corpo) from error
     labels = [label.strip() for value in args.label for label in value.split(",") if label.strip()]
-    result = issue_new.create(store, cfg, args.repo_dir, title=args.titulo, body=body, labels=labels, size=args.size,
-                              parent=args.pai, task=args.tarefa, repo=args.repo, project=args.projeto, status=args.status,
-                              assignee=args.responsavel, ref=args.ref,
-                              register=lambda _store, _cfg, ref: register_issue_with_size_retry(args, store, cfg, issueflow, ref))
-    if body:  # mesma contagem que o hook faz em gh issue create
-        record_stats("IssueCriada", 0, result="ok", correcao="bug" in labels, medir=not measure_missing(body))
-    return result
+    return issue_new.create(store, cfg, args.repo_dir, title=args.titulo, body=body, labels=labels, size=args.size,
+                            parent=args.pai, task=args.tarefa, repo=args.repo, project=args.projeto, status=args.status,
+                            assignee=args.responsavel, ref=args.ref,
+                            register=lambda _store, _cfg, ref: register_issue_with_size_retry(args, store, cfg, issueflow, ref))
 
 
 def register_issue_with_size_retry(args, store, cfg, issueflow, ref):
@@ -176,8 +172,8 @@ def build_parser():
     agent.add_argument("--motivo", help="Motivo da triagem")
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
-    front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "incluir", "retirar", "sem-plano", "excluir",
-                                       "fila", "pausar", "retomar", "caixa", "devolver"])
+    front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
+                                       "sem-plano", "excluir", "fila", "pausar", "retomar", "caixa", "devolver"])
     front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono")
     front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card")
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
@@ -186,9 +182,12 @@ def build_parser():
     front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
     front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
     front.add_argument("--texto", help="devolver: resumo da entrega, pergunta ou motivo")
-    front.add_argument("--assunto", help="definir: assunto dos cards da frente")
+    front.add_argument("--assunto", help="definir: assunto dos cards da frente; escrever: pasta da frente no Docs")
     front.add_argument("--documento", action="append", help="definir: página do Docs que o chat novo lê, repetível")
     front.add_argument("--plano", metavar="ARQUIVO", help="definir: JSON do plano fechado; substitui os cards do anterior")
+    front.add_argument("--conversa", help="escrever: id da conversa do planejamento; padrão, esta")
+    front.add_argument("--desde", help="escrever: início do planejamento, em São Paulo (21:53, 21/12 21:53 ou 2026-12-21 21:53)")
+    front.add_argument("--ate", help="escrever: fim do planejamento; padrão, o fim da conversa")
     substep = sub.add_parser("subetapa", help="Subetapas do card, com o estado de cada uma")
     substep.add_argument("id")
     substep.add_argument("acao", choices=["incluir", "marcar", "excluir"])
@@ -257,6 +256,10 @@ def build_parser():
         command.add_argument("--pai", help="Id do épico ou da história acima")
         command.add_argument("--assunto", help="Assunto cadastrado (task assunto list); sem ele, segue o do pai"
                              + ("" if command is add else ". --unset assunto volta a seguir o pai"))
+        command.add_argument("--indicador", choices=[*CATALOG, NO_INDICATOR],
+                             help="Troca o indicador que o assunto daria à entrega na retro: "
+                             + "; ".join(f"{key} = {item.nome}" for key, item in CATALOG.items()).replace("%", "%%")
+                             + f"; {NO_INDICATOR} dispensa" + ("" if command is add else ". --unset indicador volta à regra"))
         command.add_argument("--pessoal", choices=["sim", "nao"], help="Sem a opção, vem calculado; --unset pessoal volta ao cálculo")
     add.add_argument("--body", default="")
     annotations = sub.add_parser("anotacao", help="Cria, edita ou exclui uma anotação numerada")
@@ -424,7 +427,7 @@ def build_parser():
     return parser
 
 
-FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "indicador", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
 
 
 def fields(args, existing=None):
@@ -566,8 +569,10 @@ def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
     from tasks_runtime import agents, front_queue, fronts
     allowed = dict(incluir=("posicao",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano"),
-                   continuar=("papel",), devolver=("estado", "texto"))
-    extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "assunto", "documento", "plano")
+                   continuar=("papel",), devolver=("estado", "texto"),
+                   escrever=("assunto", "conversa", "desde", "ate"))
+    extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "assunto", "documento", "plano",
+                             "conversa", "desde", "ate")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0], args.acao))
@@ -610,6 +615,10 @@ def front_command(args, store, cfg, tasks):
         result = front_queue.view(store, front["nome"], cfg.get("machine"), owner)
         result["avisos"].append("Conversa não identificada: rode task agente vincular '%s' para assumir o número." % owner)
         return result
+    elif args.acao == "escrever":
+        from tasks_runtime import front_plan
+        result = front_plan.write(store, args.nome, task_init.read_config(args.config).get("plano"), conversation=args.conversa,
+                                  since=args.desde, until=args.ate, subject=args.assunto)
     elif args.acao == "incluir":
         result = fronts.include(store, args.nome, args.card, args.posicao)
     elif args.acao == "retirar":
@@ -1051,7 +1060,7 @@ def main(argv=None):
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
-    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "fila", "caixa"})
+    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
