@@ -240,9 +240,9 @@ def _site(root):
     return "https://github.com/%s/blob/%s/" % (found[1], branch) if found and branch else ""
 
 
-def of_card(data, root):
+def of_card(data, root, docs=None):
     """Do card ao documento: caminho nesta máquina, endereço no GitHub e aviso do que não abre."""
-    docs, result = _open(root), []
+    docs, result = docs or _open(root), []
     site = _site(docs.root)
     for item in data.get(FIELD, []):
         page = docs.follow(item["pagina"])
