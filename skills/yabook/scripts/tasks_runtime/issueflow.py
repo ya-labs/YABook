@@ -817,8 +817,8 @@ def reconcile_merges(store, cfg):
             try:
                 _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info),
                               automatic=True)
-            except (Conflict, FileNotFoundError):
-                break  # Outra operação alterou ou removeu a tarefa durante a consulta.
+            except (ValueError, FileNotFoundError):
+                break  # Mudou durante a consulta ou tem dado antigo inválido: não impede os cards seguintes.
             updated = True
             break
     return updated

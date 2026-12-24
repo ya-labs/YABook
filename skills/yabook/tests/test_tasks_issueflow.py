@@ -127,6 +127,17 @@ class IssueFlowTest(unittest.TestCase):
             issueflow.reconcile_merges(self.store, self.cfg)
         self.assertEqual(self.data()["data"]["coluna"], "concluido")
 
+    def test_reconcile_goes_on_after_a_card_that_cannot_be_saved(self):
+        """Card antigo com duas issues é recusado ao gravar; os seguintes ainda precisam ser conciliados."""
+        legacy = self.tasks.add("issue", "Aaa antiga", issue=["org/app#1"], coluna="testes")["id"]
+        self.tasks.edit("issue-agenda", dict(coluna="testes"))
+        path = self.store.path(legacy)
+        path.write_text(path.read_text(encoding="utf-8").replace("org/app#1", "org/app#1, org/app#3"), encoding="utf-8")
+        self.assertEqual(self.store.get(legacy)["data"]["issue"], ["org/app#1", "org/app#3"])
+        with patch.object(issueflow, "_gh_json", return_value=self.latest_pr(merged="2999-01-01T00:00:00Z")):
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual([self.store.get(task)["data"]["coluna"] for task in (legacy, "issue-agenda")], ["testes", "concluido"])
+
     def test_reconcile_survives_github_failure(self):
         with patch.object(issueflow, "_gh_json", return_value=None):
             self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
