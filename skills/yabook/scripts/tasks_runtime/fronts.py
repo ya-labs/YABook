@@ -7,9 +7,10 @@ cada resposta em `frentes/paradas/<máquina>.json`. Um arquivo por máquina não
 import json
 import re
 import subprocess
+from datetime import date, timedelta
 from pathlib import Path
 
-from . import agents, subjects, tree
+from . import agents, events, subjects, tree
 from .precommit_hook import find_terms
 from .store import atomic_write, now, slug
 
@@ -293,6 +294,42 @@ def without_plan(store, name):
              and tree.subject(data, index, known)[0] == item["assunto"]]
     return [{key: data.get(key) for key in ("numero", "titulo", "coluna", "aguardando", "issue") if data.get(key)}
             for data in sorted(found, key=lambda data: data.get("numero") or 0)]
+
+
+def next_cards(store):
+    """O próximo card de cada plano ativo, para pegar agora. É recomendação: o primeiro que ainda não começou, na ordem
+    do plano, sem espera nem dependência aberta. Entre os planos vale a prioridade do card."""
+    tasks = store.list()
+    index, roles = tree.index_of(tasks), _roles(store)
+    paused = {item["id"] for item in listing(store) if item["pausada"]}
+    role = lambda ref: roles.get(index[ref].get("coluna")) if ref in index else None
+    brief = lambda data: {key: data[key] for key in ("id", "numero", "titulo", "prioridade") if data.get(key)}
+    found = []
+    for plan in board(store, tasks):
+        if plan["id"] in paused:
+            continue
+        cards = [index[card["id"]] for card in plan["cards"] if not card["espera"]]
+        ready = next((data for data in cards if role(data["id"]) in ("entrada", "pronto") and not data.get("aguardando")
+                      and all(role(ref) in (*CLOSED, None) for ref in data.get("dependencias") or [])), None)
+        if ready:
+            found.append(dict(plano=plan["nome"], card=brief(ready),
+                              andamento=[brief(data) for data in cards if role(data["id"]) == "ativo"]))
+    return sorted(found, key=lambda item: (item["card"].get("prioridade") or 9, item["plano"].casefold()))
+
+
+def delivered(store, days=7, today=None):
+    """Cards concluídos no período, separados em do plano e fora do plano, para a retrospectiva. Fora do plano não é erro."""
+    since = ((today or date.today()) - timedelta(days=days - 1)).isoformat()
+    roles, planned = _roles(store), {card["tarefa"] for item in listing(store) for card in item["cards"]}
+    moved = {}
+    for event in events.read_all(store.root):
+        if event.get("acao") == "mover" and roles.get(event.get("para")) == "concluido":
+            moved[event.get("tarefa")] = max(moved.get(event.get("tarefa"), ""), str(event.get("ts") or ""))
+    done = [data["id"] for data in (task["data"] for task in store.list())
+            if roles.get(data.get("coluna")) == "concluido" and data.get("tipo") != "pergunta" and data.get("nivel") != "epico"
+            and (moved.get(data["id"]) or str(data.get("atualizada") or ""))[:10] >= since]
+    inside = sum(identifier in planned for identifier in done)
+    return dict(dias=days, do_plano=inside, fora_do_plano=len(done) - inside)
 
 
 def _last(pattern, text):

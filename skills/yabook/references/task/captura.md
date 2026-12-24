@@ -13,7 +13,7 @@ resumo), da base confidencial, das issues e das tarefas. Lote JSON no scratchpad
   [contrato da descrição](contratos.md#contrato-da-descrição))
   e `size` (inteiro de 1 a 5, da issue ou estimado). Inclua, quando
   couber, códigos, `issue`, `nivel`, `pai` (chave ou id), `pessoal` só quando a pessoa
-  disser, `estado` (papel ou coluna conforme a fase), `prazo`,
+  disser, `assunto`, `assuntos_secundarios` (lista), `tipo_trabalho`, `estado` (papel ou coluna conforme a fase), `prazo`,
   `proximo_passo`, `relatorio_conclusao` (entrega final em Markdown), `registro`
   (histórico do que já foi feito), `complemento` (detalhe
   confidencial, só onde há base) e `chave` local.

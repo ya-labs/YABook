@@ -79,6 +79,25 @@ def queue(store, name):
                 depois=[_brief(data) for data in ready[1:]], puladas=skipped)
 
 
+def release(tasks, name):
+    """Plano fechado: os cards do Backlog sem espera, pergunta nem dependência aberta vão para a coluna de prontos.
+
+    Quadro sem essa coluna fica como está."""
+    store, moved, kept = tasks.store, [], []
+    with store.lock():
+        reading, columns = _Reading(store, name), store.column_ids("pronto")
+        for data in reading.cards if columns else ():
+            if reading.role(data) != "entrada":
+                continue
+            reason = reading.reason(data)
+            if reason:
+                kept.append(dict(_brief(data), motivo=reason))
+            else:
+                tasks.edit(data["id"], dict(coluna=columns[0]))
+                moved.append(_brief(data))
+    return dict(prontos=moved, ficaram_no_backlog=kept)
+
+
 def _waited(since, now=None):
     try:
         moment = datetime.datetime.fromisoformat(since)

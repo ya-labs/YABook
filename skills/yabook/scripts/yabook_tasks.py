@@ -4,15 +4,21 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 from tasks_runtime import epic_context, init as task_init
 from tasks_runtime.description import TITLE_RULE, description_help, description_model
 from tasks_runtime.indicators import CATALOG, NONE as NO_INDICATOR
-from tasks_runtime.store import TaskStore, atomic_write, now
+from tasks_runtime.store import TIPOS_TRABALHO, TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
+
+
+def work_type(value):
+    from tasks_runtime.commands import _plain
+    return _plain(value.strip())  # aceita "correção"
 
 
 def machine_config(config_path):
@@ -130,17 +136,10 @@ def build_parser():
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
-    plan = sub.add_parser("plano", help="Planejamento da semana: compromissos por dia, uso das contas e limites")
+    plan = sub.add_parser("plano", help="Tela Semana: metas de uso por dia, próximo card de cada plano, contas e limites")
     plan.add_argument("acao", nargs="?", default="mostrar",
-                      choices=["mostrar", "dia", "feito", "nao-feito", "reabrir", "uso", "limites",
-                               "adicionar-conta", "remover-conta"])
-    plan.add_argument("numero", nargs="?", type=int, help="Posição do compromisso no dia")
-    plan.add_argument("--data", help="Dia do plano; padrão hoje")
-    plan.add_argument("--fazer", action="append", default=[], help="Texto livre ou \"@n [texto]\"; acrescenta, sem limite de quantidade")
-    plan.add_argument("--tirar", type=int, help="Posição do compromisso que sai do dia")
-    plan.add_argument("--limpar", action="store_true", help="Esvazia o dia antes de gravar")
-    plan.add_argument("--motivo", help="Por que não foi feito")
-    plan.add_argument("--para", help="Novo dia do compromisso não feito; sem ele, sai do plano")
+                      choices=["mostrar", "uso", "limites", "adicionar-conta", "remover-conta"])
+    plan.add_argument("--data", help="Primeiro dia mostrado; padrão hoje")
     plan.add_argument("--conta", help="Nome da conta, como aparece na tela")
     plan.add_argument("--usado", type=float, help="Percentual usado do limite semanal; sem ele, guarda só a renovação")
     plan.add_argument("--renova", help="Renovação semanal: AAAA-MM-DD HH:MM, no fuso desta máquina")
@@ -149,7 +148,7 @@ def build_parser():
     plan.add_argument("--desenvolver", type=float, help="Limite de desenvolvimento, em percentual usado")
     plan.add_argument("--maximo", type=float, help="Limite máximo, em percentual usado")
     usage = sub.add_parser("uso", help="Uso das contas do Claude: estimativa, leitura real, meta do dia e ordem de uso")
-    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "conta", "leitura", "calibrar", "erro"])
+    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "atualizar", "conta", "leitura", "calibrar", "erro"])
     usage.add_argument("--conta", help="Nome da conta; em `conta`, nomeia a que está conectada")
     usage.add_argument("--id", dest="identidade", help="Identificador mostrado em sem_nome, para nomear outra conta")
     order = usage.add_mutually_exclusive_group()
@@ -220,7 +219,8 @@ def build_parser():
     search.add_argument("--projeto", help="Inclui as tarefas que herdam o projeto pelo pai")
     search.add_argument("--nivel", choices=["epico", "historia", "tarefa"])
     search.add_argument("--pai")
-    search.add_argument("--assunto", help="Assunto próprio ou herdado; \"-\" traz os cards sem assunto")
+    search.add_argument("--assunto", help="Assunto próprio, herdado ou secundário; \"-\" traz os cards sem assunto")
+    search.add_argument("--tipo-trabalho", type=work_type, choices=[*TIPOS_TRABALHO, "-"], help="\"-\" traz os cards sem tipo")
     search.add_argument("--limit", type=int, default=20)
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
@@ -270,6 +270,11 @@ def build_parser():
         command.add_argument("--pai", help="Id do épico ou da história acima")
         command.add_argument("--assunto", help="Assunto cadastrado (task assunto list); sem ele, segue o do pai"
                              + ("" if command is add else ". --unset assunto volta a seguir o pai"))
+        command.add_argument("--assunto-secundario", dest="assuntos_secundarios", action="append", metavar="ASSUNTO",
+                             help="Outro assunto em que o card também mexe, repetível"
+                             + ("" if command is add else "; a lista nova substitui a anterior. --unset assuntos_secundarios esvazia"))
+        command.add_argument("--tipo-trabalho", type=work_type, choices=TIPOS_TRABALHO,
+                             help="Sem a opção, card de issue recebe feature ou correcao pelas etiquetas feature e bug")
         command.add_argument("--indicador", choices=[*CATALOG, NO_INDICATOR],
                              help="Troca o indicador que o assunto daria à entrega na retro: "
                              + "; ".join(f"{key} = {item.nome}" for key, item in CATALOG.items()).replace("%", "%%")
@@ -318,6 +323,16 @@ def build_parser():
     download.add_argument("id")
     download.add_argument("anexo")
     download.add_argument("--output", required=True)
+    paper = sub.add_parser("documento", help="Páginas do Docs ligadas ao card, e a passagem dos anexos para o Docs")
+    paper.add_argument("acao", choices=["ver", "ligar", "desligar", "transferir", "retirar"])
+    paper.add_argument("alvo", nargs="*", help="ver: card ou página; ligar e desligar: card e pagina.md[#secao]; "
+                                               "transferir e retirar: cards, ou nenhum para todos")
+    paper.add_argument("--assunto", help="transferir: pasta do Docs, quando o assunto do card não diz qual é")
+    paper.add_argument("--confidenciais", action="store_true", help="transferir: inclui os confidenciais, com o ok da pessoa")
+    paper.add_argument("--conferi", action="append", default=[], metavar="CHAVE",
+                       help="Anexo que a pessoa abriu e liberou, repetível")
+    paper.add_argument("--apply", action="store_true", help="Executa a lista que a pessoa aprovou")
+    paper.add_argument("--approval-hash")
     subject = sub.add_parser("assunto", help="Lista de assuntos dos cards e o documento principal de cada um")
     subject.add_argument("acao", choices=["list", "ler", "gravar", "definir", "excluir"])
     subject.add_argument("nome", nargs="?", help="Nome do assunto, ou uma palavra dele")
@@ -441,7 +456,7 @@ def build_parser():
     return parser
 
 
-FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "indicador", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
 
 
 def fields(args, existing=None):
@@ -605,6 +620,8 @@ def front_command(args, store, cfg, tasks):
                 raise ValueError("Não foi possível ler o plano: %s" % error) from None
         result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan,
                                developer=args.desenvolvedor, machine=cfg.get("machine"))
+        if plan and "cards" in plan:
+            result = dict(result, **front_queue.release(tasks, result["nome"]))
     elif not args.nome:
         raise ValueError("Informe o nome da frente")
     elif args.acao == "mostrar":
@@ -666,6 +683,35 @@ def run_front(args, store, cfg, tasks):
                             command='"%s" "%s" --config "%s"' % tuple(
                                 Path(path).as_posix() for path in (sys.executable, Path(__file__).resolve(), config)),
                             changed=lambda: sync_worker.schedule(machine_config(args.config), args.config))
+
+
+def docs_folder(args):
+    from tasks_runtime import front_plan
+    return front_plan.docs_root(task_init.read_config(args.config).get("plano") or {})
+
+
+def paper_command(args, store, tasks):
+    """Ligação entre card e página do Docs, e a passagem dos anexos (#973)."""
+    from tasks_runtime import doc_links, doc_transfer
+    root, moving = docs_folder(args), args.acao in ("transferir", "retirar")
+    if not moving and (args.apply or args.approval_hash or args.conferi or args.assunto or args.confidenciais):
+        raise ValueError("documento %s só recebe o card e a página" % args.acao)
+    if args.acao == "retirar" and (args.assunto or args.confidenciais):
+        raise ValueError("--assunto e --confidenciais são de documento transferir")
+    if args.acao == "transferir":
+        return doc_transfer.copy(tasks, root, args.alvo, subject=args.assunto, confidential=args.confidenciais,
+                                 seen=args.conferi, apply=args.apply, approval_hash=args.approval_hash)
+    if args.acao == "retirar":
+        return doc_transfer.withdraw(tasks, root, args.alvo, seen=args.conferi, apply=args.apply,
+                                     approval_hash=args.approval_hash)
+    if len(args.alvo) != (1 if args.acao == "ver" else 2):
+        raise ValueError("Informe o card ou a página" if args.acao == "ver" else "Informe o card e a página")
+    if args.acao == "ver":
+        if args.alvo[0].startswith("@") or re.fullmatch(r"[a-z0-9-]+", args.alvo[0]):
+            data = store.get(args.alvo[0])["data"]
+            return dict(card=data["id"], documentos=doc_links.of_card(data, root))
+        return doc_links.of_page(store, root, args.alvo[0])
+    return (doc_links.connect if args.acao == "ligar" else doc_links.disconnect)(tasks, root, *args.alvo)
 
 
 def delivery_command(args, store, tasks):
@@ -742,7 +788,14 @@ def run(args):
             return memory_links.origins(store).get(args.id, [])
         return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
     if args.command == "show":
-        return tasks.show(args.id)
+        result = tasks.show(args.id)
+        if result["data"].get("documentos"):
+            from tasks_runtime import doc_links
+            try:
+                result["documentos"] = doc_links.of_card(result["data"], docs_folder(args))
+            except ValueError:  # máquina sem o Docs: fica só o endereço, em `data`
+                pass
+        return result
     if args.command == "conversas":
         from tasks_runtime import rounds
         if args.issue:
@@ -789,7 +842,7 @@ def run(args):
                     nao_entregues=[item["id"] for item in items if not item["exibido"] and not item["concluido"]])
     if args.command == "plano":
         from tasks_runtime import plan
-        from tasks_runtime.commands import parse_date, today
+        from tasks_runtime.commands import parse_date
         machine = cfg.get("machine")
         if args.acao == "uso":
             return plan.record_usage(store, machine, args.conta, args.usado, args.renova, args.usado_5h, args.renova_5h)
@@ -798,15 +851,8 @@ def run(args):
             return change(store, machine, args.conta)
         if args.acao == "limites":
             return plan.set_limits(store, machine, args.conta, args.desenvolver, args.maximo)
-        day = parse_date(args.data) if args.data else today().isoformat()
-        if args.acao == "dia":
-            return plan.edit_day(store, machine, day, args.fazer, args.tirar, args.limpar)
-        if args.acao != "mostrar":
-            state = {"feito": "feito", "nao-feito": "nao_feito", "reabrir": "pendente"}[args.acao]
-            return plan.close_item(store, machine, day, args.numero, state, args.motivo,
-                                   parse_date(args.para) if args.para else None)
         from tasks_runtime.server import Board
-        return Board(store, cfg).plan(day)
+        return Board(store, cfg).plan(parse_date(args.data) if args.data else None)
     if args.command == "uso":
         from tasks_runtime import accounts
         machine = cfg.get("machine")
@@ -814,6 +860,8 @@ def run(args):
             return accounts.name_account(store, machine, args.conta, args.identidade, args.reserva)
         if args.acao == "leitura":
             return accounts.record_reading(store, machine, args.conta, args.usado, args.renova, args.usado_5h, args.renova_5h)
+        if args.acao == "atualizar":
+            return accounts.update(store, machine)
         if args.acao == "calibrar":
             return accounts.calibrate_history(store, machine)
         return accounts.errors(store, machine, args.dias) if args.acao == "erro" else accounts.overview(store, machine)
@@ -824,7 +872,8 @@ def run(args):
         card = {key: data.get(key) for key in ("id", "numero", "titulo", "coluna", "proximo_passo", "aguardando", "issue")}
         return dict(tarefa=card, **rounds.resume(store, args.id, args.rodadas, args.mensagens))
     if args.command == "search":
-        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai, args.assunto)
+        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai, args.assunto,
+                            args.tipo_trabalho)
     if args.command == "recent":
         return tasks.recent(args.limit)
     if args.command == "fila":
@@ -967,6 +1016,8 @@ def run(args):
         except FileExistsError as error:
             raise ValueError("O caminho de saída já existe") from error
         return dict(arquivo=str(path.resolve()), nome=item["nome"])
+    if args.command == "documento":
+        return paper_command(args, store, tasks)
     if args.command == "assunto":
         return subject_command(args, store, cfg, tasks)
     if args.command == "forget":
@@ -1106,7 +1157,7 @@ def main(argv=None):
         return 1
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
               "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar", "subetapa"}
-    previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral"}
+    previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral", "documento"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "entrega" and args.acao != "conferir")
@@ -1114,6 +1165,7 @@ def main(argv=None):
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
+    links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
     links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
