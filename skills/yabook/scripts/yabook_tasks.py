@@ -1022,7 +1022,7 @@ def run(args):
         return estimate.compare(store)
     if args.command == "capture":
         from tasks_runtime.batch import Capture
-        batch = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        batch = json.loads(Path(args.input).read_text(encoding="utf-8-sig"))
         capture = Capture(store, cfg)
         if not args.apply:
             return dict(capture.plan(batch), politica=cfg.get("policy", "automatic"))

@@ -220,6 +220,11 @@ class CaptureCliTest(unittest.TestCase):
         code, done = self.cli("manual", "capture", "--input", str(self.batch), "--apply", "--approval-hash", plan["approval_hash"])
         self.assertEqual((code, done["criadas"], done["ativa"]), (0, ["tarefa-nova"], "tarefa-nova"))
 
+    def test_batch_file_with_bom_is_accepted(self):
+        self.batch.write_text(self.batch.read_text(encoding="utf-8"), encoding="utf-8-sig")
+        code, plan = self.cli("automatic", "capture", "--input", str(self.batch))
+        self.assertEqual(code, 0, plan)
+
     def test_automatic_policy_applies_directly(self):
         code, done = self.cli("automatic", "capture", "--input", str(self.batch), "--apply")
         self.assertEqual((code, done["criadas"]), (0, ["tarefa-nova"]))
