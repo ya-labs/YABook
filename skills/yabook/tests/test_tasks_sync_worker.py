@@ -379,3 +379,19 @@ class TwoMachinesTest(unittest.TestCase):
         writers[0].join(10)
         self.assertEqual(sync_worker.status(TaskStore(self.home)), "sincronizado")
         self.assertIn("novo", [row["acao"] for row in events.read_all(self.home)])
+
+    def test_flow_received_during_the_query_is_kept(self):
+        page, today = dict(nodes=[], pageInfo=dict(hasNextPage=False)), datetime.date.today().isoformat()
+
+        def query(text, **variables):  # enquanto a rede responde, a sincronização traz o retrato da outra máquina
+            received = flow.load(self.home)
+            received["repos"]["org/outro"] = dict(consultado=today, prs=[], diretos=[dict(oid="z", data=today)])
+            atomic_write(self.home / "metricas" / "fluxo.json", json.dumps(received))
+            if "history" in text:
+                return dict(repository=dict(nameWithOwner="org/app", defaultBranchRef=dict(target=dict(history=page))))
+            return dict(search=page)
+
+        flow.refresh(TaskStore(self.home), query=query)
+        repos = flow.load(self.home)["repos"]
+        self.assertIn("org/outro", repos)
+        self.assertEqual(repos["org/app"]["consultado"], today)
