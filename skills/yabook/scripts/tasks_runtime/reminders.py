@@ -36,9 +36,11 @@ def _dir(root):
 
 
 def _append(root, machine, entry):
+    from .store import append_lock
     path = _dir(root) / ("%s.jsonl" % _machine(machine))
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as stream:
+    # Sem a trava, o que entra durante a sincronização some quando ela desfaz a integração.
+    with append_lock(root), path.open("a", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
         stream.flush()
         os.fsync(stream.fileno())

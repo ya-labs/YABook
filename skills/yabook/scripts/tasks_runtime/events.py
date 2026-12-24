@@ -37,13 +37,15 @@ def _new_id(prefix, path, when, machine):
 
 
 def record(root, machine, origem, acao, analisado=None, **fields):
-    when = datetime.datetime.now().astimezone()
-    path = _path(root, machine, when)
-    entry = dict(id=_new_id("ev", path, when, machine), ts=when.isoformat(timespec="seconds"), origem=origem, acao=acao)
-    entry.update({k: v for k, v in fields.items() if v is not None})
-    if analisado if analisado is not None else origem == "agente":
-        entry["analisado"] = True
-    _append(path, entry)
+    from .store import append_lock
+    with append_lock(root):  # o id conta as linhas do arquivo, e a sincronização reescreve a pasta
+        when = datetime.datetime.now().astimezone()
+        path = _path(root, machine, when)
+        entry = dict(id=_new_id("ev", path, when, machine), ts=when.isoformat(timespec="seconds"), origem=origem, acao=acao)
+        entry.update({k: v for k, v in fields.items() if v is not None})
+        if analisado if analisado is not None else origem == "agente":
+            entry["analisado"] = True
+        _append(path, entry)
     return entry
 
 
@@ -54,11 +56,13 @@ def analyze(root, machine, ids, resultado, actor="agente"):
     missing = [i for i in ids if i not in known]
     if missing:
         raise ValueError("Eventos inexistentes: " + ", ".join(missing))
-    when = datetime.datetime.now().astimezone()
-    path = _path(root, machine, when)
-    entry = dict(id=_new_id("an", path, when, machine), ts=when.isoformat(timespec="seconds"), origem=actor,
-                 acao="analise", eventos=list(dict.fromkeys(ids)), resultado=resultado)
-    _append(path, entry)
+    from .store import append_lock
+    with append_lock(root):
+        when = datetime.datetime.now().astimezone()
+        path = _path(root, machine, when)
+        entry = dict(id=_new_id("an", path, when, machine), ts=when.isoformat(timespec="seconds"), origem=actor,
+                     acao="analise", eventos=list(dict.fromkeys(ids)), resultado=resultado)
+        _append(path, entry)
     return entry
 
 

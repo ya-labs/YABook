@@ -59,6 +59,23 @@ class SyncWorkerTest(unittest.TestCase):
             sync_worker.work(self.store, "owner/tasks")
         self.assertEqual(sync_worker.status(self.store), "sincronizado")
 
+    def test_simultaneous_events_get_different_ids(self):
+        real, together = events._new_id, threading.Barrier(2)
+
+        def new_id(*args):
+            value = real(*args)
+            with contextlib.suppress(threading.BrokenBarrierError):  # com trava, o segundo só chega depois
+                together.wait(0.3)
+            return value
+
+        with patch.object(events, "_new_id", new_id):
+            writers = [threading.Thread(target=events.record, args=(self.root, "casa", "quadro", "x")) for _ in range(2)]
+            for writer in writers:
+                writer.start()
+            for writer in writers:
+                writer.join(10)
+        self.assertEqual(len({row["id"] for row in events.read_all(self.root)}), 2)
+
     def test_conflict_waits_for_new_request(self):
         with patch.object(sync_worker, "sync", side_effect=sync_worker.SyncConflict("conflito")) as sync:
             with patch.object(sync_worker.time, "sleep"):
@@ -322,3 +339,43 @@ class TwoMachinesTest(unittest.TestCase):
         self.addCleanup(writer.join, 10)
         writer.join(0.3)
         return writer
+
+    def test_reminder_created_during_the_join_is_kept(self):
+        reminders.create(self.home, "casa", "Antigo", "maquina:casa")
+        self.sync(self.home)
+        self.tasks(self.work).edit(self.CARD, append="Do trabalho.")
+        self.sync(self.work)
+        self.tasks(self.home).edit(self.CARD, append="De casa.")
+        real, writers = sync_data.merge_conflicts, []
+
+        def merge(root, git):
+            result = real(root, git)
+            if not writers:
+                writers.append(self.write_during_sync(
+                    lambda: reminders.create(self.home, "casa", "Novo", "maquina:casa")))
+            return result
+
+        with patch.object(sync_data, "merge_conflicts", merge), contextlib.suppress(commands.SyncConflict):
+            self.sync(self.home)
+        writers[0].join(10)
+        self.assertEqual(sorted(item["texto"] for item in reminders.pending(self.home)), ["Antigo", "Novo"])
+
+    def test_event_recorded_before_the_rebase_does_not_ask_for_review(self):
+        events.record(self.home, "casa", "agente", "antigo")
+        self.sync(self.home)
+        self.tasks(self.work).edit(self.CARD, append="Do trabalho.")
+        self.sync(self.work)
+        real, writers = remote.git, []
+
+        def git(root, *args, **options):
+            result = real(root, *args, **options)
+            if args[:1] == ("fetch",):
+                writers.append(self.write_during_sync(lambda: events.record(self.home, "casa", "agente", "novo")))
+            return result
+
+        atomic_write(self.home / "local" / sync_worker.REQUEST, "pedido")
+        with patch.object(remote, "git", git), patch.object(sync_worker.time, "sleep"):
+            sync_worker.work(TaskStore(self.home), "org/tarefas")
+        writers[0].join(10)
+        self.assertEqual(sync_worker.status(TaskStore(self.home)), "sincronizado")
+        self.assertIn("novo", [row["acao"] for row in events.read_all(self.home)])

@@ -227,14 +227,58 @@ def validate_quadro(quadro):
     return columns
 
 
+_LOCKS, _LOCKS_GUARD = {}, threading.Lock()
+
+
+@contextlib.contextmanager
+def data_lock(root, timeout=None):
+    """Trava dos dados, uma por pasta: vale entre processos e pode ser pedida de novo por quem já a tem.
+
+    Com `timeout`, esgotar a espera levanta BlockingIOError."""
+    root = Path(root).expanduser().resolve()
+    with _LOCKS_GUARD:
+        state = _LOCKS.setdefault(os.path.normcase(str(root)), dict(mutex=threading.RLock(), depth=0))
+    deadline = None if timeout is None else time.monotonic() + timeout
+    if not state["mutex"].acquire(timeout=-1 if timeout is None else timeout):
+        raise BlockingIOError("Dados do Tasks em uso")
+    try:
+        if state["depth"]:
+            state["depth"] += 1
+            try:
+                yield
+            finally:
+                state["depth"] -= 1
+            return
+        local = root / "local"
+        local.mkdir(parents=True, exist_ok=True)
+        with (local / "lock").open("a+", encoding="utf-8") as stream:
+            # Sem `timeout`, espera sem limite: o LK_LOCK do Windows desiste em 10 s.
+            with file_lock(stream, timeout=None if deadline is None else deadline - time.monotonic()):
+                state["depth"] = 1
+                try:
+                    yield
+                finally:
+                    state["depth"] = 0
+    finally:
+        state["mutex"].release()
+
+
+@contextlib.contextmanager
+def append_lock(root):
+    """Trava dos acréscimos feitos em hooks: depois de 8 s de espera grava assim mesmo, para o hook não estourar o tempo."""
+    with contextlib.ExitStack() as stack:
+        with contextlib.suppress(BlockingIOError):
+            stack.enter_context(data_lock(root, timeout=8))
+        yield
+
+
 class TaskStore:
     def __init__(self, root, terms=None):
         self.root = Path(root).expanduser().resolve()
         if not is_data_repo(self.root):
             raise ValueError("Repositório de dados do YABook Tasks não encontrado em " + str(self.root))
         self.terms = load_terms(terms) if isinstance(terms, (str, Path)) else terms
-        self._mutex = threading.RLock()
-        self._depth = 0
+
         self._parsed = {}
 
     # Configuração -------------------------------------------------------
@@ -251,25 +295,8 @@ class TaskStore:
         return [c["id"] for c in self.columns() if papel is None or c["papel"] == papel]
 
     # Concorrência ------------------------------------------------------
-    @contextlib.contextmanager
     def lock(self):
-        with self._mutex:
-            if self._depth:
-                self._depth += 1
-                try:
-                    yield
-                finally:
-                    self._depth -= 1
-                return
-            local = self.root / "local"
-            local.mkdir(exist_ok=True)
-            with (local / "lock").open("a+", encoding="utf-8") as stream:
-                with file_lock(stream):  # espera sem limite: o LK_LOCK do Windows desiste em 10 s
-                    self._depth = 1
-                    try:
-                        yield
-                    finally:
-                        self._depth = 0
+        return data_lock(self.root)
 
     # Tarefas -----------------------------------------------------------
     def resolve(self, identifier):
