@@ -104,7 +104,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             const missing = Object.entries(ICONS)
               .filter(([, drawing]) => !drawn.some(svg => svg.includes(drawing)))
               .map(([name]) => name);
-            [missing, ["Pessoal", "Tamanho", "Anexos", "Links", "Épico", "Código do chamado", "Código do projeto"]
+            [missing, ["Pessoal", "Tamanho", "Documentos ou anexos", "Links", "Épico", "Código do chamado", "Código do projeto"]
               .every(label => nodes.includes(label))]
         """, [])
         self.assertEqual(result, [[], True])

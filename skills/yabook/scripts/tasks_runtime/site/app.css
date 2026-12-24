@@ -1290,7 +1290,7 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
   overflow: visible;
 }
-.card-selos > :is(.card-prioridade, .size-numero, .card-anexos, .card-links, .card-pai, .card-demanda, .card-projeto, .card-assunto, .card-trabalho, .card-dependencia, .card-espera, .card-idade, .card-rodada) {
+.card-selos > :is(.card-prioridade, .size-numero, .card-documentos, .card-anexos, .card-links, .card-pai, .card-demanda, .card-projeto, .card-assunto, .card-trabalho, .card-dependencia, .card-espera, .card-idade, .card-rodada) {
   display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; min-width: 0;
   min-height: 24px; padding: 2px 6px; border: 0; border-radius: 4px; color: var(--texto);
   background: color-mix(in srgb, var(--cor-selo) 9%, transparent);
@@ -1553,6 +1553,7 @@ dialog.visualizador::backdrop { background: rgba(4, 10, 22, .62); }
   white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .visualizador-markdown { max-width: 860px; }
 .visualizador-alternar { align-self: flex-end; }
+.visualizador-markdown > .parte-ligada { scroll-margin-top: 12px; padding-left: 10px; border-left: 3px solid var(--link); }
 .visualizador-tabela { overflow: auto; }
 .visualizador-tabela table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .visualizador-tabela th, .visualizador-tabela td { padding: 5px 10px; border: 1px solid var(--borda-suave); text-align: left; white-space: nowrap; }
@@ -1563,6 +1564,9 @@ dialog.visualizador::backdrop { background: rgba(4, 10, 22, .62); }
   .visualizador-corpo { padding: 12px; }
 }
 .material-arquivo > :is(span, a) { flex: 1 1 125px; overflow-wrap: anywhere; }
+.material-anexo > .material-arquivo > span { flex-basis: 100%; }
+.material-arquivo small { display: block; color: var(--texto-2); }
+.material-lista > [role="status"]:empty { display: none; }
 /* Edição de anexos no rascunho: formulário recolhido sob cada anexo salvo. */
 .material-anexo, .material-link { display: grid; gap: 6px; min-width: 0; }
 :is(.material-anexo, .material-link) > .material-item { margin-left: 2px; }
@@ -1796,7 +1800,7 @@ tbody tr:hover td { background: var(--tema-sutil); }
 .selo { padding: 1px 7px; border: 0; border-radius: 6px; font-size: 11px; font-weight: 650;
   color: rgb(var(--lc, var(--c-gray))); background: rgba(var(--lc, var(--c-gray)), .13); }
 .selo.neutro { background: var(--tema-sutil); color: var(--tema-texto-2); }
-.card :is(.card-pai, .card-demanda, .card-projeto, .card-assunto, .card-trabalho, .card-dependencia, .card-anexos, .card-links, .card-rodada) { border-radius: 6px; }
+.card :is(.card-pai, .card-demanda, .card-projeto, .card-assunto, .card-trabalho, .card-dependencia, .card-documentos, .card-anexos, .card-links, .card-rodada) { border-radius: 6px; }
 .segmentos { height: 4px; gap: 3px; }
 .segmentos i { background: var(--tema-linha-forte); border-radius: 999px; }
 .segmentos i.feito { background: var(--tema-acento); }
