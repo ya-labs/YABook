@@ -74,6 +74,17 @@ class DiffShellTest(unittest.TestCase):
         self.assertEqual(self.sessions(), [])
         self.assertIsNone(capture.git_snapshot(Path(self.tmp.name)))
 
+    def test_snapshot_leaves_no_objects_in_the_repository(self):
+        def objects():
+            return sorted(p.name for p in (self.repo / ".git/objects").rglob("*") if p.is_file())
+
+        before = objects()
+        (self.repo / "grande.bin").write_bytes(b"dados")
+        self.run_shell("python3 gerar.py", lambda: (self.repo / "grande.bin").write_bytes(b"outros"))
+        [(folder, data)] = self.sessions()  # a captura continua valendo
+        self.assertEqual((folder / data["arquivos"][0]["antes"]).read_bytes(), b"dados")
+        self.assertEqual(objects(), before)
+
     def test_many_files_do_not_cost_one_process_and_one_manifest_each(self):
         files = [self.repo / ("f%d.txt" % index) for index in range(12)]
         for path in files:

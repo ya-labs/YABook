@@ -24,6 +24,7 @@ STARTED = "diff_command_started"
 GIT_SNAPSHOT = "diff_git_snapshot"
 GIT_TIMEOUT = 4
 GITLINK = "160000"
+OBJECTS = "yabook-objetos-"
 # Comandos Git que trocam o conteúdo do worktree por decisão da pessoa, não por edição do agente.
 GIT_WORKTREE = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout|pull|merge|rebase|reset|stash|cherry-pick|revert|restore|"
                           r"apply|am|clone)\b")
@@ -33,14 +34,14 @@ def _git(cwd, *args, env=None, input=None):
     return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, timeout=GIT_TIMEOUT, env=env, input=input)
 
 
-def _contents(top, tree, paths, filters=False):
+def _contents(top, tree, paths, env, filters=False):
     """Conteúdo de cada caminho na árvore, com um processo só para todos; `filters` devolve como fica no disco."""
     paths = [path for path in paths if "\n" not in path]  # a quebra de linha separa os pedidos
     if not paths:
         return {}
     request = "".join("%s:%s\n" % (tree, path) for path in paths).encode("utf-8", "surrogateescape")
     options = ["--batch", "--filters"] if filters else ["--batch"]
-    output, found, position = _git(top, "cat-file", *options, input=request).stdout, {}, 0
+    output, found, position = _git(top, "cat-file", *options, env=env, input=request).stdout, {}, 0
     for path in paths:
         end = output.find(b"\n", position)
         if end < 0:
@@ -55,26 +56,64 @@ def _contents(top, tree, paths, filters=False):
     return found
 
 
-def git_snapshot(root):
-    """Árvore com o estado atual do worktree (rastreados e novos não ignorados); None fora do Git ou em falha."""
+def _discard(folder):
+    """Apaga a pasta de objetos; o Git os grava só para leitura, e o Windows recusa apagar assim."""
+    for path in Path(folder).rglob("*"):
+        try:
+            path.chmod(0o700)
+        except OSError:
+            pass
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def _objects_folder():
+    """Pasta temporária dos objetos do retrato; as que sobraram de comandos que falharam saem depois de um dia."""
+    for old in Path(tempfile.gettempdir()).glob(OBJECTS + "*"):
+        try:
+            if old.stat().st_mtime < time.time() - 86400:
+                _discard(old)
+        except OSError:
+            continue
+    return tempfile.mkdtemp(prefix=OBJECTS)
+
+
+def _objects_env(folder, real):
+    """Grava objetos em `folder` e lê também os do repositório."""
+    others = os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+    return dict(os.environ, GIT_OBJECT_DIRECTORY=str(folder),
+                GIT_ALTERNATE_OBJECT_DIRECTORIES=os.pathsep.join(filter(None, (str(real), others))))
+
+
+def git_snapshot(root, objects=None):
+    """Árvore com o estado atual do worktree (rastreados e novos não ignorados); None fora do Git ou em falha.
+
+    Os objetos vão para `objects`, uma pasta temporária que quem chama apaga: no repositório, ficariam soltos."""
+    created = result = None
     try:
         top = _git(root, "rev-parse", "--show-toplevel")
         if top.returncode:
             return None
         top = top.stdout.decode().strip()
-        index = _git(top, "rev-parse", "--git-path", "index").stdout.decode().strip()
-        index = Path(index) if Path(index).is_absolute() else Path(top) / index
+        index, real = (Path(top) / line for line in
+                       _git(top, "rev-parse", "--git-path", "index", "--git-path", "objects").stdout.decode().splitlines())
+        if objects is None:
+            objects = created = _objects_folder()
         with tempfile.TemporaryDirectory() as folder:
             temporary = Path(folder) / "index"
             if index.exists():
                 shutil.copy2(index, temporary)  # parte do índice real: o cache de stat deixa o add rápido
-            env = dict(os.environ, GIT_INDEX_FILE=str(temporary))
-            if _git(top, "add", "-A", env=env).returncode:
+            env = dict(_objects_env(objects, real), GIT_INDEX_FILE=str(temporary))
+            if _git(top, "-c", "core.compression=0", "add", "-A", env=env).returncode:
                 return None
             tree = _git(top, "write-tree", env=env)
-        return dict(top=top, tree=tree.stdout.decode().strip()) if tree.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired):
+        if tree.returncode == 0:
+            result = dict(top=top, tree=tree.stdout.decode().strip(), objetos=str(objects), reais=str(real))
+        return result
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
+    finally:
+        if created and result is None:
+            _discard(created)
 
 
 def shell_command(cfg, command):
@@ -84,6 +123,9 @@ def shell_command(cfg, command):
 
 def before_shell(cfg, root, command, state):
     if shell_command(cfg, command):
+        left = state.pop(GIT_SNAPSHOT, None)  # comando que falhou não passa pelo after_shell
+        if left and left.get("objetos"):
+            _discard(left["objetos"])
         snapshot = git_snapshot(root)
         if snapshot:
             state[GIT_SNAPSHOT] = snapshot
@@ -100,12 +142,20 @@ def _windows_lines(path):
 def after_shell(cfg, root, event, state):
     """Registra a versão anterior dos arquivos que o comando de shell mudou no repositório."""
     before = state.pop(GIT_SNAPSHOT, None)
-    if not before:
+    if not before or not before.get("objetos"):
         return 0
-    after = git_snapshot(before["top"])
+    try:
+        return _record_changes(cfg, root, event, state, before)
+    finally:
+        _discard(before["objetos"])
+
+
+def _record_changes(cfg, root, event, state, before):
+    after = git_snapshot(before["top"], before["objetos"])
     if not after or after["tree"] == before["tree"]:
         return 0
-    listing = _git(before["top"], "diff", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"], after["tree"])
+    env = _objects_env(before["objetos"], before["reais"])
+    listing = _git(before["top"], "diff", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"], after["tree"], env=env)
     fields = listing.stdout.decode("utf-8", "surrogateescape").split("\0")
     changes = []
     for header, rel in zip(fields[0::2], fields[1::2]):
@@ -117,10 +167,10 @@ def after_shell(cfg, root, event, state):
     current, _ = session(cfg, root, event, state.get("diff_round"))
     # Versão anterior vem da árvore do retrato; arquivo criado não tem.
     previous = [rel for status, rel in changes if status != "A"]
-    contents = _contents(before["top"], before["tree"], previous)
+    contents = _contents(before["top"], before["tree"], previous, env)
     # Com core.autocrlf, a árvore guarda LF: comparado ao arquivo em CRLF, o .patch marcaria todas as linhas.
     windows = [rel for rel in previous if b"\r\n" not in contents.get(rel, b"") and _windows_lines(Path(before["top"]) / rel)]
-    contents.update(_contents(before["top"], before["tree"], windows, filters=True))
+    contents.update(_contents(before["top"], before["tree"], windows, env, filters=True))
     pairs = []
     with tempfile.TemporaryDirectory() as folder:
         for number, (status, rel) in enumerate(changes):
