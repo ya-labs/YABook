@@ -257,9 +257,53 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
                          [["nova", "espera"], ["pergunta", "espera"], ["turno", "trabalhando"], ["terceiro", "terceiro"], ["limite", "terceiro"], ["lida", "lida"]])
         self.assertEqual(self.evaluate("['trabalho', 'pessoal', 'tudo'].map(s => chatsIn(tasks, s).length)", chats), [3, 3, 6])
 
-    def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
-        self.assertEqual(self.evaluate("ORDER", []),
-                         ["quadro", "agentes", "conversas", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas", "materiais"])
+    MENU = """
+        const menuSaved = {};
+        globalThis.localStorage = { getItem: key => menuSaved[key] ?? null, setItem(key, value) { menuSaved[key] = value; } };
+        globalThis.location = { hash: "" };
+        h = (tag, attrs, ...children) => ({ tag, attrs, ...attrs, children: children.flat(), hidden: false,
+          setAttribute(key, value) { this[key] = value; }, removeAttribute(key) { delete this[key]; },
+          append(...nodes) { this.children = this.children.filter(n => !nodes.includes(n)).concat(nodes); },
+          querySelector() { return this.children.find(n => n?.class === "contador"); }, scrollIntoView() {}, focus() {} });
+        fill = (node, ...children) => { node.children = children.flat(); };
+        icon = () => null;
+        document.getElementById = () => ({});
+        Object.assign(app.estado, { perguntas: [1, 2], prazos: [1, 2, 3], eventos_pendentes: 4 });
+        const menuShown = () => { renderTabs(); return Object.keys(app.menu.buttons).filter(n => !app.menu.buttons[n].hidden); };
+    """
+
+    def test_menu_starts_with_the_daily_views_and_sums_hidden_warnings(self):
+        result = self.evaluate(self.MENU + """
+            const first = [menuShown(), app.menu.sum.textContent, app.menu.toggle["aria-expanded"]];
+            location.hash = "#prazos";
+            const current = [menuShown(), app.menu.sum.textContent, app.menu.buttons.prazos["aria-current"]];
+            app.menu.toggle.onclick();
+            [first, current, [menuShown().length, app.menu.sum.hidden]]
+        """, [])
+        pinned = ["quadro", "semana", "conversas", "ficha"]
+        self.assertEqual(result, [[pinned, 9, "false"], [[*pinned, "prazos"], 6, "page"], [11, True]])
+
+    def test_menu_arrows_only_visit_visible_views(self):
+        self.assertEqual(self.evaluate(self.MENU + """
+            menuShown();
+            const press = (name, key) => { app.menu.buttons[name].onkeydown({ key, preventDefault() {} }); return location.hash; };
+            [press("ficha", "ArrowDown"), press("quadro", "ArrowUp"), press("quadro", "End"), press("ficha", "Home")]
+        """, []), ["quadro", "ficha", "ficha", "quadro"])
+
+    def test_pinned_views_are_kept_and_lead_the_shortcuts(self):
+        result = self.evaluate(self.MENU + """
+            const menuRead = value => { menuSaved["yabook.menu.fixas"] = value; return pinnedViews(); };
+            const broken = [menuRead("{"), menuRead('"quadro"')], empty = menuRead("[]"), unknown = menuRead('["perguntas", "sumiu", "perguntas"]');
+            const visible = menuShown();
+            [broken, empty, unknown, visible, menuOrder().slice(0, 3), app.menu.buttons.perguntas["aria-keyshortcuts"],
+             app.menu.sum.textContent, app.menu.pinned.children.map(n => n["data-view"])]
+        """, [])
+        default = ["quadro", "semana", "conversas", "ficha"]
+        self.assertEqual(result, [[default, default], [], ["perguntas"], ["quadro", "perguntas"],
+                                  ["perguntas", "quadro", "semana"], "Alt+1", 7, ["perguntas"]])
+
+    def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
+        self.assertEqual(self.evaluate("[ORDER.length, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []), [11, []])
         self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
