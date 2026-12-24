@@ -139,6 +139,7 @@ class SeparatedPluginsTest(unittest.TestCase):
     def test_command_of_a_missing_part_says_which_one(self):
         self.install("agentes")
         for command, part in ((("cards", "lembrete", "list"), "tasks"), (("cards", "board", "--output", "x.html"), "tasks"),
+                              (("cards", "rotina"), "tasks"),
                               (("memoria", "--root", "x", "review"), "memoria"), (("docs", "conferir"), "docs")):
             with self.subTest(command=command):
                 result = self.run_script(self.scripts / "yabook.py", *command)
@@ -211,6 +212,34 @@ class SeparatedPluginsTest(unittest.TestCase):
                 "print(state['frentes'], board.plan()['pegar'], board.plan()['concluidos'])")
         result = self.run_script("-c", code, self.scripts, self.data)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, "[] [] None"), result.stderr)
+
+    def test_card_with_a_document_opens_without_docs(self):
+        self.install("tasks")
+        page = "plugin/README.md"
+        card = self.add()
+        code = ("import json, sys; sys.path.insert(0, sys.argv[1])\nfrom tasks_runtime import editing, server, store\n"
+                "data = store.TaskStore(sys.argv[2]); task = data.get(sys.argv[3])\n"
+                "data.save(dict(task['data'], documentos=[dict(pagina=sys.argv[4])]), task['body'], task['revision'])\n"
+                "board = server.Board(data, dict(root=sys.argv[2], machine='casa'))\n"
+                "print(json.dumps([board.task(sys.argv[3])['docs'], editing.handle(board, '/api/documentos', {})]))")
+        result = self.run_script("-c", code, self.scripts, self.data, card["id"], page)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [
+            dict(ligado=False, documentos=[dict(pagina=page, nome="README.md", disponivel=False)]),
+            [404, dict(error="Parte Docs não instalada")]])
+
+    def test_routines_and_choice_origin_work_without_agents(self):
+        self.install("tasks")
+        card = self.add()
+        self.cards("rotina", "definir", "Backup", "--quando", "todo-dia 07:00")
+        self.assertEqual([item["nome"] for item in self.cards("rotina")["rotinas"]], ["Backup"])
+        self.cards("fila")
+        self.cards("start", card["id"])
+        self.cards("edit", card["id"], "--coluna", "concluido")
+        code = ("import sys; sys.path.insert(0, sys.argv[1])\nimport partes, yabook_plan_retro\nfrom tasks_runtime import choice, store\n"
+                "print(len(choice.delivered(store.TaskStore(sys.argv[2]), 7)))")
+        result = self.run_script("-c", code, self.scripts, self.data)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "1"), result.stderr)
 
     def test_memory_docs_and_git_flow_start_only_with_the_base(self):
         docs = self.home / "YABook-docs-teste"

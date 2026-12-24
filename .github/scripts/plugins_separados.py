@@ -27,7 +27,7 @@ PARTS = {
     BASE: ("background.py", "chat_title.py", "repo_identity.py", "stdio_utf8.py", "yabook_tasks.py",
            "memory_runtime/__init__.py", "memory_runtime/file_lock.py", "memory_runtime/padroes.py",
            *("tasks_runtime/%s.py" % name for name in (
-               "__init__", "accounts", "agents", "batch", "calibration", "capture", "commands", "conversations",
+               "__init__", "accounts", "agents", "batch", "calibration", "capture", "choice", "commands", "conversations",
                "dependencies", "description", "epic_context", "estimate", "events", "flow", "fmt", "general_docs",
                "gitea", "indicators", "init", "materials", "merge_check", "metrics", "model_usage", "precommit_hook",
                "remote", "rounds", "sheet", "store", "subjects", "substeps", "sync_data", "sync_worker", "tokens",
@@ -38,9 +38,9 @@ PARTS = {
     "tasks": ("friction.py", "yabook_metricas.py", "yabook_observador.py", "yabook_plan_retro.py", "tasks_runtime/site/",
               *("tasks_runtime/%s.py" % name for name in (
                   "editing", "loose_hours", "notes", "observer", "observer_read", "panel", "plan", "reminders", "reviews",
-                  "saved_filters", "server"))),
+                  "routines", "saved_filters", "server"))),
     "memoria": ("memory_runtime/", "yabook_memory.py", "tasks_runtime/memory_clue.py", "tasks_runtime/memory_links.py"),
-    "docs": ("yabook_docs.py", "tasks_runtime/doc_links.py", "tasks_runtime/doc_transfer.py", "tasks_runtime/front_plan.py"),
+    "docs": ("yabook_docs.py", *("tasks_runtime/%s.py" % name for name in ("card_docs", "doc_links", "doc_transfer", "front_plan"))),
 }
 # Instruções de hoje que acompanham a skill de cada parte.
 GUIDES = {

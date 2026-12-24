@@ -162,8 +162,13 @@ class Board:
             from .general_docs import listing
             result["documentos_gerais"] = listing(self.store, self.cfg, task)
         if task["data"].get("tipo") != "pergunta":
-            from . import card_docs
-            result["docs"] = card_docs.shown(self.store, self.cfg, task["data"], index)
+            try:
+                from . import card_docs
+            except ImportError:  # plugins separados: sem a parte Docs, os documentos ligados aparecem sem abrir
+                result["docs"] = dict(ligado=False, documentos=[dict(item, nome=Path(item["pagina"]).name, disponivel=False)
+                                                                for item in task["data"].get("documentos", [])])
+            else:
+                result["docs"] = card_docs.shown(self.store, self.cfg, task["data"], index)
         complement = self.tasks.complement(identifier) if self.base() else None
         if complement:
             result["complemento"] = complement
@@ -421,7 +426,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/documento":
                 if not self._valid_token():
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                from . import card_docs
+                try:
+                    from . import card_docs
+                except ImportError:  # plugins separados
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Docs não instalada")
                 name, data = card_docs.read(self.board.store, self.board.cfg, query["tarefa"], query["pagina"])
                 return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
                     "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
