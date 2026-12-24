@@ -67,6 +67,32 @@ não há publicação a cada mensagem. O próprio agente processa o checkpoint.
 Não há trabalhador independente em segundo plano nesta versão: o hook solicita
 a avaliação uma vez e evita repetição no encerramento.
 
+## Gravação automática das conversas paradas
+
+Guarda o que importa sem depender de o agente lembrar. Vem desligada, e cada pessoa liga na própria máquina:
+
+```bash
+python3 "$SCRIPT" --root "$BASE" gravacao ligar --agente claude --limite 200000
+python3 "$SCRIPT" --root "$BASE" gravacao            # o que gravou, quanto gastou e por que parou
+python3 "$SCRIPT" --root "$BASE" gravacao apagar auto-0123456789abcdef --motivo errado
+python3 "$SCRIPT" --root "$BASE" gravacao desligar
+```
+
+- **Quando roda:** ao abrir uma conversa nova, em segundo plano, nas conversas do Claude e do Codex paradas há mais de
+  uma hora. Ligar vale daqui para a frente; `--dias 7` inclui as da última semana. Cada parte é lida uma vez.
+- **O que sai da máquina:** as falas vão para o modelo que a pessoa escolheu, Claude ou Codex, na conta dela.
+- **O que grava:** até cinco lições por leitura, só com um trecho que exista na fala da pessoa. Texto colado e
+  sugestão do agente sem resposta não valem. A lição passa pelas regras do aprendizado automático; na política manual,
+  fica em revisão.
+- **Senhas e acessos:** a fala que parece ter senha, chave ou acesso sai inteira antes do envio, e a lição é conferida
+  de novo antes de gravar. A conferência é por formato e palavras: não garante todo caso.
+- **Limite de gasto:** tokens por dia, 200 mil se nada for informado. Antes de cada leitura, o programa estima o gasto e
+  para se passar do limite. O motivo aparece na próxima conversa e em `gravacao`.
+- **Falha:** para e tenta de novo depois de uma hora, até três vezes por trecho.
+- **Apagar:** tira o registro da memória e das buscas. O histórico da base e o Git ainda guardam o texto antigo.
+
+O plugin `yabook-memoria`, só com a memória, ainda não tem esta função.
+
 ## Organização: tipos e níveis de recuperação
 
 A memória tem duas dimensões independentes: o tipo de informação e o nível de
@@ -286,6 +312,9 @@ mostra `derived_views`, os arquivos de índices afetados pela proposta.
 | Revisar hipóteses e duplicações | `$yabook memory review` |
 | Consultar atualizações recentes | `$yabook memory recent` |
 | Habilitar/desabilitar aprendizado automático | `$yabook do memory policy automatic` / `manual` |
+| Ver o que a gravação automática guardou e gastou | `$yabook memory gravacao` |
+| Ligar ou desligar a gravação automática | `$yabook do memory gravacao ligar` / `desligar` |
+| Apagar um registro gravado sozinho | `$yabook do memory gravacao apagar <id>` |
 | Aprovar proposta específica | `$yabook do memory P-identificador` |
 | Aprovar única proposta pendente | `$yabook do memory` |
 | Preparar conexão com outra base | `$yabook memory source add <URL>` |
