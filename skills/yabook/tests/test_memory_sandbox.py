@@ -138,6 +138,24 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(seen, [])
         self.assertEqual([r["status"] for r in queue.apply_queue(config)], ["memory_updated"])
 
+    def test_notice_written_while_reading_is_not_lost(self):
+        from memory_runtime import queue
+        directory = self.root / "queue"; directory.mkdir(mode=0o700)
+        log, locked = directory / "results.jsonl", queue._locked
+        line = lambda name: json.dumps(dict(file=name, status="failed", workspace=None)) + "\n"
+        log.write_text(line("antigo"), encoding="utf-8")
+
+        @contextlib.contextmanager
+        def after_other_hook(folder):  # outro hook conclui um lote enquanto este espera a trava
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(line("novo"))
+            with locked(folder):
+                yield
+
+        with patch.object(queue, "_locked", after_other_hook):
+            notices = queue.pending_notices()
+        self.assertEqual([n["file"] for n in notices + queue.pending_notices()], ["antigo", "novo"])
+
     def test_invalid_batch_is_rejected_before_queue_and_notices_stay_per_project(self):
         from memory_runtime.queue import apply_queue, enqueue, pending_notices
         vault, config, payload = self.read_only_setup()

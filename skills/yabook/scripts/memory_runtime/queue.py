@@ -135,11 +135,13 @@ def pending_notices(workspace=None):
     if not log.is_file():
         return []
     _private(queue_dir())
-    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
-    relevant = [e for e in entries if e.get("status") in ("failed", "pending_review", "similar_found")]
-    mine = [e for e in relevant if workspace is None or e.get("workspace") in (None, str(workspace))]
-    rest = [e for e in relevant if e not in mine]
     with _locked(queue_dir()):
+        if not log.is_file():
+            return []  # outra sessão leu os avisos enquanto esta esperava
+        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        relevant = [e for e in entries if e.get("status") in ("failed", "pending_review", "similar_found")]
+        mine = [e for e in relevant if workspace is None or e.get("workspace") in (None, str(workspace))]
+        rest = [e for e in relevant if e not in mine]
         if rest:
             log.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rest), encoding="utf-8")
         else:
