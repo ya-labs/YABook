@@ -72,9 +72,12 @@ minutos: da criação ao início (Em andamento), do início ao PR aberto (coluna
 validação), do PR ao merge (Concluído) e o ciclo inteiro, com mediana e p90.
 Trecho de fase pulada fica fora da amostra.
 
-A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
+A tela Análises tem as abas Métricas, Revisões e Testes. Revisões mostra a última
 `plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
 lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.
+Testes roda os fluxos do hook (`tests/fluxos/rodar.py`) do clone do YABook e mostra
+falha, histórico e números por versão; `tasks.testes` indica a pasta quando o clone
+não está entre os projetos configurados.
 
 A aderência ao fluxo conta os PRs integrados no período nos repositórios das
 issues dos cards: fluxo completo quando o PR fecha issue com Size e card, sai de

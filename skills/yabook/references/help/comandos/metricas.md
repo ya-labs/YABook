@@ -39,6 +39,6 @@ $yabook metricas casa
 
 ## Relacionados
 
-- `task`: o quadro do Tasks também tem a tela Análises, com as abas Métricas e Revisões.
+- `task`: o quadro do Tasks também tem a tela Análises, com as abas Métricas, Revisões e Testes.
 - `memory`: `memory usage` detalha o uso e o aprendizado da memória.
 - `plan`: `plan retro` revisa as melhorias a partir destas métricas.
