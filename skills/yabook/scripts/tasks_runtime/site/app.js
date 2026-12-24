@@ -2587,6 +2587,38 @@ function closedPreview(column, cards) {
   return cards.filter((t) => recent.has(t.id));
 }
 
+// Espera (#966): o card com Aguardando que ainda não começou aparece no grupo do fim do Backlog, mesmo estando em Pronto.
+// Só a apresentação muda: sem a marcação, ele volta sozinho para a coluna em que está gravado.
+function inWaitingGroup(task, columns) {
+  return !!task.aguardando && columns.some((c) => c.papel === "entrada")
+    && ["entrada", "pronto"].includes(columns.find((c) => c.id === task.coluna)?.papel);
+}
+
+function waitingHome(task, columns) {
+  const own = columns.find((c) => c.id === task.coluna);
+  return own.papel === "entrada" ? own.id : columns.find((c) => c.papel === "entrada").id;
+}
+
+function waitingGroup(columnId, cards) {
+  if (!cards.length) return null;
+  // Na busca e em "Só aguardando" a pessoa já pediu esses cards: o grupo não os esconde.
+  const forced = !!(app.busca || "").trim() || pref("quadro.aguardando", "0") === "1";
+  const open = forced || !!app.esperaAberta?.[columnId];
+  const days = (task) => waitingDays(task) ? ` · ${waitingDays(task)}d` : "";
+  return h("section", { class: "grupo-espera", "aria-label": "Em espera" },
+    h("button", { class: "grupo-espera-titulo", type: "button", "aria-expanded": String(open), disabled: forced,
+      onclick: () => { app.esperaAberta = { ...(app.esperaAberta || {}), [columnId]: !open }; render(); } },
+      h("span", { class: "grupo-espera-seta", "aria-hidden": "true" }, open ? "▾" : "▸"),
+      h("span", { class: "nome" }, "Em espera"), h("span", { class: "contador" }, String(cards.length))),
+    open ? cards.map((task) => h("div", { class: "espera-item" },
+      h("p", { class: "espera-motivo" }, `Aguardando: ${task.aguardando}${days(task)}`), card(task))) : null);
+}
+
+// Cards da coluna na ordem mostrada, sem os do grupo de espera, que tem ordem própria.
+function columnCardNodes(column, exceptId) {
+  return [...column.querySelectorAll(".card")].filter((n) => n.dataset.id !== exceptId && !n.closest(".grupo-espera"));
+}
+
 function boardMachines(estado) {
   return [...new Set(work(estado).map((task) => task.maquina).filter(Boolean))].sort();
 }
@@ -3553,9 +3585,10 @@ const VIEWS = {
         h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
         h("div", { class: "itens" }, epicCards()));
       return h("div", { class: "quadro" }, columns.map((column) => {
-        const cards = items.filter((t) => t.coluna === column.id).sort(order);
+        const cards = items.filter((t) => t.coluna === column.id && !inWaitingGroup(t, columns)).sort(order);
+        const waiting = items.filter((t) => inWaitingGroup(t, columns) && waitingHome(t, columns) === column.id).sort(order);
         const shown = closedPreview(column, cards);
-        if (!cards.length && !app.editando) {  // coluna vazia vira faixa estreita com nome e quantidade
+        if (!cards.length && !waiting.length && !app.editando) {  // coluna vazia vira faixa estreita com nome e quantidade
           return h("div", { class: `coluna coluna-vazia papel-${column.papel}`, "data-coluna": column.id, title: `${column.nome}: nenhum item` },
             h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, "0")));
         }
@@ -3563,14 +3596,15 @@ const VIEWS = {
           ondragover: app.editando ? indicateDrop : null,
           ondragleave: app.editando ? (e) => { if (!e.currentTarget.contains(e.relatedTarget)) clearDrop(); } : null,
           ondrop: app.editando ? (e) => { e.currentTarget.classList.remove("alvo"); dropCard(e, column.id, cards); } : null },
-          h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, String(cards.length)),
+          h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, String(cards.length + waiting.length)),
             h("span", { class: "acoes" }, app.editando
               ? h("button", { class: "botao-icone discreto", type: "button", title: "Renomear coluna", "aria-label": "Renomear coluna " + column.nome, onclick: () => renameColumn(column) }, icon("editar"))
               : null)),
-          h("div", { class: "itens" }, cards.length ? shown.map((t) => card(t)) : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
+          h("div", { class: "itens" }, cards.length ? shown.map((t) => card(t)) : waiting.length ? null : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
             shown.length < cards.length ? h("button", { class: "botao exibir-todas", type: "button",
               onclick: () => { app.colunasAbertas = { ...(app.colunasAbertas || {}), [column.id]: true }; render(); } },
-              `Exibir todas (${cards.length})`) : null));
+              `Exibir todas (${cards.length})`) : null,
+            waitingGroup(column.id, waiting)));
       }), epicColumn);
     },
   },
@@ -5460,7 +5494,7 @@ function indicateDrop(event) {
   event.preventDefault();
   event.dataTransfer.dropEffect = "move";
   const column = event.currentTarget;
-  const nodes = [...column.querySelectorAll(".card")].filter((n) => n.dataset.id !== app.dragId);
+  const nodes = columnCardNodes(column, app.dragId);
   const before = nodes.find((n) => { const rect = n.getBoundingClientRect(); return event.clientY < rect.top + rect.height / 2; });
   const marker = before || nodes[nodes.length - 1];
   const cls = before ? "inserir-antes" : "inserir-depois";
@@ -5486,10 +5520,12 @@ function dropCard(event, columnId, cards) {
     announce("Use Arquivar no card e informe o motivo.");
     return;
   }
+  // Card do grupo Em espera solto na coluna em que está gravado: nada muda na tela, então a ordem também não.
+  if (moving.coluna === columnId && !cards.some((t) => t.id === id)) return;
   const target = event.currentTarget;
   const others = cards.filter((t) => t.id !== id);
   let position = others.length;
-  [...target.querySelectorAll(".card")].filter((n) => n.dataset.id !== id).forEach((node, index) => {
+  columnCardNodes(target, id).forEach((node, index) => {
     const box = node.getBoundingClientRect();
     if (position === others.length && event.clientY < box.top + box.height / 2) position = index;
   });
@@ -5501,7 +5537,7 @@ function dropCard(event, columnId, cards) {
     }
     draftTask(id, { coluna: columnId });
     render();
-    announce("Tarefa movida no rascunho. Salve para gravar.");
+    announce(movedNotice(moving, columnId));
     return;
   }
   if (moving.nivel === "epico") {
@@ -5535,7 +5571,12 @@ function dropCard(event, columnId, cards) {
     if (Object.keys(campos).length) draftTask(current.id, campos);
   });
   render();
-  announce("Tarefa movida no rascunho. Salve para gravar.");
+  announce(movedNotice(moving, columnId));
+}
+
+function movedNotice(task, columnId) {
+  return "Tarefa movida no rascunho. Salve para gravar." + (task.aguardando && roleOf(columnId) === "pronto"
+    ? " Ela segue em Em espera, no Backlog, até você retirar o Aguardando." : "");
 }
 
 function renameColumn(column) {

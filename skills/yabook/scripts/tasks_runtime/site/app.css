@@ -1049,6 +1049,13 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
 .size-1 { --lc: var(--s1); } .size-2 { --lc: var(--s2); } .size-3 { --lc: var(--s3); } .size-4 { --lc: var(--s4); } .size-5 { --lc: var(--s5); }
 .selo .size-numero { min-width: 0; padding: 0 5px; }
 .exibir-todas { width: 100%; justify-content: center; margin-top: 2px; }
+.grupo-espera { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--borda); }
+.grupo-espera-titulo { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 4px; border: 0; background: none;
+  color: inherit; font: inherit; font-size: 12px; font-weight: 700; text-align: left; cursor: pointer; }
+.grupo-espera-titulo:disabled { cursor: default; }
+.grupo-espera-titulo .contador { margin-left: auto; }
+.espera-item { display: flex; flex-direction: column; gap: 4px; }
+.espera-motivo { margin: 0; padding: 0 4px; font-size: 12px; overflow-wrap: anywhere; }
 .card-pai:hover > span:last-child { text-decoration: underline; }
 .card-pai-numero { font-weight: 800; font-variant-numeric: tabular-nums; flex: none; }
 

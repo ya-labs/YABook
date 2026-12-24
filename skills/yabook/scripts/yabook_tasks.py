@@ -616,6 +616,8 @@ def front_command(args, store, cfg, tasks):
                 raise ValueError("Não foi possível ler o plano: %s" % error) from None
         result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan,
                                developer=args.desenvolvedor, machine=cfg.get("machine"))
+        if plan and "cards" in plan:
+            result = dict(result, **front_queue.release(tasks, result["nome"]))
     elif not args.nome:
         raise ValueError("Informe o nome da frente")
     elif args.acao == "mostrar":

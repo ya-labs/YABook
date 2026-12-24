@@ -43,7 +43,7 @@ ficha:
 
 DEFAULT_QUADRO = """colunas:
   - {id: backlog, nome: Backlog, papel: entrada}
-  - {id: pronto, nome: Pronto pra dev, papel: pronto}
+  - {id: pronto, nome: Pronto para dev, papel: pronto}
   - {id: andamento, nome: Em andamento, papel: ativo}
   - {id: testes, nome: Testes, papel: validacao}
   - {id: concluido, nome: Concluído, papel: concluido}

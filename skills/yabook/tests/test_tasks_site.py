@@ -278,6 +278,55 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             search="@7", numberPressedAfter="true", searchCleared="",
         ))
 
+    def test_waiting_cards_stay_in_a_closed_group_at_the_end_of_the_backlog(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            globalThis.matchMedia = () => ({matches: false});
+            globalThis.localStorage = { getItem: () => null };
+            render = () => {};
+            card = task => "@" + task.id;
+            const words = node => Array.isArray(node) ? node.map(words).flat() : node?.children ? words(node.children) : node ? [node] : [];
+            const find = (node, name) => Array.isArray(node) ? node.map(n => find(n, name)).find(Boolean)
+              : node?.attrs?.class === name ? node : node?.children ? find(node.children, name) : null;
+            const colunas = [["backlog", "entrada"], ["pronto", "pronto"], ["andamento", "ativo"]].map(([id, papel]) => ({id, nome: id, papel}));
+            const draw = list => VIEWS.quadro.render({colunas, tarefas: list.map(t => ({...t, titulo: t.id,
+              papel: colunas.find(c => c.id === t.coluna).papel}))});
+            const columns = node => node.children[0].map(c => words(c));
+            const closed = draw(tasks);
+            find(closed, "grupo-espera-titulo").attrs.onclick();
+            const open = draw(tasks);
+            [columns(closed), columns(open), columns(draw(tasks.map(t => ({...t, aguardando: null}))))]
+        """, [dict(id="ideia", coluna="backlog"), dict(id="b", coluna="backlog", aguardando="QA"),
+              dict(id="p", coluna="pronto", aguardando="cliente"), dict(id="livre", coluna="pronto"),
+              dict(id="a", coluna="andamento", aguardando="QA")])
+        closed, opened, free = result
+        self.assertEqual(closed[0], ["backlog", "3", "@ideia", "▸", "Em espera", "2"])
+        self.assertEqual(closed[1:], [["pronto", "1", "@livre"], ["andamento", "1", "@a"]])
+        self.assertEqual(opened[0], ["backlog", "3", "@ideia", "▾", "Em espera", "2",
+                                     "Aguardando: QA", "@b", "Aguardando: cliente", "@p"])
+        self.assertEqual([column[1] for column in free], ["2", "2", "1"])
+
+    def test_dropping_a_waiting_card_on_its_own_column_keeps_the_order(self):
+        result = self.evaluate("""
+            globalThis.localStorage = { getItem: key => key === "yabook.quadro.ordem" ? "manual" : null };
+            render = persistDraft = clearDrop = announce = () => {};
+            const colunas = [{id: "backlog", papel: "entrada"}, {id: "pronto", papel: "pronto"}];
+            app.estado = {colunas, tarefas: tasks};
+            const drop = (id, coluna) => {
+              app.rascunho = {tarefas: {}};
+              const cards = tasks.filter(t => t.coluna === coluna && !inWaitingGroup(t, colunas));
+              const nodes = cards.map((t, i) => ({dataset: {id: t.id}, closest: () => null,
+                getBoundingClientRect: () => ({top: i * 10, height: 10})}));
+              dropCard({preventDefault() {}, clientY: 999, dataTransfer: {getData: () => id},
+                currentTarget: {querySelectorAll: () => nodes}}, coluna, cards);
+              return app.rascunho.tarefas[id]?.campos || null;
+            };
+            [drop("espera", "backlog"), drop("ideia", "backlog"), drop("espera", "pronto")]
+        """, [dict(id="espera", coluna="backlog", papel="entrada", aguardando="QA", ordem=1),
+              dict(id="ideia", coluna="backlog", papel="entrada", ordem=2),
+              dict(id="outra", coluna="backlog", papel="entrada", ordem=3)])
+        self.assertEqual(result, [None, dict(ordem=4), dict(coluna="pronto")])
+
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, children});
