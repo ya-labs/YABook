@@ -57,6 +57,8 @@ class AvaliacaoMemoriaTest(unittest.TestCase):
     def test_comparison_must_be_present_and_match_the_pr(self):
         good = ranking.summary(evaluation("old", 2), evaluation("new", 1))
         self.assertIsNone(avaliacao_memoria.check(body(good, good).replace("\n", "\r\n"), "new"))
+        legacy = ranking.summary(evaluation(None, 2), evaluation("new", 1))  # main anterior ao check
+        self.assertIsNone(avaliacao_memoria.check(body(legacy), "new"))
         cases = {
             "sem corpo": None,
             "sem seção": "## Prova real\n\n- feito\n",

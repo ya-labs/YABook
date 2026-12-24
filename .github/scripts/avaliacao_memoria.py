@@ -48,11 +48,11 @@ def reports(body):
 def problem(report, current):
     """Por que a comparação não vale para este PR, ou None."""
     versions = report.get("ranking")
-    if not isinstance(versions, dict) or not versions.get("antes") or not versions.get("depois"):
+    if not isinstance(versions, dict) or "antes" not in versions or not versions.get("depois"):
         return "o JSON não é a saída de `eval-compare --pr`"
     if versions["depois"] != current:
         return "a avaliação `depois` não foi feita com o ranking deste PR já atualizado com a main; rode o `eval` de novo"
-    if versions["antes"] == current:
+    if versions["antes"] == current:  # nulo: código anterior a este check, que não informa a assinatura
         return "as duas avaliações usaram o mesmo ranking; rode a `antes` com o código da main"
     if report.get("mesmos_casos") is not True or report.get("mesma_base") is not True:
         return "as duas avaliações precisam usar os mesmos casos e a mesma revisão da base"
