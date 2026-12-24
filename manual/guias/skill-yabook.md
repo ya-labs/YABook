@@ -693,7 +693,7 @@ quick_validate.py skills/yabook
 ### Verificações automáticas
 
 O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR só as
-conferências rápidas: versão do pacote, prova real, orçamento de contexto e
+conferências rápidas: versão do pacote, prova real, avaliação do ranking da memória, orçamento de contexto e
 validação do plugin. A `main` exige os checks `ubuntu-latest · Python 3.x` e
 `Validação do plugin`, então eles aparecem em todo PR: em PR só de documentação
 fora de `skills/`, o job `Mudanças de código` detecta isso e as

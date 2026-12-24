@@ -1301,6 +1301,13 @@ do título, que pode errar).
 - `yabook_memory.py --root <base> eval-compare --antes a.json --depois b.json`:
   diferença das métricas gerais e por tipo, da latência e dos tokens, e os casos
   que melhoraram ou pioraram. Use antes e depois de mudar a busca ou o ranking.
+- PR que muda o ranking (`memory_runtime/ranking.py` lista os arquivos) só passa no
+  CI com a comparação. Rode o `eval` com o código da main e com o do PR, já
+  atualizado com a main, com os mesmos casos e a mesma base. Depois rode
+  `eval-compare --antes a.json --depois b.json --pr` e cole a saída na seção
+  `## Avaliação da memória` do corpo; pode haver um JSON por conjunto de casos.
+  `--pr` traz só números, porque as perguntas e os ids são privados. Caso que
+  piorou vira aviso e não barra o PR.
 - Multiplicador de autoridade: depois da fusão das buscas, o estado (hipótese
   vale 0,8), o tipo (preferência 1,1; procedimento 1,05) e a importância do
   registro (0 → 0,7; neutra → 1; 1 → 1,3) viram um fator limitado a
