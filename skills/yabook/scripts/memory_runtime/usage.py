@@ -103,7 +103,7 @@ def report(stats_path, days=7):
             if entry.get("ids"):
                 with_memory += 1
                 records += len(entry["ids"])
-                tokens += entry.get("tokens", 0)
+            tokens += entry.get("tokens", 0)  # mensagem só com títulos não tem ids, mas gasta
         elif entry.get("event") == "MemoriaUso":
             useful += len(entry.get("usados", []))
     return dict(dias=days, prompts=prompts, prompts_com_memoria=with_memory, registros_injetados=records,
@@ -294,13 +294,14 @@ def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None, limit=LI
                           authority=authority, usage=usage)
         elapsed = (time.perf_counter() - started) * 1000
         got = [item["id"] for item in result["knowledge"]]
+        seen = set(got) | {item["id"] for item in result.get("others", [])}  # proibido não pode chegar nem por título
         wanted = list(dict.fromkeys(case.get("esperados", [])))
         banned = set(case.get("proibidos", []))
         position = next((index + 1 for index, item in enumerate(got) if item in wanted), None)
         kind = case.get("tipo") or (_kind(snapshot, wanted[0]) if wanted else "sem_injecao")
         injected = result["knowledge"] or result.get("topics")
         rows.append(dict(prompt=case["prompt"][:60], recebidos=got[:k], esperados=sorted(wanted), posicao=position,
-                         proibidos=sorted(banned), proibidos_recebidos=sorted(banned & set(got)),
+                         proibidos=sorted(banned), proibidos_recebidos=sorted(banned & seen),
                          tipo=kind, escopo=case.get("escopo") or "Pessoa", ms=round(elapsed, 1),
                          tokens=len(json.dumps(result, ensure_ascii=False)) // 4 if injected else 0))
     report = dict(k=k, floor=floor, limite=limit, autoridade=authority, **_summary(rows, k))

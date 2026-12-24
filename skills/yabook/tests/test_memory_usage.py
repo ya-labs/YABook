@@ -111,6 +111,14 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(report["identidade"]["base"], usage.evaluate(self.v, CASES)["identidade"]["base"])
         self.assertEqual(report["detalhe"][0]["posicao"], 1)
 
+    def test_banned_record_delivered_only_by_title_is_reported(self):
+        prompt = "O hook de memória injeta pistas e o sync do Tasks usa pull antes do push; o apk gerado é copiado para a pasta?"
+        result = retrieve(self.v, prompt, [["Pessoa"]], budget=3500, limit=2)
+        banned = result["others"][0]["id"]
+        report = usage.evaluate(self.v, [dict(prompt=prompt, esperados=[result["knowledge"][0]["id"]], proibidos=[banned])])
+        self.assertEqual(report["detalhe"][0]["proibidos_recebidos"], [banned])
+        self.assertEqual(report["proibidos_ok"], "0/1")
+
     def test_compare_lists_cases_that_improved_or_worsened(self):
         before = usage.evaluate(self.v, CASES, k=3)
         after = json.loads(json.dumps(before))
@@ -145,6 +153,15 @@ class UsageTest(unittest.TestCase):
         result = usage.report(path, 7)
         self.assertEqual((result["prompts"], result["registros_injetados"], result["taxa_de_uso"], result["tokens_por_registro_util"]),
                          (2, 2, 0.5, 400))
+
+    def test_report_counts_tokens_of_messages_with_titles_only(self):
+        path = Path(self.tmp.name) / "stats.jsonl"
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        rows = [dict(ts=now, event="UserPromptSubmit", result="pistas", ids=["a"], tokens=300),
+                dict(ts=now, event="UserPromptSubmit", result="pistas", ids=[], titulos=2, tokens=100)]
+        path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        result = usage.report(path, 7)
+        self.assertEqual((result["prompts_com_memoria"], result["registros_injetados"], result["tokens_injetados"]), (1, 1, 400))
 
     def test_learning_counts_applied_discarded_and_pending_by_origin(self):
         assessment = dict(verdict="add", reason="t", utility="t", application="t", evidence_status="t",
