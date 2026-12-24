@@ -60,5 +60,22 @@ só dos arquivos indicados. Sem teste em nenhuma subetapa, o commit é um só, c
 da task; `devolver --estado conferir` o faz se faltar e confere antes da caixa.
 Fora da raiz do repositório, use `--repo-dir`.
 
+### Desenvolvedor sozinho
+
+`frente rodar +Tasks [--continuo]` olha a fila sem modelo e abre uma sessão nova por
+task, numa worktree dela. Desligado até a configuração desta máquina ter o horário e a frente:
+
+```json
+{"tasks": {"desenvolvedor": {"horario": "22:00-06:30", "abre_ate": 70, "suspende_em": 75,
+  "frentes": {"+Tasks": {"repositorio": "C:/repo", "base": "dev"}}, "entregar": false}}}
+```
+
+- `frente pausar` deixa a task atual terminar e não abre outra.
+- Em `suspende_em`, tudo para e o card guarda onde parou; só `frente retomar`, em cada
+  frente, continua a mesma conversa. Fora do horário também para, mas volta sozinho.
+- `entregar` abre o PR e faz o merge na base, com a conferência feita e os testes do
+  GitHub verdes. PR sem teste nenhum não entra.
+- O que aconteceu fica em `local/desenvolvedor/<frente>.log`, na base de tarefas.
+
 O item sai da caixa quando o card muda: `conferir` ao deixar a primeira validação,
 `bloqueada` com `task answer` e `plano` com `task edit @n --unset aguardando`.
