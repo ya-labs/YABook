@@ -1216,7 +1216,7 @@ function taskLinks(detail, editable) {
     : h("p", { class: "vazio" }, "Nenhum link."));
   function stageLinks(next) {
     if (!app.editando || app.salvando) return;
-    draftTask(id, { links: next }, { revision: app.rascunho.tarefas[id]?.revision || detail.revision });
+    draftTask(id, { links: next });
     links = next;
     showLinks();
     renderToolbar();
@@ -1266,7 +1266,6 @@ function taskMaterials(detail, editable) {
     if (!app.editando || app.salvando) return;
     const entry = app.rascunho.tarefas[id];
     draftTask(id, {}, {
-      revision: entry?.revision || detail.revision,
       anotacoes: [...(entry?.anotacoes || []), op],
     });
     renderNotes();

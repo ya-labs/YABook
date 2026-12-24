@@ -1047,6 +1047,78 @@ vm.runInContext(`app.anexosRascunho = {t1: {revision: "r1", items: [{nome: "novo
             dict(nome="novo.txt", local=False, base64="bm92bw==")])
         self.assertEqual(actual["bytes"], 9)
 
+    DRAFT_PAGE = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+class Element {
+  constructor(tag, text = "") { this.tag = tag; this.text = text; this.childNodes = []; this.events = {}; this.style = {}; this.files = [];
+    this.classList = {add(){}, remove(){}, toggle(){}, contains(){return false;}}; }
+  setAttribute(k, v) { this[k] = v; }
+  addEventListener(k, v) { this.events[k] = v; }
+  append(...n) { this.childNodes.push(...n); }
+  replaceChildren(...n) { this.childNodes = n.flat(); }
+  querySelector() { return null; }
+  focus() {}
+  contains() { return false; }
+  get textContent() { return this.text + this.childNodes.map(n => n.textContent).join(""); }
+  set textContent(t) { this.text = t; this.childNodes = []; }
+  // Como no navegador: o <textarea> devolve o texto com LF e o <select>, a opção marcada.
+  get value() { return this.tag === "textarea" ? (this.typed ?? this.textContent).replace(/\r\n?/g, "\n")
+    : this.typed ?? (this.tag === "select" ? (this.childNodes.find(n => "selected" in n) || this.childNodes[0])?.value : "") ?? ""; }
+  set value(v) { this.typed = v; }
+}
+const flatten = n => [n, ...n.childNodes.flatMap(flatten)];
+class FormData {
+  constructor(form) { this.fields = flatten(form).filter(n => n.name && !("multiple" in n)).map(n => [n.name, n.value]); }
+  entries() { return this.fields; }
+  getAll() { return []; }
+}
+const panel = new Element("aside");
+const ctx = vm.createContext({Node: Element, FormData, Blob, URL, TextDecoder, console, setTimeout(){}, clearTimeout(){}, requestAnimationFrame(){},
+  localStorage: {getItem(){return null;}, setItem(){}}, window: {addEventListener(){}},
+  document: {querySelector(){return {content: "token"};}, addEventListener(){}, createElement: t => new Element(t),
+    createTextNode: t => new Element("#text", t), getElementById: () => panel}});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+vm.runInContext("app.rascunho = emptyDraft(); app.editando = true; announce = render = renderToolbar = closePanel = () => {};", ctx);
+const submit = form => form.events.submit({preventDefault(){}, target: form});
+const inputs = (form, tag) => flatten(form).filter(n => n.tag === tag);
+"""
+
+    def draft_page(self, script):
+        result = subprocess.run(["node", "-e", self.DRAFT_PAGE + script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_draft_never_sends_the_text_from_before_with_the_new_revision(self):
+        """O agente editou o card com o modo Editar aberto: o texto antigo com a revisão nova apagaria a edição sem conflito."""
+        sent = self.draft_page(r"""
+const card = {id: "t1", tipo: "tarefa", titulo: "Card", coluna: "andamento", papel: "ativo"};
+const antes = {...card, descricao: "Original", revision: "r1"};
+ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do agente"}, data: {...card, descricao: "Texto do agente"}};
+(async () => {
+  const sent = [];
+  for (const [title, fill] of [["Adicionar ao rascunho", ["https://exemplo.com/guia"]], ["Aplicar anotação ao rascunho", ["Nota", "Texto"]]]) {
+    ctx.antes = {...antes};
+    vm.runInContext(`app.rascunho = emptyDraft(); api = async () => detail;
+      app.estado = {hoje: "2026-12-23", rotulos: {}, colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}], tarefas: [antes]};`, ctx);
+    await vm.runInContext("openTask('t1')", ctx);
+    const forms = flatten(panel).filter(n => n.tag === "form");
+    const material = forms.find(n => n.textContent.includes(title) && (fill.length > 1 || n.textContent.includes("Endereço do link")));
+    [...inputs(material, "input"), ...inputs(material, "textarea")].slice(0, fill.length).forEach((n, i) => { n.value = fill[i]; });
+    submit(material);
+    const edit = forms.find(n => n.textContent.includes("Acrescentar ao registro"));
+    const text = inputs(edit, "textarea").find(n => n.name === "descricao");
+    text.value += " e a minha linha";
+    submit(edit);
+    const [change] = await vm.runInContext("draftChanges(app.rascunho, {})", ctx);
+    sent.push([change.revision, change.campos.descricao]);
+  }
+  process.stdout.write(JSON.stringify(sent));
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual(len(sent), 2)
+        for change in sent:
+            self.assertIn(change, [["r1", "Original e a minha linha"], ["r2", "Texto do agente e a minha linha"]])
+
     def test_same_date_only_shows_parent(self):
         self.assertEqual(self.deadlines(self.task("epico", "2026-12-18"),
                                         self.task("historia", "2026-12-18", "epico")), ["epico"])
