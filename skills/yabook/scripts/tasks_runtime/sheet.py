@@ -121,8 +121,6 @@ def _resolve_windows(entries):
     rows = {}
     for (start, task), minutes in sorted(windows.items()):
         _, ignored, target = corrections.get((start, task), (None, False, None))
-        if target and windows.get((start, target), 0) >= minutes:
-            continue
         key = (start, target or task)
         previous = rows.get(key)
         priority = (not ignored, minutes, not target)
