@@ -16,7 +16,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from memory_runtime.core import SECRET
+from memory_runtime.padroes import SECRET
 import yabook_docs
 from . import doc_links, epic_context, general_docs, materials, subjects, tree
 from .front_plan import _folders

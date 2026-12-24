@@ -7,10 +7,10 @@ cada resposta em `frentes/paradas/<máquina>.json`. Um arquivo por máquina não
 import json
 import re
 import subprocess
-from datetime import date, timedelta
 from pathlib import Path
 
 from . import agents, events, subjects, tree
+from .choice import finished
 from .precommit_hook import find_terms
 from .store import atomic_write, now, slug
 
@@ -319,18 +319,6 @@ def next_cards(store):
             found.append(dict(plano=plan["nome"], card=brief(ready),
                               andamento=[brief(data) for data in cards if role(data["id"]) == "ativo"]))
     return sorted(found, key=lambda item: (item["card"].get("prioridade") or 9, item["plano"].casefold()))
-
-
-def finished(store, days=7, today=None):
-    """Ids dos cards concluídos no período."""
-    since = ((today or date.today()) - timedelta(days=days - 1)).isoformat()
-    roles, moved = _roles(store), {}
-    for event in events.read_all(store.root):
-        if event.get("acao") == "mover" and roles.get(event.get("para")) == "concluido":
-            moved[event.get("tarefa")] = max(moved.get(event.get("tarefa"), ""), str(event.get("ts") or ""))
-    return [data["id"] for data in (task["data"] for task in store.list())
-            if roles.get(data.get("coluna")) == "concluido" and data.get("tipo") != "pergunta" and data.get("nivel") != "epico"
-            and (moved.get(data["id"]) or str(data.get("atualizada") or ""))[:10] >= since]
 
 
 def delivered(store, days=7, today=None):

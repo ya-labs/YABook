@@ -532,8 +532,13 @@ def subject_command(args, store, cfg, tasks):
 
 def resume_agent(data, store, cfg):
     """Agente dono de frente retoma pelo plano; os outros, pela frente e pelas rodadas."""
-    from tasks_runtime import agents, front_queue, fronts
-    front, ref = fronts.of_agent(store, data), agents.reference(data)
+    from tasks_runtime import agents
+    ref = agents.reference(data)
+    try:
+        from tasks_runtime import front_queue, fronts
+    except ImportError:  # plugins separados: sem a parte de Agentes não há plano de frente
+        return agents.resume(store, ref)
+    front = fronts.of_agent(store, data)
     return front_queue.view(store, front["nome"], cfg.get("machine"), ref) if front else agents.resume(store, ref)
 
 

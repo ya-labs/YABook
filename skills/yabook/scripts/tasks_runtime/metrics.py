@@ -125,9 +125,13 @@ def _tasks(root, machine, day):
                   for item in _lines(path) if _day(item.get("ts")) == day)
     # O quadro só tem o estado atual: os épicos entram no resumo de hoje e os dias anteriores mantêm o que gravaram.
     epics = _epics(root, day) if day == date.today().isoformat() else None
-    from . import agents, reminders
+    from . import agents
+    try:
+        from . import reminders
+    except ImportError:  # plugins separados: sem a parte do Tasks
+        reminders = None
     result = dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas, epicos_contexto=epics)
-    if lembretes := reminders.counts(root, machine, day):
+    if reminders and (lembretes := reminders.counts(root, machine, day)):
         result["lembretes"] = lembretes
     if achados := agents.finding_counts(root, machine, day):
         result["achados"] = achados
@@ -177,6 +181,10 @@ def summarize(root, machine, day, stats, memory_root=None):
     summary = dict(versao=VERSION, dia=day, maquina=machine, hook=hook, contexto=contexto, memoria=memoria,
                    tarefas=_tasks(Path(root), machine, day),
                    tokens=_tokens(Path(root), machine, day, contexto["tokens"]))
+    try:
+        from memory_runtime import maintenance  # noqa: F401
+    except ImportError:  # plugins separados: sem a parte da Memória
+        memory_root = None
     if memory_root and Path(memory_root).expanduser().is_dir():
         from memory_runtime.usage import learning, quality, stale_proposals
         summary["memoria"]["aprendizado"] = learning(Path(memory_root).expanduser(), day, machine=machine)
@@ -208,6 +216,11 @@ def write(root, summary):
     if previous and summary.get("tarefas", {}).get("epicos_contexto") is None \
             and (previous.get("tarefas") or {}).get("epicos_contexto") is not None:
         summary["tarefas"]["epicos_contexto"] = previous["tarefas"]["epicos_contexto"]
+    # Sem a parte da Memória ou do Tasks, o que ela já tinha contado no dia continua gravado.
+    for group, keys in (("memoria", ("aprendizado", "faxina", "qualidade")), ("tarefas", ("lembretes",))):
+        kept = {key: value for key, value in ((previous or {}).get(group) or {}).items() if key in keys}
+        if kept:
+            summary[group] = {**kept, **(summary.get(group) or {})}
     if previous and {k: v for k, v in previous.items() if k != "custo_ms"} == \
             {k: v for k, v in summary.items() if k != "custo_ms"}:
         return False

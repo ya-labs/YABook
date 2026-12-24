@@ -9,11 +9,15 @@ import datetime
 import json
 import os
 
-from . import fronts, reminders, rounds
+from . import reminders, rounds
 from .accounts import DEFAULT_ACCOUNTS as CLAUDE_ACCOUNTS, DEFAULT_RESERVE, GOAL, MORNING, OLD, day_goal, day_start
 from .events import _append, _machine
 from .precommit_hook import find_terms
 from .store import slug
+try:
+    from . import fronts
+except ImportError:  # plugins separados: sem a parte de Agentes
+    fronts = None
 
 DIRECTORY = "plano"
 DEFAULT_ACCOUNTS = {"claude": "Claude pessoal", "claude-empresa": "Claude da empresa", "codex": "Codex"}
@@ -135,8 +139,8 @@ def week(store, first, today, machine=None, now=None):
     for account, goal in zip(accounts, _day_usage(accounts, entries, starts, current, current)):
         account["meta"] = goal
     days = [datetime.date.fromisoformat(first) + datetime.timedelta(days=n) for n in range(DAYS)]
-    return dict(inicio=first, hoje=today, contas=accounts, pegar=fronts.next_cards(store),
-                concluidos=fronts.delivered(store, today=current),
+    return dict(inicio=first, hoje=today, contas=accounts, pegar=fronts.next_cards(store) if fronts else [],
+                concluidos=fronts.delivered(store, today=current) if fronts else None,
                 dias=[dict(data=day.isoformat(), uso=_day_usage(accounts, entries, starts, day, current),
                            lembretes=sorted(dated.get(day.isoformat(), []), key=lambda item: item["hora"])) for day in days])
 

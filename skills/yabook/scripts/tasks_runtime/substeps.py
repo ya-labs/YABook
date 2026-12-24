@@ -78,11 +78,22 @@ def _find(items, number):
     return found
 
 
+def _delivery(required):
+    """A entrega testada é da parte de Agentes; sem ela, a subetapa simples continua valendo."""
+    try:
+        from . import delivery
+        return delivery
+    except ImportError:  # plugins separados
+        if required:
+            raise
+        return None
+
+
 def change(tasks, identifier, action, *, titles=(), number=None, state=None, test=None, paths=None, message=None,
            folder=".", origin=None):
     """Inclui, marca ou exclui subetapas. A gravação do card valida a lista inteira."""
-    from . import delivery
-    work = {key: value for key, value in (("teste", test), ("arquivos", delivery.files(paths))) if value}
+    delivery = _delivery(test or paths)
+    work = {key: value for key, value in (("teste", test), ("arquivos", delivery.files(paths) if paths else None)) if value}
     if action == "excluir" and (work or message):
         raise ValueError("excluir recebe só --numero")
     if action == "incluir" and work and len(titles) > 1:
@@ -93,7 +104,7 @@ def change(tasks, identifier, action, *, titles=(), number=None, state=None, tes
         item = dict(_find(data.get("subetapas", []), number), **work)
         validate([item])
         if item.get("teste"):  # fora da trava: o teste pode demorar
-            done = delivery.commit(tasks.store, identifier, folder, title=item["titulo"], test=item["teste"],
+            done = _delivery(True).commit(tasks.store, identifier, folder, title=item["titulo"], test=item["teste"],
                                    paths=item.get("arquivos"), message=message)
     if message and not done:
         raise ValueError("--mensagem vale ao marcar como feita uma subetapa com teste")
@@ -117,7 +128,7 @@ def change(tasks, identifier, action, *, titles=(), number=None, state=None, tes
                 found.update(work, estado=state)
                 if state != "feita":
                     found.pop("commit", None)
-                else:
+                elif delivery:
                     changes = delivery.conversation(task["data"], origin, tasks.cfg.get("machine"))
         if done:
             changes["entrega"] = dict(task["data"].get("entrega") or {}, branch=done["branch"])

@@ -1,0 +1,11 @@
+{
+  "name": "yabook-agentes",
+  "description": "YABook Agentes: coordenador e desenvolvedor por frente de trabalho.",
+  "skills": "./skills/",
+  "author": {
+    "name": "Nícolas Machado Cardoso"
+  },
+  "dependencies": [
+    "yabook-base"
+  ]
+}

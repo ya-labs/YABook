@@ -68,7 +68,10 @@ def handle(board, path, body):
         except Conflict as error:
             return HTTPStatus.CONFLICT, dict(error=str(error))
     if path == "/api/documentos":
-        from . import card_docs
+        try:
+            from . import card_docs
+        except ImportError:  # plugins separados
+            return HTTPStatus.NOT_FOUND, dict(error="Parte Docs não instalada")
         return HTTPStatus.OK, card_docs.handle(board.store, board.cfg, body)
     if path == "/api/calibracao/regra":
         from .calibration import update_rule

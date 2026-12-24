@@ -420,7 +420,7 @@ def chats(store, now=None, hours=12, *, machine=None):
         else:
             working.add(key)
             entry["turno_desde"] = turn["desde"]
-    from diff_runtime.capture import chat_titles
+    from chat_title import chat_titles
     from . import tree
     from .commands import CLOSED, DEFAULT_RECIPIENT
     index = tree.index_of(store.list())

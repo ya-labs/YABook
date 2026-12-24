@@ -1,0 +1,11 @@
+{
+  "name": "yabook-memoria",
+  "description": "YABook Memória: guardar e entregar o que já foi aprendido.",
+  "skills": "./skills/",
+  "author": {
+    "name": "Nícolas Machado Cardoso"
+  },
+  "dependencies": [
+    "yabook-base"
+  ]
+}

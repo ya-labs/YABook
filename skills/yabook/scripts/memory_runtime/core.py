@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from .file_lock import file_lock
+from .padroes import ID, SECRET
 
 COLLECTIONS = ("records", "entities", "groups", "episodes")
 SCHEMA_VERSION = 2
@@ -21,7 +22,6 @@ RECORD_KINDS = ("profile", "preference", "procedure", "knowledge")
 STATES = ("hypothesis", "confirmed", "superseded", "archived")
 # Leituras da base por raiz, válidas enquanto a assinatura dos arquivos não mudar.
 _SNAPSHOTS = {}
-ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$")
 EVIDENCE_TYPES = ("code", "commit", "test", "build", "system", "document", "conversation", "session")
 # Níveis não são equivalentes: inspeção estática não comprova execução em APK/ERP.
 EVIDENCE_LEVELS = ("static", "automated", "runtime", "manual", "statement", "reported")
@@ -30,7 +30,6 @@ HASH = re.compile(r"^[0-9a-f]{64}$")
 LINES = re.compile(r"^\d+(?:-\d+)?$")
 # Campos controlados pelo runtime; não contam como remoção em atualização.
 MANAGED = ("id", "revision", "origin")
-SECRET = re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{24,}|-----BEGIN .*PRIVATE KEY-----)")
 
 
 def machine_name():

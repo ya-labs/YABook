@@ -221,7 +221,7 @@ def listing(store, machine=None, now=None):
             continue
         task = _task(store, index, conversation, owners) or {}
         owner = owners.get(("claude", conversation)) or {}
-        from diff_runtime.capture import chat_titles
+        from chat_title import chat_titles
         titles = chat_titles(path)
         done, step = rounds.summarize(detail["turnos"][-1]["resposta"])
         working = not detail["encerrado"] and now - moment <= datetime.timedelta(minutes=WORKING_MINUTES)

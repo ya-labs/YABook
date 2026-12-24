@@ -423,15 +423,19 @@ class TaskStore:
         materials.validate(data)
         substeps.validate_card(data)
         if "documentos" in data:
-            from . import doc_links  # só o card ligado ao Docs paga este import; o hook grava a cada mensagem
-            doc_links.validate(data["documentos"])
+            try:
+                from . import doc_links  # só o card ligado ao Docs paga este import; o hook grava a cada mensagem
+            except ImportError:  # sem a parte Docs, a ligação fica como está
+                doc_links = None
+            if doc_links:
+                doc_links.validate(data["documentos"])
         if "contexto_epico_decisao" in data and (data.get("nivel") != "epico"
                                                  or type(data["contexto_epico_decisao"]) is not bool):
             raise ValueError("A decisão de contexto deve ser um valor booleano em um épico")
         for key in ("memorias", "memorias_proposito"):
             if key not in data:
                 continue
-            from memory_runtime.core import ID
+            from memory_runtime.padroes import ID
             identifiers = data[key]
             if (not isinstance(identifiers, list)
                     or any(not isinstance(item, str) or not ID.fullmatch(item) for item in identifiers)

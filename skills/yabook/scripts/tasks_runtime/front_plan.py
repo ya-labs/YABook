@@ -10,7 +10,12 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from . import conversations, fronts, rounds, subjects, tree
+from . import conversations, rounds, subjects, tree
+try:
+    from . import fronts
+except ImportError:  # plugins separados: sem a parte de Agentes, o plano sai sem frente cadastrada
+    fronts = None
+from .commands import CLOSED
 from .general_docs import CRITICAL
 from .materials import SAO_PAULO
 from .store import atomic_write, slug
@@ -360,10 +365,10 @@ def _pages(root, folder, name, closed, answer, deliveries, decided, drafts, fron
 
 def _known_cards(store, front):
     """({número: card}, linhas dos cards abertos do assunto da frente)."""
-    index, roles = tree.index_of(store.list()), fronts._roles(store)
+    index, roles = tree.index_of(store.list()), {column["id"]: column["papel"] for column in store.columns()}
     cards = {data["numero"]: data for data in index.values() if data.get("numero")}
     known = {entry["id"] for entry in subjects.listing(store)}
-    opened = [data for data in cards.values() if front["assunto"] and roles.get(data.get("coluna")) not in fronts.CLOSED
+    opened = [data for data in cards.values() if front["assunto"] and roles.get(data.get("coluna")) not in CLOSED
               and data.get("tipo") != "pergunta" and tree.subject(data, index, known)[0] == front["assunto"]]
     return cards, ["- @%d %s" % (data["numero"], data["titulo"]) for data in sorted(opened, key=lambda data: data["numero"])]
 
@@ -372,6 +377,8 @@ def write(store, name, settings=None, *, conversation=None, since=None, until=No
     """Escreve o plano da frente no Docs. Nada é gravado lá antes de a resposta inteira ser conferida."""
     settings = settings or {}
     try:
+        if not fronts:
+            raise KeyError(name)
         front = fronts.find(store, name)
     except KeyError:
         if str(name).startswith("$"):
