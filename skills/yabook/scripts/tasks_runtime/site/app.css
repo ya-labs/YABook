@@ -1432,13 +1432,13 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .coluna:is(.coluna-epicos, .papel-concluido) > header .status { border-color: var(--cor-destaque-etapa); }
 .card-identificadores { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .card-chave { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; }
-.card-chave .card-codigo { color: var(--texto); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.card-chave .card-numero { color: var(--texto-2); font-size: 11px; flex: none; }
+.card-chave .card-codigo { color: var(--texto); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.card-chave .card-numero { color: var(--texto-2); margin-left: 3px; font-size: 13px; flex: none; }
 .card-chave button { padding: 0; border: 0; background: transparent; text-align: left; font-family: inherit; cursor: pointer; }
 .card-chave button:hover { text-decoration: underline; }
 .card-chave button[aria-pressed="true"] { color: var(--link); text-decoration: underline; }
 .card-repositorio { display: inline-flex; align-items: center; min-width: 0; }
-.card-chave .card-issue { color: var(--texto); font-size: 12px; flex: none; text-decoration: none; }
+.card-chave .card-issue { color: var(--texto); font-size: 13px; flex: none; text-decoration: none; }
 .card-chave a.card-issue:hover { color: var(--link); text-decoration: underline; }
 .card-rodape .card-sinais { flex: none; align-self: flex-start; }
 .card-meta { font-size: 12px; }
