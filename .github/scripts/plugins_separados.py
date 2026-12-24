@@ -24,14 +24,14 @@ MARKETPLACE = "yabook-partes"
 BASE = "base"
 # Módulos por parte, relativos a CODE; pasta termina com barra. O resto do Tasks sem dono vai para a base, com aviso.
 PARTS = {
-    BASE: ("background.py", "chat_title.py", "repo_identity.py", "stdio_utf8.py", "yabook_tasks.py",
+    BASE: ("background.py", "chat_title.py", "repo_identity.py", "stdio_utf8.py", "yabook_estado.py", "yabook_tasks.py",
            "memory_runtime/__init__.py", "memory_runtime/file_lock.py", "memory_runtime/padroes.py",
            *("tasks_runtime/%s.py" % name for name in (
                "__init__", "accounts", "agents", "batch", "calibration", "capture", "choice", "commands", "conversations",
                "dependencies", "description", "epic_context", "estimate", "events", "flow", "fmt", "general_docs",
                "gitea", "indicators", "init", "materials", "merge_check", "metrics", "model_usage", "precommit_hook",
                "remote", "rounds", "sheet", "store", "subjects", "substeps", "sync_data", "sync_worker", "tokens",
-               "tree", "work_queue"))),
+               "tree", "work_queue", "working"))),
     "fluxo-git": ("diff_runtime/", "yabook_diff.py", "yabook_worktree.py",
                   *("tasks_runtime/%s.py" % name for name in ("issue_cost", "issue_new", "issueflow", "mirror"))),
     "agentes": tuple("tasks_runtime/%s.py" % name for name in ("delivery", "front_queue", "front_runner", "fronts")),
