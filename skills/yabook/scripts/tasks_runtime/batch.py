@@ -18,14 +18,15 @@ from pathlib import Path
 
 from repo_identity import identity
 
-from . import events, tree
+from . import events, subjects, tree
 from .commands import Tasks, _append_log, _plain, parse_date, validate_task_details
 from .description import validate_title
 from .precommit_hook import find_terms
 from .sheet import manual_time
-from .store import PAPEIS, TIPOS, Conflict, atomic_write, check_tree, infer_level, promote_story_parent, now
+from .store import PAPEIS, TIPOS, TIPOS_TRABALHO, Conflict, atomic_write, check_tree, infer_level, promote_story_parent, now
 
-FIELDS = ("titulo", "demanda", "projeto", "issue", "prazo", "proximo_passo", "refs", "nivel", "pessoal", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size")
+FIELDS = ("titulo", "demanda", "projeto", "issue", "prazo", "proximo_passo", "refs", "nivel", "pessoal", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size",
+          "assunto", "assuntos_secundarios", "tipo_trabalho")
 CODED = ("demanda", "projeto", "especificacao")
 ITEM_KEYS = FIELDS + ("chave", "id", "tipo", "estado", "registro", "complemento", "pai")
 
@@ -159,6 +160,14 @@ class Capture:
         for key in ("issue", "refs"):
             if key in fields:
                 fields[key] = _list(fields[key])
+        if "assunto" in fields:
+            fields["assunto"] = subjects.resolve(self.store, fields["assunto"])
+        if "assuntos_secundarios" in fields:
+            fields["assuntos_secundarios"] = subjects.resolve_many(self.store, _list(fields["assuntos_secundarios"]))
+        if "tipo_trabalho" in fields:
+            fields["tipo_trabalho"] = _plain(fields["tipo_trabalho"])
+            if fields["tipo_trabalho"] not in TIPOS_TRABALHO:
+                raise ValueError("%s.tipo_trabalho: use %s" % (where, ", ".join(TIPOS_TRABALHO)))
         if "prazo" in fields:
             fields["prazo"] = parse_date(fields["prazo"])
         if "pessoal" in fields and not isinstance(fields["pessoal"], bool):

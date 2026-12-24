@@ -72,7 +72,7 @@ def _issue_info(ref, cache):
     key = ref.lower()
     if key not in cache:
         match = _ISSUE_REF.fullmatch(ref)
-        cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body"])
+        cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body,labels"])
                       if match else gitea.issue(ref))
     return cache[key] or {}
 
@@ -80,6 +80,25 @@ def _issue_info(ref, cache):
 def _canonical_ref(info):
     match = _ISSUE_URL.fullmatch(info.get("url") or "")
     return "%s#%s" % match.groups() if match else None
+
+
+
+def work_type(issue):
+    """Tipo de trabalho pelas etiquetas da issue: `bug` é correção e `feature`, feature; sem elas, None."""
+    labels = issue.get("labels") or []
+    names = {(item.get("name") or "").lower() for item in (_nodes(labels) if isinstance(labels, dict) else labels)}
+    return "correcao" if "bug" in names else "feature" if "feature" in names else None
+
+
+def _fill_work_type(store, task, kind):
+    """Grava o tipo só no card que não tem: a escolha da pessoa prevalece. Não conta como alteração do card."""
+    if not kind or task["data"].get("tipo_trabalho"):
+        return False
+    try:
+        store.save(dict(task["data"], tipo_trabalho=kind), task["body"], task["revision"], touch=False)
+    except (ValueError, FileNotFoundError):  # inclui Conflict: outra operação mudou a tarefa; tenta na próxima
+        return False
+    return True
 
 
 def find(store, ref, *, cache=None):
@@ -333,6 +352,8 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
     reuse = re.search(r"^YABook-Tasks-Origem:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
     parent = None if reuse or forge else issue_parent(store, owner, name, number)
     fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
+    if kind := work_type(info):
+        fields["tipo_trabalho"] = kind
     if parent:
         fields["pai"] = parent["data"]["id"]
     with store.lock():
@@ -665,7 +686,7 @@ def _latest_merged_pr(ref):
 _ISSUES_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){%s}}"""
 _PR_FIELDS = "{nodes{number url title body state createdAt mergedAt}}"
 # `bN` acha a branch `N-...` e os PRs dela, mesmo quando o PR não declara encerrar a issue.
-_ISSUE_FIELD = ("i%d:issue(number:%d){state closedByPullRequestsReferences(last:20,includeClosedPrs:true)" + _PR_FIELDS + "} "
+_ISSUE_FIELD = ("i%d:issue(number:%d){state labels(first:20){nodes{name}} closedByPullRequestsReferences(last:20,includeClosedPrs:true)" + _PR_FIELDS + "} "
                 'b%d:refs(refPrefix:"refs/heads/",query:"%d-",first:10){nodes{name associatedPullRequests(first:10)' + _PR_FIELDS + "}}")
 _ISSUES_PER_QUERY = 25
 
@@ -687,15 +708,17 @@ def _issue_facts(number, issue, refs):
         prs += own
     waiting = [pr for pr in prs if pr.get("state") == "OPEN"] if issue.get("state") == "OPEN" else []
     return dict(merged=max(merged, key=lambda pr: pr["mergedAt"], default=None),
-                open=max(waiting, key=lambda pr: pr["createdAt"], default=None), branch=branch)
+                open=max(waiting, key=lambda pr: pr["createdAt"], default=None), branch=branch,
+                tipo_trabalho=work_type(issue))
 
 
 def _gitea_facts(ref, pulls):
     """No Gitea, a branch sem PR fica com o hook: a listagem não diz se ela já foi entregue."""
     origin, repository, number = gitea.parse_issue(ref)
-    state = (gitea.issue(ref) or {}).get("state")
+    issue = gitea.issue(ref) or {}
+    state, kind = issue.get("state"), work_type(issue)
     if state == "closed":
-        return dict(merged=_latest_merged_pr(ref))
+        return dict(merged=_latest_merged_pr(ref), tipo_trabalho=kind)
     if state != "open":
         return {}
     key = origin, repository
@@ -703,7 +726,7 @@ def _gitea_facts(ref, pulls):
         pulls[key] = gitea.open_pulls(origin, repository)
     own = [pull for pull in pulls[key] if gitea.pull_of(pull, number)]
     last = max(own, key=lambda pull: pull["created_at"], default=None)
-    return dict(open=last and dict(url=last["html_url"], createdAt=last["created_at"]))
+    return dict(open=last and dict(url=last["html_url"], createdAt=last["created_at"]), tipo_trabalho=kind)
 
 
 def _facts(refs):
@@ -764,7 +787,10 @@ def _reconcile_open(store, cfg):
     chosen, reopened = _last_choices(store, roles)
     updated = False
     for task in waiting:
-        data, own = task["data"], [facts.get(identity(ref)) or {} for ref in task["data"]["issue"]]
+        own = [facts.get(identity(ref)) or {} for ref in task["data"]["issue"]]
+        if _fill_work_type(store, task, next((item["tipo_trabalho"] for item in own if item.get("tipo_trabalho")), None)):
+            task, updated = store.get(task["data"]["id"]), True
+        data = task["data"]
         step = _missed_step(task, own, roles[data["coluna"]], chosen.get(data["id"]), data["id"] in reopened)
         if not step:
             continue

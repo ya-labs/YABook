@@ -98,6 +98,24 @@ class IssueFlowTest(unittest.TestCase):
                                    "Fechada sem PR": "backlog"})
         self.assertIn("Integrado no PR #112.", self.data()["body"])
 
+    def test_issue_label_gives_the_work_type_and_the_person_prevails(self):
+        issue = lambda *names: dict(state="OPEN", labels=dict(nodes=[dict(name=name) for name in names]))
+        self.tasks.add("issue", "Da pessoa", issue=["org/app#13"], tipo_trabalho="estudo")
+        self.tasks.add("issue", "Sem etiqueta", issue=["org/app#14"])
+        before = self.data()["data"]["atualizada"]
+        answer = dict(data=dict(repository=dict(i12=issue("docs", "bug"), i13=issue("feature"), i14=issue("docs"))))
+        with patch("tasks_runtime.store.now", return_value="2999-01-01T00:00:00-03:00"), \
+                patch.object(issueflow, "_gh_json", return_value=answer):
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        kinds = {task["data"]["titulo"]: task["data"].get("tipo_trabalho") for task in self.store.list()}
+        self.assertEqual(kinds, {"Agenda": "correcao", "Da pessoa": "estudo", "Sem etiqueta": None})
+        self.assertEqual(self.data()["data"]["atualizada"], before)  # não embaralha a ordem do quadro
+        info = dict(id="I20", url="https://github.com/org/app/issues/20", title="Nova", body="", labels=[dict(name="feature")])
+        with patch.object(issueflow, "_gh_json", return_value=info), patch.object(issueflow, "issue_parent", return_value=None):
+            created = issueflow.create_from_issue(self.store, self.cfg, "org/app#20")
+        self.assertEqual(self.store.get(created)["data"]["tipo_trabalho"], "feature")
+
     def test_reconcile_leaves_reopened_tasks_with_the_person(self):
         answer = self.closed_issues(i12=("CLOSED", "2999-01-01T00:00:00Z"))
         for column in ("andamento", "backlog"):
