@@ -33,13 +33,14 @@ def _git(cwd, *args, env=None, input=None):
     return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, timeout=GIT_TIMEOUT, env=env, input=input)
 
 
-def _contents(top, tree, paths):
-    """Conteúdo de cada caminho na árvore, com um processo só para todos."""
+def _contents(top, tree, paths, filters=False):
+    """Conteúdo de cada caminho na árvore, com um processo só para todos; `filters` devolve como fica no disco."""
     paths = [path for path in paths if "\n" not in path]  # a quebra de linha separa os pedidos
     if not paths:
         return {}
     request = "".join("%s:%s\n" % (tree, path) for path in paths).encode("utf-8", "surrogateescape")
-    output, found, position = _git(top, "cat-file", "--batch", input=request).stdout, {}, 0
+    options = ["--batch", "--filters"] if filters else ["--batch"]
+    output, found, position = _git(top, "cat-file", *options, input=request).stdout, {}, 0
     for path in paths:
         end = output.find(b"\n", position)
         if end < 0:
@@ -88,6 +89,14 @@ def before_shell(cfg, root, command, state):
             state[GIT_SNAPSHOT] = snapshot
 
 
+def _windows_lines(path):
+    """O arquivo atual usa CRLF, ou não existe mais para dizer."""
+    try:
+        return b"\r\n" in path.read_bytes()
+    except OSError:
+        return True
+
+
 def after_shell(cfg, root, event, state):
     """Registra a versão anterior dos arquivos que o comando de shell mudou no repositório."""
     before = state.pop(GIT_SNAPSHOT, None)
@@ -107,7 +116,11 @@ def after_shell(cfg, root, event, state):
         return 0
     current, _ = session(cfg, root, event, state.get("diff_round"))
     # Versão anterior vem da árvore do retrato; arquivo criado não tem.
-    contents = _contents(before["top"], before["tree"], [rel for status, rel in changes if status != "A"])
+    previous = [rel for status, rel in changes if status != "A"]
+    contents = _contents(before["top"], before["tree"], previous)
+    # Com core.autocrlf, a árvore guarda LF: comparado ao arquivo em CRLF, o .patch marcaria todas as linhas.
+    windows = [rel for rel in previous if b"\r\n" not in contents.get(rel, b"") and _windows_lines(Path(before["top"]) / rel)]
+    contents.update(_contents(before["top"], before["tree"], windows, filters=True))
     pairs = []
     with tempfile.TemporaryDirectory() as folder:
         for number, (status, rel) in enumerate(changes):

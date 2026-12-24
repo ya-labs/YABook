@@ -100,6 +100,15 @@ class DiffShellTest(unittest.TestCase):
         [(folder, data)] = self.sessions()
         self.assertEqual([c["caminho"] for c in compare.changes(folder, data)], ["a.txt"])
 
+    def test_previous_version_keeps_line_endings_with_autocrlf(self):
+        self.git("config", "core.autocrlf", "true")
+        source = self.repo / "c.txt"
+        source.write_bytes(b"um\r\ndois\r\n")
+        self.run_shell("python3 gerar.py", lambda: source.write_bytes(b"um\r\ntres\r\n"))
+        [(folder, data)] = self.sessions()
+        [change] = compare.changes(folder, data)
+        self.assertNotIn("-um", compare.unified(change))  # só a linha alterada entra no .patch
+
 
 if __name__ == "__main__":
     unittest.main()
