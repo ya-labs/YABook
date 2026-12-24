@@ -410,6 +410,14 @@ class TaskStore:
                 data[key] = [data[key]]
         return data
 
+    def check_final(self, data):
+        """Valida como o `save` validaria, sem gravar: quem grava vários cards recusa tudo antes do primeiro."""
+        data = self.normalize(dict(data))
+        if data.get("coluna") not in self.column_ids("concluido"):
+            data.pop("motivo_conclusao", None)  # o `save` retira os dois ao reabrir
+            data.pop("repassada_para", None)
+        self.validate(data)
+
     def validate(self, data):
         materials.validate(data)
         substeps.validate(data.get("subetapas", []))
