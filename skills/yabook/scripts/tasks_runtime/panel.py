@@ -99,6 +99,7 @@ def build(rows):
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
     epics, epics_day = None, ""
+    undelivered = {}
     reminders, reminder_created, reminder_board = Counter(), Counter(), Counter()
     reminder_agent, findings, finding_results = Counter(), Counter(), Counter()
     agent_view = Counter()
@@ -115,8 +116,9 @@ def build(rows):
         _sum(reminder_board, day_reminders.get("quadro"))
         day_agent = day_reminders.get("agente") or {}
         _sum(reminder_agent, {"entregues": day_agent.get("entregues")})
-        if day_agent.get("sem_entrega_7_dias") is not None and (row.get("dia") or "") >= epics_day:
-            reminder_agent["sem_entrega_7_dias"] = day_agent["sem_entrega_7_dias"]  # estado: vale o dia mais recente
+        # Estado: vale o dia mais recente de cada máquina; a linha sai sem `lembretes` quando a contagem é zero.
+        current = (row.get("dia") or "", day_agent.get("sem_entrega_7_dias") or 0)
+        undelivered[row.get("maquina")] = max(undelivered.get(row.get("maquina"), current), current, key=lambda item: item[0])
         if day_agent.get("horas_ate_entrega") is not None:
             delivery_hours.append(day_agent["horas_ate_entrega"])
         day_findings = tasks.get("achados") or {}
@@ -181,7 +183,7 @@ def build(rows):
                                     concluidos_ate_2_dias=reminders["concluidos_ate_2_dias"],
                                     quadro=dict(reminder_board),
                                     agente=dict(entregues=reminder_agent["entregues"],
-                                                sem_entrega_7_dias=reminder_agent["sem_entrega_7_dias"],
+                                                sem_entrega_7_dias=sum(total for _, total in undelivered.values()),
                                                 horas_ate_entrega=_median(delivery_hours))),
                      achados=dict(registrados=findings["registrados"], triados=dict(finding_results),
                                   fichas_abertas=findings["fichas"], triados_pelo_quadro=findings["pelo_quadro"],

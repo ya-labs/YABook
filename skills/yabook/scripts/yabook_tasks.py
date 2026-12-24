@@ -1047,7 +1047,7 @@ def run(args):
     if args.command == "sheet":
         from tasks_runtime import sheet
         from tasks_runtime.commands import parse_date, today
-        day = parse_date(args.data) if args.data else today().isoformat()
+        day = parse_date(args.data, past=True) if args.data else today().isoformat()
         build = sheet.week_sheet if args.semana else sheet.day_sheet
         return build(store, day, tasks.complement)
     if args.command == "events":
@@ -1115,7 +1115,7 @@ def run(args):
         from tasks_runtime import sheet
         from tasks_runtime.commands import parse_date
         starts = {s.strip() for s in args.janelas.split(",") if s.strip()} if args.janelas else None
-        return sheet.move_windows(store, cfg.get("machine"), parse_date(args.data),
+        return sheet.move_windows(store, cfg.get("machine"), parse_date(args.data, past=True),
                                   store.resolve(args.de), store.resolve(args.para), starts)
     if args.command == "dividir-issues":
         return tasks.split_issues(args.apply)
@@ -1124,7 +1124,7 @@ def run(args):
         return estimate.compare(store)
     if args.command == "capture":
         from tasks_runtime.batch import Capture
-        batch = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        batch = json.loads(Path(args.input).read_text(encoding="utf-8-sig"))
         capture = Capture(store, cfg)
         if not args.apply:
             return dict(capture.plan(batch), politica=cfg.get("policy", "automatic"))

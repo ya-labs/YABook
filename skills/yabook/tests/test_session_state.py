@@ -208,6 +208,19 @@ class AccessErrorTest(Base):
         self.assertEqual(self.state()["recent_memory_query"]["text"], "relatório de comissão diverge")
         self.assertIn("sem_trava", [row["result"] for row in self.stats()])
 
+    def test_empty_state_file_starts_over_instead_of_stopping_every_hook(self):
+        path = hook.state_path(self.event)
+        path.parent.mkdir(parents=True)
+        path.write_text("", encoding="utf-8")
+        self.run_main(self.tool("make build"))
+        self.assertTrue(path.read_text(encoding="utf-8"), "o hook parou no estado vazio")
+        self.assertTrue(self.state()["pretool_seen"])
+
+    def test_git_missing_or_slow_does_not_stop_the_hook(self):
+        for error in (FileNotFoundError("git"), subprocess.TimeoutExpired("git", 8)):
+            with self.subTest(type(error).__name__), patch.object(hook.subprocess, "run", side_effect=error):
+                self.assertEqual(Path(hook.project(str(self.cwd))), self.cwd.resolve())
+
 
 class MergeTest(unittest.TestCase):
     def test_accumulated_values_join_and_other_values_stay_whole(self):

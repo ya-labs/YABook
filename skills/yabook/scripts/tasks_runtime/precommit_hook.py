@@ -15,7 +15,7 @@ import sys
 def load_terms(path):
     if not path or not os.path.isfile(path):
         return None
-    with open(path, encoding="utf-8") as stream:
+    with open(path, encoding="utf-8-sig") as stream:  # editores do Windows gravam o BOM antes do primeiro termo
         return [line.strip() for line in stream if line.strip() and not line.lstrip().startswith("#")]
 
 
@@ -29,13 +29,13 @@ def find_terms(text, terms):
 
 
 def _git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True).stdout
+    return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
 
 
 def staged_hits(terms, git=_git):
     hits, current = [], None
     diff = git("diff", "--cached", "-U0", "--no-color", "--diff-filter=ACMR")
-    for line in diff.splitlines():
+    for line in diff.split("\n"):  # splitlines também quebra em U+2028, e o resto da linha ficaria sem conferir
         if line.startswith("+++ "):
             current = line[6:] if line.startswith("+++ b/") else line[4:]
             for term in find_terms(current, terms):

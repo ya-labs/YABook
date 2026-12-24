@@ -142,7 +142,7 @@ def _indicator_lines(measured):
 def render_draft(repo, marker, prs, data, today, elapsed_seconds, measured=None):
     last = prs[-1] if prs else None
     end_pr = int(last["number"]) if last else marker[0]
-    end_date = last["mergedAt"][:10] if last else marker[1]
+    end_date = merge_day(last) if last else marker[1]
     end_issues = ", ".join(_issue_refs(last)) if last and _issue_refs(last) else "sem issue de fechamento detectada"
     lines = [f"# Rascunho da revisão de {today.strftime('%d/%m/%Y')}", "",
              f"Cobertura proposta: PR #{marker[0]} ({marker[1]}) até PR #{end_pr} ({end_date}).",
@@ -156,7 +156,7 @@ def render_draft(repo, marker, prs, data, today, elapsed_seconds, measured=None)
         for pr in prs:
             issues = ", ".join(f"`{ref}`" for ref in _issue_refs(pr)) or "sem issue de fechamento detectada"
             url = pr.get("url") or "https://github.com/%s/pull/%s" % (repo, pr["number"])
-            lines.append(f"- PR [#{pr['number']}]({url}) — {pr.get('title', 'sem título')} ({pr['mergedAt'][:10]}); {issues}.")
+            lines.append(f"- PR [#{pr['number']}]({url}) — {pr.get('title', 'sem título')} ({merge_day(pr)}); {issues}.")
     else:
         lines.append("- Nenhum PR integrado depois da marca anterior.")
     lines += ["", "## Métricas do período", ""]

@@ -292,6 +292,8 @@ def _validate(store, cfg, tasks, changes, columns, complements):
                                       else "%s: não foi possível confirmar no GitHub o PR da issue %s; tente de novo com rede")
                                      % (identifier, ref))
         material_fields, blobs = materials.prepare(store, cfg, current, change.get("anotacoes", []), change.get("anexos", []))
+        final = dict(current["data"], **fields, **material_fields)
+        store.check_final({key: value for key, value in final.items() if key not in unset})
         plan_tasks.append(dict(id=identifier, revision=current["revision"], campos=dict(fields, **material_fields),
                                unset=sorted(set(unset)), registro=note or None, arquivar=reason, blobs=blobs,
                                renomeados=subjects.renames(current["data"], change.get("anexos", []))))

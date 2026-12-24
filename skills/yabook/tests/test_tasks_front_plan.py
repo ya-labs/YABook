@@ -135,6 +135,8 @@ class FrontPlanTest(unittest.TestCase):
             self.assertEqual(front_plan.parse_moment(text, today).isoformat()[:16], expected)
         with self.assertRaisesRegex(ValueError, "Horário inválido"):
             front_plan.parse_moment("ontem")
+        january = front_plan.datetime(2027, 1, 2, 10, tzinfo=front_plan.SAO_PAULO)
+        self.assertEqual(front_plan.parse_moment("31/12 21:53", january).isoformat()[:16], "2026-12-31T21:53")
 
     # Páginas
     def test_one_request_writes_plan_cards_page_and_draft(self):

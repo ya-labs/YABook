@@ -90,11 +90,14 @@ class Capture:
                 raise ValueError(where + ": " + str(error)) from error
             if not entry.get("data"):
                 raise ValueError(where + ": informe o dia; horas passadas exigem data explícita")
-            hours.append(dict(tarefa=target, data=parse_date(entry["data"]), obs=_text(entry.get("obs")), **duration))
+            hours.append(dict(tarefa=target, data=parse_date(entry["data"], past=True), obs=_text(entry.get("obs")), **duration))
         if any(o.get("complemento") for o in ops) and not self.cfg.get("confidential"):
             raise ValueError("Complemento sem base confidencial nesta máquina; omita `complemento` ou configure a base")
         current = {t["data"]["id"]: t["data"] for t in self.store.list()}
         finals = [o["dados"] if o["acao"] == "criar" else dict(current.get(o["id"], {}), **o.get("mudancas", {})) for o in ops]
+        for op, final in zip(ops, finals):
+            if op["acao"] != "sem-alteracao":
+                self.store.check_final(final)
         warnings = [w for w in (tree.mixed_code_warning(d) for d in finals) if w]
         result = dict(operacoes=ops, avisos=warnings, perguntas=plan_questions, ativa=active, horas=hours)
         result["approval_hash"] = self._hash(batch, ops)
@@ -270,6 +273,10 @@ class Capture:
         ref = str(ref)
         if ref in keys:
             return keys[ref]
+        try:
+            ref = self.store.resolve(ref)  # @n vira o id; gravado cru, horas e perguntas ficariam sem card
+        except KeyError:
+            pass
         if self.store.exists(ref):
             return ref
         raise ValueError("%s: referência desconhecida %r; use a chave de um item ou o id de uma tarefa" % (where, ref))

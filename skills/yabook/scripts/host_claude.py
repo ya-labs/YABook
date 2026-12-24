@@ -136,10 +136,13 @@ def sync_claude(source, installed, home, apply=False, runner=run_claude):
     except OSError as error:
         report["estilos"] = dict(erro=str(error)[-200:])
     # Registro no Claude Code pelos comandos oficiais; sem o executável, vale na próxima sessão.
+    pending = root / ".registro-pendente"  # o registro que falhou é refeito na próxima sincronização
     try:
-        if created or fresh:
+        if created or fresh or pending.exists():
+            pending.touch()
             runner(["marketplace", "add", str(root)])
             runner(["install", SELECTOR, "--scope", "user"])
+            pending.unlink()
             report["registration"] = "installed"
         elif report["status"] != "synchronized":
             runner(["marketplace", "update", MARKETPLACE])

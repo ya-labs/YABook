@@ -194,6 +194,13 @@ class TaskMaterialsTest(unittest.TestCase):
         self.edit(anexos=[dict(acao="editar", id=renamed["id"], base64=base64.b64encode(b"novo").decode())])
         self.assertNotEqual(self.attachments()[0]["alterado_em"], "2020-01-01T12:00:00-03:00")
 
+    def test_deleted_attachment_can_be_added_again_in_the_same_save(self):
+        self.edit(anexos=[self.upload("nota.md", b"texto")])
+        key = self.store.get(self.task)["data"]["anexos"][0]["id"]
+        self.edit(anexos=[dict(acao="excluir", id=key), self.upload("nota.md", b"texto")])
+        self.assertEqual([item["id"] for item in self.store.get(self.task)["data"]["anexos"]], [key])
+        self.assertEqual(materials.read_attachment(self.store, self.cfg, self.task, key)[1], b"texto")
+
     def test_invalid_edit_changes_nothing(self):
         self.edit(anexos=[self.upload("roteiro.md", b"# Passos"), self.upload("Lista.csv", b"x", local=True)])
         shared, local = self.attachments()

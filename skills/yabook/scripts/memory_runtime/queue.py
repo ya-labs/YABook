@@ -43,9 +43,11 @@ def enqueue(root, payload, actor, config_path, workspace):
     item["digest"] = digest(item)
     name = item["queued_at"].replace(":", "").replace("+", "_") + "-" + item["digest"][:12] + ".json"
     path = directory / name
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    temporary = path.with_suffix(".tmp")  # o hook só lê *.json: nunca vê o lote pela metade
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         json.dump(item, stream, ensure_ascii=False)
+    os.replace(temporary, path)
     return path
 
 
@@ -55,6 +57,24 @@ def _locked(directory):
     with open(directory / ".lock", "a", encoding="utf-8") as stream:
         with file_lock(stream):
             yield
+
+
+def _blocked(vault):
+    """Motivo pelo qual a base não aceita gravação agora; vale para qualquer lote, então eles esperam."""
+    from .gitstore import clean, pending_automatic
+    with vault.lock():  # sob a trava, uma transação aberta é mesmo interrompida, e não de outro processo
+        if (vault.local / "transaction.json").exists():
+            return "Transação interrompida na base de memória; execute recover"
+        try:
+            clean(vault, (pending_automatic(vault) or {}).get("paths", ()))
+        except ValueError as error:
+            return str(error)
+    return None
+
+
+def _log(directory, outcome):
+    with open(directory / "results.jsonl", "a", encoding="utf-8") as log:
+        log.write(json.dumps(outcome, ensure_ascii=False) + "\n")
 
 
 def apply_queue(config_path):
@@ -75,7 +95,16 @@ def apply_queue(config_path):
     if (vault.local / "publication.json").exists() and not pending_automatic(vault):
         return results  # envio já commitado em andamento: os lotes esperam na fila, sem falhar
     with _locked(directory):
-        for path in sorted(directory.glob("*.json")):
+        waiting = sorted(directory.glob("*.json"))
+        reason = _blocked(vault) if waiting else None
+        if reason:
+            notice = dict(file=None, workspace=None, status="failed", topic="fila de aprendizado",
+                          error=(reason + ". Os lotes continuam na fila.")[:300])
+            log = directory / "results.jsonl"
+            if not log.is_file() or json.dumps(notice, ensure_ascii=False) not in log.read_text(encoding="utf-8").splitlines():
+                _log(directory, notice)  # um aviso por início de sessão, e não um por ferramenta
+            return results
+        for path in waiting:
             outcome = dict(file=path.name)
             try:
                 _private(path)
@@ -92,8 +121,9 @@ def apply_queue(config_path):
                                      item["workspace"], queue=False, publish=False))
             except Exception as error:  # Falha fica registrada e é avisada no início da sessão.
                 outcome.update(status="failed", error=str(error)[:300])
-            with open(directory / "results.jsonl", "a", encoding="utf-8") as log:
-                log.write(json.dumps(outcome, ensure_ascii=False) + "\n")
+            if outcome.get("status") == "sandbox_read_only":
+                break  # este processo também não grava na base: o lote espera um que grave
+            _log(directory, outcome)
             path.unlink(missing_ok=True)
             results.append(outcome)
     return results
@@ -105,11 +135,13 @@ def pending_notices(workspace=None):
     if not log.is_file():
         return []
     _private(queue_dir())
-    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
-    relevant = [e for e in entries if e.get("status") in ("failed", "pending_review", "similar_found")]
-    mine = [e for e in relevant if workspace is None or e.get("workspace") in (None, str(workspace))]
-    rest = [e for e in relevant if e not in mine]
     with _locked(queue_dir()):
+        if not log.is_file():
+            return []  # outra sessão leu os avisos enquanto esta esperava
+        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        relevant = [e for e in entries if e.get("status") in ("failed", "pending_review", "similar_found")]
+        mine = [e for e in relevant if workspace is None or e.get("workspace") in (None, str(workspace))]
+        rest = [e for e in relevant if e not in mine]
         if rest:
             log.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rest), encoding="utf-8")
         else:

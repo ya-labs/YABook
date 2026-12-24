@@ -35,6 +35,36 @@ class GoTest(unittest.TestCase):
                 os.environ, {"CODEX_HOME": "", "CLAUDECODE": "", "CLAUDE_PLUGIN_ROOT": "plugin-root"}):
             self.assertEqual(hook.host(), "codex")
 
+    def test_claude_plugin_path_wins_over_global_codex_home(self):
+        location = r"C:\Users\agent\.claude\plugins\cache\yabook-local\yabook\1\skills\yabook\scripts\yabook_hook.py"
+        with patch.object(hook, "__file__", location), patch.dict(
+                os.environ, {"CODEX_HOME": r"C:\Users\agent\.codex", "CLAUDECODE": "1"}):
+            self.assertEqual(hook.host(), "claude")
+
+    def test_merge_in_another_repository_is_not_read_as_a_local_pr(self):
+        from tasks_runtime import capture
+        for command in ("gh pr merge 12 --squash -R outro/repo", "gh pr merge https://github.com/outro/repo/pull/12"):
+            with self.subTest(command), patch.object(hook, "config", return_value=dict(tasks=dict(dir="x"))), \
+                    patch.object(capture, "open_store", return_value=(object(), {})), \
+                    patch.object(hook, "spawn_background") as spawn:
+                hook.tasks_issue_flow(dict(self.event, tool_name="Bash", tool_input=dict(command=command)), "s1")
+            for call in spawn.call_args_list:  # ou não consulta, ou consulta o repositório certo
+                self.assertIn("outro/repo", " ".join(map(str, call.args[0])))
+
+    def test_other_repository_reads_only_the_merge_target(self):
+        from tasks_runtime import issueflow
+        cases = {
+            'gh pr merge 5 --squash --body "Relacionado a https://github.com/outro/repo/pull/3"': False,
+            "gh pr merge https://github.com/Dono/Projeto/pull/5": False,
+            "gh pr merge 5 --repo https://github.com/dono/projeto": False,
+            "gh pr merge 5 --repo https://github.com/outro/repo": True,
+            "gh pr merge 5 -R github.com/outro/repo": True,
+        }
+        with patch.object(issueflow, "repo_of", return_value="dono/projeto"):
+            for command, expected in cases.items():
+                with self.subTest(command):
+                    self.assertEqual(hook.other_repository(command, hook.PR_MERGE.search(command), "."), expected)
+
     def test_next_step_is_the_last_one_in_the_answer(self):
         text = "Feito.\n\n**Próxima etapa:** antiga\n\nMais texto.\n\n**Próxima etapa:** `do dev ship 605`\n"
         self.assertEqual(hook.next_step(text), "`do dev ship 605`")

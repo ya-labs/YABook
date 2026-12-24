@@ -1,9 +1,12 @@
+import contextlib
+import datetime
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import yabook_hook as hook
-from tasks_runtime import commands, flow, issueflow, sync_data, sync_worker
+from tasks_runtime import agents, calibration, commands, events, flow, issueflow, reminders, remote, sync_data, sync_worker
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, atomic_write, scaffold
 from test_tasks_store import GIT_ENV
@@ -40,6 +43,38 @@ class SyncWorkerTest(unittest.TestCase):
         self.assertEqual(seen, ["sincronizando", "sincronizando"])
         sleep.assert_any_call(sync_worker.RETRY_DELAYS[0])
         self.assertEqual(sync_worker.status(self.store), "sincronizado")
+
+    def test_file_in_use_does_not_leave_the_worker_stuck_as_syncing(self):
+        real, denied = os.replace, []
+
+        def replace(source, target):
+            if Path(target).name == sync_worker.RESULT and "sincronizado" in Path(source).read_text(encoding="utf-8") \
+                    and not denied:
+                denied.append(target)
+                raise PermissionError(13, "Acesso negado")
+            real(source, target)
+
+        with patch.object(sync_worker, "sync"), patch.object(sync_worker.time, "sleep"), \
+                patch("tasks_runtime.store.os.replace", replace):
+            sync_worker.work(self.store, "owner/tasks")
+        self.assertEqual(sync_worker.status(self.store), "sincronizado")
+
+    def test_simultaneous_events_get_different_ids(self):
+        real, together = events._new_id, threading.Barrier(2)
+
+        def new_id(*args):
+            value = real(*args)
+            with contextlib.suppress(threading.BrokenBarrierError):  # com trava, o segundo só chega depois
+                together.wait(0.3)
+            return value
+
+        with patch.object(events, "_new_id", new_id):
+            writers = [threading.Thread(target=events.record, args=(self.root, "casa", "quadro", "x")) for _ in range(2)]
+            for writer in writers:
+                writer.start()
+            for writer in writers:
+                writer.join(10)
+        self.assertEqual(len({row["id"] for row in events.read_all(self.root)}), 2)
 
     def test_conflict_waits_for_new_request(self):
         with patch.object(sync_worker, "sync", side_effect=sync_worker.SyncConflict("conflito")) as sync:
@@ -296,3 +331,109 @@ class TwoMachinesTest(unittest.TestCase):
         self.assertEqual(self.reconcile(self.home), (False, True, True))  # o card já chegou concluído
         self.assertEqual(self.card(self.home), self.card(self.work))
         self.assertEqual(self.git(self.home, "status", "--porcelain", "-b").strip(), "## main...origin/main")
+
+    def write_during_sync(self, write):
+        """Outro processo grava no meio da sincronização; com trava, a gravação espera ela terminar."""
+        writer = threading.Thread(target=write)
+        writer.start()
+        self.addCleanup(writer.join, 10)
+        writer.join(0.3)
+        return writer
+
+    def test_reminder_created_during_the_join_is_kept(self):
+        reminders.create(self.home, "casa", "Antigo", "maquina:casa")
+        self.sync(self.home)
+        self.tasks(self.work).edit(self.CARD, append="Do trabalho.")
+        self.sync(self.work)
+        self.tasks(self.home).edit(self.CARD, append="De casa.")
+        real, writers = sync_data.merge_conflicts, []
+
+        def merge(root, git):
+            result = real(root, git)
+            if not writers:
+                writers.append(self.write_during_sync(
+                    lambda: reminders.create(self.home, "casa", "Novo", "maquina:casa")))
+            return result
+
+        with patch.object(sync_data, "merge_conflicts", merge), contextlib.suppress(commands.SyncConflict):
+            self.sync(self.home)
+        writers[0].join(10)
+        self.assertEqual(sorted(item["texto"] for item in reminders.pending(self.home)), ["Antigo", "Novo"])
+
+    def test_event_recorded_before_the_rebase_does_not_ask_for_review(self):
+        events.record(self.home, "casa", "agente", "antigo")
+        self.sync(self.home)
+        self.tasks(self.work).edit(self.CARD, append="Do trabalho.")
+        self.sync(self.work)
+        real, writers = remote.git, []
+
+        def git(root, *args, **options):
+            result = real(root, *args, **options)
+            if args[:1] == ("fetch",):
+                writers.append(self.write_during_sync(lambda: events.record(self.home, "casa", "agente", "novo")))
+            return result
+
+        atomic_write(self.home / "local" / sync_worker.REQUEST, "pedido")
+        with patch.object(remote, "git", git), patch.object(sync_worker.time, "sleep"):
+            sync_worker.work(TaskStore(self.home), "org/tarefas")
+        writers[0].join(10)
+        self.assertEqual(sync_worker.status(TaskStore(self.home)), "sincronizado")
+        self.assertIn("novo", [row["acao"] for row in events.read_all(self.home)])
+
+    def test_write_without_the_lock_during_the_sync_is_retried(self):
+        """O hook grava sem a trava quando a rede passa de 8 s; a pasta suja não é conflito para a pessoa."""
+        events.record(self.home, "casa", "agente", "antigo")
+        self.sync(self.home)
+        self.tasks(self.work).edit(self.CARD, append="Do trabalho.")
+        self.sync(self.work)
+        real, written = remote.git, []
+
+        def git(root, *args, **options):
+            result = real(root, *args, **options)
+            if args[:1] == ("fetch",) and not written:
+                written.append(events.record(self.home, "casa", "agente", "novo"))  # mesma thread: a trava é reentrante
+            return result
+
+        atomic_write(self.home / "local" / sync_worker.REQUEST, "pedido")
+        with patch.object(remote, "git", git), patch.object(sync_worker.time, "sleep"):
+            sync_worker.work(TaskStore(self.home), "org/tarefas")
+        self.assertEqual(sync_worker.status(TaskStore(self.home)), "sincronizado")
+        self.assertIn("novo", [row["acao"] for row in events.read_all(self.home)])
+
+    def test_agent_used_on_both_machines_is_joined(self):
+        agents.create(TaskStore(self.home), "claude", "casa", "c1", self.CARD)
+        self.sync(self.home)
+        self.sync(self.work)
+        agents.bind(TaskStore(self.work), "$1", "codex", "trabalho", "c2")
+        self.sync(self.work)
+        later = datetime.datetime.now().astimezone() + datetime.timedelta(minutes=5)
+        agents.ensure(TaskStore(self.home), "claude", "casa", "c1", self.CARD, later)
+        self.sync(self.home)
+        chats = {chat["conversa"]: chat["ultimo"] for chat in agents.get(TaskStore(self.home), 1)["chats"]}
+        self.assertEqual(sorted(chats), ["c1", "c2"])
+        self.assertEqual(chats["c1"], later.isoformat(timespec="seconds"))
+
+    def test_size_rules_calculated_on_both_machines_are_joined(self):
+        for root, median in ((self.work, 60), (self.home, 75)):
+            rule = {"3": dict(sugerido=2, mediana_min=median, amostra=10, dentro=1)}
+            with patch.object(calibration, "by_size", return_value=rule):
+                calibration.size_rules(TaskStore(root), rows=[])
+            self.sync(root)
+        saved = json.loads((self.home / "calibracao" / "por-size" / "regras.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(item["regras"]["3"]["mediana_min"] for item in saved["historico"] if item["regras"]), [60, 75])
+
+    def test_flow_received_during_the_query_is_kept(self):
+        page, today = dict(nodes=[], pageInfo=dict(hasNextPage=False)), datetime.date.today().isoformat()
+
+        def query(text, **variables):  # enquanto a rede responde, a sincronização traz o retrato da outra máquina
+            received = flow.load(self.home)
+            received["repos"]["org/outro"] = dict(consultado=today, prs=[], diretos=[dict(oid="z", data=today)])
+            atomic_write(self.home / "metricas" / "fluxo.json", json.dumps(received))
+            if "history" in text:
+                return dict(repository=dict(nameWithOwner="org/app", defaultBranchRef=dict(target=dict(history=page))))
+            return dict(search=page)
+
+        flow.refresh(TaskStore(self.home), query=query)
+        repos = flow.load(self.home)["repos"]
+        self.assertIn("org/outro", repos)
+        self.assertEqual(repos["org/app"]["consultado"], today)

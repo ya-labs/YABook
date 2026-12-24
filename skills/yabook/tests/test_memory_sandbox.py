@@ -108,6 +108,54 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(len(pending_notices()), 2)
         self.assertFalse(other.exists())
 
+    def test_batch_waits_in_queue_while_base_needs_recovery(self):
+        from memory_runtime.queue import apply_queue, enqueue
+        vault, config, payload = self.read_only_setup()
+        other = json.loads(json.dumps(payload["changes"]))
+        other[0]["id"] = "R0"
+        other[0]["value"].update(title="Outro assunto", content="outro", triggers=["tela em branco"])
+        write_json(vault.local / "transaction.json", vault.prepare(other, payload["assessment"], "test"))
+        enqueue(vault.root, payload, "test", config, self.root)
+        apply_queue(config)
+        self.assertEqual(len(list((self.root / "queue").glob("*.json"))), 1)
+        vault.recover()
+        self.assertEqual([r["status"] for r in apply_queue(config)], ["memory_updated"])
+        self.assertEqual(list((self.root / "queue").glob("*.json")), [])
+
+    def test_hook_never_sees_half_written_batch(self):
+        from memory_runtime import queue
+        vault, config, payload = self.read_only_setup()
+        dump, seen = json.dump, []
+
+        def slow(value, stream, **options):
+            stream.write("{"); stream.flush()
+            seen.extend(path.name for path in (self.root / "queue").glob("*.json"))  # o que o hook leria agora
+            stream.seek(0); stream.truncate()
+            dump(value, stream, **options)
+
+        with patch("json.dump", slow):
+            queue.enqueue(vault.root, payload, "test", config, self.root)
+        self.assertEqual(seen, [])
+        self.assertEqual([r["status"] for r in queue.apply_queue(config)], ["memory_updated"])
+
+    def test_notice_written_while_reading_is_not_lost(self):
+        from memory_runtime import queue
+        directory = self.root / "queue"; directory.mkdir(mode=0o700)
+        log, locked = directory / "results.jsonl", queue._locked
+        line = lambda name: json.dumps(dict(file=name, status="failed", workspace=None)) + "\n"
+        log.write_text(line("antigo"), encoding="utf-8")
+
+        @contextlib.contextmanager
+        def after_other_hook(folder):  # outro hook conclui um lote enquanto este espera a trava
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(line("novo"))
+            with locked(folder):
+                yield
+
+        with patch.object(queue, "_locked", after_other_hook):
+            notices = queue.pending_notices()
+        self.assertEqual([n["file"] for n in notices + queue.pending_notices()], ["antigo", "novo"])
+
     def test_invalid_batch_is_rejected_before_queue_and_notices_stay_per_project(self):
         from memory_runtime.queue import apply_queue, enqueue, pending_notices
         vault, config, payload = self.read_only_setup()

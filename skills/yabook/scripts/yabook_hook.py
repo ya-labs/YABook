@@ -58,12 +58,21 @@ def config():
 
 
 def git(cwd, *args):
-    result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=8, encoding="utf-8", errors="replace")
+    try:
+        result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=8, encoding="utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def project(cwd):
-    return git(cwd, "rev-parse", "--show-toplevel") or str(Path(cwd).resolve())
+    found = git(cwd, "rev-parse", "--show-toplevel")
+    if found:
+        return found
+    folder = Path(cwd).resolve()
+    # Git ausente ou lento: a mesma raiz que ele daria, senão o estado da sessão recomeçaria como outro projeto.
+    top = next((parent for parent in (folder, *folder.parents) if (parent / ".git").exists()), None)
+    return top.as_posix() if top else str(folder)
 
 
 def state_path(event):
@@ -127,9 +136,14 @@ def host(event=None):
     if event and event.get("agent"):
         return event["agent"]
     location = str(Path(__file__).resolve()).replace("\\", "/").casefold()
-    if "/.codex/" in location or os.environ.get("CODEX_HOME"):
+    if "/.codex/" in location:
         return "codex"
-    if "/.claude/" in location or os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_PLUGIN_ROOT"):
+    # O caminho vale mais que CODEX_HOME, que a pessoa pode ter definido para o sistema todo.
+    if "/.claude/" in location or "/claude-marketplace/" in location:
+        return "claude"
+    if os.environ.get("CODEX_HOME"):
+        return "codex"
+    if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_PLUGIN_ROOT"):
         return "claude"
     return "unknown"
 
@@ -775,6 +789,15 @@ PR_URL = re.compile(r"https?://[^/\s]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls?/\d
 AUTO_MERGE_WAIT = 1800  # segundos que o segundo plano espera os checks de um `gh pr merge --auto`
 
 
+def other_repository(command, merge, cwd):
+    """`gh pr merge` com -R, --repo ou URL de outro repositório: o número não é de um PR da pasta atual."""
+    from tasks_runtime.issueflow import repo_of
+    arguments = re.match(r"[^;&|\n]*", command[merge.start():]).group(0)
+    named = (re.search(r"https?://[^/\s]+/([\w.-]+/[\w.-]+)/pull/", merge.group(0))  # e não um link citado no --body
+             or re.search(r"\s(?:-R|--repo)[\s=]*[\"']?(?:https?://)?(?:[\w.-]+/)?([\w.-]+/[\w.-]+)", arguments))
+    return bool(named and arguments.startswith("gh") and named.group(1).lower() != (repo_of(cwd) or "").lower())
+
+
 def shell_path(value, base=None, windows=None):
     """Caminho de comando shell como pasta local; no Windows converte `/c/...` do Git Bash para `C:/...`."""
     value = os.path.expanduser(value.strip("\"'"))
@@ -1064,8 +1087,8 @@ def tasks_issue_flow(event, session):
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
                                   "--tasks-source", "hook_issue_create"])
         merge = PR_MERGE.search(command)
-        if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede
-            cwd = folder_of(PR_MERGE)
+        if merge and not other_repository(command, merge, folder_of(PR_MERGE)):
+            cwd = folder_of(PR_MERGE)  # consulta o GitHub em segundo plano: o turno não espera a rede
             script = Path(__file__).with_name("yabook_tasks.py")
             spawn_background([sys.executable, str(script), "--config", str(config_path()), "issue", "--pr", merge.group(1),
                               "--repo-dir", cwd]

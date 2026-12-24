@@ -9,6 +9,8 @@ import json
 import time
 from pathlib import Path
 
+from .core import write_json
+
 NEUTRAL = 0.5
 MARKS = ("util", "errado", "desatualizado")
 LOW_MARKS = ("errado", "desatualizado")
@@ -87,14 +89,18 @@ def mark(vault, identifier, kind):
     """Marca o retorno da pessoa ou do agente sobre um registro; `limpar` remove a marca."""
     if kind not in MARKS + ("limpar",):
         raise ValueError("Marca inválida: use " + ", ".join(MARKS + ("limpar",)))
+    path = Path(vault.local) / FILE
     current = marks(vault)
+    if not current and path.exists():
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as error:  # regravar apagaria as outras marcas
+            raise ValueError("Marcas ilegíveis em " + str(path) + "; corrija ou apague o arquivo") from error
     if kind == "limpar":
         current.pop(identifier, None)
     else:
         current[identifier] = dict(marca=kind, ts=time.strftime("%Y-%m-%dT%H:%M:%S"))
-    path = Path(vault.local) / FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(path, current)
     return dict(id=identifier, marca=None if kind == "limpar" else kind)
 
 

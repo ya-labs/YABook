@@ -50,6 +50,17 @@ class CasesTest(unittest.TestCase):
             cases.add_candidate(self.vault.root, "outra", "R-sumiu", "retrieve")
             cases.approve(self.vault, [cases.listing(self.vault.root)["candidatos"][0]["id"]], publish=lambda *a: {})
 
+    def test_damaged_case_set_is_not_replaced(self):
+        self.run_learning()
+        path = self.vault.root / cases.CASES
+        path.parent.mkdir(parents=True)
+        path.write_text('[{"prompt": "antigo", "esperados": ["R-sync"]}', encoding="utf-8")  # gravação interrompida
+        key = cases.add_candidate(self.vault.root, "pergunta nova", "R-sync", "retrieve")
+        with self.assertRaises(ValueError):
+            cases.approve(self.vault, [key], publish=lambda *a: {})
+        self.assertIn("antigo", path.read_text(encoding="utf-8"))
+        self.assertEqual([row["id"] for row in cases.listing(self.vault.root)["candidatos"]], [key])
+
     def test_hook_harvests_retrieve(self):
         sessions = self.root / "sessions"
         env = patch.dict(os.environ, YABOOK_CONFIG=str(self.cfg), YABOOK_STATE=str(sessions), YABOOK_QUEUE=str(self.root / "q"))

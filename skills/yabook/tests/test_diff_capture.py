@@ -2,8 +2,10 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -243,8 +245,9 @@ class DiffCaptureTest(unittest.TestCase):
         installed = True
         result = run_open()
         self.assertEqual(result["editor"]["modo"], "extensao")
-        url = calls[-1][-1]
-        self.assertEqual(calls[-1][1], "--open-url")
+        opened = calls[-1].replace('"', "").split() if isinstance(calls[-1], str) else calls[-1]
+        url = opened[-1]
+        self.assertEqual(opened[1], "--open-url")
         self.assertTrue(url.startswith("vscode://yalabs.yabook/diff?manifest="))
         self.assertTrue(Path(result["patch"]).exists())
 
@@ -258,6 +261,59 @@ class DiffCaptureTest(unittest.TestCase):
                 patch.object(yabook_diff.shutil, "which", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
             yabook_diff.main(["open", "--json"])
         self.assertEqual(json.loads(out.getvalue())["editor"]["modo"], "nenhum")
+
+    def test_simultaneous_hooks_keep_every_file(self):
+        """Subagentes compartilham a sessão: cada hook lê e grava o mesmo manifesto."""
+        files = [self.root / name for name in ("a.txt", "b.txt", "c.txt")]
+        for path in files:
+            path.write_text(path.name, encoding="utf-8")
+        start, copy, errors = threading.Barrier(len(files)), store.shutil.copy2, []
+
+        def slow_copy(*args):
+            time.sleep(0.1)  # intervalo entre ler e gravar o manifesto
+            return copy(*args)
+
+        def record(path):
+            current = store.Session(self.home / "diffs", self.root, "s1")
+            start.wait(10)
+            try:
+                current.record(path, path)
+                current.record_round(dict(chave="1"), path, path)
+            except OSError as error:
+                errors.append(error)
+
+        with patch.object(store.shutil, "copy2", slow_copy):
+            threads = [threading.Thread(target=record, args=(path,)) for path in files]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        [(_, data)] = store.sessions(self.home / "diffs", self.root)
+        self.assertEqual(sorted(i["caminho"] for i in data["arquivos"]), ["a.txt", "b.txt", "c.txt"])
+        self.assertEqual(sorted(i["caminho"] for r in data["rodadas"] for i in r["arquivos"]), ["a.txt", "b.txt", "c.txt"])
+        self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.name == "nt", "o `code` só é um .cmd no Windows")
+    def test_windows_code_command_receives_the_whole_url(self):
+        folder = self.home / "VS Code"; folder.mkdir()
+        code = folder / "code.cmd"
+        code.write_text('@echo off\nif "%~1"=="--list-extensions" (echo yalabs.yabook& exit /b)\n>"%~dp0recebido.txt" echo %*\n',
+                        encoding="utf-8")
+        with patch.dict(os.environ, YABOOK_CODE=str(code)):
+            yabook_diff.open_in_editor(self.home, [], True, "rodada-2")
+        received = (folder / "recebido.txt").read_text(encoding="utf-8")
+        self.assertIn("visao=rodada-2", received)
+        self.assertIn("explicar=1", received)
+
+    def test_project_folder_with_accent_without_utf8_mode(self):
+        """Python 3.10 a 3.14 no Windows lê a saída do Git na página de código do sistema."""
+        root = self.home / "ação"; root.mkdir()
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        code = "import sys, yabook_diff; sys.stdout.buffer.write(yabook_diff.project_root(sys.argv[1]).encode('utf-8'))"
+        scripts = Path(yabook_diff.__file__).parent
+        found = subprocess.run([sys.executable, "-X", "utf8=0", "-c", code, str(root)], check=True, capture_output=True,
+                               env=dict(os.environ, PYTHONPATH=str(scripts), PYTHONUTF8="0")).stdout.decode("utf-8")
+        self.assertEqual(Path(found).name, "ação")
 
 
 if __name__ == "__main__":

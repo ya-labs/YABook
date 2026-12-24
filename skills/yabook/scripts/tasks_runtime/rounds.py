@@ -60,7 +60,7 @@ def _lines(path, tail=TAIL_BYTES):
             data = handle.read().decode("utf-8", errors="replace")
     except OSError:
         return []
-    rows = data.splitlines()
+    rows = data.split("\n")  # splitlines quebraria a mensagem em U+2028
     return rows[1:] if tail is not None and size > tail else rows  # A primeira linha pode ter sido cortada.
 
 
@@ -382,7 +382,7 @@ def chats(store, now=None, hours=12, *, machine=None):
     root = Path(store.root)
     found = {}
     for path in (root / "rodadas").glob("*/*.jsonl"):
-        for item in (_records(path, 8192)[-3:] if hours else _records(path, None)):
+        for item in _records(path, 8192 if hours else None):
             if machine is not None and (item.get("maquina") or path.stem) != machine:
                 continue
             moment = _moment(item["ts"])

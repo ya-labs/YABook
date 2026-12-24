@@ -504,14 +504,21 @@ _CLOSES = re.compile(r"(?i)\bcloses:?\s+#([1-9][0-9]*)\b")
 
 
 def _closing_refs(repo, number):
-    """(issues encerradas, sabe), em que `sabe` diz que o GitHub respondeu e o PR é da branch padrão."""
-    """Issues que o GitHub encerra com o PR. Fora da branch padrão, o merge não encerra nenhuma."""
+    """(issues encerradas, sabe), em que `sabe` diz que o GitHub respondeu e o PR é da branch padrão.
+
+    Fora da branch padrão, o merge não encerra nenhuma. Sem resposta do GitHub, as issues são None."""
     owner, name = repo.split("/")
-    result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSING_ISSUES_QUERY,
-                       "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=%s" % number], timeout=20) or {}
-    repository = (result.get("data") or {}).get("repository") or {}
-    pull = repository.get("pullRequest") or {}
-    if not pull or pull.get("baseRefName") != (repository.get("defaultBranchRef") or {}).get("name"):
+    for wait in (2, 5, 0):  # fora da branch padrão a conciliação não acha o PR: uma falha da rede perderia o merge
+        result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSING_ISSUES_QUERY,
+                           "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=%s" % number], timeout=20, partial=True)
+        repository = ((result or {}).get("data") or {}).get("repository") or {}
+        pull = repository.get("pullRequest") or {}
+        if pull:
+            break
+        time.sleep(wait)
+    else:
+        return None, False
+    if pull.get("baseRefName") != (repository.get("defaultBranchRef") or {}).get("name"):
         return [], False
     return ["%s#%d" % (item["repository"]["nameWithOwner"], item["number"])
             for item in (pull.get("closingIssuesReferences") or {}).get("nodes") or [] if item], True
@@ -550,7 +557,7 @@ def merged_pr(cwd, number):
             return (refs, _report_from_pr(report), partial) if refs and report["url"] and report["title"] else None
     try:
         result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,url,number,title,body"],
-                                cwd=str(cwd), capture_output=True, text=True, timeout=20)
+                                cwd=str(cwd), capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode:
@@ -559,6 +566,8 @@ def merged_pr(cwd, number):
     if info.get("state") != "MERGED":
         return None
     closed, known = _closing_refs(repo_of(cwd), info["number"])
+    if closed is None:  # pode ser entrega parcial; na branch padrão, a conciliação decide quando a rede voltar
+        return None
     branch_ref = ref_from_branch(cwd, info.get("headRefName"))
     refs = _branch_first(closed, branch_ref)
     partial = bool(known and branch_ref and not closed and _issue_state(branch_ref) != "CLOSED")
@@ -590,7 +599,7 @@ def _register_partial(store, cfg, ref, pr):
 def opened_pr(store, cfg, url):
     """PR aberto: leva para validação o card de cada issue que ele vai encerrar, além do da branch."""
     if match := _PR_URL.fullmatch(url):
-        refs = _closing_refs(match[1], int(match[2]))[0]
+        refs = _closing_refs(match[1], int(match[2]))[0] or []
     elif match := _GITEA_PR_URL.fullmatch(url):
         info = gitea.request(match[1], f"/repos/{match[2]}/pulls/{match[3]}") or {}
         refs = [f"{match[1]}/{match[2]}/issues/{issue}" for line in _CLOSES_LINE.findall(info.get("body") or "")
@@ -618,7 +627,7 @@ def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, s
         wait -= WAIT_STEP
         merged = merged_pr(cwd, number)
     if not merged:
-        return dict(id=None, motivo="PR não integrado ou sem issue vinculada")
+        return dict(id=None, motivo="PR não integrado, sem issue vinculada ou sem resposta do GitHub; se já foi integrado, rode de novo")
     refs, report, partial = merged
     if partial:
         return _register_partial(store, cfg, refs[0], "#%s" % number)
@@ -834,6 +843,7 @@ def _instant(value):
 def reconcile_merges(store, cfg):
     """Conclui tarefas cujo PR vinculado já fechou a issue, quando o aviso do merge não chegou."""
     updated = _reconcile_open(store, cfg)
+    chosen, reopened = _last_choices(store, {column["id"]: column["papel"] for column in store.columns()})
     cards = store.list()
     index = tree.index_of(cards)
     for task in cards:
@@ -843,13 +853,15 @@ def reconcile_merges(store, cfg):
             continue
         for ref in data.get("issue", []):
             info = _latest_merged_pr(ref)
-            if not info:
+            if not info or _keep_reason(store, task, "#%s" % info["number"], True):  # PR de antes da reabertura
                 continue
+            if data["id"] in reopened and _instant(info["mergedAt"]) <= chosen[data["id"]]:
+                continue  # o registro da pessoa pode ter tomado o lugar do texto que cita o PR
             try:
                 _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info),
                               automatic=True)
-            except (Conflict, FileNotFoundError):
-                break  # Outra operação alterou ou removeu a tarefa durante a consulta.
+            except (ValueError, FileNotFoundError):
+                break  # Mudou durante a consulta ou tem dado antigo inválido: não impede os cards seguintes.
             updated = True
             break
     return updated

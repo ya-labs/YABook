@@ -65,6 +65,18 @@ class PromptSignalsTest(unittest.TestCase):
         self.assertEqual(friction.from_correction("o relatório de comissão ignora devolução parcial", log, date(2027, 1, 20)), [])
         self.assertNotIn("comiss", log.read_text(encoding="utf-8"))
 
+    def test_truncated_line_does_not_erase_the_correction_history(self):
+        import tempfile
+        from datetime import date
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "correcoes.jsonl"
+            first = "errou de novo: o relatório de comissão ignora devolução parcial"
+            friction.from_correction(first, log, date(2026, 12, 1))
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write('{"dia": "2026-12-02", "ter')
+            self.assertEqual(friction.from_correction(first, log, date(2026, 12, 3)), ["reincidencia"])
+            self.assertIn("2026-12-01", log.read_text(encoding="utf-8"))
+
 
 class HookSignalsTest(unittest.TestCase):
     def setUp(self):

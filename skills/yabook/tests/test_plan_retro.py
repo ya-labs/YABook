@@ -62,6 +62,16 @@ class PlanRetroTest(unittest.TestCase):
         self.assertIn("Tokens estimados no rascunho", text)
         self.assertNotIn("#681", text)
 
+    def test_coverage_uses_the_same_day_as_the_daily_records(self):
+        merged = "2026-12-14T01:30:00Z"  # 22h30 do dia 13 em São Paulo
+        responses = iter(['{"mergedAt": "2026-12-03T12:00:00Z"}',
+                          json.dumps([{"number": 700, "title": "T", "mergedAt": merged}]), "{}"])
+        text = retro.generate("ya-labs/YABook", self.folder, today=date(2026, 12, 14), save=False,
+                              runner=lambda args: next(responses))
+        self.assertEqual(retro.merge_day(dict(mergedAt=merged)), "2026-12-13")
+        self.assertIn("até PR #700 (2026-12-13)", text)
+        self.assertNotIn("2026-12-14)", text)
+
     def test_missing_metrics_are_reported_and_existing_draft_is_preserved(self):
         inputs = ['{"mergedAt": "2026-12-03T12:00:00Z"}', "[]", "not json"]
         responses = iter(inputs)

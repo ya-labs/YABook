@@ -157,6 +157,40 @@ class IssueFlowTest(unittest.TestCase):
                 self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
             self.assertEqual(self.data()["data"]["coluna"], column)
 
+    def latest_pr(self, number=30, merged="2026-12-01T00:00:00Z"):
+        pr = dict(number=number, url="https://github.com/org/app/pull/%d" % number, title="Agenda", body="Entrega", mergedAt=merged)
+        return dict(data=dict(repository=dict(issue=dict(closedByPullRequestsReferences=dict(nodes=[pr])))))
+
+    def test_reconcile_does_not_conclude_rework_with_the_pr_before_it(self):
+        issueflow.advance(self.store, self.cfg, "org/app#12", "integrado", pr="#30", automatic=True)
+        self.tasks.edit("issue-agenda", dict(coluna="andamento"))
+        issueflow.advance(self.store, self.cfg, "org/app#12", "revisao", pr="https://github.com/org/app/pull/31", automatic=True)
+        with patch.object(issueflow, "_gh_json", return_value=self.latest_pr()):
+            issueflow.reconcile_merges(self.store, self.cfg)
+        self.assertEqual(self.data()["data"]["coluna"], "testes")
+        with patch.object(issueflow, "_gh_json", return_value=self.latest_pr(31, "2999-01-01T00:00:00Z")):
+            issueflow.reconcile_merges(self.store, self.cfg)
+        self.assertEqual(self.data()["data"]["coluna"], "concluido")
+
+    def test_reconcile_respects_reopening_when_the_conclusion_had_its_own_note(self):
+        issueflow.advance(self.store, self.cfg, "org/app#12", "integrado", "Entrega conferida na tela.", pr="#30", automatic=True)
+        self.assertEqual(self.data()["data"]["coluna"], "concluido")
+        self.tasks.edit("issue-agenda", dict(coluna="testes"))
+        with patch.object(issueflow, "_gh_json", return_value=self.latest_pr()):
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(self.data()["data"]["coluna"], "testes")
+
+    def test_reconcile_goes_on_after_a_card_that_cannot_be_saved(self):
+        """Card antigo com duas issues é recusado ao gravar; os seguintes ainda precisam ser conciliados."""
+        legacy = self.tasks.add("issue", "Aaa antiga", issue=["org/app#1"], coluna="testes")["id"]
+        self.tasks.edit("issue-agenda", dict(coluna="testes"))
+        path = self.store.path(legacy)
+        path.write_text(path.read_text(encoding="utf-8").replace("org/app#1", "org/app#1, org/app#3"), encoding="utf-8")
+        self.assertEqual(self.store.get(legacy)["data"]["issue"], ["org/app#1", "org/app#3"])
+        with patch.object(issueflow, "_gh_json", return_value=self.latest_pr(merged="2999-01-01T00:00:00Z")):
+            self.assertTrue(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual([self.store.get(task)["data"]["coluna"] for task in (legacy, "issue-agenda")], ["testes", "concluido"])
+
     def test_reconcile_survives_github_failure(self):
         with patch.object(issueflow, "_gh_json", return_value=None):
             self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
@@ -366,7 +400,9 @@ class IssueFlowTest(unittest.TestCase):
         session = self.run_hook("git switch -c 12-agenda")
         self.assertEqual(self.data()["data"]["coluna"], "andamento")
         self.assertEqual(capture.active(self.store, session), "issue-agenda")
-        self.run_hook("gh pr create --base main --title X", "https://github.com/org/app/pull/30\n")
+        with patch.object(hook, "spawn_background") as opened:  # o processo de verdade seguraria a trava na limpeza
+            self.run_hook("gh pr create --base main --title X", "https://github.com/org/app/pull/30\n")
+        self.assertEqual(opened.call_args[0][0][-2:], ["--tasks-pr-opened", "https://github.com/org/app/pull/30"])
         self.assertEqual(self.data()["data"]["coluna"], "testes")
         with patch.object(hook, "spawn_background") as popen:
             self.run_hook("gh pr merge 30 --squash")
@@ -378,7 +414,8 @@ class IssueFlowTest(unittest.TestCase):
                     "<details>\n<summary>Informações para IA</summary>\n\nValidação realizada.\n</details>")
             run.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(
                 state="MERGED", headRefName="12-agenda", url=url, number=30, title="Entregar agenda", body=body)), "")
-            with patch("tasks_runtime.issueflow.repo_of", return_value="org/app"):
+            with patch("tasks_runtime.issueflow.repo_of", return_value="org/app"), \
+                    patch("tasks_runtime.issueflow._closing_refs", return_value=([], False)):
                 (ref,), report, _ = issueflow.merged_pr(self.repo, 30)
             self.assertEqual(ref, "org/app#12")
             self.assertIn("## Informações para IA\n\nValidação realizada.", report)
@@ -475,6 +512,33 @@ class IssueFlowTest(unittest.TestCase):
         self.assertEqual(self.column("org/app#12"), "andamento")
         self.conclude([12], pr=31)
         self.assertEqual(self.column("org/app#12"), "concluido")
+
+    def test_unknown_closing_issues_do_not_conclude_by_the_branch(self):
+        """Sem a resposta do GitHub não dá para saber se o PR é parcial: a conciliação conclui depois."""
+        issueflow.advance(self.store, self.cfg, "org/app#12", "revisao", pr="https://github.com/org/app/pull/30")
+        with patch.object(issueflow, "_gh_json", return_value=None), patch.object(issueflow.time, "sleep"):
+            self.conclude([])
+        self.assertEqual(self.column("org/app#12"), "testes")
+
+    def test_one_failed_query_does_not_lose_the_merge_outside_the_default_branch(self):
+        """Fora da branch padrão o PR não encerra a issue, e a conciliação nunca o acharia."""
+        pull = dict(baseRefName="versao-2", closingIssuesReferences=dict(nodes=[]))
+        answer = dict(data=dict(repository=dict(defaultBranchRef=dict(name="main"), pullRequest=pull)))
+        with patch.object(issueflow, "_gh_json", side_effect=[None, answer]), patch.object(issueflow.time, "sleep"):
+            self.assertEqual(issueflow._closing_refs("org/app", 30), ([], False))
+        with patch.object(issueflow, "_gh_json", return_value=None), patch.object(issueflow.time, "sleep"):
+            self.assertEqual(issueflow._closing_refs("org/app", 30), (None, False))
+
+    def test_closing_issues_are_read_from_an_answer_with_partial_errors(self):
+        nodes = [dict(number=12, repository=dict(nameWithOwner="org/app")), None]
+        pull = dict(baseRefName="main", closingIssuesReferences=dict(nodes=nodes))
+        answer = dict(data=dict(repository=dict(defaultBranchRef=dict(name="main"), pullRequest=pull)), errors=[{}])
+        run = subprocess.CompletedProcess([], 1, json.dumps(answer), "")
+        failed = subprocess.CompletedProcess([], 1, json.dumps(dict(data=None, errors=[{}])), "")
+        with patch.object(issueflow.subprocess, "run", return_value=run), patch.object(issueflow.time, "sleep"):
+            self.assertEqual(issueflow._closing_refs("org/app", 30), (["org/app#12"], True))
+        with patch.object(issueflow.subprocess, "run", return_value=failed), patch.object(issueflow.time, "sleep"):
+            self.assertEqual(issueflow._closing_refs("org/app", 30), (None, False))
 
     def test_branch_issue_already_closed_is_not_partial(self):
         with patch.object(issueflow, "_issue_state", return_value="CLOSED"):
@@ -1220,6 +1284,18 @@ class IssueFlowTest(unittest.TestCase):
         with patch.object(issueflow.subprocess, "run", return_value=response) as run:
             self.assertEqual(issueflow._gh_json(["issue", "view", "17"]), issue)
         self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
+
+    def test_merged_pr_reads_the_report_as_utf8_in_any_locale(self):
+        """No Windows com Python antes do 3.15, `text=True` sem encoding lê a saída UTF-8 do gh como cp1252."""
+        view = dict(state="MERGED", headRefName="12-agenda", url="https://github.com/org/app/pull/30", number=30,
+                    title="Entrega", body="Correção — ação")
+        raw = json.dumps(view, ensure_ascii=False).encode("utf-8")
+
+        def run(args, **options):
+            return subprocess.CompletedProcess(args, 0, raw.decode(options.get("encoding") or "cp1252"), "")
+        with patch.object(issueflow.subprocess, "run", side_effect=run), patch.object(issueflow, "repo_of", return_value="org/app"), \
+                patch.object(issueflow, "_closing_refs", return_value=(["org/app#12"], True)):
+            self.assertIn("Correção — ação", issueflow.merged_pr(self.repo, 30)[1])
 
     def test_confidential_report_is_not_copied_and_task_still_concludes(self):
         self.store.terms = ["TermoReservado"]

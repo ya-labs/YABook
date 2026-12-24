@@ -62,8 +62,10 @@ def attribution(data, index=None):
     return found or ("trabalho", "")
 
 
-def window_records(root, day, machine=None):
-    """Janelas corrigidas, horas sem horário, observações e intervalos informados."""
+def window_records(root, day, machine=None, joined=None):
+    """Janelas corrigidas, horas sem horário, observações e intervalos informados.
+
+    `joined`: dicionário que recebe, por linha da ficha, as janelas originais reunidas nela."""
     if machine is not None and not isinstance(machine, str):
         raise ValueError("ficha.maquina precisa ser um identificador de máquina em texto")
     # As janelas usam o identificador normalizado. Lançamentos manuais antigos
@@ -75,12 +77,12 @@ def window_records(root, day, machine=None):
         for entry in _hour_entries(path)
         if entry.get("data") == day
     )
-    return _resolve_windows(entries)
+    return _resolve_windows(entries, joined)
 
 
 def _hour_entries(path):
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")  # splitlines quebraria a observação em U+2028
     except FileNotFoundError:
         return
     for line in lines:
@@ -92,7 +94,7 @@ def _hour_entries(path):
             yield entry
 
 
-def _resolve_windows(entries):
+def _resolve_windows(entries, joined=None):
     windows, corrections, manual, notes, timed = {}, {}, {}, {}, {}
     for entry, include_hours in entries:
         kind = entry.get("tipo")
@@ -121,9 +123,9 @@ def _resolve_windows(entries):
     rows = {}
     for (start, task), minutes in sorted(windows.items()):
         _, ignored, target = corrections.get((start, task), (None, False, None))
-        if target and windows.get((start, target), 0) >= minutes:
-            continue
         key = (start, target or task)
+        if joined is not None:
+            joined.setdefault(key, []).append((task, ignored))
         previous = rows.get(key)
         priority = (not ignored, minutes, not target)
         if previous and priority <= (not previous["ignorar"], previous["minutos"], "origem" not in previous):
@@ -147,7 +149,8 @@ def correct_windows(store, machine, day, corrections):
     """Acrescenta correções reversíveis; a chave representa a janela entre máquinas."""
     with store.lock():
         selected = store.config().get("ficha", {}).get("maquina")
-        available = {(r["janela"], r["tarefa"]): r for r in window_records(store.root, day, selected)[0]}
+        joined = {}
+        available = {(r["janela"], r["tarefa"]): r for r in window_records(store.root, day, selected, joined)[0]}
         seen, entries = set(), []
         for item in corrections:
             key = (item.get("janela"), item.get("tarefa"))
@@ -155,12 +158,17 @@ def correct_windows(store, machine, day, corrections):
             if row is None or key in seen or not isinstance(item.get("ignorar", row["ignorar"]), bool):
                 raise ValueError("Correção de janela inválida ou desatualizada")
             seen.add(key)
-            raw = row.get("origem", row["tarefa"])
-            target = item.get("para", row["tarefa"] if "origem" in row else None)
-            if target:
+            target = item.get("para", row["tarefa"])
+            if target and target != row["tarefa"]:
                 store.get(target)  # destino precisa existir
-            entries.append(dict(janela=item["janela"], tarefa=raw, ignorar=item.get("ignorar", row["ignorar"]),
-                                para=None if target == raw else target))
+            # A linha pode reunir janelas de várias tarefas: sem corrigir todas, a escondida reaparece.
+            origins = dict(joined[key])
+            if target != row["tarefa"] and (not target or target in origins):  # desfaz: só a que veio de lá volta
+                back = target or row.get("origem", row["tarefa"])
+                origins = {back: origins[back]}
+            for raw, ignored in origins.items():
+                entries.append(dict(janela=item["janela"], tarefa=raw, ignorar=item.get("ignorar", ignored),
+                                    para=None if target == raw else target))
         path = Path(store.root, "horas", "%s-%s.jsonl" % (day[:7], _machine(machine)))
         path.parent.mkdir(exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as stream:

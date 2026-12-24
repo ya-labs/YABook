@@ -63,6 +63,8 @@ def parse_moment(text, today=None):
             if missing is None:  # o ano entra antes de interpretar: 29/02 não existe no ano padrão
                 day, _, hour = text.partition(" ")
                 found = datetime.strptime("%s/%d %s" % (day, today.year, hour), "%d/%m/%Y %H:%M")
+                if found.date() > today.date():  # o recorte é sempre passado: em janeiro, 31/12 é do ano anterior
+                    found = datetime.strptime("%s/%d %s" % (day, today.year - 1, hour), "%d/%m/%Y %H:%M")
             elif missing:
                 found = datetime.strptime(today.strftime(missing) + text, missing + pattern)
             else:

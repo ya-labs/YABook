@@ -1256,7 +1256,7 @@ function taskLinks(detail, editable) {
     : h("p", { class: "vazio" }, "Nenhum link."));
   function stageLinks(next) {
     if (!app.editando || app.salvando) return;
-    draftTask(id, { links: next }, { revision: app.rascunho.tarefas[id]?.revision || detail.revision });
+    draftTask(id, { links: next });
     links = next;
     showLinks();
     renderToolbar();
@@ -1306,7 +1306,6 @@ function taskMaterials(detail, editable) {
     if (!app.editando || app.salvando) return;
     const entry = app.rascunho.tarefas[id];
     draftTask(id, {}, {
-      revision: entry?.revision || detail.revision,
       anotacoes: [...(entry?.anotacoes || []), op],
     });
     renderNotes();
@@ -1404,6 +1403,7 @@ function taskMaterials(detail, editable) {
       try {
         baseline = decodeText(await (edit.file || await fetchAttachment(id, item)).arrayBuffer());
         text.value = baseline;
+        baseline = text.value; // o campo troca \r\n por \n; comparar com o original marcaria edição sem ter havido
         text.disabled = false;
         text.placeholder = "";
       } catch (err) {

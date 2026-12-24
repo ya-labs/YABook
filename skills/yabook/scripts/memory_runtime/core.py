@@ -545,6 +545,10 @@ class Vault:
         paths.append(history.relative_to(self.root).as_posix())
         from .views import write_views
         paths.extend(write_views(self, proposal["result"]))
+        # No recover, o que a tentativa interrompida já gravou não difere mais, mas também precisa ser publicado.
+        paths.extend(proposal.get("derived_views", []))
+        if "previous_metadata" in proposal:
+            paths.append("memory.json")
         if (self.root / ".git").exists():
             from .gitstore import publication_intent, git
             if git(self.root, "rev-parse", "--verify", "HEAD", check=False).returncode:
