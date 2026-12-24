@@ -4875,6 +4875,7 @@ function routineCounter(item) {
 }
 
 function routineNext(item) {
+  if (item.situacao === "encerrada") return "Encerrada";
   if (item.situacao !== "ativa") return item.situacao === "proposta" ? "Depois de aprovada" : "Depois de ligada";
   if (item.quando === "entregas") return routineCounter(item);
   return item.proxima ? routineMoment(item.proxima) : "Sem data marcada";

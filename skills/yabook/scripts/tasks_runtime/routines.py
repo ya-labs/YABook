@@ -349,12 +349,16 @@ def _planned(row, start, now):
 def week(store, cfg=None, day=None, now=None):
     """Aba Rotinas: o dia de hoje, a semana de `day` de segunda a domingo e o que espera decisão."""
     now = now or _now()
-    rows = listing(store, cfg, now)["rotinas"]
+    # A encerrada só continua aqui enquanto tiver decisão esperando, e fora dos dias.
+    rows = [row for row in listing(store, cfg, now, include_closed=True)["rotinas"]
+            if row["situacao"] != "encerrada" or any(run["decisao"] and not run["decidida"] for run in row["historico"])]
 
     def days(reference):
         start = reference - datetime.timedelta(days=reference.weekday())
         found = {start + datetime.timedelta(days=offset): [] for offset in range(7)}
         for row in rows:
+            if row["situacao"] == "encerrada":
+                continue
             seen = set()
             clock = (RULE.match(row["quando"]) or [None] * 4)[2] or ""
             for run in row["historico"]:  # a mais recente do dia vale
@@ -368,7 +372,11 @@ def week(store, cfg=None, day=None, now=None):
         return [dict(data=date.isoformat(), itens=sorted(items, key=lambda item: item["hora"] or "99")) for date, items in found.items()]
 
     today = days(now.date())[now.weekday()]
+    # O que começou ontem e ainda está no horário, ou terminou hoje, também é notícia de hoje.
+    yesterday = now.date() - datetime.timedelta(days=1)
+    night = [item for item in days(yesterday)[yesterday.weekday()]["itens"]
+             if (item["vez"]["data"][:10] == today["data"] if item["vez"] else item["estado"] != "sem_registro")]
     reference = datetime.date.fromisoformat(day) if day else now.date()
     decisions = [dict(rotina=row["id"], vez=run) for row in rows for run in row["historico"] if run["decisao"] and not run["decidida"]]
     decisions.sort(key=lambda item: _done(item["vez"]["data"]), reverse=True)
-    return dict(hoje=today["data"], itens_hoje=today["itens"], dias=days(reference), decisoes=decisions, rotinas=rows)
+    return dict(hoje=today["data"], itens_hoje=night + today["itens"], dias=days(reference), decisoes=decisions, rotinas=rows)

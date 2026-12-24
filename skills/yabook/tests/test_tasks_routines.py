@@ -156,6 +156,29 @@ class RoutinesTest(unittest.TestCase):
             routines.register(self.store, "casa", "Estudos", "Feito", when="2026-12-22 06:30")
         self.assertEqual(self.states(self.week("2026-12-24 12:00")), {"21": ["rodou"]})
 
+    def test_today_shows_the_night_in_progress_and_what_it_brought(self):
+        routines.define(self.store, "casa", "Noite", "todo-dia 22:30-06:30")
+        today = lambda now: [(item["estado"], (item["vez"] or {}).get("resultado")) for item in self.week(now)["itens_hoje"]]
+        # 2026-12-21 é segunda: a noite começou no domingo, na semana anterior.
+        self.assertEqual(today("2026-12-21 02:00"), [("agora", None), ("vai", None)])
+        self.assertEqual(today("2026-12-21 08:00"), [("vai", None)])
+        with mock.patch.object(routines, "_now", return_value=at("2026-12-24 12:00")):
+            routines.register(self.store, "casa", "Noite", "Três achados", when="2026-12-21 06:30")
+        self.assertEqual(today("2026-12-21 08:00"), [("rodou", "Três achados"), ("vai", None)])
+        self.assertEqual(today("2026-12-22 08:00"), [("vai", None)])
+
+    def test_closing_a_routine_keeps_its_pending_decision_on_the_screen(self):
+        routines.define(self.store, "casa", "Descobertas", "sab 10:00")
+        row = routines.register(self.store, "casa", "Descobertas", "Uma ideia", decision="Testar a busca?")
+        routines.define(self.store, "casa", "Descobertas", situation="encerrada")
+        result = routines.week(self.store)
+        self.assertEqual([item["vez"]["decisao"] for item in result["decisoes"]], ["Testar a busca?"])
+        self.assertEqual([item["id"] for item in result["rotinas"]], [result["decisoes"][0]["rotina"]])  # a tela busca o nome aqui
+        self.assertEqual((self.states(result), result["itens_hoje"]), ({}, []))
+        routines.decide(self.store, "casa", row["ultima"]["id"])
+        result = routines.week(self.store)
+        self.assertEqual((result["decisoes"], result["rotinas"]), ([], []))
+
     def test_week_skips_what_is_off_and_what_came_before_the_routine(self):
         routines.define(self.store, "casa", "Proposta", "todo-dia 07:00", situation="proposta")
         routines.define(self.store, "casa", "Nova", "todo-dia 07:00", start="2026-12-26")

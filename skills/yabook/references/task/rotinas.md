@@ -21,7 +21,8 @@ continuam iniciando cada rotina. Rotina não vira card.
   `encerrada` (sai da tela, guarda o histórico). Só a ativa acusa atraso, contado
   a partir de quando passou a valer.
 - **Início:** com `--inicio`, a primeira vez é a partir dessa data, e nada atrasa antes.
-- **Decisão:** `--decisao` aparece em "Precisa de você" até ser marcada como decidida.
+- **Decisão:** `--decisao` aparece em "Precisa de você" até ser marcada como decidida, mesmo
+  com a rotina encerrada.
 - **Documento confidencial:** `--documento <arquivo> --confidencial` copia o arquivo para a base
   confidencial desta máquina. Só o aviso de que ele existe e a máquina sincronizam.
 - **Sem registro** e **atraso** querem dizer que falta o registro, e não que a rotina deixou de rodar.
