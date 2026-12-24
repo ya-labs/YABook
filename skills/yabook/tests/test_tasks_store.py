@@ -66,6 +66,20 @@ class StoreTest(unittest.TestCase):
     def titles(self):
         return [task["data"]["titulo"] for task in self.store.list()]
 
+    @unittest.skipUnless(os.name == "nt", "a espera limitada é do msvcrt")
+    def test_lock_keeps_waiting_when_windows_gives_up(self):
+        import msvcrt
+        real, refusals = msvcrt.locking, [OSError(36, "Resource deadlock avoided"), OSError(13, "Permission denied")]
+
+        def locking(*args):
+            if refusals:
+                raise refusals.pop()
+            return real(*args)
+
+        with patch("msvcrt.locking", side_effect=locking):
+            with self.store.lock():
+                self.assertEqual(refusals, [])
+
     def test_list_reads_again_only_what_changed(self):
         self.aged("a", self.task_text("a", "Um"))
         self.aged("b", self.task_text("b", "Dois"))

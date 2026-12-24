@@ -1064,15 +1064,24 @@ def _start_sync(store, tasks_cfg):
 
 
 def _pull(store):
-    """Pull curto; falha de rede ou conflito não bloqueia a sessão."""
+    """Pull curto; falha de rede ou conflito não bloqueia a sessão. False quando a base não recebeu o remoto."""
     try:
         with store.lock():
+            if _git(store.root, "symbolic-ref", "-q", "HEAD", timeout=3).returncode == 1:
+                return False  # fora de uma branch: há um rebase parado, à espera da pessoa
             if _git(store.root, "rev-parse", "--abbrev-ref", "@{upstream}", timeout=3).returncode:
                 return True
-            result = _git(store.root, "-c", "rebase.autoStash=true", "pull", "--rebase", "-q", timeout=4)
-            if result.returncode:
-                _git(store.root, "rebase", "--abort", timeout=3)
+            # Commit antes, e não autoStash: com conflito, ele deixa marcadores nos arquivos e o Git responde sucesso.
+            _git(store.root, "add", "-A")
+            if (_git(store.root, "diff", "--cached", "--quiet").returncode
+                    and _git(store.root, "commit", "-q", "-m", COMMIT_MESSAGE).returncode):
                 return False
-            return True
+            try:
+                if not _git(store.root, "pull", "--rebase", "-q", timeout=4).returncode:
+                    return True
+            except subprocess.TimeoutExpired:
+                pass  # o rebase pode ter ficado no meio
+            _git(store.root, "rebase", "--abort", timeout=3)
+            return False
     except (subprocess.TimeoutExpired, OSError):
         return False
