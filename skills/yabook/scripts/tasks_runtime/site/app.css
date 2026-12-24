@@ -2149,3 +2149,13 @@ button.metrica-nome { text-align: left; }
 @media (max-width: 900px) {
   .plano-lista ol { grid-template-rows: none; grid-auto-flow: row; max-height: 34vh; overflow: auto; }
 }
+
+/* Menu: telas fixas e "Mais telas" (#930). */
+.nav-mais i { flex: none; width: 7px; height: 7px; margin: 0 4px; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: translateY(-2px) rotate(45deg); }
+.nav-mais[aria-expanded="true"] i { transform: translateY(2px) rotate(-135deg); }
+.menu-organizar h3 { margin: 18px 0 8px; font-size: 13px; }
+.menu-organizar ul { display: grid; gap: 4px; margin: 0 0 18px; padding: 0; list-style: none; }
+.menu-organizar li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 40px; }
+.menu-organizar li > span:nth-child(2) { flex: 1 1 130px; }
+@media (min-width: 761px) { :root[data-nav="compacta"] .nav-mais i { display: none; } }
+@media (max-width: 760px) { .nav-mais, .nav-organizar { grid-column: 1 / -1; } }

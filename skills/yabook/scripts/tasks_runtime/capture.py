@@ -18,7 +18,7 @@ from pathlib import Path
 
 from background import launch
 from repo_identity import identity
-from . import agents, epic_context, events, reminders, rounds, tokens
+from . import agents, epic_context, events, front_queue, fronts, reminders, rounds, tokens
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
@@ -390,6 +390,11 @@ def session_start(cfg, session, source="startup"):
             _write_session(path, state)
         if source == "compact" and state.pop("assuntos_avisados", None):
             _write_session(path, state)  # o aviso saiu do contexto junto com o resto da conversa
+    # A compactação não é um início: o aviso da caixa sai uma vez e não volta no meio da conversa.
+    inbox, in_inbox = front_queue.session_notice(store, state) if source != "compact" else ([], set())
+    lines[1:1] = inbox
+    for key in ("perguntas", "aguardando"):  # `aguardando` leva o texto da pergunta, que não entra neste aviso
+        review[key] = [item for item in review[key] if item["id"] not in in_inbox]
     machine_reminders = reminders.for_machine(store.root, tasks_cfg.get("machine"))
     if machine_reminders:
         reminders.record_shown(store.root, tasks_cfg.get("machine"), machine_reminders)
@@ -848,6 +853,8 @@ def _front_notice(store, current, agent, conversation):
     done, task = store.get(front)["data"], store.get(current)["data"]
     if roles.get(done.get("coluna")) not in ("concluido", "arquivado"):
         return ""
+    if (own := fronts.of_agent(store, data)) and own["desenvolvedor"]:
+        return ""  # com dois papéis, quem indica o próximo card é a fila
     data["frente_avisada"] = front
     try:
         agents.save(store, data)
