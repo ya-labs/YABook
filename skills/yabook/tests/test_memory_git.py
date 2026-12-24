@@ -116,6 +116,15 @@ class GitMemoryTest(unittest.TestCase):
     def candidate(self, vault):
         return cases.add_candidate(vault.root, "por que o relatório diverge?", "R1", "retrieve")
 
+    def test_group_created_and_archived_before_commit_is_published(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = self.single(Path(d))
+            group = dict(title="Assunto", scope=["Demo"], kind="topic", members=[], state="confirmed")
+            self.batch(a, [dict(collection="groups", id="G1", value=group)], publish_now=False)
+            self.batch(a, [dict(collection="groups", id="G1", value=dict(group, state="archived"))], publish_now=False)
+            self.assertEqual(publish(a)["status"], "pending_push")  # commit feito; só falta o remoto
+            self.assertEqual(self.dirty(a), "")
+
     def test_inventory_reports_missing_and_sensitive(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertFalse(inventory("codex",Path(d)/"missing")["accessible"])

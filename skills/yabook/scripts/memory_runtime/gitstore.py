@@ -260,7 +260,10 @@ def publish(vault, paths=None, message=None):
                 raise ValueError("Arquivos aprovados mudaram antes do commit; revisar publicação")
             vault.validate(vault._snapshot())
             try:
-                git(vault.root, "add", "--", *receipt["paths"])
+                # Arquivo criado e apagado antes do primeiro commit não existe em lugar nenhum; o add falharia por ele.
+                tracked = set(git(vault.root, "ls-files", "-z", "--", *receipt["paths"]).stdout.split("\0"))
+                present = [p for p in receipt["paths"] if p in tracked or (vault.root / p).exists()]
+                if present: git(vault.root, "add", "--", *present)
             except ValueError:
                 # Sandbox de agente protege .git: memória local atualizada, commit fica para fora dele.
                 return dict(status="pending_commit", retry="publish",
