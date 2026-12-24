@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 from . import store
@@ -34,14 +35,13 @@ def _git(cwd, *args, env=None, input=None):
     return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, timeout=GIT_TIMEOUT, env=env, input=input)
 
 
-def _contents(top, tree, paths, env, filters=False):
-    """Conteúdo de cada caminho na árvore, com um processo só para todos; `filters` devolve como fica no disco."""
+def _contents(top, tree, paths, env):
+    """Conteúdo de cada caminho na árvore, com um processo só para todos."""
     paths = [path for path in paths if "\n" not in path]  # a quebra de linha separa os pedidos
     if not paths:
         return {}
     request = "".join("%s:%s\n" % (tree, path) for path in paths).encode("utf-8", "surrogateescape")
-    options = ["--batch", "--filters"] if filters else ["--batch"]
-    output, found, position = _git(top, "cat-file", *options, env=env, input=request).stdout, {}, 0
+    output, found, position = _git(top, "cat-file", "--batch", env=env, input=request).stdout, {}, 0
     for path in paths:
         end = output.find(b"\n", position)
         if end < 0:
@@ -53,6 +53,25 @@ def _contents(top, tree, paths, env, filters=False):
         size = int(header[-1])
         found[path] = output[position:position + size]
         position += size + 1
+    return found
+
+
+def _disk_contents(top, objects, env):
+    """Conteúdo de {caminho: objeto} como fica no disco, com as quebras de linha que o Git aplicaria."""
+    objects = {path: name for path, name in objects.items() if "\n" not in path}
+    if not objects:
+        return {}
+    # O tamanho do cabeçalho é o de antes da conversão: um objeto inexistente depois de cada pedido marca o fim.
+    mark = "yabook-" + uuid.uuid4().hex
+    request = "".join("%s %s\n%s fim\n" % (name, path, mark) for path, name in objects.items())
+    output = _git(top, "cat-file", "--batch", "--filters", env=env,
+                  input=request.encode("utf-8", "surrogateescape")).stdout
+    answers = output.split(("\n%s missing\n" % mark).encode())[:-1]  # o resto depois da última marca está incompleto
+    found = {}
+    for path, answer in zip(objects, answers):
+        header, separator, content = answer.partition(b"\n")
+        if separator:
+            found[path] = content
     return found
 
 
@@ -157,11 +176,12 @@ def _record_changes(cfg, root, event, state, before):
     env = _objects_env(before["objetos"], before["reais"])
     listing = _git(before["top"], "diff", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"], after["tree"], env=env)
     fields = listing.stdout.decode("utf-8", "surrogateescape").split("\0")
-    changes = []
+    changes, objects = [], {}
     for header, rel in zip(fields[0::2], fields[1::2]):
-        old_mode, new_mode, _, _, status = header.lstrip(":").split(" ")
+        old_mode, new_mode, old_object, _, status = header.lstrip(":").split(" ")
         if GITLINK not in (old_mode, new_mode):  # worktree ou submódulo dentro do projeto é pasta, não arquivo
             changes.append((status, rel))
+            objects[rel] = old_object
     if not changes:
         return 0
     current, _ = session(cfg, root, event, state.get("diff_round"))
@@ -170,7 +190,7 @@ def _record_changes(cfg, root, event, state, before):
     contents = _contents(before["top"], before["tree"], previous, env)
     # Com core.autocrlf, a árvore guarda LF: comparado ao arquivo em CRLF, o .patch marcaria todas as linhas.
     windows = [rel for rel in previous if b"\r\n" not in contents.get(rel, b"") and _windows_lines(Path(before["top"]) / rel)]
-    contents.update(_contents(before["top"], before["tree"], windows, env, filters=True))
+    contents.update(_disk_contents(before["top"], {rel: objects[rel] for rel in windows}, env))
     pairs = []
     with tempfile.TemporaryDirectory() as folder:
         for number, (status, rel) in enumerate(changes):

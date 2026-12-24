@@ -119,6 +119,17 @@ class DiffShellTest(unittest.TestCase):
         [(folder, data)] = self.sessions()
         [change] = compare.changes(folder, data)
         self.assertNotIn("-um", compare.unified(change))  # só a linha alterada entra no .patch
+        self.assertIn("-dois", compare.unified(change))  # e a versão anterior não fica vazia
+
+    def test_autocrlf_keeps_previous_version_of_every_file(self):
+        self.git("config", "core.autocrlf", "true")
+        paths = [self.repo / name for name in ("com espaço.txt", "d.txt", "é.txt")]
+        for path in paths:
+            path.write_bytes((path.stem + "\r\nfim\r\n").encode("utf-8"))
+        self.run_shell("python3 gerar.py", lambda: [path.write_bytes(b"novo\r\nfim\r\n") for path in paths])
+        [(folder, data)] = self.sessions()
+        before = {change["caminho"]: Path(change["antes"]).read_bytes() for change in compare.changes(folder, data)}
+        self.assertEqual(before, {path.name: (path.stem + "\r\nfim\r\n").encode("utf-8") for path in paths})
 
 
 if __name__ == "__main__":
