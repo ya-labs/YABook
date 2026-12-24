@@ -812,7 +812,7 @@ def reconcile_merges(store, cfg):
             continue
         for ref in data.get("issue", []):
             info = _latest_merged_pr(ref)
-            if not info:
+            if not info or _keep_reason(store, task, "#%s" % info["number"], True):  # PR de antes da reabertura
                 continue
             try:
                 _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info),

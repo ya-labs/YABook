@@ -112,6 +112,21 @@ class IssueFlowTest(unittest.TestCase):
                 self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
             self.assertEqual(self.data()["data"]["coluna"], column)
 
+    def latest_pr(self, number=30, merged="2026-12-01T00:00:00Z"):
+        pr = dict(number=number, url="https://github.com/org/app/pull/%d" % number, title="Agenda", body="Entrega", mergedAt=merged)
+        return dict(data=dict(repository=dict(issue=dict(closedByPullRequestsReferences=dict(nodes=[pr])))))
+
+    def test_reconcile_does_not_conclude_rework_with_the_pr_before_it(self):
+        issueflow.advance(self.store, self.cfg, "org/app#12", "integrado", pr="#30", automatic=True)
+        self.tasks.edit("issue-agenda", dict(coluna="andamento"))
+        issueflow.advance(self.store, self.cfg, "org/app#12", "revisao", pr="https://github.com/org/app/pull/31", automatic=True)
+        with patch.object(issueflow, "_gh_json", return_value=self.latest_pr()):
+            issueflow.reconcile_merges(self.store, self.cfg)
+        self.assertEqual(self.data()["data"]["coluna"], "testes")
+        with patch.object(issueflow, "_gh_json", return_value=self.latest_pr(31, "2999-01-01T00:00:00Z")):
+            issueflow.reconcile_merges(self.store, self.cfg)
+        self.assertEqual(self.data()["data"]["coluna"], "concluido")
+
     def test_reconcile_survives_github_failure(self):
         with patch.object(issueflow, "_gh_json", return_value=None):
             self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
