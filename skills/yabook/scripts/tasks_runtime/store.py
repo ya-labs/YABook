@@ -576,7 +576,8 @@ class TaskStore:
                                  % ", ".join(hits))
             from .calibration import record_estimate
             record_estimate(self, data, previous, stamp)
-            text = self.render(data, body)
+            # A revisão devolvida é a do arquivo relido, que só tem \n.
+            text = self.render(data, body).replace("\r\n", "\n").replace("\r", "\n")
             if promotion:
                 from .commands import _append_log
                 originals = {}

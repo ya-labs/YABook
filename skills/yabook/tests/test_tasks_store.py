@@ -171,6 +171,12 @@ class StoreTest(unittest.TestCase):
             atomic_write(path, "novo\n")
         self.assertEqual(path.read_text(encoding="utf-8"), "novo\n")
 
+    def test_returned_revision_matches_the_file_with_windows_line_endings(self):
+        tasks = Tasks(self.store)
+        identifier = tasks.add("tarefa", "Alvo")["id"]
+        revision = tasks.edit(identifier, append="linha 1\r\nlinha 2")["revision"]
+        self.assertEqual(revision, self.store.get(identifier)["revision"])
+
     def test_new_id(self):
         self.assertEqual(self.store.new_id("demanda", 1001), "demanda-1001")
         self.store.save(self.task())
