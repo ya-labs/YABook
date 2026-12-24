@@ -15,7 +15,7 @@ import sys
 def load_terms(path):
     if not path or not os.path.isfile(path):
         return None
-    with open(path, encoding="utf-8") as stream:
+    with open(path, encoding="utf-8-sig") as stream:  # editores do Windows gravam o BOM antes do primeiro termo
         return [line.strip() for line in stream if line.strip() and not line.lstrip().startswith("#")]
 
 

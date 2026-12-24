@@ -211,6 +211,11 @@ class PrecommitTest(unittest.TestCase):
         (self.root / "tarefas" / "a.md").unlink()
         self.assertEqual(self.commit("b.md", "titulo: exemplos de clientes\n").returncode, 0)
 
+    def test_list_with_bom_keeps_the_first_term(self):
+        terms = Path(self.tmp.name) / "termos.txt"
+        terms.write_text("Cliente Exemplo\nOutro\n", encoding="utf-8-sig")
+        self.assertEqual(precommit_hook.load_terms(terms), ["Cliente Exemplo", "Outro"])
+
     def test_warns_without_list(self):
         result = self.commit("a.md", "titulo: qualquer\n")
         self.assertEqual(result.returncode, 0)
