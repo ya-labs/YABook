@@ -197,6 +197,13 @@ class CardDocumentTest(unittest.TestCase):
         self.assertIn("não está nesta cópia do Docs", self.check(True)[1][0])
         self.assertEqual(self.links(), [dict(pagina="docs/plano.md", secao="a-ordem")])
 
+    def test_number_of_another_card_is_not_linked(self):
+        self.write("docs/README.md", "# Docs\n\n> Card @1 · Título de outro card\n")
+        todo, problems = self.check(True)
+        self.assertEqual((todo, self.links()), ([], []))
+        self.assertIn("confira o número", problems[0])
+        self.assertIn("Título de outro card", self.read("docs/README.md"))
+
     def test_invalid_addresses_are_refused(self):
         for page in ("../fora.md", "/x.md", "C:/x.md", "a\\b.md", "a/../b.md"):
             with self.subTest(page), self.assertRaises(ValueError):
@@ -227,6 +234,8 @@ class CardDocumentTest(unittest.TestCase):
         self.assertEqual((self.docs / places["Manual.pdf"]).read_bytes(), files["Manual.pdf"])
         self.assertIn("- [1-manual.pdf](1-manual.pdf) · Card @1 · Ligar as páginas", self.read("docs/arquivos/README.md"))
         self.assertEqual(self.check(), ([], []))
+        self.assertEqual(yabook_docs.check(self.docs, correct=True)["para_ver"], [])  # o índice acha as páginas novas
+        self.assertIn("(arquivos/README.md)", self.read("docs/README.md"))
         self.assertEqual(len(self.attachments()), 5)  # continuam no card
         self.assertEqual(len(self.copy()["ja_no_docs"]), 5)  # repetir não copia de novo
 
@@ -275,11 +284,17 @@ class CardDocumentTest(unittest.TestCase):
             self.assertEqual(result["copiados"], [])
         self.assertNotIn(FAKE_KEY, json.dumps(result))
 
+    def test_key_formats_are_certain(self):
+        for key in ("glpat-" + "a1B2" * 5, "ASIA" + "ABCD1234" * 2, "xoxe-" + "1234567890"):
+            with self.subTest(key[:5]):
+                self.assertEqual(doc_transfer.secret("a.md", key.encode()), ("tem token ou chave na linha 1", True))
+
     def test_doubt_waits_for_the_person(self):
         doubts = {"a.md": "Senha do banco: abacaxi", "b.md": "| Usuário | Senha |\n|---|---|\n| ana | abacaxi |",
                   "c.csv": "nome,senha\nana,abacaxi", "d.docx": docx("Senha", "abacaxi"), "e.docx": docx("Bom dia", image=True),
                   "f.png": PNG, "g.md": "http://ana:abacaxi@servidor/x", "h.md": "a senha é abacaxi", "i.md": "DB_PASSWORD=abacaxi",
-                  "j.md": "**Senha:** `abacaxi`"}
+                  "j.md": "**Senha:** `abacaxi`", "k.docx": docx("http://ana:abacaxi@servidor/x"),
+                  "l.md": '"accessToken": "abacaxi"', "m.md": "segredo: abacaxi", "n.md": "## Senha\n\nabacaxi"}
         keys = {name: self.attach(name, raw) for name, raw in doubts.items()}
         self.attach("livre.md", "# Gasto\n\nTokens: 500 por dia. Troque a senha quando pedir. Senha: [senha]\n")
         result = doc_transfer.copy(self.tasks, self.docs, [self.card])
@@ -305,6 +320,18 @@ class CardDocumentTest(unittest.TestCase):
         self.attach("x.md", "# X\n", card=loose)
         self.assertIn("--assunto", doc_transfer.copy(self.tasks, self.docs, [loose])["ficam"][0]["motivo"])
         self.assertEqual(len(doc_transfer.copy(self.tasks, self.docs, [loose], subject="docs")["copiar"]), 1)
+
+    def test_attachment_with_general_document_stays(self):
+        key = self.attach("interno.md", "# Interno\n\nTexto.\n", local=True)
+        self.copy(confidential=True)
+        self.commit()
+        self.assertEqual(len(self.withdraw()["retirar"]), 1)
+        task = self.store.get(self.card)
+        document = dict(anexo=key)
+        with patch.object(self.store, "list", return_value=[dict(task, data=dict(task["data"], documentos_gerais=[document]))]):
+            result = doc_transfer.withdraw(self.tasks, self.docs)
+        self.assertEqual(result["retirar"], [])
+        self.assertIn("documento geral", result["ficam"][0]["motivo"])
 
     # Comandos ------------------------------------------------------------
     def test_commands_and_the_docs_check(self):

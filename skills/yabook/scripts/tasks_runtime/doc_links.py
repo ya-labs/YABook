@@ -340,6 +340,9 @@ def check(tasks, root, correct=False):
             data, key = found[0], (mark["alvo"], mark["secao"])
             links = changed.setdefault(data["id"], [dict(entry) for entry in data.get(FIELD, [])])
             if key not in map(_key, links):
+                if mark["titulo"] != _title(data):  # número errado ligaria o card de outra atividade
+                    problems.append("%s cita @%s com outro título (%s); confira o número" % (where, mark["card"], mark["titulo"]))
+                    continue
                 links.append(_entry(key))
                 todo.append("%s: falta apontar para %s" % (_name(data), _address(key)))
             retitle(mark, data)

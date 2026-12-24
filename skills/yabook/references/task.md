@@ -114,8 +114,8 @@ Interprete o texto livre e passe campos estruturados.
 | `task review` | `review`: perguntas abertas, atrasadas, próximas, sem prazo, sem `size`, sem `descricao` e paradas |
 | `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --assunto --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
 | `task edit <id> <mudança>` | `edit <id> [campos] [--unset] [--append <registro>] [--revision]` |
-| `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `documento-geral`, `memorias` | sintaxe em [card](task/card.md) |
-| `task metricas` | sintaxe em [métricas](task/metricas.md) |
+| `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `documento-geral`, `documento`, `memorias` | [card](task/card.md) |
+| `task metricas` | [métricas](task/metricas.md) |
 | `task forget <id>` | `forget <id> [--motivo]`: arquiva sem apagar |
 | `task start <id>` | `start`: define a tarefa ativa e leva `entrada`/`pronto` ao papel `ativo`; `start --sem-tarefa` segue a sessão sem tarefa |
 | `task ask <pergunta>` | `ask [--sobre <id>] [--destinatario <nome>] [--enviada-em <data>]` |

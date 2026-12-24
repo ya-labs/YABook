@@ -27,14 +27,15 @@ MAX_UNPACKED = 100_000_000
 IMAGES = {".png": rb"\x89PNG\r\n\x1a\n.*IEND", ".jpg": rb"\xff\xd8\xff", ".jpeg": rb"\xff\xd8\xff", ".gif": rb"GIF8[79]a",
           ".webp": rb"RIFF.{4}WEBP"}
 # Formato que só existe em chave de verdade: nunca é copiado.
-KEYS = re.compile(SECRET.pattern + r"|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{35}|\bxox[abprs]-[\w-]{10,}"
+KEYS = re.compile(SECRET.pattern + r"|\bglpat-[\w-]{20,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bAIza[\w-]{35}|\bxox[abeprs]-[\w-]{10,}"
                   r"|\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}")
 # Palavra seguida de valor: pode ser só explicação, então a pessoa abre e decide.
-WORD = (r"(?<![^\W_])(?:senhas?|password|passwd|passphrase|pwd|secret|token(?!s)|credencia(?:l|is)|api[_ -]?key"
-        r"|chave de (?:acesso|api))")
+WORD = (r"(?:(?<![^\W_])|(?-i:(?<=[a-z])(?=[A-Z])))(?:senhas?|password|passwd|passphrase|pwd|secret|segredo|token(?!s)"
+        r"|credencia(?:l|is)|(?:api|access)[_ -]?key|chave de (?:acesso|api))")
+ADDRESS = r"|\bbearer\s+[\w.~+/-]{12,}|://[^\s/:@]+:[^\s/@]+@"
 GUESS = re.compile(WORD + r"[^\n:=|]{0,40}(?:[:=|]|\s(?:é|eh|is)\s)[\s*_`\"'|:-]*(?![\[\s*_`\"'|:-])\S"
-                   r"|\bbearer\s+[\w.~+/-]{12,}|://[^\s/:@]+:[^\s/@]+@", re.I)
-ANY = re.compile(WORD, re.I)
+                   r"|^#+[ \t]*" + WORD + r"[\W_]*\n\s*\S" + ADDRESS, re.I | re.M)
+ANY = re.compile(WORD + ADDRESS, re.I)
 
 
 def _decode(raw):
@@ -289,6 +290,8 @@ def withdraw(tasks, root, references=(), *, seen=(), apply=False, approval_hash=
                     continue
                 row = dict(_row(data, item), destino=docs.follow(linked[item["id"]]))
                 reason, copy_ = _in_use(data, item, used), published(row["destino"])
+                if not reason and item["id"] in covered:
+                    reason = "tem documento geral no card, que sairia junto e não está no Docs"
                 if not reason and copy_ is None:
                     reason = "a cópia ainda não foi enviada: faça o commit e o push do Docs"
                 if not reason and broken(item["nome"], copy_):
@@ -303,8 +306,6 @@ def withdraw(tasks, root, references=(), *, seen=(), apply=False, approval_hash=
                 if reason:
                     staying.append(dict(row, motivo=reason))
                     continue
-                if item["id"] in covered:
-                    row["documento_geral"] = "sai do card junto com o anexo"
                 ready.append((data["id"], item["id"], row))
         rows, expected = [row for _, _, row in ready], _digest([str(docs.root), ready])
         if not apply:
