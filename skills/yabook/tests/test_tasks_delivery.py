@@ -95,10 +95,26 @@ class DeliveryTest(unittest.TestCase):
 
     def test_change_during_the_test_is_not_committed(self):
         self.write("src/a.py")
-        for command in ("echo y>src/a.py", "echo y>fora.txt", "git checkout -q -b outra"):
-            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "não feito"):
+        for command, text in (("echo y>src/a.py", "mudou durante"), ("echo y>fora.txt", "fora dos arquivos"),
+                              ("git checkout -q -b outra", "mudou durante")):
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, text):
                 delivery.commit(self.store, self.ids[0], self.repo, title="Dados", test=command, paths=["src"])
+            (self.repo / "fora.txt").unlink(missing_ok=True)  # senão o próximo comando nem chega a rodar
+        self.assertEqual(self.git("branch", "--show-current"), "outra")
         self.assertEqual(self.commits(), 0)
+
+    def test_file_staged_and_then_deleted_does_not_break_the_commit(self):
+        self.write("src/b.py")
+        self.git("add", "-A")
+        (self.repo / "src/b.py").unlink()
+        options = dict(title="Dados", test=PASS, paths=["src"])
+        self.assertIsNone(delivery.commit(self.store, self.ids[0], self.repo, **options)["commit"])
+        self.write("src/b.py")
+        self.git("add", "-A")
+        (self.repo / "src/b.py").unlink()
+        self.write("src/a.py")
+        self.assertTrue(delivery.commit(self.store, self.ids[0], self.repo, **options)["commit"])
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD"), "src/a.py")
 
     def test_protected_or_other_branch_is_refused(self):
         self.substep()
@@ -123,6 +139,7 @@ class DeliveryTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, text):
                 delivery.commit(self.store, self.ids[0], self.repo, test=PASS, paths=["src"], **options)
         self.assertEqual(delivery._message(self.store, "Ajuste do @12", None, ["a.md"]), "docs: ajuste do 12")
+        self.assertEqual(delivery._message(self.store, "API nova", None, ["a.py"]), "feat: API nova")
         for path in ("../fora", "/abs", "C:/x", ".", ".git/config"):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "inválido"):
                 delivery.files([path])
@@ -169,6 +186,30 @@ class DeliveryTest(unittest.TestCase):
         self.cli("entrega", self.card, "definir", "--teste", PASS)
         self.give_back()
         self.assertEqual(self.cli("frente", "caixa", "+Tasks")["total"], 1)
+
+    def test_substeps_without_a_test_leave_one_commit_for_the_task(self):
+        self.cli("subetapa", self.card, "incluir", "--titulo", "Dados")
+        self.cli("entrega", self.card, "definir", "--teste", PASS, "--arquivo", "src")
+        self.write("src/a.py")
+        self.assertIn("subetapas abertas: 1", self.give_back(code=1))
+        self.assertEqual(self.commits(), 0)
+        self.done()
+        self.assertTrue(self.give_back()["conferencia"]["ok"])
+        self.assertEqual((self.commits(), self.state()["coluna"]), (1, "testes"))
+
+    def test_commits_of_the_package_are_not_the_delivery(self):
+        self.git("checkout", "-q", "-b", "pacote")
+        self.write("pacote.txt")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "feat: outra entrega")
+        self.git("checkout", "-q", "-b", "102-item")
+        self.cli("entrega", self.card, "definir", "--teste", PASS, "--arquivo", "src")
+        self.assertIn("nem PR", " ".join(self.cli("entrega", self.card, "conferir")["faltas"]))
+        self.write("src/a.py")
+        self.cli("entrega", self.card, "fechar")
+        self.assertTrue(self.cli("entrega", self.card, "conferir")["ok"])
+        self.git("branch", "copia")  # outra branch no mesmo ponto não esconde o commit anotado no card
+        self.assertTrue(self.cli("entrega", self.card, "conferir")["ok"])
 
     def test_check_accepts_a_ready_branch_or_a_pull_request(self):
         self.cli("entrega", self.card, "definir", "--teste", PASS)

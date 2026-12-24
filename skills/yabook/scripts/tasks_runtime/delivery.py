@@ -27,11 +27,13 @@ _MESSAGE = re.compile(r"(feat|fix|docs|chore|refactor|ci|test|perf|style|build)(
 
 
 # Git -------------------------------------------------------------------------
-def _git(cwd, *args, paths=None):
+def _git(cwd, *args, paths=None, lines=None):
     options = {}
     if paths is not None:  # pela entrada: a linha de comando do Windows é curta
         args = ("--literal-pathspecs", *args, "--pathspec-from-file=-", "--pathspec-file-nul")
         options["input"] = "\0".join(paths).encode("utf-8")
+    elif lines is not None:
+        options["input"] = "\n".join(lines).encode("utf-8")
     else:
         options["stdin"] = subprocess.DEVNULL
     try:
@@ -83,11 +85,18 @@ def _branch_problem(place, task):
     return None
 
 
-def _own_commits(place):
-    """Commits da branch que não estão em main, dev ou release, locais ou remotas."""
+def _own_commits(place, data):
+    """A branch tem o commit anotado no card ou algum que não está em outra branch, como a do pacote de onde saiu."""
+    for item in (data.get("entrega") or {}, *(data.get("subetapas") or [])):
+        try:
+            if item.get("commit") and _git(place.root, "merge-base", "--is-ancestor", item["commit"], "HEAD") is not None:
+                return True
+        except ValueError:  # fora desta branch, ou refeito
+            pass
     refs = _git(place.root, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes").split()
-    bases = [ref for ref in refs if protected(ref.split("/", 3 if ref.startswith("refs/remotes/") else 2)[-1])]
-    return int(_git(place.root, "rev-list", "--count", "HEAD", "--not", *bases))
+    others = [ref for ref in refs if ref.split("/", 3 if ref.startswith("refs/remotes/") else 2)[-1] != place.branch]
+    # Pela entrada: com muitas branches, a linha de comando do Windows não comporta.
+    return _git(place.root, "rev-list", "--max-count=1", "--stdin", lines=["HEAD", *("^" + ref for ref in others)]) != ""
 
 
 # Teste -----------------------------------------------------------------------
@@ -145,7 +154,7 @@ def _message(store, title, given, changed):
     if not text:
         title = re.sub(r"(?<!\w)@(?=\w)", "", " ".join(title.split()))  # `@n` do card viraria menção no GitHub
         kind = "docs" if all(name.lower().endswith(".md") for name in changed) else "feat"
-        text = title if _MESSAGE.fullmatch(title) else "%s: %s" % (kind, title[:1].lower() + title[1:])
+        text = title if _MESSAGE.fullmatch(title) else "%s: %s" % (kind, title if title[1:2].isupper() else title[:1].lower() + title[1:])
     if not _MESSAGE.fullmatch(text):
         raise ValueError("A mensagem do commit segue `tipo: descrição curta`")
     if find_terms(text, store.terms):
@@ -177,8 +186,10 @@ def commit(store, identifier, folder, *, title, test, paths, message=None):
         raise ValueError("Commit não feito: a pasta mudou durante o teste; rode de novo")
     if not place.changed:
         return dict(branch=place.branch, commit=None)
-    changed = list(place.changed)
-    _git(place.root, "add", "-A", paths=changed)
+    _git(place.root, "add", "-A", paths=list(place.changed))
+    changed = list(_Place(place.root).changed)  # o que se anulou ao preparar, como arquivo criado e apagado, sai da lista
+    if not changed:
+        return dict(branch=place.branch, commit=None)
     _git(place.root, "commit", "-q", "--only", "-m", text, paths=changed)
     return dict(branch=place.branch, commit=_git(place.root, "rev-parse", "--short=10", "HEAD").strip(), mensagem=text)
 
@@ -214,12 +225,23 @@ def define(tasks, identifier, *, test=None, paths=None, branch=None):
     return dict(result, entrega=delivery)
 
 
+def _single(data):
+    """Um commit só para a task: nenhuma subetapa tem teste, então nenhuma faz commit."""
+    return not any(item.get("teste") for item in data.get("subetapas") or [])
+
+
+def _open(data):
+    return [str(item["numero"]) for item in data.get("subetapas") or [] if item["estado"] != "feita"]
+
+
 def close(tasks, identifier, folder, *, message=None, origin=None):
-    """Commit da task sem subetapas, quando o teste dela passa."""
+    """Commit único da task, quando o teste dela passa."""
     data = tasks.store.get(identifier)["data"]
     delivery = data.get("entrega") or {}
-    if data.get("subetapas"):
-        raise ValueError("Este card tem subetapas; o commit sai ao marcar cada uma como feita")
+    if not _single(data):
+        raise ValueError("Este card tem subetapas com teste; o commit sai ao marcar cada uma como feita")
+    if opened := _open(data):
+        raise ValueError("Commit não feito: subetapas abertas: " + ", ".join(opened))
     if not delivery.get("teste"):
         raise ValueError("Informe o teste da task com task entrega definir --teste")
     done = commit(tasks.store, identifier, folder, title=data["titulo"], test=delivery["teste"],
@@ -237,12 +259,11 @@ def check(store, identifier, folder, *, tested=False):
     task, missing = store.get(identifier), []
     data, commands, place = task["data"], tests(task["data"]), _Place(folder)
     pr = fronts._last(fronts._NOTE_PR, task["body"])
-    opened = [str(item["numero"]) for item in data.get("subetapas") or [] if item["estado"] != "feita"]
-    if opened:
+    if opened := _open(data):
         missing.append("subetapas abertas: " + ", ".join(opened))
     if problem := _branch_problem(place, task):
         missing.append(problem)
-    elif not pr and not _own_commits(place):
+    elif not pr and not _own_commits(place, data):
         missing.append("a branch %s não tem commit próprio nem PR" % place.branch)
     if place.changed:
         missing.append("alterações sem commit: " + _some(place.changed))
@@ -261,7 +282,7 @@ def deliver(tasks, identifier, folder, *, message=None, origin=None):
     data = tasks.store.get(identifier)["data"]
     if not tests(data):
         return None
-    tested = not data.get("subetapas")
+    tested = _single(data)
     if tested:
         close(tasks, identifier, folder, message=message, origin=origin)
     result = check(tasks.store, identifier, folder, tested=tested)
