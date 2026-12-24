@@ -98,7 +98,14 @@ def atomic_write(path, text):
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        for wait in (0.02, 0.05, 0.1, 0.2, 0.3, 0.5, None):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:  # no Windows, a troca é recusada enquanto outro processo lê o arquivo
+                if wait is None:
+                    raise
+                time.sleep(wait)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

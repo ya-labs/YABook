@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import fmt
+from tasks_runtime import fmt, precommit_hook
 from tasks_runtime.commands import Tasks
-from tasks_runtime.store import Conflict, TaskStore, scaffold
+from tasks_runtime.store import Conflict, TaskStore, atomic_write, scaffold
 
 GIT_ENV = dict(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
                GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -155,6 +155,21 @@ class StoreTest(unittest.TestCase):
         self.assertIn("Cliente Exemplo", str(error.exception))
         self.assertFalse(store.exists("demanda-1001"))
         store.save(self.task(titulo="Ajuste de exemplos"))
+
+    def test_write_waits_for_a_reader_to_release_the_file(self):
+        """No Windows, trocar o arquivo falha enquanto outro processo o lê."""
+        real, calls = os.replace, []
+
+        def replace(source, target):
+            calls.append(target)
+            if len(calls) == 1:
+                raise PermissionError(13, "Acesso negado")
+            real(source, target)
+
+        path = self.root / "nota.md"
+        with patch("tasks_runtime.store.os.replace", replace):
+            atomic_write(path, "novo\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), "novo\n")
 
     def test_new_id(self):
         self.assertEqual(self.store.new_id("demanda", 1001), "demanda-1001")

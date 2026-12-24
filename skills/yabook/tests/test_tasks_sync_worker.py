@@ -1,9 +1,12 @@
+import contextlib
+import datetime
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import yabook_hook as hook
-from tasks_runtime import commands, flow, issueflow, sync_data, sync_worker
+from tasks_runtime import agents, calibration, commands, events, flow, issueflow, reminders, remote, sync_data, sync_worker
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, atomic_write, scaffold
 from test_tasks_store import GIT_ENV
@@ -39,6 +42,21 @@ class SyncWorkerTest(unittest.TestCase):
             sync_worker.work(self.store, "owner/tasks")
         self.assertEqual(seen, ["sincronizando", "sincronizando"])
         sleep.assert_any_call(sync_worker.RETRY_DELAYS[0])
+        self.assertEqual(sync_worker.status(self.store), "sincronizado")
+
+    def test_file_in_use_does_not_leave_the_worker_stuck_as_syncing(self):
+        real, denied = os.replace, []
+
+        def replace(source, target):
+            if Path(target).name == sync_worker.RESULT and "sincronizado" in Path(source).read_text(encoding="utf-8") \
+                    and not denied:
+                denied.append(target)
+                raise PermissionError(13, "Acesso negado")
+            real(source, target)
+
+        with patch.object(sync_worker, "sync"), patch.object(sync_worker.time, "sleep"), \
+                patch("tasks_runtime.store.os.replace", replace):
+            sync_worker.work(self.store, "owner/tasks")
         self.assertEqual(sync_worker.status(self.store), "sincronizado")
 
     def test_conflict_waits_for_new_request(self):
@@ -296,3 +314,11 @@ class TwoMachinesTest(unittest.TestCase):
         self.assertEqual(self.reconcile(self.home), (False, True, True))  # o card já chegou concluído
         self.assertEqual(self.card(self.home), self.card(self.work))
         self.assertEqual(self.git(self.home, "status", "--porcelain", "-b").strip(), "## main...origin/main")
+
+    def write_during_sync(self, write):
+        """Outro processo grava no meio da sincronização; com trava, a gravação espera ela terminar."""
+        writer = threading.Thread(target=write)
+        writer.start()
+        self.addCleanup(writer.join, 10)
+        writer.join(0.3)
+        return writer
