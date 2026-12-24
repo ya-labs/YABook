@@ -85,6 +85,30 @@ class IndicatorTest(unittest.TestCase):
         value = lambda key: source.value(key, date(2026, 12, 12), date(2026, 12, 18))
         self.assertEqual((value("cards-etapas"), value("cards-reabertas"), value("pr-espera")), (50, 50, 1440))
 
+    def test_card_closed_without_delivery_is_not_a_skipped_step(self):
+        for number, reason in enumerate(("cancelada", "repassada", "entregue")):
+            self.tasks.add("issue", reason, id=reason, issue=[f"org/app#{number}"])
+        self.tasks.edit("cancelada", dict(coluna="concluido", motivo_conclusao="cancelada"))
+        self.tasks.edit("repassada", dict(coluna="concluido", motivo_conclusao="repassada", repassada_para="Outra pessoa"))
+        moves = [("entregue", "andamento", "testes"), ("entregue", "testes", "concluido"),
+                 ("cancelada", "andamento", "concluido"), ("repassada", "andamento", "concluido")]
+        self.write("eventos", [dict(id=str(number), ts=f"2026-12-12T1{number}:00:00-03:00", acao="mover", tarefa=task, de=before, para=after)
+                               for number, (task, before, after) in enumerate(moves)])
+        source = indicators.Source(self.store, date(2026, 12, 30))
+        self.assertEqual(source.value("cards-etapas", date(2026, 12, 12), date(2026, 12, 18)), 0)
+
+    def test_defect_closed_together_does_not_hide_the_feature(self):
+        for number in (1, 2):
+            self.tasks.add("issue", f"Card {number}", issue=[f"org/app#{number}"], assunto="Memória")
+        pr = lambda *issues: [dict(numero=9, dia="2026-12-10", issues=list(issues))]
+        found = lambda *issues: indicators.report(self.store, pr(*issues), ["org/app#2"], date(2026, 12, 30))["entregas"][9]
+        self.assertEqual(found("org/app#2", "org/app#1")["indicador"], "memoria-uso")
+        self.assertEqual((found("org/app#2")["indicador"], found("org/app#2")["motivo"]), (None, "defeito"))
+
+    def test_merge_at_night_belongs_to_the_local_day(self):
+        self.assertEqual(retro.merge_day(dict(mergedAt="2026-12-11T01:30:00Z")), "2026-12-10")
+        self.assertEqual(retro.merge_day(dict(mergedAt="2026-12-11T03:00:00Z")), "2026-12-11")
+
     def test_retro_shows_each_delivery_the_set_and_what_has_no_indicator(self):
         self.memory_days({**dict.fromkeys(range(3, 10), 10), **dict.fromkeys(range(11, 24), 30)})
         self.tasks.add("issue", "Busca", issue=["ya-labs/YABook#1"], assunto="Memória")

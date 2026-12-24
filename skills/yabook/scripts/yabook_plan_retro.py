@@ -9,10 +9,11 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from stdio_utf8 import utf8_stdio
 from tasks_runtime import indicators, init as task_init
+from tasks_runtime.materials import SAO_PAULO
 from tasks_runtime.reviews import TRIGGER
 from tasks_runtime.store import TaskStore
 
@@ -213,6 +214,11 @@ def _open_store(config):
     return TaskStore(root) if root else None
 
 
+def merge_day(pr):
+    """Dia do merge no horário de São Paulo, o mesmo dos registros diários; o GitHub responde em UTC."""
+    return datetime.fromisoformat(pr["mergedAt"].replace("Z", "+00:00")).astimezone(SAO_PAULO).date().isoformat()
+
+
 def _measure(store, repo, prs, today, runner):
     """Indicadores das entregas; None sem o Tasks. Sem a lista de defeitos, ninguém é tratado como defeito."""
     if store is None or not prs:
@@ -223,7 +229,7 @@ def _measure(store, repo, prs, today, runner):
         bugs = [f"{repo}#{item['number']}" for item in found]
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
         bugs = []
-    rows = [dict(numero=pr["number"], dia=pr["mergedAt"][:10], issues=_issue_refs(pr)) for pr in prs]
+    rows = [dict(numero=pr["number"], dia=merge_day(pr), issues=_issue_refs(pr)) for pr in prs]
     return indicators.report(store, rows, bugs, today)
 
 

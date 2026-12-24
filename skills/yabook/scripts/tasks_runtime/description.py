@@ -125,8 +125,7 @@ def description_issues(text):
     return issues
 
 
-_NOT_PROSE = re.compile(r"^\s*(?:#|>|\||<|[-*+]\s|\d+[.)]\s|(?:-{3,}|\*{3,})\s*$"
-                        r")", re.I)
+_NOT_PROSE = re.compile(r"^\s*(?:#|>|\||<|[-*+]\s|\d+[.)]\s|(?:-{3,}|\*{3,})\s*$)")
 # Título ou vínculo entre issues, que pode vir colado no parágrafo.
 _LEAD = re.compile(r"^\s*(?:#|YABook-Tasks-(?:Pai|Origem):"
                    r"|(?:(?:closes|fixes|resolves):?\s+\S*(?:#|/issues/)\d+[\s.,]*)+$)", re.I)

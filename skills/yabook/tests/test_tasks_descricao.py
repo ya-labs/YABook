@@ -155,6 +155,10 @@ class FreeTextTest(unittest.TestCase):
                  "## Motivo\nO botão confunde.": "O botão confunde.",
                  "YABook-Tasks-Pai: @3\n\nCloses #9\n\n- Item\n\nO botão confunde.": "O botão confunde.",
                  "```\ncódigo\n\nainda código\n```\n\nO botão confunde.": "O botão confunde.",
+                 "<!--\nDescreva aqui.\n\nApague isto.\n-->\n\nO botão confunde.": "O botão confunde.",
+                 "- Item\n\n<details>\n<summary>Log</summary>\n\nsaída\n</details>\n\nO botão confunde.": "O botão confunde.",
+                 "Closes #9, closes #10\n\nO botão confunde.": "O botão confunde.",
+                 "Closes https://github.com/o/r/issues/9\nO botão confunde.": "O botão confunde.",
                  "- Só lista": "Título", "": "Título"}
         for body, summary in cases.items():
             with self.subTest(body=body):
