@@ -79,7 +79,7 @@ Se o usuário quiser prosseguir mesmo fora do fluxo documentado, peça confirma�
 Antes de criar issue, branch, commit, Pull Request, release ou documentação:
 
 - consulte este `AGENTS.md`;
-- consulte o documento aplicável em `docs/`;
+- consulte o documento aplicável em `manual/`;
 - use o padrão do YABook como fonte normativa;
 - não invente formato quando já houver padrão documentado;
 - aponte divergências antes de executar;
