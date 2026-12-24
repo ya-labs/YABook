@@ -8,6 +8,7 @@ import hashlib
 import os
 import re
 import subprocess
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -63,9 +64,21 @@ def _receive(git):
     return ""
 
 
+def _index(git, root, page):
+    """README da pasta do arquivo, quando o que falta nele para o commit são só marcas de arquivos dos cards."""
+    index = (Path(page).parent / yabook_docs.INDEX).as_posix()
+    if page.lower().endswith(".md") or not (root / index).is_file():
+        return []
+    lines = lambda text: Counter(filter(None, map(str.strip, text.splitlines())))
+    now, old = lines((root / index).read_text(encoding="utf-8", errors="replace")), lines(git("show", "HEAD:" + index).stdout)
+    ours = all(doc_links.ENTRY.match(line) or line == doc_links.FILES or not old and line.startswith("# ") for line in now - old)
+    return [index] if now - old and not old - now and ours else []
+
+
 def _send(root, pages, card):
     """Commit só destas páginas e push; devolve o motivo quando não deu. O arquivo fica no Docs desta máquina."""
     git = _git(root)
+    pages = list(dict.fromkeys([*pages, *(index for page in pages for index in _index(git, root, page))]))
     if git("symbolic-ref", "-q", "HEAD").returncode:
         return "o Docs não está em uma branch"
     if (added := git("add", "--", *pages)).returncode:
@@ -85,13 +98,18 @@ def _send(root, pages, card):
 
 def _sent(root):
     """Páginas que já estão no repositório remoto; None quando o Docs não tem um."""
-    listed = _git(root)("ls-tree", "-r", "-z", "--name-only", "@{upstream}")
-    return None if listed.returncode else set(listed.stdout.split("\0"))
+    git = _git(root)
+    for version in ("@{upstream}", "origin/HEAD"):  # a branch pode ainda não acompanhar o remoto
+        if not (listed := git("ls-tree", "-r", "-z", "--name-only", version)).returncode:
+            return set(listed.stdout.split("\0"))
+    return set() if git("remote").stdout.strip() else None
 
 
 def _heading(text, section):
     """(posição entre os títulos, título) da seção; a tela rola até ela."""
-    for position, (start, anchor) in enumerate(yabook_docs.headings(text)):
+    front = doc_links.FRONT.match(text).end()  # a tela mostra os metadados do topo à parte, sem títulos
+    found = [item for item in yabook_docs.headings(text) if not 0 < item[0] < front]
+    for position, (start, anchor) in enumerate(found):
         if anchor == section:
             return position, re.sub(r"^\ufeff?#+\s*|\s*#*\s*$|[`*]", "", text[start:].split("\n", 1)[0])
     return None, section
@@ -172,6 +190,8 @@ def add(store, cfg, card, name, content, folder=None, confirmed=False):
         target = doc_transfer._destination(data, item, folder, {page.casefold() for page in docs.files})
         if yabook_docs.git(root, "check-ignore", "--", target, check=False).strip():
             raise ValueError("O .gitignore do Docs deixa %s fora do envio" % target)
+        if (root / target).exists():
+            raise ValueError("Este arquivo já está no Docs, em " + target)
         before = dict(docs.pages)
         open_pages = (docs.files - docs.committed) | set(yabook_docs.git(root, "diff", "--name-only", "-z", "HEAD", check=False).split("\0"))
         notice = doc_transfer.place(Tasks(store, cfg, origem="quadro"), docs, data["id"], name, target, raw)
@@ -198,7 +218,12 @@ def handle(store, cfg, body):
         return dict(enviado=True)
     if action == "receber":
         root = root_of(cfg)
-        failure = _receive(_git(root)) if root else "o Docs não está nesta máquina"
+        if root is None:
+            failure = "o Docs não está nesta máquina"
+        elif _git(root)("rev-parse", "--verify", "--quiet", "@{upstream}").returncode:
+            failure = "a branch do Docs não acompanha um repositório remoto"
+        else:
+            failure = _receive(_git(root))
         if failure:
             raise ValueError("Não foi possível atualizar o Docs: %s." % failure)
         return dict(recebido=True)

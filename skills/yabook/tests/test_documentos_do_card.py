@@ -125,6 +125,39 @@ class CardDocsTest(unittest.TestCase):
         self.assertTrue(self.shown()["documentos"][0]["enviado"])
         self.assertIn("Mudou no trabalho", (self.docs / "docs/README.md").read_text(encoding="utf-8"))
 
+    def test_sending_again_takes_the_folder_index_along(self):
+        index, lock = self.docs / "docs/arquivos/README.md", self.docs / ".git/index.lock"
+        lock.write_text("")  # outro chat no meio de um commit
+        self.assertIn("o commit do Docs falhou", self.add("Tela.png", PNG)["aviso"])
+        lock.unlink()
+        self.post("enviar", pagina="docs/arquivos/1-tela.png")
+        self.assertEqual(self.git(self.docs, "status", "--porcelain"), "")
+        self.assertIn("1-tela.png", self.git(self.docs, "show", "@{upstream}:docs/arquivos/README.md"))
+        index.write_text(index.read_text(encoding="utf-8") + "\nOutro chat escrevendo.\n", encoding="utf-8")
+        self.assertTrue(self.add("Laudo.pdf", pdf("ola"))["enviado"])
+        self.assertEqual(self.git(self.docs, "status", "--porcelain").split(), ["M", "docs/arquivos/README.md"])
+
+    def test_branch_without_upstream_is_not_shown_as_sent(self):
+        self.git(self.docs, "branch", "--unset-upstream")
+        with self.assertRaisesRegex(ValueError, "não acompanha"):
+            self.post("receber")
+        (self.home / "remoto.git").rename(self.home / "fora")
+        self.assertFalse(self.add("Tela.png", PNG)["enviado"])
+        self.assertFalse(self.shown()["documentos"][0]["enviado"])
+        (self.home / "fora").rename(self.home / "remoto.git")
+        self.post("enviar", pagina="docs/arquivos/1-tela.png")
+        self.assertTrue(self.shown()["documentos"][0]["enviado"])
+
+    def test_same_file_again_says_where_it_is(self):
+        self.add("Tela.png", PNG)
+        self.add("Tela.png", PNG)
+        with self.assertRaisesRegex(ValueError, "já está no Docs"):
+            self.add("Tela.png", PNG)
+
+    def test_heading_position_skips_comments_in_the_front_matter(self):
+        self.assertEqual(card_docs._heading("---\na: 1\n# nota\n---\n# A\n\n## B\n", "b"), (1, "B"))
+        self.assertEqual(card_docs._heading("\ufeff# A\n\n## B\n", "b"), (1, "B"))
+
     def test_conflict_leaves_both_sides_and_warns(self):
         page = "docs/README.md"
         for root, text in ((self.work, "do trabalho"), (self.docs, "de casa")):
