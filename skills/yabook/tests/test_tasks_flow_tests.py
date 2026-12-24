@@ -87,6 +87,16 @@ class FlowTestsTest(unittest.TestCase):
         self.assertEqual((never["nome"], never["ultima"], never["rodavel"]), ("Início da conversa.", None, True))
         self.assertEqual((extra["rodavel"], extra["passou_a_falhar"]), (False, False))
 
+    def test_run_without_numbers_keeps_the_ones_of_that_version(self):
+        self.save(result(20, "passou", "aaa", hook_ms_mediano=900), result(21, "falhou", "aaa"))  # falhou no preparo
+        self.assertEqual([item["indicadores"] for item in self.flow()["versoes"]], [dict(hook_ms_mediano=900)])
+
+    def test_text_of_a_failure_is_not_read_as_progress(self):
+        flow_tests.start(self.cfg, {})
+        flow_tests._run["log"] = self.base / "outro.log"
+        flow_tests._run["log"].write_text("falhou  go    1.0 s\n        recebido: a\npassou \npassou por aqui\npassou  inicio   12.5 s\n", encoding="utf-8")
+        self.assertEqual(flow_tests.overview(self.cfg)["prontos"], ["go", "inicio"])
+
     def test_failure_since_the_first_run_is_not_new(self):
         self.save(result(20, "falhou", "aaa"))
         self.assertFalse(self.flow()["passou_a_falhar"])

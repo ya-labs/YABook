@@ -4148,7 +4148,7 @@ const VIEWS = {
   },
   metricas: {
     titulo: "Análises",
-    descricao: "Métricas dos resumos diários de cada máquina as revisões do YABook (plan retro) e os testes dos fluxos.",
+    descricao: "Métricas dos resumos diários de cada máquina, as revisões do YABook (plan retro) e os testes dos fluxos.",
     icone: "grafico",
     async render() {
       if (pref("analises.aba", "metricas") === "revisoes") return renderReviews();

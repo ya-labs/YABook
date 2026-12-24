@@ -8,6 +8,7 @@ import ast
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ RUNNER = "skills/yabook/tests/fluxos/rodar.py"
 READ_LIMIT = 200  # rodadas lidas do histórico
 SHOWN_RUNS = 20
 SHOWN_VERSIONS = 8
+DONE = re.compile(r"^(?:passou|falhou) +(\S+) +[\d.]+ s$", re.M)  # linha do executor; o texto de uma falha pode parecer com ela
 _lock = threading.Lock()
 _run = {}  # uma rodada por vez neste quadro: processo, fluxos pedidos, saída e arquivo do resultado
 
@@ -70,8 +72,8 @@ def _flow(identifier, name, runs):
     for run in runs:
         code = run["codigo"]
         key = (code["revisao"], bool(code["alterado"]))
-        versions.pop(key, None)  # a versão testada de novo vai para o fim, com os números mais novos
         if run.get("indicadores"):
+            versions.pop(key, None)  # a versão testada de novo vai para o fim, com os números mais novos
             versions[key] = dict(codigo=code, quando=run["quando"], indicadores=run["indicadores"])
     return dict(id=identifier, nome=name, ultima=runs[-1],
                 historico=[dict(quando=run["quando"], resultado=run["resultado"], codigo=run["codigo"]) for run in runs[-SHOWN_RUNS:]],
@@ -85,8 +87,7 @@ def _progress():
         return dict(rodando=False, erro=None)
     log = _run["log"].read_text(encoding="utf-8", errors="replace") if _run["log"].is_file() else ""
     if _run["processo"].poll() is None:
-        done = [line.split()[1] for line in log.splitlines() if line.startswith(("passou ", "falhou "))]
-        return dict(rodando=True, desde=_run["desde"], fluxos_pedidos=_run["fluxos"], prontos=done, erro=None)
+        return dict(rodando=True, desde=_run["desde"], fluxos_pedidos=_run["fluxos"], prontos=DONE.findall(log), erro=None)
     return dict(rodando=False, erro=None if _run["saida"].is_file() else log.strip()[-2000:] or "A rodada terminou sem gravar resultado")
 
 
