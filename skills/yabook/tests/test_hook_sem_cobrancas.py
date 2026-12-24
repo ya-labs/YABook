@@ -80,7 +80,7 @@ class AutomaticTurnTest(unittest.TestCase):
         tasks.assert_not_called()  # nem captura nem título do chat
         friction.assert_not_called()
         after = hook.read_json(hook.state_path(self.event))
-        self.assertEqual((after["diff_round"], after["recent_memory_query"]), (before["diff_round"], before["recent_memory_query"]))
+        self.assertEqual(after["diff_round"], before["diff_round"])
         rows = [json.loads(line) for line in (Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([row["result"] for row in rows if row["event"] == "UserPromptSubmit"][-1], "aviso_automatico")
 

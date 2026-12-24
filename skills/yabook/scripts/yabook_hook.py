@@ -1522,13 +1522,7 @@ def run(event):
         state.pop("turno_acoes", None)
         state.pop("turno_memoria", None)
         state.pop("turno_tarefas", None)
-        recent_memory = state.get("recent_memory_query", {})
-        if recent_memory.get("root") != root:
-            recent_memory = {}
-        correction = "correcao" in friction_kinds
-        search_memory = correction or needs_memory(prompt)
-        if search_memory:
-            state["recent_memory_query"] = {"root": root, "text": prompt[:600]}
+        search_memory = "correcao" in friction_kinds or needs_memory(prompt)
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
@@ -1540,7 +1534,7 @@ def run(event):
         rules_len = len("\n".join(lines))
         if cfg.get("memory_root") and search_memory:
             try:
-                from memory_runtime.retrieval import CLUE_MIN, delivered_levels, retrieve, with_recent
+                from memory_runtime.retrieval import CLUE_MIN, delivered_levels, retrieve
                 from memory_runtime import usage
                 scope = project_scope(cfg, root) or []
                 if scope:  # #601: só o caminho do escopo, para a faxina saber que projetos esta máquina usa
@@ -1553,11 +1547,8 @@ def run(event):
                     from memory_runtime import importance
                     options.update(authority=float(cfg["memory_authority"]),
                                    usage=importance.values(vault, config_path().parent / "hook-stats.jsonl"))
+                # Só a mensagem: somar a anterior trazia registro sem relação e nenhum certo a mais.
                 result = retrieve(vault, prompt, scopes, **options)
-                contextual = False
-                if not correction:
-                    result, contextual = with_recent(prompt, result, recent_memory.get("text"),
-                                                     lambda query: retrieve(vault, query, scopes, **options))
                 weak = result.pop("strength", 0) < CLUE_MIN  # a força decide; não vai ao agente
                 remember_delivery(state, delivered_levels(result))
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
@@ -1579,7 +1570,7 @@ def run(event):
                 elif result["already_delivered"]:
                     details["result"] = "ja_entregue"
                     lines.append("Memórias relacionadas já entregues nesta sessão; use retrieve para aprofundar.")
-                if weak and not result["already_delivered"] and not contextual:
+                if weak and not result["already_delivered"]:
                     # Busca textual não entende sinônimos; o agente reformula e ensina a frase à memória.
                     lines.append("Pistas fracas: antes de investigar do zero, tente retrieve com termos técnicos e sinônimos"
                                  " (tabelas, telas, fontes). Se achar o registro certo, use learn-triggers com a frase da pessoa.")
