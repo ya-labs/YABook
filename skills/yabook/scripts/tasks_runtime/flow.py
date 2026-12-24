@@ -56,6 +56,28 @@ def repositories(snapshot):
             for name, group in result.items()}
 
 
+def merge(ours, theirs):
+    """Une os retratos de duas máquinas sem perder nem repetir PR ou commit.
+
+    Fica a consulta mais antiga: a próxima busca recomeça dela e não deixa período sem consultar."""
+    repos = {}
+    for snapshot in (ours, theirs):
+        for name, repo in (snapshot.get("repos") or {}).items():
+            repos.setdefault(identity(name), []).append((name, repo))
+    result = {}
+    for entries in repos.values():
+        dates = [repo["consultado"] for _, repo in entries if repo.get("consultado")]
+        prs, commits = {}, {}
+        for _, repo in sorted(entries, key=lambda entry: entry[1].get("consultado") or ""):  # vale a leitura mais nova
+            prs.update((row["numero"], row) for row in repo.get("prs") or [])
+            commits.update((row["oid"], row) for row in repo.get("diretos") or [])
+        result[entries[0][0]] = dict(dict(consultado=min(dates)) if dates else {},
+                                     prs=sorted(prs.values(), key=lambda row: row["numero"]),
+                                     diretos=sorted(commits.values(), key=lambda row: (row["data"], row["oid"])))
+    updated = max(filter(None, (ours.get("atualizado"), theirs.get("atualizado"))), default=None)
+    return dict(dict(ours, repos=result), **(dict(atualizado=updated) if updated else {}))
+
+
 def _graphql(query, **variables):
     args = ["gh", "api", "graphql", "-f", "query=" + query]
     for key, value in variables.items():

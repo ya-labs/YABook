@@ -72,8 +72,10 @@ captura também na configuração global do host, ou ela roda duas vezes.
 - A CLI e o quadro agendam sincronização em segundo plano após salvar. O hook
   `Stop` também agenda o envio da atividade capturada. O quadro busca mudanças
   remotas ao abrir e indica se a alteração está salva neste PC, em envio ou
-  sincronizada. Falhas de rede são repetidas com intervalo crescente. Conflitos
-  preservam os commits locais e aparecem como revisão pendente. Para manter
+  sincronizada. Falhas de rede são repetidas com intervalo crescente. O card
+  alterado em duas máquinas é juntado sozinho; só o mesmo campo com valores
+  diferentes vira revisão pendente, com o nome do arquivo e os commits locais
+  preservados. Para manter
   apenas sincronização manual, use `tasks.sync_automatico: false`.
 - Com a fila ativa, só o processo separado grava no Git dos cards. A sincronização
   remove um `index.lock` com mais de 10 minutos se não houver Git rodando. Espera

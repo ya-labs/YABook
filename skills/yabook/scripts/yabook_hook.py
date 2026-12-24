@@ -876,9 +876,12 @@ def tasks_reconcile_merges(moves_only=False):
         local.mkdir(exist_ok=True)
         with (local / "merge-check.lock").open("a+", encoding="utf-8") as stream:
             with file_lock(stream, blocking=False):
-                if due("merge-check") and issueflow.reconcile_merges(store, cfg):
+                moves, cards = due("merge-check"), not moves_only and due("cards-check")
+                if not (moves or cards) or not sync_worker.receive(store, cfg):
+                    return  # base atrasada refaria o que a outra máquina já registrou (#957)
+                if moves and issueflow.reconcile_merges(store, cfg):
                     sync_worker.schedule(cfg, config_path())
-                if moves_only or not due("cards-check"):
+                if not cards:
                     return
                 tasks_missing_cards(store, cfg)
                 try:  # o contador da próxima retro lê este retrato (#701)
@@ -1362,17 +1365,18 @@ def run(event):
         state["startup_seen"] = True
         session.save(state)
         cfg = config()
-        if cfg.get("tasks") and event.get("source") != "compact":
-            try:
-                spawn_background([sys.executable, str(Path(__file__)), "--tasks-reconcile-merges"])
-            except OSError:
-                pass
         text = METHOD
         text += "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
         sync_notice = tasks_capture("sync_notice")
         if sync_notice:
             text += "\n" + sync_notice
         tasks_text = tasks_capture("session_start", path.stem, event.get("source", "startup"))
+        # Depois da leitura acima: a conferência recebe o remoto com a trava dos cards, e o início não pode esperá-la.
+        if cfg.get("tasks") and event.get("source") != "compact":
+            try:
+                spawn_background([sys.executable, str(Path(__file__)), "--tasks-reconcile-merges"])
+            except OSError:
+                pass
         if tasks_text:
             text += "\n" + tasks_text
         parts = dict(tarefa=len(tasks_text or ""))
@@ -1626,6 +1630,7 @@ def main(argv=None, stream=None):
             tasks_pr_opened(args.tasks_pr_opened)
             return 0
         if args.tasks_reconcile_merges:
+            os.environ.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")  # em segundo plano ninguém responde ao Git
             tasks_reconcile_merges(args.tasks_moves_only)
             return 0
         if args.tasks_created:

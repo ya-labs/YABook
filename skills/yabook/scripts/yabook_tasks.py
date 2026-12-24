@@ -1014,6 +1014,8 @@ def main(argv=None):
         payload = dict(error=str(exc).strip("'\""))
         if args.command == "sync":
             payload["codigo"] = getattr(exc, "code", "indisponivel")
+            if files := getattr(exc, "files", None):
+                payload["arquivos"] = files
         print(json.dumps(payload, ensure_ascii=False))
         return 1
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",

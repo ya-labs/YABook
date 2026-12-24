@@ -47,6 +47,20 @@ def settle(store, request):
         atomic_write(store.root / "local" / RESULT, json.dumps(dict(pedido=request, estado="sincronizado")))
 
 
+def receive(store, cfg):
+    """Integra o remoto antes de uma gravação automática; False quando não deu, e nada deve ser gravado."""
+    if not cfg.get("repository") or cfg.get("sync_automatico") is False:
+        from .capture import _pull
+        return _pull(store)
+    request = _read(store.root / "local", REQUEST)
+    try:
+        sync(store.root, repository=cfg["repository"], confidential=cfg.get("confidential"))
+    except (OSError, ValueError):  # sem rede ou em conflito: a próxima conferência tenta de novo
+        return False
+    settle(store, request)
+    return True
+
+
 def overdue(store, hours=OVERDUE_HOURS):
     """Aviso quando alterações esperam sincronização além do limite; vazio quando está em dia."""
     state = status(store)
@@ -58,7 +72,8 @@ def overdue(store, hours=OVERDUE_HOURS):
         return ""
     if waiting < hours:
         return ""
-    reason = " Há um conflito para revisar." if state == "revisao" else ""
+    files = json.loads(_read(store.root / "local", RESULT) or "{}").get("arquivos") or []
+    reason = " Há um conflito para revisar%s." % (" em " + ", ".join(files) if files else "") if state == "revisao" else ""
     return ("Cards do Tasks sem sincronizar há %d h nesta máquina.%s Nada foi perdido; "
             "rode `$yabook task sync` para ver o motivo." % (waiting, reason))
 
@@ -91,14 +106,14 @@ def _drain(store, local, repository, confidential=None):
         time.sleep(DEBOUNCE)
         request = _read(local, REQUEST)
 
-        def report(state):
-            atomic_write(local / RESULT, json.dumps(dict(pedido=request, estado=state)))
+        def report(state, **details):
+            atomic_write(local / RESULT, json.dumps(dict(pedido=request, estado=state, **details)))
 
         report("sincronizando")
         try:
             sync(store.root, repository=repository, confidential=confidential)
-        except SyncConflict:
-            report("revisao")
+        except SyncConflict as conflict:
+            report("revisao", arquivos=conflict.files)
             return request
         except (OSError, ValueError):
             report("local")
