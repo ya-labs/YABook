@@ -1,0 +1,319 @@
+"""Passagem dos anexos dos cards para o Docs, em duas aprovações: copiar e, depois, retirar do card (#973).
+
+Nada é copiado sem a pessoa ver a lista, e nada sai do card antes de a cópia publicada abrir. O histórico do
+Git guarda o que for apagado; por isso a procura por senha vem antes da cópia, e o que o programa não consegue
+ler (imagem, PDF digitalizado) espera a pessoa abrir. O valor encontrado nunca aparece no aviso.
+"""
+import hashlib
+import html
+import io
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+from memory_runtime.core import SECRET
+from . import doc_links, epic_context, general_docs, materials, subjects, tree
+from .front_plan import _folders
+from .store import slug
+
+TEXT = materials.TEXT_EXTENSIONS
+OFFICE = {".docx": "word/document.xml", ".xlsx": "xl/workbook.xml", ".pptx": "ppt/presentation.xml",
+          ".odt": "content.xml", ".ods": "content.xml"}
+MAX_UNPACKED = 100_000_000
+IMAGES = {".png": rb"\x89PNG\r\n\x1a\n.*IEND", ".jpg": rb"\xff\xd8\xff", ".jpeg": rb"\xff\xd8\xff", ".gif": rb"GIF8[79]a",
+          ".webp": rb"RIFF.{4}WEBP"}
+# Formato que só existe em chave de verdade: nunca é copiado.
+KEYS = re.compile(SECRET.pattern + r"|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{35}|\bxox[abprs]-[\w-]{10,}"
+                  r"|\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}")
+# Palavra seguida de valor: pode ser só explicação, então a pessoa abre e decide.
+WORD = (r"(?<![^\W_])(?:senhas?|password|passwd|passphrase|pwd|secret|token(?!s)|credencia(?:l|is)|api[_ -]?key"
+        r"|chave de (?:acesso|api))")
+GUESS = re.compile(WORD + r"[^\n:=|]{0,40}(?:[:=|]|\s(?:é|eh|is)\s)[\s*_`\"'|:-]*(?![\[\s*_`\"'|:-])\S"
+                   r"|\bbearer\s+[\w.~+/-]{12,}|://[^\s/:@]+:[^\s/@]+@", re.I)
+ANY = re.compile(WORD, re.I)
+
+
+def _decode(raw):
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        return None if "\0" in text else text
+    return None
+
+
+def broken(name, raw):
+    """Motivo de o arquivo não abrir, ou None."""
+    kind = Path(name).suffix.lower()
+    if kind in TEXT:
+        return "o texto não pode ser lido" if _decode(raw) is None else None
+    if kind == ".pdf":
+        return None if b"%PDF-" in raw[:1024] and b"%%EOF" in raw[-2048:] else "o PDF está incompleto"
+    if kind in OFFICE:
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as package:
+                if sum(item.file_size for item in package.infolist()) > MAX_UNPACKED:
+                    return "o arquivo é grande demais ao abrir"
+                return None if OFFICE[kind] in package.namelist() and package.testzip() is None else "o arquivo está incompleto"
+        except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError, ValueError):
+            return "o arquivo está danificado"
+    return None if re.match(IMAGES[kind], raw, re.S) else "a imagem está danificada"
+
+
+def _pdf_text(raw):
+    """Texto do PDF pelo pdftotext, que vem com o Git no Windows; vazio quando ele falta ou o PDF é só imagem."""
+    program, git = shutil.which("pdftotext"), shutil.which("git")
+    if not program and git:
+        places = [parent / "mingw64/bin/pdftotext.exe" for parent in Path(git).resolve().parents]
+        program = next((str(path) for path in places if path.is_file()), None)
+    if not program:
+        return ""
+    with tempfile.TemporaryDirectory() as folder:
+        source, target = Path(folder) / "a.pdf", Path(folder) / "a.txt"
+        source.write_bytes(raw)
+        try:
+            subprocess.run([program, "-enc", "UTF-8", str(source), str(target)], capture_output=True, timeout=30)
+            return target.read_text(encoding="utf-8", errors="replace")
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+
+def _text(name, raw):
+    """(texto, leu tudo?). Imagem dentro de Word ou PDF conta como não lida."""
+    kind = Path(name).suffix.lower()
+    if kind in TEXT:
+        return _decode(raw), True
+    if kind == ".pdf":
+        text = _pdf_text(raw)
+        return text, bool(text.strip()) and not re.search(rb"/Subtype\s*/Image", raw)
+    if kind in OFFICE:
+        parts, whole = [], True
+        with zipfile.ZipFile(io.BytesIO(raw)) as package:
+            for item in package.namelist():
+                if item.endswith((".xml", ".rels")):
+                    text = package.read(item).decode("utf-8", "replace")
+                    text = re.sub(r"</(?:\w+:)?(?:p|si|c|row|h|table-cell|comment)>|<(?:\w+:)?(?:br|tab)\b[^>]*>", "\n", text)
+                    links = " ".join(re.findall(r"Target=\"([^\"]*)\"", text))
+                    parts.append(html.unescape(re.sub(r"<[^>]*>", "", text) + "\n" + links))
+                elif re.search(r"(?:media|embeddings|Pictures)/.", item) or item.endswith(".bin"):
+                    whole = False
+        return "\n".join(parts), whole
+    return "", False
+
+
+def secret(name, raw):
+    """(motivo, certeza) quando há ou pode haver senha; (None, False) quando não há. Nunca devolve o valor."""
+    text, whole = _text(name, raw)
+    text = name + "\n" + text
+    line = lambda match: " na linha %d" % text.count("\n", 0, match.start()) if Path(name).suffix.lower() in TEXT and \
+        text.count("\n", 0, match.start()) else ""
+    if found := KEYS.search(text):
+        return "tem token ou chave" + line(found), True
+    table = Path(name).suffix.lower() not in TEXT - {".csv"}  # em tabela, o valor fica em outra célula
+    if found := (ANY if table else GUESS).search(text):
+        return "parece ter senha ou token" + line(found), False
+    return (None if whole else "não dá para procurar senha em imagem"), False
+
+
+def _in_use(data, item, subject_documents):
+    if (data["id"], item["nome"]) in subject_documents:
+        return "é o documento do assunto, que o YABook lê no card"
+    if data.get("nivel") == "epico" and item == epic_context.attachment(data):
+        return "é o contexto do épico, que o YABook lê no card"
+    return None
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def _seen(seen, item):
+    return any(len(key) >= 8 and item["id"].startswith(key) for key in seen)
+
+
+def _cards(store, references):
+    """Cards pedidos, ou todos os que têm anexo."""
+    tasks = [store.get(reference) for reference in dict.fromkeys(references)] or store.list()
+    return [task["data"] for task in tasks if task["data"].get("anexos")]
+
+
+def _subject_documents(store):
+    return {(item["documento"]["tarefa"], item["documento"]["nome"]) for item in subjects.listing(store) if item["documento"]}
+
+
+def _row(data, item):
+    row = dict(card=doc_links._name(data), chave=item["id"][:12], nome=item["nome"], tamanho=item["tamanho"])
+    return dict(row, confidencial=True) if item["local"] else row
+
+
+def _destination(data, item, folder, taken):
+    """Texto em `planos/` ou `registros/`, com data; o resto em `arquivos/`. O número do card evita nomes iguais."""
+    path = Path(item["nome"])
+    kind, name = path.suffix.lower(), "%s-%s" % (data["numero"], slug(path.stem, 60))
+    if kind not in (".md", ".txt"):
+        place = "arquivos"
+    elif slug(path.stem).startswith("plano"):
+        place = "planos"
+    else:
+        place, name = "registros", "%s-%s" % ((item.get("alterado_em") or data["criada"])[:10], name)
+    target = "%s/%s/%s%s" % (folder, place, name, kind)
+    if target.casefold() in taken:
+        target = "%s/%s/%s-%s%s" % (folder, place, name, item["id"][:6], kind)
+    taken.add(target.casefold())
+    return target
+
+
+def copy(tasks, root, references=(), *, subject=None, confidential=False, seen=(), apply=False, approval_hash=None):
+    """Lista do que vai para o Docs e, com a lista aprovada, copia, confere a abertura e liga ao card."""
+    store, cfg = tasks.store, tasks.cfg
+    with store.lock():
+        docs = doc_links._open(root)
+        folders, names = _folders(docs.root), {item["id"]: item["nome"] for item in subjects.listing(store)}
+        if subject and subject not in folders:
+            raise ValueError("Não achei a pasta %s no Docs; use uma destas: %s" % (subject, ", ".join(folders)))
+        index, used = tree.index_of(store.list()), _subject_documents(store)
+        taken, going, look, staying, done = {name.casefold() for name in docs.files}, [], [], [], []
+        for data in _cards(store, references):
+            linked = {link["anexo"]: link["pagina"] for link in data.get(doc_links.FIELD, []) if link.get("anexo")}
+            own = tree.subject(data, index, names)[0]
+            folder = subject or next((name for name in (own, slug(names.get(own) or "-")) if name in folders), None)
+            for item in data["anexos"]:
+                row = _row(data, item)
+                if (page := docs.follow(linked.get(item["id"], ""))) in docs.files:
+                    done.append(dict(row, destino=page))
+                    continue
+                reason, raw = _in_use(data, item, used), None
+                if not reason and item["local"] and not confidential:
+                    reason = "é confidencial; só vai com o ok da pessoa e --confidenciais"
+                if not reason and not data.get("numero"):
+                    reason = "o card não tem número; rode task numerar"
+                if not reason and not folder:
+                    reason = "o assunto do card não tem pasta no Docs; informe --assunto"
+                if not reason:
+                    try:
+                        raw = materials.read_attachment(store, cfg, data["id"], item["id"])[1]
+                        reason = broken(item["nome"], raw)
+                        reason = reason and "não abre: " + reason
+                    except (KeyError, ValueError) as error:
+                        reason = str(error).strip("'\"") + ("; está em " + item["maquina"] if item.get("maquina") else "")
+                doubt, sure = secret(item["nome"], raw) if not reason else (None, False)
+                if reason or sure:
+                    staying.append(dict(row, motivo=reason or doubt))
+                    continue
+                row["destino"] = _destination(data, item, folder, taken)
+                if doubt and not _seen(seen, item):
+                    look.append(dict(row, motivo=doubt))
+                else:
+                    going.append(dict(row, _card=data["id"], _anexo=item["id"], **(dict(conferido=doubt) if doubt else {})))
+        expected = _digest([str(docs.root), going])
+        public = [{key: value for key, value in row.items() if key[0] != "_"} for row in going]
+        result = dict(copiar=public, precisam_de_voce=look, ficam=staying, ja_no_docs=done)
+        if not apply:
+            return dict(result, gravado=False, approval_hash=expected,
+                        aviso="Nada foi copiado. Mostre a lista à pessoa. O que está em precisam_de_voce só vai depois de ela "
+                              "abrir o arquivo e liberar, com --conferi <chave>.")
+        if approval_hash != expected:
+            raise ValueError("Mostre a lista à pessoa e aplique com o --approval-hash dela; a lista mudou ou não foi aprovada")
+        copied, failed = [], []
+        for row, shown in zip(going, public):
+            path = docs.root / row["destino"]
+            try:
+                raw = materials.read_attachment(store, cfg, row["_card"], row["_anexo"])[1]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with open(path, "xb") as stream:
+                    stream.write(raw)
+            except (OSError, KeyError, ValueError) as error:
+                failed.append(dict(shown, motivo=str(error).strip("'\"")))
+                continue
+            try:
+                saved = path.read_bytes()
+                if saved != raw or broken(row["nome"], saved):
+                    raise ValueError("a cópia não abriu")
+                docs.files.add(row["destino"])
+                if row["destino"].endswith(".md"):
+                    docs.pages[row["destino"]] = docs.read(row["destino"])
+                doc_links.connect(tasks, docs.root, row["_card"], row["destino"], row["_anexo"], docs)
+                copied.append(shown)
+            except (OSError, KeyError, ValueError) as error:
+                task = store.get(row["_card"])
+                if any(link.get("anexo") == row["_anexo"] for link in task["data"].get(doc_links.FIELD, [])):
+                    copied.append(dict(shown, aviso="falta citar o card na página: rode yabook_docs.py conferir --corrigir"))
+                    continue
+                path.unlink()
+                docs.files.discard(row["destino"])
+                docs.pages.pop(row["destino"], None)
+                failed.append(dict(shown, motivo=str(error).strip("'\"")))
+        return dict(result, copiar=[], copiados=copied, falharam=failed, gravado=bool(copied),
+                    aviso="Os anexos continuam nos cards. Depois do commit e do push do Docs, rode documento retirar.")
+
+
+def _published(root):
+    """Leitor das páginas já enviadas (ou do último commit, quando o Docs não tem remoto); None para o que não está lá."""
+    git = lambda *args: subprocess.run(["git", *args], cwd=root, capture_output=True)
+    upstream = git("rev-parse", "--verify", "--quiet", "@{upstream}").returncode == 0
+    version = "@{upstream}" if upstream else None if git("remote").stdout.strip() else "HEAD"
+
+    def read(page):
+        result = git("show", "%s:%s" % (version, page)) if version else None
+        return result.stdout if result and result.returncode == 0 else None
+    return read
+
+
+def _same(name, original, copy):
+    """A página ganhou a marca do card e pode ter crescido; nela, vale não ter perdido nenhuma linha."""
+    kind = Path(name).suffix.lower()
+    if kind == ".md":
+        lines = lambda raw: {line.strip() for line in (_decode(raw) or "").splitlines()} - {""}
+        return lines(original) <= lines(copy)
+    if kind in TEXT:  # o Git pode trocar a quebra de linha
+        original, copy = original.replace(b"\r\n", b"\n"), copy.replace(b"\r\n", b"\n")
+    return original == copy
+
+
+def withdraw(tasks, root, references=(), *, seen=(), apply=False, approval_hash=None):
+    """Tira do card, com o ok da pessoa, o anexo cuja cópia publicada no Docs abre e confere."""
+    store, cfg = tasks.store, tasks.cfg
+    with store.lock():
+        docs, used, ready, staying = doc_links._open(root), _subject_documents(store), [], []
+        published = _published(docs.root)
+        for data in _cards(store, references):
+            linked = {link["anexo"]: link["pagina"] for link in data.get(doc_links.FIELD, []) if link.get("anexo")}
+            covered = {document["anexo"] for document in data.get(general_docs.FIELD, [])}
+            for item in data["anexos"]:
+                if item["id"] not in linked:
+                    continue
+                row = dict(_row(data, item), destino=docs.follow(linked[item["id"]]))
+                reason, copy_ = _in_use(data, item, used), published(row["destino"])
+                if not reason and copy_ is None:
+                    reason = "a cópia ainda não foi enviada: faça o commit e o push do Docs"
+                if not reason and broken(item["nome"], copy_):
+                    reason = "a cópia não abre: " + broken(item["nome"], copy_)
+                if not reason:
+                    try:
+                        original = materials.read_attachment(store, cfg, data["id"], item["id"])[1]
+                        if not _same(item["nome"], original, copy_) and not _seen(seen, item):
+                            reason = "a cópia mudou no Docs; compare e libere com --conferi " + row["chave"]
+                    except (KeyError, ValueError) as error:
+                        reason = str(error).strip("'\"")
+                if reason:
+                    staying.append(dict(row, motivo=reason))
+                    continue
+                if item["id"] in covered:
+                    row["documento_geral"] = "sai do card junto com o anexo"
+                ready.append((data["id"], item["id"], row))
+        rows, expected = [row for _, _, row in ready], _digest([str(docs.root), ready])
+        if not apply:
+            return dict(retirar=rows, ficam=staying, gravado=False, approval_hash=expected,
+                        aviso="Nada saiu dos cards. Mostre a lista à pessoa antes de aplicar.")
+        if approval_hash != expected:
+            raise ValueError("Mostre a lista à pessoa e aplique com o --approval-hash dela; a lista mudou ou não foi aprovada")
+        for identifier in dict.fromkeys(card for card, _, _ in ready):
+            mine = [(key, row) for card, key, row in ready if card == identifier]
+            tasks.update_materials(identifier, uploads=[dict(acao="excluir", id=key) for key, _ in mine])
+            tasks.edit(identifier, append="Anexos passados para o Docs: %s." % ", ".join(row["destino"] for _, row in mine))
+        return dict(retirados=rows, ficam=staying, gravado=bool(rows))

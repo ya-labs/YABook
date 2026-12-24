@@ -22,6 +22,7 @@ INDEX = "README.md"
 EXTRA = "## Outras páginas"
 HISTORY = "registros"  # registro com data cita as outras páginas de propósito
 REPEATED = 100  # caracteres; abaixo disso, a coincidência é comum
+CARD = "Card @"  # começo da marca que liga a página ao card (tasks_runtime/doc_links.py)
 HOOK = "# YABook Docs: corrige links e índice"
 LINK = re.compile(r"(!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\()(<[^<>\n]*>|[^()\s<>]*(?:\([^()\s]*\)[^()\s<>]*)*)(?=(?:\s+\"[^\"\n]*\")?\))")
 OTHER = re.compile(r"^ {0,3}\[([^\]^][^\]\n]*)\]:[ \t]+(<[^<>\n]*>|[^\s<>]+)(?=[ \t]*(?:[ \t]\"[^\"\n]*\")?[ \t]*\r?$)"
@@ -73,15 +74,21 @@ def resolve(page, path):
     return normpath(path.lstrip("/") or ".") if path.startswith("/") else normpath((dirname(page) or ".") + "/" + path)
 
 
-def anchors(text):
-    """Endereços das seções, como o GitHub os monta."""
-    found, count = set(re.findall(r"<a\s+(?:id|name)=[\"']([^\"']+)", text)), {}
-    for title in HEADING.findall(FENCE.sub(blank, text)):
+def headings(text):
+    """(posição, endereço) de cada título, como o GitHub o monta."""
+    found, count = [], {}
+    for match in HEADING.finditer(FENCE.sub(blank, text)):
+        title = match.group(1)
         title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", title).replace("`", "").replace("*", "")
         base = re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
         count[base] = count.get(base, -1) + 1
-        found.add("%s-%d" % (base, count[base]) if count[base] else base)
+        found.append((match.start(), "%s-%d" % (base, count[base]) if count[base] else base))
     return found
+
+
+def anchors(text):
+    """Endereços das seções, com os marcados à mão em HTML."""
+    return {anchor for _, anchor in headings(text)} | set(re.findall(r"<a\s+(?:id|name)=[\"']([^\"']+)", text))
 
 
 def line_of(text, position):
@@ -240,7 +247,7 @@ class Docs:
                 continue
             for number, line in enumerate(FENCE.sub(blank, text).splitlines(), 1):
                 line = " ".join(re.sub(r"^\s*(?:[-*>]|\d+\.)\s+", "", line).split())
-                if len(line) >= REPEATED:
+                if len(line) >= REPEATED and not line.startswith(CARD):
                     seen.setdefault(line, {}).setdefault(page, number)
         for line, where in seen.items():
             if len(where) > 1:
@@ -341,6 +348,9 @@ def render(result):
     block("Trechos repetidos", ["%s: %d trecho(s)%s" % (" e ".join(group["paginas"]), len(group["trechos"]), "".join(
         "\n  - linhas %s: “%s”" % (" e ".join(map(str, item["linhas"].values())), item["trecho"]) for item in group["trechos"]))
         for group in result["repetidos"]])
+    if cards := result.get("cards"):
+        block("Ligação com os cards " + ("completada" if cards["gravado"] else "a completar com --corrigir"), cards["completar"])
+        block("Ligação com os cards para ver", cards["para_ver"])
     if len(parts) == 1:
         parts.append("Nada a corrigir.")
     return "\n".join(parts)
@@ -351,6 +361,24 @@ def default_root():
     from tasks_runtime import front_plan, init
     config = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
     return front_plan.docs_root(init.read_config(config).get("plano") or {})
+
+
+def check_cards(root, correct=False):
+    """Os dois lados da ligação entre página e card (#973); None quando `root` não é o Docs desta máquina ou não há Tasks."""
+    try:
+        if not Path(default_root()).samefile(git(root, "rev-parse", "--show-toplevel").strip()):
+            return None
+        import yabook_tasks
+        store, cfg = yabook_tasks.open_store(yabook_tasks.CONFIG)
+    except (OSError, ValueError, ImportError):
+        return None
+    from tasks_runtime import doc_links
+    from tasks_runtime.commands import Tasks
+    from tasks_runtime.sync_worker import schedule
+    result = doc_links.check(Tasks(store, cfg), root, correct)
+    if result["gravado"]:
+        schedule(yabook_tasks.machine_config(yabook_tasks.CONFIG), yabook_tasks.CONFIG)
+    return result
 
 
 def main(argv=None):
@@ -380,6 +408,8 @@ def main(argv=None):
             print(json.dumps(connect(root), ensure_ascii=False))
             return 0
         result = check(root, args.corrigir)
+        if cards := check_cards(root, args.corrigir):
+            result["cards"] = cards
         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render(result))
         return 0
     except (OSError, ValueError) as error:
