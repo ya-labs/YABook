@@ -207,12 +207,13 @@ def assignment(store, name, machine=None, task=None):
     result = dict(papel="desenvolvedor", frente=item["nome"], agente=item["desenvolvedor"], documentos=item["documentos"],
                   progresso="%d de %d" % (sum(reading.role(data) == "concluido" for data in shown), len(shown)),
                   atual=None, avisos=[])
-    if item["pausada"]:
+    chosen = reading.index.get(task)
+    if item["pausada"] and not chosen:
         result["avisos"].append("A fila está pausada; task frente retomar libera a próxima task.")
-    elif not ready:
+    elif not ready and not chosen:
         result["avisos"].append("Nenhuma task pronta na fila; task frente fila mostra o motivo de cada uma.")
     else:
-        data = next((item for item in ready if item["id"] == task), ready[0])
+        data = chosen or ready[0]
         body = store.get(data["id"])["body"]
         answers = [dict(pergunta=entry["titulo"], resposta=entry["resposta"]) for entry in reading.index.values()
                    if entry.get("tipo") == "pergunta" and entry.get("sobre") == data["id"] and entry.get("resposta")]

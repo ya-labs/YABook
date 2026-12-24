@@ -34,6 +34,7 @@ POLL, IDLE, RETRY = 1, 60, 30  # segundos: conferir a sessão, olhar a fila de n
 TRIES = 3  # sessões seguidas sem devolver o card, ou com erro
 CHECKS_START, CHECKS_WAIT = 120, 2 * 3600  # os testes do GitHub demoram a aparecer no PR; depois disso, desiste
 GH = ["gh"]
+PAUSED, LATE = "a fila está pausada", "fora do horário"
 FORBIDDEN = ["Bash(%s%s:*)" % (prefix, command) for prefix in ("", "rtk ") for command in (
     "git push", "gh pr create", "gh pr merge", "gh issue create", "gh issue edit", "gh issue close", "gh release",
     "git clean", "git worktree remove")]
@@ -172,13 +173,14 @@ def _environment(repository):
     """Ambiente da sessão: sem marcas de outra conversa do Claude e com o push deste repositório desviado."""
     env = {key: value for key, value in os.environ.items()
            if key in _KEEP or not key.startswith(("CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_AGENT"))}
-    try:
-        origin = delivery._git(repository, "remote", "get-url", "origin").strip()
-    except ValueError:
-        return dict(env, PYTHONUTF8="1", GIT_EDITOR="true")
     count = int(env.get("GIT_CONFIG_COUNT") or 0)
-    env.update({"GIT_CONFIG_COUNT": str(count + 1), "GIT_CONFIG_KEY_%d" % count: "url.push-desligado://.pushInsteadOf",
-                "GIT_CONFIG_VALUE_%d" % count: origin})
+    for key, rule in (("url", "pushInsteadOf"), ("pushurl", "insteadOf")):  # o Git ignora pushInsteadOf quando há pushurl
+        with contextlib.suppress(ValueError):  # não configurado
+            for address in delivery._git(repository, "config", "--get-all", "remote.origin." + key).splitlines():
+                env.update({"GIT_CONFIG_KEY_%d" % count: "url.push-desligado://.%s" % rule, "GIT_CONFIG_VALUE_%d" % count: address})
+                count += 1
+    if count:
+        env["GIT_CONFIG_COUNT"] = str(count)
     return dict(env, PYTHONUTF8="1", GIT_EDITOR="true")
 
 
@@ -232,8 +234,11 @@ class Runner:
             self.write_usage(round(used * 100, 1), renews)  # vem como fração, e passa de 1 com uso extra
 
     def write_usage(self, used, renews=None):
-        _write(self.usage, dict(usado=used, renova=renews or time.time() + accounts.SHORT, lido=time.time(),
-                                conta=accounts.current_identity()))
+        """Sem a hora da renovação, como na recusa que vem só no texto, vale a última conhecida desta conta."""
+        identity, known = accounts.current_identity(), work_queue._read(self.usage) or {}
+        if not renews and known.get("conta") == identity and known.get("renova", 0) > time.time():
+            renews = known["renova"]
+        _write(self.usage, dict(usado=used, renova=renews or time.time() + accounts.SHORT, lido=time.time(), conta=identity))
 
     def used(self, everywhere=False):
         """Percentual da janela de 5 horas. Sem leitura válida é zero: a sessão informa o uso logo que abre.
@@ -253,9 +258,9 @@ class Runner:
     def closed(self, continuing):
         """Por que não abrir sessão agora, ou None. Task já começada segue até `suspende_em`."""
         if fronts.find(self.store, self.name)["pausada"]:
-            return "a fila está pausada"
+            return PAUSED
         if not inside(self.cfg["horario"], datetime.datetime.now()):
-            return "fora do horário"
+            return LATE
         used, limit = self.used(everywhere=True), self.cfg["suspende_em" if continuing else "abre_ate"]
         return "a janela de 5 horas está em %g%%, e o limite é %g%%" % (used, limit) if used >= limit else None
 
@@ -269,18 +274,23 @@ class Runner:
                 if not self.in_queue(current["tarefa"]):
                     self.finish(current)
                     current = None
+                elif not Path(current["pasta"]).is_dir():  # apagaram a pasta: a preparação resolve ou pergunta no card
+                    self.keep(None)
+                    current = None
             reason = self.closed(bool(current))
             if reason:
+                if current and reason not in (PAUSED, LATE) and not current.get("suspensa"):
+                    self.suspend(current)  # sem isso, a renovação do limite retomaria a task sozinha
                 break
-            self.advance()
-            if not current:
+            if current:
+                self.session(current)
+            else:
+                self.advance()
                 ready, _ = self.reading().queue()
                 if not ready:
                     reason = "nenhuma task pronta na fila"
                     break
-                current = self.prepare(ready[0])
-            if current:
-                self.session(current)
+                self.prepare(ready[0])  # demora: a próxima volta confere de novo pausa, horário e limite antes de abrir
             self.changed()
         self.say("parou: " + reason)
         waiting = len(self.load()["entregas"])
@@ -360,16 +370,14 @@ class Runner:
         except ValueError as error:  # problema só desta task: vai para a caixa, e a próxima começa
             self.block(data["id"], "Como seguir? O programa não conseguiu preparar a pasta da task: %s" % error)
             self.finish(dict(tarefa=data["id"]))
-            return None
+            return
         with self.store.lock():
             data = self.store.get(data["id"])["data"]
             changes = dict(entrega=dict(data.get("entrega") or {}, branch=branch))
             if self.tasks.roles().get(data["coluna"]) != "ativo":
                 changes["coluna"] = self.tasks.first_column("ativo")
             self.tasks.edit(data["id"], changes, append="Desenvolvimento iniciado na branch %s." % branch if fresh else None)
-        current = dict(tarefa=data["id"], pasta=str(folder), branch=branch, tentativas=0, erros=0)
-        self.keep(current)
-        return current
+        self.keep(dict(tarefa=data["id"], pasta=str(folder), branch=branch, tentativas=0, erros=0))
 
     def block(self, task, question):
         front_queue.give_back(self.tasks, self.name, task, "bloqueada", question)
@@ -407,6 +415,7 @@ class Runner:
     def session(self, current):
         """Roda o agente até ele terminar ou até um limite, e decide o que vem depois pelo estado do card."""
         text = self.text(current)
+        current.pop("suspensa", None)
         if not current.get("iniciada"):
             current["conversa"] = str(uuid.uuid4())
         self.assume(current["conversa"])
@@ -523,13 +532,14 @@ class Runner:
     def suspend(self, current):
         """Guarda no card onde parou. Só `task frente retomar` libera, e aí a mesma conversa continua."""
         self.pause_all()
+        self.keep(dict(current, suspensa=True))  # retomada antes de o limite renovar, espera sem suspender de novo
         head = delivery._git(current["pasta"], "rev-parse", "--short=10", "HEAD").strip()
         pending = len(delivery._git(current["pasta"], "status", "--porcelain").splitlines())
         data = self.store.get(current["tarefa"])["data"]
-        self.tasks.edit(data["id"], delivery.conversation(data, dict(provedor="claude", conversa=current["conversa"]), self.machine),
+        self.tasks.edit(data["id"], delivery.conversation(data, dict(provedor="claude", conversa=current.get("conversa")), self.machine),
                         append="Suspensa com a janela de 5 horas em %g%%. Parou na branch %s, commit %s, com %s. "
                         "A mesma conversa continua com task frente retomar %s." % (
-                            self.used(), current["branch"], head,
+                            self.used(everywhere=True), current["branch"], head,
                             "%d arquivo(s) sem commit" % pending if pending else "tudo em commit", self.name))
         self.say("suspensa pelo limite")
 
@@ -643,8 +653,14 @@ def run(tasks, name, *, command, continuous=False, assume=None, changed=None):
         except BlockingIOError:
             return dict(frente=runner.name, tasks=[], parou="o programa já está rodando nesta frente")
         while True:
-            result = runner.turn()
-            if not continuous:
-                return result
+            try:
+                result = runner.turn()
+            except (OSError, ValueError) as error:  # Git, disco ou rede: a noite não acaba por uma falha que passa
+                if not continuous:
+                    raise
+                runner.say("erro: " + " ".join(str(error).split()))
+            else:
+                if not continuous:
+                    return result
             runner.changed()
             time.sleep(IDLE)

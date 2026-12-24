@@ -207,6 +207,83 @@ class FrontRunnerTest(unittest.TestCase):
         first, second = self.calls()
         self.assertEqual((second["modo"], second["conversa"]), ("--resume", first["conversa"]))
 
+    def test_limit_seen_between_sessions_also_suspends_the_open_task(self):
+        """A leitura pode passar de 75% com a task aberta e nenhuma sessão rodando, como depois de uma queda."""
+        self.script({}, DONE)
+        with patch.object(front_runner.Runner, "used", lambda runner, everywhere=False: 80 if everywhere and self.calls() else 0):
+            self.go()  # a leitura dos outros chats só é vista antes de abrir
+        total = len(self.calls())
+        self.assertTrue(self.state()["atual"])
+        self.assertTrue(self.paused())  # senão, voltaria sozinha com a renovação
+        self.assertIn("Suspensa com a janela", self.body(0))
+        self.run_cli("frente", "retomar", "+Tasks")
+        self.usage(80)  # retomada antes de renovar: espera a janela, sem pedir a ordem de novo
+        self.assertIn("80%", self.go()["parou"])
+        self.assertEqual((self.paused(), self.body(0).count("Suspensa com")), (False, 1))
+        self.usage(1)
+        self.assertEqual(len(self.go()["tasks"]), 1)
+        self.assertEqual(self.calls()[total]["conversa"], self.calls()[0]["conversa"])
+
+    def test_pause_while_the_folder_is_prepared_opens_no_session(self):
+        self.script(DONE)
+        original = front_runner.Runner.base
+
+        def base(runner):  # o fetch demora, e a pessoa pausa nesse meio-tempo
+            fronts.pause(self.store, "+Tasks", True)
+            return original(runner)
+
+        with patch.object(front_runner.Runner, "base", base):
+            self.assertEqual(self.go()["parou"], "a fila está pausada")
+        self.assertEqual(self.calls(), [])
+        fronts.pause(self.store, "+Tasks", False)
+        self.assertEqual([item["estado"] for item in self.go()["tasks"]], ["conferir"])
+
+    def test_session_text_never_brings_another_task(self):
+        self.cards(2)
+        fronts.pause(self.store, "+Tasks", True)
+        self.assertEqual(front_queue.assignment(self.store, "+Tasks", "casa", self.ids[1])["atual"]["numero"], self.data(self.ids[1])["numero"])
+        fronts.pause(self.store, "+Tasks", False)
+        self.tasks.edit(self.ids[0], dict(coluna="testes"))
+        self.assertEqual(front_queue.assignment(self.store, "+Tasks", "casa", self.ids[0])["atual"]["numero"], self.data(self.ids[0])["numero"])
+
+    def test_text_refusal_keeps_the_known_renewal(self):
+        self.usage(72, renews=600)
+        runner = front_runner.Runner(self.tasks, "+Tasks", command="")
+        runner.write_usage(100)
+        self.assertEqual(runner.used(), 100)
+        with patch.object(front_runner.time, "time", return_value=time.time() + 700):
+            self.assertEqual(runner.used(), 0)
+
+    def test_continuous_program_survives_a_passing_error(self):
+        turns = [ValueError("git falhou"), dict(parou="x"), KeyboardInterrupt()]
+        with patch.object(front_runner.Runner, "turn", side_effect=turns) as turn, patch.object(front_runner, "IDLE", 0):
+            with self.assertRaises(KeyboardInterrupt):
+                front_runner.run(self.tasks, "+Tasks", command="", continuous=True)
+        self.assertEqual(turn.call_count, 3)
+        self.assertIn("git falhou", (self.root / "local/desenvolvedor/tasks.log").read_text(encoding="utf-8"))
+
+    def test_deleted_folder_sends_the_task_to_the_inbox_instead_of_stopping_the_queue(self):
+        self.cards(2)
+        self.script(dict(mudo=True), DONE)
+        with patch.object(front_runner.Runner, "failed", side_effect=ValueError("queda")):
+            self.go(1)
+        os.rename(self.state()["atual"]["pasta"], Path(self.tmp.name) / "fora")
+        self.assertEqual([item["estado"] for item in self.go()["tasks"]], ["bloqueada", "conferir"])
+
+    def test_push_from_the_session_never_reaches_the_remote(self):
+        home = Path(self.tmp.name)
+        for name in ("leitura.git", "escrita.git"):
+            subprocess.run(["git", "init", "-q", "--bare", str(home / name)], check=True)
+        self.git("remote", "add", "origin", str(home / "leitura.git"))
+        for own in (False, True):
+            if own:
+                self.git("remote", "set-url", "--push", "origin", str(home / "escrita.git"))
+            with self.subTest(pushurl=own):
+                env = front_runner._environment(self.repo)
+                run = lambda *args: subprocess.run(["git", "-C", str(self.repo), *args], env=env, capture_output=True).returncode
+                self.assertNotEqual(run("push", "origin", "dev"), 0)
+                self.assertEqual(run("fetch", "origin"), 0)
+
     # Uma por vez e queda
     def test_program_opened_twice_runs_one_session(self):
         self.script(dict(DONE, esperar=1.5), DONE)
