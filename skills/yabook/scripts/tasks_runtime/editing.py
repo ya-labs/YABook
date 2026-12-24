@@ -96,6 +96,9 @@ def handle(board, path, body):
     if path == "/api/fila":
         from . import work_queue
         return HTTPStatus.OK, work_queue.request(work_queue.folder(board.cfg), body)
+    if path == "/api/testes":
+        from . import flow_tests
+        return HTTPStatus.OK, flow_tests.start(board.cfg, body)
     if path == "/api/plano/contas":
         from . import plan
         return HTTPStatus.OK, plan.handle(board.store, board.cfg.get("machine"), body)

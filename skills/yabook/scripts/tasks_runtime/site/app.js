@@ -2988,7 +2988,7 @@ function fillPlans(estado, board) {
   fill(list, open ? planList(open) : []);
 }
 
-const ANALYSIS_TABS = [["metricas", "Métricas"], ["revisoes", "Revisões"]];
+const ANALYSIS_TABS = [["metricas", "Métricas"], ["revisoes", "Revisões"], ["testes", "Testes"]];
 
 function analysisTabsControl() {
   const current = pref("analises.aba", "metricas");
@@ -3047,6 +3047,77 @@ async function renderReviews() {
         h("ul", { class: "revisao-lista" }, meta.propostas.map((item) => h("li", {},
           h("div", {}, item.titulo), item.issue ? h("div", { class: "revisao-issues" }, taskLink(item.issue, item.tarefa)) : null)))) : null),
     linkTaskMentions(h("article", { class: "metrica-cartao markdown revisao-documento" }, markdown(review.documento))));
+}
+
+// Aba Testes (#915): os fluxos do hook rodados neste computador, com a última rodada, o histórico e os números por versão.
+const TEST_NUMBERS = [["hook_ms_mediano", "Hook, mediana (ms)"], ["hook_ms_maior", "Hook, maior (ms)"], ["tokens_por_mensagem", "Tokens por mensagem"],
+  ["registros_entregues", "Registros entregues"], ["etapas_puladas", "Etapas puladas"]];
+
+function testCode(code) {
+  return `${code.versao && code.versao !== "0.0.0" ? code.versao + " · " : ""}${code.revisao || "sem revisão"}${code.alterado ? " com alterações" : ""}`;
+}
+
+function testSummary(flows) {
+  const failed = flows.filter((flow) => flow.ultima?.resultado === "falhou").length, missing = flows.filter((flow) => !flow.ultima).length;
+  if (missing === flows.length) return "Nenhuma rodada ainda";
+  const state = failed ? `${failed} com falha` : missing ? `${flows.length - missing} passaram` : "Tudo passou na última rodada de cada fluxo";
+  return missing ? `${state} · ${missing} ainda não ${missing === 1 ? "rodou" : "rodaram"}` : state;
+}
+
+async function runTests(flows = []) {
+  try {
+    await chatRequest("/api/testes", { fluxos: flows });
+    announce("Testes iniciados. O quadro continua livre.");
+  } catch (error) {
+    announce("Os testes não começaram: " + error.message);
+  }
+  if (currentView() === "metricas") await render();
+}
+
+function testRow(flow, data) {
+  const last = flow.ultima, opened = app.testesAbertos = app.testesAbertos || new Set();
+  const waiting = data.rodando && data.fluxos_pedidos.includes(flow.id) && !data.prontos.includes(flow.id);
+  const failure = last?.falha;
+  return h("li", { class: "teste-linha" },
+    h("div", { class: "fila-linha" },
+      h("div", { class: "fila-nome" }, h("div", { class: "fila-titulo" }, h("span", {}, flow.nome)),
+        h("small", {}, last ? `${when(last.quando)} · ${last.duracao_s.toLocaleString("pt-BR")} s · código ${testCode(last.codigo)}` : "Ainda não rodou neste computador")),
+      flow.passou_a_falhar ? pill(`Passou a falhar em ${when(flow.falha_desde)}`, "orange", { icon: "alerta" }) : null,
+      waiting ? pill("Rodando", "blue") : last ? pill(last.resultado === "passou" ? "Passou" : "Falhou", last.resultado === "passou" ? "green" : "red") : null,
+      flow.rodavel ? h("button", { type: "button", class: "botao", disabled: data.rodando, "aria-label": `Rodar: ${flow.nome}`,
+        onclick: () => runTests([flow.id]) }, "Rodar") : null),
+    failure ? h("dl", { class: "teste-falha" }, [["Passo", failure.passo], ["Esperado", failure.esperado], ["Recebido", failure.recebido]]
+      .map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)])) : null,
+    (last?.defeitos || []).map((text) => h("p", { class: "teste-defeito" }, "Defeito conhecido: " + text)),
+    last ? h("details", { open: opened.has(flow.id), ontoggle: (event) => { if (event.target.open) opened.add(flow.id); else opened.delete(flow.id); } },
+      h("summary", {}, "Histórico e números por versão"),
+      h("ol", { class: "teste-historico" }, flow.historico.slice().reverse().map((run) => h("li", {},
+        h("span", { "data-resultado": run.resultado }, run.resultado === "passou" ? "Passou" : "Falhou"), ` ${when(run.quando)} · ${testCode(run.codigo)}`))),
+      flow.versoes.length ? h("div", { class: "teste-tabela" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Código"), TEST_NUMBERS.map(([, name]) => h("th", { scope: "col" }, name)))),
+        h("tbody", {}, flow.versoes.slice().reverse().map((item) => h("tr", {}, h("th", { scope: "row" }, testCode(item.codigo)),
+          TEST_NUMBERS.map(([key]) => h("td", {}, item.indicadores[key] == null ? "—" : item.indicadores[key].toLocaleString("pt-BR")))))))) : null) : null);
+}
+
+async function renderTests() {
+  if (SNAPSHOT) return emptyState("Testes indisponíveis", "Os testes aparecem só no painel local do Tasks.");
+  let data;
+  try {
+    data = await chatRequest("/api/testes");
+  } catch (error) {
+    return emptyState("Testes indisponíveis", error.message);
+  }
+  if (!data.disponivel) return emptyState("Os testes não estão neste computador", "Eles vêm do repositório do YABook. Atualize o clone ou informe a pasta em `tasks.testes` na configuração.");
+  const failed = data.fluxos.filter((flow) => flow.ultima?.resultado === "falhou").length;
+  return h("section", { class: "fila testes", "aria-label": "Testes dos fluxos" },
+    h("div", { class: "fila-topo" },
+      h("div", { class: "fila-estado" },
+        h("strong", {}, data.rodando ? `Rodando: ${data.prontos.filter((id) => data.fluxos_pedidos.includes(id)).length} de ${data.fluxos_pedidos.length} prontos`
+          : failed ? [icon("alerta"), testSummary(data.fluxos)] : testSummary(data.fluxos)),
+        h("small", {}, "Roda com dados falsos, sem gastar tokens e sem tocar no seu quadro. Todos levam alguns minutos.")),
+      h("button", { type: "button", class: "botao primario", disabled: data.rodando, onclick: () => runTests() }, data.rodando ? "Rodando…" : "Rodar todos")),
+    data.erro ? h("div", { class: "aviso erro", role: "alert" }, "A última rodada parou antes do fim:", h("pre", {}, data.erro)) : null,
+    h("section", { class: "caixa" }, h("ul", {}, data.fluxos.map((flow) => testRow(flow, data)))));
 }
 
 // Menções `@N` a tarefas existentes viram botões que abrem o card; o resto do texto fica igual.
@@ -4172,10 +4243,11 @@ const VIEWS = {
   },
   metricas: {
     titulo: "Análises",
-    descricao: "Métricas dos resumos diários de cada máquina e as revisões do YABook (plan retro).",
+    descricao: "Métricas dos resumos diários de cada máquina, as revisões do YABook (plan retro) e os testes dos fluxos.",
     icone: "grafico",
     async render() {
       if (pref("analises.aba", "metricas") === "revisoes") return renderReviews();
+      if (pref("analises.aba", "metricas") === "testes") return renderTests();
       const days = pref("metricas.dias", "7");
       const machine = pref("metricas.maquina", "");
       let data;
@@ -5550,6 +5622,7 @@ function listen() {
   });
   source.addEventListener("conversas", () => { loadActivity(); if (currentView() === "conversas") loadChats(); });
   source.addEventListener("fila", () => loadQueue());
+  source.addEventListener("testes", () => { if (currentView() === "metricas" && pref("analises.aba", "metricas") === "testes") render(); });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }
