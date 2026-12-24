@@ -175,6 +175,8 @@ def build_parser():
     front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
     front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
     front.add_argument("--texto", help="devolver: resumo da entrega, pergunta ou motivo")
+    front.add_argument("--repo-dir", help="devolver: pasta do repositório da entrega; padrão, a atual")
+    front.add_argument("--mensagem", help="devolver: mensagem do commit; padrão, o título do card")
     front.add_argument("--assunto", help="definir: assunto dos cards da frente; escrever: pasta da frente no Docs")
     front.add_argument("--documento", action="append", help="definir: página do Docs que o chat novo lê, repetível")
     front.add_argument("--plano", metavar="ARQUIVO", help="definir: JSON do plano fechado; substitui os cards do anterior")
@@ -186,7 +188,17 @@ def build_parser():
     substep.add_argument("acao", choices=["incluir", "marcar", "excluir"])
     substep.add_argument("--titulo", action="append", help="incluir: título da subetapa, repetível")
     substep.add_argument("--numero", type=int, help="marcar e excluir: número da subetapa")
-    substep.add_argument("--estado", choices=["pendente", "andamento", "feita"], help="marcar: estado novo")
+    substep.add_argument("--estado", choices=["pendente", "andamento", "feita"],
+                         help="marcar: estado novo; feita, com teste indicado, testa e faz o commit")
+    delivery = sub.add_parser("entrega", help="Teste, commit e conferência da task inteira, sem push nem PR")
+    delivery.add_argument("id")
+    delivery.add_argument("acao", choices=["definir", "fechar", "conferir"])
+    delivery.add_argument("--branch", help="definir: branch da task; padrão, a do primeiro commit")
+    for command in (substep, delivery):
+        command.add_argument("--teste", help="Comando que precisa passar, rodado na raiz do repositório")
+        command.add_argument("--arquivo", action="append", help="Arquivo ou pasta que entra no commit, repetível")
+        command.add_argument("--mensagem", help="Mensagem do commit; padrão, o título")
+        command.add_argument("--repo-dir", default=".")
     resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa, "
                                             "ou da frente de um agente com $n")
     resume.add_argument("id")
@@ -562,13 +574,13 @@ def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
     from tasks_runtime import agents, front_queue, fronts
     allowed = dict(incluir=("posicao",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano"),
-                   continuar=("papel",), devolver=("estado", "texto"),
+                   continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"),
                    escrever=("assunto", "conversa", "desde", "ate"))
-    extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "assunto", "documento", "plano",
+    extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "repo_dir", "mensagem", "assunto", "documento", "plano",
                              "conversa", "desde", "ate")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
-        raise ValueError("--%s não vale em frente %s" % (extra[0], args.acao))
+        raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
     if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver")):
         raise ValueError("Informe a frente e o card" if not args.card else "frente %s não recebe card" % args.acao)
     if args.acao == "list":
@@ -619,11 +631,24 @@ def front_command(args, store, cfg, tasks):
     elif args.acao in ("pausar", "retomar"):
         result = fronts.pause(store, args.nome, args.acao == "pausar")
     elif args.acao == "devolver":
-        result = front_queue.give_back(tasks, args.nome, args.card, args.estado, args.texto)
+        result = front_queue.give_back(tasks, args.nome, args.card, args.estado, args.texto, folder=args.repo_dir or ".",
+                                       message=args.mensagem, origin=agents.caller(store))
     else:
         result = fronts.delete(store, args.nome)
     tasks._event("frente_" + args.acao, alvo=result.get("nome") or result.get("excluida"))
     return result
+
+
+def delivery_command(args, store, tasks):
+    from tasks_runtime import agents, delivery
+    allowed = dict(definir=("teste", "arquivo", "branch"), fechar=("mensagem",), conferir=())[args.acao]
+    if extra := [key for key in ("teste", "arquivo", "branch", "mensagem") if getattr(args, key) and key not in allowed]:
+        raise ValueError("--%s não vale em entrega %s" % (extra[0], args.acao))
+    if args.acao == "definir":
+        return delivery.define(tasks, args.id, test=args.teste, paths=args.arquivo, branch=args.branch)
+    if args.acao == "fechar":
+        return delivery.close(tasks, args.id, args.repo_dir, message=args.mensagem, origin=agents.caller(store))
+    return delivery.check(store, args.id, args.repo_dir)
 
 
 def run(args):
@@ -671,8 +696,12 @@ def run(args):
         if hasattr(args, key):
             setattr(args, key, [store.resolve(ref) for ref in getattr(args, key)])
     if args.command == "subetapa":
-        from tasks_runtime import substeps
-        return substeps.change(tasks, args.id, args.acao, titles=args.titulo or (), number=args.numero, state=args.estado)
+        from tasks_runtime import agents, substeps
+        return substeps.change(tasks, args.id, args.acao, titles=args.titulo or (), number=args.numero, state=args.estado,
+                               test=args.teste, paths=args.arquivo, message=args.mensagem, folder=args.repo_dir,
+                               origin=agents.caller(store))
+    if args.command == "entrega":
+        return delivery_command(args, store, tasks)
     if args.command == "numerar":
         return dict(numeradas=store.number_all(args.corrigir, cfg))
     state = store.root / "local" / "ativa.json"
@@ -1046,6 +1075,7 @@ def main(argv=None):
     previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
+    links_write = links_write or (args.command == "entrega" and args.acao != "conferir")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
