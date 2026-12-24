@@ -25,7 +25,7 @@ def _stats_path():
 # Gravam na base indicada por --root. learn, learn-triggers, learn-errors e learning-policy conferem a base pela política;
 # bootstrap só cria base nova e já recusa pasta com conteúdo.
 BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "sync-apply", "source-add", "clean-done",
-               "vectors-import", "casos-aprovar", "casos-descartar"}
+               "vectors-import", "casos-aprovar", "casos-descartar", "gravacao"}
 
 
 def _check_destination(args):
@@ -86,6 +86,15 @@ def main():
     policy = sub.add_parser("learning-policy")
     policy.add_argument("--mode", required=True, choices=["automatic", "manual"])
     policy.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+    autosave = sub.add_parser("gravacao", help="Gravação automática do que importa nas conversas paradas (#968)")
+    autosave.add_argument("acao", nargs="?", default="ver", choices=["ver", "ligar", "desligar", "apagar", "rodar"])
+    autosave.add_argument("id", nargs="?", help="Registro ou proposta a apagar")
+    autosave.add_argument("--agente", choices=["claude", "codex"])
+    autosave.add_argument("--modelo")
+    autosave.add_argument("--limite", type=int, help="Tokens por dia, somando entrada e saída")
+    autosave.add_argument("--dias", type=int, default=0, help="Ao ligar, inclui as conversas dos últimos dias")
+    autosave.add_argument("--motivo", choices=["errado", "desatualizado", "sem_utilidade", "repetido", "confidencial"])
+    autosave.add_argument("--conversa", help=argparse.SUPPRESS)
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
     dc = sub.add_parser("discard", help="Descarta proposta pendente sem alterar a base")
@@ -338,6 +347,18 @@ def main():
     elif args.command == "learning-policy":
         from memory_runtime.learning import set_policy
         result = set_policy(args.config, vault.root, args.mode)
+    elif args.command == "gravacao":
+        from memory_runtime import autosave
+        if args.acao == "ver":
+            result = autosave.listing(vault, read_json(_config_path()))
+        elif args.acao == "apagar":
+            if not args.id:
+                raise ValueError("Informe o id mostrado em `gravacao ver`")
+            result = autosave.erase(vault, args.id, args.motivo)
+        elif args.acao == "rodar":
+            result = autosave.run(vault.root, _config_path(), args.conversa)
+        else:
+            result = autosave.configure(vault, _config_path(), args.acao == "ligar", args.agente, args.modelo, args.limite, args.dias)
     elif args.command == "recent":
         from memory_runtime.learning import recent
         result = recent(vault, args.limit)

@@ -12,6 +12,8 @@ link ou memória vinculada) e ao orientar a edição pelo site.
 | `task editar-anexo <id> <chave>` | `editar-anexo <id> <chave> --revision ... --nome ...\|--arquivo ...\|--excluir` |
 | `task documento-geral <id> <chave\|doc-…>` | `documento-geral <id> <chave> [--classificacao interna\|confidencial\|restrita] [--resumo ...\|--arquivo ...] [--omitido ...] [--vincular <chave>\|--excluir] [--apply --approval-hash ...]` |
 | `task baixar-anexo <id> <chave>` | `baixar-anexo <id> <chave> --output <arquivo-novo>` |
+| Ligar card e página do Docs | `documento ligar @n <pagina.md[#secao]>`, `desligar` ou `ver <@n\|pagina.md>`; `yabook_docs.py conferir --corrigir` completa o lado que falta |
+| Passar anexos para o Docs | `documento transferir [@n ...] [--assunto <pasta>] [--confidenciais] [--conferi <chave>]`; após o push do Docs, `documento retirar [@n ...]`. Os dois mostram a lista à pessoa antes de `--apply --approval-hash` |
 | `task memorias` | `memorias tarefas ID_DA_MEMORIA`, `memorias vincular @N --memoria ID --revision REVISAO` e `memorias desvincular` com os mesmos argumentos |
 
 No site, `task forget` equivale a Arquivar no card em modo Editar: informe o
@@ -66,6 +68,11 @@ No card aberto no quadro, use **Vincular memória** para selecionar um registro
 da base local. A edição do vínculo é salva na hora e usa a revisão do card.
 O mapa mostra **Tarefas de origem** em cada memória vinculada. Na extensão,
 abra a memória pela **Tarefa ativa** e volte ao card pelo painel de leitura.
+
+O vínculo feito no quadro ou por `memorias vincular` leva a tarefa à pista da
+memória: o agente recebe `@n`, o título, as páginas do Docs citadas no card
+(`YABook-docs-…/assunto/pagina.md#secao`) e os nomes dos anexos. O vínculo que o
+hook faz pelo uso não entra na pista; no quadro, **Levar à pista** o promove.
 
 O vínculo persiste só no card, pelo ID canônico da memória própria. Uma memória
 ausente na máquina aparece como indisponível no quadro e pode ser desvinculada.

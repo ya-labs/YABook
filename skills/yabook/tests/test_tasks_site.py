@@ -49,6 +49,30 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertEqual(result[:2], ["filho", ["filho", "raiz"]])
         self.assertEqual(result[2], "1 de 1 tarefas concluídas")
 
+    def test_week_shows_the_limit_the_old_reading_and_the_deadlines_without_charging(self):
+        text = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            const at = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
+            app.estado = { hoje: "2026-12-24", tarefas: [{ id: "a", numero: 3, titulo: "Entregar", prazo: "2026-12-24", papel: "pronto" },
+                { id: "b", numero: 4, titulo: "Entregue", prazo: "2026-12-24", papel: "concluido" }] };
+            const uso = [{ conta: "claude", nome: "Claude pessoal", limite: 35.4 }];
+            const janela = (lido, renova) => ({ estado: "atual", usado: 28, resta: 72, lido: at(lido), renova: at(renova) });
+            const conta = { ...janela(-180, 3000), conta: "claude", nome: "Claude pessoal", desenvolver: 75, maximo: 90, meta: uso[0], curta: janela(-2, 60) };
+            const vencida = { ...conta, curta: janela(-180, -1) };
+            words(weekLimits({ hoje: "2026-12-24", inicio: "2026-12-24", contas: [conta], concluidos: { dias: 7, do_plano: 2, fora_do_plano: 1 },
+                pegar: [{ plano: "+Tasks", card: { id: "c", numero: 9, titulo: "Próximo" }, andamento: [] }],
+                dias: [{ data: "2026-12-24", uso, lembretes: [{ texto: "Reunião", hora: "09:30" }] }] }, "2026-12-24"))
+              + "|" + words(limitCard(vencida));
+        """, [])
+        text, expired = text.split("|")
+        for expected in ("28%", "até 35%", "leitura antiga, de ", "lido às ", "@9 Próximo", "9h30 ", "Prazo: @3 Entregar", "2 do plano e 1 fora"):
+            self.assertIn(expected, text)
+        for word in ("@4", "atrasad", "Não feito", "A fechar"):
+            self.assertNotIn(word, text)
+        self.assertEqual(expired.count("28%"), 1)  # as 5 horas renovaram: o percentual anterior some
+        self.assertIn("Sem leitura nova", expired)
+
     def test_shortcuts_explain_icons_used_by_the_site(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
@@ -77,6 +101,43 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               {"tipo": "tarefa", "maquina": "casa"},
               {"tipo": "pergunta", "maquina": "outra"}])
         self.assertEqual(result, [["casa", "trabalho"], "casa", ""])
+
+    def test_queue_buttons_requests_and_board_filter(self):
+        result = self.evaluate("""
+            const jobs = [["a", "rodando", "@7"], ["b", "parado"], ["c", "agendado", "card-c"], ["d", "agendado"], ["e", "segurado"], ["f", "falhou"]]
+              .map(([id, situacao, card]) => ({id, situacao, card}));
+            app.fila = {data: {programa: "ligado", trabalhos: jobs}};
+            const request = (situacao, extra) => ({acao: "parar", situacao, ...extra});
+            [jobs.map(job => queueActions(job, jobs)),
+             ["*", "rodando", "agendado", "falhou", ""].map(value => tasks.filter(t => inQueueFilter(t, value)).map(t => t.id)),
+             [queueRequestText(request("enviado"), "ligado"), queueRequestText(request("enviado"), "desligado"),
+              queueRequestText(request("recebido"), "ligado"), queueRequestText(request("recusado", {detalhe: "já terminou"}), "ligado")],
+             [request("enviado"), request("recebido"), request("cumprido"), request("recusado"), null].map(queueWaiting),
+             ["desligado", "sem sinal", "ligado"].map(programa => queueProgramText({programa, modo: "ligada", gravada: null}))]
+        """, [dict(id="card-a", numero=7), dict(id="card-c", numero=8), dict(id="fora", numero=9)])
+        self.assertEqual(result[0], [["parar"], ["continuar"], ["rodar agora", "segurar"], ["rodar agora", "subir", "segurar"], ["soltar"], []])
+        self.assertEqual(result[1], [["card-a", "card-c"], ["card-a"], ["card-c"], [], ["card-a", "card-c", "fora"]])
+        self.assertEqual(result[2], ["Parar: enviado, o programa ainda não leu", "Parar: enviado, mas o programa está desligado e só lê quando voltar",
+                                     "Parar: recebido, ainda não cumprido", "Parar: recusado: já terminou"])
+        self.assertEqual(result[3], [True, True, False, False, False])
+        self.assertTrue(result[4][0].startswith("Programa desligado"))
+        self.assertTrue(result[4][1].startswith("Sem sinal"))
+        self.assertEqual(result[4][2], "Ligada")
+
+    def test_queue_button_accepts_a_click_after_a_later_request_for_the_whole_queue(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            pill = () => null;
+            const job = {id: "a", situacao: "rodando"}, stop = {acao: "parar", trabalho: "a", situacao: "enviado"};
+            const on = situacao => ({acao: "ligar", situacao});
+            const disabled = pedidos => {
+              const nodes = [queueRow(job, {programa: "ligado", trabalhos: [job], pedidos})];
+              for (const node of nodes) if (Array.isArray(node)) nodes.push(...node); else if (node?.children) nodes.push(...node.children);
+              return nodes.find(node => node?.tag === "button").attrs["aria-disabled"];
+            };
+            [[stop], [on("enviado"), stop], [stop, on("enviado")], [stop, on("cumprido")]].map(disabled)
+        """, [])
+        self.assertEqual(result, ["true", "true", None, "true"])
 
     def test_only_calls_filters_the_board_by_own_demand(self):
         tasks = [
@@ -217,6 +278,55 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             search="@7", numberPressedAfter="true", searchCleared="",
         ))
 
+    def test_waiting_cards_stay_in_a_closed_group_at_the_end_of_the_backlog(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            globalThis.matchMedia = () => ({matches: false});
+            globalThis.localStorage = { getItem: () => null };
+            render = () => {};
+            card = task => "@" + task.id;
+            const words = node => Array.isArray(node) ? node.map(words).flat() : node?.children ? words(node.children) : node ? [node] : [];
+            const find = (node, name) => Array.isArray(node) ? node.map(n => find(n, name)).find(Boolean)
+              : node?.attrs?.class === name ? node : node?.children ? find(node.children, name) : null;
+            const colunas = [["backlog", "entrada"], ["pronto", "pronto"], ["andamento", "ativo"]].map(([id, papel]) => ({id, nome: id, papel}));
+            const draw = list => VIEWS.quadro.render({colunas, tarefas: list.map(t => ({...t, titulo: t.id,
+              papel: colunas.find(c => c.id === t.coluna).papel}))});
+            const columns = node => node.children[0].map(c => words(c));
+            const closed = draw(tasks);
+            find(closed, "grupo-espera-titulo").attrs.onclick();
+            const open = draw(tasks);
+            [columns(closed), columns(open), columns(draw(tasks.map(t => ({...t, aguardando: null}))))]
+        """, [dict(id="ideia", coluna="backlog"), dict(id="b", coluna="backlog", aguardando="QA"),
+              dict(id="p", coluna="pronto", aguardando="cliente"), dict(id="livre", coluna="pronto"),
+              dict(id="a", coluna="andamento", aguardando="QA")])
+        closed, opened, free = result
+        self.assertEqual(closed[0], ["backlog", "3", "@ideia", "▸", "Em espera", "2"])
+        self.assertEqual(closed[1:], [["pronto", "1", "@livre"], ["andamento", "1", "@a"]])
+        self.assertEqual(opened[0], ["backlog", "3", "@ideia", "▾", "Em espera", "2",
+                                     "Aguardando: QA", "@b", "Aguardando: cliente", "@p"])
+        self.assertEqual([column[1] for column in free], ["2", "2", "1"])
+
+    def test_dropping_a_waiting_card_on_its_own_column_keeps_the_order(self):
+        result = self.evaluate("""
+            globalThis.localStorage = { getItem: key => key === "yabook.quadro.ordem" ? "manual" : null };
+            render = persistDraft = clearDrop = announce = () => {};
+            const colunas = [{id: "backlog", papel: "entrada"}, {id: "pronto", papel: "pronto"}];
+            app.estado = {colunas, tarefas: tasks};
+            const drop = (id, coluna) => {
+              app.rascunho = {tarefas: {}};
+              const cards = tasks.filter(t => t.coluna === coluna && !inWaitingGroup(t, colunas));
+              const nodes = cards.map((t, i) => ({dataset: {id: t.id}, closest: () => null,
+                getBoundingClientRect: () => ({top: i * 10, height: 10})}));
+              dropCard({preventDefault() {}, clientY: 999, dataTransfer: {getData: () => id},
+                currentTarget: {querySelectorAll: () => nodes}}, coluna, cards);
+              return app.rascunho.tarefas[id]?.campos || null;
+            };
+            [drop("espera", "backlog"), drop("ideia", "backlog"), drop("espera", "pronto")]
+        """, [dict(id="espera", coluna="backlog", papel="entrada", aguardando="QA", ordem=1),
+              dict(id="ideia", coluna="backlog", papel="entrada", ordem=2),
+              dict(id="outra", coluna="backlog", papel="entrada", ordem=3)])
+        self.assertEqual(result, [None, dict(ordem=4), dict(coluna="pronto")])
+
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, children});
@@ -281,7 +391,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             [first, current, [menuShown().length, app.menu.sum.hidden]]
         """, [])
         pinned = ["quadro", "semana", "conversas", "ficha"]
-        self.assertEqual(result, [[pinned, 9, "false"], [[*pinned, "prazos"], 6, "page"], [11, True]])
+        self.assertEqual(result, [[pinned, 9, "false"], [[*pinned, "prazos"], 6, "page"], [12, True]])
 
     def test_menu_arrows_only_visit_visible_views(self):
         self.assertEqual(self.evaluate(self.MENU + """
@@ -314,8 +424,9 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
                                   ["perguntas", "quadro", "semana"], "Alt+1", 7, ["perguntas"]])
 
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
-        self.assertEqual(self.evaluate("[ORDER.length, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []), [11, []])
-        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None])
+        self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
+                         [["quadro", "semana", "conversas", "ficha", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "materiais", "fila"], []])
+        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None, None])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):

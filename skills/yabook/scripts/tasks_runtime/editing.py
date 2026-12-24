@@ -20,9 +20,9 @@ from . import dependencies, events, fmt, materials, sheet, subjects
 from .commands import Tasks, _append_log, parse_date
 from .description import validate_title
 from .precommit_hook import find_terms
-from .store import NIVEIS, Conflict, atomic_write, validate_quadro
+from .store import NIVEIS, TIPOS_TRABALHO, Conflict, atomic_write, validate_quadro
 
-EDITABLE = ("titulo", "coluna", "ordem", "prazo", "proximo_passo", "projeto", "demanda", "issue", "nivel", "pai", "assunto", "pessoal", "ficha",
+EDITABLE = ("titulo", "coluna", "ordem", "prazo", "proximo_passo", "projeto", "demanda", "issue", "nivel", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "pessoal", "ficha",
             "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "links", "dependencias")
 TEXT_FIELDS = ("titulo", "descricao", "relatorio_conclusao", "proximo_passo", "ficha", "aguardando", "projeto", "demanda", "issue", "links")
 COMMIT_MESSAGE = "chore: salva alterações do quadro"
@@ -87,6 +87,9 @@ def handle(board, path, body):
     if path == "/api/conversas":
         from . import conversations
         return HTTPStatus.OK, conversations.action(board, body)
+    if path == "/api/fila":
+        from . import work_queue
+        return HTTPStatus.OK, work_queue.request(work_queue.folder(board.cfg), body)
     if path == "/api/plano/contas":
         from . import plan
         return HTTPStatus.OK, plan.handle(board.store, board.cfg.get("machine"), body)
@@ -230,6 +233,10 @@ def _validate(store, cfg, tasks, changes, columns, complements):
             raise ValueError("%s: nível inválido" % identifier)
         if "assunto" in fields:
             fields["assunto"] = subjects.resolve(store, fields["assunto"])
+        if "assuntos_secundarios" in fields:
+            fields["assuntos_secundarios"] = subjects.resolve_many(store, fields["assuntos_secundarios"])
+        if "tipo_trabalho" in fields and fields["tipo_trabalho"] not in TIPOS_TRABALHO:
+            raise ValueError("%s: tipo de trabalho inválido" % identifier)
         if "pessoal" in fields and not isinstance(fields["pessoal"], bool):
             raise ValueError("%s: pessoal precisa ser verdadeiro ou falso" % identifier)
         if "size" in fields:

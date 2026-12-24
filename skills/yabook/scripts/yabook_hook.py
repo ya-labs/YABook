@@ -154,6 +154,7 @@ def mark_memory_use(state, session, event):
     items = state.pop("memory_injected", None)
     question = state.pop("memoria_pergunta", None)
     actions, calls = state.pop("turno_acoes", None) or [], state.pop("turno_memoria", None) or []
+    cards = state.pop("turno_tarefas", None) or []
     if not items:
         if question:
             session.save(state)
@@ -165,8 +166,9 @@ def mark_memory_use(state, session, event):
         found = usage.used_by_signal(message, items, actions, calls)
         signals = {signal: list(found.values()).count(signal) for signal in usage.SIGNALS if signal in found.values()}
         linked = link_used_memories(found, items, session.path.stem)
+        clue = dict(tarefas=len(cards), tarefas_abertas=sum(1 for card in cards if card.get("aberta"))) if cards else {}
         record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals,
-                     vinculados=linked)
+                     vinculados=linked, **clue)
     except Exception:  # Medição nunca bloqueia o fim do turno.
         pass
 
@@ -192,12 +194,47 @@ def link_used_memories(found, items, session):
             if not any(item.get("id") == identifier for item in items if isinstance(item, dict)):
                 continue
             current = store.get(task)
-            memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"])
+            memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
+                                deliberate=False)
             linked += 1
         return linked
     except Exception as error:
         record_stats("MemoriaVinculo", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return 0
+
+
+def task_clue(result, state, budget):
+    """Tarefa vinculada de propósito ao registro da pista, com os documentos dela (#877); falha não tira a pista."""
+    cfg = config()
+    if not cfg.get("tasks") or not result.get("knowledge"):
+        return
+    try:
+        from tasks_runtime import capture, memory_clue
+        store, _ = capture.open_store(cfg)
+        if store is None:
+            return
+        added = memory_clue.attach(result, store, state.get("tarefas_entregues", []), budget)
+        if added:
+            state["tarefas_entregues"] = state.get("tarefas_entregues", []) + [card["id"] for card in added]
+            state["turno_tarefas"] = [{key: card[key] for key in ("id", "numero", "documentos")} for card in added]
+    except Exception as error:
+        record_stats("MemoriaTarefa", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+
+
+def track_task_clue(event, state):
+    """Só métrica: o agente abriu, na mesma rodada, a tarefa ou o documento que veio na pista."""
+    waiting = [card for card in state.get("turno_tarefas") or [] if not card.get("aberta")]
+    if not waiting:
+        return
+    try:
+        from tasks_runtime import memory_clue
+        tool_input = event.get("tool_input") or {}
+        text = shell_command(event) or str(tool_input.get("file_path") or "")
+        for card in waiting:
+            if text and memory_clue.opened(card, text):
+                card["aberta"] = True
+    except Exception:  # medição nunca interfere na ferramenta
+        pass
 
 
 RETRIEVE = re.compile(r"yabook_memory\.py\b.*\bretrieve\b")
@@ -516,6 +553,20 @@ def publish_automatic(cfg):
         return schedule(cfg["memory_root"], config_path())
     except Exception:  # Publicação pendente continua registrada; não bloquear a sessão.
         return "failed"
+
+
+def autosave(cfg, event):
+    """Gravação automática (#968), se a pessoa ligou: inicia a passada em segundo plano e devolve o aviso da anterior."""
+    options = cfg.get("gravacao")
+    if not isinstance(options, dict) or options.get("ligada") is not True or event.get("source") == "compact":
+        return None
+    try:
+        from memory_runtime.autosave import schedule, take_notice
+        notice = take_notice(cfg)
+        schedule(cfg, config_path(), event.get("session_id"))
+        return notice
+    except Exception:  # a gravação nunca impede a conversa
+        return None
 
 
 def apply_learning_queue():
@@ -1385,12 +1436,15 @@ def run(event):
             state = {"project": root}
         if event.get("source") == "compact":  # compactação descarta o contexto entregue
             state.pop("delivered", None)
+            state.pop("tarefas_entregues", None)
         state["startup_seen"] = True
         session.save(state)
         cfg = config()
         text = METHOD
         text += "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
         sync_notice = tasks_capture("sync_notice")
+        if saved := autosave(cfg, event):
+            sync_notice = "\n".join(filter(None, (sync_notice, saved)))
         if sync_notice:
             text += "\n" + sync_notice
         tasks_text = tasks_capture("session_start", path.stem, event.get("source", "startup"))
@@ -1467,6 +1521,7 @@ def run(event):
         state["turno_comandos"] = []
         state.pop("turno_acoes", None)
         state.pop("turno_memoria", None)
+        state.pop("turno_tarefas", None)
         recent_memory = state.get("recent_memory_query", {})
         if recent_memory.get("root") != root:
             recent_memory = {}
@@ -1509,6 +1564,7 @@ def run(event):
                                titulos=len(result.get("others", [])),
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
                                repeated=result["already_delivered"])
+                task_clue(result, state, options["budget"])
                 state["memory_injected"] = usage.injected(result)
                 state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
                 session.save(state)
@@ -1544,6 +1600,7 @@ def run(event):
     if event_name == "PreToolUse":
         state["pretool_seen"] = True
         track_call(event, state)
+        track_task_clue(event, state)
         capture_diff(event, state, root, "before")
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()

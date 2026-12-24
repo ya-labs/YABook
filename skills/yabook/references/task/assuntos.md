@@ -10,12 +10,21 @@ Cada card tem um assunto: o próprio ou, sem ele, o do ancestral mais próximo.
 O próprio permanece quando o card muda de épico.
 
 - Definir ou trocar: `add` ou `edit <id> --assunto <nome>`.
+- Outros assuntos em que o card também mexe: `--assunto-secundario <nome>`,
+  repetível. Não passam às filhas, e a lista nova substitui a anterior.
 - Voltar a seguir o pai: `edit <id> --unset assunto`.
-- Consultar: `search "" --assunto <nome>`; `--assunto -` traz os sem assunto.
+- Consultar: `search "" --assunto <nome>`, com os do assunto principal antes;
+  `--assunto -` traz os sem assunto.
 - `show` mostra o assunto atual e, se vier de cima, `herdado_de`.
 
 Assunto nunca trava nada: sem ele, o card segue no quadro. Não classifique
 cards em massa sem mostrar a prévia e receber o ok da pessoa.
+
+## Tipo de trabalho
+
+`--tipo-trabalho` aceita `ideia`, `feature`, `correcao` ou `estudo` em `add`,
+`edit` e `search`. Card de issue sem tipo recebe `feature` ou `correcao` pelas
+etiquetas `feature` e `bug`.
 
 ## Documento do assunto
 
