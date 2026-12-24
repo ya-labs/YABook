@@ -155,6 +155,28 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             ["epico", "filha", "historia", "neta"],
         ])
 
+    def test_issue_number_search_matches_the_whole_number(self):
+        tasks = [
+            dict(id="a", numero=1, titulo="Sem citar", issue=["dono/repo#92"]),
+            dict(id="b", numero=92, titulo="Cita #92 no título", pai="a", issue=["dono/repo#920"]),
+            dict(id="c", numero=3, titulo="Outro repositório", issue=["dono/repo#7", "outro/projeto#92"]),
+            dict(id="d", numero=4, titulo="Gitea", issue=["https://git.exemplo.com/dono/repo/issues/92"]),
+            dict(id="e", numero=5, titulo="Sem issue"),
+            dict(id="f", numero=6, titulo="Gitea maior", issue=["https://git.exemplo.com/dono/repo/issues/926"]),
+        ]
+        actual = self.evaluate("""
+            const found = {};
+            for (const search of ["#92", " #92 ", "#920", "#9", "@92", "@1", "título", "repo#92"]) {
+              app.busca = search;
+              found[search] = [filtered(tasks), boardSearch(tasks)].map(list => list.map(t => t.id).join(""));
+            }
+            found
+        """, tasks)
+        self.assertEqual(actual, {
+            "#92": ["acd", "acd"], " #92 ": ["acd", "acd"], "#920": ["b", "b"], "#9": ["", ""],
+            "@92": ["b", "b"], "@1": ["a", "ab"], "título": ["b", "b"], "repo#92": ["ab", "ab"],
+        })
+
     def test_board_card_links_issue_and_toggles_code_filters(self):
         actual = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, ...attrs, children,
