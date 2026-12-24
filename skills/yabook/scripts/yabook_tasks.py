@@ -29,7 +29,8 @@ def machine_config(config_path):
 
 
 def open_store(config_path):
-    cfg = dict(machine_config(config_path), memory_root=task_init.read_config(config_path).get("memory_root"))
+    config = task_init.read_config(config_path)
+    cfg = dict(machine_config(config_path), memory_root=config.get("memory_root"), projetos=list(config.get("projects") or ()))
     return TaskStore(cfg["root"], cfg.get("terms")), cfg
 
 

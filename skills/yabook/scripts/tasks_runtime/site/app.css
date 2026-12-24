@@ -2232,3 +2232,19 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .menu-organizar li > span:nth-child(2) { flex: 1 1 130px; }
 @media (min-width: 761px) { :root[data-nav="compacta"] .nav-mais i { display: none; } }
 @media (max-width: 760px) { .nav-mais, .nav-organizar { grid-column: 1 / -1; } }
+/* Aba Testes (#915): usa as linhas da fila. */
+.teste-linha + .teste-linha { border-top: 1px solid var(--borda-suave); }
+.teste-linha > .fila-linha { border-top: 0; }
+.teste-linha > :is(details, .teste-defeito) { margin: 0; padding: 0 16px 12px; font-size: 12px; }
+.teste-linha summary { width: fit-content; color: var(--texto-2); cursor: pointer; }
+.teste-falha { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0 16px 12px; padding: 10px 12px; border-left: 3px solid rgb(var(--c-red)); background: var(--bg-subtle); font-size: 12.5px; }
+.teste-falha dt { color: var(--texto-2); }
+.teste-falha dd { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.testes .teste-historico { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0; padding: 0; list-style: none; }
+.teste-historico [data-resultado="falhou"] { font-weight: 700; text-decoration: underline; }
+.teste-tabela { overflow-x: auto; }
+.teste-tabela table { border-collapse: collapse; }
+.teste-tabela :is(th, td) { padding: 5px 12px 5px 0; text-align: right; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums; }
+.teste-tabela :is(th:first-child) { text-align: left; }
+.teste-tabela thead th { color: var(--texto-2); }
+.testes .aviso pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
