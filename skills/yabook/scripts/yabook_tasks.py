@@ -135,6 +135,26 @@ def build_parser():
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
+    routine = sub.add_parser("rotina", help="Rotinas: o que se repete, com a próxima e a última vez; não agenda nem dispara")
+    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir"])
+    routine.add_argument("nome", nargs="?", help="Nome da rotina; em decidir, o id da vez")
+    routine.add_argument("--quando", help='"todo-dia 07:00", "qua 16:00", "seg,ter 22:30-06:30", "sab", "entregas", "sem-dia" ou "" com horário a definir')
+    routine.add_argument("--quem", choices=["pessoa", "pedido", "agente"], help="pedido: o agente, quando a pessoa pede")
+    routine.add_argument("--onde", help="Onde acontece, como casa ou trabalho")
+    routine.add_argument("--situacao", choices=["ativa", "desligada", "proposta", "encerrada"],
+                         help="desligada: existe, mas falta ligar; só a ativa entra na semana")
+    routine.add_argument("--nota", help="Observação curta")
+    routine.add_argument("--inicio", help="Primeiro dia em que a rotina vale: AAAA-MM-DD")
+    routine.add_argument("--marcada", help='Próxima data da rotina sem dia fixo: AAAA-MM-DD ou AAAA-MM-DD HH:MM; "" tira a data')
+    routine.add_argument("--resultado", help="O que saiu desta vez, em uma linha")
+    routine.add_argument("--falhou", action="store_true", help="A vez falhou; o motivo vai em --resultado")
+    routine.add_argument("--pendente", help="O que ficou para depois")
+    routine.add_argument("--decisao", help="O que a pessoa precisa decidir")
+    routine.add_argument("--tarefas", nargs="+", help="Cards que nasceram desta vez: @n ou id")
+    routine.add_argument("--documento", help="Endereço http(s) do documento; com --confidencial, o arquivo deste computador")
+    routine.add_argument("--confidencial", action="store_true", help="Guarda o arquivo só na base confidencial desta máquina")
+    routine.add_argument("--data", help="Quando aconteceu: AAAA-MM-DD ou AAAA-MM-DD HH:MM; padrão agora")
+    routine.add_argument("--resposta", help="O que a pessoa decidiu")
     plan = sub.add_parser("plano", help="Tela Semana: metas de uso por dia, próximo card de cada plano, contas e limites")
     plan.add_argument("acao", nargs="?", default="mostrar",
                       choices=["mostrar", "uso", "limites", "adicionar-conta", "remover-conta"])
@@ -818,6 +838,19 @@ def run(args):
         return dict(maquina=machine, lembretes=sorted(items, key=lambda item: item["criado"]),
                     nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)],
                     nao_entregues=[item["id"] for item in items if not item["exibido"] and not item["concluido"]])
+    if args.command == "rotina":
+        from tasks_runtime import routines
+        from tasks_runtime.commands import parse_date
+        machine = cfg.get("machine")
+        if args.acao == "definir":
+            return routines.define(store, machine, args.nome, args.quando, args.quem, args.onde, args.situacao, args.nota,
+                                   parse_date(args.inicio) if args.inicio else args.inicio, args.marcada)
+        if args.acao == "registrar":
+            return routines.register(store, machine, args.nome, args.resultado, args.pendente, args.data, args.falhou,
+                                     args.tarefas, args.decisao, args.documento, args.confidencial, cfg)
+        if args.acao == "decidir":
+            return routines.decide(store, machine, args.nome, args.resposta)
+        return routines.listing(store, cfg)
     if args.command == "plano":
         from tasks_runtime import plan
         from tasks_runtime.commands import parse_date
@@ -1140,6 +1173,7 @@ def main(argv=None):
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "entrega" and args.acao != "conferir")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "rotina" and args.acao != "lista")
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})

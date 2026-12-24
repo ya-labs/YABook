@@ -22,7 +22,8 @@ Leia ao tratar do tema:
 - [assuntos](task/assuntos.md), [frentes](task/frentes.md): `task assunto`,
   `task frente`.
 - [épicos](task/epicos.md): no contexto de épicos e nos avisos do review.
-- [semana](task/semana.md), [uso](task/uso.md): `task plano`, `task uso`.
+- [semana](task/semana.md), [uso](task/uso.md), [rotinas](task/rotinas.md): `task plano`,
+  `uso`, `rotina`.
 - [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
   `task retomar` e `task agente`.
 
