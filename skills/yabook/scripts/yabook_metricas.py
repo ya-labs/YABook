@@ -8,8 +8,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stdio_utf8 import utf8_stdio  # noqa: E402
-from tasks_runtime import flow, fronts, init as task_init, issue_cost, metrics, panel, reviews  # noqa: E402
+from tasks_runtime import flow, init as task_init, metrics, panel, reviews  # noqa: E402
 from tasks_runtime.store import TaskStore  # noqa: E402
+try:
+    from tasks_runtime import fronts
+except ImportError:  # plugins separados: sem a parte de Agentes
+    fronts = None
+try:
+    from tasks_runtime import issue_cost
+except ImportError:  # plugins separados: sem a parte do Fluxo Git
+    issue_cost = None
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
 
@@ -36,9 +44,9 @@ def main(argv=None):
         store = TaskStore(tasks["root"])
         if args.atualizar:  # só aqui o GitHub é consultado; o painel lê o retrato gravado
             flow.refresh(store)
-        data["issues"] = issue_cost.by_issue(store, args.dias)
+        data["issues"] = issue_cost.by_issue(store, args.dias) if issue_cost else None
         data["fluxo"] = flow.summarize(store, args.dias, data["comandos"]["bypass"])
-        data["planos"] = fronts.delivered(store, args.dias)
+        data["planos"] = fronts.delivered(store, args.dias) if fronts else None
         data["retro"] = reviews.trigger(store, tasks)
     except (OSError, ValueError):  # só os resumos, sem o quadro: o painel segue sem os blocos de issues
         data["issues"] = data["fluxo"] = data["planos"] = data["retro"] = None

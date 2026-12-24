@@ -18,10 +18,18 @@ from pathlib import Path
 
 from background import launch
 from repo_identity import identity
-from . import agents, epic_context, events, front_queue, fronts, reminders, rounds, tokens
+from . import agents, epic_context, events, rounds, tokens
 from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
+try:
+    from . import front_queue, fronts
+except ImportError:  # plugins separados: sem a parte de Agentes
+    front_queue = fronts = None
+try:
+    from . import reminders
+except ImportError:  # plugins separados: sem a parte do Tasks
+    reminders = None
 
 MAX_EVENTS = 3
 PENDING_DAYS = 7  # horas sem tarefa mais antigas deixam de ser oferecidas
@@ -391,11 +399,11 @@ def session_start(cfg, session, source="startup"):
         if source == "compact" and state.pop("assuntos_avisados", None):
             _write_session(path, state)  # o aviso saiu do contexto junto com o resto da conversa
     # A compactação não é um início: o aviso da caixa sai uma vez e não volta no meio da conversa.
-    inbox, in_inbox = front_queue.session_notice(store, state) if source != "compact" else ([], set())
+    inbox, in_inbox = front_queue.session_notice(store, state) if front_queue and source != "compact" else ([], set())
     lines[1:1] = inbox
     for key in ("perguntas", "aguardando"):  # `aguardando` leva o texto da pergunta, que não entra neste aviso
         review[key] = [item for item in review[key] if item["id"] not in in_inbox]
-    machine_reminders = reminders.for_machine(store.root, tasks_cfg.get("machine"))
+    machine_reminders = reminders.for_machine(store.root, tasks_cfg.get("machine")) if reminders else []
     if machine_reminders:
         reminders.record_shown(store.root, tasks_cfg.get("machine"), machine_reminders)
         lines.append("Lembretes nesta máquina (%d): %s. %s" % (
@@ -853,7 +861,7 @@ def _front_notice(store, current, agent, conversation):
     done, task = store.get(front)["data"], store.get(current)["data"]
     if roles.get(done.get("coluna")) not in ("concluido", "arquivado"):
         return ""
-    if (own := fronts.of_agent(store, data)) and own["desenvolvedor"]:
+    if fronts and (own := fronts.of_agent(store, data)) and own["desenvolvedor"]:
         return ""  # com dois papéis, quem indica o próximo card é a fila
     data["frente_avisada"] = front
     try:
@@ -923,7 +931,7 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         found = agents.find_chat(store, agent, conversation)
         agent_id = found["numero"] if found else None
     fresh = reminders.deliver(store, tasks_cfg.get("machine"), task=target if target and store.exists(target) else None,
-                              agent=agent, conversation=conversation, already=shown, agent_id=agent_id, now=when)
+                              agent=agent, conversation=conversation, already=shown, agent_id=agent_id, now=when) if reminders else []
     if fresh:
         state["lembretes_avisados"] = shown + [item["id"] for item in fresh]
         lines.append("YABook Tasks: lembretes para este contexto: %s. %s" % (

@@ -20,8 +20,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import events, fronts, materials, notes, rounds, saved_filters, sheet, subjects, tree
+from . import events, materials, notes, rounds, saved_filters, sheet, subjects, tree
 from .commands import Tasks, today
+try:
+    from . import fronts
+except ImportError:  # plugins separados: sem a parte de Agentes
+    fronts = None
 
 SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
@@ -139,7 +143,7 @@ class Board:
             eventos_pendentes=len(events.pending(self.store.root, months=2)),
             filtros_salvos=saved_filters.listing(self.store),
             assuntos=[dict(id=item["id"], nome=item["nome"]) for item in subjects.listing(self.store)],
-            frentes=fronts.board(self.store, tasks),
+            frentes=fronts.board(self.store, tasks) if fronts else [],
         )
 
     def task(self, identifier):
@@ -161,8 +165,11 @@ class Board:
                 path = self._ref_path(ref.split(":", 1)[1])
                 refs[ref] = path.read_text(encoding="utf-8", errors="replace")[:MAX_REF_BYTES] if path else None
         result["referencias"] = refs
-        from .memory_links import entries, related
-        if task["data"].get("memorias"):
+        try:
+            from .memory_links import entries, related
+        except ImportError:  # plugins separados: sem a parte da Memória, o card só não mostra os registros
+            entries = None
+        if entries and task["data"].get("memorias"):
             try:
                 records = entries(self.cfg["memory_root"]) if self.cfg.get("memory_root") else {}
             except (OSError, ValueError):
@@ -280,15 +287,19 @@ class Board:
 
     def metrics(self, days=7, machine=None):
         """Agregado do painel de métricas (o mesmo do `yabook metricas`) e as máquinas com resumos."""
-        from . import flow, issue_cost, metrics, panel, reviews
+        from . import flow, metrics, panel, reviews
+        try:
+            from . import issue_cost
+        except ImportError:  # plugins separados: sem a parte do Fluxo Git
+            issue_cost = None
         days = max(1, min(int(days), 366))
         files = (self.store.root / "metricas").glob("*.jsonl")
         machines = sorted({path.stem[8:] for path in files if len(path.stem) > 8})
         result = panel.build(metrics.read(self.store.root, days, machine or None))
         try:
-            result["issues"] = issue_cost.by_issue(self.store, days)
+            result["issues"] = issue_cost.by_issue(self.store, days) if issue_cost else None
             result["fluxo"] = flow.summarize(self.store, days, result["comandos"]["bypass"])
-            result["planos"] = fronts.delivered(self.store, days)
+            result["planos"] = fronts.delivered(self.store, days) if fronts else None
             result["retro"] = reviews.trigger(self.store, self.cfg)
         except (OSError, ValueError):
             result["issues"] = result["fluxo"] = result["planos"] = result["retro"] = None
@@ -370,9 +381,12 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
             if url.path in ("/memoria", "/api/map", "/api/query", "/api/memorias"):
-                from memory_runtime.core import Vault
-                from memory_runtime.map import html, map_data, query_map
-                from .memory_links import entries, origins
+                try:
+                    from memory_runtime.core import Vault
+                    from memory_runtime.map import html, map_data, query_map
+                    from .memory_links import entries, origins
+                except ImportError:  # plugins separados
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Memória não instalada")
                 root = self.board.cfg.get("memory_root")
                 if not root:
                     return self._error(HTTPStatus.NOT_FOUND, "Memória não configurada")

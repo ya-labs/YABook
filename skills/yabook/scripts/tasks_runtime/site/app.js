@@ -4820,7 +4820,7 @@ function weekLimits(plan, ref) {
     pickNow(plan.pegar),
     dayNav("plano", ref, 7, `${fmtDate(plan.inicio)} a ${fmtDate(plan.dias[plan.dias.length - 1].data)}`),
     h("div", { class: "plano-linha", style: `--dias:${plan.dias.length}` }, plan.dias.map((day) => limitDay(day, plan.hoje))),
-    h("p", { class: "plano-marcas" }, `Concluídos nos últimos ${done.dias} dias: ${done.do_plano} do plano e ${done.fora_do_plano} fora do plano. As metas são uma referência e nada trava.`),
+    done && h("p", { class: "plano-marcas" }, `Concluídos nos últimos ${done.dias} dias: ${done.do_plano} do plano e ${done.fora_do_plano} fora do plano. As metas são uma referência e nada trava.`),
     accountsPanel(plan.contas)];
 }
 

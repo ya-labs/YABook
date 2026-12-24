@@ -653,7 +653,10 @@ class Tasks:
 
     def _reminders(self, result, identifier):
         """Lembretes da tarefa ou do épico iniciado, mostrados com a origem sem trocar o próximo passo."""
-        from . import reminders
+        try:
+            from . import reminders
+        except ImportError:  # plugins separados: sem a parte do Tasks
+            return
         found = reminders.for_task(self.store.root, reminders.chain_ids(self.store, identifier))
         if found:
             reminders.record_shown(self.store.root, self.cfg.get("machine"), found)
@@ -983,5 +986,8 @@ def _issue_info(ref):
         title = json.loads(result.stdout).get("title") if not result.returncode else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         title = None
-    from .issueflow import issue_size
+    try:
+        from .issueflow import issue_size
+    except ImportError:  # plugins separados: sem a parte do Fluxo Git
+        return title, None
     return title, issue_size(ref)
