@@ -117,8 +117,10 @@ def _codex(item):
     return [] if text.startswith(("# AGENTS.md", "<")) else [(PERSON, text, False)]
 
 
-def read(path):
-    """Falas da conversa em ordem: [{em, quem, texto}]. A fala por voz que chega de novo como mensagem conta uma vez."""
+def read(path, mask=lambda text: SECRET.sub("[senha]", text)):
+    """Falas da conversa em ordem: [{em, quem, texto}]. A fala por voz que chega de novo como mensagem conta uma vez.
+
+    `mask` recebe o texto inteiro, antes do corte da fala longa."""
     found, asked = [], set()
     # Em modo texto e com o buffer padrão, um histórico de 150 MB leva mais de um minuto.
     with open(path, "rb", buffering=1 << 20) as handle:
@@ -136,7 +138,7 @@ def read(path):
             if not moment:
                 continue
             for who, text, relayed in _codex(item) if item.get("type") == "response_item" else _claude(item, asked):
-                if text := SECRET.sub("[senha]", text.strip()):
+                if text := mask(text.strip()):
                     found.append(dict(em=moment, quem=who, texto=_clip(text), voz=item.get("type") == "system", repetida=relayed))
     found.sort(key=lambda line: line["em"])
     spoken = "".join(_plain(line["texto"]) for line in found if line["voz"] and line["quem"] == PERSON)

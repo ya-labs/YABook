@@ -1415,6 +1415,13 @@ def run(event):
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-reconcile-merges"])
             except OSError:
                 pass
+        # #968: desligada por padrão. Ligada, lê em outro processo as conversas que já pararam.
+        if (cfg.get("gravacao_automatica") or {}).get("ligada") and event.get("source") != "compact" and not os.environ.get("YABOOK_GRAVACAO"):
+            try:
+                spawn_background([sys.executable, str(Path(__file__).with_name("yabook_gravacao.py")), "processar",
+                                  "--sessao", str(event.get("session_id") or "")])
+            except OSError:
+                pass
         if tasks_text:
             text += "\n" + tasks_text
         parts = dict(tarefa=len(tasks_text or ""))
