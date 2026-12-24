@@ -24,7 +24,8 @@ def config():
 
 
 def project_root(path):
-    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
     return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else str(Path(path).resolve())
 
 

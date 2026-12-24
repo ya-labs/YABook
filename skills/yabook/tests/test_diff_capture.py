@@ -292,6 +292,16 @@ class DiffCaptureTest(unittest.TestCase):
         self.assertEqual(sorted(i["caminho"] for r in data["rodadas"] for i in r["arquivos"]), ["a.txt", "b.txt", "c.txt"])
         self.assertEqual(errors, [])
 
+    def test_project_folder_with_accent_without_utf8_mode(self):
+        """Python 3.10 a 3.14 no Windows lê a saída do Git na página de código do sistema."""
+        root = self.home / "ação"; root.mkdir()
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        code = "import sys, yabook_diff; sys.stdout.buffer.write(yabook_diff.project_root(sys.argv[1]).encode('utf-8'))"
+        scripts = Path(yabook_diff.__file__).parent
+        found = subprocess.run([sys.executable, "-X", "utf8=0", "-c", code, str(root)], check=True, capture_output=True,
+                               env=dict(os.environ, PYTHONPATH=str(scripts), PYTHONUTF8="0")).stdout.decode("utf-8")
+        self.assertEqual(Path(found).name, "ação")
+
 
 if __name__ == "__main__":
     unittest.main()
