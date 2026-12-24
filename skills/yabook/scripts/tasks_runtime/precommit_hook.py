@@ -29,7 +29,7 @@ def find_terms(text, terms):
 
 
 def _git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True).stdout
+    return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
 
 
 def staged_hits(terms, git=_git):

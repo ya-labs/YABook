@@ -216,6 +216,21 @@ class PrecommitTest(unittest.TestCase):
         terms.write_text("Cliente Exemplo\nOutro\n", encoding="utf-8-sig")
         self.assertEqual(precommit_hook.load_terms(terms), ["Cliente Exemplo", "Outro"])
 
+    def test_accents_are_read_as_utf8_whatever_the_system_encoding(self):
+        """Python anterior ao 3.15 no Windows lê a saída do Git em cp1252."""
+        real = subprocess.run
+
+        def legacy(args, **options):
+            raw = real(args, capture_output=True)
+            return subprocess.CompletedProcess(args, raw.returncode,
+                                               raw.stdout.decode(options.get("encoding") or "cp1252", "replace"), "")
+
+        (self.root / "a.md").write_text("obra do Município\n", encoding="utf-8")
+        self.git("add", "a.md")
+        with patch.object(precommit_hook.subprocess, "run", legacy):
+            hits = precommit_hook.staged_hits(["Município"], lambda *args: precommit_hook._git("-C", str(self.root), *args))
+        self.assertEqual(hits, [("a.md", "Município")])
+
     def test_warns_without_list(self):
         result = self.commit("a.md", "titulo: qualquer\n")
         self.assertEqual(result.returncode, 0)
