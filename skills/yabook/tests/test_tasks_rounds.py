@@ -464,6 +464,11 @@ class RoundsTest(unittest.TestCase):
         self.assertEqual(labels(machine="trabalho"),
                          {"chat-casa": (1, "$1@casa"), "chat-trabalho": (1, "$1@trabalho")})
 
+    def test_message_with_unicode_line_separator_is_read_whole(self):
+        chat = self.base / "separador.jsonl"
+        chat.write_text(json.dumps(json.loads(claude_line("assistant", "Pronto.\u2028Fim.")), ensure_ascii=False) + "\n", encoding="utf-8")
+        self.assertEqual(rounds.last_assistant(chat), "Pronto.\u2028Fim.")
+
     def test_chats_ignore_old_rounds_and_stale_turns(self):
         rounds.record(self.store, "casa", self.task, "claude", "velha", "", ANSWER, WHEN)
         self.assertEqual(rounds.chats(self.store, WHEN + datetime.timedelta(hours=20)), [])

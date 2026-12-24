@@ -60,7 +60,7 @@ def _lines(path, tail=TAIL_BYTES):
             data = handle.read().decode("utf-8", errors="replace")
     except OSError:
         return []
-    rows = data.splitlines()
+    rows = data.split("\n")  # splitlines quebraria a mensagem em U+2028
     return rows[1:] if tail is not None and size > tail else rows  # A primeira linha pode ter sido cortada.
 
 

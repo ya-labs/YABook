@@ -1,4 +1,5 @@
 import contextlib
+import datetime
 import io
 import json
 import sys
@@ -51,6 +52,14 @@ class SheetTest(unittest.TestCase):
                 minute = (start * 60) + 15 * index
                 stream.write(json.dumps(dict(tipo="janela", data=DAY, janela="%02d:%02d" % (minute // 60, minute % 60),
                                              tarefa=task)) + "\n")
+
+    def cli(self, *argv):
+        config = Path(self.tmp.name) / "cfg.json"
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = yabook_tasks.main(["--config", str(config), *argv])
+        return code, json.loads(out.getvalue())
 
     def test_day_sheet_counts_codes_and_keeps_extras_outside_total(self):
         self.windows("trabalho", "demanda-1001", 8)            # 2h
@@ -172,24 +181,20 @@ class SheetTest(unittest.TestCase):
         self.assertEqual(sheet.week_sheet(self.store, DAY)["totais"], [])
         self.assertEqual(legacy.read_text(encoding="utf-8"), original)
 
+    def test_note_with_unicode_line_separator_keeps_the_hours(self):
+        for separator in ("\u2028", "\u2029", "\x85"):
+            self.tasks.log("demanda-1001", 1, "Primeira%ssegunda" % separator, day=DAY)
+        self.assertEqual(sheet.activity(self.root, DAY)[0], {"demanda-1001": 3})
+
     def test_cli(self):
         self.windows("trabalho", "demanda-1001", 4)
-        config = Path(self.tmp.name) / "cfg.json"
-        config.write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="trabalho"))), encoding="utf-8")
-
-        def cli(*argv):
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                code = yabook_tasks.main(["--config", str(config), *argv])
-            return code, json.loads(out.getvalue())
-
-        code, day = cli("sheet", "--data", DAY)
+        code, day = self.cli("sheet", "--data", DAY)
         self.assertEqual((code, day["total"]), (0, 1.5))
-        code, week = cli("sheet", "--data", DAY, "--semana")
+        code, week = self.cli("sheet", "--data", DAY, "--semana")
         self.assertEqual(week["totais"][0]["total"], 1.5)
         with self.assertRaises(SystemExit):
             with contextlib.redirect_stderr(io.StringIO()):
-                yabook_tasks.main(["--config", str(config), "sheet", "--confirm"])
+                self.cli("sheet", "--confirm")
 
 
 

@@ -80,7 +80,7 @@ def window_records(root, day, machine=None):
 
 def _hour_entries(path):
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")  # splitlines quebraria a observação em U+2028
     except FileNotFoundError:
         return
     for line in lines:
