@@ -216,6 +216,11 @@ class AccessErrorTest(Base):
         self.assertTrue(path.read_text(encoding="utf-8"), "o hook parou no estado vazio")
         self.assertTrue(self.state()["pretool_seen"])
 
+    def test_git_missing_or_slow_does_not_stop_the_hook(self):
+        for error in (FileNotFoundError("git"), subprocess.TimeoutExpired("git", 8)):
+            with self.subTest(type(error).__name__), patch.object(hook.subprocess, "run", side_effect=error):
+                self.assertEqual(Path(hook.project(str(self.cwd))), self.cwd.resolve())
+
 
 class MergeTest(unittest.TestCase):
     def test_accumulated_values_join_and_other_values_stay_whole(self):

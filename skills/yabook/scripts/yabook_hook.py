@@ -58,12 +58,21 @@ def config():
 
 
 def git(cwd, *args):
-    result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=8, encoding="utf-8", errors="replace")
+    try:
+        result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=8, encoding="utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def project(cwd):
-    return git(cwd, "rev-parse", "--show-toplevel") or str(Path(cwd).resolve())
+    found = git(cwd, "rev-parse", "--show-toplevel")
+    if found:
+        return found
+    folder = Path(cwd).resolve()
+    # Git ausente ou lento: a mesma raiz que ele daria, senão o estado da sessão recomeçaria como outro projeto.
+    top = next((parent for parent in (folder, *folder.parents) if (parent / ".git").exists()), None)
+    return top.as_posix() if top else str(folder)
 
 
 def state_path(event):
