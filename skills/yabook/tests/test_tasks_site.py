@@ -306,6 +306,27 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
                                      "Aguardando: QA", "@b", "Aguardando: cliente", "@p"])
         self.assertEqual([column[1] for column in free], ["2", "2", "1"])
 
+    def test_dropping_a_waiting_card_on_its_own_column_keeps_the_order(self):
+        result = self.evaluate("""
+            globalThis.localStorage = { getItem: key => key === "yabook.quadro.ordem" ? "manual" : null };
+            render = persistDraft = clearDrop = announce = () => {};
+            const colunas = [{id: "backlog", papel: "entrada"}, {id: "pronto", papel: "pronto"}];
+            app.estado = {colunas, tarefas: tasks};
+            const drop = (id, coluna) => {
+              app.rascunho = {tarefas: {}};
+              const cards = tasks.filter(t => t.coluna === coluna && !inWaitingGroup(t, colunas));
+              const nodes = cards.map((t, i) => ({dataset: {id: t.id}, closest: () => null,
+                getBoundingClientRect: () => ({top: i * 10, height: 10})}));
+              dropCard({preventDefault() {}, clientY: 999, dataTransfer: {getData: () => id},
+                currentTarget: {querySelectorAll: () => nodes}}, coluna, cards);
+              return app.rascunho.tarefas[id]?.campos || null;
+            };
+            [drop("espera", "backlog"), drop("ideia", "backlog"), drop("espera", "pronto")]
+        """, [dict(id="espera", coluna="backlog", papel="entrada", aguardando="QA", ordem=1),
+              dict(id="ideia", coluna="backlog", papel="entrada", ordem=2),
+              dict(id="outra", coluna="backlog", papel="entrada", ordem=3)])
+        self.assertEqual(result, [None, dict(ordem=4), dict(coluna="pronto")])
+
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, children});

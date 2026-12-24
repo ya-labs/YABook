@@ -5470,6 +5470,8 @@ function dropCard(event, columnId, cards) {
     announce("Use Arquivar no card e informe o motivo.");
     return;
   }
+  // Card do grupo Em espera solto na coluna em que está gravado: nada muda na tela, então a ordem também não.
+  if (moving.coluna === columnId && !cards.some((t) => t.id === id)) return;
   const target = event.currentTarget;
   const others = cards.filter((t) => t.id !== id);
   let position = others.length;
