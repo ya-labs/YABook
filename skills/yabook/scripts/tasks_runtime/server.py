@@ -414,6 +414,11 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path.endswith("lista"):
                     return self._send(HTTPStatus.OK, dict(conversas=conversations.listing(self.board.store, self.board.cfg.get("machine"))))
                 return self._send(HTTPStatus.OK, conversations.messages(query.get("agente"), query.get("conversa")))
+            if url.path == "/api/fila":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import work_queue
+                return self._send(HTTPStatus.OK, work_queue.overview(work_queue.folder(self.board.cfg)))
             if url.path.startswith("/api/retomar/"):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -503,10 +508,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+        from . import work_queue
         from .sync_worker import status
         last, last_ping = self.board.fingerprint(), time.monotonic()
         last_activity = rounds.signature(self.board.store)
         last_sync = None
+        queue = work_queue.folder(self.board.cfg)
+        last_queue = work_queue.signature(queue)
         try:
             self.wfile.write(("event: pronto\ndata: %s\n\n" % last).encode())
             self.wfile.flush()
@@ -516,6 +524,11 @@ class Handler(BaseHTTPRequestHandler):
                 if sync_status != last_sync:
                     last_sync = sync_status
                     self.wfile.write(("event: sync\ndata: %s\n\n" % sync_status).encode())
+                    self.wfile.flush()
+                queue_state = work_queue.signature(queue)
+                if queue_state != last_queue:
+                    last_queue = queue_state
+                    self.wfile.write(b"event: fila\ndata: \n\n")
                     self.wfile.flush()
                 current = self.board.fingerprint()
                 if current != last:
