@@ -2244,7 +2244,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .teste-historico [data-resultado="falhou"] { font-weight: 700; text-decoration: underline; }
 .teste-tabela { overflow-x: auto; }
 .teste-tabela table { border-collapse: collapse; }
-.teste-tabela :is(th, td) { padding: 5px 12px 5px 0; text-align: right; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums; }
-.teste-tabela :is(th:first-child) { text-align: left; }
+.testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 12px; text-align: right; text-transform: none; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums; }
+.testes .teste-tabela th:first-child { text-align: left; }
 .teste-tabela thead th { color: var(--texto-2); }
 .testes .aviso pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -162,10 +162,10 @@ class FlowTestsTest(unittest.TestCase):
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
             const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
             app.estado = { hoje: "2026-12-24" };
-            words(tasks.fluxos.map((flow) => testRow(flow, tasks)));
+            words(tasks.fluxos.map((flow) => testRow(flow, tasks))) + testSummary(tasks.fluxos) + "|" + testSummary(tasks.fluxos.filter((flow) => flow.id === "isolamento"));
         """, flow_tests.overview(self.cfg))
         for expected in ("Passou a falhar em 22/12 10:00", "Passo go repetido", "Esperado uma etapa", "Recebido duas etapas",
-                         "código bbb com alterações", "700", "Ainda não rodou neste computador"):
+                         "código bbb com alterações", "700", "1 com falha · 1 ainda não rodou|Tudo passou", "Ainda não rodou neste computador"):
             self.assertIn(expected, text)
 
 

@@ -2962,6 +2962,13 @@ function testCode(code) {
   return `${code.versao && code.versao !== "0.0.0" ? code.versao + " · " : ""}${code.revisao || "sem revisão"}${code.alterado ? " com alterações" : ""}`;
 }
 
+function testSummary(flows) {
+  const failed = flows.filter((flow) => flow.ultima?.resultado === "falhou").length, missing = flows.filter((flow) => !flow.ultima).length;
+  if (missing === flows.length) return "Nenhuma rodada ainda";
+  const state = failed ? `${failed} com falha` : missing ? `${flows.length - missing} passaram` : "Tudo passou na última rodada de cada fluxo";
+  return missing ? `${state} · ${missing} ainda não ${missing === 1 ? "rodou" : "rodaram"}` : state;
+}
+
 async function runTests(flows = []) {
   try {
     await chatRequest("/api/testes", { fluxos: flows });
@@ -3006,12 +3013,12 @@ async function renderTests() {
     return emptyState("Testes indisponíveis", error.message);
   }
   if (!data.disponivel) return emptyState("Os testes não estão neste computador", "Eles vêm do repositório do YABook. Atualize o clone ou informe a pasta em `tasks.testes` na configuração.");
-  const failed = data.fluxos.filter((flow) => flow.ultima?.resultado === "falhou").length, ran = data.fluxos.filter((flow) => flow.ultima).length;
+  const failed = data.fluxos.filter((flow) => flow.ultima?.resultado === "falhou").length;
   return h("section", { class: "fila testes", "aria-label": "Testes dos fluxos" },
     h("div", { class: "fila-topo" },
       h("div", { class: "fila-estado" },
         h("strong", {}, data.rodando ? `Rodando: ${data.prontos.filter((id) => data.fluxos_pedidos.includes(id)).length} de ${data.fluxos_pedidos.length} prontos`
-          : failed ? [icon("alerta"), `${failed} com falha`] : ran ? "Tudo passou na última rodada de cada fluxo" : "Nenhuma rodada ainda"),
+          : failed ? [icon("alerta"), testSummary(data.fluxos)] : testSummary(data.fluxos)),
         h("small", {}, "Roda com dados falsos, sem gastar tokens e sem tocar no seu quadro. Todos levam alguns minutos.")),
       h("button", { type: "button", class: "botao primario", disabled: data.rodando, onclick: () => runTests() }, data.rodando ? "Rodando…" : "Rodar todos")),
     data.erro ? h("div", { class: "aviso erro", role: "alert" }, "A última rodada parou antes do fim:", h("pre", {}, data.erro)) : null,
