@@ -2,8 +2,10 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -258,6 +260,37 @@ class DiffCaptureTest(unittest.TestCase):
                 patch.object(yabook_diff.shutil, "which", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
             yabook_diff.main(["open", "--json"])
         self.assertEqual(json.loads(out.getvalue())["editor"]["modo"], "nenhum")
+
+    def test_simultaneous_hooks_keep_every_file(self):
+        """Subagentes compartilham a sessão: cada hook lê e grava o mesmo manifesto."""
+        files = [self.root / name for name in ("a.txt", "b.txt", "c.txt")]
+        for path in files:
+            path.write_text(path.name, encoding="utf-8")
+        start, copy, errors = threading.Barrier(len(files)), store.shutil.copy2, []
+
+        def slow_copy(*args):
+            time.sleep(0.1)  # intervalo entre ler e gravar o manifesto
+            return copy(*args)
+
+        def record(path):
+            current = store.Session(self.home / "diffs", self.root, "s1")
+            start.wait(10)
+            try:
+                current.record(path, path)
+                current.record_round(dict(chave="1"), path, path)
+            except OSError as error:
+                errors.append(error)
+
+        with patch.object(store.shutil, "copy2", slow_copy):
+            threads = [threading.Thread(target=record, args=(path,)) for path in files]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        [(_, data)] = store.sessions(self.home / "diffs", self.root)
+        self.assertEqual(sorted(i["caminho"] for i in data["arquivos"]), ["a.txt", "b.txt", "c.txt"])
+        self.assertEqual(sorted(i["caminho"] for r in data["rodadas"] for i in r["arquivos"]), ["a.txt", "b.txt", "c.txt"])
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":
