@@ -464,6 +464,13 @@ class RoundsTest(unittest.TestCase):
         self.assertEqual(labels(machine="trabalho"),
                          {"chat-casa": (1, "$1@casa"), "chat-trabalho": (1, "$1@trabalho")})
 
+    def test_recent_chat_stays_listed_after_several_rounds_of_another_one(self):
+        rounds.record(self.store, "casa", self.task, "claude", "chat-b", "", ANSWER, WHEN)
+        for minute in range(1, 4):
+            rounds.record(self.store, "casa", self.task, "claude", "chat-a", "", ANSWER, WHEN + datetime.timedelta(minutes=minute))
+        chats = rounds.chats(self.store, WHEN + datetime.timedelta(minutes=9))
+        self.assertEqual([chat["conversa"] for chat in chats], ["chat-a", "chat-b"])
+
     def test_message_with_unicode_line_separator_is_read_whole(self):
         chat = self.base / "separador.jsonl"
         chat.write_text(json.dumps(json.loads(claude_line("assistant", "Pronto.\u2028Fim.")), ensure_ascii=False) + "\n", encoding="utf-8")
