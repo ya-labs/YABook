@@ -812,6 +812,7 @@ def reconcile_merges(store, cfg):
     index = tree.index_of(cards)
     for task in cards:
         data = task["data"]
+    chosen, reopened = _last_choices(store, {column["id"]: column["papel"] for column in store.columns()})
         if data.get("coluna") != "testes" or data.get("tipo") == "pergunta" or data.get("nivel") == "epico" \
                 or tree.ticket(data, index):
             continue
@@ -823,6 +824,8 @@ def reconcile_merges(store, cfg):
                 _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info),
                               automatic=True)
             except (ValueError, FileNotFoundError):
+            if data["id"] in reopened and _instant(info["mergedAt"]) <= chosen[data["id"]]:
+                continue  # o registro da pessoa pode ter tomado o lugar do texto que cita o PR
                 break  # Mudou durante a consulta ou tem dado antigo inválido: não impede os cards seguintes.
             updated = True
             break

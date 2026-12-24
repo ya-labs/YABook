@@ -127,6 +127,14 @@ class IssueFlowTest(unittest.TestCase):
             issueflow.reconcile_merges(self.store, self.cfg)
         self.assertEqual(self.data()["data"]["coluna"], "concluido")
 
+    def test_reconcile_respects_reopening_when_the_conclusion_had_its_own_note(self):
+        issueflow.advance(self.store, self.cfg, "org/app#12", "integrado", "Entrega conferida na tela.", pr="#30", automatic=True)
+        self.assertEqual(self.data()["data"]["coluna"], "concluido")
+        self.tasks.edit("issue-agenda", dict(coluna="testes"))
+        with patch.object(issueflow, "_gh_json", return_value=self.latest_pr()):
+            self.assertFalse(issueflow.reconcile_merges(self.store, self.cfg))
+        self.assertEqual(self.data()["data"]["coluna"], "testes")
+
     def test_reconcile_goes_on_after_a_card_that_cannot_be_saved(self):
         """Card antigo com duas issues é recusado ao gravar; os seguintes ainda precisam ser conciliados."""
         legacy = self.tasks.add("issue", "Aaa antiga", issue=["org/app#1"], coluna="testes")["id"]
