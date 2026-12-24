@@ -89,7 +89,7 @@ class Capture:
                 raise ValueError(where + ": " + str(error)) from error
             if not entry.get("data"):
                 raise ValueError(where + ": informe o dia; horas passadas exigem data explícita")
-            hours.append(dict(tarefa=target, data=parse_date(entry["data"]), obs=_text(entry.get("obs")), **duration))
+            hours.append(dict(tarefa=target, data=parse_date(entry["data"], past=True), obs=_text(entry.get("obs")), **duration))
         if any(o.get("complemento") for o in ops) and not self.cfg.get("confidential"):
             raise ValueError("Complemento sem base confidencial nesta máquina; omita `complemento` ou configure a base")
         current = {t["data"]["id"]: t["data"] for t in self.store.list()}

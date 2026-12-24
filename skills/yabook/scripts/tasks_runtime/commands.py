@@ -80,8 +80,10 @@ def today():
     return datetime.datetime.now().astimezone().date()
 
 
-def parse_date(text, base=None):
-    """Aceita AAAA-MM-DD, DD/MM[/AAAA], hoje, amanhã, +Nd e dia da semana."""
+def parse_date(text, base=None, past=False):
+    """Aceita AAAA-MM-DD, DD/MM[/AAAA], hoje, amanhã, +Nd e dia da semana.
+
+    Sem ano, DD/MM é a próxima data (prazo); com `past`, a última (horas lançadas, pergunta enviada)."""
     base = base or today()
     value = _plain(str(text)).replace("-feira", "").replace(" feira", "")
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
@@ -92,8 +94,15 @@ def parse_date(text, base=None):
         if year:
             year = int(year) + (2000 if len(year) == 2 else 0)
             return datetime.date(year, month, day).isoformat()
-        candidate = datetime.date(base.year, month, day)
-        return (candidate if candidate >= base else datetime.date(base.year + 1, month, day)).isoformat()
+        years = range(base.year, base.year - 9, -1) if past else range(base.year, base.year + 9)
+        for candidate_year in years:  # 29/02 só existe em ano bissexto
+            try:
+                candidate = datetime.date(candidate_year, month, day)
+            except ValueError:
+                continue
+            if candidate <= base if past else candidate >= base:
+                return candidate.isoformat()
+        raise ValueError("Data inexistente: %r" % text)
     if value == "hoje":
         return base.isoformat()
     if value in ("amanha",):
@@ -435,7 +444,7 @@ class Tasks:
                 elif key == "assunto" and value:
                     value = subjects.resolve(self.store, value)
                 elif key in ("prazo", "enviada_em") and value:
-                    value = parse_date(value)
+                    value = parse_date(value, past=key == "enviada_em")
                 data[key] = value
             if "aguardando" in (changes or {}) and "aguardando_pergunta" not in changes:
                 data.pop("aguardando_pergunta", None)
@@ -662,7 +671,7 @@ class Tasks:
     def ask(self, question, about=None, *, recipient=DEFAULT_RECIPIENT, sent=None):
         fields = dict(destinatario=question_recipient(recipient))
         if sent:
-            fields["enviada_em"] = parse_date(sent)
+            fields["enviada_em"] = parse_date(sent, past=True)
         with self.store.lock():
             task = self.store.get(about) if about else None
             if task:
@@ -700,7 +709,7 @@ class Tasks:
         self.store.get(identifier)
         duration = manual_time(hours, inicio, fim)
         self._check_text(note)
-        date = parse_date(day) if day else today().isoformat()
+        date = parse_date(day, past=True) if day else today().isoformat()
         machine = machine or self.cfg.get("machine") or "local"
         entry = dict(tipo="manual", data=date, tarefa=identifier, ts=now(), **duration)
         if note:

@@ -186,6 +186,21 @@ class SheetTest(unittest.TestCase):
             self.tasks.log("demanda-1001", 1, "Primeira%ssegunda" % separator, day=DAY)
         self.assertEqual(sheet.activity(self.root, DAY)[0], {"demanda-1001": 3})
 
+    def test_short_date_of_hours_and_sent_question_is_the_last_one(self):
+        with patch("tasks_runtime.commands.today", return_value=datetime.date(2027, 1, 5)):
+            self.assertEqual(self.tasks.log("demanda-1001", 2, day="31/12")["data"], "2026-12-31")
+            self.assertEqual(self.tasks.log("demanda-1001", 2, day="05/01")["data"], "2027-01-05")
+            question = self.tasks.ask("Qual o prazo?", sent="31/12")["id"]
+            self.assertEqual(self.store.get(question)["data"]["enviada_em"], "2026-12-31")
+            self.assertEqual(self.cli("sheet", "--data", "31/12")[1]["data"], "2026-12-31")
+            path = self.root / "horas" / "2026-12-trabalho.jsonl"
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(dict(tipo="janela", data="2026-12-31", janela="08:00", tarefa="demanda-1001")) + "\n")
+            moved = self.cli("horas", "mover", "--data", "31/12", "--de", "demanda-1001", "--para", "projeto-2001")
+            self.assertEqual(moved[1]["data"], "2026-12-31")
+            self.tasks.edit("demanda-1001", dict(prazo="31/12"))  # prazo continua no futuro
+            self.assertEqual(self.store.get("demanda-1001")["data"]["prazo"], "2027-12-31")
+
     def test_cli(self):
         self.windows("trabalho", "demanda-1001", 4)
         code, day = self.cli("sheet", "--data", DAY)

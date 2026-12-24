@@ -747,7 +747,8 @@ def run(args):
             return change(store, machine, args.conta)
         if args.acao == "limites":
             return plan.set_limits(store, machine, args.conta, args.desenvolver, args.maximo)
-        day = parse_date(args.data) if args.data else today().isoformat()
+        closing = args.acao in ("feito", "nao-feito", "reabrir")
+        day = parse_date(args.data, past=closing) if args.data else today().isoformat()
         if args.acao == "dia":
             return plan.edit_day(store, machine, day, args.fazer, args.tirar, args.limpar)
         if args.acao != "mostrar":
@@ -945,7 +946,7 @@ def run(args):
     if args.command == "sheet":
         from tasks_runtime import sheet
         from tasks_runtime.commands import parse_date, today
-        day = parse_date(args.data) if args.data else today().isoformat()
+        day = parse_date(args.data, past=True) if args.data else today().isoformat()
         build = sheet.week_sheet if args.semana else sheet.day_sheet
         return build(store, day, tasks.complement)
     if args.command == "events":
@@ -1013,7 +1014,7 @@ def run(args):
         from tasks_runtime import sheet
         from tasks_runtime.commands import parse_date
         starts = {s.strip() for s in args.janelas.split(",") if s.strip()} if args.janelas else None
-        return sheet.move_windows(store, cfg.get("machine"), parse_date(args.data),
+        return sheet.move_windows(store, cfg.get("machine"), parse_date(args.data, past=True),
                                   store.resolve(args.de), store.resolve(args.para), starts)
     if args.command == "dividir-issues":
         return tasks.split_issues(args.apply)
