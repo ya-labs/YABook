@@ -32,5 +32,6 @@ def summary(before, after):
     old, new = (report.get("identidade", {}) for report in (before, after))
     return dict(ranking=dict(antes=old.get("ranking"), depois=new.get("ranking")),
                 mesmos_casos=diff["mesmos_casos"], mesma_base=old.get("base") == new.get("base"),
+                mesmas_opcoes=all(before.get(name) == after.get(name) for name in ("k", "autoridade")),
                 casos=after.get("casos", 0), melhoraram=len(diff["melhoraram"]), pioraram=len(diff["pioraram"]),
                 diferenca=diff["geral"], tokens_medios=diff["tokens_medios"], latencia_p95_ms=diff["latencia_p95_ms"])

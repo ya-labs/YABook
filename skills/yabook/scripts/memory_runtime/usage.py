@@ -315,7 +315,8 @@ def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None, limit=LI
         por_escopo={name: _summary([r for r in rows if r["escopo"] == name], k) for name in sorted({r["escopo"] for r in rows})},
         identidade=dict(
             casos=hashlib.sha256(json.dumps(cases, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16],
-            base=result["revision"][:16] if cases else None, codigo=_commit(), ranking=signature()),
+            base=result["revision"][:16] if cases else None, codigo=_commit(),
+            ranking=signature() if (floor, limit) == (FLOOR, LIMIT) else None),  # outras opções não representam o hook
         detalhe=rows)
     return report
 

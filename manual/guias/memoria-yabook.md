@@ -1303,7 +1303,8 @@ do título, que pode errar).
   que melhoraram ou pioraram. Use antes e depois de mudar a busca ou o ranking.
 - PR que muda o ranking (`memory_runtime/ranking.py` lista os arquivos) só passa no
   CI com a comparação. Rode o `eval` com o código da main e com o do PR, já
-  atualizado com a main, com os mesmos casos e a mesma base. Depois rode
+  atualizado com a main, com os mesmos casos, a mesma base e o mesmo
+  `--autoridade`, sem `--floor` nem `--limite`. Depois rode
   `eval-compare --antes a.json --depois b.json --pr` e cole a saída na seção
   `## Avaliação da memória` do corpo; pode haver um JSON por conjunto de casos.
   `--pr` traz só números, porque as perguntas e os ids são privados. Caso que

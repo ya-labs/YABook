@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / ".github" / "scripts"), str(ROOT / "skills/yabook/scripts")]
 import avaliacao_memoria
-from memory_runtime import ranking
+from memory_runtime import ranking, usage
 
 SOURCES = {"search.py": "a = 1\n", "retrieval.py": "b = 1\n", "authority.py": "", "importance.py": "",
            "usage.py": "FLOOR = 3  # piso\nLIMIT = 2\nDIAS = 7\n"}
@@ -52,13 +52,13 @@ class AvaliacaoMemoriaTest(unittest.TestCase):
         result = ranking.summary(evaluation("old", 2), evaluation("new", 1))
         self.assertNotIn("privad", json.dumps(result))
         self.assertEqual((result["melhoraram"], result["pioraram"], result["casos"]), (1, 0, 1))
-        self.assertIsNone(avaliacao_memoria.check(body(result), "new"))
+        self.assertIsNone(avaliacao_memoria.check(body(result), "new", ("old",)))
 
     def test_comparison_must_be_present_and_match_the_pr(self):
         good = ranking.summary(evaluation("old", 2), evaluation("new", 1))
-        self.assertIsNone(avaliacao_memoria.check(body(good, good).replace("\n", "\r\n"), "new"))
+        self.assertIsNone(avaliacao_memoria.check(body(good, good).replace("\n", "\r\n"), "new", ("old",)))
         legacy = ranking.summary(evaluation(None, 2), evaluation("new", 1))  # main anterior ao check
-        self.assertIsNone(avaliacao_memoria.check(body(legacy), "new"))
+        self.assertIsNone(avaliacao_memoria.check(body(legacy), "new", ("old", None)))
         cases = {
             "sem corpo": None,
             "sem seção": "## Prova real\n\n- feito\n",
@@ -66,6 +66,9 @@ class AvaliacaoMemoriaTest(unittest.TestCase):
             "outro JSON": body(dict(ok=True)),
             "código antigo": body(dict(good, ranking=dict(antes="old", depois="outro"))),
             "mesmo código": body(dict(good, ranking=dict(antes="new", depois="new"))),
+            "antes que não é a main": body(dict(good, ranking=dict(antes="commit do PR", depois="new"))),
+            "main que informa a assinatura": body(legacy),
+            "opções diferentes": body(ranking.summary(dict(evaluation("old", 2), autoridade=1.0), evaluation("new", 1))),
             "outros casos": body(dict(good, mesmos_casos=False)),
             "outra base": body(dict(good, mesma_base=False)),
             "nenhum caso": body(dict(good, casos=0)),
@@ -73,7 +76,7 @@ class AvaliacaoMemoriaTest(unittest.TestCase):
         }
         for name, text in cases.items():
             with self.subTest(name):
-                self.assertIsNotNone(avaliacao_memoria.check(text, "new"))
+                self.assertIsNotNone(avaliacao_memoria.check(text, "new", ("old",)))
 
     def test_only_a_pr_that_changes_the_ranking_is_blocked(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -100,10 +103,22 @@ class AvaliacaoMemoriaTest(unittest.TestCase):
             code, output = run("")
             self.assertEqual(code, 1)
             self.assertIn("::error title=Avaliação da memória::", output)
-            worse = ranking.summary(evaluation("old", 1), evaluation(signature(search="a = 2\n"), 2))
+            worse = ranking.summary(evaluation(signature(), 1), evaluation(signature(search="a = 2\n"), 2))
             code, output = run(body(worse))
             self.assertEqual(code, 0, output)
             self.assertIn("::warning", output)
+            legacy = ranking.summary(evaluation(None, 2), evaluation(signature(search="a = 2\n"), 1))
+            self.assertEqual(run(body(legacy))[0], 0)  # a main ainda não tem ranking.py
+            commit(ranking="d = 1\n")
+            commit(search="a = 3\n")
+            legacy = ranking.summary(evaluation(None, 2), evaluation(signature(search="a = 3\n"), 1))
+            self.assertEqual(run(body(legacy))[0], 1)
+
+    def test_evaluation_with_other_options_has_no_signature(self):
+        vault = mock.Mock(snapshot=lambda read_only=False: {})
+        self.assertEqual(usage.evaluate(vault, [])["identidade"]["ranking"], ranking.signature())
+        for options in (dict(floor=usage.FLOOR + 1), dict(limit=0)):
+            self.assertIsNone(usage.evaluate(vault, [], **options)["identidade"]["ranking"], options)
 
     def test_workflow_runs_the_check_in_the_required_job(self):
         workflow = (ROOT / ".github/workflows/testes.yml").read_text(encoding="utf-8")

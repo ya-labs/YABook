@@ -19,12 +19,14 @@ SECTION = "avaliação da memória"
 RUNTIME = "skills/yabook/scripts/memory_runtime/"
 
 
+def source(ref, name, root=ROOT):
+    shown = subprocess.run(["git", "show", "%s:%s%s" % (ref, RUNTIME, name)], cwd=root, capture_output=True,
+                           text=True, encoding="utf-8")
+    return None if shown.returncode else shown.stdout
+
+
 def signature(ref, root=ROOT):
-    def read(name):
-        shown = subprocess.run(["git", "show", "%s:%s%s" % (ref, RUNTIME, name)], cwd=root, capture_output=True,
-                               text=True, encoding="utf-8")
-        return None if shown.returncode else shown.stdout
-    return ranking.signature(read)
+    return ranking.signature(lambda name: source(ref, name, root))
 
 
 def reports(body):
@@ -45,39 +47,44 @@ def reports(body):
     return found
 
 
-def problem(report, current):
-    """Por que a comparação não vale para este PR, ou None."""
+def problem(report, current, bases):
+    """Por que a comparação não vale para este PR, ou None. `bases`: valores de `antes` que identificam a main."""
     versions = report.get("ranking")
-    if not isinstance(versions, dict) or "antes" not in versions or not versions.get("depois"):
+    if not isinstance(versions, dict) or "antes" not in versions or "depois" not in versions:
         return "o JSON não é a saída de `eval-compare --pr`"
     if versions["depois"] != current:
-        return "a avaliação `depois` não foi feita com o ranking deste PR já atualizado com a main; rode o `eval` de novo"
-    if versions["antes"] == current:  # nulo: código anterior a este check, que não informa a assinatura
-        return "as duas avaliações usaram o mesmo ranking; rode a `antes` com o código da main"
+        return ("a avaliação `depois` não foi feita com o ranking deste PR já atualizado com a main, ou usou `--floor` "
+                "ou `--limite`; rode o `eval` de novo")
+    if versions["antes"] not in bases:
+        return "a avaliação `antes` não foi feita com o ranking da main, ou usou `--floor` ou `--limite`"
     if report.get("mesmos_casos") is not True or report.get("mesma_base") is not True:
         return "as duas avaliações precisam usar os mesmos casos e a mesma revisão da base"
+    if report.get("mesmas_opcoes") is not True:
+        return "as duas avaliações precisam usar o mesmo `--k` e o mesmo `--autoridade`"
     if not isinstance(report.get("casos"), int) or report["casos"] < 1:
         return "a comparação não tem casos"
     return None
 
 
-def check(body, current):
+def check(body, current, bases):
     found = reports(body)
     if found is None:
         return "o corpo do PR não tem a seção `## Avaliação da memória`"
     if not found:
         return "a seção `## Avaliação da memória` não tem o JSON do `eval-compare --pr`"
-    return next(filter(None, (problem(report, current) for report in found)), None)
+    return next(filter(None, (problem(report, current, bases) for report in found)), None)
 
 
 def main(root=ROOT):
     current = signature("HEAD", root)
-    if current == signature("HEAD^1", root):
+    base = signature("HEAD^1", root)
+    if current == base:
         print("O ranking da memória não mudou.")
         return 0
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as handle:
         body = (json.load(handle).get("pull_request") or {}).get("body")
-    failure = check(body, current)
+    # Main anterior a este check: o `eval` dela não informa a assinatura.
+    failure = check(body, current, (base,) if source("HEAD^1", "ranking.py", root) else (base, None))
     if failure:
         print("::error title=Avaliação da memória::Este PR muda o ranking da memória: %s. Rode `yabook_memory.py eval` "
               "com o código da main e com o deste PR e cole no corpo a saída de `eval-compare --pr`; editar o corpo "
