@@ -25,10 +25,11 @@ from .store import TaskStore, atomic_write, now
 
 MAX_EVENTS = 3
 PENDING_DAYS = 7  # horas sem tarefa mais antigas deixam de ser oferecidas
+QUEUE_RULE = "O que começar: task fila. "  # sai do contexto com tarefa em andamento (#917)
 RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
          "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
          "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
-         "O que começar: task fila. Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
+         + QUEUE_RULE + "Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
          "--aguardando só fora do papel validacao, até o retorno. "
          "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. "
          "Pendência que depende de arquivo, base ou ambiente de outra máquina vira task lembrete add --destino maquina:<nome> --origem agente. "
@@ -206,6 +207,7 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         closed = {column["id"] for column in store.columns() if column["papel"] in ("concluido", "arquivado")}
         if task["tipo"] == "pergunta" or task["coluna"] in closed:
             return ""
+        state.pop("terminou", None)  # já há outro trabalho escolhido
         if task.get("demanda"):
             state["chamado"] = identifier
         if task.get("nivel") == "epico":
@@ -268,7 +270,7 @@ def _return_to_epic(store, session):
         return ""
     for key in ("ativa", "epico_anterior"):
         state.pop(key, None)
-    state.update(epico=epic["id"], desde=now())
+    state.update(epico=epic["id"], desde=now(), terminou=current)
     _write_session(path, state)
     _update_turn_focus(store, session, state)
     ref = "@%s" % epic["numero"] if epic.get("numero") else epic["id"]
@@ -425,7 +427,10 @@ def session_start(cfg, session, source="startup"):
     if due:
         lines.append("Prazos: " + "; ".join("%s (%s)" % (_short(t), t["prazo"]) for t in due[:5]))
     listed = {t["id"] for t in due[:5]}
-    if urgent := [t for t in review["urgentes"] if t["id"] not in listed]:
+    # Com trabalho em andamento, nada de prioridade ou fila entra no contexto (#917).
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    busy = bool(epic and store.exists(epic)) or bool(current and roles.get(current.get("coluna")) == "ativo")
+    if urgent := [] if busy else [t for t in review["urgentes"] if t["id"] not in listed]:
         lines.append(_listing("Urgentes (P1): ", urgent, _short, limit=5))
     if review["aguardando"]:
         lines.append("Aguardando terceiros: " + "; ".join("%s (%s, %dd)" % (_short(t), _clip(t["aguardando"], 50), t["dias"])
@@ -437,7 +442,7 @@ def session_start(cfg, session, source="startup"):
                               review["contexto_epicos"], _context_label))
     if not pulled:
         lines.append("Pull do repositório de tarefas não concluído; dados podem estar atrasados.")
-    return _fit(lines, RULES, SESSION_LIMIT)
+    return _fit(lines, RULES.replace(QUEUE_RULE, "") if busy else RULES, SESSION_LIMIT)
 
 
 def _plain(text):
@@ -513,7 +518,7 @@ def prompt(cfg, session, when=None, text="", agent="", conversation="", transcri
         return ""
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
-        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation)
+        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, text if own is None else own)
         if notice := _subject_notice(store, session, text if own is None else own):
             reply = "\n".join(filter(None, (reply, notice)))
         # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
@@ -816,11 +821,34 @@ def _round_notice(store, state, task, agent, conversation):
 CHAT_REQUEST = re.compile(WORK_REQUEST.pattern + r"|\b(?:retom|continu|trabalh|planej|revis|analis|ajust|finaliz)\w*", re.I)
 
 
-def _cited_tasks(store, text):
-    """Tarefas abertas citadas num pedido de trabalho: a conversa é do Tasks antes mesmo do `task start` (#919)."""
-    clean = _plain(text)
-    refs = [match.groups() for match in FOCUS_REF.finditer(clean)]
-    if not refs or administrative(text) or not CHAT_REQUEST.search(clean):
+def cited_refs(text):
+    """Referências a cards no texto, sem ler os cards: roda a cada mensagem."""
+    return [match.groups() for match in FOCUS_REF.finditer(_plain(text))]
+
+
+def cites(refs, task):
+    """Se alguma referência de `cited_refs` aponta para o card."""
+    issues = [identity(value) for value in task.get("issue", [])]
+    for kind, code, number, issue in refs:
+        if number:
+            cited = str(task.get("numero")) == number
+        elif issue:
+            cited = identity(issue) in issues
+        elif kind.lower() == "issue":
+            cited = any(value.rsplit("#", 1)[-1] == code for value in issues)
+        else:
+            cited = str(task.get("projeto" if kind.lower() == "projeto" else "demanda")) == code
+        if cited:
+            return True
+    return False
+
+
+def _cited_tasks(store, text, request=True):
+    """Tarefas abertas citadas num pedido de trabalho: a conversa é do Tasks antes mesmo do `task start` (#919).
+
+    `request=False` aceita qualquer mensagem que cite o card, para a origem da escolha (#917)."""
+    refs = cited_refs(text)
+    if not refs or request and (administrative(text) or not CHAT_REQUEST.search(_plain(text))):
         return set()
     roles = {column["id"]: column["papel"] for column in store.columns()}
     found = set()
@@ -828,18 +856,8 @@ def _cited_tasks(store, text):
         task = item["data"]
         if task.get("tipo") == "pergunta" or roles.get(task.get("coluna")) in ("concluido", "arquivado"):
             continue
-        issues = [identity(value) for value in task.get("issue", [])]
-        for kind, code, number, issue in refs:
-            if number:
-                cited = str(task.get("numero")) == number
-            elif issue:
-                cited = identity(issue) in issues
-            elif kind.lower() == "issue":
-                cited = any(value.rsplit("#", 1)[-1] == code for value in issues)
-            else:
-                cited = str(task.get("projeto" if kind.lower() == "projeto" else "demanda")) == code
-            if cited:
-                found.add(task["id"])
+        if cites(refs, task):
+            found.add(task["id"])
     return found
 
 
@@ -867,7 +885,23 @@ def _front_notice(store, current, agent, conversation):
             % (data["numero"], _short(done), _short(task), number, target))
 
 
-def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
+def _next_notice(store, tasks_cfg, session, state, agent, conversation):
+    """As três primeiras da fila, uma vez, depois que a tarefa da conversa terminou (#917)."""
+    from . import choice
+    from .commands import Tasks
+    chat = agents.find_chat(store, agent, conversation) if conversation else None
+    if chat and fronts.of_agent(store, chat):
+        return ""  # na frente, quem indica o próximo card é o plano dela
+    found = Tasks(store, tasks_cfg).queue()["tarefas"]
+    if not found:
+        return ""
+    state["fila_entregue"] = [item["id"] for item in found]
+    return "YABook Tasks: a tarefa anterior terminou. Próximas da fila: %s. É sugestão: o pedido da pessoa vem antes." % "; ".join(
+        _short(item) + (" (P%d, %s)" % (item["prioridade"], item["prioridade_motivo"]) if item.get("prioridade") else " (sem prioridade)")
+        for item in found)
+
+
+def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", own=""):
     path = _session_file(store, session)
     state = _read(path, {})
     returned = _return_to_epic(store, session)
@@ -896,6 +930,18 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation=""):
         elif blocked:
             lines.append("YABook Tasks: pedido com referência ambígua, ausente ou encerrada; "
                          "não foi capturada janela. Resolva a tarefa e rode task start antes de trabalhar.")
+    if refs := cited_refs(own):
+        state["citadas"] = refs  # resolvidas só quando um card começa (`choice.source`)
+    if (text or "").strip() and not admin:
+        ended = state.pop("terminou", None)
+        last = state.get("ativa")
+        if last and store.exists(last) and state.get("fila_avisada") != last:
+            columns = {c["id"]: c["papel"] for c in store.columns()}
+            if columns.get(store.get(last)["data"].get("coluna")) == "concluido":
+                ended = state["fila_avisada"] = last
+        if ended and not blocked and not state.get("sem_tarefa") and not _cited_tasks(store, own, request=False):
+            if notice := _next_notice(store, tasks_cfg, session, state, agent, conversation):
+                lines.append(notice)
     eligible = bool((text or "").strip() and not admin and not blocked and not state.get("sem_tarefa"))
     state["turno_trabalho"] = when.isoformat() if eligible else ""
     if current and store.exists(current):

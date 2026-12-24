@@ -225,7 +225,7 @@ def build_parser():
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
     queue = sub.add_parser("fila", help="Próximas tarefas a começar: prioridade e última alteração")
-    queue.add_argument("--limit", type=int, default=5)
+    queue.add_argument("--limit", type=int, default=3)
     queue.add_argument("--recorte", choices=["trabalho", "pessoal"])
     review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
     review.add_argument("--sobre", help="Mostra as perguntas abertas ligadas à tarefa e à sua hierarquia")
@@ -877,7 +877,10 @@ def run(args):
     if args.command == "recent":
         return tasks.recent(args.limit)
     if args.command == "fila":
-        return tasks.queue(args.limit, args.recorte)
+        from tasks_runtime import choice
+        result = tasks.queue(args.limit, args.recorte)
+        choice.offer(store, [item["id"] for item in result["tarefas"]])
+        return result
     if args.command == "review":
         from tasks_runtime import events
         from tasks_runtime.commands import group_questions
