@@ -35,16 +35,16 @@ def _dir(root):
     return Path(root) / "lembretes"
 
 
-def _append(root, machine, entry):
+def _append(root, machine, *entries):
     from .store import append_lock
     path = _dir(root) / ("%s.jsonl" % _machine(machine))
     path.parent.mkdir(parents=True, exist_ok=True)
     # Sem a trava, o que entra durante a sincronização some quando ela desfaz a integração.
     with append_lock(root), path.open("a", encoding="utf-8", newline="\n") as stream:
-        stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+        stream.writelines(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n" for entry in entries)
         stream.flush()
         os.fsync(stream.fileno())
-    return entry
+    return entries[0]
 
 
 def _now():
@@ -303,12 +303,14 @@ def record_shown(root, machine, items, to=None):
     events = list(_events(root))  # gerador: é percorrido duas vezes
     seen = {e["id"] for e in events if e["evento"] == "exibido" and e.get("maquina") == _machine(machine)}
     delivered = {e["id"] for e in events if e["evento"] in ("entregue", "exibido") and e.get("para")}
-    when = _now().isoformat(timespec="seconds")
+    when, entries = _now().isoformat(timespec="seconds"), []
     for item in items:
         if item["id"] not in seen:
-            _append(root, machine, dict(id=item["id"], evento="exibido", ts=when, maquina=_machine(machine)))
+            entries.append(dict(id=item["id"], evento="exibido", ts=when, maquina=_machine(machine)))
         if to and item["id"] not in delivered:
-            _append(root, machine, dict(id=item["id"], evento="entregue", ts=when, maquina=_machine(machine), para=to))
+            entries.append(dict(id=item["id"], evento="entregue", ts=when, maquina=_machine(machine), para=to))
+    if entries:  # uma gravação só: cada uma pode esperar 8 s pela sincronização
+        _append(root, machine, *entries)
 
 
 def line(item, store=None):

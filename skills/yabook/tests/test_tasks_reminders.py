@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import json
 import os
@@ -161,6 +162,16 @@ class RemindersTest(unittest.TestCase):
             reminders.parse_target("tarefa:projeto-9001", self.store)
         self.assertEqual(reminders.parse_target("epico:projeto-9001", self.store)["valor"], "projeto-9001")
         self.assertEqual(reminders.parse_target("maquina:Trabalho")["valor"], "trabalho")
+
+    def test_shown_reminders_wait_only_once_for_the_sync(self):
+        """A espera pela sincronização é por chamada: por lembrete, o hook passaria do tempo dele."""
+        items = [reminders.create(self.root, "trabalho", "Lembrete %d" % n, "maquina:trabalho") for n in range(3)]
+        with patch("tasks_runtime.store.append_lock", side_effect=lambda root: contextlib.nullcontext()) as lock:
+            reminders.record_shown(self.root, "trabalho", items, to=dict(agente="claude"))
+            reminders.record_shown(self.root, "trabalho", items, to=dict(agente="claude"))
+        self.assertEqual(lock.call_count, 1)
+        events = [event["evento"] for event in reminders._events(self.root)]
+        self.assertEqual((events.count("exibido"), events.count("entregue")), (3, 3))
 
     def test_metrics_only_counts(self):
         item = reminders.create(self.root, "trabalho", "Texto secreto", "maquina:trabalho", origin="agente")
