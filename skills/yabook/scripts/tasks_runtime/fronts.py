@@ -213,11 +213,12 @@ def withdraw(tasks, name, ref):
         kept = [card for card in item["cards"] if card["tarefa"] != task["data"]["id"]]
         if len(kept) == len(item["cards"]):
             raise ValueError("%s não está no plano %s" % (_number(task["data"]), item["nome"]))
-        item["cards"] = kept
-        _write(store, item)
+        # O card primeiro: se a gravação dele for recusada, o plano continua inteiro.
         if _roles(store).get(task["data"]["coluna"]) not in CLOSED + ("entrada",):
             tasks.edit(task["data"]["id"], dict(coluna=tasks.first_column("entrada")),
                        append="Retirado do plano %s; voltou ao Backlog." % item["nome"])
+        item["cards"] = kept
+        _write(store, item)
     return item
 
 
