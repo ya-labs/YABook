@@ -13,6 +13,11 @@ class PanelStateTest(unittest.TestCase):
                 for day, machine, stale in (("2026-12-10", "casa", 5), ("2026-12-11", "casa", 2), ("2026-12-11", "trabalho", 1))]
         self.assertEqual(panel.build(rows)["tarefas"]["lembretes"]["agente"]["sem_entrega_7_dias"], 3)
 
+    def test_later_day_without_reminders_means_all_were_delivered(self):
+        rows = [dict(dia="2026-12-10", maquina="casa", tarefas=dict(lembretes=dict(agente=dict(sem_entrega_7_dias=1)))),
+                dict(dia="2026-12-12", maquina="casa", tarefas=dict(horas=1))]  # contagem zero não grava `lembretes`
+        self.assertEqual(panel.build(rows)["tarefas"]["lembretes"]["agente"]["sem_entrega_7_dias"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

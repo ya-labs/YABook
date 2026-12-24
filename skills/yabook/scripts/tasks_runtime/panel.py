@@ -116,9 +116,9 @@ def build(rows):
         _sum(reminder_board, day_reminders.get("quadro"))
         day_agent = day_reminders.get("agente") or {}
         _sum(reminder_agent, {"entregues": day_agent.get("entregues")})
-        if day_agent.get("sem_entrega_7_dias") is not None:  # estado: vale o dia mais recente de cada máquina
-            current = (row.get("dia") or "", day_agent["sem_entrega_7_dias"])
-            undelivered[row.get("maquina")] = max(undelivered.get(row.get("maquina"), current), current, key=lambda item: item[0])
+        # Estado: vale o dia mais recente de cada máquina; a linha sai sem `lembretes` quando a contagem é zero.
+        current = (row.get("dia") or "", day_agent.get("sem_entrega_7_dias") or 0)
+        undelivered[row.get("maquina")] = max(undelivered.get(row.get("maquina"), current), current, key=lambda item: item[0])
         if day_agent.get("horas_ate_entrega") is not None:
             delivery_hours.append(day_agent["horas_ate_entrega"])
         day_findings = tasks.get("achados") or {}
