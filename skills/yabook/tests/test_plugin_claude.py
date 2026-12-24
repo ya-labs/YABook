@@ -162,6 +162,15 @@ class ClaudeAdapterTest(unittest.TestCase):
         self.assertNotIn("hook_review_notice", result)
         self.assertIn("nova sessão", result["registration"])
 
+    def test_failed_registration_is_retried_by_the_next_sync(self):
+        def failing(arguments):
+            raise ValueError("claude plugin marketplace add falhou")
+        with self.assertRaises(ValueError):
+            sync_claude(self.source, self.installed, self.home, apply=True, runner=failing)
+        self.listing = "[]"  # o Claude respondeu e o plugin não está instalado
+        sync_claude(self.source, self.installed, self.home, apply=True, runner=self.runner)
+        self.assertIn(["install", "yabook@yabook-local"], self.calls)
+
     def test_rejects_other_destination_and_foreign_marketplace(self):
         with self.assertRaisesRegex(ValueError, "marketplace local"):
             sync_claude(self.source, self.home / "outro", self.home, apply=True, runner=self.runner)
