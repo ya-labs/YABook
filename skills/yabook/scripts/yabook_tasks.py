@@ -176,14 +176,18 @@ def build_parser():
     agent.add_argument("--motivo", help="Motivo da triagem")
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
-    front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "incluir", "retirar", "sem-plano", "excluir"])
+    front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
+                                        "sem-plano", "excluir"])
     front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono")
     front.add_argument("card", nargs="?", help="incluir e retirar: @n do card")
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
     front.add_argument("--agente", help="definir: $n do agente dono")
-    front.add_argument("--assunto", help="definir: assunto dos cards da frente")
+    front.add_argument("--assunto", help="definir: assunto dos cards da frente; escrever: pasta da frente no Docs")
     front.add_argument("--documento", action="append", help="definir: página do Docs que o chat novo lê, repetível")
     front.add_argument("--plano", metavar="ARQUIVO", help="definir: JSON do plano fechado; substitui os cards do anterior")
+    front.add_argument("--conversa", help="escrever: id da conversa do planejamento; padrão, esta")
+    front.add_argument("--desde", help="escrever: início do planejamento, em São Paulo (21:53, 21/12 21:53 ou 2026-12-21 21:53)")
+    front.add_argument("--ate", help="escrever: fim do planejamento; padrão, o fim da conversa")
     resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa, "
                                             "ou da frente de um agente com $n")
     resume.add_argument("id")
@@ -549,8 +553,9 @@ def agent_command(args, store, cfg, tasks):
 def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
     from tasks_runtime import agents, fronts
-    allowed = dict(incluir=("posicao",), definir=("agente", "assunto", "documento", "plano"))
-    extra = [key for key in ("posicao", "agente", "assunto", "documento", "plano")
+    allowed = dict(incluir=("posicao",), definir=("agente", "assunto", "documento", "plano"),
+                   escrever=("assunto", "conversa", "desde", "ate"))
+    extra = [key for key in ("posicao", "agente", "assunto", "documento", "plano", "conversa", "desde", "ate")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0], args.acao))
@@ -582,6 +587,10 @@ def front_command(args, store, cfg, tasks):
         result = fronts.resume(store, args.nome, cfg.get("machine"))
         result["avisos"].append("Conversa não identificada: rode task agente vincular '%s' para assumir o número." % front["agente"])
         return result
+    elif args.acao == "escrever":
+        from tasks_runtime import front_plan
+        result = front_plan.write(store, args.nome, task_init.read_config(args.config).get("plano"), conversation=args.conversa,
+                                  since=args.desde, until=args.ate, subject=args.assunto)
     elif args.acao == "incluir":
         result = fronts.include(store, args.nome, args.card, args.posicao)
     elif args.acao == "retirar":
@@ -1016,7 +1025,7 @@ def main(argv=None):
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
-    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano"})
+    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
