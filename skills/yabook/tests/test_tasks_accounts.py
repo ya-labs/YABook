@@ -43,7 +43,9 @@ class AccountsCase(unittest.TestCase):
         self.environ = dict(HOME=str(self.base), USERPROFILE=str(self.base), LOCALAPPDATA=str(self.base / "local"),
                             APPDATA=str(self.base / "roaming"), YABOOK_CONFIG=str(self.config),
                             CLAUDE_CODE_ORGANIZATION_UUID=COMPANY, CLAUDE_CONFIG_DIR="", CODEX_HOME="", CLAUDECODE="1")
+        self.asked = []
         for context in (patch.dict(os.environ, self.environ), patch.object(accounts, "notify", self.notify),
+                        patch.object(accounts, "ask", lambda: self.asked.append(1)),
                         patch("os.fsync")):  # sem forçar o disco: só deixa os testes rápidos
             context.start()
             self.addCleanup(context.stop)
@@ -221,10 +223,10 @@ class EstimateTest(AccountsCase):
         self.reading("claude", 60, moment=noon - 14 * HOUR, renews=noon + 3.5 * DAY)
         accounts._record(self.store, "casa", dict(tipo="uso", conta="claude", usado=65), noon - HOUR)
         goal = self.account("claude", noon)["meta"]
-        self.assertEqual(goal, dict(pontos=10.0, usado_hoje=5.0, ate=70.0))  # 40 em 4 dias
+        self.assertEqual(goal, dict(pontos=7.8, usado_hoje=5.0, ate=67.8))  # 34 até a manhã da renovação, como na tela Semana
         self.assertNotIn("meta", self.account("claude-empresa", noon))
         tomorrow = self.account("claude", noon + DAY)["meta"]
-        self.assertAlmostEqual(tomorrow["pontos"], 35 / 3, places=1)
+        self.assertAlmostEqual(tomorrow["pontos"], 29 / (3 + 1 / 3), places=1)
 
     def test_installed_mid_week_does_not_charge_the_whole_week_to_today(self):
         self.track(since=self.now - 1)
@@ -290,14 +292,31 @@ class NoticeTest(AccountsCase):
         self.write(reply("n%d" % self.count, self.now - 60, dollars))
         self.finish()
 
+    def test_estimate_never_warns_and_only_the_reading_does(self):
+        self.track()
+        self.connect(PERSONAL)
+        self.reading("claude", 86, renews=self.now + 3 * DAY)
+        with patch.object(accounts, "_goal", return_value=dict(pontos=50, usado_hoje=0, ate=100)):
+            self.spend(8)
+            self.assertEqual(round(self.account("claude")["usado"]), 94)
+            self.assertNotIn("90", [notice for _, notice, _ in accounts.Book(self.store, "casa").sent])
+            self.shown.clear()
+            self.reading("claude", 91, moment=self.now - 5)
+            self.spend(.01)
+        self.assertEqual(len(self.shown), 1)
+        self.assertIn("91% da semana, lido às", self.shown[0])
+        self.assertLessEqual(next(item for item in accounts.errors(self.store, "casa")["contas"]
+                                  if item["conta"] == "Claude pessoal")["leitura_no_aviso_max_min"], 60)
+
     def test_smaller_account_warns_only_at_the_limit_and_points_to_the_reserve(self):
         self.track()
         self.reading("claude", 61, moment=self.now - 30 * HOUR)
-        self.reading("claude-empresa", 70)
-        self.spend(22)
-        self.assertEqual(self.shown, [])  # 92%: os avisos de 75% e 90% não valem para ela
+        self.reading("claude-empresa", 92)
+        self.spend(.01)
+        self.assertEqual(self.shown, [])  # os avisos de 75% e 90% não valem para ela
         self.assertTrue(self.account("claude-empresa")["usar_agora"])
-        self.spend(10)
+        self.reading("claude-empresa", 100, moment=self.now - 5)
+        self.spend(.01)
         self.spend(1)
         self.assertEqual(self.shown, ["Claude da empresa chegou ao limite da semana. Use Claude pessoal: restam 39%."])
         self.assertTrue(self.account("claude")["usar_agora"])
@@ -305,13 +324,12 @@ class NoticeTest(AccountsCase):
     def test_reserve_warns_once_per_mark_and_only_the_highest(self):
         self.track()
         self.connect(PERSONAL)
-        self.reading("claude", 60, moment=self.now - 30 * HOUR, renews=self.now + 3 * DAY)
-        self.reading("claude", 60, moment=self.now - 60 * 60)
+        self.reading("claude", 91)
         with patch.object(accounts, "_goal", return_value=dict(pontos=50, usado_hoje=0, ate=100)):
-            self.spend(31)
+            self.spend(.01)
             self.spend(1)
         self.assertEqual(len(self.shown), 1)
-        self.assertIn("91% da semana (estimado)", self.shown[0])
+        self.assertIn("91% da semana", self.shown[0])
 
     def test_goal_warns_near_and_reached_once_a_day(self):
         self.track()
@@ -325,7 +343,7 @@ class NoticeTest(AccountsCase):
     def test_leftover_before_renewal_is_suggested_instead_of_the_goal(self):
         self.track()
         self.connect(PERSONAL)
-        self.reading("claude", 60, renews=self.now + 10 * HOUR)
+        self.reading("claude", 60, moment=self.now - 60, renews=self.now + 10 * HOUR)
         self.spend(.01)
         self.spend(.01)
         self.assertEqual(len(self.shown), 1)
@@ -368,10 +386,81 @@ class NoticeTest(AccountsCase):
 
     def test_system_without_notification_returns_the_text_to_the_chat(self):
         self.track()
-        self.reading("claude-empresa", 99)
+        self.reading("claude-empresa", 100)
         self.write(reply("m1", self.now - 60, 5))
         with patch.object(accounts, "notify", return_value=False):
             self.assertIn("chegou ao limite", self.finish())
+
+
+class ClaudeReadingTest(AccountsCase):
+    """A leitura que o Claude Code guarda ao rodar `/usage` (#965)."""
+
+    def cache(self, week=40, short=18, moment=None, renews=None, account="pessoa", organization=COMPANY, owner="pessoa"):
+        window = lambda used, end: dict(utilization=used, resets_at=iso(end))
+        (self.base / ".claude.json").write_text(json.dumps(dict(
+            oauthAccount=dict(accountUuid=owner, organizationUuid=organization),
+            cachedUsageUtilization=dict(fetchedAtMs=(moment or time.time()) * 1000, accountUuid=account, utilization=dict(
+                seven_day=window(week, renews or self.now + 2 * DAY), five_hour=window(short, self.now + 3 * HOUR))))), encoding="utf-8")
+
+    def test_reading_brings_percentage_and_both_renewals(self):
+        self.track()
+        self.reading("claude-empresa", 30, renews=self.now + 5 * DAY)
+        self.cache()
+        self.finish()
+        self.finish()  # a mesma leitura não entra duas vezes
+        account = self.account("claude-empresa")
+        self.assertEqual((account["usado"], account["leitura"]["usado"], account["curta"]["usado"]), (40, 40, 18))
+        self.assertEqual(account["renova"][:16], iso(self.now + 2 * DAY)[:16])  # a data mudou junto
+        self.assertIn("renova", account["curta"])
+        self.assertEqual(len(accounts.Book(self.store, "casa").readings["claude-empresa"]), 2)
+
+    def test_reading_of_another_login_is_never_attributed(self):
+        for fields in (dict(account="outra"), dict(organization=PERSONAL)):
+            with self.subTest(fields):
+                self.cache(**fields)
+                self.assertIsNone(accounts.claude_reading())
+        (self.base / ".claude.json").write_text("{}", encoding="utf-8")
+        self.assertIsNone(accounts.claude_reading())
+
+    def test_asks_every_fifteen_minutes_and_every_five_near_a_limit(self):
+        self.track()
+        for used, short, minutes, expected in ((40, 10, 10, 0), (40, 10, 16, 1), (40, 80, 6, 1), (80, 10, 6, 1), (80, 10, 4, 0)):
+            with self.subTest(used=used, short=short, minutes=minutes):
+                (self.root / "plano" / "casa.jsonl").unlink()
+                (self.root / "local" / "uso.json").unlink()
+                self.track()
+                self.asked.clear()
+                self.reading("claude-empresa", used, moment=time.time() - minutes * 60,
+                             curta=dict(usado=short, renova=iso(self.now + HOUR)))
+                self.finish()
+                self.finish()  # o pedido já feito não se repete
+                self.assertEqual(len(self.asked), expected)
+
+    def test_update_records_what_claude_code_saved_and_warns(self):
+        self.track()
+        self.connect(PERSONAL)
+        self.reading("claude", 70, moment=self.now - 3 * HOUR)
+        self.cache(organization=COMPANY)
+        with patch.object(accounts, "_run_usage") as usage:  # o login é de outra conta: não pede
+            self.assertFalse(accounts.update(self.store, "casa")["atualizado"])
+        usage.assert_not_called()
+        self.cache(organization=PERSONAL, moment=self.now - 4 * HOUR)
+
+        def run(folder):
+            self.cache(week=92, organization=PERSONAL)
+            return True
+        with patch.object(accounts, "_run_usage", side_effect=run) as usage, patch.object(accounts, "can_notify", return_value=True):
+            self.assertEqual(accounts.update(self.store, "casa"), dict(atualizado=True, conta="claude"))
+            self.assertEqual(accounts.update(self.store, "casa")["atualizado"], False)
+        self.assertEqual(usage.call_count, 1)  # leitura de menos de um minuto é reaproveitada
+        self.assertIn("92% da semana", self.shown[0])
+
+    def test_without_claude_code_the_last_reading_stays_and_turns_old(self):
+        self.track()
+        self.reading("claude-empresa", 50, moment=self.now - 3 * HOUR)
+        with patch("host_claude.find_claude", return_value=None), patch.dict(os.environ, CLAUDE_CODE_EXECPATH=""):
+            self.assertFalse(accounts.update(self.store, "casa")["atualizado"])
+        self.assertTrue(self.account("claude-empresa")["leitura"]["antiga"])
 
 
 class HookTest(AccountsCase):
@@ -395,9 +484,9 @@ class HookTest(AccountsCase):
 
     def test_parallel_chats_add_up_and_warn_once(self):
         self.track()
-        self.reading("claude-empresa", 90)
+        self.reading("claude-empresa", 100)
         code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import yabook_hook; from tasks_runtime import accounts; "
-                "accounts.notify = lambda text, title='': print('AVISO ' + text) or True; "
+                "accounts.notify = lambda text, title='': print('AVISO ' + text) or True; accounts.ask = lambda: None; "
                 "accounts.after_reply(yabook_hook.config(), sys.argv[2])")
         chats = [self.chat.with_name("c%d.jsonl" % n) for n in range(6)]
         for number, path in enumerate(chats):

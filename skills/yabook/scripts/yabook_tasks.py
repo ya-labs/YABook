@@ -148,7 +148,7 @@ def build_parser():
     plan.add_argument("--desenvolver", type=float, help="Limite de desenvolvimento, em percentual usado")
     plan.add_argument("--maximo", type=float, help="Limite máximo, em percentual usado")
     usage = sub.add_parser("uso", help="Uso das contas do Claude: estimativa, leitura real, meta do dia e ordem de uso")
-    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "conta", "leitura", "calibrar", "erro"])
+    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "atualizar", "conta", "leitura", "calibrar", "erro"])
     usage.add_argument("--conta", help="Nome da conta; em `conta`, nomeia a que está conectada")
     usage.add_argument("--id", dest="identidade", help="Identificador mostrado em sem_nome, para nomear outra conta")
     order = usage.add_mutually_exclusive_group()
@@ -763,6 +763,8 @@ def run(args):
             return accounts.name_account(store, machine, args.conta, args.identidade, args.reserva)
         if args.acao == "leitura":
             return accounts.record_reading(store, machine, args.conta, args.usado, args.renova, args.usado_5h, args.renova_5h)
+        if args.acao == "atualizar":
+            return accounts.update(store, machine)
         if args.acao == "calibrar":
             return accounts.calibrate_history(store, machine)
         return accounts.errors(store, machine, args.dias) if args.acao == "erro" else accounts.overview(store, machine)

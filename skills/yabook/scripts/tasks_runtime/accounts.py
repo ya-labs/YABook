@@ -1,7 +1,11 @@
 """Uso das contas do Claude (#815): estimativa pelos tokens locais, correção pela leitura real e avisos.
 
-Roda no hook de fim de resposta: lê só o trecho novo da conversa, grava poucos números e termina. Não chama IA
-nem API, não abre credencial, não bloqueia e não troca de conta.
+Roda no hook de fim de resposta: lê só o trecho novo da conversa, grava poucos números e termina. Não chama IA,
+não abre credencial, não bloqueia e não troca de conta.
+
+A leitura real vem do próprio Claude Code: `claude -p /usage`, em segundo plano, grava em `.claude.json` o percentual,
+a renovação e a hora, sem mensagem ao modelo. O histórico do aplicativo ficou como segunda fonte: ele grava quando a
+janela carrega e pode passar horas sem gravar de novo, com conversas em uso. Foi por isso que a leitura parou (#965).
 
 Em `plano/`, sincronizado pelo Tasks, cada máquina grava só os próprios arquivos:
 - `<maquina>.jsonl`: registros `uso` (leitura real), `conta`, `identidade`, `papel` e `aviso`, somente acréscimo;
@@ -34,6 +38,13 @@ KEEP = 8 * DAY
 SEEN = 2 * DAY  # bifurcar a conversa copia as mensagens; as desta janela são reconhecidas
 PUBLISH = 0.5  # gasto acumulado, em dólar, que vale regravar o arquivo sincronizado
 CHAIN = 20 * 60  # leituras mais próximas que isso: o aplicativo estava aberto e o gasto foi nesta máquina
+ASK, ASK_NEAR = 15 * 60, 5 * 60  # intervalo entre leituras: normal e perto de um limite
+NEAR = 75  # percentual, da semana ou das 5 horas, a partir do qual a leitura fica mais frequente
+OLD = 30 * 60  # leitura mais velha que isso aparece como antiga
+SNAPSHOT = 90  # o Claude Code reaproveita a própria leitura por cerca de um minuto; não adianta pedir outra antes
+WAIT = 20  # espera máxima pela leitura; costuma levar um segundo
+GOAL = 94  # meta até a manhã da renovação; o resto é garantia, para gastar antes da hora em que renova
+MORNING = 1 / 3  # parte do dia da renovação que entra na divisão da meta
 MIN_POINTS = 3  # pontos percentuais observados antes de confiar na calibração
 # Dólar por milhão de tokens: entrada, saída e leitura de cache. A escrita custa 1,25x (5 min) ou 2x (1 h) a entrada.
 PRICES = {"fable": (8, 40, .2), "opus": (4, 20, .2), "sonnet": (2, 10, .1), "haiku": (.1, .5, .01)}
@@ -44,19 +55,45 @@ def _short(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12] if value else ""
 
 
+def _claude_state(environ):
+    """Arquivo de estado do Claude Code, que não guarda credencial."""
+    base = environ.get("CLAUDE_CONFIG_DIR")
+    return _json((Path(base) if base else Path.home()) / ".claude.json")
+
+
 def current_identity(environ=None):
-    """Identificador curto da organização conectada: do ambiente do Claude ou do arquivo de estado dele, que não
-    guarda credencial. Só o resumo é gravado."""
+    """Identificador curto da organização conectada: do ambiente do Claude ou do arquivo de estado. Só o resumo é gravado."""
     environ = os.environ if environ is None else environ
-    value = environ.get("CLAUDE_CODE_ORGANIZATION_UUID")
-    if not value:
-        base = environ.get("CLAUDE_CONFIG_DIR")
-        try:
-            data = json.loads((Path(base) if base else Path.home()).joinpath(".claude.json").read_text(encoding="utf-8"))
-            value = (data.get("oauthAccount") or {}).get("organizationUuid")
-        except (OSError, ValueError, AttributeError):
-            value = None
-    return _short(value)
+    account = _claude_state(environ).get("oauthAccount") if not environ.get("CLAUDE_CODE_ORGANIZATION_UUID") else None
+    return _short(environ.get("CLAUDE_CODE_ORGANIZATION_UUID") or (account or {}).get("organizationUuid"))
+
+
+def claude_reading(environ=None):
+    """Última leitura que o Claude Code guardou: (momento, identificador, campos do registro `uso`), ou None.
+
+    Só vale quando a conta da leitura é a conectada nesta conversa; na dúvida, nada é atribuído."""
+    environ = os.environ if environ is None else environ
+    try:
+        data = _claude_state(environ)
+        account, cache = data["oauthAccount"], data["cachedUsageUtilization"]
+        organization = account["organizationUuid"]
+        if (cache["accountUuid"] != account["accountUuid"]
+                or environ.get("CLAUDE_CODE_ORGANIZATION_UUID") not in (None, "", organization)):
+            return None
+        windows, entry = cache["utilization"], {}
+        for name, target in (("seven_day", entry), ("five_hour", entry.setdefault("curta", {}))):
+            window = windows.get(name) or {}
+            if isinstance(window.get("utilization"), (int, float)):
+                target["usado"] = window["utilization"]
+                if _epoch(window.get("resets_at")):
+                    target["renova"] = _iso(_epoch(window["resets_at"]))
+        if "usado" not in entry:
+            return None
+        if not entry["curta"]:
+            del entry["curta"]
+        return cache["fetchedAtMs"] / 1000, _short(organization), entry
+    except (KeyError, TypeError, AttributeError):
+        return None
 
 
 def app_history(environ=None):
@@ -180,6 +217,7 @@ class Book:
     def __init__(self, store, machine, state=None):
         self.machine, self.accounts, self.reserve = _machine(machine), dict(DEFAULT_ACCOUNTS), set(DEFAULT_RESERVE)
         self.identities, self.readings, self.sent, self.present = {}, {}, set(), time.time()
+        self.ages = {}  # idade da leitura, em minutos, quando cada aviso saiu
         folder, rows = store.root / DIRECTORY, []
         for path in folder.glob("*.jsonl") if folder.is_dir() else ():
             for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -219,6 +257,8 @@ class Book:
             self.readings.setdefault(account, []).append((moment, item))
         elif kind == "aviso":
             self.sent.add((account, item.get("aviso"), item.get("ciclo")))
+            if isinstance(item.get("leitura_min"), (int, float)):
+                self.ages.setdefault(account, []).append((moment, item["leitura_min"]))
 
     def account_of(self, identity):
         return self.identities.get(identity, (None, 0))[0]
@@ -281,7 +321,7 @@ class Book:
         spent, rate = self.spending(account, base, now), self.rate(account)
         extra = spent / rate if rate else 0
         return dict(usado=min(100, used + extra), base=base, lido=inside[-1][0] if inside else None,
-                    real=bool(inside) and extra < 0.5 and (bool(rate) or spent < 0.01),
+                    leitura=used if inside else None, real=bool(inside) and extra < 0.5 and (bool(rate) or spent < 0.01),
                     sem_calibragem=not rate and spent >= 0.01)
 
     def short(self, account, now):
@@ -353,9 +393,9 @@ def _import(store, machine, state, book, samples):
                 continue
             cycle = book.cycle(account, moment)
             entry = dict(tipo="uso", conta=account, usado=week, fonte="aplicativo")
-            if cycle and not cycle[2]:
-                entry["renova"] = _iso(cycle[1])
-            elif _drop(own):
+            # A renovação já conhecida não é copiada: o aplicativo não a informa, e a cópia valeria mais que uma mudança
+            # de data lida em outra máquina.
+            if (not cycle or cycle[2]) and _drop(own):
                 entry.update(renova=_iso(_drop(own) + WEEK), aproximada=True)
             entry.update(book.comparison(account, moment))
             if isinstance(short, (int, float)):
@@ -366,6 +406,85 @@ def _import(store, machine, state, book, samples):
         if last:
             state["leituras"][identity] = last
     return changed
+
+
+def _keep(store, machine, state, book, now):
+    """Leitura guardada pelo Claude Code vira registro `uso`, com a estimativa do mesmo momento para medir o erro."""
+    found = claude_reading()
+    account = book.account_of(found[1]) if found else None
+    if not account or found[0] > now + 60 or found[0] <= (state["leituras"].get(found[1]) or (0,))[0]:
+        return False
+    moment, identity, fields = found
+    entry = dict(tipo="uso", conta=account, fonte="claude", **fields, **book.comparison(account, moment))
+    _record(store, machine, entry, moment)
+    book._apply(moment, entry)
+    book.readings[account].sort(key=lambda row: row[0])
+    state["leituras"][identity] = [moment, fields["usado"]]
+    return True
+
+
+def _wanted(book, account, state, now):
+    """Já é hora de pedir outra leitura? A cada 15 minutos de uso, ou 5 perto de um limite."""
+    last = max((at for at, item in book.readings.get(account, ()) if isinstance(item.get("usado"), (int, float))), default=0)
+    week, short = book.week(account, now), book.short(account, now)
+    near = (week and week["usado"] >= NEAR) or (short and short[0] >= NEAR)
+    return now - max(last, state.get("consulta", 0)) >= (ASK_NEAR if near else ASK)
+
+
+def ask():
+    """Pede a leitura em segundo plano: a resposta não espera por ela."""
+    from background import launch
+    launch([sys.executable, Path(__file__).resolve().parents[1] / "yabook_tasks.py", "uso", "atualizar"])
+
+
+def _run_usage(folder):
+    """Roda `claude -p /usage` só até a leitura chegar. O resto do comando resume as conversas do computador, o que demora."""
+    from host_claude import find_claude
+    before, binary = claude_reading(), os.environ.get("CLAUDE_CODE_EXECPATH")
+    binary = binary if binary and Path(binary).is_file() else find_claude()
+    if not binary:
+        return False
+    session = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET",
+               "CLAUDE_CODE_MESSAGING_TOKEN")
+    quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Modo seguro: sem hooks, plugins nem MCP, este comando não chama a si mesmo nem deixa conversa gravada.
+    process = subprocess.Popen([binary, "-p", "/usage", "--safe-mode", "--no-session-persistence"], cwd=folder,
+                               env={key: value for key, value in os.environ.items() if key not in session},
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **quiet)
+    try:
+        end = time.monotonic() + WAIT
+        while time.monotonic() < end:
+            finished = process.poll() is not None
+            found = claude_reading()
+            if found and (not before or found[0] > before[0]):
+                return True
+            if finished:
+                return False
+            time.sleep(.25)
+        return False
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
+
+def update(store, machine):
+    """Leitura real agora, para a conta conectada. Sem Claude Code ou sem resposta, fica a última, com a hora dela."""
+    found, identity = claude_reading(), current_identity()
+    login = current_identity(dict(os.environ, CLAUDE_CODE_ORGANIZATION_UUID=""))
+    # Com outra conta no login desta máquina, a leitura seria da conta errada: nem pede.
+    if login == identity and (not found or time.time() - found[0] > SNAPSHOT):
+        _run_usage(store.root / "local")
+    with store.lock():
+        now, state = time.time(), _state(store)
+        book = Book(store, machine, state)
+        fresh = _keep(store, machine, state, book, now)
+        _save(store, state, now)
+        # Sem notificação do sistema, o aviso fica para o fim da próxima resposta, que o mostra na conversa.
+        texts = _warn(store, machine, book, now) if fresh and can_notify() else []
+    if texts:
+        notify("\n".join(texts))
+    return dict(atualizado=fresh, conta=Book(store, machine).account_of(identity))
 
 
 def chains(samples):
@@ -444,19 +563,35 @@ def after_reply(cfg, transcript, limited=False):
             calibration = _calibrate(state, samples, now)
             _import(store, machine, state, book, samples)
             state["aplicativo"] = stamp
+        _keep(store, machine, state, book, now)
+        wanted = bool(account) and _wanted(book, account, state, now)
+        if wanted:
+            state["consulta"] = now  # gravado antes de pedir: outra conversa não pede de novo
         published = _json(store.root / DIRECTORY / ("gasto-%s.json" % _machine(machine))).get("calibragem") or {}
         _publish(store, machine, state, published if calibration is None else calibration,
                  force=calibration is not None and calibration != published)
         _save(store, state, now)
         if calibration is not None:
             book = Book(store, machine, state)
-        notices = due(book, summary(book, now), now)
-        for account, notice, cycle, text in notices:  # gravado antes de notificar: outra conversa não repete
-            _record(store, machine, dict(tipo="aviso", conta=account, aviso=notice, ciclo=cycle))
-    texts = [text for *_, text in notices if text]
+        texts = _warn(store, machine, book, now)
+    if wanted:
+        ask()
     if not texts or notify("\n".join(texts)):
         return ""
     return "\n".join(texts)
+
+
+def _warn(store, machine, book, now):
+    """Textos dos avisos novos, gravados antes de notificar para outra conversa não repetir, com a idade da leitura."""
+    accounts = summary(book, now)
+    read = {item["conta"]: _epoch((item.get("leitura") or {}).get("lido")) for item in accounts}
+    texts = []
+    for account, notice, cycle, text in due(book, accounts, now):
+        age = dict(leitura_min=max(0, round((now - read[account]) / 60))) if read[account] else {}
+        _record(store, machine, dict(tipo="aviso", conta=account, aviso=notice, ciclo=cycle, **age))
+        if text:
+            texts.append(text)
+    return texts
 
 
 # Resumo e avisos ------------------------------------------------------------------
@@ -474,11 +609,12 @@ def summary(book, now=None):
                         resta=round(100 - week["usado"], 1))
             if week["lido"]:
                 item["lido"] = _iso(week["lido"])
+                item["leitura"] = dict(usado=week["leitura"], lido=item["lido"], antiga=now - week["lido"] > OLD)
             if week["sem_calibragem"]:
                 item["sem_calibragem"] = True
             if item["reserva"] and cycle:
                 item["meta"] = _goal(book, account, now, cycle, week["usado"])
-        item["curta"] = dict(usado=short[0], lido=_iso(short[1])) if short else None
+        item["curta"] = dict(usado=short[0], lido=_iso(short[1]), antiga=now - short[1] > OLD) if short else None
         if short and short[2]:
             item["curta"]["renova"] = _iso(short[2])
         result.append(item)
@@ -492,8 +628,13 @@ def _full(item):
     return item.get("usado", 0) >= 99.5 or (item.get("curta") or {}).get("usado", 0) >= 99.5
 
 
+def day_goal(start, days):
+    """Até onde ir hoje: o que faltava para GOAL no começo do dia, em partes iguais até a manhã da renovação, em `days` dias."""
+    return start + (GOAL - start) * min(1, 1 / (days + MORNING)) if start < GOAL else GOAL
+
+
 def _goal(book, account, now, cycle, used):
-    """Meta do dia: o que restava no começo do dia, dividido pelos dias até a renovação. A sobra passa adiante."""
+    """Meta do dia, a mesma da tela Semana. A sobra passa adiante; na manhã da renovação ela chega a GOAL."""
     midnight = datetime.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     begin = max(midnight, cycle[0])
     start = (book.week(account, begin) or {}).get("usado", 0) if begin > cycle[0] else 0
@@ -501,8 +642,9 @@ def _goal(book, account, now, cycle, used):
         start = next((item["usado"] for at, item in book.readings.get(account, ())
                       if at >= begin and isinstance(item.get("usado"), (int, float))), used)
     start = min(start, used)
-    goal = (100 - start) / max(1, (cycle[1] - begin) / DAY)
-    return dict(pontos=round(goal, 1), usado_hoje=round(used - start, 1), ate=round(min(100, start + goal), 1))
+    date = lambda moment: datetime.date.fromtimestamp(moment)
+    until = day_goal(start, (date(cycle[1]) - date(now)).days)
+    return dict(pontos=round(max(0, until - start), 1), usado_hoje=round(used - start, 1), ate=round(until, 1))
 
 
 def _percent(value):
@@ -516,22 +658,26 @@ def _clock(iso):
 
 
 def due(book, accounts, now):
-    """Avisos ainda não dados: (conta, aviso, ciclo, texto). Texto vazio marca o que um aviso maior já cobriu."""
+    """Avisos ainda não dados: (conta, aviso, ciclo, texto). Texto vazio marca o que um aviso maior já cobriu.
+
+    Limite e meta só avisam pela leitura real: a estimativa pode passar do valor do aplicativo e avisar antes da hora."""
     found = []
     for item in accounts:
         if item["estado"] == "sem_dados" or not item["identificada"]:
             continue
-        name, cycle = item["nome"], (item.get("renova") or "")[:10]
-        used = "%s da semana%s" % (_percent(item["usado"]), " (estimado)" if item["estado"] == "estimado" else "")
+        name, cycle, read = item["nome"], (item.get("renova") or "")[:10], item.get("leitura")
+        real = read["usado"] if read else 0
+        used = "%s da semana, lido às %s" % (_percent(real), read["lido"][11:16].replace(":", "h")) if read else ""
         others = [other for other in accounts if other is not item and other["estado"] != "sem_dados" and not _full(other)]
-        switch = " Use %s: restam %s." % (others[0]["nome"], _percent(others[0]["resta"])) if others else \
+        switch = " Use %s: restam %s%s." % (others[0]["nome"], "cerca de " if others[0]["estado"] == "estimado" else "",
+                                            _percent(others[0]["resta"])) if others else \
             " Nenhuma outra conta com limite conhecido: hora de parar."
         steps = []  # do maior para o menor; só o maior vira texto
-        if item["usado"] >= 99.5:
+        if real >= 99.5:
             steps.append(("limite", cycle, "%s chegou ao limite da semana.%s" % (name, switch)))
         if item["reserva"]:
             for mark in (90, 75):
-                if item["usado"] >= mark:
+                if real >= mark:
                     steps.append((str(mark), cycle, "%s está em %s. Renova %s." % (
                         name, used, _clock(item["renova"]) if cycle else "em data desconhecida")))
         found += _highest(book, item["conta"], steps)
@@ -545,20 +691,21 @@ def due(book, accounts, now):
             continue
         if bounds[0] > book.since(item["conta"]):
             found += _highest(book, item["conta"], [("renovou", cycle, "%s renovou o limite da semana." % name)])
-        goal = item.get("meta")
-        if goal and bounds[1] - now <= DAY:
-            if item["resta"] >= 10:
+        if not read or not item["reserva"]:
+            continue
+        if bounds[1] - now <= DAY:
+            if real <= 90 and not read["antiga"]:
                 found += _highest(book, item["conta"], [("sobra", cycle, "%s renova %s e ainda restam %s: pode usar." % (
-                    name, _clock(item["renova"]), _percent(item["resta"])))])
-        elif goal:
-            today, steps = _iso(now)[:10], []
-            if goal["usado_hoje"] >= goal["pontos"]:
-                steps.append(("meta", today, "Meta de hoje atingida em %s: %s usados. Semana em %s." % (
-                    name, _percent(goal["usado_hoje"]), used)))
-            if goal["usado_hoje"] >= goal["pontos"] * .8:
-                steps.append(("meta-perto", today, "Perto da meta de hoje em %s: %s de %s." % (
-                    name, _percent(goal["usado_hoje"]), _percent(goal["pontos"]))))
-            found += _highest(book, item["conta"], steps)
+                    name, _clock(item["renova"]), _percent(100 - real)))])
+            continue
+        goal, today, steps = _goal(book, item["conta"], now, bounds, real), _iso(now)[:10], []
+        if goal["usado_hoje"] >= goal["pontos"]:
+            steps.append(("meta", today, "Meta de hoje atingida em %s: %s usados. Está em %s." % (
+                name, _percent(goal["usado_hoje"]), used)))
+        if goal["usado_hoje"] >= goal["pontos"] * .8:
+            steps.append(("meta-perto", today, "Perto da meta de hoje em %s: %s de %s." % (
+                name, _percent(goal["usado_hoje"]), _percent(goal["pontos"]))))
+        found += _highest(book, item["conta"], steps)
     return found
 
 
@@ -581,19 +728,23 @@ $id='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.ex
 """
 
 
+def can_notify():
+    import shutil
+    return os.name == "nt" or (sys.platform != "darwin" and bool(shutil.which("notify-send")))
+
+
 def notify(text, title="Limite do Claude"):
     """Notificação do sistema; False quando não há como mostrar, e o texto volta para a conversa."""
     import base64
-    import shutil
     from background import launch
+    if not can_notify():
+        return False
     try:
         if os.name == "nt":
             script = base64.b64encode(_TOAST.encode("utf-16-le")).decode()
             launch(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", script],
                    env=dict(os.environ, YABOOK_TITULO=title, YABOOK_TEXTO=text))
             return True
-        if sys.platform == "darwin" or not shutil.which("notify-send"):
-            return False
         return not subprocess.run(["notify-send", "--app-name=YABook", "--", title, text], timeout=3,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     except (OSError, subprocess.SubprocessError):
@@ -698,13 +849,14 @@ def calibrate_history(store, machine, projects=None, days=15):
 
 
 def errors(store, machine, days=7, now=None):
-    """Diferença entre a estimativa e a leitura real, por conta: a medida da #815."""
+    """Diferença entre a estimativa e a leitura real, por conta (#815), e a idade da leitura quando um aviso saiu (#965)."""
     now, book, result = time.time() if now is None else now, Book(store, machine), []
     for account, name in book.accounts.items():
         rows = [(abs(item["usado"] - item["estimado"]), item.get("horas", 0)) for at, item in book.readings.get(account, ())
                 if at > now - days * DAY and "estimado" in item and "usado" in item]
-        worst = max(rows, default=None)
+        worst, ages = max(rows, default=None), [age for at, age in book.ages.get(account, ()) if at > now - days * DAY]
         result.append(dict(conta=name, comparacoes=len(rows), erro_maximo=round(worst[0], 1) if worst else None,
                            horas_sem_leitura=worst[1] if worst else None,
-                           erro_medio=round(sum(row[0] for row in rows) / len(rows), 1) if rows else None))
+                           erro_medio=round(sum(row[0] for row in rows) / len(rows), 1) if rows else None,
+                           avisos=len(ages), leitura_no_aviso_max_min=max(ages, default=None)))
     return dict(dias=days, limite=3, contas=result)
