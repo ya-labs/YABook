@@ -35,6 +35,12 @@ class GoTest(unittest.TestCase):
                 os.environ, {"CODEX_HOME": "", "CLAUDECODE": "", "CLAUDE_PLUGIN_ROOT": "plugin-root"}):
             self.assertEqual(hook.host(), "codex")
 
+    def test_claude_plugin_path_wins_over_global_codex_home(self):
+        location = r"C:\Users\agent\.claude\plugins\cache\yabook-local\yabook\1\skills\yabook\scripts\yabook_hook.py"
+        with patch.object(hook, "__file__", location), patch.dict(
+                os.environ, {"CODEX_HOME": r"C:\Users\agent\.codex", "CLAUDECODE": "1"}):
+            self.assertEqual(hook.host(), "claude")
+
     def test_next_step_is_the_last_one_in_the_answer(self):
         text = "Feito.\n\n**Próxima etapa:** antiga\n\nMais texto.\n\n**Próxima etapa:** `do dev ship 605`\n"
         self.assertEqual(hook.next_step(text), "`do dev ship 605`")

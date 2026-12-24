@@ -136,9 +136,14 @@ def host(event=None):
     if event and event.get("agent"):
         return event["agent"]
     location = str(Path(__file__).resolve()).replace("\\", "/").casefold()
-    if "/.codex/" in location or os.environ.get("CODEX_HOME"):
+    if "/.codex/" in location:
         return "codex"
-    if "/.claude/" in location or os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_PLUGIN_ROOT"):
+    # O caminho vale mais que CODEX_HOME, que a pessoa pode ter definido para o sistema todo.
+    if "/.claude/" in location or "/claude-marketplace/" in location:
+        return "claude"
+    if os.environ.get("CODEX_HOME"):
+        return "codex"
+    if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_PLUGIN_ROOT"):
         return "claude"
     return "unknown"
 
