@@ -1,6 +1,8 @@
 """Simulador de conversas: `fluxos/simular.py` e `fluxos/conversas.json`, com o hook no mesmo processo para ser rápido."""
+import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ sys.path[:0] = [str(HERE / "fluxos"), str(HERE.parent / "scripts")]
 import simular
 import yabook_hook as hook
 from ambiente import SCOPE, Falha, Resposta
+from memory_runtime import file_clue
 from memory_runtime.core import Vault
 
 
@@ -97,8 +100,58 @@ class SimulatorTest(unittest.TestCase):
 
     def test_id_that_is_the_start_of_another_is_not_delivered(self):
         records = [dict(id=name, title="t", content="c") for name in ("REG-A", "REG-A-B")]
-        answer = Resposta(dict(hookSpecificOutput=dict(additionalContext="Registro ligado ao arquivo: REG-A-B.")))
+        answer = Resposta(dict(hookSpecificOutput=dict(additionalContext=file_clue.notice([records[1]], "a.py"))))
         self.assertEqual(list(simular.clues(answer, records)), ["REG-A-B"])
+
+    def test_id_cited_by_the_person_is_not_delivered(self):
+        chat = self.play({"pessoa": "o registro REG-FRETE ainda explica o estoque negativo?", "esperado": ["REG-ESTOQUE", "REG-FRETE"]})
+        step = chat["passos"][1]
+        self.assertIn("REG-FRETE", step["texto"])
+        self.assertEqual([row["id"] for row in step["registros"]], ["REG-ESTOQUE"])
+        self.assertEqual(step["esperados"]["REG-FRETE"], simular.TITLE_BEFORE)
+
+    def test_only_memory_counts_as_not_needed(self):
+        step = dict(tipo="pessoa", tokens=73, gabarito=True, registros=[], esperados={})
+        chat = dict(passos=[dict(step, origem=dict(regras=26, memoria=47)), dict(step, tokens=26, origem=dict(regras=26))])
+        total = simular.summary([chat])
+        self.assertEqual((total["tokens_sem_precisar"], total["passos_sem_precisar"]), (47, 1))
+
+    def test_conversation_that_takes_a_task_does_not_share_the_house_with_the_next(self):
+        chats = [dict(id=name, passos=[step]) for name, step in (
+            ("a", {"pessoa": "oi"}), ("b", {"assume": "x"}), ("c", {"pessoa": "oi"}), ("d", {"pessoa": "oi"}))]
+        self.assertEqual([[chat["id"] for chat in group] for group in simular.houses(chats)], [["a", "b"], ["c", "d"]])
+        self.assertEqual(len(simular.houses(chats[:2])), 1)
+
+    def test_continuous_hook_answers_each_event_and_reports_when_it_stops(self):
+        scripts = self.root / "plugin/skills/yabook/scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "yabook_hook.py").write_text(
+            "import json, sys\ndef main(argv, stream):\n    event = json.load(stream)\n"
+            "    if event['n'] == 3: raise SystemExit('fim inesperado')\n"
+            "    print('ação', event['texto'])\n    print('aviso', file=sys.stderr) if event['n'] == 2 else None\n", encoding="utf-8")
+        call = simular.Hook(SimpleNamespace(plugin=self.root / "plugin", repo=self.root, env=dict(os.environ)))
+        self.addCleanup(call.close)
+        self.assertEqual(call(dict(n=1, texto="é\nç")), dict(saida="ação é\nç\n", erro=""))
+        self.assertEqual(call(dict(n=2, texto="b")), dict(saida="ação b\n", erro="aviso\n"))
+        for _ in range(2):
+            self.assertIn("fim inesperado", call(dict(n=3, texto=""))["erro"])
+
+    def test_label_belongs_to_the_simulated_folder(self):
+        self.assertEqual(simular.label(self.root), "sem Git")
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "t"]):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+        revision = simular.label(self.root)
+        self.assertRegex(revision, r"^[0-9a-f]+$")
+        self.assertNotEqual(revision, simular.label("HEAD"))
+        (self.root / "hooks").mkdir()
+        (self.root / "hooks/hooks.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(simular.label(self.root), revision + " com alterações")
+
+    def test_unknown_revision_is_refused(self):
+        with patch("sys.stderr", io.StringIO()) as shown, self.assertRaises(SystemExit) as stop:
+            simular.main(["--codigo", "nao-existe"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("nem pasta nem revisão do Git: nao-existe", shown.getvalue())
 
     def test_hook_failure_ends_the_conversation_and_is_reported(self):
         env = SimpleNamespace(records=[], ids={}, repo=self.root, passo=lambda name: None)
@@ -109,6 +162,7 @@ class SimulatorTest(unittest.TestCase):
 
     def test_invalid_conversation_file_is_refused(self):
         for step, error in (({"pessoa": "oi", "esperado": ["X"]}, "registro inexistente: X"), ({"fala": "oi"}, "use um entre"),
+                            ({"agente": "oi", "esperado": []}, "não recebe texto"),
                             ({"assume": "z"}, "tarefa inexistente: z")):
             path = self.root / "conversas.json"
             path.write_text(json.dumps(dict(conversas=[dict(id="c", nome="c", passos=[step])])), encoding="utf-8")

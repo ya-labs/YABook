@@ -43,7 +43,7 @@ def tokens(text):
 
 
 class Hook:
-    """O hook da versão testada, num processo vigiado que dura a simulação inteira."""
+    """O hook da versão testada, num processo vigiado que dura enquanto a casa existir."""
 
     def __init__(self, env):
         self.errors = tempfile.TemporaryFile()
@@ -101,6 +101,8 @@ def load(path):
             place = "%s, passo %d" % (chat["id"], number)
             if len([name for name in ACTIONS if name in step]) != 1 or set(step) - {*ACTIONS, "esperado"}:
                 raise ValueError("%s: use um entre %s, e `esperado`" % (place, ", ".join(ACTIONS)))
+            if "agente" in step and "esperado" in step:
+                raise ValueError("%s: `agente` não recebe texto; ponha `esperado` no passo seguinte" % place)
             if missing := set(step.get("esperado", [])) - known:
                 raise ValueError("%s: registro inexistente: %s" % (place, ", ".join(sorted(missing))))
             if "assume" in step and step["assume"] not in cards:
@@ -137,10 +139,12 @@ def components(env, chat, event):
 
 
 def clues(answer, records):
-    """Registros do texto; o aviso do arquivo aberto cita o registro fora do JSON e traz o conteúdo dele."""
+    """Registros do texto; o aviso do arquivo aberto traz o conteúdo fora do JSON, seguido de `(id REG-X)`.
+
+    O id solto não conta: o hook repete a mensagem da pessoa, que pode citar um registro que não foi entregue."""
     found = answer.memoria()
     for item in records:
-        if item["id"] not in found and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(item["id"]), answer.text):
+        if item["id"] not in found and "(id %s)" % item["id"] in answer.text:
             found[item["id"]] = dict(id=item["id"], title=item["title"], content=item["content"], secao="knowledge")
     return found
 
@@ -186,6 +190,8 @@ def summary(chats):
     rows = [row for step in judged for row in step["registros"]]
     unrelated = [row for row in rows if row["relacao"] == "não"]
     wanted = [state for step in judged for state in step["esperados"].values()]
+    # Só a parte da memória: o pedido do `go` e os avisos de tarefa não são memória entregue à toa.
+    needless = [step["origem"].get("memoria", 0) for step in judged if not step["esperados"]]
     origin = {}
     for step in steps:
         part = origin.setdefault("abertura" if step["tipo"] == "abertura" else "conversa", {})
@@ -196,8 +202,7 @@ def summary(chats):
                 tokens_conversa=sum(s["tokens"] for s in steps if s["tipo"] != "abertura"), origem=origin,
                 registros=len(rows), com_relacao=len(rows) - len(unrelated), sem_relacao=len(unrelated),
                 tokens_sem_relacao=sum(row["tokens"] for row in unrelated),
-                tokens_sem_precisar=sum(step["tokens"] for step in judged if not step["esperados"]),
-                passos_sem_precisar=sum(1 for step in judged if not step["esperados"] and step["tokens"]),
+                tokens_sem_precisar=sum(needless), passos_sem_precisar=sum(1 for size in needless if size),
                 esperados=len(wanted), esperados_completos=wanted.count("completo") + wanted.count(BEFORE),
                 esperados_so_titulo=wanted.count("título") + wanted.count(TITLE_BEFORE), faltaram=wanted.count(MISSING),
                 sem_gabarito=sum(1 for step in steps if step["tipo"] in ("pessoa", "le") and not step["gabarito"]))
@@ -236,7 +241,7 @@ def render(result, text=False):
               "  Registros:  %(com_relacao)d de %(registros)d com relação; %(sem_relacao)d sem relação, %(tokens_sem_relacao)d tokens" % total,
               "  Esperados:  %(esperados_completos)d de %(esperados)d completos; %(esperados_so_titulo)d só com o título; "
               "%(faltaram)d não chegaram" % total,
-              "  Sem precisar: %(tokens_sem_precisar)d tokens em %(passos_sem_precisar)d passo(s) que não pediam memória" % total,
+              "  Sem precisar: %(tokens_sem_precisar)d tokens de memória em %(passos_sem_precisar)d passo(s) que não pediam memória" % total,
               "", "O que fica incerto:"]
     if total["sem_gabarito"]:
         lines.append("  - %d passo(s) sem gabarito: a relação não foi avaliada." % total["sem_gabarito"])
@@ -246,26 +251,54 @@ def render(result, text=False):
     return "\n".join(lines)
 
 
-def simulate(data, package):
-    """Todas as conversas, uma a uma, numa casa temporária só."""
-    env, failure, found = Ambiente(package, data["tarefas"], data["registros"]), None, []
+def houses(chats):
+    """Conversas que dividem a mesma casa. Assumir uma tarefa muda o quadro e a abertura da conversa seguinte, então
+    a casa termina ali; a ordem das conversas não muda o resultado de nenhuma."""
+    groups = [[]]
+    for chat in chats:
+        groups[-1].append(chat)
+        if any("assume" in step for step in chat["passos"]):
+            groups.append([])
+    return [group for group in groups if group]
+
+
+def visit(data, chats, package):
+    """Uma casa temporária: as conversas dela e a falha das garantias, se houver."""
+    env = Ambiente(package, data["tarefas"], data["registros"])
     try:
         env.hook = Hook(env)
         try:
-            for chat in data["conversas"]:
-                # A tarefa iniciada numa conversa apareceria como sugestão na abertura da seguinte.
-                (env.home / "quadro/local/ativa.json").unlink(missing_ok=True)
-                found.append(play(env, chat))
+            found = [play(env, chat) for chat in chats]
         finally:
             env.hook.close()
         try:
             env.garantias()
         except Falha as error:
-            failure = error.data
+            return found, error.data
+        return found, None
     finally:
         env.fecha()
+
+
+def simulate(data, package):
+    found, failure = [], None
+    for chats in houses(data["conversas"]):
+        played, problem = visit(data, chats, package)
+        found += played
+        failure = failure or problem
     return dict(ok=not failure and not any(chat["falha"] for chat in found), falha=failure, conversas=found,
                 resumo=summary(found), incerto=list(LIMITS))
+
+
+def label(origin):
+    """Revisão simulada, para não confundir versões: a pasta responde pelo próprio Git e avisa o que não tem commit."""
+    if not Path(origin).is_dir():
+        return git("rev-parse", "--short", origin)
+    revision = git("-C", str(Path(origin).resolve()), "rev-parse", "--short", "HEAD")
+    if not revision:
+        return "sem Git"
+    changed = git("-C", str(Path(origin).resolve()), "status", "--porcelain", "--", "skills/yabook/scripts", "hooks")
+    return revision + (" com alterações" if changed else "")
 
 
 def main(argv=None):
@@ -284,10 +317,12 @@ def main(argv=None):
         parser.error("conversa desconhecida: " + ", ".join(sorted(unknown)))
     if args.conversas:
         data["conversas"] = [chat for chat in data["conversas"] if chat["id"] in args.conversas]
+    if not Path(args.codigo).is_dir() and not git("rev-parse", "--verify", "--quiet", args.codigo + "^{commit}"):
+        parser.error("nem pasta nem revisão do Git: " + args.codigo)
     started, now = time.monotonic(), datetime.now().astimezone()
     with tempfile.TemporaryDirectory(prefix="yabook-simulador-", ignore_cleanup_errors=True) as folder:
         package = source(args.codigo, Path(folder).resolve() / "pacote")
-        revision = git("rev-parse", "--short", "HEAD" if Path(args.codigo).is_dir() else args.codigo)
+        revision = label(args.codigo)
         result = dict(formato=1, quando=now.isoformat(timespec="seconds"), revisao=revision, versao=version(package),
                       **simulate(data, package))
     output = Path(args.saida) if args.saida else HERE / "resultados" / (now.strftime("simulador-%Y-%m-%d-%H%M%S") + ".json")
