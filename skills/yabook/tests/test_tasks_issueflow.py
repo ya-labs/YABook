@@ -1202,6 +1202,18 @@ class IssueFlowTest(unittest.TestCase):
             self.assertEqual(issueflow._gh_json(["issue", "view", "17"]), issue)
         self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
 
+    def test_merged_pr_reads_the_report_as_utf8_in_any_locale(self):
+        """No Windows com Python antes do 3.15, `text=True` sem encoding lê a saída UTF-8 do gh como cp1252."""
+        view = dict(state="MERGED", headRefName="12-agenda", url="https://github.com/org/app/pull/30", number=30,
+                    title="Entrega", body="Correção — ação")
+        raw = json.dumps(view, ensure_ascii=False).encode("utf-8")
+
+        def run(args, **options):
+            return subprocess.CompletedProcess(args, 0, raw.decode(options.get("encoding") or "cp1252"), "")
+        with patch.object(issueflow.subprocess, "run", side_effect=run), patch.object(issueflow, "repo_of", return_value="org/app"), \
+                patch.object(issueflow, "_closing_refs", return_value=(["org/app#12"], True)):
+            self.assertIn("Correção — ação", issueflow.merged_pr(self.repo, 30)[1])
+
     def test_confidential_report_is_not_copied_and_task_still_concludes(self):
         self.store.terms = ["TermoReservado"]
         issueflow.advance(self.store, self.cfg, "org/app#12", "integrado", pr="#30", relatorio="TermoReservado")

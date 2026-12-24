@@ -524,7 +524,7 @@ def merged_pr(cwd, number):
             return (refs, _report_from_pr(report), partial) if refs and report["url"] and report["title"] else None
     try:
         result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,url,number,title,body"],
-                                cwd=str(cwd), capture_output=True, text=True, timeout=20)
+                                cwd=str(cwd), capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode:
