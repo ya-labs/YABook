@@ -31,7 +31,7 @@ SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
 POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
-WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes")
+WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
@@ -116,6 +116,10 @@ class Board:
             for key in ("refs", "sobre", "resposta", "pessoal", "size_manual"):
                 if key in data:
                     item[key + ("_marcado" if key == "pessoal" else "")] = data[key]
+            if not data.get("prioridade") and data.get("tipo") != "pergunta" and item["papel"] not in ("concluido", "arquivado"):
+                value, reason = tree.priority(data, index)
+                if value:
+                    item["prioridade_regra"] = dict(valor=value, motivo=reason)
             since = moved.get((data["id"], data.get("coluna")))
             if since:
                 item["coluna_desde"] = since
@@ -123,6 +127,7 @@ class Board:
                     item["concluida_em"] = since
             item["perguntas_abertas"] = open_questions.get(data["id"], 0)
             item["anexos_total"] = len(data.get("anexos", []))
+            item["documentos_total"] = len(data.get("documentos", []))
             item["links_total"] = len(data.get("links", []))
             confidential = self.confidential_state(data)
             if confidential:
@@ -156,6 +161,9 @@ class Board:
         if task["data"].get("documentos_gerais"):
             from .general_docs import listing
             result["documentos_gerais"] = listing(self.store, self.cfg, task)
+        if task["data"].get("tipo") != "pergunta":
+            from . import card_docs
+            result["docs"] = card_docs.shown(self.store, self.cfg, task["data"], index)
         complement = self.tasks.complement(identifier) if self.base() else None
         if complement:
             result["complemento"] = complement
@@ -410,6 +418,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
                     "Content-Disposition": "attachment; filename*=UTF-8''" + quote(item["nome"], safe=""),
                 })
+            if url.path == "/api/documento":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import card_docs
+                name, data = card_docs.read(self.board.store, self.board.cfg, query["tarefa"], query["pagina"])
+                return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
+                    "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.state())
             if url.path == "/api/materiais":
@@ -452,6 +467,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
             if url.path == "/api/plano":
                 return self._send(HTTPStatus.OK, self.board.plan(query.get("data")))
+            if url.path == "/api/rotinas":
+                from . import routines
+                return self._send(HTTPStatus.OK, routines.week(self.board.store, self.board.cfg, query.get("data")))
+            if url.path == "/api/rotinas/documento":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import routines
+                name, data = routines.document(self.board.store, self.board.cfg, query.get("vez"))
+                return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
+                    "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
             if url.path == "/api/estimativa":
                 from . import calibration, estimate
                 result = estimate.compare(self.board.store)

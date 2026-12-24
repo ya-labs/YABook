@@ -31,6 +31,24 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
                                 check=True, capture_output=True, text=True, encoding="utf-8")
         return json.loads(result.stdout)
 
+    def test_routines_show_today_the_week_what_is_off_and_what_waits_for_the_person(self):
+        text = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            app.estado = { hoje: "2026-12-24", tarefas: [] };
+            const base = { vezes: 0, geraram: 0, historico: [], quem_nome: "Agente sozinho", onde: "", nota: "", proxima: null, atrasada: null, contador: null };
+            const vez = { id: "vez-1", data: "2026-12-24 07:00", resultado: "Duas ideias", pendente: "Ler o resto", decisao: "Testar a busca?", tarefas: [{ id: "t", numero: 7, titulo: "Busca" }],
+                          confidencial: true, disponivel: false, nesta_maquina: false, maquina: "trabalho", documento: "" };
+            const rotinas = [{ ...base, id: "a", nome: "Descobertas", quando: "todo-dia 07:00", situacao: "ativa" },
+              { ...base, id: "b", nome: "Revisão", quando: "entregas", situacao: "ativa", contador: { entregas: 38, dias: 10, minimo_entregas: 50, minimo_dias: 3, pronta: false } },
+              { ...base, id: "c", nome: "Estudos", quando: "seg 22:30-06:30", situacao: "desligada" }, { ...base, id: "d", nome: "Resumo", quando: "", situacao: "proposta" }];
+            const dias = [21, 22, 23, 24, 25, 26, 27].map((dia) => ({ data: `2026-12-${dia}`, itens: dia === 23 ? [{ rotina: "a", estado: "falhou", hora: "07:00", vez }] : dia === 25 ? [{ rotina: "a", estado: "vai", hora: "07:00", vez: null }] : [] }));
+            words(weekRoutines({ hoje: "2026-12-24", itens_hoje: [{ rotina: "a", estado: "rodou", hora: "07:00", vez }], dias, rotinas, decisoes: [{ rotina: "a", vez }] }, "2026-12-24"));
+        """, [])
+        for expected in ("Precisa de você (1)", "Testar a busca?", "Hoje, quinta, 24/12", "Duas ideias", "Ficou pendente: Ler o resto", "@7", "Original confidencial em outra máquina: trabalho",
+                         "Falhou", "Vai rodar", "Nada roda", "38 de 50 entregas. Falta: 12 entrega(s)", "Falta ligar (1)", "Segunda, das 22h30 às 6h30", "Só proposta (1)", "horário a definir"):
+            self.assertIn(expected, text)
+
     def test_nested_epic_ancestry_and_story_progress(self):
         tasks = [
             dict(id="raiz", nivel="epico", tipo="projeto"),
@@ -86,7 +104,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             const missing = Object.entries(ICONS)
               .filter(([, drawing]) => !drawn.some(svg => svg.includes(drawing)))
               .map(([name]) => name);
-            [missing, ["Pessoal", "Tamanho", "Anexos", "Links", "Épico", "Código do chamado", "Código do projeto"]
+            [missing, ["Pessoal", "Tamanho", "Documentos ou anexos", "Links", "Épico", "Código do chamado", "Código do projeto"]
               .every(label => nodes.includes(label))]
         """, [])
         self.assertEqual(result, [[], True])

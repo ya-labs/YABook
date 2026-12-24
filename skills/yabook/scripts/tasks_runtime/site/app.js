@@ -748,7 +748,7 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   const completion = completionBadge(task);
   if (completion) selos.push(completion);
   for (const [amount, label, symbol] of [
-    [task.anexos_total, "anexo", "clipe"], [task.links_total, "link", "corrente"],
+    [task.documentos_total, "documento", "clipe"], [task.anexos_total, "anexo", "clipe"], [task.links_total, "link", "corrente"],
   ]) {
     if (amount > 0) {
       const title = `${amount} ${label}${amount === 1 ? "" : "s"}`;
@@ -822,12 +822,22 @@ function priorityTitle(value) {
   return `Prioridade ${value}` + ({ 1: ", mais urgente", 5: ", menos urgente" }[value] || "");
 }
 
-function priorityBadge(task) {
-  if (!task.prioridade) return null;
-  const title = priorityTitle(task.prioridade);
-  return h("span", { class: `card-prioridade prioridade-${task.prioridade}`, role: "img", title, "aria-label": title },
-    icon("bandeira"), `P${task.prioridade}`);
+// A do card prevalece; sem ela, a calculada pelo servidor (`tree.priority`): defeito ou herança do épico.
+const effectivePriority = (task) => task.prioridade || task.prioridade_regra?.valor || null;
+
+function priorityReason(task) {
+  return priorityTitle(effectivePriority(task)) + (task.prioridade ? "" : ` · pela regra: ${task.prioridade_regra.motivo}`);
 }
+
+function priorityBadge(task) {
+  const value = effectivePriority(task);
+  if (!value) return null;
+  const title = priorityReason(task);
+  return h("span", { class: `card-prioridade prioridade-${value}` + (task.prioridade ? "" : " pela-regra"), role: "img", title, "aria-label": title },
+    icon("bandeira"), `P${value}`);
+}
+
+const noPriorityLabel = (task, fallback) => task.prioridade_regra ? `P${task.prioridade_regra.valor} pela regra` : fallback;
 
 // Modo Editar: marca vários cards sem abrir a tarefa. O arraste do card pausa sobre o seletor.
 function prioritySelect(task) {
@@ -843,7 +853,7 @@ function prioritySelect(task) {
       // Na ordem por prioridade o card muda de lugar; o foco acompanha e a coluna não rola.
       document.querySelector(`.card[data-id="${task.id}"] .card-prioridade-editar`)?.focus({ preventScroll: true });
     } },
-    h("option", { value: "" }, "Prioridade"),
+    h("option", { value: "" }, noPriorityLabel(task, "Prioridade")),
     PRIORITIES.map((n) => h("option", { value: String(n), selected: task.prioridade === n }, `P${n}`)));
 }
 
@@ -999,7 +1009,7 @@ function stateLabel(task) {
 
 function sideSection(title, ...content) {
   const body = content.flat(Infinity).filter(Boolean);
-  const symbols = { "Campos": "campos", "Relacionamentos": "relacoes", "Anexos": "clipe", "Links": "corrente", "Anotações": "livro" };
+  const symbols = { "Campos": "campos", "Relacionamentos": "relacoes", "Documentos": "clipe", "Links": "corrente", "Anotações": "livro" };
   return h("section", { class: "lateral-secao" }, h("h4", {}, icon(symbols[title] || "mais"), title), body.length ? body : h("p", { class: "vazio" }, "Nenhum"));
 }
 
@@ -1159,16 +1169,23 @@ function previewContent(kind, buffer, url, name) {
   return h("pre", { class: "visualizador-texto", tabindex: "0" }, text);
 }
 
-// entries: [{ nome, tamanho, nota, load: () => Promise<Blob> }]; abre em `index`.
+// Rola até o título `position` do Markdown aberto: é a parte da página ligada ao card.
+function showHeading(body, position) {
+  const heading = body.querySelectorAll(".visualizador-markdown > :is(h3, h4, h5, h6)")[position];
+  heading?.classList.add("parte-ligada");
+  heading?.scrollIntoView({ block: "start" });
+}
+
+// entries: [{ nome, tamanho, nota, posicao, load: () => Promise<Blob> }]; abre em `index`.
 function openPreview(entries, index) {
   closePreview();
   const body = h("div", { class: "visualizador-corpo" });
   const title = h("h2", {}), info = h("span", { class: "visualizador-info" });
-  const prev = h("button", { type: "button", class: "botao pequeno", title: "Anterior (←)", "aria-label": "Anexo anterior" }, "‹");
-  const next = h("button", { type: "button", class: "botao pequeno", title: "Próximo (→)", "aria-label": "Próximo anexo" }, "›");
+  const prev = h("button", { type: "button", class: "botao pequeno", title: "Anterior (←)", "aria-label": "Arquivo anterior" }, "‹");
+  const next = h("button", { type: "button", class: "botao pequeno", title: "Próximo (→)", "aria-label": "Próximo arquivo" }, "›");
   const download = h("button", { type: "button", class: "botao pequeno" }, "Baixar");
   const close = h("button", { type: "button", class: "botao pequeno", "aria-label": "Fechar visualizador", title: "Fechar (Esc)" }, icon("fechar"));
-  const dialog = h("dialog", { class: "visualizador", "aria-label": "Visualizar anexo" },
+  const dialog = h("dialog", { class: "visualizador", "aria-label": "Visualizar arquivo" },
     h("header", { class: "visualizador-topo" }, h("div", { class: "visualizador-titulo" }, title, info),
       h("div", { class: "visualizador-acoes" }, entries.length > 1 ? [prev, next] : null, download, close)),
     body);
@@ -1192,8 +1209,9 @@ function openPreview(entries, index) {
       fill(body, kind ? previewContent(kind, kind === "pdf" || kind === "imagem" ? null : await blob.arrayBuffer(), state.url, entry.nome)
         : h("div", { class: "visualizador-vazio" }, h("p", {}, "Este formato não tem visualização no navegador."),
           h("button", { type: "button", class: "botao pequeno", onclick: () => saveBlob(blob, entry.nome) }, "Baixar arquivo")));
+      if (entry.posicao != null) showHeading(body, entry.posicao);
     } catch (error) {
-      if (generation === state.generation) fill(body, h("p", { class: "aviso erro" }, "Não foi possível abrir o anexo: " + error.message));
+      if (generation === state.generation) fill(body, h("p", { class: "aviso erro" }, "Não foi possível abrir o arquivo: " + error.message));
     }
   };
   prev.addEventListener("click", () => show(state.index - 1));
@@ -1201,7 +1219,7 @@ function openPreview(entries, index) {
   close.addEventListener("click", () => dialog.close());
   download.addEventListener("click", async () => {
     const entry = entries[state.index];
-    try { saveBlob(state.blob || await entry.load(), entry.nome); } catch (error) { announce("Falha ao baixar anexo: " + error.message); }
+    try { saveBlob(state.blob || await entry.load(), entry.nome); } catch (error) { announce("Falha ao baixar o arquivo: " + error.message); }
   });
   dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener("keydown", event => {
@@ -1295,6 +1313,90 @@ function taskLinks(detail, editable) {
   return sideSection("Links", list, editable ? linkForm() : null);
 }
 
+async function cardDocuments(body) {
+  const response = await fetch("/api/documentos", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Não foi possível falar com o Docs.");
+  return result;
+}
+
+async function fetchDocument(id, page) {
+  const response = await fetch("/api/documento?" + new URLSearchParams({ tarefa: id, pagina: page }), { headers: { "X-YABook-Token": TOKEN } });
+  if (!response.ok) throw new Error((await response.json()).error);
+  return response.blob();
+}
+
+// Documentos do Docs ligados ao card (#967). Guardar vale na hora, sem passar pelo rascunho.
+function docsPages(detail, editable) {
+  const id = detail.data.id, docs = detail.docs || {}, items = docs.documentos || [];
+  const status = h("p", { class: "vazio", role: "status" }, app.docsAviso?.id === id ? app.docsAviso.texto : docs.aviso || "");
+  app.docsAviso = null;
+  const run = async (button, body, waiting) => {
+    button.disabled = true;
+    status.textContent = waiting;
+    try {
+      const result = await cardDocuments({ tarefa: id, ...body });
+      if (result.confirmar) return result;
+      app.docsAviso = { id, texto: result.aviso || "" };
+      // Quem já abriu outro card não é trazido de volta.
+      if (status.isConnected) await openTask(id);
+      announce(result.aviso || "Docs atualizado.");
+      return result;
+    } catch (error) {
+      status.textContent = error.message;
+      if (!status.isConnected) announce(error.message);
+    } finally { button.disabled = false; }
+  };
+  const viewable = items.filter(item => item.disponivel && previewKind(item.nome)).map(item => ({ item, nome: item.nome, tamanho: item.tamanho,
+    nota: [item.titulo_secao ? "Parte: " + item.titulo_secao : null, item.pagina].filter(Boolean).join(" · "), posicao: item.posicao,
+    load: () => fetchDocument(id, item.pagina) }));
+  const row = item => {
+    const index = viewable.findIndex(entry => entry.item === item);
+    const action = (text, acao, waiting) => h("button", { type: "button", class: "botao pequeno",
+      onclick: event => run(event.currentTarget, { acao, pagina: item.pagina }, waiting) }, text);
+    return h("div", { class: "material-anexo" },
+      h("div", { class: "material-arquivo" },
+        h("span", { title: item.pagina }, item.nome, item.titulo_secao || item.secao ? h("small", { class: "sub" }, "Parte: " + (item.titulo_secao || item.secao)) : null),
+        index < 0 ? null : h("button", { type: "button", class: "botao pequeno", onclick: () => openPreview(viewable, index) }, "Visualizar"),
+        item.disponivel ? h("button", { type: "button", class: "botao pequeno", onclick: async () => {
+          try { saveBlob(await fetchDocument(id, item.pagina), item.nome); } catch (error) { announce("Falha ao baixar o arquivo: " + error.message); }
+        } }, "Baixar") : null,
+        item.disponivel && !item.enviado ? action("Enviar", "enviar", "Enviando ao Docs…") : null,
+        !item.disponivel && docs.ligado ? action("Atualizar o Docs", "receber", "Atualizando o Docs…") : null),
+      item.disponivel && !item.enviado ? h("p", { class: "vazio" }, "Só nesta máquina: falta enviar ao Docs.") : null,
+      !item.disponivel ? h("p", { class: "vazio" }, docs.ligado ? "Ainda não está no Docs desta máquina." : "O Docs não está nesta máquina.")
+        : item.aviso ? h("p", { class: "vazio" }, "Aviso: " + item.aviso + ".") : null);
+  };
+  const form = () => {
+    const file = h("input", { type: "file", required: true, accept: ATTACHMENT_ACCEPT });
+    const folder = h("select", { required: true }, h("option", { value: "" }, "Escolha a pasta"),
+      docs.pastas.map(name => h("option", { value: name, selected: name === docs.pasta }, name)));
+    const confirm = h("div", {}), submit = h("button", { type: "submit", class: "botao pequeno" }, "Guardar no Docs");
+    let blob = null;
+    const send = async (button, conferido) => {
+      const selected = file.files[0];
+      confirm.replaceChildren();
+      if (!selected) return;
+      if (!selected.size || selected.size > 1000000) { status.textContent = "Cada arquivo deve ter entre 1 byte e 1 MB."; return; }
+      blob = selected;
+      const base64 = await fileBase64(selected);
+      const result = await run(button, { acao: "adicionar", nome: selected.name, base64, pasta: folder.value, conferido }, "Guardando no Docs…");
+      if (!result?.confirmar || blob !== selected) return;
+      status.textContent = result.confirmar;
+      confirm.replaceChildren(h("button", { type: "button", class: "botao pequeno", onclick: event => send(event.currentTarget, true) }, "Guardar assim mesmo"));
+    };
+    file.addEventListener("change", () => { blob = null; confirm.replaceChildren(); status.textContent = ""; });
+    return h("details", { class: "material-item" }, h("summary", {}, "Adicionar arquivo"),
+      h("form", { class: "material-form", onsubmit: event => { event.preventDefault(); send(submit, false); } },
+        h("label", { class: "campo" }, h("span", {}, "Arquivo, até 1 MB"), file),
+        h("label", { class: "campo" }, h("span", {}, docs.pasta ? "Pasta no Docs" : "Este card não tem assunto com pasta no Docs. Onde guardar?"), folder),
+        submit, confirm));
+  };
+  const empty = docs.ligado && !items.length && !(detail.data.anexos || []).length;
+  return h("div", { class: "material-lista" }, items.map(row), empty ? h("p", { class: "vazio" }, "Nenhum documento.") : null, docs.ligado && !editable ? form() : null, status);
+}
+
 function taskMaterials(detail, editable) {
   const data = detail.data, id = data.id;
   const notesPanel = h("div", { class: "material-lista" });
@@ -1345,7 +1447,7 @@ function taskMaterials(detail, editable) {
     const name = h("input", { maxlength: 145 });
     const storage = h("select", { required: true }, h("option", { value: "" }, "Escolha onde guardar"),
       h("option", { value: "local", disabled: !app.estado.base_confidencial }, "Base confidencial local"),
-      h("option", { value: "compartilhado" }, "Repositório privado de tarefas"));
+      detail.docs?.ligado ? null : h("option", { value: "compartilhado" }, "Repositório privado de tarefas"));
     const error = h("p", { class: "vazio", role: "status" });
     return h("form", { class: "material-form", onsubmit: event => {
       event.preventDefault();
@@ -1553,14 +1655,17 @@ function taskMaterials(detail, editable) {
         }) : null)),
       documents.filter(doc => doc.original === "sem_vinculo").map(doc => generalDocument(doc, { nota: "sem anexo",
         original: `O anexo deste documento foi trocado por uma versão antiga do plugin. Peça ao agente para vincular ${doc.id}.` })),
-      !files.length && !staged.length ? h("p", { class: "vazio" }, "Nenhum anexo.") : null,
-      editable ? h("details", { class: "material-item" }, h("summary", {}, "Anexar arquivo"),
-        h("p", { class: "vazio" }, "Até 1 MB por arquivo. Use a base local para material interno. Salve antes de recarregar."),
+      !files.length && !staged.length && !detail.docs?.ligado && !detail.docs?.documentos?.length ? h("p", { class: "vazio" }, "Nenhum documento.") : null,
+      editable ? h("details", { class: "material-item" }, h("summary", {}, detail.docs?.ligado ? "Anexar confidencial" : "Anexar arquivo"),
+        h("p", { class: "vazio" }, detail.docs?.ligado
+          ? "Até 1 MB. Fica só nesta máquina. Para guardar no Docs, saia da edição e use Adicionar arquivo."
+          : "Até 1 MB por arquivo. Use a base local para material interno. Salve antes de recarregar."),
         fileForm()) : null);
   }
   renderNotes();
   renderFiles();
-  return [sideSection("Anexos", filesPanel), taskLinks(detail, editable), sideSection("Anotações", notesPanel)];
+  const attached = (data.anexos || []).length && detail.docs?.ligado;
+  return [sideSection("Documentos", docsPages(detail, editable), attached ? h("p", { class: "vazio" }, "Anexos guardados no card") : null, filesPanel), taskLinks(detail, editable), sideSection("Anotações", notesPanel)];
 }
 
 // Bytes pendentes no rascunho de anexos (envios novos e substituições), limitados por salvamento.
@@ -1726,7 +1831,8 @@ async function openTask(id, detail = null) {
           stateIcon(parent), `Faz parte de: ${parent.titulo}${parentRef ? " #" + parentRef.number : ""}`) : null,
         task.codigo && (!ref || task.codigo !== ref.full) ? h("span", { class: "selo neutro forte grande" }, icon("repo"), task.codigo) : null,
         ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.name) : null,
-        task.prioridade ? h("span", { class: "selo neutro forte grande", title: priorityTitle(task.prioridade) }, icon("bandeira"), `Prioridade ${task.prioridade}`) : null,
+        effectivePriority(task) ? h("span", { class: "selo neutro forte grande", title: priorityReason(task) }, icon("bandeira"),
+          `Prioridade ${effectivePriority(task)}` + (task.prioridade ? "" : ` · ${task.prioridade_regra.motivo}`)) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
         subjectBadge(task, effectiveState().tarefas, "selo neutro forte grande"),
         secondaryBadges(task, effectiveState().tarefas, "selo neutro grande"),
@@ -2490,7 +2596,7 @@ function byRecent(a, b) {
 
 // Mesma ordem de `priority_key` (commands.py): prioridade e última alteração; sem prioridade vai para o fim.
 function byPriority(a, b) {
-  return (a.prioridade || 9) - (b.prioridade || 9) || byRecent(a, b);
+  return (effectivePriority(a) || 9) - (effectivePriority(b) || 9) || byRecent(a, b);
 }
 
 const BOARD_ORDERS = [["recentes", "Ordenar: última alteração"], ["prioridade", "Ordenar: prioridade"], ["manual", "Ordenar: manual"]];
@@ -3568,7 +3674,7 @@ const VIEWS = {
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
         inQueueFilter(t, queueFilter) &&
-        (!priorityFilter || (priorityFilter === "-" ? !t.prioridade : String(t.prioridade) === priorityFilter)) &&
+        (!priorityFilter || (priorityFilter === "-" ? !effectivePriority(t) : String(effectivePriority(t)) === priorityFilter)) &&
         (!subjectFilter || (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter
           || secondarySubjects(t, estado.tarefas).some((item) => item.id === subjectFilter)) &&
         (!typeFilter || (t.tipo_trabalho || "-") === typeFilter) &&
@@ -3785,10 +3891,15 @@ const VIEWS = {
   },
   semana: {
     titulo: "Semana",
-    descricao: "Limites de uso, metas de cada dia e atividade da semana.",
+    descricao: "Limites de uso, atividade e rotinas da semana.",
     icone: "semana",
     async render(estado) {
-      if (!SNAPSHOT && pref("semana.aba", "limites") !== "atividade") {
+      const tab = SNAPSHOT ? "atividade" : pref("semana.aba", "limites");  // a cópia estática só leva a atividade
+      if (tab === "rotinas") {
+        const day = app.rotinas || estado.hoje;
+        return h("section", { class: "rotinas" }, weekTabs("rotinas"), weekRoutines(await api("/api/rotinas?data=" + day), day));
+      }
+      if (tab !== "atividade") {
         const first = app.plano || estado.hoje;  // período próprio: abre em hoje e não muda o da Atividade
         return h("section", {}, weekTabs("limites"), weekLimits(await api("/api/plano?data=" + first), first));
       }
@@ -4651,7 +4762,7 @@ function weekTabs(current) {
   const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
     onclick: () => { setPref("semana.aba", key); render(); } }, name);
   return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas da semana" },
-    tab("limites", "Limites"), tab("atividade", "Atividade"));
+    tab("limites", "Limites"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
 }
 
 function percent(value) {
@@ -4778,6 +4889,7 @@ function pickNow(items) {
   const link = (card) => h("button", { class: "link", type: "button", onclick: () => openTask(card.id) }, (card.numero ? `@${card.numero} ` : "") + card.titulo);
   return h("section", { class: "pegar-agora" }, h("h2", {}, "Pegar agora"),
     items.length ? h("ul", {}, items.map((item) => h("li", {}, h("span", { class: "selo neutro" }, item.plano), link(item.card),
+      item.card.prioridade ? h("span", { class: "vazio" }, `P${item.card.prioridade}, ${item.card.prioridade_motivo}`) : null,
       item.andamento.length ? h("span", { class: "vazio" }, "em andamento: ", item.andamento.map((card, index) => [index ? ", " : null,
         h("button", { class: "link", type: "button", title: card.titulo, onclick: () => openTask(card.id) }, card.numero ? `@${card.numero}` : card.titulo)])) : null)))
       : h("p", { class: "vazio" }, "Nenhum plano com card pronto para começar."));
@@ -4824,6 +4936,170 @@ function weekLimits(plan, ref) {
     accountsPanel(plan.contas)];
 }
 
+// Aba Rotinas (#926): hoje, semana e o que ainda não funciona. Só mostra e registra; nada é agendado aqui.
+const ROUTINE_DAYS = { seg: "segunda", ter: "terça", qua: "quarta", qui: "quinta", sex: "sexta", sab: "sábado", dom: "domingo" };
+const ROUTINE_STATES = { vai: ["→", "Vai rodar"], agora: ["→", "No horário"], rodou: ["✓", "Rodou"], falhou: ["✕", "Falhou"], sem_registro: ["!", "Sem registro"] };
+
+function routineRule(item) {
+  const rule = item.quando;
+  if (!rule) return "Horário a definir";
+  if (rule === "entregas") return "Por quantidade de entregas";
+  if (rule === "sem-dia") return "Sem dia fixo";
+  const [days, time] = rule.split(" ");
+  const names = days === "todo-dia" ? "Todo dia" : days === "seg,ter,qua,qui,sex" ? "Segunda a sexta"
+    : days.split(",").map((day) => ROUTINE_DAYS[day]).join(", ").replace(/^./, (letter) => letter.toUpperCase());
+  if (!time) return names;
+  const [from, to] = time.split("-");
+  return `${names}, ${to ? `das ${shortHour(from)} às ${shortHour(to)}` : `às ${shortHour(from)}`}`;
+}
+
+function routineTag(item) {
+  const days = item.quando.split(" ")[0];
+  const [kind, name] = !days ? ["definir", "horário a definir"] : days === "entregas" ? ["entregas", "por entregas"] : days === "sem-dia" ? ["so", "só neste dia"]
+    : days === "todo-dia" || days === "seg,ter,qua,qui,sex" ? ["diaria", "diária"] : ["semanal", "semanal"];
+  return h("span", { class: "selo neutro rotina-tipo", "data-tipo": kind }, name);
+}
+
+function routineState(state) {
+  const [mark, name] = ROUTINE_STATES[state];
+  return h("span", { class: "rotina-estado", "data-estado": state }, h("b", { "aria-hidden": "true" }, mark), name);
+}
+
+function routineMoment(value) {
+  const [date, time] = value.split(" ");
+  const distance = daysUntil(date);
+  const day = { "-1": "ontem", 0: "hoje", 1: "amanhã" }[distance] || `${longDay(date)}, ${fmtDate(date)}`;
+  return day + (time && time !== "00:00" ? ", às " + shortHour(time) : "");
+}
+
+function routineCounter(item) {
+  if (!item.contador) return "Ainda sem revisão gravada para contar";
+  const { entregas, dias, minimo_entregas: deliveries, minimo_dias: days, pronta } = item.contador;
+  const count = `${entregas} de ${deliveries} entregas`;
+  if (pronta) return `${count}. Pronta para rodar`;
+  const missing = [entregas < deliveries ? `${deliveries - entregas} entrega(s)` : "", dias < days ? `${days - dias} dia(s)` : ""].filter(Boolean);
+  return `${count}. Falta: ${missing.join(" e ")}`;
+}
+
+function routineNext(item) {
+  if (item.situacao === "encerrada") return "Encerrada";
+  if (item.situacao !== "ativa") return item.situacao === "proposta" ? "Depois de aprovada" : "Depois de ligada";
+  if (item.quando === "entregas") return routineCounter(item);
+  return item.proxima ? routineMoment(item.proxima) : "Sem data marcada";
+}
+
+function routineName(item) {
+  return h("button", { class: "link rotina-nome", type: "button", "data-focus": "rotina-" + item.id, title: "Ver o histórico", onclick: () => openRoutine(item) }, item.nome);
+}
+
+function routineCards(run) {
+  return run.tarefas.length ? h("span", { class: "rotina-cards" }, "Cards: ", run.tarefas.map((task, index) => [index ? ", " : null,
+    h("button", { class: "link", type: "button", title: task.titulo, onclick: () => { closePreview(); openTask(task.id); } }, task.numero ? `@${task.numero}` : task.titulo)])) : null;
+}
+
+function routineDocument(run) {
+  if (run.confidencial) {
+    if (!run.disponivel) return h("span", { class: "vazio" }, run.nesta_maquina ? "Original confidencial não encontrado nesta máquina" : `Original confidencial em outra máquina: ${run.maquina}`);
+    return h("button", { class: "link", type: "button", onclick: () => openRoutineOriginal(run) }, "Abrir o original, só nesta máquina");
+  }
+  const url = taskLinkUrl(run.documento);
+  return url ? h("a", { href: url.href, target: "_blank", rel: "noopener noreferrer" }, "Abrir o documento") : null;
+}
+
+async function openRoutineOriginal(run) {
+  try {
+    const response = await fetch("/api/rotinas/documento?vez=" + encodeURIComponent(run.id), { headers: { "X-YABook-Token": TOKEN } });
+    if (!response.ok) throw new Error((await response.json()).error);
+    const name = decodeURIComponent((response.headers.get("Content-Disposition") || "").split("UTF-8''")[1] || "documento");
+    const blob = await response.blob();
+    openPreview([{ nome: name, tamanho: blob.size, nota: "só nesta máquina", load: async () => blob }], 0);
+  } catch (error) { announce("Não foi possível abrir o documento: " + error.message); }
+}
+
+async function decideRoutine(run, button) {
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/rotinas", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ vez: run.id }) });
+    if (!response.ok) throw new Error((await response.json()).error || response.statusText);
+    announce("Marcada como decidida");
+    render();
+  } catch (error) { button.disabled = false; announce("Não foi possível marcar: " + error.message); }
+}
+
+// Histórico, cards que nasceram e quantas vezes a rotina deu em alguma coisa.
+function openRoutine(item) {
+  closePreview();
+  const close = h("button", { type: "button", class: "botao pequeno", "aria-label": "Fechar", title: "Fechar (Esc)" }, icon("fechar"));
+  const dialog = h("dialog", { class: "rotina-detalhe", "aria-label": "Rotina: " + item.nome },
+    h("header", {}, h("h2", {}, item.nome), close),
+    h("p", { class: "vazio" }, [routineRule(item), item.onde, item.quem_nome].filter(Boolean).join(" · ")),
+    item.nota ? h("p", {}, item.nota) : null,
+    h("p", {}, h("strong", {}, "Próxima: "), routineNext(item)),
+    item.atrasada ? h("p", { class: "rotina-atraso" }, "Atrasada: sem registro desde " + routineMoment(item.atrasada)) : null,
+    h("p", {}, `${item.vezes} ${item.vezes === 1 ? "vez registrada" : "vezes registradas"}; ${item.geraram} ${item.geraram === 1 ? "gerou" : "geraram"} tarefa ou decisão.`),
+    h("h3", {}, "Histórico"),
+    item.historico.length ? h("ul", {}, item.historico.map((run) => h("li", {},
+      h("div", { class: "rotina-vez" }, h("strong", {}, routineMoment(run.data)), routineState(run.situacao)),
+      h("span", {}, run.resultado),
+      run.pendente ? h("span", {}, "Ficou pendente: " + run.pendente) : null,
+      run.decisao ? h("span", {}, (run.decidida ? "Decidido: " : "Para decidir: ") + run.decisao + (run.resposta ? ` (${run.resposta})` : "")) : null,
+      routineCards(run), routineDocument(run))))
+      : h("p", { class: "vazio" }, "Nenhuma vez registrada."));
+  const state = { dialog };
+  app.visualizador = state;
+  close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", () => { dialog.remove(); if (app.visualizador === state) app.visualizador = null; });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function routineToday(entry, item) {
+  const run = entry.vez;
+  return h("li", { "data-estado": entry.estado }, h("span", { class: "rotina-hora" }, entry.hora ? shortHour(entry.hora) : "—"),
+    h("div", {}, routineName(item),
+      run ? [h("span", { class: "rotina-trouxe" }, run.resultado), run.pendente ? h("span", { class: "vazio" }, "Ficou pendente: " + run.pendente) : null, routineCards(run), routineDocument(run)]
+        : item.nota ? h("span", { class: "vazio" }, item.nota) : null),
+    routineTag(item), routineState(entry.estado));
+}
+
+function routineGroup(title, rows, hint) {
+  return h("section", {}, h("h3", {}, `${title} (${rows.length})`), h("p", { class: "vazio" }, hint),
+    rows.length ? h("ul", {}, rows.map((item) => h("li", {}, routineName(item), routineTag(item),
+      h("span", { class: "vazio" }, [routineRule(item), item.nota].filter(Boolean).join(". "))))) : null);
+}
+
+function weekRoutines(data, ref) {
+  if (!data.rotinas.length) return emptyState("Nenhuma rotina ainda", "Peça ao agente para criar uma rotina, dizendo o nome e quando ela acontece.");
+  const byId = Object.fromEntries(data.rotinas.map((item) => [item.id, item]));
+  const active = data.rotinas.filter((item) => item.situacao === "ativa");
+  const next = active.filter((item) => item.proxima).sort((a, b) => a.proxima.localeCompare(b.proxima))[0];
+  const late = active.filter((item) => item.atrasada), counted = active.filter((item) => item.quando === "entregas");
+  const undated = active.filter((item) => !item.quando || (item.quando === "sem-dia" && !item.proxima));
+  return [
+    data.decisoes.length ? h("section", { class: "rotinas-decidir" }, h("h2", {}, `Precisa de você (${data.decisoes.length})`),
+      h("ul", {}, data.decisoes.map(({ rotina, vez }) => h("li", {}, h("div", {}, h("strong", {}, vez.decisao),
+        h("span", { class: "vazio" }, routineName(byId[rotina]), " · ", routineMoment(vez.data)), routineCards(vez), routineDocument(vez)),
+        h("button", { class: "botao", type: "button", "data-focus": "decidir-" + vez.id, "aria-label": "Já decidi: " + vez.decisao,
+          onclick: (event) => decideRoutine(vez, event.currentTarget) }, "Já decidi"))))) : null,
+    h("section", {}, h("h2", {}, `Hoje, ${longDay(data.hoje)}, ${fmtDate(data.hoje)}`),
+      data.itens_hoje.length ? h("ul", { class: "rotinas-hoje" }, data.itens_hoje.map((entry) => routineToday(entry, byId[entry.rotina])))
+        : h("p", { class: "rotinas-nada" }, "Nenhuma rotina roda hoje.", next ? h("span", { class: "vazio" }, `Próxima: ${next.nome}, ${routineMoment(next.proxima)}.`) : null),
+      late.length ? h("p", { class: "rotina-atraso" }, "Atrasadas, sem registro: ", late.map((item, index) => [index ? "; " : null, routineName(item), ` desde ${routineMoment(item.atrasada)}`])) : null),
+    h("section", {}, h("h2", {}, "Semana"), dayNav("rotinas", ref, 7, `${fmtDate(data.dias[0].data)} a ${fmtDate(data.dias[6].data)}`),
+      h("div", { class: "plano-linha rotinas-semana", style: "--dias:7" }, data.dias.map((day) =>
+        h("article", { class: "dia-card" + (day.data === data.hoje ? " hoje" : ""), "aria-label": `${longDay(day.data)}, ${fmtDate(day.data)}` },
+          h("div", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
+          day.itens.length ? h("ul", {}, day.itens.map((entry) => h("li", {}, entry.hora ? h("span", { class: "rotina-hora" }, shortHour(entry.hora)) : null,
+            routineName(byId[entry.rotina]), routineTag(byId[entry.rotina]), routineState(entry.estado)))) : h("p", { class: "vazio" }, "Nada roda")))),
+      counted.map((item) => h("p", { class: "rotinas-nada" }, h("span", {}, routineName(item), " ", routineTag(item)), h("span", { class: "vazio" }, "Sem dia: " + routineCounter(item)))),
+      undated.map((item) => h("p", { class: "rotinas-nada" }, routineName(item), h("span", { class: "vazio" }, item.quando ? "Sem dia fixo e sem data marcada" : "Horário a definir")))),
+    h("section", {}, h("h2", {}, "Ainda não funcionam"), h("div", { class: "rotinas-faltam" },
+      routineGroup("Falta ligar", data.rotinas.filter((item) => item.situacao === "desligada"), "Já existem, mas não rodam sozinhas."),
+      routineGroup("Só proposta", data.rotinas.filter((item) => item.situacao === "proposta"), "Ainda são ideia ou desenho.")))];
+}
+
 function shiftDate(iso, days) {
   const date = new Date(iso + "T12:00:00");
   date.setDate(date.getDate() + days);
@@ -4845,7 +5121,7 @@ function when(ts) {
   return `${fmtDate(date)} ${time.slice(0, 5)}`;
 }
 
-const FIELD_LABELS = { documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
+const FIELD_LABELS = { documentos: "documentos", documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
   aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", assunto: "assunto", assuntos_secundarios: "assuntos secundários", tipo_trabalho: "tipo de trabalho", size: "size", pai: "faz parte de",
   nivel: "nível", issue: "issue", demanda: "demanda", projeto: "projeto", pessoal: "pessoal", ordem: "ordem", resposta: "resposta" };
 
@@ -5289,7 +5565,7 @@ function openFromLink() {
 function shortcutIconLegend() {
   const cards = [
     ["usuario", "Pessoal"], ["bandeira", "Prioridade, P1 é a mais urgente"], ["escala", "Tamanho"], ["etiqueta", "Código do chamado"], ["camadas", "Código do projeto"],
-    ["clipe", "Anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
+    ["clipe", "Documentos ou anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
     [LEVEL.historia[2], "História, descrição ou anotação"], [LEVEL.tarefa[2], "Tarefa"],
     ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],
     ["cadeado", "Informação confidencial"], ["pergunta", "Pergunta ou pendência"],
@@ -5697,7 +5973,7 @@ function editForm(task, originalReport) {
           ? app.rascunho.tarefas[id]?.campos.coluna || original.coluna : task.coluna) }, c.nome)))),
     h("div", { class: "campos-linha" },
       field("prazo", "Prazo", h("input", { name: "prazo", type: "date", value: task.prazo || "" })),
-      field("prioridade", "Prioridade", h("select", { name: "prioridade" }, h("option", { value: "" }, "Sem prioridade"),
+      field("prioridade", "Prioridade", h("select", { name: "prioridade" }, h("option", { value: "" }, noPriorityLabel(task, "Sem prioridade")),
         PRIORITIES.map((n) => h("option", { value: String(n), selected: task.prioridade === n }, `P${n}` + ({ 1: " · mais urgente", 5: " · menos urgente" }[n] || ""))))),
       field("size", "Tamanho (entrega com agentes)", h("select", { name: "size" }, h("option", { value: "" }, "Sem tamanho"),
         [1, 2, 3, 4, 5].map((n) => h("option", { value: String(n), selected: task.size === n }, String(n)))))),
