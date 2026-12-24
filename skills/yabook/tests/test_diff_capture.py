@@ -245,8 +245,9 @@ class DiffCaptureTest(unittest.TestCase):
         installed = True
         result = run_open()
         self.assertEqual(result["editor"]["modo"], "extensao")
-        url = calls[-1][-1]
-        self.assertEqual(calls[-1][1], "--open-url")
+        opened = calls[-1].replace('"', "").split() if isinstance(calls[-1], str) else calls[-1]
+        url = opened[-1]
+        self.assertEqual(opened[1], "--open-url")
         self.assertTrue(url.startswith("vscode://yalabs.yabook/diff?manifest="))
         self.assertTrue(Path(result["patch"]).exists())
 
@@ -291,6 +292,18 @@ class DiffCaptureTest(unittest.TestCase):
         self.assertEqual(sorted(i["caminho"] for i in data["arquivos"]), ["a.txt", "b.txt", "c.txt"])
         self.assertEqual(sorted(i["caminho"] for r in data["rodadas"] for i in r["arquivos"]), ["a.txt", "b.txt", "c.txt"])
         self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.name == "nt", "o `code` só é um .cmd no Windows")
+    def test_windows_code_command_receives_the_whole_url(self):
+        folder = self.home / "VS Code"; folder.mkdir()
+        code = folder / "code.cmd"
+        code.write_text('@echo off\nif "%~1"=="--list-extensions" (echo yalabs.yabook& exit /b)\n>"%~dp0recebido.txt" echo %*\n',
+                        encoding="utf-8")
+        with patch.dict(os.environ, YABOOK_CODE=str(code)):
+            yabook_diff.open_in_editor(self.home, [], True, "rodada-2")
+        received = (folder / "recebido.txt").read_text(encoding="utf-8")
+        self.assertIn("visao=rodada-2", received)
+        self.assertIn("explicar=1", received)
 
     def test_project_folder_with_accent_without_utf8_mode(self):
         """Python 3.10 a 3.14 no Windows lê a saída do Git na página de código do sistema."""
