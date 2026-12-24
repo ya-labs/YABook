@@ -1,3 +1,4 @@
+import copy
 import os
 import subprocess
 import sys
@@ -120,6 +121,25 @@ class DiffShellTest(unittest.TestCase):
         [change] = compare.changes(folder, data)
         self.assertNotIn("-um", compare.unified(change))  # só a linha alterada entra no .patch
         self.assertIn("-dois", compare.unified(change))  # e a versão anterior não fica vazia
+
+    def test_parallel_command_does_not_discard_the_snapshot_in_use(self):
+        """Dois agentes da mesma sessão: o segundo comando começa enquanto o hook do primeiro registra."""
+        source = self.repo / "novo.txt"  # fora do commit: a versão anterior só existe nos objetos do retrato
+        source.write_text("um\n", encoding="utf-8")
+        cfg, state, snapshot = hook.config(), {}, capture.git_snapshot
+        capture.before_shell(cfg, self.repo, "python3 a.py", state)
+        other = copy.deepcopy(state)  # cada hook lê o próprio estado do disco
+        source.write_text("dois\n", encoding="utf-8")
+
+        def during(*args):
+            result = snapshot(*args)
+            if len(args) == 2:
+                capture.before_shell(cfg, self.repo, "python3 b.py", other)
+            return result
+
+        with patch.object(capture, "git_snapshot", during):
+            self.assertEqual(capture.after_shell(cfg, self.repo, dict(session_id="s", agent="claude"), state), 1)
+        capture.after_shell(cfg, self.repo, dict(session_id="s", agent="claude"), other)
 
     def test_autocrlf_keeps_previous_version_of_every_file(self):
         self.git("config", "core.autocrlf", "true")

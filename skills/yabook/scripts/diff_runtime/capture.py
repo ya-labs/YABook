@@ -163,6 +163,10 @@ def after_shell(cfg, root, event, state):
     before = state.pop(GIT_SNAPSHOT, None)
     if not before or not before.get("objetos"):
         return 0
+    try:  # com outro nome, o before_shell de outro agente da mesma sessão não apaga os objetos em uso
+        before["objetos"] = str(Path(before["objetos"]).rename(before["objetos"] + "-uso"))
+    except OSError:
+        return 0  # outro comando já descartou este retrato
     try:
         return _record_changes(cfg, root, event, state, before)
     finally:
