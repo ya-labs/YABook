@@ -4233,14 +4233,25 @@ async function removeNote() {
   loadNotes().catch(() => {});
 }
 
-const NAV_GROUPS = [
-  { titulo: "Trabalho", visoes: ["quadro", "agentes", "conversas", "anotacoes"] },
-  { titulo: "Planejamento", visoes: ["prazos", "perguntas"] },
-  { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico", "metricas", "materiais"] },
-];
-const ORDER = NAV_GROUPS.flatMap((group) => group.visoes);
+// Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
+const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "materiais"];
 
-// Alt+1 a Alt+0 cobrem as dez primeiras visões do menu; tela nova entra no fim para não mudar as teclas em uso.
+// As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
+function pinnedViews() {
+  try {
+    const saved = JSON.parse(pref("menu.fixas", "null"));
+    if (Array.isArray(saved)) return [...new Set(saved)].filter((name) => ORDER.includes(name));
+  } catch (error) { /* preferência ilegível: usa o padrão */ }
+  return DEFAULT_PINNED;
+}
+
+function menuOrder() {
+  const pinned = pinnedViews();
+  return [...pinned, ...ORDER.filter((name) => !pinned.includes(name))];
+}
+
+// Alt+1 a Alt+0 seguem as dez primeiras telas do menu, na ordem que a pessoa escolheu.
 function viewShortcut(index) {
   return index < 10 ? `Alt+${(index + 1) % 10}` : null;
 }
@@ -4653,45 +4664,106 @@ function renderViewHeader(name) {
   }
 }
 
+function buildMenu(nav) {
+  const button = (name) => h("button", {
+    type: "button", class: "nav-item", "data-view": name,
+    onclick: () => { setMenuOpen(false); location.hash = name; document.getElementById("conteudo").focus({ preventScroll: true }); },
+    onkeydown: (event) => {
+      const visible = menuOrder().filter((item) => !app.menu.buttons[item].hidden), index = visible.indexOf(name);
+      let target;
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") target = (index + 1) % visible.length;
+      else if (event.key === "ArrowLeft" || event.key === "ArrowUp") target = (index - 1 + visible.length) % visible.length;
+      else if (event.key === "Home") target = 0;
+      else if (event.key === "End") target = visible.length - 1;
+      else return;
+      event.preventDefault();
+      app.menu.buttons[visible[target]].focus();
+      location.hash = visible[target];
+    },
+  }, icon(VIEWS[name].icone), h("span", { class: "nav-texto" }, VIEWS[name].titulo), h("span", { class: "contador", "data-count": name }));
+  const sum = h("span", { class: "contador" });
+  const menu = app.menu = {
+    buttons: Object.fromEntries(ORDER.map((name) => [name, button(name)])), sum,
+    toggle: h("button", { type: "button", class: "nav-mais", title: "Mais telas", onclick: () => { app.maisTelas = !app.maisTelas; renderTabs(); } },
+      icon("mais"), h("span", { class: "nav-texto" }, "Mais telas"), sum, h("i", { "aria-hidden": "true" })),
+    // No celular o menu fecha e esconde este botão: o foco passa ao botão Menu, para onde o painel devolve ao fechar.
+    organize: h("button", { type: "button", class: "nav-organizar", title: "Organizar menu", onclick: () => { setMenuOpen(false, true); showMenuOrganizer(); } },
+      icon("editar"), h("span", { class: "nav-texto" }, "Organizar menu")),
+    pinned: h("div", { class: "nav-grupo", role: "group", "aria-label": "Telas fixas" }),
+    more: h("div", { class: "nav-grupo", role: "group", "aria-label": "Mais telas" }),
+  };
+  fill(nav, menu.pinned, menu.more);
+}
+
 function renderTabs() {
   const nav = document.getElementById("abas");
   const current = currentView();
   const counts = { perguntas: app.estado.perguntas.length, prazos: app.estado.prazos.length, historico: app.estado.eventos_pendentes };
-  if (!nav.children.length) {
-    fill(nav, NAV_GROUPS.map((group) => h("div", { class: "nav-grupo", role: "group", "aria-label": group.titulo },
-      h("span", { class: "nav-grupo-titulo", "aria-hidden": "true" }, group.titulo),
-      group.visoes.map((name) => {
-        const index = ORDER.indexOf(name);
-        return h("button", {
-          type: "button", class: "nav-item", title: VIEWS[name].titulo + (viewShortcut(index) ? ` (${viewShortcut(index)})` : ""), "data-view": name, "aria-keyshortcuts": viewShortcut(index),
-          onclick: () => { setMenuOpen(false); location.hash = name; document.getElementById("conteudo").focus({ preventScroll: true }); },
-          onkeydown: (event) => {
-            let target = index;
-            if (event.key === "ArrowRight" || event.key === "ArrowDown") target = (index + 1) % ORDER.length;
-            else if (event.key === "ArrowLeft" || event.key === "ArrowUp") target = (index - 1 + ORDER.length) % ORDER.length;
-            else if (event.key === "Home") target = 0;
-            else if (event.key === "End") target = ORDER.length - 1;
-            else return;
-            event.preventDefault();
-            nav.querySelectorAll("button[data-view]")[target].focus();
-            location.hash = ORDER[target];
-          },
-        }, icon(VIEWS[name].icone), h("span", { class: "nav-texto" }, VIEWS[name].titulo), h("span", { class: "contador", "data-count": name }));
-      }))));
+  if (!app.menu) buildMenu(nav);
+  const { buttons, toggle, organize, sum } = app.menu;
+  const pinned = pinnedViews(), order = menuOrder(), open = !!app.maisTelas;
+  if (app.menu.order !== pinned.join()) {
+    // Move os mesmos botões, sem recriar: o foco volta para "Organizar menu" ao fechar o painel.
+    app.menu.pinned.append(...pinned.map((name) => buttons[name]));
+    app.menu.more.append(toggle, ...order.slice(pinned.length).map((name) => buttons[name]), organize);
+    app.menu.order = pinned.join();
   }
-  for (const button of nav.querySelectorAll("button[data-view]")) {
-    const name = button.dataset.view;
+  app.menu.pinned.hidden = !pinned.length;
+  toggle.setAttribute("aria-expanded", String(open));
+  organize.hidden = !open;
+  let hidden = 0;
+  order.forEach((name, index) => {
+    const button = buttons[name], count = button.querySelector(".contador"), shortcut = viewShortcut(index);
+    button.title = VIEWS[name].titulo + (shortcut ? ` (${shortcut})` : "");
+    if (shortcut) button.setAttribute("aria-keyshortcuts", shortcut);
+    else button.removeAttribute("aria-keyshortcuts");
     if (name === current) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
     button.tabIndex = name === current ? 0 : -1;
-    const count = button.querySelector(".contador");
     count.textContent = counts[name] || "";
     count.hidden = !counts[name];
-  }
+    // Com o grupo fechado, a tela recolhida que está aberta continua à vista, com o próprio aviso.
+    button.hidden = !open && index >= pinned.length && name !== current;
+    if (button.hidden) hidden += counts[name] || 0;
+  });
+  sum.textContent = hidden || "";
+  sum.hidden = !hidden;
+  sum.title = hidden ? "Avisos das telas recolhidas" : "";
   if (app.tabsView !== current) {
-    nav.querySelector('[aria-current="page"]').scrollIntoView({ block: "nearest", inline: "nearest" });
+    buttons[current].scrollIntoView({ block: "nearest", inline: "nearest" });
     app.tabsView = current;
   }
+}
+
+// Fixar, soltar e reordenar por botões: vale igual no teclado e no celular.
+function showMenuOrganizer() {
+  const list = h("div", { class: "menu-organizar" });
+  const save = (names, focus) => {
+    setPref("menu.fixas", JSON.stringify(names));
+    renderTabs();
+    draw();
+    const target = [...list.querySelectorAll("button")].filter((button) => !button.disabled && button.dataset.focus?.startsWith(focus + ":"));
+    (target.find((button) => button.dataset.focus === app.menuFoco) || target[0])?.focus();
+  };
+  const action = (name, key, text, names, disabled = false) => h("button", { type: "button", class: "botao pequeno", disabled,
+    "data-focus": `${name}:${key}`, "aria-label": `${text}: ${VIEWS[name].titulo}`,
+    onclick: () => { app.menuFoco = `${name}:${key}`; save(names, name); } }, text);
+  const swap = (names, from, to) => names.map((name, index) => index === from ? names[to] : index === to ? names[from] : name);
+  const row = (name, ...actions) => h("li", {}, icon(VIEWS[name].icone), h("span", {}, VIEWS[name].titulo), actions);
+  const draw = () => {
+    const pinned = pinnedViews(), others = menuOrder().slice(pinned.length);
+    fill(list,
+      h("h3", {}, "Fixas"),
+      pinned.length ? h("ul", {}, pinned.map((name, index) => row(name,
+        action(name, "subir", "Subir", swap(pinned, index, index - 1), index === 0),
+        action(name, "descer", "Descer", swap(pinned, index, index + 1), index === pinned.length - 1),
+        action(name, "fixar", "Soltar", pinned.filter((item) => item !== name))))) : h("p", { class: "vazio" }, "Nenhuma tela fixa."),
+      h("h3", {}, "Mais telas"),
+      others.length ? h("ul", {}, others.map((name) => row(name, action(name, "fixar", "Fixar", [...pinned, name])))) : h("p", { class: "vazio" }, "Todas as telas estão fixas."),
+      h("button", { type: "button", class: "botao pequeno", onclick: () => save(DEFAULT_PINNED, DEFAULT_PINNED[0]) }, "Voltar ao menu inicial"));
+  };
+  draw();
+  showPanel(h("h2", {}, "Organizar menu"), h("p", { class: "vazio" }, "A escolha vale só neste computador. As teclas Alt+número seguem a ordem do menu."), list);
 }
 
 function announce(message) {
@@ -5007,7 +5079,7 @@ function shortcutIconLegend() {
     [h("span", { class: "ponto vivo" }), "Conexão ativa"],
     [h("span", { class: "ponto offline" }), "Reconectando"],
   ];
-  const views = ORDER.map(name => [VIEWS[name].icone, VIEWS[name].titulo]);
+  const views = menuOrder().map(name => [VIEWS[name].icone, VIEWS[name].titulo]);
   const actions = [
     ["busca", "Buscar"], ["filtro", "Filtros"], ["painel", "Abrir ou recolher a navegação"],
     ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
@@ -5033,9 +5105,10 @@ function showShortcuts() {
   showPanel(h("h2", {}, "Atalhos de teclado"), h("p", { class: "vazio" }, "Disponíveis quando você não estiver preenchendo um campo."),
     h("dl", { class: "atalhos" },
       h("dt", {}, h("kbd", {}, "/")), h("dd", {}, "Focar o filtro da visão"),
-      h("dt", {}, h("kbd", {}, "Alt"), " + ", h("kbd", {}, "1–9")), h("dd", {}, "Trocar de visão na ordem do menu"),
+      h("dt", {}, h("kbd", {}, "Alt"), " + ", h("kbd", {}, "número")), h("dd", {}, "Abrir a tela, na ordem do menu: "
+        + menuOrder().slice(0, 10).map((name, index) => `${(index + 1) % 10} ${VIEWS[name].titulo}`).join(" · ")),
       h("dt", {}, h("kbd", {}, "←"), " / ", h("kbd", {}, "→"), " / ", h("kbd", {}, "↑"), " / ", h("kbd", {}, "↓")), h("dd", {}, "Trocar de visão com o foco na navegação"),
-      h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última visão"),
+      h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última tela visível no menu"),
       h("dt", {}, h("kbd", {}, "Enter"), " / ", h("kbd", {}, "Espaço")), h("dd", {}, "Abrir o card em foco"),
       h("dt", {}, h("kbd", {}, "Esc")), h("dd", {}, "Fechar o painel e voltar ao item de origem"),
       h("dt", {}, h("kbd", {}, "?")), h("dd", {}, "Mostrar esta ajuda")),
@@ -5053,7 +5126,7 @@ document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey) return;
   if (event.altKey) {
     if (!event.shiftKey && /^[0-9]$/.test(event.key)) {
-      event.preventDefault(); setMenuOpen(false); closePanel(false); location.hash = ORDER[(Number(event.key) + 9) % 10] || ORDER[0];
+      event.preventDefault(); setMenuOpen(false); closePanel(false); location.hash = menuOrder()[(Number(event.key) + 9) % 10];
     }
     return;
   }
