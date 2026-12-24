@@ -44,7 +44,7 @@ class FakeQueue:
             job = self.job(item["trabalho"])
             needs, after = dict([("parar", ("rodando", "parado")), ("continuar", ("parado", "rodando")), ("segurar", ("agendado", "segurado")),
                                  ("soltar", ("segurado", "agendado"))]).get(action, ("agendado", "agendado"))
-            if job["situacao"] == after and needs != after:
+            if job["situacao"] == after and needs != after or (action, job["situacao"]) == ("rodar agora", "rodando"):
                 return "cumprido", None
             if job["situacao"] != needs:
                 return "recusado", "o trabalho está " + job["situacao"]

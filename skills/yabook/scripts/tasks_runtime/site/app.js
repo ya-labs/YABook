@@ -4238,6 +4238,8 @@ function queueRow(job, data) {
   const [label, color] = QUEUE_STATES[job.situacao] || [job.situacao, "gray"];
   const task = queueTask(job), request = queueRequest(data, job.id), name = job.titulo || job.id;
   const waiting = ["agendado", "segurado"].includes(job.situacao);
+  // Um pedido posterior para a fila inteira pode desfazer este: o botão volta a aceitar o clique.
+  const whole = queueRequest(data, ""), replaced = queueWaiting(whole) && data.pedidos.indexOf(whole) > data.pedidos.indexOf(request);
   const facts = [job.grupo, job.etapa, job.desde ? `começou às ${queueClock(job.desde)}` : null, job.fim ? `terminou às ${queueClock(job.fim)}` : null].filter(Boolean).join(" · ");
   return h("li", { class: "fila-linha" },
     h("div", { class: "fila-nome" },
@@ -4248,7 +4250,7 @@ function queueRow(job, data) {
       job.detalhe ? h("small", {}, job.detalhe) : null,
       request ? h("small", { class: "fila-pedido " + request.situacao }, queueRequestText(request, data.programa)) : null),
     pill(label, color),
-    h("div", { class: "fila-botoes" }, queueActions(job, data.trabalhos).map((action) => queueButton(action, request, { target: job.id, name })),
+    h("div", { class: "fila-botoes" }, queueActions(job, data.trabalhos).map((action) => queueButton(action, replaced ? null : request, { target: job.id, name })),
       job.conversa ? h("button", { type: "button", class: "botao", "data-focus": "conversa:" + job.id, "aria-label": `Ver conversa: ${name}`,
         onclick: () => openQueueChat(job) }, "Ver conversa") : null));
 }
@@ -4269,7 +4271,7 @@ function drawQueue() {
   fill(state.usage, queueUsage("Limite de 5 horas", data.uso?.five_hour), queueUsage("Limite da semana", data.uso?.seven_day));
   if (!state.slots.value && data.vagas) state.slots.value = data.vagas;
   const slots = queueRequest(data, "vagas");
-  state.slotsNow.textContent = slots && slots.situacao !== "cumprido" ? queueRequestText(slots, data.programa) : data.vagas ? `Agora: ${data.vagas}` : "Agora: sem número definido";
+  state.slotsNow.textContent = (data.vagas ? `Agora: ${data.vagas}` : "Agora: sem número definido") + (slots ? ` · ${queueRequestText(slots, data.programa)}` : "");
   const opened = state.lists.querySelector("details")?.open;
   const known = QUEUE_GROUPS.flatMap(([, states]) => states);
   fill(state.lists, QUEUE_GROUPS.map(([title, states]) => {

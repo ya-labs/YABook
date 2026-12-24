@@ -88,6 +88,8 @@ def _requests(root):
         if not request or request.get("id") != path.stem or not IDENTIFIER.fullmatch(path.stem):
             continue
         answer = _read(Path(root) / "confirmacoes" / path.name) or {}
+        if not answer and not path.is_file():  # a limpeza apagou os dois agora: não é um pedido novo
+            continue
         found.append(dict(request, situacao=answer.get("situacao") or "enviado", detalhe=answer.get("detalhe"),
                           respondido_em=answer.get("em")))
     return sorted(found, key=lambda item: item.get("ordem") or 0)
@@ -142,7 +144,8 @@ def request(root, body):
         same = next((item for item in known if item["id"] == identifier), None)
         if same:
             return same
-        item = dict(versao=VERSION, id=identifier, acao=action, pedido_em=_now(), ordem=time.time_ns())
+        item = dict(versao=VERSION, id=identifier, acao=action, pedido_em=_now(),
+                    ordem=max(time.time_ns(), (known[-1].get("ordem") or 0) + 1 if known else 0))  # o relógio pode repetir ou voltar
         if action == "vagas":
             slots = body.get("vagas")
             if isinstance(slots, bool) or not isinstance(slots, int) or slots < 1:
@@ -160,9 +163,9 @@ def request(root, body):
                 if not before:
                     raise ValueError("O trabalho já é o próximo")
                 item["antes_de"] = before[-1]
-        # Só o último pedido do mesmo alvo conta: parar, continuar e parar de novo são três pedidos.
-        last = next((entry for entry in reversed(known) if _target(entry) == _target(item) and entry["situacao"] not in DONE), None)
-        if last and all(last.get(key) == item.get(key) for key in ("acao", "vagas", "antes_de")):
+        # Só o último pedido do mesmo alvo ou da fila inteira conta: parar, continuar (ou ligar) e parar de novo são três pedidos.
+        last = next((entry for entry in reversed(known) if _target(entry) in (_target(item), "fila") and entry["situacao"] not in DONE), None)
+        if last and all(last.get(key) == item.get(key) for key in ("acao", "trabalho", "vagas", "antes_de")):
             return last
         _write(root / "pedidos" / (identifier + ".json"), item)
         _clean(root, known)
@@ -173,8 +176,11 @@ def _clean(root, requests):
     for item in requests:
         if item["situacao"] in DONE and KEEP_DAYS * 86400 < _age(item["respondido_em"]) < float("inf"):
             # O pedido sai antes da confirmação: ao contrário, ele pareceria novo para o programa.
-            for name in ("pedidos", "confirmacoes"):
-                (root / name / (item["id"] + ".json")).unlink(missing_ok=True)
+            try:
+                for name in ("pedidos", "confirmacoes"):
+                    (root / name / (item["id"] + ".json")).unlink(missing_ok=True)
+            except OSError:  # em uso no Windows: o clique novo já foi gravado, e a próxima limpeza tenta de novo
+                continue
 
 
 # Programa da fila ----------------------------------------------------------------

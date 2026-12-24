@@ -97,6 +97,27 @@ class WorkQueueTest(unittest.TestCase):
         self.queue.step()
         self.assertEqual(self.order("parado"), ["a"])
 
+    def test_clicks_keep_their_order_when_the_clock_repeats(self):
+        for _ in range(5):  # sem desempate, a ordem sairia do nome sorteado do arquivo
+            with patch.object(work_queue.time, "time_ns", return_value=5):
+                sent = [self.ask(action, "a")["id"] for action in ("parar", "continuar", "parar", "continuar")]
+            self.assertEqual([item["id"] for item in work_queue.pending(self.root)], sent)
+            self.queue.step()
+
+    def test_stop_after_turning_the_queue_on_is_a_new_request(self):
+        for action, job in (("parar", "a"), ("ligar", None), ("parar", "a"), ("parar", "a")):
+            self.ask(action, job)
+        self.assertEqual([item["acao"] for item in work_queue.pending(self.root)], ["parar", "ligar", "parar"])
+        self.queue.step()
+        self.assertEqual(self.order("parado"), ["a"])
+
+    def test_run_now_repeated_after_a_crash_is_fulfilled(self):
+        item = self.ask("rodar agora", "b")
+        self.queue.fulfil(work_queue.pending(self.root)[0])
+        self.queue.job("b")["situacao"] = "rodando"  # começou, e o programa caiu antes de confirmar
+        self.queue.step()
+        self.assertEqual(self.answer(item)["situacao"], "cumprido")
+
     def test_whole_queue_and_slots_without_a_maximum(self):
         self.ask("vagas", vagas=250)
         self.queue.step()
@@ -132,11 +153,38 @@ class WorkQueueTest(unittest.TestCase):
                 work_queue.request(self.root, body)
         self.assertEqual(work_queue.pending(self.root), [])
 
+    def expire(self, item):
+        path = self.root / "confirmacoes" / (item["id"] + ".json")
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), em="2020-01-01T00:00:00-03:00")), encoding="utf-8")
+
+    def test_cleaning_a_file_in_use_does_not_fail_the_click(self):
+        old = self.ask("parar", "a")
+        self.queue.step()
+        self.expire(old)
+        with patch.object(Path, "unlink", side_effect=PermissionError):
+            work_queue._clean(self.root, work_queue._requests(self.root))
+        self.assertEqual(work_queue.pending(self.root), [])
+        self.ask("continuar", "a")
+        self.assertFalse((self.root / "pedidos" / (old["id"] + ".json")).exists())
+
+    def test_request_cleaned_while_being_read_does_not_come_back(self):
+        self.ask("parar tudo")
+        self.queue.step()
+        read = work_queue._read
+
+        def read_then_clean(path):
+            value = read(path)
+            if path.parent.name == "pedidos":
+                for name in ("pedidos", "confirmacoes"):
+                    (self.root / name / path.name).unlink()
+            return value
+        with patch.object(work_queue, "_read", read_then_clean):
+            self.assertEqual(work_queue.pending(self.root), [])
+
     def test_old_answers_are_removed_and_recent_ones_stay(self):
         old, recent = self.ask("parar", "a"), self.ask("segurar", "b")
         self.queue.step()
-        path = self.root / "confirmacoes" / (old["id"] + ".json")
-        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), em="2020-01-01T00:00:00-03:00")), encoding="utf-8")
+        self.expire(old)
         self.ask("continuar", "a")
         names = {item.stem for folder in ("pedidos", "confirmacoes") for item in (self.root / folder).glob("*.json")}
         self.assertNotIn(old["id"], names)

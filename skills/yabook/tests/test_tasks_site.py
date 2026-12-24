@@ -100,6 +100,21 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertTrue(result[4][1].startswith("Sem sinal"))
         self.assertEqual(result[4][2], "Ligada")
 
+    def test_queue_button_accepts_a_click_after_a_later_request_for_the_whole_queue(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            pill = () => null;
+            const job = {id: "a", situacao: "rodando"}, stop = {acao: "parar", trabalho: "a", situacao: "enviado"};
+            const on = situacao => ({acao: "ligar", situacao});
+            const disabled = pedidos => {
+              const nodes = [queueRow(job, {programa: "ligado", trabalhos: [job], pedidos})];
+              for (const node of nodes) if (Array.isArray(node)) nodes.push(...node); else if (node?.children) nodes.push(...node.children);
+              return nodes.find(node => node?.tag === "button").attrs["aria-disabled"];
+            };
+            [[stop], [on("enviado"), stop], [stop, on("enviado")], [stop, on("cumprido")]].map(disabled)
+        """, [])
+        self.assertEqual(result, ["true", "true", None, "true"])
+
     def test_only_calls_filters_the_board_by_own_demand(self):
         tasks = [
             dict(id="projeto", tipo="projeto", nivel="epico", projeto="6549"),
