@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 
+from memory_runtime.file_lock import file_lock
 from . import fmt, materials
 from .precommit_hook import find_terms, load_terms
 
@@ -256,13 +257,12 @@ class TaskStore:
             local = self.root / "local"
             local.mkdir(exist_ok=True)
             with (local / "lock").open("a+", encoding="utf-8") as stream:
-                _lock_file(stream)
-                self._depth = 1
-                try:
-                    yield
-                finally:
-                    self._depth = 0
-                    _unlock_file(stream)
+                with file_lock(stream):  # espera sem limite: o LK_LOCK do Windows desiste em 10 s
+                    self._depth = 1
+                    try:
+                        yield
+                    finally:
+                        self._depth = 0
 
     # Tarefas -----------------------------------------------------------
     def resolve(self, identifier):
@@ -563,23 +563,3 @@ class TaskStore:
             else:
                 atomic_write(path, text)
             return revision(text)
-
-
-def _lock_file(stream):
-    try:
-        import fcntl
-        fcntl.flock(stream, fcntl.LOCK_EX)
-    except ImportError:  # Windows
-        import msvcrt
-        stream.seek(0)
-        msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-
-
-def _unlock_file(stream):
-    try:
-        import fcntl
-        fcntl.flock(stream, fcntl.LOCK_UN)
-    except ImportError:
-        import msvcrt
-        stream.seek(0)
-        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)

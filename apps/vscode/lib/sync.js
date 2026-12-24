@@ -123,7 +123,8 @@ function createCoordinator(services, onChange = () => {}) {
           let output;
           try { output = JSON.parse(error.stdout); } catch { output = {}; }
           const code = ['conflito', 'validacao'].includes(output?.codigo) ? output.codigo : 'indisponivel';
-          const reason = failureReason(error.stderr);
+          const files = Array.isArray(output?.arquivos) ? output.arquivos.filter((file) => typeof file === 'string') : [];
+          const reason = files.length ? `Arquivos em conflito: ${files.join(', ')}`.slice(0, 300) : failureReason(error.stderr);
           update(name, { status: 'erro', error: code, ...(reason && { reason }) });
         },
       ).then(() => ({ ...state[name] }));

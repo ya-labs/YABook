@@ -378,7 +378,8 @@ class HookTest(AccountsCase):
     def hook(self, name):
         output, event = io.StringIO(), dict(hook_event_name=name, session_id="s", cwd=str(self.base),
                                             transcript_path=str(self.chat), last_assistant_message="Pronto.")
-        with patch("sys.stdout", output):
+        # A conferência de merges continuaria usando a pasta temporária depois do teste.
+        with patch("sys.stdout", output), patch.object(yabook_hook, "spawn_background"):
             self.assertEqual(yabook_hook.main([], io.StringIO(json.dumps(event))), 0)
         return json.loads(output.getvalue())
 

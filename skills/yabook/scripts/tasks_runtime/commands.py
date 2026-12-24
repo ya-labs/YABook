@@ -807,9 +807,10 @@ def _append_log(body, text):
 class SyncConflict(ValueError):
     """A integração requer revisão antes de uma nova tentativa."""
 
-    def __init__(self, message, code="validacao"):
+    def __init__(self, message, code="validacao", files=()):
         super().__init__(message)
         self.code = code
+        self.files = list(files)
 
 
 def sync(root, message="chore: atualiza tarefas", *, repository=None, confidential=None):
@@ -908,13 +909,18 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         pulled = git("rebase", "-q", "origin/main", check=False)
     else:
         pulled = git("pull", "--rebase", "-q", check=False)
-    while pulled.returncode and sync_data.merge_appends(root, git):
-        if terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout):
+    held = []
+    while pulled.returncode:
+        merged, held = sync_data.merge_conflicts(root, git)
+        if not merged or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
             break
         pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
     if pulled.returncode:
         git("rebase", "--abort", check=False)
-        raise SyncConflict("Conflito ao integrar o remoto. Alterações locais preservadas.", "conflito")
+        if not held:
+            raise SyncConflict("Não foi possível integrar o remoto. Alterações locais preservadas.", "indisponivel")
+        raise SyncConflict("Conflito ao integrar o remoto em %s. Alterações locais preservadas." % ", ".join(held),
+                           "conflito", held)
     renumbered = _fix_numbers(store, git, confidential)
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
