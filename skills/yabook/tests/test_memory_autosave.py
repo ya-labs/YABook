@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 from memory_runtime import autosave
 from memory_runtime.core import Vault, read_json, write_json
+from memory_runtime.secrets_filter import Filter
 from tasks_runtime import conversations, rounds
 
 CHAT = "11111111-2222-4333-8444-555555555555"
@@ -154,7 +155,10 @@ class AutosaveTest(unittest.TestCase):
                    "a senha é:\nviolino": "violino", "postgres://app:orquidea@servidor/base": "orquidea",
                    "chave AKIA" + "ABCDEFGHIJKLMNOP": "ABCDEFGHIJKLMNOP", "use ghp_" + "a" * 36: "a" * 36,
                    "Authorization: Bearer abcdef.ghijkl.mnop": "ghijkl", "api key = tulipa-roxa": "tulipa",
-                   "x" * 7000 + " a password é jasmim " + "x" * 7000: "jasmim"}
+                   "x" * 7000 + " a password é jasmim " + "x" * 7000: "jasmim",
+                   "DB_PASSWORD=abc!defg": "abc!defg", "dbPassword: 'xk29fjs'": "xk29fjs", "usa lampiao como senha": "lampiao",
+                   "o código de verificação é 553201": "553201", "chave pix: 8899aabb": "8899aabb", "a senha nova ficou jacaranda": "jacaranda",
+                   "entra com user root / senha tigre": "tigre", "Trovao#9 no servidor, senha nova": "Trovao#9"}
         self.chat(*secrets, ("assistant", "Qual a senha do servidor?"), "crisantemo", "Contato: ana@exemplo.com.br", RULE)
         self.on()
         line = len(secrets) + 4
@@ -168,6 +172,51 @@ class AutosaveTest(unittest.TestCase):
                 self.assertNotIn(secret, base)
         self.assertIn(RULE, self.requests[0])
         self.assertEqual(self.listing()["contagem"], dict(barrada_senha=5))
+
+    def test_password_repeated_in_other_messages_also_disappears(self):
+        self.chat("O servidor usa Girassol22", "a senha é Girassol22", "Qual a senha do outro?", ("assistant", "lua7cheia"),
+                  "Troquei lua7cheia ontem", RULE)
+        self.on()
+        self.lessons = [lesson(fala=6, conteudo="O servidor aceita girassol22"), lesson(fala=6, titulo="Entrar com lua7cheia")]
+        self.run_once()
+        self.assertIn("O servidor usa [acesso]", self.requests[0])
+        self.assertIn(RULE, self.requests[0])
+        base = "".join(path.read_text(encoding="utf-8") for path in self.vault.root.rglob("*.json")).lower()
+        for secret in ("girassol22", "lua7cheia"):
+            self.assertNotIn(secret, self.requests[0].lower())
+            self.assertNotIn(secret, base)
+        self.assertEqual(self.listing()["contagem"], dict(barrada_senha=2))
+
+    def test_common_text_is_not_taken_for_a_password(self):
+        for text in (RULE, "Nunca grave senhas no repositório", "O limite é de 200000 tokens por dia",
+                     "Abrir o card 683 na coluna andamento", "Rodar tests/test_memory.py antes do PR"):
+            with self.subTest(text):
+                self.assertEqual(Filter().clean(text), text)
+        self.assertEqual(Filter().clean("Veja a conversa 1a2b3c4d-2222-4333-8444-5e6f7a8b9c0d, por favor"), "Veja a conversa [acesso], por favor")
+
+    def test_long_pasted_text_does_not_hang_the_filter(self):
+        started = time.perf_counter()
+        for text in ("x" * 200_000, "aB3/" * 50_000):
+            Filter().clean(text)
+        self.assertLess(time.perf_counter() - started, 10)
+
+    def test_unexpected_error_shows_the_reason_and_does_not_hold_the_others(self):
+        self.chat("Conversa com defeito", idle=5)
+        self.chat(RULE, identifier=OTHER)
+        self.on()
+        read = autosave._lines
+
+        def broken(path, since):
+            if path.stem == CHAT:
+                raise KeyError("campo")
+            return read(path, since)
+        with patch.object(autosave, "_lines", side_effect=broken):
+            for _ in range(autosave.ATTEMPTS):
+                self.assertIn("KeyError", self.run_once()["motivo"])
+                autosave._update(self.vault, lambda state: state.update(parada=None))
+            self.assertEqual(self.run_once(), dict(status="concluida"))
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.listing()["contagem"], dict(conversa_sem_leitura=1, gravada=1))
 
     def test_daily_limit_stops_and_shows_the_reason(self):
         self.chat(RULE)

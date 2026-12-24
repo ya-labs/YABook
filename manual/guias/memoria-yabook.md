@@ -84,8 +84,9 @@ python3 "$SCRIPT" --root "$BASE" gravacao desligar
 - **O que grava:** até cinco lições por leitura, só com um trecho que exista na fala da pessoa. Texto colado e
   sugestão do agente sem resposta não valem. A lição passa pelas regras do aprendizado automático; na política manual,
   fica em revisão.
-- **Senhas e acessos:** a fala que parece ter senha, chave ou acesso sai inteira antes do envio, e a lição é conferida
-  de novo antes de gravar. A conferência é por formato e palavras: não garante todo caso.
+- **Senhas e acessos:** a fala que parece ter senha, chave ou acesso sai inteira antes do envio, e o valor achado
+  some das outras falas. A lição é conferida de novo antes de gravar. A conferência é por formato e palavras: não garante
+  todo caso. Código longo, como id ou hash, também é trocado por uma marca.
 - **Limite de gasto:** tokens por dia, 200 mil se nada for informado. Antes de cada leitura, o programa estima o gasto e
   para se passar do limite. O motivo aparece na próxima conversa e em `gravacao`.
 - **Falha:** para e tenta de novo depois de uma hora, até três vezes por trecho.
