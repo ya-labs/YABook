@@ -1,4 +1,4 @@
-"""Os caminhos citados no AGENTS.md existem no repositório (#887)."""
+"""Os caminhos citados no AGENTS.md existem no repositório (card @887)."""
 import re
 import unittest
 from pathlib import Path
