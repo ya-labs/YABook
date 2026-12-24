@@ -100,7 +100,7 @@ def turn_start(state, transcript):
     state.pop("direto_turno", None)
     if (folder() / "direto.json").exists():
         state["direto_turno"] = dict(desde=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-                                     inicio=tokens.offset(transcript))
+                                     inicio=tokens.offset(transcript), correcao=bool(state.get("turno_correcao")))
 
 
 def turn_end(state, session, transcript, effort=None, task=None):
@@ -112,9 +112,10 @@ def turn_end(state, session, transcript, effort=None, task=None):
     counts = tokens.turn(transcript, turn["inicio"])
     if not counts["requisicoes"]:
         return
-    row = dict(ts=now.isoformat(timespec="seconds"), sessao=session, tarefa=task, direto=bool(state.get("direto")),
+    row = dict(ts=now.isoformat(timespec="seconds"), sessao=session, tarefa=turn.get("tarefa") or task,
+               direto=bool(state.get("direto")),
                segundos=round((now - datetime.datetime.fromisoformat(turn["desde"])).total_seconds()),
-               correcao=bool(state.get("turno_correcao")), esforco=effort, **counts)
+               correcao=turn.get("correcao", False), esforco=effort, **counts)
     with (folder() / "direto-uso.jsonl").open("a", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(row, ensure_ascii=False) + "\n")
 

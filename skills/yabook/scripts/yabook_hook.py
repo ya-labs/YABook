@@ -1669,7 +1669,11 @@ def run(event):
             if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", "")):
                 line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome)" % number)
                 issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
-        tasks_capture("return_to_epic", path.stem)  # a volta ao épico é registro; o agente não é avisado
+        finished = direto_task(path.stem) if "direto_turno" in state else None
+        returned = tasks_capture("return_to_epic", path.stem)  # a volta ao épico é registro; o agente não é avisado
+        if returned and finished:  # a entrega medida é o card concluído, não o épico
+            state["direto_turno"]["tarefa"] = finished
+            session.save(state)
         clue = file_clue(event, state, session) or commit_clue(event, state, session, command)
         learning = ""
         if runs_learn(command):

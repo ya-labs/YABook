@@ -13,7 +13,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_direto as direto
 import yabook_hook as hook
-from tasks_runtime.store import scaffold
+from tasks_runtime import capture
+from tasks_runtime.commands import Tasks
+from tasks_runtime.store import TaskStore, scaffold
 
 MARK = "Modo Direto ligado"
 
@@ -47,11 +49,14 @@ class DiretoTest(unittest.TestCase):
     def start(self, source="startup", **fields):
         return self.hook("SessionStart", source=source, **fields)
 
-    def reply(self, number, prompt="ajuste a tela", saida=10, **fields):
-        self.hook("UserPromptSubmit", prompt=prompt, **{key: fields[key] for key in ("session", "cwd") if key in fields})
+    def answer(self, number, saida=10):
         message = dict(id="m%d" % number, model="claude-x", usage=dict(input_tokens=5, output_tokens=saida))
         with self.transcript.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(dict(type="assistant", message=message)) + "\n")
+
+    def reply(self, number, prompt="ajuste a tela", saida=10, **fields):
+        self.hook("UserPromptSubmit", prompt=prompt, **{key: fields[key] for key in ("session", "cwd") if key in fields})
+        self.answer(number, saida)
         self.hook("Stop", last_assistant_message="Pronto.", **fields)
 
     def usage(self):
@@ -110,6 +115,14 @@ class DiretoTest(unittest.TestCase):
         self.reply(1, cwd=tree)
         self.assertTrue(self.usage()[0]["direto"])
 
+    def test_correction_survives_a_folder_change_in_the_middle_of_the_reply(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.hook("UserPromptSubmit", prompt="não era isso, está errado")
+        self.answer(1)
+        self.hook("Stop", cwd=self.other, last_assistant_message="Pronto.")
+        self.assertEqual([row["correcao"] for row in self.usage()], [True])
+
     def test_broken_setting_is_off_and_failure_is_recorded(self):
         self.cli("ligar", "--maquina")
         path = self.home / "cfg/direto.json"
@@ -155,6 +168,25 @@ class DiretoTest(unittest.TestCase):
         self.assertEqual(hook.direto_task("abc"), "card-1")
         path.write_text(json.dumps(dict(ativa="card-1", sem_tarefa=True)), encoding="utf-8")
         self.assertIsNone(hook.direto_task("abc"))
+
+    def test_task_finished_in_the_reply_is_the_delivery_not_its_epic(self):
+        data = self.home / "dados"
+        scaffold(data)
+        (self.home / "cfg").mkdir()
+        cfg = dict(tasks=dict(root=str(data), machine="casa"))
+        hook.write_json(hook.config_path(), cfg)
+        tasks = Tasks(TaskStore(data), cfg["tasks"])
+        epic = tasks.add("tarefa", "Frente", nivel="epico", coluna="andamento")["id"]
+        card = tasks.add("tarefa", "Entrega", pai=epic, coluna="andamento")["id"]
+        self.cli("ligar", "--maquina")
+        self.start()
+        capture.set_active(tasks.store, hook.state_path(dict(session_id="s1")).stem, card)
+        self.hook("UserPromptSubmit", prompt="conclua a entrega")
+        tasks.edit(card, dict(coluna=tasks.first_column("concluido")))
+        self.hook("PostToolUse", tool_name="Read", tool_input={}, tool_response="")
+        self.answer(1)
+        self.hook("Stop", last_assistant_message="Pronto.")
+        self.assertEqual([row["tarefa"] for row in self.usage()], [card])
 
 
 if __name__ == "__main__":
