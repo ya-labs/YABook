@@ -284,6 +284,7 @@ def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None, limit=LI
     no 1º lugar e em k, posição média do primeiro acerto (MRR), latência e tokens entregues,
     no geral e por tipo de registro e por escopo. A saída identifica casos, base e código."""
     import hashlib
+    from .ranking import signature
     from .retrieval import retrieve
     snapshot = vault.snapshot(read_only=True)
     rows = []
@@ -314,7 +315,7 @@ def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None, limit=LI
         por_escopo={name: _summary([r for r in rows if r["escopo"] == name], k) for name in sorted({r["escopo"] for r in rows})},
         identidade=dict(
             casos=hashlib.sha256(json.dumps(cases, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16],
-            base=result["revision"][:16] if cases else None, codigo=_commit()),
+            base=result["revision"][:16] if cases else None, codigo=_commit(), ranking=signature()),
         detalhe=rows)
     return report
 

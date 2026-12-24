@@ -170,6 +170,7 @@ def main():
     ec = sub.add_parser("eval-compare", help="Compara duas saídas do eval: métricas por tipo e casos que mudaram")
     ec.add_argument("--antes", required=True)
     ec.add_argument("--depois", required=True)
+    ec.add_argument("--pr", action="store_true", help="Só os números, sem perguntas nem ids, para o corpo do PR")
     imp = sub.add_parser("importancia", help="Importância por registro a partir das entregas, dos usos e das marcas de retorno")
     imp.add_argument("ids", nargs="*")
     imp.add_argument("--limite", type=int, default=20)
@@ -233,7 +234,9 @@ def main():
         result = importance.mark(vault, args.id, args.marca)
     elif args.command == "eval-compare":
         from memory_runtime import usage
-        result = usage.compare(*(json.loads(Path(path).read_text(encoding="utf-8")) for path in (args.antes, args.depois)))
+        from memory_runtime import ranking
+        reports = [json.loads(Path(path).read_text(encoding="utf-8")) for path in (args.antes, args.depois)]
+        result = (ranking.summary if args.pr else usage.compare)(*reports)
     elif args.command == "usage":
         from memory_runtime import usage
         config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
