@@ -8,7 +8,7 @@ Os estados de volta usam o que o card já tem, sem coluna nova:
 import datetime
 import re
 
-from . import agents, dependencies, events, fronts, substeps, tree
+from . import agents, delivery, dependencies, events, fronts, substeps, tree
 
 PLAN_WAIT = "Coordenador: rever o plano"
 STATES = dict(conferir="pra conferir", bloqueada="bloqueadas", plano="volta pro plano")
@@ -106,7 +106,9 @@ def inbox(store, name, now=None):
             since = (note[0] if state == "plano" and note else moved.get((data["id"], data["coluna"]))) or data.get("atualizada")
             extra = dict(texto=note[1]) if note else {}
         if state == "conferir":
-            extra.update(branch=fronts._last(fronts._NOTE_BRANCH, body), pr=fronts._last(fronts._NOTE_PR, body))
+            work = data.get("entrega") or {}
+            extra.update(branch=work.get("branch") or fronts._last(fronts._NOTE_BRANCH, body), conferido=work.get("conferido"),
+                         pr=fronts._last(fronts._NOTE_PR, body), conversa=(data.get("conversas") or [None])[-1])
         # Card pra conferir também pode ter pergunta aberta; sem ela aqui, a pergunta se perderia.
         extra.update(perguntas=[_brief(item) for item in questions], subetapas=substeps.progress(data))
         items.append((since or "", dict(_brief(data), estado=state, espera=_waited(since, now),
@@ -155,27 +157,46 @@ def session_notice(store, state):
     return notice(store, own[0]["nome"]) if len(own) == 1 else ([], set())
 
 
-def give_back(tasks, name, ref, state, text):
-    """O desenvolvedor devolve o card ao coordenador num dos três estados."""
+def give_back(tasks, name, ref, state, text, *, folder=".", message=None, origin=None):
+    """O desenvolvedor devolve o card ao coordenador num dos três estados. Pra conferir, o card com teste indicado
+    passa antes pelo commit e pela conferência; se algo faltar, ele não muda."""
     text = " ".join((text or "").split())
     if state not in STATES or not text:
         raise ValueError("Informe --estado (%s) e --texto" % ", ".join(STATES))
-    store = tasks.store
-    with store.lock():
-        item, ref = fronts.find(store, name), str(ref).strip()
-        data = store.get(store.resolve("@" + ref if ref.isdigit() else ref))["data"]
+    store, checked = tasks.store, None
+
+    def locate():
+        item, number = fronts.find(store, name), str(ref).strip()
+        data = store.get(store.resolve("@" + number if number.isdigit() else number))["data"]
         if not any(card["tarefa"] == data["id"] for card in item["cards"]):
             raise ValueError("%s não está no plano %s" % (fronts._number(data), item["nome"]))
         if fronts._roles(store).get(data["coluna"]) in fronts.CLOSED:
             raise ValueError("%s já foi encerrado" % fronts._number(data))
+        return item, data
+
+    item, data = locate()
+    if state == "conferir":  # fora da trava: o teste pode demorar
+        checked = delivery.deliver(tasks, data["id"], folder, message=message, origin=origin)
+    elif message:
+        raise ValueError("--mensagem vale só com --estado conferir")
+    with store.lock():
+        item, data = locate()
+        changes = delivery.conversation(data, origin, tasks.cfg.get("machine"))
+        if checked:
+            changes["entrega"] = dict(data.get("entrega") or {}, branch=checked["branch"], conferido=checked["commit"])
+        elif state == "conferir" and "conferido" in (data.get("entrega") or {}):
+            changes["entrega"] = {key: value for key, value in data["entrega"].items() if key != "conferido"}
         if state == "bloqueada":
             tasks.ask(text, data["id"])
+            if changes:
+                tasks.edit(data["id"], changes)
         elif state == "conferir":
-            tasks.edit(data["id"], dict(coluna=tasks.first_column("validacao")), append="Pra conferir: " + text)
+            tasks.edit(data["id"], dict(changes, coluna=tasks.first_column("validacao")), append="Pra conferir: " + text)
         else:
-            tasks.edit(data["id"], dict(coluna=tasks.first_column("entrada"), aguardando=PLAN_WAIT),
+            tasks.edit(data["id"], dict(changes, coluna=tasks.first_column("entrada"), aguardando=PLAN_WAIT),
                        append="Volta pro plano: " + text)
-    return dict(queue(store, item["nome"]), nome=item["nome"], devolvida=dict(_brief(data), estado=state))
+    return dict(queue(store, item["nome"]), nome=item["nome"], devolvida=dict(_brief(data), estado=state),
+                **(dict(conferencia=checked) if checked else {}))
 
 
 def assignment(store, name, machine=None):
@@ -197,7 +218,7 @@ def assignment(store, name, machine=None):
                    if entry.get("tipo") == "pergunta" and entry.get("sobre") == data["id"] and entry.get("resposta")]
         stopped = fronts.stops(store)
         result["atual"] = dict(fronts.detail(store, data["id"], stopped), **{key: value for key, value in dict(
-            descricao=data.get("descricao"), subetapas=data.get("subetapas"), respostas=answers,
+            descricao=data.get("descricao"), subetapas=data.get("subetapas"), entrega=data.get("entrega"), respostas=answers,
             registro=[line for line in body.splitlines() if line.startswith("- ")][-5:]).items() if value})
         result["avisos"] = fronts.stop_warnings(data, stopped, machine)
     return result

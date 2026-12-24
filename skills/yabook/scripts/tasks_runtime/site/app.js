@@ -64,6 +64,7 @@ function snapshotTask(id) {
 const ICONS = {
   conversa: '<path d="M2 3h12v8H7l-3 2.5V11H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   lista: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  fila: '<path d="M2 3.5h7M2 8h4.5M2 12.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="m9.5 7 4.5 3-4.5 3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   bandeira: '<path d="M3.5 14.5v-13M3.5 2.5h8.2l-1.8 3 1.8 3H3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>',
   sino: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   busca: '<circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
@@ -1609,9 +1610,13 @@ function taskMemories(detail) {
     }
   } }, "Vincular memória");
   return sideSection("Memórias relacionadas",
-    records.length ? records.map((item) => h("div", { class: "relacao" },
+    records.length ? records.map((item) => h("div", { class: item.disponivel && !item.proposital ? "relacao duas-acoes" : "relacao" },
       item.disponivel ? h("a", { href: "/memoria?id=" + encodeURIComponent(item.id) }, item.titulo)
         : h("span", {}, item.titulo + " · indisponível"),
+      item.disponivel && !item.proposital ? h("button", { type: "button", class: "botao",
+        "aria-label": "Levar à pista " + item.titulo,
+        title: "Vinculada pelo uso. Leve à pista para o agente receber esta tarefa junto com a memória.",
+        onclick: () => write("vincular", item.id) }, "Levar à pista") : null,
       h("button", { type: "button", class: "botao", "aria-label": "Desvincular " + item.titulo,
         onclick: () => write("desvincular", item.id) }, "Desvincular")))
       : h("p", { class: "vazio" }, "Nenhuma memória vinculada."),
@@ -2551,7 +2556,7 @@ function boardMachineFilter(machines) {
 }
 
 const BOARD_FILTER_DEFAULTS = {
-  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "", plano: "",
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "", plano: "", fila: "",
   ocultas: "[]", repositoriosOcultos: "[]",
 };
 
@@ -2696,6 +2701,8 @@ function activeBoardFilters(estado) {
   if (value("prioridade")) add(value("prioridade") === "-" ? "Sem prioridade" : `Prioridade: P${value("prioridade")}`, reset("prioridade"));
   if (value("assunto")) add(value("assunto") === "-" ? "Sem assunto"
     : `Assunto: ${(estado.assuntos || []).find((item) => item.id === value("assunto"))?.nome || value("assunto")}`, reset("assunto"));
+  if (value("fila")) add(`Fila: ${value("fila") === "*" ? "qualquer situação" : QUEUE_STATES[value("fila")]?.[0] || value("fila")}`
+    + (["desligado", "sem sinal"].includes(app.fila?.data?.programa) ? ` (programa ${app.fila.data.programa})` : ""), reset("fila"));
   if (value("arquivadas") === "1") add("Com arquivadas", reset("arquivadas"));
   const modes = { 1: "Só", ocultar: "Sem" };
   if (modes[value("chamados")]) add(`${modes[value("chamados")]} chamados`, reset("chamados"));
@@ -3430,6 +3437,8 @@ const VIEWS = {
         estado.assuntos?.length || pref("quadro.assunto", "") ? boardSelect("assunto", "Assunto", [["", "Assunto: todos"],
           ...(estado.assuntos || []).map((item) => [item.id, item.nome]), ["-", "Sem assunto"]]) : null,
         boardSelect("chamados", "Chamados", [["0", "Incluir chamados"], ["1", "Só chamados"], ["ocultar", "Ocultar chamados"]]),
+        app.fila?.data?.trabalhos.length || pref("quadro.fila", "") ? boardSelect("fila", "Fila", [["", "Fila: todos"], ["*", "Na fila, qualquer situação"],
+          ...Object.entries(QUEUE_STATES).map(([key, [name]]) => [key, name])]) : null,
         h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
             .map(([value, text]) => h("option", { value, selected: value === waitingFilter }, text))),
@@ -3457,6 +3466,7 @@ const VIEWS = {
       const parent = pref("quadro.pai", "");
       const priorityFilter = pref("quadro.prioridade", "");
       const subjectFilter = pref("quadro.assunto", "");
+      const queueFilter = pref("quadro.fila", "");
       const plan = selectedPlan(estado);
       const planOrder = plan && new Map(plan.itens.map((item, index) => [item.id, index]));
       const order = planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id) : boardOrder;
@@ -3477,6 +3487,7 @@ const VIEWS = {
         (!family || family.has(t.id)) &&
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
+        inQueueFilter(t, queueFilter) &&
         (!priorityFilter || (priorityFilter === "-" ? !t.prioridade : String(t.prioridade) === priorityFilter)) &&
         (!subjectFilter || (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
@@ -3569,6 +3580,19 @@ const VIEWS = {
       if (!app.chats) createChats();
       loadChats();
       return app.chats.node;
+    },
+  },
+  fila: {
+    titulo: "Fila de trabalhos",
+    descricao: "Trabalhos que rodam sozinhos neste computador.",
+    icone: "fila",
+    // Devolve sempre o mesmo nó: a atualização não perde o foco nem o número em edição.
+    render() {
+      if (SNAPSHOT) return emptyState("Fila indisponível", "A fila aparece só no painel local do Tasks.");
+      if (!app.fila?.node) createQueue();
+      drawQueue();
+      loadQueue();
+      return app.fila.node;
     },
   },
   anotacoes: {
@@ -4085,6 +4109,203 @@ const VIEWS = {
     },
   },
 };
+// Fila de trabalhos que rodam sozinhos: a tela grava pedidos e o programa da fila confirma (`work_queue.py`).
+// Nada aparece como feito antes da confirmação.
+const QUEUE_STATES = { rodando: ["Rodando", "blue"], parado: ["Parado", "yellow"], "espera ok": ["Espera ok", "orange"], falhou: ["Falhou", "red"],
+  agendado: ["Agendado", "gray"], segurado: ["Segurado", "purple"], terminado: ["Terminado", "green"] };
+const QUEUE_GROUPS = [["Rodando", ["rodando", "parado"]], ["Esperando o seu ok", ["espera ok"]], ["Falharam", ["falhou"]],
+  ["Esperando a vez", ["agendado", "segurado"]], ["Terminados", ["terminado"]]];
+const QUEUE_ACTIONS = { ligar: "Ligar", terminar: "Terminar os atuais e pausar", "parar tudo": "Parar tudo agora", vagas: "Trabalhos ao mesmo tempo",
+  parar: "Parar", continuar: "Continuar", "rodar agora": "Rodar agora", subir: "Subir", segurar: "Segurar", soltar: "Soltar" };
+const QUEUE_MODES = { ligada: "Ligada", terminando: "Terminando os atuais, sem abrir novos", parada: "Parada. Cada trabalho continua de onde estava" };
+
+function queueClock(iso) {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} ${time}`;
+}
+
+function queueActions(job, jobs) {
+  if (job.situacao === "rodando") return ["parar"];
+  if (job.situacao === "parado") return ["continuar"];
+  if (job.situacao === "segurado") return ["soltar"];
+  if (job.situacao !== "agendado") return [];
+  const first = jobs.find((item) => item.situacao === "agendado" && (item.grupo || "") === (job.grupo || "")) === job;
+  return ["rodar agora", ...(first ? [] : ["subir"]), "segurar"];
+}
+
+// O último pedido de um trabalho, das vagas ou da fila inteira (sem alvo).
+function queueRequest(data, target) {
+  return data.pedidos.filter((item) => (item.trabalho || (item.acao === "vagas" ? "vagas" : "")) === target).pop() || null;
+}
+
+function queueWaiting(request) {
+  return Boolean(request) && !["cumprido", "recusado"].includes(request.situacao);
+}
+
+function queueRequestText(request, program) {
+  const detail = request.detalhe ? `: ${request.detalhe}` : "";
+  const state = request.situacao === "cumprido" ? `cumprido às ${queueClock(request.respondido_em)}${detail}`
+    : request.situacao === "recusado" ? `recusado${detail || " pelo programa"}`
+    : request.situacao === "recebido" ? `recebido, ainda não cumprido${detail}`
+    : program === "ligado" ? "enviado, o programa ainda não leu"
+    : `enviado, mas o programa está ${program === "desligado" ? "desligado" : "sem sinal"} e só lê quando voltar`;
+  return `${QUEUE_ACTIONS[request.acao] || request.acao}: ${state}`;
+}
+
+function queueProgramText(data) {
+  if (data.programa === "desligado") return `Programa desligado. Última situação: ${queueClock(data.gravada)}`;
+  if (data.programa === "sem sinal") return data.gravada ? `Sem sinal do programa desde ${queueClock(data.gravada)}. Esta é a última situação recebida`
+    : "Sem sinal do programa, e a última situação não pôde ser lida";
+  return QUEUE_MODES[data.modo] || "Ligada";
+}
+
+function queueUsage(name, window) {
+  const renews = window?.renova ? new Date(typeof window.renova === "number" ? window.renova * 1000 : window.renova) : null;
+  const expired = renews && renews <= new Date(), known = typeof window?.pct === "number" && !expired;
+  return h("div", { class: "fila-numero" }, h("span", {}, name),
+    h("strong", {}, known ? percent(window.pct) : expired ? "Já renovou" : "Sem dados"),
+    known ? h("div", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, window.pct)}%` })) : null,
+    h("small", {}, known && renews ? `usado · renova ${queueClock(renews.toISOString())}` : known ? "usado" : expired ? "sem leitura nova" : ""));
+}
+
+function queueTask(job) {
+  return job.card ? app.estado?.tarefas.find((task) => task.id === job.card || (task.numero && `@${task.numero}` === job.card)) : null;
+}
+
+// Situações dos trabalhos ligados a um card, para o filtro do Quadro.
+function queueStates(task) {
+  return (app.fila?.data?.trabalhos || []).filter((job) => job.card && (job.card === task.id || job.card === `@${task.numero}`)).map((job) => job.situacao);
+}
+
+function inQueueFilter(task, value) {
+  const states = value ? queueStates(task) : [];
+  return !value || (value === "*" ? states.length > 0 : states.includes(value));
+}
+
+function createQueue() {
+  const head = h("div", { class: "fila-topo" }), usage = h("div", { class: "fila-usos" }), lists = h("div", { class: "fila-listas" });
+  const slots = h("input", { id: "fila-vagas", type: "number", min: "1", step: "1", required: true, inputmode: "numeric" });
+  const slotsNow = h("small", {});
+  // Formulário fixo: a atualização automática não apaga o número que a pessoa está digitando.
+  const form = h("form", { class: "fila-numero", onsubmit: (event) => { event.preventDefault(); sendQueue("vagas", { vagas: Number(slots.value) }); } },
+    h("label", { for: "fila-vagas" }, "Trabalhos ao mesmo tempo"),
+    h("div", { class: "fila-vagas" }, slots, h("button", { class: "botao", type: "submit" }, "Aplicar")), slotsNow);
+  const empty = h("div", {}), body = h("div", { hidden: true }, head, h("div", { class: "fila-numeros" }, usage, form), lists);
+  app.fila = { ...(app.fila || {}), node: h("section", { class: "fila", "aria-label": "Fila de trabalhos" }, empty, body), head, usage, lists, slots, slotsNow, empty, body };
+}
+
+async function loadQueue(redraw = true) {
+  if (SNAPSHOT) return;
+  const state = app.fila = app.fila || {}, request = state.request = (state.request || 0) + 1;
+  try {
+    const data = await chatRequest("/api/fila");
+    if (request !== state.request) return;
+    for (const item of data.pedidos) {
+      const known = state.data?.pedidos.find((old) => old.id === item.id);
+      if (known && known.situacao !== item.situacao && currentView() === "fila") announce(queueRequestText(item, data.programa));
+    }
+    state.data = data;
+    state.error = null;
+  } catch (error) {
+    if (request !== state.request) return;
+    state.error = error.message;
+  }
+  const mark = JSON.stringify((state.data?.trabalhos || []).map((job) => [job.card, job.situacao]).concat([[state.data?.programa]]));
+  const changed = mark !== state.mark;
+  state.mark = mark;
+  if (!redraw || !app.estado) return;
+  if (currentView() === "fila") drawQueue();
+  else if (currentView() === "quadro" && changed && !app.editando) await render();
+}
+
+async function sendQueue(action, extra = {}) {
+  try {
+    const item = await chatRequest("/api/fila", { id: crypto.randomUUID(), acao: action, ...extra });
+    announce(queueRequestText(item, app.fila.data?.programa));
+  } catch (error) {
+    announce("O pedido não foi enviado: " + error.message);
+  }
+  await loadQueue();
+}
+
+function queueButton(action, request, { target = "", name = "", primary = false } = {}) {
+  const waiting = queueWaiting(request) && request.acao === action;
+  // aria-disabled no lugar de disabled: o foco do teclado continua no botão enquanto o pedido espera.
+  return h("button", { type: "button", class: "botao" + (primary ? " primario" : ""), "data-focus": `${action}:${target}`, "aria-disabled": waiting ? "true" : null,
+    "aria-label": name ? `${QUEUE_ACTIONS[action]}: ${name}` : null,
+    onclick: () => { if (!waiting) sendQueue(action, target ? { trabalho: target } : {}); } }, QUEUE_ACTIONS[action]);
+}
+
+function queueRow(job, data) {
+  const [label, color] = QUEUE_STATES[job.situacao] || [job.situacao, "gray"];
+  const task = queueTask(job), request = queueRequest(data, job.id), name = job.titulo || job.id;
+  const waiting = ["agendado", "segurado"].includes(job.situacao);
+  // Um pedido posterior para a fila inteira pode desfazer este: o botão volta a aceitar o clique.
+  const whole = queueRequest(data, ""), replaced = queueWaiting(whole) && data.pedidos.indexOf(whole) > data.pedidos.indexOf(request);
+  const facts = [job.grupo, job.etapa, job.desde ? `começou às ${queueClock(job.desde)}` : null, job.fim ? `terminou às ${queueClock(job.fim)}` : null].filter(Boolean).join(" · ");
+  return h("li", { class: "fila-linha" },
+    h("div", { class: "fila-nome" },
+      h("div", { class: "fila-titulo" }, task ? h("button", { class: "link", type: "button", "data-focus": "card:" + job.id, "aria-label": `Abrir o card de ${name}`,
+        onclick: () => openTask(task.id) }, task.numero ? `@${task.numero}` : "Card") : null, h("span", {}, name)),
+      facts || job.sinal ? h("small", {}, facts, job.sinal && !waiting && job.situacao !== "terminado" ? [facts ? " · " : "", "último sinal ",
+        h("span", { "data-agente-ts": job.sinal, title: when(job.sinal) }, agentAgo(job.sinal))] : null) : null,
+      job.detalhe ? h("small", {}, job.detalhe) : null,
+      request ? h("small", { class: "fila-pedido " + request.situacao }, queueRequestText(request, data.programa)) : null),
+    pill(label, color),
+    h("div", { class: "fila-botoes" }, queueActions(job, data.trabalhos).map((action) => queueButton(action, replaced ? null : request, { target: job.id, name })),
+      job.conversa ? h("button", { type: "button", class: "botao", "data-focus": "conversa:" + job.id, "aria-label": `Ver conversa: ${name}`,
+        onclick: () => openQueueChat(job) }, "Ver conversa") : null));
+}
+
+function drawQueue() {
+  const state = app.fila, data = state.data;
+  if (!state.node) return;
+  const absent = !data || (data.programa === "ausente" && !data.trabalhos.length);
+  state.body.hidden = absent;
+  fill(state.empty, state.error ? h("div", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar a fila: " + state.error) : null,
+    !data && !state.error ? loadingState() : absent && data ? emptyState("Nenhuma fila neste computador", "Os trabalhos aparecem aqui quando o programa da fila rodar nesta máquina.") : null);
+  if (absent) return;
+  const focused = state.node.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const request = queueRequest(data, ""), alive = data.programa === "ligado";
+  fill(state.head, h("div", { class: "fila-estado" }, h("strong", { class: alive ? null : "fila-sem-sinal" }, alive ? null : icon("alerta"), queueProgramText(data)),
+      request ? h("small", { class: "fila-pedido " + request.situacao }, queueRequestText(request, data.programa)) : null),
+    h("div", { class: "fila-botoes" }, queueButton("ligar", request, { primary: !alive || data.modo !== "ligada" }), queueButton("terminar", request), queueButton("parar tudo", request)));
+  fill(state.usage, queueUsage("Limite de 5 horas", data.uso?.five_hour), queueUsage("Limite da semana", data.uso?.seven_day));
+  if (!state.slots.value && data.vagas) state.slots.value = data.vagas;
+  const slots = queueRequest(data, "vagas");
+  state.slotsNow.textContent = (data.vagas ? `Agora: ${data.vagas}` : "Agora: sem número definido") + (slots ? ` · ${queueRequestText(slots, data.programa)}` : "");
+  const opened = state.lists.querySelector("details")?.open;
+  const known = QUEUE_GROUPS.flatMap(([, states]) => states);
+  fill(state.lists, QUEUE_GROUPS.map(([title, states]) => {
+    const jobs = data.trabalhos.filter((job) => states.includes(job.situacao) || (title === "Esperando a vez" && !known.includes(job.situacao)));
+    if (!jobs.length && !["Rodando", "Esperando a vez"].includes(title)) return null;
+    const rows = jobs.length ? h("ul", {}, jobs.map((job) => queueRow(job, data))) : h("p", { class: "vazio" }, "Nenhum trabalho");
+    const count = h("span", { class: "contador" }, String(jobs.length));
+    return title === "Terminados" ? h("details", { class: "caixa", open: opened }, h("summary", { "data-focus": "terminados" }, h("h2", {}, title), count), rows)
+      : h("section", { class: "caixa", "aria-label": title }, h("header", {}, h("h2", {}, title), count), rows);
+  }));
+  // O botão usado pode ter saído da linha: o foco fica no trabalho, e não volta ao começo da página.
+  if (focused && !document.activeElement?.dataset?.focus) {
+    const nodes = [...state.node.querySelectorAll("[data-focus]")], target = focused.slice(focused.indexOf(":") + 1);
+    (nodes.find((node) => node.dataset.focus === focused) || (target && nodes.find((node) => node.dataset.focus.endsWith(":" + target) && !node.dataset.focus.startsWith("card:"))))?.focus({ preventScroll: true });
+  }
+  const chat = state.chat;
+  if (chat?.body.isConnected && !document.getElementById("painel").hidden) {
+    chat.chat.estado = data.trabalhos.find((job) => job.id === chat.key)?.situacao === "rodando" ? "trabalhando" : "terminou";
+    loadChatMessages(chat);
+  }
+}
+
+function openQueueChat(job) {
+  const view = createChatColumn(job.id);
+  view.chat = { agente: job.agente || "claude", conversa: job.conversa, estado: job.situacao === "rodando" ? "trabalhando" : "terminou" };
+  app.fila.chat = view;
+  showPanel(h("h2", {}, "Conversa: " + (job.titulo || job.id)), h("div", { class: "fila-conversa" }, view.body));
+  loadChatMessages(view);
+}
+
 // Anotações (#778): lista à esquerda e uma anotação aberta; cada salvamento vira uma versão na base (`anotacoes/`).
 function createNotes() {
   const list = h("ul", { class: "anotacoes-itens" });
@@ -4235,7 +4456,7 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "materiais"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "materiais", "fila"];
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
@@ -4836,7 +5057,7 @@ async function render() {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "fila";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = effectiveState();
@@ -5007,7 +5228,7 @@ function refresh() {
 async function readState() {
   const request = app.refreshRequest = (app.refreshRequest || 0) + 1;
   try {
-    const [state] = await Promise.all([api("/api/estado"), loadActivity(false)]);
+    const [state] = await Promise.all([api("/api/estado"), loadActivity(false), loadQueue(false)]);
     if (request !== app.refreshRequest) return app.refreshing;
     app.estado = state;
     app.cache = {};
@@ -5048,6 +5269,7 @@ function listen() {
     status.title = label;
   });
   source.addEventListener("conversas", () => { loadActivity(); if (currentView() === "conversas") loadChats(); });
+  source.addEventListener("fila", () => loadQueue());
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }

@@ -69,6 +69,11 @@ da base local. A edição do vínculo é salva na hora e usa a revisão do card.
 O mapa mostra **Tarefas de origem** em cada memória vinculada. Na extensão,
 abra a memória pela **Tarefa ativa** e volte ao card pelo painel de leitura.
 
+O vínculo feito no quadro ou por `memorias vincular` leva a tarefa à pista da
+memória: o agente recebe `@n`, o título, as páginas do Docs citadas no card
+(`YABook-docs-…/assunto/pagina.md#secao`) e os nomes dos anexos. O vínculo que o
+hook faz pelo uso não entra na pista; no quadro, **Levar à pista** o promove.
+
 O vínculo persiste só no card, pelo ID canônico da memória própria. Uma memória
 ausente na máquina aparece como indisponível no quadro e pode ser desvinculada.
 Para automação, use os comandos `memorias` da tabela acima.
