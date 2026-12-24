@@ -457,6 +457,13 @@ class IssueFlowTest(unittest.TestCase):
         self.conclude([12], pr=31)
         self.assertEqual(self.column("org/app#12"), "concluido")
 
+    def test_unknown_closing_issues_do_not_conclude_by_the_branch(self):
+        """Sem a resposta do GitHub não dá para saber se o PR é parcial: a conciliação conclui depois."""
+        issueflow.advance(self.store, self.cfg, "org/app#12", "revisao", pr="https://github.com/org/app/pull/30")
+        with patch.object(issueflow, "_gh_json", return_value=None):
+            self.conclude([])
+        self.assertEqual(self.column("org/app#12"), "testes")
+
     def test_branch_issue_already_closed_is_not_partial(self):
         with patch.object(issueflow, "_issue_state", return_value="CLOSED"):
             self.conclude([])

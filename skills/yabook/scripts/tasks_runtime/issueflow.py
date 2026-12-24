@@ -478,11 +478,14 @@ _CLOSES = re.compile(r"(?i)\bcloses:?\s+#([1-9][0-9]*)\b")
 
 
 def _closing_refs(repo, number):
-    """(issues encerradas, sabe), em que `sabe` diz que o GitHub respondeu e o PR é da branch padrão."""
-    """Issues que o GitHub encerra com o PR. Fora da branch padrão, o merge não encerra nenhuma."""
+    """(issues encerradas, sabe), em que `sabe` diz que o GitHub respondeu e o PR é da branch padrão.
+
+    Fora da branch padrão, o merge não encerra nenhuma. Sem resposta do GitHub, as issues são None."""
     owner, name = repo.split("/")
     result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSING_ISSUES_QUERY,
-                       "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=%s" % number], timeout=20) or {}
+                       "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=%s" % number], timeout=20)
+    if result is None:
+        return None, False
     repository = (result.get("data") or {}).get("repository") or {}
     pull = repository.get("pullRequest") or {}
     if not pull or pull.get("baseRefName") != (repository.get("defaultBranchRef") or {}).get("name"):
@@ -533,6 +536,8 @@ def merged_pr(cwd, number):
     if info.get("state") != "MERGED":
         return None
     closed, known = _closing_refs(repo_of(cwd), info["number"])
+    if closed is None:  # pode ser entrega parcial: a conciliação decide quando a rede voltar
+        return None
     branch_ref = ref_from_branch(cwd, info.get("headRefName"))
     refs = _branch_first(closed, branch_ref)
     partial = bool(known and branch_ref and not closed and _issue_state(branch_ref) != "CLOSED")
@@ -564,7 +569,7 @@ def _register_partial(store, cfg, ref, pr):
 def opened_pr(store, cfg, url):
     """PR aberto: leva para validação o card de cada issue que ele vai encerrar, além do da branch."""
     if match := _PR_URL.fullmatch(url):
-        refs = _closing_refs(match[1], int(match[2]))[0]
+        refs = _closing_refs(match[1], int(match[2]))[0] or []
     elif match := _GITEA_PR_URL.fullmatch(url):
         info = gitea.request(match[1], f"/repos/{match[2]}/pulls/{match[3]}") or {}
         refs = [f"{match[1]}/{match[2]}/issues/{issue}" for line in _CLOSES_LINE.findall(info.get("body") or "")
