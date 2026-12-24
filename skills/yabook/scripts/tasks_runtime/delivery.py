@@ -100,15 +100,19 @@ def _own_commits(place, data):
 
 
 # Teste -----------------------------------------------------------------------
-def _stop(process):
-    """Encerra o teste e os processos que ele abriu."""
+def _kill(pid):
+    """Encerra o processo e os que ele abriu."""
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
     else:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            os.killpg(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+
+def _stop(process):
+    _kill(process.pid)
     process.wait()
 
 

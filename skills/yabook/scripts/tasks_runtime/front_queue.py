@@ -218,20 +218,21 @@ def give_back(tasks, name, ref, state, text, *, folder=".", message=None, origin
                 **(dict(conferencia=checked) if checked else {}))
 
 
-def assignment(store, name, machine=None):
-    """O que o desenvolvedor recebe numa sessão nova: a task atual e o resumo da frente, e nada das outras tasks."""
+def assignment(store, name, machine=None, task=None):
+    """O que o desenvolvedor recebe numa sessão nova: a task atual (ou `task`) e o resumo da frente, e nada das outras."""
     reading = _Reading(store, name)
     item, (ready, _) = reading.item, reading.queue()
     shown = [data for data in reading.cards if reading.role(data) != "arquivado"]
     result = dict(papel="desenvolvedor", frente=item["nome"], agente=item["desenvolvedor"], documentos=item["documentos"],
                   progresso="%d de %d" % (sum(reading.role(data) == "concluido" for data in shown), len(shown)),
                   atual=None, avisos=[])
-    if item["pausada"]:
+    chosen = reading.index.get(task)
+    if item["pausada"] and not chosen:
         result["avisos"].append("A fila está pausada; task frente retomar libera a próxima task.")
-    elif not ready:
+    elif not ready and not chosen:
         result["avisos"].append("Nenhuma task pronta na fila; task frente fila mostra o motivo de cada uma.")
     else:
-        data = ready[0]
+        data = chosen or ready[0]
         body = store.get(data["id"])["body"]
         answers = [dict(pergunta=entry["titulo"], resposta=entry["resposta"]) for entry in reading.index.values()
                    if entry.get("tipo") == "pergunta" and entry.get("sobre") == data["id"] and entry.get("resposta")]
