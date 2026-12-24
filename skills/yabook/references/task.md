@@ -110,9 +110,9 @@ Interprete o texto livre e passe campos estruturados.
 | --- | --- |
 | `task` | `summary`: ativas, tarefa ativa, prazos, perguntas e colunas |
 | `task show <id>` | `show`; inclui o complemento confidencial quando existe |
-| `task search <termo>` | `search [--tipo] [--coluna] [--projeto] [--nivel] [--pai] [--assunto] [--tipo-trabalho]`; `--projeto` inclui herdados |
+| `task search <termo>` | `search [--tipo] [--coluna] [--projeto] [--nivel] [--pai] [--assunto]`; `--projeto` inclui herdados |
 | `task review` | `review`: perguntas abertas, atrasadas, próximas, sem prazo, sem `size`, sem `descricao` e paradas |
-| `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --assunto --assunto-secundario --tipo-trabalho --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
+| `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --assunto --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
 | `task edit <id> <mudança>` | `edit <id> [campos] [--unset] [--append <registro>] [--revision]` |
 | `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `documento-geral`, `memorias` | sintaxe em [card](task/card.md) |
 | `task metricas` | sintaxe em [métricas](task/metricas.md) |
