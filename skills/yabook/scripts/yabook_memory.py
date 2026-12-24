@@ -165,6 +165,7 @@ def main():
         sub.add_parser(name, help=text).add_argument("ids", nargs="+")
     ev.add_argument("--k", type=int, default=3)
     ev.add_argument("--floor", type=int)
+    ev.add_argument("--limite", type=int, help="Registros com conteúdo por caso; 0 não limita (padrão: o do hook)")
     ev.add_argument("--autoridade", type=float, help="Peso do multiplicador de autoridade (0 = neutro; padrão da configuração)")
     ec = sub.add_parser("eval-compare", help="Compara duas saídas do eval: métricas por tipo e casos que mudaram")
     ec.add_argument("--antes", required=True)
@@ -211,6 +212,7 @@ def main():
         if not cases:
             raise ValueError("Sem casos: informe --cases ou aprove candidatos com casos-aprovar")
         result = usage.evaluate(vault, cases, args.k, usage.FLOOR if args.floor is None else args.floor,
+                                limit=usage.LIMIT if args.limite is None else args.limite,
                                 **_authority(vault, args.autoridade))
     elif args.command == "casos":
         from memory_runtime import cases as harvested

@@ -213,6 +213,17 @@ class HooksTest(unittest.TestCase):
             self.assertEqual(hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="1 - pode. 2 - pode")), {})
         self.assertEqual(retrieve.call_count, 1)  # confirmação não gera busca própria
 
+    def test_prompt_asks_for_the_limit_and_explains_the_titles(self):
+        hook.write_json(hook.config_path(), {"memory_root": self.tmp.name, "memory_floor": 4})
+        found = dict(knowledge=[{"id": "a1", "revision": 1}], others=[{"id": "b1", "revision": 1, "title": "Outro"}],
+                     topics=[], already_delivered=0, strength=9)
+        with patch("memory_runtime.retrieval.retrieve", return_value=found) as retrieve:
+            context = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="o checklist não chega no supervisor"))
+        self.assertEqual((retrieve.call_args.kwargs["limit"], retrieve.call_args.kwargs["floor"]), (2, 4))
+        self.assertIn("abra com show", context["hookSpecificOutput"]["additionalContext"])
+        row = json.loads((Path(self.tmp.name) / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((row["ids"], row["titulos"]), (["a1"], 1))  # título não conta como registro entregue
+
     def test_weak_clues_are_decided_by_strength_not_count(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         three = [{"id": "a%d" % n, "revision": 1} for n in range(3)]

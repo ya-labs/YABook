@@ -1331,3 +1331,8 @@ do título, que pode errar).
 - O hook só injeta quando a melhor correspondência atinge a nota mínima
   (`usage.FLOOR`) ou quando um assunto casa por apelido ou gatilho; abaixo disso,
   nada é injetado.
+- Por mensagem, o hook entrega no máximo dois registros com conteúdo; até quatro
+  dos seguintes vão em `others`, só com id e título, para abrir com `show`. Os
+  assuntos só aparecem quando nenhum registro casa. `memory_limit` e
+  `memory_floor`, na configuração, mudam o limite e a nota mínima; `memory_limit`
+  `0` entrega tudo o que couber. O `eval` usa o mesmo limite; `--limite` testa outro.
