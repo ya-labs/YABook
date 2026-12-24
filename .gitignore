@@ -2,10 +2,4 @@ __pycache__/
 *.py[cod]
 node_modules/
 .npm/
-tmp/context-telemetry-output.json
-tmp/context-dashboard-test/
-tmp/context-dashboard.json
-tmp/runtime-capture-test.json
-tmp/runtime-report-test.json
-tmp/runtime-report.generated*.json
 skills/yabook/tests/fluxos/resultados/

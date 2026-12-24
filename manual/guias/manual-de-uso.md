@@ -121,8 +121,6 @@ executa somente o que foi autorizado.
 
 - [Como usar linguagem natural](#como-usar-linguagem-natural)
 - [Como usar briefs](#como-usar-briefs)
-- [Como usar a telemetria de contexto](#como-usar-a-telemetria-de-contexto)
-- [Como usar o dashboard de contexto](#como-usar-o-dashboard-de-contexto)
 - [Como preparar um APK](#como-preparar-um-apk)
 - [Como revisar as alterações do agente](#como-revisar-as-alterações-do-agente)
 - [Como acompanhar uma sequência de etapas](#como-acompanhar-uma-sequência-de-etapas)
@@ -261,132 +259,6 @@ artefato textual de baixo custo. Depois de gerar um brief válido, rotas
 seguintes devem preferi-lo antes de reler issue, planejamento ou histórico
 extenso. A ampliação só acontece quando faltar evidência, houver conflito,
 risco ou mudança relevante no objetivo, no escopo ou no diff.
-
----
-
-### Como usar a telemetria de contexto
-
-A telemetria de contexto é um resumo técnico de uma execução da skill.
-
-Em português simples: ela pega uma execução que já aconteceu e transforma isso
-em um arquivo resumido com números úteis, como:
-
-- qual rota foi usada, por exemplo `dev` ou `plan`;
-- quantos comandos foram executados;
-- quanto texto foi retornado;
-- se houve ampliação de contexto;
-- se a skill precisou redescobrir coisas que já sabia.
-
-Ela existe para permitir análise e comparação sem expor conteúdo sensível.
-
-Ou seja: ela não exporta a conversa inteira, não exporta os arquivos lidos em
-detalhe e não inventa números que a execução real não mostrou.
-
-Antes de gerar a telemetria, você precisa ter um relatório da execução.
-
-Esse “relatório de runtime” é só um arquivo JSON com o que aconteceu naquela
-execução da skill. Pense nele como um extrato técnico da operação.
-
-Fluxo simples:
-
-1. você tem um relatório da execução;
-2. valida esse relatório para garantir que ele está correto;
-3. gera a telemetria a partir dele;
-4. usa essa telemetria para análise externa ou para alimentar o dashboard.
-
-Comandos principais:
-
-```text
-python skills/yabook/tests/check_context_runtime.py relatorio.json
-python skills/yabook/scripts/export_context_telemetry.py relatorio.json --config .yabook/context-telemetry.json
-```
-
-O primeiro comando confere se o relatório da execução está válido.
-
-O segundo comando transforma esse relatório em telemetria pronta para uso.
-
-Se quiser gravar o resultado em um arquivo:
-
-```text
-python skills/yabook/scripts/export_context_telemetry.py relatorio.json --config .yabook/context-telemetry.json --output skills/yabook/dashboard/context-telemetry.json
-```
-
-Esse terceiro formato faz a mesma exportação, mas já salva o resultado em um
-arquivo para você reutilizar depois, inclusive no dashboard.
-
-Importante:
-
-- a telemetria é opcional;
-- se ela estiver desligada, a execução principal continua normalmente;
-- se o envio externo falhar, isso não deve quebrar o fluxo principal.
-
----
-
-### Como usar o dashboard de contexto
-
-O dashboard de contexto é a tela visual que mostra esses dados de telemetria de
-um jeito fácil de entender.
-
-Em vez de abrir arquivos JSON na mão, você abre uma página e enxerga os dados
-organizados.
-
-Ele não mede nada sozinho. Ele só lê os arquivos de telemetria já gerados
-antes.
-
-Use o dashboard quando quiser:
-
-- comparar execuções como `dev`, `plan` e `check`;
-- perceber quando uma rota começou a ficar mais cara;
-- ver ampliações e redescobertas com mais clareza;
-- entender os números sem precisar ler JSON manualmente.
-
-Ele não é necessário quando:
-
-- você tem só um caso isolado e o JSON já responde a dúvida;
-- ainda está arrumando a geração da telemetria;
-- o objetivo é corrigir a coleta, não analisar o histórico.
-
-Fluxo prático:
-
-1. gere um ou mais arquivos de telemetria;
-2. transforme esses arquivos em um dataset do dashboard;
-3. abra um servidor local simples;
-4. visualize a página no navegador.
-
-Comandos:
-
-```text
-python skills/yabook/scripts/build_context_dashboard.py export-1.json export-2.json --output skills/yabook/dashboard/context-dashboard.json
-python -m http.server 4173
-```
-
-Depois abra:
-
-```text
-http://localhost:4173/skills/yabook/dashboard/
-```
-
-O painel mostra principalmente:
-
-- rotas e regressões: onde a execução piorou;
-- distribuição por classe: como as execuções se espalham entre `C0` e `C4`;
-- origem e confiabilidade: de onde veio cada indicador;
-- qualidade das métricas: o que é exato, aproximado ou indisponível;
-- métricas com ampliação: em quais pontos a skill precisou abrir mais contexto;
-- operações agregadas: resumo do uso de ferramentas.
-
-Limites importantes:
-
-- o dashboard é somente leitura;
-- ele não aceita relatório bruto de runtime como fonte principal;
-- métricas `unavailable` continuam sem valor inventado;
-- ele não substitui a validação local nem o contrato da exportação.
-
-Se quiser uma ajuda rápida sem abrir o manual, use:
-
-```text
-$yabook help dashboard
-```
 
 ---
 
@@ -581,7 +453,6 @@ Passe um comando ou família para receber explicação, sintaxe e exemplos:
 $yabook help plan
 $yabook help sync
 $yabook help issue classify
-$yabook help dashboard
 ```
 
 Também é possível descrever um objetivo:
@@ -595,14 +466,6 @@ $yabook help preparar uma release
 Nesse formato, a skill recomenda o menor fluxo, explica por que cada comando
 será usado e diferencia análise de execução. O help não carrega o repositório,
 não altera estado e não executa a sequência sugerida.
-
-Para `help dashboard`, a resposta esperada é:
-
-- o que é o dashboard;
-- quando ele vale a pena;
-- como gerar o dataset;
-- como abrir a página localmente;
-- quais são os limites do recurso.
 
 ---
 
@@ -817,102 +680,20 @@ O contexto vale apenas para a conversa atual.
 
 ---
 
-### Como gerar o relatório de runtime
+### Como validar um relatório de runtime
 
-Antes de falar de telemetria ou dashboard, o primeiro passo é gerar o relatório
-de runtime.
-
-Esse relatório é um arquivo JSON simples que resume como uma execução do YABook
-aconteceu na prática. Ele registra, por exemplo:
-
-- qual rota foi usada, como `dev`;
-- quantos arquivos foram consultados;
-- quantos comandos foram executados;
-- quanto texto voltou das ferramentas;
-- quantas rodadas a execução teve.
-
-Pense nele como um "recibo técnico" da execução. Ele não serve para o usuário
-final do produto. Ele serve para a equipe verificar se a skill está ficando
-mais econômica, previsível e honesta no uso de contexto.
-
-Fluxo simples:
-
-- executar o cenário que você quer observar;
-- montar o capture da execução;
-- gerar o relatório final;
-- validar o relatório;
-- só depois, se fizer sentido, exportar telemetria ou abrir o dashboard.
-
-Arquivos de referência:
-
-- `skills/yabook/tests/runtime-capture.example.json`: exemplo do capture mais simples;
-- `skills/yabook/tests/runtime-report.example.json`: exemplo do relatório final já pronto.
-
-Comando para gerar o relatório final:
+Esse relatório é um arquivo JSON que resume uma execução observada do YABook:
+rota, arquivos consultados, comandos, texto retornado e rodadas. Monte o seu a
+partir de `skills/yabook/tests/runtime-report.example.json` e valide:
 
 ```text
-python skills/yabook/scripts/build_context_runtime_report.py skills/yabook/tests/runtime-capture.example.json --output tmp/runtime-report.generated.json
+python skills/yabook/tests/check_context_runtime.py relatorio.json
 ```
 
-Esse comando pega um capture mais curto e monta o relatório completo para você.
-Ele também calcula métricas derivadas automaticamente e usa a classe correta do
-cenário quando isso não vier preenchido.
+O comando confere o formato e os limites definidos para a rota. Registre só o
+que foi observado; dado que o runtime não expõe fica como indisponível.
 
-Comando para validar o relatório gerado:
-
-```text
-python skills/yabook/tests/check_context_runtime.py tmp/runtime-report.generated.json
-```
-
-Esse comando confere se o relatório está no formato esperado e se ele respeita
-os limites definidos para aquela rota.
-
-Regra importante:
-
-- o relatório deve registrar só o que realmente foi observado;
-- não invente métricas para "parecer melhor";
-- quando o runtime não expuser um dado, como tokens reais por operação, marque
-  esse dado como indisponível em vez de fabricar um valor.
-
-### Como exportar a telemetria
-
-Depois que o relatório de runtime já estiver gerado e validado, você pode
-exportar uma versão sanitizada dele para uso externo.
-
-Comando:
-
-```text
-python skills/yabook/scripts/export_context_telemetry.py tmp/runtime-report.generated.json --config .yabook/context-telemetry.json
-```
-
-Esse comando lê o relatório validado e gera a telemetria externa no formato
-oficial da skill. Ele exporta só contagens, classes e agregados, sem enviar
-conteúdo sensível da execução.
-
-Se quiser salvar a saída em arquivo:
-
-```text
-python skills/yabook/scripts/export_context_telemetry.py tmp/runtime-report.generated.json --config .yabook/context-telemetry.json --output tmp/context-telemetry.json
-```
-
-Esse arquivo exportado é o que pode ser usado depois por leitura externa ou por
-um dashboard.
-
-### Como isso se conecta com o dashboard
-
-O dashboard não observa a execução diretamente.
-
-Ele apenas lê o arquivo exportado da telemetria e organiza os dados em uma
-visualização mais fácil de entender.
-
-Em resumo:
-
-```text
-execução observada
--> relatório de runtime
--> telemetria exportada
--> dashboard
-```
+---
 
 ### Como encadear comandos
 
