@@ -173,17 +173,27 @@ def build_parser():
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
     front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
-                                        "sem-plano", "excluir"])
+                                       "sem-plano", "excluir", "fila", "pausar", "retomar", "caixa", "devolver"])
     front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono")
-    front.add_argument("card", nargs="?", help="incluir e retirar: @n do card")
+    front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card")
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
     front.add_argument("--agente", help="definir: $n do agente dono")
+    front.add_argument("--desenvolvedor", help="definir: liga o segundo papel, com $n ou novo; - volta a um agente só")
+    front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
+    front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
+    front.add_argument("--texto", help="devolver: resumo da entrega, pergunta ou motivo")
     front.add_argument("--assunto", help="definir: assunto dos cards da frente; escrever: pasta da frente no Docs")
     front.add_argument("--documento", action="append", help="definir: página do Docs que o chat novo lê, repetível")
     front.add_argument("--plano", metavar="ARQUIVO", help="definir: JSON do plano fechado; substitui os cards do anterior")
     front.add_argument("--conversa", help="escrever: id da conversa do planejamento; padrão, esta")
     front.add_argument("--desde", help="escrever: início do planejamento, em São Paulo (21:53, 21/12 21:53 ou 2026-12-21 21:53)")
     front.add_argument("--ate", help="escrever: fim do planejamento; padrão, o fim da conversa")
+    substep = sub.add_parser("subetapa", help="Subetapas do card, com o estado de cada uma")
+    substep.add_argument("id")
+    substep.add_argument("acao", choices=["incluir", "marcar", "excluir"])
+    substep.add_argument("--titulo", action="append", help="incluir: título da subetapa, repetível")
+    substep.add_argument("--numero", type=int, help="marcar e excluir: número da subetapa")
+    substep.add_argument("--estado", choices=["pendente", "andamento", "feita"], help="marcar: estado novo")
     resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa, "
                                             "ou da frente de um agente com $n")
     resume.add_argument("id")
@@ -467,9 +477,9 @@ def subject_command(args, store, cfg, tasks):
 
 def resume_agent(data, store, cfg):
     """Agente dono de frente retoma pelo plano; os outros, pela frente e pelas rodadas."""
-    from tasks_runtime import agents, fronts
-    front = fronts.of_agent(store, data)
-    return fronts.resume(store, front["nome"], cfg.get("machine")) if front else agents.resume(store, agents.reference(data))
+    from tasks_runtime import agents, front_queue, fronts
+    front, ref = fronts.of_agent(store, data), agents.reference(data)
+    return front_queue.view(store, front["nome"], cfg.get("machine"), ref) if front else agents.resume(store, ref)
 
 
 def assume_agent(number, origin, store, cfg, tasks):
@@ -483,9 +493,14 @@ def assume_agent(number, origin, store, cfg, tasks):
             state = json.loads(session.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             state = {}
-        state["agente_id"] = data["numero"]
+        state.update(agente_id=data["numero"], agente_ref=agents.reference(data))
         active = (resumed.get("atual") or {}).get("id") or data.get("frente")
-        if active and store.exists(active) and not state.get("ativa"):
+        if resumed.get("papel") == "coordenador":
+            active = None  # o card atual é do desenvolvedor; as rodadas daqui não são dele
+        elif resumed.get("papel"):
+            active = (resumed["atual"] or {}).get("id")  # sem fila, não volta a uma task antiga
+        # O desenvolvedor troca de task a cada `continuar`; manter a anterior poria as rodadas no card errado.
+        if active and store.exists(active) and (resumed.get("papel") or not state.get("ativa")):
             state["ativa"] = active
         session.parent.mkdir(parents=True, exist_ok=True)
         session.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
@@ -552,14 +567,16 @@ def agent_command(args, store, cfg, tasks):
 
 def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
-    from tasks_runtime import agents, fronts
-    allowed = dict(incluir=("posicao",), definir=("agente", "assunto", "documento", "plano"),
+    from tasks_runtime import agents, front_queue, fronts
+    allowed = dict(incluir=("posicao",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano"),
+                   continuar=("papel",), devolver=("estado", "texto"),
                    escrever=("assunto", "conversa", "desde", "ate"))
-    extra = [key for key in ("posicao", "agente", "assunto", "documento", "plano", "conversa", "desde", "ate")
+    extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "assunto", "documento", "plano",
+                             "conversa", "desde", "ate")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0], args.acao))
-    if bool(args.card) != (args.acao in ("incluir", "retirar")):
+    if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver")):
         raise ValueError("Informe a frente e o card" if not args.card else "frente %s não recebe card" % args.acao)
     if args.acao == "list":
         return dict(frentes=fronts.listing(store))
@@ -570,22 +587,33 @@ def front_command(args, store, cfg, tasks):
                 plan = json.loads(Path(args.plano).expanduser().read_text(encoding="utf-8-sig"))
             except (OSError, ValueError) as error:
                 raise ValueError("Não foi possível ler o plano: %s" % error) from None
-        result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan)
+        result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan,
+                               developer=args.desenvolvedor, machine=cfg.get("machine"))
     elif not args.nome:
         raise ValueError("Informe o nome da frente")
     elif args.acao == "mostrar":
-        return fronts.resume(store, args.nome, cfg.get("machine"))
+        return front_queue.view(store, args.nome, cfg.get("machine"))
+    elif args.acao == "fila":
+        return front_queue.queue(store, args.nome)
+    elif args.acao == "caixa":
+        return front_queue.inbox(store, args.nome)
     elif args.acao == "sem-plano":
         return dict(cards=fronts.without_plan(store, args.nome))
     elif args.acao == "continuar":
         front = fronts.find(store, args.nome)
         if not front["agente"]:
             raise ValueError("A frente %s não tem agente; informe com task frente definir --agente" % front["nome"])
+        if args.papel and not front["desenvolvedor"]:
+            raise ValueError("A frente %s tem um agente só; ligue o outro com task frente definir --desenvolvedor" % front["nome"])
+        owner = front["agente"]
+        if front["desenvolvedor"] and (args.papel == "desenvolvedor" or not args.papel and args.nome.startswith("$")
+                                       and agents.reference(agents.get(store, args.nome)) == front["desenvolvedor"]):
+            owner = front["desenvolvedor"]
         origin = agents.caller(store)
         if origin.get("conversa"):
-            return assume_agent(front["agente"], origin, store, cfg, tasks)["retomar"]
-        result = fronts.resume(store, args.nome, cfg.get("machine"))
-        result["avisos"].append("Conversa não identificada: rode task agente vincular '%s' para assumir o número." % front["agente"])
+            return assume_agent(owner, origin, store, cfg, tasks)["retomar"]
+        result = front_queue.view(store, front["nome"], cfg.get("machine"), owner)
+        result["avisos"].append("Conversa não identificada: rode task agente vincular '%s' para assumir o número." % owner)
         return result
     elif args.acao == "escrever":
         from tasks_runtime import front_plan
@@ -595,6 +623,10 @@ def front_command(args, store, cfg, tasks):
         result = fronts.include(store, args.nome, args.card, args.posicao)
     elif args.acao == "retirar":
         result = fronts.withdraw(tasks, args.nome, args.card)
+    elif args.acao in ("pausar", "retomar"):
+        result = fronts.pause(store, args.nome, args.acao == "pausar")
+    elif args.acao == "devolver":
+        result = front_queue.give_back(tasks, args.nome, args.card, args.estado, args.texto)
     else:
         result = fronts.delete(store, args.nome)
     tasks._event("frente_" + args.acao, alvo=result.get("nome") or result.get("excluida"))
@@ -645,6 +677,9 @@ def run(args):
     for key in ("depende_de", "remover_dependencia"):
         if hasattr(args, key):
             setattr(args, key, [store.resolve(ref) for ref in getattr(args, key)])
+    if args.command == "subetapa":
+        from tasks_runtime import substeps
+        return substeps.change(tasks, args.id, args.acao, titles=args.titulo or (), number=args.numero, state=args.estado)
     if args.command == "numerar":
         return dict(numeradas=store.number_all(args.corrigir, cfg))
     state = store.root / "local" / "ativa.json"
@@ -1019,7 +1054,7 @@ def main(argv=None):
         print(json.dumps(payload, ensure_ascii=False))
         return 1
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
-              "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar"}
+              "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar", "subetapa"}
     previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
@@ -1027,7 +1062,7 @@ def main(argv=None):
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
-    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever"})
+    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule

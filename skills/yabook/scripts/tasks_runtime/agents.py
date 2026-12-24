@@ -164,6 +164,11 @@ def create(store, provider, machine, conversation, front, when=None):
     return save(store, data)
 
 
+def reserve(store, machine):
+    """Número sem conversa: o papel existe antes de o primeiro chat assumi-lo."""
+    return save(store, dict(create(store, None, machine, None, None), chats=[]))
+
+
 def touch(store, data, provider, conversation, task, when=None):
     """Atualiza o último uso do chat e a lista de tarefas recentes."""
     stamp = _now(when)
