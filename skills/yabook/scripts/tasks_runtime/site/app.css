@@ -2147,3 +2147,41 @@ button.metrica-nome { text-align: left; }
 @media (max-width: 900px) {
   .plano-lista ol { grid-template-rows: none; grid-auto-flow: row; max-height: 34vh; overflow: auto; }
 }
+
+/* Fila de trabalhos que rodam sozinhos. */
+:root[data-visao="fila"] .barra-filtro:not(.editando) { display: none; }
+.fila-botoes:empty { display: none; }
+.fila { display: grid; gap: var(--esp-4); max-width: 1100px; }
+.fila-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--esp-3); margin-bottom: var(--esp-4); }
+.fila-estado { flex: 1 1 260px; min-width: 0; }
+.fila-estado strong { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.fila-sem-sinal .icone { color: rgb(var(--c-orange)); }
+.fila small { display: block; color: var(--texto-2); font-size: 12px; overflow-wrap: anywhere; }
+/* A cor do selo sobre o próprio fundo fica abaixo de 4,5 no amarelo claro. */
+.fila .selo { color: light-dark(color-mix(in srgb, currentColor 72%, #000), currentColor); }
+.fila-botoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.fila .botao[aria-disabled="true"] { opacity: .6; cursor: default; }
+.fila-numeros { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: var(--esp-4); }
+.fila-usos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fila-numero { min-width: 0; padding: 12px 14px; border: 1px solid var(--borda-suave); border-radius: 10px; background: var(--bg-card); }
+.fila-numero > span, .fila-numero > label { display: block; color: var(--texto-2); font-size: 12px; }
+.fila-numero > strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.fila-vagas { display: flex; gap: 8px; margin: 6px 0; }
+.fila-vagas input { width: 84px; min-width: 0; padding: 5px 10px; border: 1px solid var(--borda); border-radius: 8px; background: var(--bg); color: var(--texto); }
+.fila .caixa h2 { margin: 0; font-size: 14px; }
+.fila .caixa ul { margin: 0; padding: 0; list-style: none; }
+.fila .caixa > .vazio { margin: 0; padding: 14px 16px; }
+.fila .caixa > summary { display: flex; align-items: center; gap: 8px; padding: 13px 16px; border: 0; cursor: pointer; }
+.fila .caixa > summary::before { content: "▸"; color: var(--texto-2); }
+.fila .caixa[open] > summary::before { content: "▾"; }
+.fila .caixa > summary .contador { margin-left: auto; }
+.fila-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 11px 16px; border-top: 1px solid var(--borda-suave); }
+.fila section.caixa .fila-linha:first-child { border-top: 0; }
+.fila-nome { flex: 1 1 280px; min-width: 0; }
+.fila-titulo { display: flex; gap: 8px; font-size: 14px; }
+.fila-titulo span { min-width: 0; overflow-wrap: anywhere; }
+.fila .fila-pedido { color: var(--texto); font-weight: 600; }
+.fila .fila-pedido.cumprido { color: rgb(var(--c-green)); }
+.fila .fila-pedido.recusado { color: rgb(var(--c-red)); }
+.fila-conversa .chat-mensagens { overflow: visible; padding: 0; }
+@media (max-width: 900px) { .fila-numeros { grid-template-columns: 1fr; } }

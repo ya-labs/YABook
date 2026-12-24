@@ -78,6 +78,28 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               {"tipo": "pergunta", "maquina": "outra"}])
         self.assertEqual(result, [["casa", "trabalho"], "casa", ""])
 
+    def test_queue_buttons_requests_and_board_filter(self):
+        result = self.evaluate("""
+            const jobs = [["a", "rodando", "@7"], ["b", "parado"], ["c", "agendado", "card-c"], ["d", "agendado"], ["e", "segurado"], ["f", "falhou"]]
+              .map(([id, situacao, card]) => ({id, situacao, card}));
+            app.fila = {data: {programa: "ligado", trabalhos: jobs}};
+            const request = (situacao, extra) => ({acao: "parar", situacao, ...extra});
+            [jobs.map(job => queueActions(job, jobs)),
+             ["*", "rodando", "agendado", "falhou", ""].map(value => tasks.filter(t => inQueueFilter(t, value)).map(t => t.id)),
+             [queueRequestText(request("enviado"), "ligado"), queueRequestText(request("enviado"), "desligado"),
+              queueRequestText(request("recebido"), "ligado"), queueRequestText(request("recusado", {detalhe: "já terminou"}), "ligado")],
+             [request("enviado"), request("recebido"), request("cumprido"), request("recusado"), null].map(queueWaiting),
+             ["desligado", "sem sinal", "ligado"].map(programa => queueProgramText({programa, modo: "ligada", gravada: null}))]
+        """, [dict(id="card-a", numero=7), dict(id="card-c", numero=8), dict(id="fora", numero=9)])
+        self.assertEqual(result[0], [["parar"], ["continuar"], ["rodar agora", "segurar"], ["rodar agora", "subir", "segurar"], ["soltar"], []])
+        self.assertEqual(result[1], [["card-a", "card-c"], ["card-a"], ["card-c"], [], ["card-a", "card-c", "fora"]])
+        self.assertEqual(result[2], ["Parar: enviado, o programa ainda não leu", "Parar: enviado, mas o programa está desligado e só lê quando voltar",
+                                     "Parar: recebido, ainda não cumprido", "Parar: recusado: já terminou"])
+        self.assertEqual(result[3], [True, True, False, False, False])
+        self.assertTrue(result[4][0].startswith("Programa desligado"))
+        self.assertTrue(result[4][1].startswith("Sem sinal"))
+        self.assertEqual(result[4][2], "Ligada")
+
     def test_only_calls_filters_the_board_by_own_demand(self):
         tasks = [
             dict(id="projeto", tipo="projeto", nivel="epico", projeto="6549"),
@@ -259,8 +281,8 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
         self.assertEqual(self.evaluate("ORDER", []),
-                         ["quadro", "agentes", "conversas", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas", "materiais"])
-        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None])
+                         ["quadro", "agentes", "conversas", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas", "materiais", "fila"])
+        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None, None])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
