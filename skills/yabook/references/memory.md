@@ -197,10 +197,6 @@ Sem ID, `do memory` exige uma única proposta pendente inequívoca. Mudança da
 base invalida a proposta. O journal local permite concluir uma escrita
 interrompida com `recover`; não remova o journal para esconder falhas.
 
-Gravação automática (desligada por padrão): `python3 scripts/yabook_gravacao.py ver`,
-`ligar [--limite N] [--agente claude|codex|conversa] [--modelo M]`, `desligar` e
-`apagar <id>... [--motivo M]`. `ligar` só a pedido da pessoa.
-
 ## Fontes conectadas
 
 `memory source add` apresenta URL, ID, escopos incluídos/excluídos, branch,

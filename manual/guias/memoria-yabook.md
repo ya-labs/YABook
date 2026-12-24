@@ -64,38 +64,8 @@ modo operacional `auto`, nem autoriza Git do projeto ou migração nativa.
 
 Cada checkpoint publica um lote, com uma transação e um commit/push em base Git;
 não há publicação a cada mensagem. O próprio agente processa o checkpoint.
-O hook solicita a avaliação uma vez e evita repetição no encerramento.
-
-## Gravação automática das conversas paradas
-
-Vem **desligada**. Ligada, ao abrir uma conversa o YABook lê em segundo plano as
-que estão sem mensagem nova há uma hora e grava as lições. A conversa nova não espera.
-
-Peça ao agente ou rode `python3 skills/yabook/scripts/yabook_gravacao.py`:
-
-| Comando | O que faz |
-| --- | --- |
-| `ligar` | Liga nesta máquina, só para conversas a partir de agora. `--limite` muda o gasto por dia; `--agente` e `--modelo` escolhem quem lê |
-| `ver` | Mostra gasto do dia, motivo da última parada e cada registro, com a origem |
-| `apagar <id>` | Tira o registro da memória. `--motivo`: `indevida`, `errada`, `vencida` ou `repetida` |
-| `desligar` | Para a leitura e mantém o que já foi gravado |
-
-- **Quem lê:** o agente em que a conversa aconteceu, Claude ou Codex, com o seu
-  próprio acesso. Com `--agente`, as conversas dos dois vão para o escolhido.
-- **Limite:** 200 mil tokens por dia, somando entrada, cache e saída. A rodada para
-  antes da conversa que passaria do limite e continua no dia seguinte. A conta é
-  estimada antes da chamada e corrigida depois.
-- **Senhas:** o programa tira senhas, chaves e acessos reconhecidos antes de enviar
-  o texto e recusa a lição que ainda tenha algum. O filtro reconhece formatos e
-  frases comuns, e não garante todo caso possível.
-- **O que entra:** até cinco lições por conversa, cada uma com um trecho conferido na
-  fala da pessoa. Repetida não entra. Lição de projeto exige projeto configurado.
-- **O que fica de fora:** execuções automáticas, subagentes e a conversa aberta.
-  Conversa retomada tem só a parte nova lida.
-- **Ao apagar:** o registro sai da memória e das buscas, mas o texto continua no
-  histórico da base, como em qualquer exclusão.
-- **Requisito:** política `learning.mode: automatic`. Só no plugin `yabook`; o
-  `yabook-memoria` não tem a gravação automática.
+Não há trabalhador independente em segundo plano nesta versão: o hook solicita
+a avaliação uma vez e evita repetição no encerramento.
 
 ## Organização: tipos e níveis de recuperação
 

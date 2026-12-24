@@ -6,7 +6,7 @@ from .core import digest, project_scope, read_json, write_json
 from .gitstore import apply_and_publish, clean, git, pending_automatic
 
 
-TRIGGERS = ("agent", "issue", "dev", "pr", "hook", "user", "retrieval", "error", "gravacao")
+TRIGGERS = ("agent", "issue", "dev", "pr", "hook", "user", "retrieval", "error")
 SEARCH_TERMS = ("triggers", "aliases", "keywords")
 SUBJECT_FIELDS = ("title",) + SEARCH_TERMS
 # Parcela de termos em comum (Jaccard) a partir da qual o registro novo repete um existente. Numa base
