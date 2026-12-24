@@ -8,8 +8,10 @@ def entries(root):
 
 
 def related(task, records):
+    """`proposital`: vínculo feito pela pessoa ou por comando, e não pelo uso ao fim da resposta (#877)."""
+    chosen = task.get("memorias_proposito", [])
     return [{"id": identifier, "titulo": records.get(identifier, {}).get("title", identifier),
-             "disponivel": identifier in records}
+             "disponivel": identifier in records, "proposital": identifier in chosen}
             for identifier in task.get("memorias", [])]
 
 
@@ -38,7 +40,8 @@ def map_links(config_path):
     return {}
 
 
-def update(store, root, task, memory, action, revision):
+def update(store, root, task, memory, action, revision, deliberate=True):
+    """deliberate: falso só no vínculo que o hook faz pelo uso; ele não desfaz a marca de um vínculo de propósito."""
     if action not in ("vincular", "desvincular") or not isinstance(memory, str) or not revision:
         raise ValueError("Informe ação, ID da memória e revisão da tarefa")
     if action == "vincular" and (not root or memory not in entries(root)):
@@ -47,9 +50,14 @@ def update(store, root, task, memory, action, revision):
     if current["data"]["tipo"] == "pergunta":
         raise ValueError("Vínculos são destinados a cards de tarefas")
     ids = set(current["data"].get("memorias", []))
+    chosen = ids.intersection(current["data"].get("memorias_proposito", []))
     if action == "vincular":
         ids.add(memory)
+        if deliberate:
+            chosen.add(memory)
     else:
         ids.discard(memory)
-    return Tasks(store, origem="quadro").edit(current["data"]["id"], {"memorias": sorted(ids)},
+        chosen.discard(memory)
+    return Tasks(store, origem="quadro").edit(current["data"]["id"],
+                                              {"memorias": sorted(ids), "memorias_proposito": sorted(chosen)},
                                               expected_revision=revision)

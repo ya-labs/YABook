@@ -91,7 +91,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/memorias", body, headers)[0], 200)
         self.assertEqual(self.request("POST", "/api/memorias", body, headers)[0], 409)
         detail = self.get_json(path)[1]
-        self.assertEqual(detail["memorias"], [dict(id="M1", titulo="Memória de teste", disponivel=True)])
+        self.assertEqual(detail["memorias"], [dict(id="M1", titulo="Memória de teste", disponivel=True, proposital=True)])
         status, data = self.get_json("/api/map")
         self.assertEqual(status, 200)
         memory = next(node for node in data["nodes"] if node["id"] == "own:M1")
