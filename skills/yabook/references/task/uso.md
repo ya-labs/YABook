@@ -2,23 +2,26 @@
 
 Ao fim de cada resposta, o hook soma os tokens novos da conversa e dos subagentes
 na conta conectada, corrige pela leitura real e avisa pelo sistema do computador.
+A cada 15 minutos de uso, ou 5 perto de um limite, ele pede a leitura real ao Claude Code.
 Só informa: não bloqueia nem troca de conta. **Não confira o uso a cada mensagem**;
 consulte quando a pessoa perguntar ou ao planejar.
 
 | Pedido | Serviço |
 | --- | --- |
 | ver uso, renovação, meta do dia e conta a usar | `uso` |
+| ler agora o valor real da conta conectada | `uso atualizar` |
 | nomear a conta conectada, uma vez | `uso conta --conta <nome> [--primeiro ou --reserva]` |
 | nomear outra conta já vista | `uso conta --conta <nome> --id <item de sem_nome>` |
 | registrar leitura real ou renovação | `uso leitura --conta <nome> [--usado <%>] --renova "AAAA-MM-DD HH:MM" [--usado-5h <%> --renova-5h "AAAA-MM-DD HH:MM"]` |
 | calibrar pelo histórico, uma vez | `uso calibrar` (só onde há o aplicativo desktop) |
-| medir o erro da estimativa | `uso erro [--dias 7]` |
+| medir o erro da estimativa e a idade da leitura nos avisos | `uso erro [--dias 7]` |
 
 - **Ordem:** contas `primeiro` vão até 100%; a `reserva` (padrão: Claude pessoal)
   tem meta do dia e avisos em 75% e 90%. A troca depende só do limite.
-- **Leitura real:** vem sozinha do histórico do aplicativo desktop e da recusa por
-  limite. Onde não há aplicativo, como no VS Code, registre a que a pessoa informar
-  ou a de `get_usage`, sempre na conta conectada. Nunca estime uma leitura.
+- **Leitura real:** vem do comando `/usage` do Claude Code, que não gasta mensagem, e traz a
+  renovação. O histórico do aplicativo desktop e a recusa por limite completam. Ela vale só para a
+  conta do login desta máquina; em outra, registre a que a pessoa informar. Nunca estime uma leitura.
+- **Avisos:** limite e meta só avisam pela leitura real, nunca pela estimativa.
 - **Estados:** `real`, `estimado` ou `sem_dados`; nunca trate `sem_dados` como 0%.
   Renovação `aproximada` foi deduzida da queda do percentual: peça a hora certa.
 - **Fora do alcance:** uso em nuvem, celular ou em máquina sem o plugin só entra

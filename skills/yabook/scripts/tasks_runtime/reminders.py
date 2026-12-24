@@ -204,6 +204,11 @@ def for_board(root, machine, now=None):
     return [item for item in _on_board(root, machine) if is_due(item, now)]
 
 
+def dated(root, machine):
+    """Lembretes com data deste quadro, inclusive os que ainda não chegaram: as reuniões e os avisos da tela Semana."""
+    return [item for item in _on_board(root, machine) if item.get("data") and not other_machine(item, machine)]
+
+
 def other_machine(item, machine):
     """Destinado a agente de outra máquina (`$n@máquina`): o quadro daqui lista, mas não avisa (#858)."""
     kind, value = item["destino"]["tipo"], item["destino"]["valor"]

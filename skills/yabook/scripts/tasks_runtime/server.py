@@ -210,12 +210,12 @@ class Board:
         monday = date - datetime.timedelta(days=date.weekday())
         return dict(inicio=monday.isoformat(), dias=self._activity(monday))
 
-    def _activity(self, first, count=7):
-        """Atividade capturada em `count` dias seguidos, a partir de `first`."""
+    def _activity(self, first):
+        """Atividade capturada em sete dias seguidos, a partir de `first`."""
         titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.list()}
         machine = self.store.config().get("ficha", {}).get("maquina")
         days = []
-        for offset in range(count):
+        for offset in range(7):
             current = (first + datetime.timedelta(days=offset)).isoformat()
             windows, manual, _, intervals = sheet.window_records(self.store.root, current, machine)
             captured, informed, hours, timed = sheet.activity_totals(windows, manual, intervals)
@@ -228,10 +228,10 @@ class Board:
         return days
 
     def plan(self, day=None):
-        """Aba Planejamento da Semana (#927): contas, limites, o dia `day` (sem ele, hoje) e os sete seguintes."""
+        """Aba Limites da Semana (#965): contas, o próximo card de cada plano, o dia `day` (sem ele, hoje) e os sete seguintes."""
         from . import plan
-        first = datetime.date.fromisoformat(day) if day else today()
-        return plan.week(self.store, self._activity(first, 8), today().isoformat())
+        current = today().isoformat()
+        return plan.week(self.store, datetime.date.fromisoformat(day or current).isoformat(), current, self.cfg.get("machine"))
 
     def history(self, limit=200):
         entries = events.read_all(self.store.root, months=2)
@@ -288,9 +288,10 @@ class Board:
         try:
             result["issues"] = issue_cost.by_issue(self.store, days)
             result["fluxo"] = flow.summarize(self.store, days, result["comandos"]["bypass"])
+            result["planos"] = fronts.delivered(self.store, days)
             result["retro"] = reviews.trigger(self.store, self.cfg)
         except (OSError, ValueError):
-            result["issues"] = result["fluxo"] = result["retro"] = None
+            result["issues"] = result["fluxo"] = result["planos"] = result["retro"] = None
         return dict(result, periodo=days, maquina=machine or "", maquinas_disponiveis=machines)
 
     # Exportação -------------------------------------------------------------
