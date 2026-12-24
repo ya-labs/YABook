@@ -41,6 +41,16 @@ class GoTest(unittest.TestCase):
                 os.environ, {"CODEX_HOME": r"C:\Users\agent\.codex", "CLAUDECODE": "1"}):
             self.assertEqual(hook.host(), "claude")
 
+    def test_merge_in_another_repository_is_not_read_as_a_local_pr(self):
+        from tasks_runtime import capture
+        for command in ("gh pr merge 12 --squash -R outro/repo", "gh pr merge https://github.com/outro/repo/pull/12"):
+            with self.subTest(command), patch.object(hook, "config", return_value=dict(tasks=dict(dir="x"))), \
+                    patch.object(capture, "open_store", return_value=(object(), {})), \
+                    patch.object(hook, "spawn_background") as spawn:
+                hook.tasks_issue_flow(dict(self.event, tool_name="Bash", tool_input=dict(command=command)), "s1")
+            for call in spawn.call_args_list:  # ou não consulta, ou consulta o repositório certo
+                self.assertIn("outro/repo", " ".join(map(str, call.args[0])))
+
     def test_next_step_is_the_last_one_in_the_answer(self):
         text = "Feito.\n\n**Próxima etapa:** antiga\n\nMais texto.\n\n**Próxima etapa:** `do dev ship 605`\n"
         self.assertEqual(hook.next_step(text), "`do dev ship 605`")

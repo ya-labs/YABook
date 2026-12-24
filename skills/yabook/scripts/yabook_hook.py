@@ -738,6 +738,15 @@ PR_URL = re.compile(r"https?://[^/\s]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls?/\d
 AUTO_MERGE_WAIT = 1800  # segundos que o segundo plano espera os checks de um `gh pr merge --auto`
 
 
+def other_repository(command, merge, cwd):
+    """`gh pr merge` com -R, --repo ou URL de outro repositório: o número não é de um PR da pasta atual."""
+    from tasks_runtime.issueflow import repo_of
+    arguments = re.match(r"[^;&|\n]*", command[merge.start():]).group(0)
+    named = (re.search(r"https?://[^/\s]+/([\w.-]+/[\w.-]+)/pull/", arguments)
+             or re.search(r"\s(?:-R|--repo)[\s=]*[\"']?(?:[\w.-]+/)?([\w.-]+/[\w.-]+)", arguments))
+    return bool(named and arguments.startswith("gh") and named.group(1).lower() != (repo_of(cwd) or "").lower())
+
+
 def shell_path(value, base=None, windows=None):
     """Caminho de comando shell como pasta local; no Windows converte `/c/...` do Git Bash para `C:/...`."""
     value = os.path.expanduser(value.strip("\"'"))
@@ -1027,8 +1036,8 @@ def tasks_issue_flow(event, session):
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
                                   "--tasks-source", "hook_issue_create"])
         merge = PR_MERGE.search(command)
-        if merge:  # consulta o GitHub em segundo plano: o turno não espera a rede
-            cwd = folder_of(PR_MERGE)
+        if merge and not other_repository(command, merge, folder_of(PR_MERGE)):
+            cwd = folder_of(PR_MERGE)  # consulta o GitHub em segundo plano: o turno não espera a rede
             script = Path(__file__).with_name("yabook_tasks.py")
             spawn_background([sys.executable, str(script), "--config", str(config_path()), "issue", "--pr", merge.group(1),
                               "--repo-dir", cwd]
