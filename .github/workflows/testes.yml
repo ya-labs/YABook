@@ -69,6 +69,11 @@ jobs:
         name: Prova real no PR
         run: python3 .github/scripts/prova_real.py
 
+      # Ranking da memória alterado (#759): o PR traz a comparação do avaliador, só com números. O script decide se mudou.
+      - if: env.SCRIPTS == 'true'
+        name: Avaliação do ranking da memória
+        run: python3 .github/scripts/avaliacao_memoria.py
+
       # Pacote alterado sem versão nova não chega a quem já instalou (#760). Documentação e testes não contam.
       - if: env.CODIGO == 'true'
         name: Versão do pacote
