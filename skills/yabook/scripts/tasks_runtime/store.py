@@ -20,10 +20,11 @@ TIPOS = ("demanda", "projeto", "especificacao", "issue", "tarefa", "pergunta")
 MOTIVOS_CONCLUSAO = ("entregue", "repassada", "cancelada")
 PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
+TIPOS_TRABALHO = ("ideia", "feature", "correcao", "estudo")  # `tipo` já diz se o card é issue, demanda ou tarefa
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
-ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
+ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -379,6 +380,9 @@ class TaskStore:
     def validate(self, data):
         materials.validate(data)
         substeps.validate_card(data)
+        if "documentos" in data:
+            from . import doc_links  # só o card ligado ao Docs paga este import; o hook grava a cada mensagem
+            doc_links.validate(data["documentos"])
         if "contexto_epico_decisao" in data and (data.get("nivel") != "epico"
                                                  or type(data["contexto_epico_decisao"]) is not bool):
             raise ValueError("A decisão de contexto deve ser um valor booleano em um épico")
@@ -423,6 +427,11 @@ class TaskStore:
             raise ValueError("`prioridade` precisa ser inteiro de 1 (mais urgente) a 5")
         if "assunto" in data and (not isinstance(data["assunto"], str) or not _ID.fullmatch(data["assunto"])):
             raise ValueError("Assunto precisa ser o id de um assunto cadastrado")
+        others = data.get("assuntos_secundarios", [])
+        if not isinstance(others, list) or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in others):
+            raise ValueError("Assuntos secundários precisam ser uma lista de ids de assuntos cadastrados")
+        if "tipo_trabalho" in data and data["tipo_trabalho"] not in TIPOS_TRABALHO:
+            raise ValueError("Tipo de trabalho inválido: %r; use %s" % (data["tipo_trabalho"], ", ".join(TIPOS_TRABALHO)))
         if "indicador" in data:
             from .indicators import CATALOG, NONE
             if data["indicador"] not in (*CATALOG, NONE):

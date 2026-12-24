@@ -541,6 +541,20 @@ def publish_automatic(cfg):
         return "failed"
 
 
+def autosave(cfg, event):
+    """Gravação automática (#968), se a pessoa ligou: inicia a passada em segundo plano e devolve o aviso da anterior."""
+    options = cfg.get("gravacao")
+    if not isinstance(options, dict) or options.get("ligada") is not True or event.get("source") == "compact":
+        return None
+    try:
+        from memory_runtime.autosave import schedule, take_notice
+        notice = take_notice(cfg)
+        schedule(cfg, config_path(), event.get("session_id"))
+        return notice
+    except Exception:  # a gravação nunca impede a conversa
+        return None
+
+
 def apply_learning_queue():
     """Lotes enfileirados no sandbox são aplicados aqui, fora dele, pela mesma validação do learn."""
     if not config().get("memory_root"):
@@ -1406,6 +1420,8 @@ def run(event):
         text = METHOD
         text += "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
         sync_notice = tasks_capture("sync_notice")
+        if saved := autosave(cfg, event):
+            sync_notice = "\n".join(filter(None, (sync_notice, saved)))
         if sync_notice:
             text += "\n" + sync_notice
         tasks_text = tasks_capture("session_start", path.stem, event.get("source", "startup"))

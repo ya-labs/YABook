@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks
 from tasks_runtime import editing, saved_filters, server, subjects
+from tasks_runtime.batch import Capture
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 import test_tasks_site
@@ -125,6 +126,43 @@ class SubjectCardTest(unittest.TestCase):
         saved_filters.handle(self.store, dict(acao="salvar", filtro=dict(nome="Memória", filtros=dict(assunto="memoria", prioridade="1"))))
         self.assertEqual(saved_filters.listing(self.store)[0]["filtros"], dict(assunto="memoria", prioridade="1"))
 
+    def test_secondary_subjects_come_after_the_main_ones_and_are_not_inherited(self):
+        self.assertEqual(self.cli("edit", self.epic, "--assunto-secundario", "Memória", "--assunto-secundario", "plugin")[0], 0)
+        self.assertEqual(self.data(self.epic)["assuntos_secundarios"], ["memoria", "plugin"])
+        self.assertEqual(self.tasks.show(self.epic)["assuntos_secundarios"], [dict(id="memoria", nome="Memória")])  # sem o principal
+        found = [t["titulo"] for t in self.tasks.search(assunto="memória")["tarefas"]]
+        self.assertEqual(found, ["Memória separada", "Uso pela equipe"])
+        with self.assertRaisesRegex(ValueError, "Cadastrados"):
+            self.board(self.loose, assuntos_secundarios=["nada"])
+        self.board(self.loose, assuntos_secundarios=["memoria"])
+        self.assertEqual(self.titles("-"), ["Solta"])  # sem principal, continua achável dos dois jeitos
+        self.assertIn("Solta", self.titles("memória"))
+        self.assertEqual(subjects.delete(self.store, "Memória")["cards_afetados"], 3)
+        self.board(self.loose, assuntos_secundarios=None)
+        self.assertNotIn("assuntos_secundarios", self.data(self.loose))
+
+    def test_work_type_is_optional_and_searchable(self):
+        self.assertEqual(self.cli("edit", self.loose, "--tipo-trabalho", "Correção")[0], 0)
+        self.board(self.child, tipo_trabalho="ideia")
+        with self.assertRaisesRegex(ValueError, "tipo de trabalho"):
+            self.board(self.child, tipo_trabalho="outro")
+        with self.assertRaisesRegex(ValueError, "Tipo de trabalho"):
+            self.tasks.edit(self.child, dict(tipo_trabalho="outro"))
+        titles = lambda *argv: sorted(t["titulo"] for t in self.cli("search", "", *argv)[1]["tarefas"])
+        self.assertEqual(titles("--tipo-trabalho", "correcao"), ["Solta"])
+        self.assertEqual(titles("--tipo-trabalho", "ideia", "--assunto", "plugin"), ["Medir a busca"])
+        self.assertEqual(titles("--tipo-trabalho", "-"), ["Ajustar a busca", "Memória separada", "Uso pela equipe"])
+
+    def test_batch_accepts_subjects_and_work_type(self):
+        item = dict(tipo="tarefa", id=self.loose, assunto="Memória", assuntos_secundarios=["Plugin"], tipo_trabalho="Correção")
+        Capture(self.store, self.cfg).apply(dict(itens=[item]))
+        data = self.data(self.loose)
+        self.assertEqual((data["assunto"], data["assuntos_secundarios"], data["tipo_trabalho"]), ("memoria", ["plugin"], "correcao"))
+        with self.assertRaisesRegex(ValueError, "tipo_trabalho"):
+            Capture(self.store, self.cfg).plan(dict(itens=[dict(item, tipo_trabalho="outro")]))
+        with self.assertRaisesRegex(ValueError, "tipo_trabalho"):
+            Capture(self.store, self.cfg).plan(dict(itens=[dict(item, tipo_trabalho=["ideia"])]))
+
 
 SUBJECTS = [dict(id="memoria", nome="Memória"), dict(id="plugin", nome="Plugin")]
 TASKS = [dict(id="epico", numero=1, titulo="Equipe", nivel="epico", assunto="plugin"),
@@ -134,7 +172,8 @@ TASKS = [dict(id="epico", numero=1, titulo="Equipe", nivel="epico", assunto="plu
          dict(id="solta", numero=5, titulo="Solta"),
          dict(id="orfa", numero=6, titulo="Órfã", assunto="excluido")]
 SETUP = """
-    h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(9) });
+    h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(9),
+      setAttribute(name, value) { this.attrs[name] = value; }, addEventListener() {} });
     globalThis.matchMedia = () => ({ matches: false });
     const prefs = {};
     globalThis.localStorage = { getItem: key => prefs[key], setItem: (key, value) => { prefs[key] = value; } };
@@ -183,7 +222,7 @@ class SubjectSiteTest(unittest.TestCase):
     def test_card_shows_the_subject_and_only_open_cards_show_its_absence(self):
         tasks = TASKS + [dict(id="fechada", titulo="Fechada", papel="concluido"),
                          dict(id="fechada-com", titulo="Fechada com", papel="concluido", assunto="plugin")]
-        label = """Object.fromEntries(app.estado.tarefas.map(task => [task.id, find(card(task), "card-assunto")[0]?.attrs["aria-label"] || null]))"""
+        label = """Object.fromEntries(app.estado.tarefas.map(task => [task.id, find(card(task), "card-assunto")[0]?.attrs["aria-label"].split(" · ")[0] || null]))"""
         self.assertEqual(self.evaluate(label, tasks), {
             "epico": "Assunto: Plugin", "historia": "Assunto: Plugin, herdado de @1 Equipe", "propria": "Assunto: Memória",
             "neta": "Assunto: Memória, herdado de @3 Falha", "solta": "Sem assunto", "orfa": "Sem assunto",
@@ -201,6 +240,55 @@ class SubjectSiteTest(unittest.TestCase):
         """)
         self.assertEqual(result[0], ["Memória", "Memória", "Memória", "Memória", None, None])
         self.assertEqual(result[1:], [["Plugin", "Plugin", "Memória", "Memória", None, None], 0])
+
+    def test_click_on_the_card_filters_and_only_edit_mode_changes(self):
+        result = self.evaluate("""
+            let changed = 0;
+            render = () => {}; openSubjectMenu = () => { changed++; };
+            const badge = id => find(card(app.estado.tarefas.find(task => task.id === id)), "card-assunto")[0];
+            const click = id => { badge(id).attrs.onclick({ stopPropagation() {} }); return prefs["yabook.quadro.assunto"]; };
+            const clicks = [click("neta"), click("propria"), click("solta"), click("orfa")];
+            const panel = subjectBadge(app.estado.tarefas[0], app.estado.tarefas, "selo").tag;
+            const before = changed;
+            app.editando = true; click("neta");
+            const options = VIEWS.quadro.opcoes(app.estado).filter(Boolean).map(node => node.attrs?.["aria-label"]);
+            [clicks, panel, before, changed, options.includes("Assunto"), options.includes("Tipo de trabalho")]
+        """)
+        self.assertEqual(result, [["memoria", "", "-", ""], "span", 0, 1, False, True])
+
+    def test_filter_brings_secondary_after_main_and_combines_with_type(self):
+        tasks = [dict(id="outro", titulo="Outro", assunto="plugin", assuntos_secundarios=["memoria"], tipo_trabalho="feature"),
+                 dict(id="dela", titulo="Dela", assunto="memoria"),
+                 dict(id="ideia", titulo="Ideia", assunto="memoria", tipo_trabalho="ideia")]
+        result = self.evaluate("""
+            const original = card;
+            const others = find(original(app.estado.tarefas[0]), "secundario").map(node => node.attrs["aria-label"]);
+            let drawn;
+            card = task => drawn.push(task.id);
+            prefs["yabook.quadro.ordem"] = "manual";
+            const visible = (subject, type, search = "") => {
+              drawn = []; prefs["yabook.quadro.assunto"] = subject; prefs["yabook.quadro.tipoTrabalho"] = type; app.busca = search;
+              VIEWS.quadro.render(app.estado); return drawn;
+            };
+            [others, visible("", ""), visible("memoria", ""), visible("", "ideia"), visible("memoria", "feature"),
+              visible("", "-"), visible("", "", "ideia"), activeBoardFilters(app.estado).map(chip => chip.label),
+              (app.editando = true, visible("memoria", ""))]
+        """, tasks)
+        # Na ordem manual em edição, a coluna segue a posição gravada para o arraste não embaralhar.
+        self.assertEqual(result, [["Também mexe em: Memória · Filtrar"], ["outro", "dela", "ideia"], ["dela", "ideia", "outro"],
+                                  ["ideia"], ["outro"], ["dela"], ["ideia"], ["Busca: ideia"], ["outro", "dela", "ideia"]])
+
+    def test_card_brought_by_the_repository_of_the_epic_says_so(self):
+        tasks = [dict(id="epico", titulo="Equipe", nivel="epico", issue=["org/app#1", "ya-labs/YABook#1"]),
+                 dict(id="filha", titulo="Filha", pai="epico"), dict(id="propria", titulo="Própria", pai="epico", issue=["org/app#2"])]
+        result = self.evaluate("""
+            app.view = "quadro";
+            const inherited = () => app.estado.tarefas.map(task => find(card(task), "card-repositorio-herdado")[0]?.children[0] || null);
+            const none = inherited();
+            prefs["yabook.quadro.repositorio"] = "ya-labs/yabook";
+            [none, inherited()]
+        """, tasks)
+        self.assertEqual(result, [[None] * 3, [None, "YABook, pelo épico", None]])
 
 
 if __name__ == "__main__":
