@@ -22,7 +22,8 @@ Leia ao tratar do tema:
 - [assuntos](task/assuntos.md), [frentes](task/frentes.md): `task assunto`,
   `task frente`.
 - [épicos](task/epicos.md): no contexto de épicos e nos avisos do review.
-- [semana](task/semana.md), [uso](task/uso.md): `task plano`, `task uso`.
+- [semana](task/semana.md), [uso](task/uso.md), [rotinas](task/rotinas.md): `task plano`,
+  `uso`, `rotina`.
 - [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
   `task retomar` e `task agente`.
 
@@ -134,7 +135,7 @@ Interprete o texto livre e passe campos estruturados.
 | `task events` / `task analyze` | `events [--pending] [--limit]`; `analyze --id <evento> --resultado <texto>` |
 | `do task policy automatic\|manual` | `policy <modo>` |
 
-- Use `task start` na entrega ou no épico para trabalho geral. Veja [captura](task/captura.md).
+- Use `task start` na entrega ou no épico para trabalho geral.
 - Ao registrar decisão ou entrega, releia **Próximo passo**. Se o registro
   resolver a ação pendente, grave a próxima ação confirmada junto
   (`edit --append ... --proximo-passo ...` ou `answer --proximo-passo ...`).

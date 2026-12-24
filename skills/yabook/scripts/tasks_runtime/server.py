@@ -27,7 +27,7 @@ SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
 POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
-WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes")
+WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
@@ -442,6 +442,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
             if url.path == "/api/plano":
                 return self._send(HTTPStatus.OK, self.board.plan(query.get("data")))
+            if url.path == "/api/rotinas":
+                from . import routines
+                return self._send(HTTPStatus.OK, routines.week(self.board.store, self.board.cfg, query.get("data")))
+            if url.path == "/api/rotinas/documento":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import routines
+                name, data = routines.document(self.board.store, self.board.cfg, query.get("vez"))
+                return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
+                    "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
             if url.path == "/api/estimativa":
                 from . import calibration, estimate
                 result = estimate.compare(self.board.store)

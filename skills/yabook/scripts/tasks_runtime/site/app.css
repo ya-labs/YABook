@@ -2091,6 +2091,47 @@ button.metrica-nome { text-align: left; }
 .limite-numeros strong { display: block; color: var(--texto); font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .limite-hoje { text-align: right; }
 .leitura-antiga { color: rgb(var(--c-orange)); }
+/* Aba Rotinas (#926) */
+.rotinas h2 { margin: 0 0 var(--esp-2); font-size: 16px; }
+.rotinas > section { margin-bottom: 26px; }
+.rotinas ul, .rotina-detalhe ul { list-style: none; margin: 0; padding: 0; }
+.rotinas .vazio, .rotina-detalhe .vazio { margin: 0; padding: 0; text-align: left; font-size: 13px; }
+.rotina-nome.link { color: var(--texto); font-size: 14px; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
+.rotina-nome.link:hover { color: var(--link); }
+.rotina-hora { font-size: 15px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.rotina-tipo { justify-self: start; }
+.rotina-tipo[data-tipo="so"] { border: 1px dashed rgb(var(--c-yellow)); color: rgb(var(--c-yellow)); }
+.rotina-estado { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; white-space: nowrap; color: rgb(var(--c-blue)); }
+.rotina-estado b { display: inline-grid; place-items: center; flex: none; width: 19px; height: 19px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 11px; line-height: 1; }
+.rotina-estado[data-estado="rodou"] { color: rgb(var(--c-green)); }
+.rotina-estado[data-estado="falhou"], .rotina-estado[data-estado="sem_registro"], .rotina-atraso { color: rgb(var(--c-red)); }
+.rotinas-hoje > li { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto 120px; gap: 4px 16px; align-items: center; margin-bottom: 8px; padding: 12px 16px; border: 1px solid var(--borda); border-radius: 11px; background: var(--bg); }
+.rotinas-hoje > li > div, .rotinas-decidir li > div, .rotinas-semana li, .rotinas-faltam li { display: grid; gap: 4px; justify-items: start; min-width: 0; }
+.rotinas-hoje > li[data-estado="falhou"], .rotinas-hoje > li[data-estado="sem_registro"] { border-color: rgb(var(--c-red)); }
+.rotina-trouxe, .rotina-cards { font-size: 13px; overflow-wrap: anywhere; }
+.rotinas-nada { display: grid; gap: 3px; justify-items: start; margin: 0 0 8px; padding: 12px 16px; border: 1px solid var(--borda); border-radius: 11px; background: var(--bg); font-size: 14px; }
+.rotina-atraso { margin: 8px 0 0; font-size: 13px; }
+.rotinas-decidir { padding: 14px 16px; border-radius: 11px; background: color-mix(in srgb, rgb(var(--c-yellow)) 12%, var(--bg)); }
+.rotinas-decidir li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--borda-suave); font-size: 14px; }
+.rotinas-decidir .rotina-nome.link { font-size: 13px; font-weight: 600; }
+.rotinas-decidir .botao { flex: none; }
+.rotinas-semana .dia-card { min-height: 150px; }
+.rotinas-semana li { padding: 9px 0; border-top: 1px solid var(--borda-suave); }
+.rotinas-faltam { display: grid; grid-template-columns: 1fr 1fr; gap: var(--esp-3); }
+.rotinas-faltam > section { padding: 14px 16px; border: 1px solid var(--borda); border-radius: 11px; }
+.rotinas-faltam > section:last-child { border-style: dashed; }
+.rotinas-faltam h3 { margin: 0 0 4px; font-size: 14px; }
+.rotinas-faltam ul { margin-top: 8px; }
+.rotinas-faltam li { padding: 9px 0; border-top: 1px solid var(--borda-suave); }
+dialog.rotina-detalhe { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; padding: 18px 20px; border: 1px solid var(--borda); border-radius: 14px; background: var(--bg); color: var(--texto); font-size: 14px; }
+dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
+.rotina-detalhe header, .rotina-vez { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rotina-detalhe h2 { margin: 0; font-size: 18px; }
+.rotina-detalhe h3 { margin: 16px 0 4px; font-size: 14px; }
+.rotina-detalhe p { margin: 6px 0 0; }
+.rotina-detalhe li { display: grid; gap: 4px; justify-items: start; padding: 10px 0; border-top: 1px solid var(--borda-suave); overflow-wrap: anywhere; }
+.rotina-vez { width: 100%; }
+@media (max-width: 760px) { .rotinas-faltam, .rotinas-hoje > li { grid-template-columns: 1fr; } .rotinas-semana .dia-card { min-height: 0; } }
 .pegar-agora { margin: var(--esp-4) 0; }
 .pegar-agora h2 { margin: 0 0 var(--esp-2); font-size: 14px; }
 .pegar-agora ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
