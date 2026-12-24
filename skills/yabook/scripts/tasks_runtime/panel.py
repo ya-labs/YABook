@@ -342,6 +342,10 @@ def render(panel):
         lines += ["", "**Issues entregues**"] + issue_lines(panel["issues"])
     if panel.get("fluxo"):
         lines += ["", "**Aderência ao fluxo**"] + flow_lines(panel["fluxo"])
+    if panel.get("planos"):
+        done = panel["planos"]
+        lines += ["", "**Planos das frentes**",
+                  f"- Cards concluídos: {done['do_plano']} do plano e {done['fora_do_plano']} fora do plano."]
     if panel.get("retro"):
         from .reviews import trigger_line
         lines += ["", "**Próxima retro**", "- " + trigger_line(panel["retro"])]
