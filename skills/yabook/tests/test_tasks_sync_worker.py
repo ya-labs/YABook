@@ -380,6 +380,26 @@ class TwoMachinesTest(unittest.TestCase):
         self.assertEqual(sync_worker.status(TaskStore(self.home)), "sincronizado")
         self.assertIn("novo", [row["acao"] for row in events.read_all(self.home)])
 
+    def test_write_without_the_lock_during_the_sync_is_retried(self):
+        """O hook grava sem a trava quando a rede passa de 8 s; a pasta suja não é conflito para a pessoa."""
+        events.record(self.home, "casa", "agente", "antigo")
+        self.sync(self.home)
+        self.tasks(self.work).edit(self.CARD, append="Do trabalho.")
+        self.sync(self.work)
+        real, written = remote.git, []
+
+        def git(root, *args, **options):
+            result = real(root, *args, **options)
+            if args[:1] == ("fetch",) and not written:
+                written.append(events.record(self.home, "casa", "agente", "novo"))  # mesma thread: a trava é reentrante
+            return result
+
+        atomic_write(self.home / "local" / sync_worker.REQUEST, "pedido")
+        with patch.object(remote, "git", git), patch.object(sync_worker.time, "sleep"):
+            sync_worker.work(TaskStore(self.home), "org/tarefas")
+        self.assertEqual(sync_worker.status(TaskStore(self.home)), "sincronizado")
+        self.assertIn("novo", [row["acao"] for row in events.read_all(self.home)])
+
     def test_agent_used_on_both_machines_is_joined(self):
         agents.create(TaskStore(self.home), "claude", "casa", "c1", self.CARD)
         self.sync(self.home)

@@ -927,6 +927,9 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
     if pulled.returncode:
         git("rebase", "--abort", check=False)
+        if not held and git("status", "--porcelain").stdout.strip():
+            # Um hook gravou sem a trava durante a rede: não há conflito, e a próxima tentativa inclui a gravação.
+            raise ValueError("Os dados mudaram durante a sincronização; tente de novo")
         if not held:
             raise SyncConflict("Não foi possível integrar o remoto. Alterações locais preservadas.", "indisponivel")
         raise SyncConflict("Conflito ao integrar o remoto em %s. Alterações locais preservadas." % ", ".join(held),
