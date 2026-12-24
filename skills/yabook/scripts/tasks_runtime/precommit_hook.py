@@ -35,7 +35,7 @@ def _git(*args):
 def staged_hits(terms, git=_git):
     hits, current = [], None
     diff = git("diff", "--cached", "-U0", "--no-color", "--diff-filter=ACMR")
-    for line in diff.splitlines():
+    for line in diff.split("\n"):  # splitlines também quebra em U+2028, e o resto da linha ficaria sem conferir
         if line.startswith("+++ "):
             current = line[6:] if line.startswith("+++ b/") else line[4:]
             for term in find_terms(current, terms):

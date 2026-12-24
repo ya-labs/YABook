@@ -216,6 +216,11 @@ class PrecommitTest(unittest.TestCase):
         terms.write_text("Cliente Exemplo\nOutro\n", encoding="utf-8-sig")
         self.assertEqual(precommit_hook.load_terms(terms), ["Cliente Exemplo", "Outro"])
 
+    def test_term_after_unicode_line_separator_is_found(self):
+        diff = "+++ b/tarefas/a.md\n@@ -0,0 +1 @@\n+um\u2028Cliente Exemplo\n"
+        self.assertEqual(precommit_hook.staged_hits(["Cliente Exemplo"], lambda *args: diff),
+                         [("tarefas/a.md", "Cliente Exemplo")])
+
     def test_accents_are_read_as_utf8_whatever_the_system_encoding(self):
         """Python anterior ao 3.15 no Windows lê a saída do Git em cp1252."""
         real = subprocess.run
