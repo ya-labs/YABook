@@ -9,7 +9,7 @@ from . import store
 
 def read_text(path):
     """Texto do arquivo: UTF-8 quando válido, senão Latin-1 (fontes ABL em ISO-8859-1)."""
-    if path is None or not Path(path).exists():
+    if path is None or not Path(path).is_file():
         return ""
     data = Path(path).read_bytes()
     try:
@@ -27,9 +27,10 @@ def changes(folder, data, view="sessao"):
         after = (Path(folder) / item["depois"] if item["depois"] else Path(folder) / "_ausente") if later \
             else store.target(data["projeto"], item["caminho"])
         old, new = read_text(before), read_text(after)
-        if old == new and (before is not None) == after.exists():
+        present = after.is_file()  # pasta no lugar do arquivo (worktree, submódulo) não tem texto para comparar
+        if old == new and (before is not None) == present:
             continue
-        state = "novo" if before is None else "removido" if not after.exists() else "alterado"
+        state = "novo" if before is None else "removido" if not present else "alterado"
         lines = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0))
         added = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
         removed = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))

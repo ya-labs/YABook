@@ -23,6 +23,7 @@ from . import store
 STARTED = "diff_command_started"
 GIT_SNAPSHOT = "diff_git_snapshot"
 GIT_TIMEOUT = 4
+GITLINK = "160000"
 # Comandos Git que trocam o conteúdo do worktree por decisão da pessoa, não por edição do agente.
 GIT_WORKTREE = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout|pull|merge|rebase|reset|stash|cherry-pick|revert|restore|"
                           r"apply|am|clone)\b")
@@ -74,9 +75,15 @@ def after_shell(cfg, root, event, state):
     after = git_snapshot(before["top"])
     if not after or after["tree"] == before["tree"]:
         return 0
-    listing = _git(before["top"], "diff", "--name-status", "-z", "--no-renames", before["tree"], after["tree"])
+    listing = _git(before["top"], "diff", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"], after["tree"])
     fields = listing.stdout.decode("utf-8", "surrogateescape").split("\0")
-    changes = list(zip(fields[0::2], fields[1::2]))
+    changes = []
+    for header, rel in zip(fields[0::2], fields[1::2]):
+        old_mode, new_mode, _, _, status = header.lstrip(":").split(" ")
+        if GITLINK not in (old_mode, new_mode):  # worktree ou submódulo dentro do projeto é pasta, não arquivo
+            changes.append((status, rel))
+    if not changes:
+        return 0
     current, _ = session(cfg, root, event, state.get("diff_round"))
     recorded = 0
     with tempfile.TemporaryDirectory() as folder:

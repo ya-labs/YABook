@@ -74,6 +74,15 @@ class DiffShellTest(unittest.TestCase):
         self.assertEqual(self.sessions(), [])
         self.assertIsNone(capture.git_snapshot(Path(self.tmp.name)))
 
+    def test_worktree_inside_the_project_is_not_recorded_as_file(self):
+        def change():
+            self.git("worktree", "add", "-q", "arvore", "-b", "outra")
+            (self.repo / "a.txt").write_text("dois\n", encoding="utf-8")
+
+        self.run_shell("git worktree add arvore -b outra && python3 gerar.py", change)
+        [(folder, data)] = self.sessions()
+        self.assertEqual([c["caminho"] for c in compare.changes(folder, data)], ["a.txt"])
+
 
 if __name__ == "__main__":
     unittest.main()
