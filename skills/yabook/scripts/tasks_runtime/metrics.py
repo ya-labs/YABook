@@ -35,7 +35,11 @@ def _lines(path):
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
         return
-    for line in text.splitlines():
+    yield from _parse(text)
+
+
+def _parse(text):
+    for line in text.split("\n"):
         try:
             item = json.loads(line)
         except ValueError:
@@ -197,7 +201,9 @@ def _file(root, machine, day):
 def write(root, summary):
     """Substitui a linha do dia no arquivo do mês; gravar de novo o mesmo dia não duplica nada."""
     path = _file(root, summary["maquina"], summary["dia"])
-    rows = {item["dia"]: item for item in _lines(path) if item.get("dia")}
+    # Erro de leitura sobe: tratado como vazio, a regravação apagaria os outros dias do mês.
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    rows = {item["dia"]: item for item in _parse(text) if item.get("dia")}
     previous = rows.get(summary["dia"])
     if previous and summary.get("tarefas", {}).get("epicos_contexto") is None \
             and (previous.get("tarefas") or {}).get("epicos_contexto") is not None:
