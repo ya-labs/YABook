@@ -51,6 +51,20 @@ class GoTest(unittest.TestCase):
             for call in spawn.call_args_list:  # ou não consulta, ou consulta o repositório certo
                 self.assertIn("outro/repo", " ".join(map(str, call.args[0])))
 
+    def test_other_repository_reads_only_the_merge_target(self):
+        from tasks_runtime import issueflow
+        cases = {
+            'gh pr merge 5 --squash --body "Relacionado a https://github.com/outro/repo/pull/3"': False,
+            "gh pr merge https://github.com/Dono/Projeto/pull/5": False,
+            "gh pr merge 5 --repo https://github.com/dono/projeto": False,
+            "gh pr merge 5 --repo https://github.com/outro/repo": True,
+            "gh pr merge 5 -R github.com/outro/repo": True,
+        }
+        with patch.object(issueflow, "repo_of", return_value="dono/projeto"):
+            for command, expected in cases.items():
+                with self.subTest(command):
+                    self.assertEqual(hook.other_repository(command, hook.PR_MERGE.search(command), "."), expected)
+
     def test_next_step_is_the_last_one_in_the_answer(self):
         text = "Feito.\n\n**Próxima etapa:** antiga\n\nMais texto.\n\n**Próxima etapa:** `do dev ship 605`\n"
         self.assertEqual(hook.next_step(text), "`do dev ship 605`")

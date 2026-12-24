@@ -742,8 +742,8 @@ def other_repository(command, merge, cwd):
     """`gh pr merge` com -R, --repo ou URL de outro repositório: o número não é de um PR da pasta atual."""
     from tasks_runtime.issueflow import repo_of
     arguments = re.match(r"[^;&|\n]*", command[merge.start():]).group(0)
-    named = (re.search(r"https?://[^/\s]+/([\w.-]+/[\w.-]+)/pull/", arguments)
-             or re.search(r"\s(?:-R|--repo)[\s=]*[\"']?(?:[\w.-]+/)?([\w.-]+/[\w.-]+)", arguments))
+    named = (re.search(r"https?://[^/\s]+/([\w.-]+/[\w.-]+)/pull/", merge.group(0))  # e não um link citado no --body
+             or re.search(r"\s(?:-R|--repo)[\s=]*[\"']?(?:https?://)?(?:[\w.-]+/)?([\w.-]+/[\w.-]+)", arguments))
     return bool(named and arguments.startswith("gh") and named.group(1).lower() != (repo_of(cwd) or "").lower())
 
 
