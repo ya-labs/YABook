@@ -99,6 +99,30 @@ class DocsTest(unittest.TestCase):
         yabook_docs.check(self.root, correct=True)
         self.assertEqual(self.read("tasks/README.md"), after + "- [Semana](semana.md)\r\n")
 
+    def test_corrigir_de_novo_nao_repete_o_indice(self):
+        self.write("tasks/notas-c#.md", "# Notas de C#\n")
+        self.write("tasks/100%25.md", "# Tudo\n")
+        self.write("docs/README.md", PAGES["docs/README.md"] + "\n```\ncerca sem fim\n")
+        self.write("docs/nova.md", "# Nova\n")
+        for _ in range(2):
+            result = yabook_docs.check(self.root, correct=True)
+            self.assertEqual(self.read("tasks/README.md"), PAGES["tasks/README.md"] + "\n## Outras páginas\n\n"
+                             "- [Tudo](100%2525.md)\n- [Notas de C#](notas-c%23.md)\n")
+            self.assertNotIn("nova.md", self.read("docs/README.md"))  # dentro do código, o link não valeria
+            self.assertEqual([item["pagina"] for item in result["a_corrigir"]["indice"]], ["docs/nova.md"])
+
+    def test_link_por_referencia_e_em_html_e_corrigido_e_exemplo_em_lista_fica(self):
+        text = ("# Tasks\n\n[plano][p] <a class=\"x\" href=\"%s#a-ordem\">ordem</a>\n\n[p]: %s \"Plano\"\n[nota]: texto comum\n[^1]: nota\n\n"
+                "- item\n\n  ```md\n  [exemplo](../docs/plano.md)\n  ```\n\n> ```\n> [outro](../docs/plano.md)\n> ```\n")
+        self.write("tasks/README.md", text % (("../docs/plano.md",) * 2)); self.commit()
+        self.move("docs/plano.md", "docs/novo.md")
+        self.assert_clean(yabook_docs.check(self.root, correct=True))
+        self.assertEqual(self.read("tasks/README.md"), text % (("../docs/novo.md",) * 2))
+
+    def test_titulo_depois_da_marca_bom_vale_como_secao(self):
+        self.write("docs/plano.md", "\ufeff# A ordem\n")
+        self.assert_clean(yabook_docs.check(self.root))
+
     def test_o_que_pede_decisao_so_aparece(self):
         self.write("docs/plano.md", PAGES["docs/plano.md"].replace("## A ordem", "## Ordem nova") + "\n[sumiu](velho.md)\n\n- " + LONG + "\n")
         self.write("tasks/README.md", PAGES["tasks/README.md"] + "\n" + LONG + "\n")

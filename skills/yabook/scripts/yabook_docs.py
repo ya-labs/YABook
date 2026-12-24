@@ -24,9 +24,12 @@ HISTORY = "registros"  # registro com data cita as outras páginas de propósito
 REPEATED = 100  # caracteres; abaixo disso, a coincidência é comum
 HOOK = "# YABook Docs: corrige links e índice"
 LINK = re.compile(r"(!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\()(<[^<>\n]*>|[^()\s<>]*(?:\([^()\s]*\)[^()\s<>]*)*)(?=(?:\s+\"[^\"\n]*\")?\))")
-CODE = re.compile(r"^(?P<f>```+|~~~+).*?(?:^(?P=f)[^\n]*$|\Z)|(?P<t>`+)(?!`)[^\n]*?(?<!`)(?P=t)(?!`)", re.M | re.S)
-FENCE = re.compile(r"^(?P<f>```+|~~~+).*?(?:^(?P=f)[^\n]*$|\Z)", re.M | re.S)
-HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t#]*\r?$", re.M)
+OTHER = re.compile(r"^ {0,3}\[([^\]^][^\]\n]*)\]:[ \t]+(<[^<>\n]*>|[^\s<>]+)(?=[ \t]*(?:[ \t]\"[^\"\n]*\")?[ \t]*\r?$)"
+                   r"|<(?:a|img)\s(?:[^<>]*?\s)?(?:href|src)=[\"']([^\"'\n]+)", re.M | re.I)  # `[ref]: endereço` e HTML
+BLOCK = r"^[ \t>]*(?P<f>```+(?![^\n]*`)|~~~+).*?(?:^[ \t>]*(?P=f)[^\n]*$|\Z)"  # também dentro de lista e de citação
+CODE = re.compile(BLOCK + r"|(?P<t>`+)(?!`)[^\n]*?(?<!`)(?P=t)(?!`)", re.M | re.S)
+FENCE = re.compile(BLOCK, re.M | re.S)
+HEADING = re.compile(r"^\ufeff?#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*\r?$", re.M)
 
 
 def git(root, *args, env=None, check=True):
@@ -43,7 +46,17 @@ def blank(match):
 
 def links(text):
     """Links fora de trecho de código: (início e fim do endereço, texto, endereço)."""
-    return [(m.start(3), m.end(3), m.group(2), m.group(3).strip("<>")) for m in LINK.finditer(CODE.sub(blank, text))]
+    text = CODE.sub(blank, text)
+    found = [(m.start(3), m.end(3), m.group(2), m.group(3).strip("<>")) for m in LINK.finditer(text)]
+    for m in OTHER.finditer(text):
+        group = 2 if m.group(2) else 3
+        found.append((m.start(group), m.end(group), m.group(1) or "", m.group(group).strip("<>")))
+    return sorted(found)
+
+
+def quoted(path):
+    """O caminho como endereço: `notas-c#.md` sem isso abriria a seção de outra página."""
+    return re.sub(r"[%#?() ]", lambda m: "%%%02X" % ord(m.group()), path)
 
 
 def local(href):
@@ -178,7 +191,7 @@ class Docs:
                     right = found.pop()
                 if right:
                     new = relpath(right, dirname(page) or ".") + ("/" if path.endswith("/") else "")
-                    new = new.replace("%", "%25").replace(" ", "%20").replace("(", "%28").replace(")", "%29") + href[len(href.partition("#")[0]):]
+                    new = quoted(new) + href[len(href.partition("#")[0]):]
                     fixes.append(dict(item, para=new, _onde=(start, end)))
                     target = right
                 if anchor and target in self.pages:
@@ -243,11 +256,13 @@ class Docs:
             text = changed.get(item["pagina"], self.pages[item["pagina"]])
             changed[item["pagina"]] = text[:start] + item["para"] + text[end:]
         self.pages.update(changed)  # o índice é conferido já com os links certos
-        missing = [item for item in self.check_index()[0] if item["indice"] not in skip]
-        for item in missing:
+        listed = []
+        for item in self.check_index()[0]:
+            if item["indice"] in skip:
+                continue
             text = changed.get(item["indice"], self.pages[item["indice"]])
             end = "\r\n" if "\r\n" in text else "\n"
-            path = relpath(item["pagina"], dirname(item["indice"]) or ".").replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+            path = quoted(relpath(item["pagina"], dirname(item["indice"]) or "."))
             entry = "- [%s](%s)" % (item["titulo"], path)
             section = re.search(r"^%s[ \t]*\r?$" % EXTRA, FENCE.sub(blank, text), re.M)
             if section:
@@ -258,11 +273,14 @@ class Docs:
                 text = body + gap + entry + end + (end + rest if rest else "")
             else:
                 text = text.rstrip() + end * 2 + EXTRA + end * 2 + entry + end
+            if path not in [href for _, _, _, href in links(text)]:
+                continue  # caiu num trecho de código sem fim: gravar repetiria a linha a cada vez
             changed[item["indice"]] = self.pages[item["indice"]] = text
+            listed.append(item)
         for name, text in changed.items():
             with open(self.root / name, "w", encoding="utf-8", errors="surrogateescape", newline="") as stream:
                 stream.write(text)
-        return dict(links=public(fixes), indice=missing, arquivos=sorted(changed))
+        return dict(links=public(fixes), indice=listed, arquivos=sorted(changed))
 
 
 def public(items):
