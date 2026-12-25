@@ -166,14 +166,14 @@ def plan(before, changes, skip=(), learn=False):
 
 
 def _learn_problems(collection, change, value, before, changes):
+    if "origin" in value and not isinstance(value["origin"], dict):
+        yield "origin é controlado pelo runtime: retire do value"
     if collection != "records":
         return
     if value.get("kind", "knowledge") in ("knowledge", "procedure") and not value.get("triggers"):
         # Recuperação parte do sintoma que a pessoa descreve, não só do termo técnico da solução.
         yield ("Conhecimento/procedimento precisa de triggers com o sintoma como a pessoa o descreveria "
                '(ex.: "checklist não chega no supervisor")')
-    if "origin" in value and not isinstance(value["origin"], dict):
-        yield "origin é controlado pelo runtime: retire do value"
     target = change.get("group")
     if not target or any(isinstance(c, dict) and c.get("collection") == "groups" and c.get("id") == target for c in changes):
         return

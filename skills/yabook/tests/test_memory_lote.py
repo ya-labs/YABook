@@ -100,6 +100,27 @@ class MemoryBatchFormatTest(unittest.TestCase):
             with self.subTest(batch=batch), self.assertRaises(LoteError):
                 learn(self.vault, batch, "test", self.config, self.home)
 
+    def test_wrong_types_outside_records_are_reported_without_technical_errors(self):
+        place = {"title": "Outro", "scope": ["Organização", "Projeto"]}
+        for collection, field, wrong, both in (("entities", "origin", "texto", False), ("episodes", "origin", [1], False),
+                                               ("entities", "kind", [None], True), ("groups", "kind", {}, True),
+                                               ("groups", "summary", None, True), ("groups", "summary", ["x"], True)):
+            batch = dict(self.batch, changes=[{"collection": collection, "id": "outro", "value": dict(place, **{field: wrong})}])
+            for prepare in (False, True) if both else (False,):
+                with self.subTest(collection=collection, field=field, wrong=wrong, prepare=prepare):
+                    self.assertIn(field, str(self.refused(batch, prepare)))
+
+    def test_delete_ignores_whatever_comes_in_value(self):
+        done = learn(self.vault, self.batch, "test", self.config, self.home)
+        self.assertEqual(done["status"], "memory_updated")
+        for value in (None, 7, "texto"):
+            batch = dict(self.batch, changes=[{"collection": "records", "id": "kn-envio-pendente", "delete": True, "value": value}])
+            with self.subTest(value=value):
+                self.assertEqual(learn(self.vault, batch, "test", self.config, self.home)["status"], "pending_review")
+        proposal = self.vault.prepare(batch["changes"], batch["assessment"], "test")
+        self.vault.apply(proposal["id"], proposal["approval_hash"])
+        self.assertEqual(self.vault.snapshot()["records"], {})
+
     def test_errors_of_every_change_are_listed(self):
         second = copy.deepcopy(self.batch["changes"][0]); second["id"] = "kn-outro"; del second["value"]["title"]
         self.batch["changes"][0]["value"]["state"] = "certo"

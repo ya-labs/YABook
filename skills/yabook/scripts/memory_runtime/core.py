@@ -235,6 +235,8 @@ def entry_problems(collection, identifier, entry, snapshot, ids):
                 yield "Conhecimento precisa de texto em %s: %s" % (field, meaning)
         if entry.get("state") == "confirmed" and not entry.get("evidence"):
             yield "Conhecimento confirmado precisa de evidência em evidence"
+    elif isinstance(entry.get("kind"), (list, dict)):
+        yield "Tipo inválido em kind: precisa ser texto"
     if collection == "episodes":
         for field in ("objective", "context", "outcome"):
             if not filled(entry.get(field)):
@@ -262,6 +264,8 @@ def entry_problems(collection, identifier, entry, snapshot, ids):
                                                   r["target"] in ids and r.get("type") for r in relations):
         yield "Relação inválida em relations: cada item precisa de type e de target com ID existente"
     if collection == "groups":
+        if not isinstance(entry.get("summary", ""), str):
+            yield "Resumo inválido em summary: precisa ser texto; sem resumo, retire o campo"
         if entry.get("summary"):
             sources = entry.get("summary_sources", {})
             if not isinstance(sources, dict) or set(sources) != set(links["members"]):
@@ -447,7 +451,7 @@ class Vault:
                 if change["collection"] != "metadata":
                     self.path(change["collection"], change["id"])
             # A atualização de formato é parte da proposta, nunca efeito de uma leitura.
-            if any(c["collection"] == "episodes" or any(k in c.get("value", {}) for k in
+            if any(c["collection"] == "episodes" or isinstance(c.get("value"), dict) and any(k in c["value"] for k in
                    ("kind", "parent", "keywords", "aliases", "triggers", "activation", "episodes")) for c in changes):
                 proposed["metadata"]["schema_version"] = SCHEMA_VERSION
             stale = sorted(stale_groups(proposed) - stale_groups(before))
