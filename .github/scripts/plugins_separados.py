@@ -37,7 +37,7 @@ PARTS = {
     "agentes": tuple("tasks_runtime/%s.py" % name for name in ("delivery", "front_queue", "front_runner", "fronts")),
     "tasks": ("friction.py", "yabook_metricas.py", "yabook_observador.py", "yabook_plan_retro.py", "tasks_runtime/site/",
               *("tasks_runtime/%s.py" % name for name in (
-                  "editing", "loose_hours", "notes", "observer", "observer_read", "panel", "plan", "reminders", "reviews",
+                  "duels", "editing", "loose_hours", "notes", "observer", "observer_read", "panel", "plan", "reminders", "reviews",
                   "routines", "saved_filters", "server"))),
     "memoria": ("memory_runtime/", "yabook_memory.py", "tasks_runtime/memory_clue.py", "tasks_runtime/memory_links.py"),
     "docs": ("yabook_docs.py", *("tasks_runtime/%s.py" % name for name in ("card_docs", "doc_links", "doc_transfer", "front_plan"))),
