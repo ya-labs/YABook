@@ -116,7 +116,8 @@ def build_parser():
     links.add_argument("--memoria")
     links.add_argument("--revision")
     show = sub.add_parser("show", help="Card inteiro, ou só os --campos pedidos",
-                          epilog="Exemplo: show @12 --campos numero,titulo,coluna,proximo_passo,revision")
+                          epilog='Exemplo: show "@12" --campos numero,titulo,coluna,proximo_passo,revision '
+                                 '(no PowerShell, @12 sem aspas some)')
     show.add_argument("id")
     show.add_argument("--campos", help="Só estes campos, separados por vírgula, em JSON de uma linha; campo vazio volta null. "
                                        "Nome errado lista os válidos")

@@ -312,6 +312,10 @@ class CliAndSyncTest(unittest.TestCase):
         self.assertEqual((result["titulo"], result["revision"], result["prazo"]), ("Base", full["revision"], None))
         self.assertEqual(result["assunto"], dict(id=subject, nome="Leitura", herdado_de=epic))
         self.assertEqual(result["bloqueia"][0]["id"], other)
+        # Existem só em parte dos cards: vazios voltam null, e não "Campo desconhecido".
+        optional = ["motivo_conclusao", "repassada_para", "memorias", "memorias_proposito", "contexto_epico_decisao", "complemento"]
+        code, result = self.cli(root, "show", card, "--campos", ",".join(optional))
+        self.assertEqual((code, result), (0, dict.fromkeys(optional)))
         for names, message in (("titulo,status", "Campo desconhecido: status."), (" ,", "Informe ao menos um campo.")):
             code, result = self.cli(root, "show", card, "--campos", names)
             self.assertEqual(code, 1, result)
@@ -335,7 +339,7 @@ class CliAndSyncTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
             yabook_tasks.main(["show", "--help"])
-        self.assertIn("--campos numero,titulo", out.getvalue())
+        self.assertIn('show "@12" --campos numero,titulo', out.getvalue())  # sem aspas, o PowerShell descarta @12
 
     def test_cli_dependencies_resolve_numbers_and_review_pending(self):
         root = self.base / "dados-dependencias"

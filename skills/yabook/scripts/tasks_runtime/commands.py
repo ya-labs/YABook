@@ -24,7 +24,9 @@ from .store import Conflict, ORDER, TIPOS, atomic_write, now
 WEEKDAYS = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
 CLOSED = ("concluido", "arquivado")
 OPEN_WORK = ("pronto", "ativo", "validacao")
-SHOW_FIELDS = ORDER + ("body", "revision", "bloqueia", "complemento")
+# O segundo grupo só existe em parte dos cards e não tem ordem fixa no arquivo; sem ele, o nome valeria num card e daria erro em outro.
+SHOW_FIELDS = ORDER + ("body", "revision", "bloqueia", "complemento") + (
+    "motivo_conclusao", "repassada_para", "memorias", "memorias_proposito", "contexto_epico_decisao", "maquina")
 DEFAULT_RECIPIENT = "Você"
 
 
