@@ -141,7 +141,7 @@ def components(env, chat, event):
 def clues(answer, records):
     """Registros do texto; o aviso do arquivo aberto traz o conteúdo fora do JSON, seguido de `(id REG-X)`.
 
-    O id solto não conta: o hook repete a mensagem da pessoa, que pode citar um registro que não foi entregue."""
+    O id solto não conta: até 24/12/2026 o hook repetia a mensagem da pessoa, que pode citar um registro não entregue."""
     found = answer.memoria()
     for item in records:
         if item["id"] not in found and "(id %s)" % item["id"] in answer.text:

@@ -106,7 +106,7 @@ class SimulatorTest(unittest.TestCase):
     def test_id_cited_by_the_person_is_not_delivered(self):
         chat = self.play({"pessoa": "o registro REG-FRETE ainda explica o estoque negativo?", "esperado": ["REG-ESTOQUE", "REG-FRETE"]})
         step = chat["passos"][1]
-        self.assertIn("REG-FRETE", step["texto"])
+        self.assertNotIn("REG-FRETE", step["texto"])  # o texto não repete a mensagem da pessoa
         self.assertEqual([row["id"] for row in step["registros"]], ["REG-ESTOQUE"])
         self.assertEqual(step["esperados"]["REG-FRETE"], simular.TITLE_BEFORE)
 
