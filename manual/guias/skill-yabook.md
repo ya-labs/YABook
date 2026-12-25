@@ -719,6 +719,17 @@ que levam o nome dele e informa quantos ficaram para a suíte. Termina com 1 se 
 teste falhar e com 3 se um arquivo não tiver teste conhecido; nesse caso, escolha o
 teste à mão ou diga no PR que não há.
 
+As telas do Tasks têm testes próprios, que usam o Chrome, o Edge ou o Chromium
+instalado com dados de exemplo. Ficam fora da suíte e levam de 1 a 2 minutos. Rode
+ao mudar a tela; o comando acima lembra disso:
+
+```bash
+python -m unittest discover -s skills/yabook/tests/telas
+```
+
+Se um teste falhar, a saída informa onde ficou a imagem da tela. Sem navegador, os
+testes são pulados.
+
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows
 sem o pacote `tzdata`, o fuso de São Paulo cai para -03:00 fixo.
