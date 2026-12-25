@@ -35,6 +35,10 @@ class DiretoTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("CLAUDE_EFFORT", None)
+        # A conferência de merges segue viva depois do hook, como deve, e seguraria a trava dos dados na limpeza da pasta.
+        background = patch.object(hook, "spawn_background")
+        background.start()
+        self.addCleanup(background.stop)
 
     def cli(self, *args):
         with contextlib.redirect_stdout(io.StringIO()) as out:
