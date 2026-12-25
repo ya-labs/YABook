@@ -2240,7 +2240,10 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 /* Aba Testes: um cartão por duelo. */
 .duelos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; margin: 0; padding: 0; list-style: none; }
 .testes .duelo { margin: 0; }
-.duelo > header { align-items: flex-start; justify-content: space-between; gap: 12px; }
+.duelo > header { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.duelo > header > .selo { flex: none; }
+.testes .duelo .tabela-rolagem { margin: 0; }
+.testes .duelo table { min-width: 0; }
 .duelo > header small { display: block; margin-top: 3px; }
 .duelo .corpo { display: grid; gap: 12px; }
 .duelo .corpo > p { margin: 0; line-height: 1.5; }
@@ -2249,10 +2252,11 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .duelo-pares progress { flex: 1 0 100%; height: 6px; accent-color: rgb(var(--c-green)); }
 .duelo-pares small { flex-basis: 100%; }
 .duelo small, .duelo summary, .duelo-pares span { color: var(--texto-2); font-size: 12px; }
-.duelo summary { width: fit-content; cursor: pointer; }
-.duelo details ul { margin: 8px 0; padding-left: 18px; list-style: disc; font-size: 13px; line-height: 1.5; }
+.testes .duelo summary { width: fit-content; padding: 0; border: 0; cursor: pointer; }
+.testes .duelo details ul { margin: 8px 0; padding-left: 18px; list-style: disc; font-size: 13px; line-height: 1.5; }
 .teste-tabela { overflow-x: auto; }
 .teste-tabela table { border-collapse: collapse; }
-.testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 12px; text-align: right; text-transform: none; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums; }
+.testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 10px; text-align: right; text-transform: none; white-space: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
+.testes .teste-tabela td { white-space: nowrap; }
 .testes .teste-tabela th:first-child { text-align: left; }
 .teste-tabela thead th { color: var(--texto-2); }

@@ -114,7 +114,7 @@ def _sentence(score, names):
     spent = "custou o mesmo" if cost is None or round(cost * 100) == 0 else "custou %s a %s" % (_percent(cost), "mais" if cost > 0 else "menos")
     sides = score["lados"]
     a, b = sides[score["base"]], sides[score["des"]]
-    approved = "aprovou %d de %d entregas, contra %d de %d" % (b["aprovadas"], b["julgadas"], a["aprovadas"], a["julgadas"])
+    approved = "aprovou %d de %d %s, contra %d de %d" % (b["aprovadas"], b["julgadas"], "entrega" if b["julgadas"] == 1 else "entregas", a["aprovadas"], a["julgadas"])
     if score["veredito"] == "venceu":
         return "%s venceu %s: %s e %s." % (other, base, spent, approved)
     if score["veredito"] == "perdeu":

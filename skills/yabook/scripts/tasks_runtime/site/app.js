@@ -3059,7 +3059,7 @@ const dollars = (value) => value == null ? "—" : "US$ " + value.toLocaleString
 
 function duelSpend(duel) {
   const left = duel.pares - duel.prontos;
-  if (!left) return `Gasto: ${dollars(duel.gasto)}`;
+  if (!left) return `Gasto: ${dollars(duel.gasto)}${duel.concluido ? ` · terminou em ${when(duel.concluido)}` : ""}`;
   return `Gasto até agora: ${dollars(duel.gasto)} · ${duel.falta_gastar == null ? "sem previsão para terminar ainda" : `faltam cerca de ${dollars(duel.falta_gastar)} para terminar`}`;
 }
 
@@ -3084,7 +3084,7 @@ function duelCard(duel) {
       h("small", {}, duelSpend(duel)),
       duel.porque.length || duel.aviso ? h("details", { open: opened.has(duel.id), ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
         h("summary", {}, "Por que este resultado"), h("ul", {}, [...duel.porque, duel.aviso].filter(Boolean).map((text) => h("li", {}, text[0].toUpperCase() + text.slice(1) + "."))),
-        h("small", {}, `${duel.tarefas} ${duel.tarefas === 1 ? "tarefa" : "tarefas"}, ${duel.rodadas} ${duel.rodadas === 1 ? "rodada" : "rodadas"}${duel.concluido ? ` · terminou em ${when(duel.concluido)}` : ""} · nome no programa: ${duel.id}`)) : null));
+        h("small", {}, `${duel.tarefas} ${duel.tarefas === 1 ? "tarefa" : "tarefas"}, ${duel.rodadas} ${duel.rodadas === 1 ? "rodada" : "rodadas"} · nome no programa: ${duel.id}`)) : null));
 }
 
 async function renderTests() {
