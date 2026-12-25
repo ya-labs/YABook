@@ -16,7 +16,8 @@ SCRIPTS = ("skills/yabook/scripts/", ".github/scripts/", "apps/vscode/scripts/",
            "plugins/yabook-memoria/skills/memoria/scripts/", TESTS)
 GUARD = "test_0_isolamento"  # vem primeiro em cada processo: impede gravar na configuração real
 HUB = 8
-EXTENSION, BUDGET = "extensão do VS Code", "orçamento de contexto"
+EXTENSION, BUDGET, SCREENS = "extensão do VS Code", "orçamento de contexto", "telas do Tasks no navegador"
+SCREEN_TESTS, SITE = TESTS + "telas/", "skills/yabook/scripts/tasks_runtime/site/"
 UNKNOWN = 3
 
 
@@ -102,6 +103,7 @@ def plan(files, selector):
         if others:
             later[name] = others
         extra = EXTENSION if name.startswith("apps/vscode/") else \
+            SCREENS if name.startswith(SCREEN_TESTS) else \
             BUDGET if name.startswith("skills/yabook/") and name.endswith((".md", "/check_context_budget.py")) else None
         if extra:
             extras.add(extra)

@@ -9,6 +9,7 @@ consulte quando a pessoa perguntar ou ao planejar.
 | Pedido | Serviço |
 | --- | --- |
 | ver uso, renovação, meta do dia e conta a usar | `uso` |
+| ver quem trabalha agora, memória livre, janelas e quantos agentes cabem | `python <skill>/scripts/yabook_estado.py [--json]`, sem abrir os arquivos da fila |
 | ler agora o valor real da conta conectada | `uso atualizar` |
 | nomear a conta conectada, uma vez | `uso conta --conta <nome> [--primeiro ou --reserva]` |
 | nomear outra conta já vista | `uso conta --conta <nome> --id <item de sem_nome>` |

@@ -23,6 +23,9 @@ memória:
   `espontanea`); `issue_size_sync`: tentativas de copiar o Size do GitHub Project
   para o card, por caminho de criação (`hook_issue_create`, `branch` ou
   `cli_issue_create`) e desfecho (`pendente`, `sincronizado`, `falhou` ou `erro`).
+  O evento `Estado` é o `yabook_estado.py`: uso, tempo e falha. Pergunta: em duas
+  semanas, o agente deixou de abrir os arquivos da fila à mão? Se não, retire o
+  comando; se falha ou passa de 2 s, corrija antes de ampliar.
 - `contexto`: tokens estimados do contexto injetado, por componente, e sessões.
 - `memoria`: prompts, registros injetados e usados, com o uso por sinal
   (`uso_citado` na resposta, `uso_consulta` pelo id na CLI da memória e

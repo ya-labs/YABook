@@ -158,6 +158,22 @@ class TestarTest(unittest.TestCase):
         self.assertEqual(code, testar.UNKNOWN)
         self.assertIn("sem teste conhecido para: " + solto, output)
 
+    def test_screens_run_in_their_folder_when_their_tests_change(self):
+        name = self.write("test_telas.py", CASE + "    def test_bom(self): pass\n    def test_tela(self): self.fail('ação sumiu')\n",
+                          T + "telas/")
+        code, output = self.run_it(name)
+        self.assertEqual(code, testar.FAILED)
+        for text in ("FALHOU: test_telas.A.test_tela\n", "ação sumiu", "2 testes em", "1 falha(s), 0 instável(is)"):
+            self.assertIn(text, output)
+        self.assertNotIn("A tela mudou", output)
+
+    def test_changed_site_only_suggests_the_screens(self):
+        site = self.write("app.js", "", testar.escolha.SITE)
+        for args in ((site,), ("--listar", site)):
+            _, output = self.run_it(*args)
+            self.assertIn("python -m unittest discover -s " + testar.escolha.SCREEN_TESTS, output)
+            self.assertNotIn(testar.escolha.SCREENS, output)
+
     def test_turned_off_runs_nothing_and_says_so(self):
         self.config.write_text('{"testes": {"ligado": false}}', encoding="utf-8")
         code, output = self.run_it(self.write("test_a.py", CASE + UNSTABLE))
@@ -179,7 +195,7 @@ class TestarTest(unittest.TestCase):
         self.assertNotEqual(testar.free_memory(), 0)
 
     def test_timing_tests_exist_and_run_after_the_others(self):
-        for name in testar.ALONE:
+        for name in testar.ALONE - {testar.escolha.SCREENS}:
             self.assertTrue((ROOT / T / (name + ".py")).exists(), name)
         order = []
         runner = testar.Runner(self.root, self.root, 1)

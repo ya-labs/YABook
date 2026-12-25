@@ -112,6 +112,12 @@ class ChangedTestsTest(unittest.TestCase):
         self.assertEqual(set(extras), {mudanca.EXTENSION, mudanca.BUDGET})
         self.assertEqual((unknown, docs), ([], ["manual/a.md"]))
 
+    def test_screens_are_chosen_when_their_tests_change(self):
+        changed = T + "telas/test_telas.py"
+        self.write({changed: "import unittest\n"})
+        tests, extras, unknown, _, _ = self.plan(changed)
+        self.assertEqual((tests, extras, unknown), ([], [mudanca.SCREENS], []))
+
     def test_changed_files_include_commits_worktree_new_and_removed(self):
         git = lambda *args: subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
         git("init", "-q", "-b", "main")

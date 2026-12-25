@@ -31,7 +31,7 @@ from stdio_utf8 import utf8_stdio
 
 # Medem tempo com limite curto: ao lado de outros testes, falhariam pela carga.
 ALONE = {"test_memory_publish_worker", "test_session_state", "test_tasks_batch", "test_tasks_capture",
-         "test_tasks_server"}
+         "test_tasks_server", escolha.SCREENS}
 JOBS, MEMORY_PER_JOB = 4, 500 * 2 ** 20
 LIMIT = 600  # segundos por arquivo de teste
 KEEP = 20  # registros guardados
@@ -39,7 +39,7 @@ SHOWN, LINES, FIRST, WIDTH = 8, 12, 5, 240  # falhas com trecho; linhas por trec
 FAILED, UNKNOWN, UNSTABLE = 1, escolha.UNKNOWN, 4
 # A proteção é só importada: rodar os testes dela em cada processo custaria segundos por arquivo.
 START = ("import sys\nfor s in (sys.stdout, sys.stderr): s.reconfigure(encoding='utf-8', errors='replace')\n"
-         "import unittest, %s\nunittest.main(module=None)" % escolha.GUARD)
+         "import unittest%s\nunittest.main(module=None)")
 HEAD = re.compile(r"(?:FAIL|ERROR|UNEXPECTED SUCCESS): (\S+)(?: \(([^\s()]+)\))?")
 NODE = re.compile(r"^test at .*\n✖ (.+?)(?: \([\d.]+ms\))?$", re.M)
 SINGLE = re.compile(r"[\w.]+\.test\w*")  # endereço que o unittest aceita; preparo e importação não têm
@@ -66,7 +66,7 @@ def workers():
 
 def python(*names):
     # -u e -v: num teste preso, o registro já tem a saída dele e o nome na última linha.
-    return [sys.executable, "-u", "-c", START, "-v", *names]
+    return [sys.executable, "-u", "-c", START % (", " + escolha.GUARD), "-v", *names]
 
 
 def commands(tests, extras):
@@ -74,6 +74,9 @@ def commands(tests, extras):
     found = [(Path(test).stem, python(Path(test).stem), escolha.TESTS) for test in tests]
     if escolha.BUDGET in extras:
         found.append((escolha.BUDGET, [sys.executable, "tests/check_context_budget.py", "--verbose"], "skills/yabook"))
+    if escolha.SCREENS in extras:  # outra pasta, com dados de exemplo próprios: a proteção não é importável dali
+        found.append((escolha.SCREENS, [sys.executable, "-u", "-c", START % "", "discover", "-v", "-s", "."],
+                      escolha.SCREEN_TESTS))
     if escolha.EXTENSION in extras:
         found.append((escolha.EXTENSION, ["node", "apps/vscode/scripts/test.js"], "."))
     return found
@@ -278,6 +281,9 @@ def main(argv=None, root=escolha.ROOT):
                           result="falhou" if failed else "instavel" if unstable else "ok")
     elif not args.listar:
         print("%d arquivo(s) alterado(s); nenhum teste a rodar." % len(files))
+    if any(name.startswith(escolha.SITE) for name in files) and escolha.SCREENS not in extras:
+        print("A tela mudou. Para usá-la num navegador, de 1 a 2 minutos: python -m unittest discover -s "
+              + escolha.SCREEN_TESTS)
     if unknown:
         print("\nATENÇÃO: sem teste conhecido para: %s.\nEscolha e rode um teste à mão, ou diga no PR que não há."
               % ", ".join(unknown))

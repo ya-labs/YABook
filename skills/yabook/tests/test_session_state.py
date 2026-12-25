@@ -105,7 +105,7 @@ class ConcurrentHooksTest(Base):
         commands = ["make build alvo%d" % index for index in range(5)]
         self.run_together([self.prompt("relatório de comissão diverge")] + [self.tool(c) for c in commands])
         state = self.state()
-        self.assertEqual(state["recent_memory_query"]["text"], "relatório de comissão diverge")
+        self.assertEqual(state["diff_round"]["pedido"], "relatório de comissão diverge")
         self.assertEqual(len(state["turno_comandos"]), 5)
 
 
@@ -205,7 +205,7 @@ class AccessErrorTest(Base):
             self.assertEqual({row["result"] for row in self.stats()}, {"espera_esgotada"})
             hook.run(self.prompt("relatório de comissão diverge"))
         # pedido da pessoa grava sem trava em vez de perder o registro
-        self.assertEqual(self.state()["recent_memory_query"]["text"], "relatório de comissão diverge")
+        self.assertEqual(self.state()["diff_round"]["pedido"], "relatório de comissão diverge")
         self.assertIn("sem_trava", [row["result"] for row in self.stats()])
 
     def test_empty_state_file_starts_over_instead_of_stopping_every_hook(self):
@@ -225,12 +225,12 @@ class AccessErrorTest(Base):
 class MergeTest(unittest.TestCase):
     def test_accumulated_values_join_and_other_values_stay_whole(self):
         from session_state import ACCUMULATED, merge
-        base = dict(recent_memory_query=None, delivered={}, turno_comandos=["a"])
-        mine = dict(recent_memory_query=dict(root="/p", text="x"), delivered=dict(k1=["a"]), turno_comandos=["a", "b"])
-        current = dict(recent_memory_query=dict(root="/p", text="y", outro=1), delivered=dict(k2=["b"]),
+        base = dict(diff_round=None, delivered={}, turno_comandos=["a"])
+        mine = dict(diff_round=dict(root="/p", text="x"), delivered=dict(k1=["a"]), turno_comandos=["a", "b"])
+        current = dict(diff_round=dict(root="/p", text="y", outro=1), delivered=dict(k2=["b"]),
                        turno_comandos=["a", "c"])
         merged = merge(base, mine, current, ACCUMULATED)
-        self.assertEqual(merged, dict(recent_memory_query=dict(root="/p", text="x"),
+        self.assertEqual(merged, dict(diff_round=dict(root="/p", text="x"),
                                       delivered=dict(k2=["b"], k1=["a"]), turno_comandos=["a", "c", "b"]))
 
     def test_removal_keeps_value_written_after_the_reading(self):
