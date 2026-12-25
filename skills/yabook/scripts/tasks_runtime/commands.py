@@ -19,11 +19,14 @@ from . import dependencies, epic_context, events, remote, subjects, tree
 from .description import MODEL_COMMANDS, description_issues
 from .materials import SAO_PAULO
 from .precommit_hook import find_terms
-from .store import Conflict, TIPOS, atomic_write, now
+from .store import Conflict, ORDER, TIPOS, atomic_write, now
 
 WEEKDAYS = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
 CLOSED = ("concluido", "arquivado")
 OPEN_WORK = ("pronto", "ativo", "validacao")
+# O segundo grupo só existe em parte dos cards e não tem ordem fixa no arquivo; sem ele, o nome valeria num card e daria erro em outro.
+SHOW_FIELDS = ORDER + ("body", "revision", "bloqueia", "complemento") + (
+    "motivo_conclusao", "repassada_para", "memorias", "memorias_proposito", "contexto_epico_decisao", "maquina")
 DEFAULT_RECIPIENT = "Você"
 
 
@@ -45,6 +48,18 @@ def validate_task_details(fields, *, required=False, location=""):
         errors.append(prefix + "prioridade: informe um inteiro de 1 (mais urgente) a 5")
     if errors:
         raise ValueError(". ".join(errors))
+
+
+def pick_fields(shown, names):
+    """Só os campos pedidos de `Tasks.show`, num nível só. O que `show` já resolve (assunto, dependências) vale sobre `data`."""
+    card = {**shown["data"], **{key: value for key, value in shown.items() if key != "data"}}
+    wanted = [name.strip() for name in names.split(",") if name.strip()]
+    valid = list(dict.fromkeys((*SHOW_FIELDS, *card)))
+    unknown = [name for name in wanted if name not in valid]
+    if unknown or not wanted:
+        raise ValueError(("Campo desconhecido: " + ", ".join(unknown) if unknown else "Informe ao menos um campo")
+                         + ". Válidos: " + ", ".join(valid))
+    return {name: card.get(name) for name in wanted}
 
 
 def priority_key(data, value=None):
