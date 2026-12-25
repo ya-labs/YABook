@@ -25,6 +25,7 @@ from pathlib import Path
 from memory_runtime.file_lock import file_lock
 
 from . import accounts, agents, delivery, front_queue, fronts, work_queue
+from .merge_check import checks as _checks
 from .precommit_hook import find_terms
 from .store import atomic_write, now, slug
 
@@ -631,16 +632,6 @@ class Runner:
 
 def _push(folder, branch):
     _run(["git", "push", "-q", "origin", "refs/heads/%s:refs/heads/%s" % (branch, branch)], folder)
-
-
-def _checks(rollup):
-    """`verde` só quando todos terminaram e algum passou; None sem teste nenhum."""
-    states = [entry.get("state") or (entry.get("conclusion") if entry.get("status") == "COMPLETED" else "PENDING") for entry in rollup]
-    if any(state not in ("SUCCESS", "NEUTRAL", "SKIPPED", "PENDING", "EXPECTED") for state in states):
-        return "falhou"
-    if any(state in ("PENDING", "EXPECTED") for state in states):
-        return "rodando"
-    return "verde" if "SUCCESS" in states else None
 
 
 def run(tasks, name, *, command, continuous=False, assume=None, changed=None):
