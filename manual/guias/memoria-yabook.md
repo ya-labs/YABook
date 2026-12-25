@@ -270,7 +270,7 @@ o código atual quando a decisão depende de uma versão ou contrato que mudou.
 por orçamento de caracteres: todas as preferências permanentes, o perfil
 resumido e, com o que sobrar, os assuntos do projeto e um índice só de títulos.
 Quando falta espaço, o perfil encurta primeiro; depois, o fim das preferências
-mais longas. Registros marcados com `platform` só entram na máquina correspondente.
+mais longas. O registro encurtado ainda pode vir na pista de uma mensagem. Registros marcados com `platform` só entram na máquina correspondente.
 Não despeja toda a memória na conversa.
 O agente busca o conteúdo completo quando a intenção da pessoa exige detalhes.
 

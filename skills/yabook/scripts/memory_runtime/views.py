@@ -144,10 +144,13 @@ def _marks(item):
 def start_text(memory, budget):
     """Texto da abertura, sem id, revisão nem outros campos internos, e os itens que couberam.
 
-    memory: `session_sections`. Os itens voltam inteiros, para o hook anotar o que já foi entregue."""
+    memory: `session_sections`. Os itens voltam para o hook anotar o que já foi entregue; o que perdeu o fim
+    aqui leva `partial`, e a pista da mensagem ainda pode trazê-lo."""
     head = "Memória" + (" de " + " / ".join(memory["scope"]) if memory["scope"] else "") + ":"
+    def full(item):
+        return " ".join((item.get("content") or item.get("summary") or "").split())
     def line(item, limit=0):
-        body = " ".join((item.get("content") or item.get("summary") or "").split())
+        body = full(item)
         return "- " + _marks(item) + (": " + (clip(body, limit) if limit else body) if body else "")
     def personal(preferences, profile):
         lines = [head]
@@ -156,12 +159,17 @@ def start_text(memory, budget):
         if memory["profile"]:
             lines += ["Perfil:"] + [line(e, profile) for e in memory["profile"]]
         return "\n".join(lines)
-    text = next((t for t in (personal(*limits) for limits in START_LIMITS) if len(t) <= budget), None)
-    kept = dict(preferences=memory["preferences"], profile=memory["profile"], topics=[], conditional=[], index=[])
+    limits = next((pair for pair in START_LIMITS if len(personal(*pair)) <= budget), None)
+    shown = {field: [dict(e, partial=True) if len(full(e)) > limit else e for e in memory[field]]
+             for field, limit in zip(("preferences", "profile"), limits or START_LIMITS[-1])}
+    kept = dict(shown, topics=[], conditional=[], index=[])
     sections = [("topics", "Assuntos:", "\n", line), ("conditional", "Só o título, para quando se aplicar: ", "; ", _marks),
                 ("index", "Outros registros, só o título: ", "; ", _marks)]
-    if text is None:  # base com preferências demais: linhas inteiras até o limite
+    if limits:
+        text = personal(*limits)
+    else:  # base com preferências demais: linhas inteiras até o limite
         text, kept["preferences"], kept["profile"] = head, [], []
+        memory = dict(memory, **shown)
         shortest = lambda item: line(item, START_LIMITS[-1][0])
         sections = [("preferences", "Preferências permanentes:", "\n", shortest), ("profile", "Perfil:", "\n", shortest)]
     for field, label, joint, show in sections:

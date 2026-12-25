@@ -28,7 +28,8 @@ def delivered_levels(result, evidence=False):
     for item in result.get("topics", []) + result.get("others", []) + result.get("index", []) + result.get("conditional", []):
         levels.setdefault(delivery_key(item), set()).add("index")
     for item in result.get("knowledge", []) + result.get("experiences", []) + result.get("profile", []) + result.get("preferences", []):
-        levels.setdefault(delivery_key(item), set()).add("evidence" if evidence else "knowledge")
+        level = "index" if item.get("partial") else "evidence" if evidence else "knowledge"
+        levels.setdefault(delivery_key(item), set()).add(level)
     return levels
 
 

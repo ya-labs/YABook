@@ -385,7 +385,8 @@ def main():
         result = vault.review()
     else:
         entries = list(vault.entries(include_archived=True)) if args.command == "show" else all_entries(vault)
-        result = find(entries, args.id) if args.command == "show" else entries
+        # A abertura também traz títulos de fontes externas, que não estão na base própria.
+        result = (find(entries, args.id) or find(all_entries(vault), args.id)) if args.command == "show" else entries
         if result is None:
             raise ValueError("Registro não encontrado")
     print(json.dumps(result, ensure_ascii=False, indent=2))
