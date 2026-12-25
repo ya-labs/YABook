@@ -2544,7 +2544,10 @@ function closePanel(restoreFocus = true) {
   panel.classList.remove("aberto");
   panel.classList.add("fechando");
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
-  app.painelFechando = setTimeout(() => { panel.hidden = true; panel.classList.remove("fechando"); }, duration);
+  app.painelFechando = setTimeout(() => {
+    panel.hidden = true; panel.classList.remove("fechando");
+    if (app.rascunhoDigitado) { app.rascunhoDigitado = false; render(); }  // só agora: refazer a tela antes perderia o clique em Salvar
+  }, duration);
   if (restoreFocus !== false) {
     const target = app.painelOrigem && app.painelOrigem.isConnected ? app.painelOrigem : document.getElementById("conteudo");
     target.focus({ preventScroll: true });
@@ -3156,10 +3159,11 @@ function savedFilterChips() {
 
 function saveFilterForm() {
   const input = h("input", { type: "text", name: "nome", maxlength: "40", placeholder: "Nome do filtro", "aria-label": "Nome do filtro salvo",
-    value: savedBoardFilters().find((saved) => sameBoardFilter(saved, currentBoardFilter()))?.nome || "" });
+    value: app.filtroNome ?? (savedBoardFilters().find((saved) => sameBoardFilter(saved, currentBoardFilter()))?.nome || ""),
+    oninput: (event) => { app.filtroNome = event.target.value; } });
   return h("form", { class: "salvar-filtro", onsubmit: async (event) => {
     event.preventDefault();
-    if (await saveBoardFilter(input.value)) render(); else input.focus();
+    if (await saveBoardFilter(input.value)) { app.filtroNome = null; render(); } else input.focus();
   } }, input, h("button", { type: "submit", class: "botao pequeno" }, "Salvar filtro"));
 }
 
@@ -3328,6 +3332,7 @@ function setFiltersOpen(open, focus = false) {
     const left = Math.max(0, Math.min(toggle.offsetLeft, bar.clientWidth - panel.offsetWidth));
     panel.style.setProperty("--filtros-esquerda", left + "px");
   }
+  if (!open) app.filtroNome = null;  // o nome digitado resiste à atualização da tela, não ao painel fechado
   if (!open && focus) toggle.focus();
 }
 
@@ -4195,6 +4200,10 @@ const VIEWS = {
         responder: ["pergunta", "Pergunta respondida"], arquivar: ["arquivado", "Tarefa arquivada"],
         coluna: ["quadro", "Coluna atualizada"], ficha: ["ficha", "Ficha atualizada"],
         complemento: ["cadeado", "Complemento atualizado"],
+        "renomear-coluna": ["quadro", "Coluna renomeada"], "corrigir-janelas": ["ficha", "Janelas corrigidas"],
+        conversas_tela: ["conversa", "Tela Conversas aberta"], conversas_lida: ["check", "Resposta marcada como lida"],
+        conversas_abrir: ["conversa", "Conversa aberta"], agente_lista: ["usuario", "Tela Agentes aberta"],
+        agente_ficha: ["usuario", "Ficha do agente aberta"], agente_triar_quadro: ["check", "Achado triado"],
       };
       app.contagem = rows.length;
       return h("section", {},
@@ -5357,13 +5366,16 @@ function loadingState() {
     h("div", { class: "esqueleto-pilha", "aria-hidden": "true" }, Array.from({ length: 3 }, () => h("div", { class: "esqueleto" }))));
 }
 
+const CONTROLS = "button, input, select, .card";
+
 function rememberControl() {
   const focused = document.activeElement;
   for (const group of ["opcoes", "edicao", "conteudo"]) {
     const container = document.getElementById(group);
     if (!container.contains(focused)) continue;
-    const controls = [...container.querySelectorAll("button, input, select")];
-    return { node: focused, group, key: focused.dataset.focus, id: focused.id, index: controls.indexOf(focused) };
+    const controls = [...container.querySelectorAll(CONTROLS)];
+    return { node: focused, group, key: focused.dataset.focus || focused.dataset.id, id: focused.id, index: controls.indexOf(focused),
+      cursor: focused.type === "text" ? [focused.selectionStart, focused.selectionEnd] : null };
   }
   return null;
 }
@@ -5371,9 +5383,11 @@ function rememberControl() {
 function restoreControl(saved) {
   if (!saved || saved.node.isConnected || document.activeElement !== document.body) return;
   const container = document.getElementById(saved.group);
-  const controls = [...container.querySelectorAll("button, input, select")];
-  const target = controls.find((node) => (saved.id && node.id === saved.id) || (saved.key && node.dataset.focus === saved.key)) || controls[saved.index];
-  if (target && !target.disabled) target.focus({ preventScroll: true });
+  const controls = [...container.querySelectorAll(CONTROLS)];
+  const target = controls.find((node) => (saved.id && node.id === saved.id) || (saved.key && (node.dataset.focus || node.dataset.id) === saved.key)) || controls[saved.index];
+  if (!target || target.disabled) return;
+  target.focus({ preventScroll: true });
+  if (saved.cursor && target.type === "text") target.setSelectionRange(...saved.cursor);
 }
 
 function prepareTables(node, name) {
@@ -5389,7 +5403,13 @@ function prepareTables(node, name) {
   return node;
 }
 
-async function render() {
+// Detalhes abertos pela pessoa, pelo título e, em listas, pelo item. Os números do título mudam com os dados.
+function detailKey(node) {
+  return [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), node.closest("li")?.textContent].join("|");
+}
+
+// `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.
+async function render(updating) {
   if (!app.estado) return;
   const request = app.renderRequest = (app.renderRequest || 0) + 1;
   const savedFocus = rememberControl();
@@ -5403,6 +5423,8 @@ async function render() {
   const scroll = oldBoard ? { x: oldBoard.scrollLeft, mainX: main.scrollLeft, mainY: main.scrollTop,
     // Coluna vazia recolhida não tem área de itens: guarda só as que rolam.
     columns: [...oldBoard.querySelectorAll(".coluna")].map((n) => [n.dataset.coluna, n.querySelector(".itens")?.scrollTop || 0]) } : null;
+  const opened = new Set(changedView ? [] : [...main.querySelectorAll("details[open]")].map(detailKey));
+  const quiet = updating === true && app.viewPronta === name;
   app.view = name;
   document.documentElement.dataset.visao = name;
   if (changedView) renderNavigation();
@@ -5456,7 +5478,7 @@ async function render() {
     restoreControl(savedFocus);
     const result = VIEWS[name].render(estado);
     const asynchronous = result && typeof result.then === "function";
-    if (asynchronous) loading = setTimeout(() => {
+    if (asynchronous && !quiet) loading = setTimeout(() => {
       if (request === app.renderRequest) main.replaceChildren(loadingState());
     }, 120);
     let node = asynchronous ? await result : result;
@@ -5466,7 +5488,11 @@ async function render() {
     boardShortcutObserver?.disconnect();
     boardShortcutObserver = null;
     document.getElementById("menu-codigo-tarefa")?.remove();
-    if (main.childNodes.length !== 1 || main.firstChild !== node) fill(main, node);  // mesmo nó: preserva foco e seleção
+    if (main.childNodes.length !== 1 || main.firstChild !== node) {  // mesmo nó: preserva foco e seleção
+      if (opened.size) for (const details of node.querySelectorAll("details")) if (opened.has(detailKey(details))) details.open = true;
+      fill(main, node);
+    }
+    app.viewPronta = name;
     const board = main.querySelector(".quadro");
     if (scroll) {
       if (board) {
@@ -5586,9 +5612,9 @@ async function readState() {
     app.cache = {};
     document.getElementById("maquina").textContent = app.estado.maquina || "local";
     const open = app.estado.tarefas.filter((t) => t.tipo !== "pergunta" && !["concluido", "arquivado"].includes(t.papel)).length;
-    document.getElementById("resumo").textContent = `${open} abertas · ${app.estado.epicos.length} épicos`;
+    document.getElementById("resumo").textContent = `${open} aberta${open === 1 ? "" : "s"} · ${app.estado.epicos.length} épico${app.estado.epicos.length === 1 ? "" : "s"}`;
     document.getElementById("resumo").title = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
-    await render();
+    await render(true);
     loadReminders();
     importLocalBoardFilters();
   } catch (error) {
@@ -5627,7 +5653,8 @@ function listen() {
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }
 
-window.addEventListener("hashchange", render);
+// O botão Voltar do navegador também troca de tela: o card aberto não fica por cima dela.
+window.addEventListener("hashchange", () => { closePanel(false); render(); });
 
 // `?tarefa=<id>` abre o painel da tarefa na carga (link da extensão do VS Code); o hash continua das visões.
 function openFromLink() {
@@ -5981,10 +6008,8 @@ function editForm(task, originalReport) {
   const parents = app.estado.tarefas.filter((t) => t.id !== id && ["epico", "historia"].includes(t.nivel));
   const marked = "pessoal_marcado" in task ? (task.pessoal_marcado ? "sim" : "nao") : "auto";
   const field = (name, labelText, input) => h("label", { class: "campo" }, h("span", {}, labelText), input);
-  const form = h("form", { class: "formulario", onsubmit: (e) => {
-    e.preventDefault();
-    if (app.salvando) return;
-    const values = Object.fromEntries(new FormData(e.target).entries());
+  const stage = (target) => {
+    const values = Object.fromEntries(new FormData(target).entries());
     const campos = {};
     const compare = (key, value, before) => { if ((value ?? "") !== (before ?? "")) campos[key] = value === "" ? null : value; };
     compare("titulo", values.titulo.trim(), original.titulo);
@@ -6004,11 +6029,11 @@ function editForm(task, originalReport) {
     compare("tipo_trabalho", values.tipo_trabalho, original.tipo_trabalho);
     if ("assunto" in values) {
       compare("assunto", values.assunto, original.assunto);
-      const others = new FormData(e.target).getAll("assuntos_secundarios");
+      const others = new FormData(target).getAll("assuntos_secundarios");
       const known = (original.assuntos_secundarios || []).filter((ref) => app.estado.assuntos.some((item) => item.id === ref));
       if (JSON.stringify([...others].sort()) !== JSON.stringify(known.sort())) campos.assuntos_secundarios = others.length ? others : null;
     }
-    const refs = new FormData(e.target).getAll("dependencias");
+    const refs = new FormData(target).getAll("dependencias");
     if (JSON.stringify([...refs].sort()) !== JSON.stringify([...(original.dependencias || [])].sort())) {
       campos.dependencias = refs.length ? refs : null;
     }
@@ -6030,12 +6055,23 @@ function editForm(task, originalReport) {
       app.rascunho.tarefas[id] = { revision: entry?.revision || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}), ...(arquivar ? { arquivar } : {}) };
       persistDraft();
     }
+  };
+  const form = h("form", { class: "formulario", oninput: (e) => {
+    // O que a pessoa digita já fica no rascunho: Esc, clique fora ou outra tela não apagam o texto.
+    if (app.salvando) return;
+    stage(e.currentTarget);
+    app.rascunhoDigitado = true;
+    renderToolbar();
+  }, onsubmit: (e) => {
+    e.preventDefault();
+    if (app.salvando) return;
+    stage(e.target);
     closePanel();
     render();
     announce("Rascunho atualizado. Use Salvar para gravar as alterações.");
   } },
     h("h2", { style: "margin:0" }, "Editar tarefa"),
-    h("p", { class: "vazio", style: "margin:0" }, "Aplique as mudanças ao rascunho e depois use Salvar na barra de filtros."),
+    h("p", { class: "vazio", style: "margin:0" }, "O que você digita fica no rascunho, mesmo se fechar o card. Para gravar, use Salvar na barra de filtros."),
     field("titulo", "Título", h("input", { name: "titulo", value: task.titulo, required: true })),
     field("descricao", "Descrição (objetivo e escopo em Markdown)", h("textarea", { name: "descricao", rows: 5 }, task.descricao || "")),
     field("relatorio_conclusao", "Relatório de conclusão", h("textarea", { name: "relatorio_conclusao", rows: 6,
