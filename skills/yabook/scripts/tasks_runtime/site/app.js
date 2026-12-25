@@ -5403,9 +5403,9 @@ function prepareTables(node, name) {
   return node;
 }
 
-// Detalhes abertos pela pessoa, pelo título e, em listas, pelo item. Os números do título mudam com os dados.
+// Detalhes abertos pela pessoa, pelo título e pelo item da lista ou linha da tabela. Os números do título mudam com os dados.
 function detailKey(node) {
-  return [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), node.closest("li")?.textContent].join("|");
+  return [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), (node.closest("li") || node.closest("tr")?.cells[0])?.textContent].join("|");
 }
 
 // `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.
@@ -6016,7 +6016,8 @@ function editForm(task, originalReport) {
     compare("descricao", values.descricao.trim(), original.descricao);
     compare("relatorio_conclusao", values.relatorio_conclusao.trim(), originalReport);
     compare("coluna", values.coluna, original.coluna);
-    compare("prazo", values.prazo, original.prazo);
+    // Data pela metade chega vazia: vale o prazo que o card tinha ao abrir, para não apagar o gravado.
+    compare("prazo", target.elements.prazo.validity.badInput ? task.prazo : values.prazo, original.prazo);
     if ((Number(values.prioridade) || null) !== (original.prioridade || null)) campos.prioridade = Number(values.prioridade) || null;
     compare("size", values.size, original.size ? String(original.size) : "");
     compare("proximo_passo", values.proximo_passo.trim(), original.proximo_passo);

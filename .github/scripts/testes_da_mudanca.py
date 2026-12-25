@@ -153,7 +153,7 @@ def main(argv=None, root=ROOT):
     for name, count in later.items():
         print("Só na suíte depois do merge: outros %d testes que usam %s." % (count, name))
     if any(name.startswith(SITE) for name in files) and SCREENS not in extras:
-        print("A tela mudou. Para usá-la num navegador, cerca de 1 minuto: python -m unittest discover -s " + SCREEN_TESTS)
+        print("A tela mudou. Para usá-la num navegador, de 1 a 2 minutos: python -m unittest discover -s " + SCREEN_TESTS)
     if docs:
         print("Sem teste a rodar (documentação ou teste removido): " + ", ".join(docs))
     failed = 0

@@ -720,7 +720,7 @@ teste falhar e com 3 se um arquivo não tiver teste conhecido; nesse caso, escol
 teste à mão ou diga no PR que não há.
 
 As telas do Tasks têm testes próprios, que usam o Chrome, o Edge ou o Chromium
-instalado com dados de exemplo. Ficam fora da suíte e levam cerca de 1 minuto. Rode
+instalado com dados de exemplo. Ficam fora da suíte e levam de 1 a 2 minutos. Rode
 ao mudar a tela; o comando acima lembra disso:
 
 ```bash

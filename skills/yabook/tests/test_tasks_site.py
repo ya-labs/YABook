@@ -1179,13 +1179,14 @@ vm.runInContext(`app.anexosRascunho = {t1: {revision: "r1", items: [{nome: "novo
     DRAFT_PAGE = r"""
 const fs = require("node:fs"), vm = require("node:vm");
 class Element {
-  constructor(tag, text = "") { this.tag = tag; this.text = text; this.childNodes = []; this.events = {}; this.style = {}; this.files = [];
+  constructor(tag, text = "") { this.tag = tag; this.text = text; this.childNodes = []; this.events = {}; this.style = {}; this.files = []; this.validity = {};
     this.classList = {add(){}, remove(){}, toggle(){}, contains(){return false;}}; }
   setAttribute(k, v) { this[k] = v; }
   addEventListener(k, v) { this.events[k] = v; }
   append(...n) { this.childNodes.push(...n); }
   replaceChildren(...n) { this.childNodes = n.flat(); }
   querySelector() { return null; }
+  get elements() { return Object.fromEntries(flatten(this).filter(n => n.name).map(n => [n.name, n])); }
   focus() {}
   contains() { return false; }
   get textContent() { return this.text + this.childNodes.map(n => n.textContent).join(""); }

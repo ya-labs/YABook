@@ -156,6 +156,17 @@ class TelasTest(unittest.TestCase):
         self.web.ver("Sair", "#painel-descartar")
         self.assertEqual(self.web.js("draftCount()"), 0)
 
+    def test_data_pela_metade_nao_apaga_o_prazo(self):
+        self.editar_card("Calcular o frete")
+        self.web.js("document.querySelector('#painel input[name=prazo]').focus()")
+        self.web.tecla("Backspace")  # apaga só a primeira parte da data
+        self.assertTrue(self.web.js("document.querySelector('#painel input[name=prazo]').validity.badInput"))
+        self.assertEqual(self.web.js("draftCount()"), 0)
+        self.web.js("(() => { const campo = document.querySelector('#painel input[name=prazo]'); campo.value = '';"
+                    " campo.dispatchEvent(new Event('input', { bubbles: true })); })()")
+        self.assertIsNone(self.web.js("app.rascunho.tarefas['%s'].campos.prazo" % self.base.id["frete"]))  # limpar de propósito ainda vale
+        self.assertEqual(self.web.js("draftCount()"), 1)
+
     def test_card_mudado_por_outra_ponta_nao_e_sobrescrito(self):
         self.editar_card("Calcular o frete")
         self.web.escrever("#painel input[name=titulo]", "Meu título")
@@ -274,6 +285,18 @@ class TelasTest(unittest.TestCase):
         self.assertEqual(self.web.js("[...document.querySelectorAll('.ficha-detalhes[open] > summary')].map((node) => node.innerText.trim().split('\\n')[0])"),
                          ["Como ler os tempos", "Janelas de atividade"])
         self.assertEqual(self.web.js("document.getElementById('conteudo').scrollTop"), antes)
+
+    def test_abrir_um_complemento_nao_abre_os_outros_na_atualizacao(self):
+        reservado = self.base.casa / "reservado" / "tarefas"
+        reservado.mkdir(parents=True)
+        for apelido in ("vitrine", "chamado"):
+            (reservado / (self.base.id[apelido] + ".md")).write_text("Nota de " + apelido, encoding="utf-8")
+        self.base.cfg["confidential"] = str(reservado.parent)
+        self.ir("Ficha de horas")
+        self.web.esperar("document.querySelectorAll('.ficha-complemento').length === 2", "os dois complementos")
+        self.web.clicar(".ficha-complemento summary")
+        self.agente_grava()
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ficha-complemento')].map((node) => node.open)"), [True, False])
 
     # Conversas
     def test_conversas_le_marca_como_lida_e_abre_a_tarefa(self):
