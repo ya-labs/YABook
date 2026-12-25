@@ -3059,32 +3059,35 @@ const dollars = (value) => value == null ? "—" : "US$ " + value.toLocaleString
 
 function duelSpend(duel) {
   const left = duel.pares - duel.prontos;
-  if (!left) return `Gasto: ${dollars(duel.gasto)}${duel.concluido ? ` · terminou em ${when(duel.concluido)}` : ""}`;
+  if (!left) return `Gasto: ${dollars(duel.gasto)}${duel.concluido ? ` · ${when(duel.concluido)}` : ""}`;
   return `Gasto até agora: ${dollars(duel.gasto)} · ${duel.falta_gastar == null ? "sem previsão para terminar ainda" : `faltam cerca de ${dollars(duel.falta_gastar)} para terminar`}`;
 }
 
 function duelCard(duel) {
   const [label, color] = DUEL_STATES[duel.situacao], left = duel.pares - duel.prontos, opened = app.duelosAbertos = app.duelosAbertos || new Set();
   const row = (name, value) => h("tr", {}, h("th", { scope: "row" }, name), duel.lados.map((side) => h("td", {}, value(side))));
-  const measured = duel.lados.some((side) => side.custo != null);
+  const measured = duel.lados.some((side) => side.custo != null), sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
   return h("li", { class: "caixa duelo", "data-situacao": duel.situacao },
-    h("header", {}, h("div", {}, h("h3", {}, duel.nome), h("small", {}, duel.pergunta)), pill(label, color)),
+    h("header", {}, h("h3", {}, duel.nome), pill(label, color)),
     h("div", { class: "corpo" },
       duel.resultado ? h("p", { class: "duelo-resultado" }, duel.resultado) : null,
-      duel.motivo ? h("p", {}, "Motivo: " + duel.motivo + ".") : null,
-      h("div", { class: "duelo-pares" },
+      duel.motivo ? h("p", {}, sentence(duel.motivo)) : null,
+      left || !duel.resultado ? h("div", { class: "duelo-pares" },
         h("progress", { max: duel.pares || 1, value: duel.prontos, "aria-label": `Pares prontos: ${duel.prontos} de ${duel.pares}` }),
         h("strong", {}, `${duel.prontos} de ${duel.pares} pares prontos`), left ? h("span", {}, left === 1 ? "falta 1" : `faltam ${left}`) : null,
-        duel.atual ? h("small", {}, `Agora: tarefa ${duel.atual.tarefa}${duel.rodadas > 1 ? `, rodada ${duel.atual.rodada}` : ""}`) : null),
-      h("div", { class: "teste-tabela" }, h("table", {},
-        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
-        h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
-          measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
-          measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
+        duel.prontos ? h("small", {}, "Aprovadas: " + duel.lados.map((side) => `${side.nome} ${side.aprovadas} de ${side.julgadas}`).join(" · ")) : null) : null,
       h("small", {}, duelSpend(duel)),
-      duel.porque.length || duel.aviso ? h("details", { open: opened.has(duel.id), ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
-        h("summary", {}, "Por que este resultado"), h("ul", {}, [...duel.porque, duel.aviso].filter(Boolean).map((text) => h("li", {}, text[0].toUpperCase() + text.slice(1) + "."))),
-        h("small", {}, `${duel.tarefas} ${duel.tarefas === 1 ? "tarefa" : "tarefas"}, ${duel.rodadas} ${duel.rodadas === 1 ? "rodada" : "rodadas"} · nome no programa: ${duel.id}`)) : null));
+      h("details", { open: opened.has(duel.id), ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
+        h("summary", {}, "Ver os números"),
+        h("p", {}, duel.pergunta),
+        h("div", { class: "teste-tabela" }, h("table", {},
+          h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
+          h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
+            measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
+            measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
+        [...duel.porque, duel.aviso].filter(Boolean).map((text) => h("p", {}, sentence(text))),
+        h("small", {}, [`${duel.pares} pares`, duel.concluido ? `terminou em ${when(duel.concluido)}` : null, duel.atual ? `agora: tarefa ${duel.atual.tarefa}, rodada ${duel.atual.rodada}` : null,
+          `nome no programa: ${duel.id}`].filter(Boolean).join(" · ")))));
 }
 
 async function renderTests() {
