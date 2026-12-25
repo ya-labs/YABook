@@ -104,6 +104,9 @@ class PublishWorkerTest(unittest.TestCase):
         self.assertTrue(finished, "o hook seguia rodando durante o push (%.1f s)" % elapsed)
         self.assertTrue(self.wait(lambda: "records/R1.json" in self.remote_files()), "o push foi interrompido")
         self.assertTrue(self.wait(lambda: not publish_worker.pending(self.vault)))
+        # O processo ainda grava o resultado depois do envio; a trava dele só fica livre quando acaba.
+        with (self.vault.local / "publish-worker.lock").open("a+", encoding="utf-8") as stream, file_lock(stream, timeout=30):
+            self.assertIn('"published"', (self.vault.local / publish_worker.RESULT).read_text(encoding="utf-8"))
 
     def test_failed_push_stays_pending_and_is_resumed(self):
         self.learn(self.vault, "R1")
