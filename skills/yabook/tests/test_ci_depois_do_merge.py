@@ -114,6 +114,16 @@ class ChangedTestsTest(unittest.TestCase):
         self.assertEqual(set(extras), {mudanca.EXTENSION, mudanca.BUDGET})
         self.assertEqual((unknown, docs), ([], ["manual/a.md"]))
 
+    def test_screens_run_when_their_tests_change_and_are_only_suggested_for_the_site(self):
+        changed = T + "telas/test_telas.py"
+        self.write({changed: "import unittest\n"})
+        tests, extras, unknown, _, _ = self.plan(changed)
+        self.assertEqual((tests, extras, unknown), ([], [mudanca.SCREENS], []))
+        self.assertEqual([folder for _, folder in mudanca.commands(tests, extras)], [mudanca.SCREEN_TESTS])
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            mudanca.main(["--listar", mudanca.SITE + "app.js"], self.root)
+        self.assertIn("python -m unittest discover -s " + mudanca.SCREEN_TESTS, output.getvalue())
+
     def test_unknown_file_is_reported_and_changes_the_exit_code(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             code = mudanca.main([S + "solto.py"], self.root)

@@ -20,7 +20,8 @@ SCRIPTS = ("skills/yabook/scripts/", ".github/scripts/", "apps/vscode/scripts/",
            "plugins/yabook-memoria/skills/memoria/scripts/", TESTS)
 GUARD = "test_0_isolamento"  # vem primeiro em cada processo: impede gravar na configuração real
 HUB, JOBS = 8, 4
-EXTENSION, BUDGET = "extensão do VS Code", "orçamento de contexto"
+EXTENSION, BUDGET, SCREENS = "extensão do VS Code", "orçamento de contexto", "telas do Tasks no navegador"
+SCREEN_TESTS, SITE = TESTS + "telas/", "skills/yabook/scripts/tasks_runtime/site/"
 UNKNOWN = 3
 
 
@@ -106,6 +107,7 @@ def plan(files, selector):
         if others:
             later[name] = others
         extra = EXTENSION if name.startswith("apps/vscode/") else \
+            SCREENS if name.startswith(SCREEN_TESTS) else \
             BUDGET if name.startswith("skills/yabook/") and name.endswith((".md", "/check_context_budget.py")) else None
         if extra:
             extras.add(extra)
@@ -123,6 +125,8 @@ def commands(tests, extras):
     found = [([sys.executable, "-m", "unittest", *dict.fromkeys((GUARD, name))], TESTS) for name in names]
     if BUDGET in extras:
         found.append(([sys.executable, "tests/check_context_budget.py", "--verbose"], "skills/yabook"))
+    if SCREENS in extras:
+        found.append(([sys.executable, "-m", "unittest", "discover", "-s", "."], SCREEN_TESTS))
     if EXTENSION in extras:
         found.append((["node", "apps/vscode/scripts/test.js"], "."))
     return found
@@ -148,6 +152,8 @@ def main(argv=None, root=ROOT):
         print("  - " + item)
     for name, count in later.items():
         print("Só na suíte depois do merge: outros %d testes que usam %s." % (count, name))
+    if any(name.startswith(SITE) for name in files) and SCREENS not in extras:
+        print("A tela mudou. Para usá-la num navegador, cerca de 1 minuto: python -m unittest discover -s " + SCREEN_TESTS)
     if docs:
         print("Sem teste a rodar (documentação ou teste removido): " + ", ".join(docs))
     failed = 0
