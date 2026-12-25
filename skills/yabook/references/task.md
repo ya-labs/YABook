@@ -110,7 +110,7 @@ Interprete o texto livre e passe campos estruturados.
 | Pedido | Serviço |
 | --- | --- |
 | `task` | `summary`: ativas, tarefa ativa, prazos, perguntas e colunas |
-| `task show <id>` | `show`; inclui o complemento confidencial quando existe |
+| `task show <id>` | `show [--campos a,b]`; inclui o complemento confidencial |
 | `task search <termo>` | `search [--tipo] [--coluna] [--projeto] [--nivel] [--pai] [--assunto]`; `--projeto` inclui herdados |
 | `task review` | `review`: perguntas abertas, atrasadas, próximas, sem prazo, sem `size`, sem `descricao` e paradas |
 | `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --assunto --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
