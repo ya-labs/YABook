@@ -465,6 +465,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 from . import work_queue
                 return self._send(HTTPStatus.OK, dict(work_queue.overview(work_queue.folder(self.board.cfg)), agora=self.board.working()))
+            if url.path == "/api/decisoes":
+                if not self._valid_token():  # traz trechos das conversas locais
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import decisions
+                return self._send(HTTPStatus.OK, decisions.overview(self.board.store, self.board.cfg))
             if url.path == "/api/testes":
                 if not self._valid_token():  # a falha pode citar pastas deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

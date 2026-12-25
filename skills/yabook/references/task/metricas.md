@@ -75,6 +75,10 @@ minutos: da criação ao início (Em andamento), do início ao PR aberto (coluna
 validação), do PR ao merge (Concluído) e o ciclo inteiro, com mediana e p90.
 Trecho de fase pulada fica fora da amostra.
 
+A tela Decisões reúne o "Você decide" e a pergunta final dos chats desta máquina, os
+cards com `aguardando` Você e as perguntas da fila. A recomendação é lida da frase
+`Recomendo …` junto da pergunta.
+
 A tela Análises tem as abas Métricas, Revisões e Testes. Revisões mostra a última
 `plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
 lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.

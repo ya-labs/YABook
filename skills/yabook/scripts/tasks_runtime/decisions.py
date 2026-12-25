@@ -1,0 +1,250 @@
+"""Caixa de decisões: numa lista só, o que espera pela pessoa em todos os chats, nos cards e na fila.
+
+Só lê: o fim de cada chat desta máquina, os cards e as pastas da fila. Nada é gravado e nenhum texto de chat vai para o
+repositório de tarefas. A decisão de um chat sai da lista quando a pessoa escreve nele de novo, e a de um card, quando ele
+é respondido ou concluído.
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from . import conversations, rounds, tree, work_queue, working
+
+DAYS = 14
+TEXT = 1200
+TAIL = 4 * 1024 * 1024
+FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*Você decide\s*:?\s*\*\*\s*:?\s*", re.M | re.I)
+NEXT_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}:\s*\*\*|^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}\*\*\s*:|^#{1,4} ", re.M)
+NOTHING = re.compile(r"^(?:nada|nenhuma decisão|sem decisão)\b", re.I)
+ADVICE = re.compile(r"\brecomend|\bsugiro\b|\bminha sugestão\b", re.I)
+SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+YOU = ("você", "voce", "ok da pessoa", "a pessoa")
+AUTOMATIC = re.compile(r'"entrypoint":"([^"]*)"')
+_found = {}  # {arquivo: (marca, decisão ou None)}
+_kinds = {}  # {arquivo: execução automática?}; o começo do arquivo não muda
+
+
+def _clean(text):
+    """Texto corrido, sem marcas de Markdown, para caber num cartão."""
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^\s*[-*]\s+", "• ", re.sub(r"\*{2,3}|`{1,3}", "", text), flags=re.M)
+    return re.sub(r"\n{2,}", "\n", text).strip()
+
+
+def _clip(text):
+    return text if len(text) <= TEXT else text[:TEXT].rsplit(" ", 1)[0] + "…"
+
+
+def _split(text, near=""):
+    """(pergunta, recomendação). Só vale a frase que está na pergunta ou no parágrafo logo antes dela: uma
+    recomendação de outro assunto seria pior que nenhuma. Com mais de uma pergunta, o texto fica inteiro."""
+    text = _clean(text or "")
+    for source in (text, _clean(near)):
+        for sentence in SENTENCE.split(source):
+            if not ADVICE.search(sentence) or sentence.rstrip().endswith("?"):
+                continue
+            if source is not text:
+                return text, sentence.strip("• ").strip()
+            rest = re.sub(r"\s*\n\s*(?=\n|$)", "", text.replace(sentence, "", 1)).strip()
+            if text.count("?") > 1 or not re.search(r"\w{3}", rest):
+                return text, ""
+            return rest, sentence.strip("• ").strip()
+    return text, ""
+
+
+def decision(message):
+    """{texto, recomendacao} do que a resposta deixou para a pessoa, ou None.
+
+    Vale o campo "Você decide" do cartão e a pergunta que fecha a resposta em parágrafo próprio.
+    """
+    field = FIELD.search(message or "")
+    asked = ""
+    if field:
+        rest = message[field.end():]
+        end = NEXT_FIELD.search(rest)
+        asked = rest[:end.start() if end else len(rest)].strip()
+        if NOTHING.match(_clean(asked)):
+            asked = ""
+    parts = re.split(r"\n\s*\n", (message or "").strip())
+    last = parts[-1].strip()
+    closing = last if last.endswith("?") and not FIELD.search(last) else ""
+    if not asked and not closing:
+        return None
+    text, advice = _split("\n".join(part for part in (asked, closing) if part), parts[-2] if closing and not asked and len(parts) > 1 else "")
+    return dict(texto=_clip(text[:1].upper() + text[1:]), recomendacao=_clip(advice))
+
+
+def _chat(path):
+    """Última decisão deixada no chat desde que a pessoa escreveu, com o horário dela."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    mark = stat.st_mtime_ns, stat.st_size
+    known = _found.get(path)
+    if known and known[0] == mark:
+        return known[1]
+    found, asking = None, None
+    for row in rounds._lines(path, TAIL):
+        if '"type":"user"' not in row and '"type":"assistant"' not in row and '"queued_command"' not in row:
+            continue
+        try:
+            item = json.loads(row)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("isSidechain"):
+            continue
+        message = item.get("message") if isinstance(item.get("message"), dict) else {}
+        blocks = [block for block in message.get("content") or [] if isinstance(block, dict)]
+        if item.get("type") == "assistant":
+            question = next((block for block in blocks if block.get("type") == "tool_use" and block.get("name") in conversations.ASKING), None)
+            if question:
+                asking = question.get("id")
+                found = dict(texto=_clip(_clean(conversations._question(question))), recomendacao="", ts=item.get("timestamp"))
+            elif message.get("stop_reason") in ("end_turn", "stop_sequence"):
+                text = "\n\n".join(block["text"].strip() for block in blocks if block.get("type") == "text" and block.get("text"))
+                left = decision(text)
+                found = dict(left, ts=item.get("timestamp")) if left else found
+        elif conversations._person(item):
+            found = asking = None
+        elif asking and any(block.get("tool_use_id") == asking for block in blocks):
+            found = asking = None
+    _found[path] = mark, found
+    return found
+
+
+def _automatic(path):
+    """Execução sem pessoa (`claude -p`): duelo, teste ou trabalho da fila. O começo do arquivo já diz."""
+    if path in _kinds:
+        return _kinds[path]
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for _, row in zip(range(40), handle):
+                entry = AUTOMATIC.search(row)
+                if entry:
+                    _kinds[path] = entry.group(1).startswith("sdk")
+                    return _kinds[path]
+    except OSError:
+        pass
+    return False
+
+
+def _app_folders():
+    if sys.platform == "win32":
+        local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
+        return [*(local / "Claude-Data").glob("*"), Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") / "Claude"]
+    return [Path.home() / "Library/Application Support/Claude", Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Claude"]
+
+
+def app_chats():
+    """{conversa: registro} dos chats do aplicativo Claude: título, id que abre o chat e se foi arquivado."""
+    found = {}
+    for folder in _app_folders():
+        for path in folder.glob("claude-code-sessions/*/*/local_*.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("cliSessionId"):
+                found[str(data["cliSessionId"]).lower()] = dict(id=path.stem, titulo=data.get("title"), arquivado=bool(data.get("isArchived")))
+    return found
+
+
+def _key(*parts):
+    """Muda quando a pergunta muda: a mesma pessoa pode dar por resolvida uma e receber outra do mesmo chat."""
+    return hashlib.sha256("\0".join(str(part) for part in parts).encode()).hexdigest()[:16]
+
+
+def _chats(store, index, since):
+    from chat_title import chat_titles
+    app, owners = app_chats(), {}
+    for agent in conversations.agents.all_agents(store):
+        if agent.get("estado") != "mesclado":
+            owners.update({(chat.get("provedor"), chat.get("conversa")): agent for chat in agent.get("chats", [])})
+    for conversation, path in conversations._files().items():
+        record = app.get(conversation) or {}
+        try:
+            if record.get("arquivado") or path.stat().st_mtime < since.timestamp() or _automatic(path):
+                continue
+        except OSError:
+            continue
+        left = _chat(path)
+        moment = rounds._moment(left["ts"]) if left and left.get("ts") else None
+        if not moment or moment < since:
+            continue
+        task = conversations._task(store, index, conversation, owners) or {}
+        titles = chat_titles(path)
+        yield dict(chave=_key("chat", conversation, left["texto"]), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
+                   em=moment.astimezone().isoformat(timespec="seconds"), chat=dict(agente="claude", conversa=conversation),
+                   nome=titles.get("custom") or record.get("titulo") or titles.get("ai") or "Conversa sem nome",
+                   link="claude://code/continue?session=" + record["id"] if record.get("id") else None, tarefa=task.get("id"))
+
+
+def _cards(index):
+    for task in index.values():
+        if task.get("coluna") == "concluido" or task.get("arquivada"):
+            continue
+        about = index.get(task.get("sobre")) or {}
+        if task.get("tipo") == "pergunta":
+            if task.get("resposta") or not str(task.get("destinatario") or "Você").lower().startswith(YOU):
+                continue
+            text, name = task["titulo"], about.get("titulo") or "Pergunta sem tarefa"
+        elif str(task.get("aguardando") or "").lower().startswith(YOU):
+            text, name = task.get("proximo_passo") or "Aguardando " + task["aguardando"], task["titulo"]
+        else:
+            continue
+        asked, advice = _split(text)
+        yield dict(chave=_key("card", task["id"], text), origem="card", texto=_clip(asked), recomendacao=_clip(advice), nome=name,
+                   em=task.get("enviada_em") or task.get("atualizada") or task.get("criada"), chat=None, link=None, tarefa=task["id"])
+
+
+def _jobs(cfg):
+    """(id, título, card, pergunta, horário) do que a fila deixou."""
+    options = working.options(cfg)
+    folders = {Path(folder) for folder in options["filas"]} if options["ligado"] else set()
+    for folder in sorted(folders | {work_queue.folder(cfg)}):
+        if (folder / "situacao.json").is_file():
+            for job in work_queue.overview(folder)["trabalhos"]:
+                if job.get("situacao") == "espera ok" and job.get("detalhe"):
+                    yield job["id"], job.get("titulo"), job.get("card"), job["detalhe"], job.get("fim")
+            continue
+        try:
+            items = json.loads((folder / "itens.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for item in items if isinstance(items, list) else ():
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            result = work_queue._read(folder / "resultados" / (str(item["id"]) + ".json")) or {}
+            state = work_queue._read(folder / "estado" / (str(item["id"]) + ".json")) or {}
+            if isinstance(result.get("pergunta"), str) and result["pergunta"].strip():
+                yield item["id"], item.get("titulo"), item.get("card"), result["pergunta"], state.get("fim")
+
+
+def _queue(cfg, index):
+    numbers = {str(task.get("numero")): task for task in index.values() if task.get("numero")}
+    for identifier, title, card, question, end in _jobs(cfg):
+        task = numbers.get(str(card or "").lstrip("@")) or {}
+        if task.get("coluna") == "concluido" or NOTHING.match(question.strip()):
+            continue
+        asked, advice = _split(question)
+        yield dict(chave=_key("fila", identifier, question), origem="fila", texto=_clip(asked), recomendacao=_clip(advice),
+                   nome=str(title or identifier), em=end, chat=None, link=None, tarefa=task.get("id"))
+
+
+def overview(store, cfg, now=None):
+    now = now or datetime.datetime.now().astimezone()
+    index = tree.index_of(store.list())
+    found, seen = [], set()
+    for item in [*_chats(store, index, now - datetime.timedelta(days=DAYS)), *_cards(index), *_queue(cfg, index)]:
+        same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
+        if same in seen:
+            continue
+        seen.add(same)
+        task = index.get(item["tarefa"]) or {}
+        found.append(dict(item, numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
+    return dict(decisoes=sorted(found, key=lambda item: str(item["em"] or ""), reverse=True))

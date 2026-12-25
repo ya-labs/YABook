@@ -3123,6 +3123,64 @@ async function renderTests() {
     h("section", { class: "caixa" }, h("ul", {}, data.fluxos.map((flow) => testRow(flow, data)))));
 }
 
+// Caixa de decisões: o que espera pela pessoa em todos os chats, nos cards e na fila. "Já resolvi" vale neste navegador.
+function decisionsDone() {
+  try { return new Set(JSON.parse(pref("decisoes.resolvidas", "[]"))); } catch (error) { return new Set(); }
+}
+
+function markDecision(key, done) {
+  const keys = decisionsDone();
+  if (done) keys.add(key);
+  else keys.delete(key);
+  setPref("decisoes.resolvidas", JSON.stringify([...keys].slice(-500)));
+  announce(done ? "Decisão marcada como resolvida." : "A decisão voltou para a lista.");
+  render();
+}
+
+async function loadDecisions() {
+  if (SNAPSHOT || app.decisoesCarregando) return app.decisoesCarregando;
+  app.decisoesCarregando = chatRequest("/api/decisoes").then((data) => { app.decisoes = { itens: data.decisoes }; },
+    (error) => { app.decisoes = { itens: app.decisoes?.itens || [], erro: error.message }; }).finally(() => { app.decisoesCarregando = null; });
+  await app.decisoesCarregando;
+  if (app.estado) renderTabs();
+}
+
+function decisionsWaiting() {
+  const done = decisionsDone();
+  return app.decisoes ? app.decisoes.itens.filter((item) => item.origem !== "fila" && !done.has(item.chave)).length : app.estado.perguntas.length;
+}
+
+function decisionCard(item, done) {
+  return h("li", { class: "caixa decisao" + (done ? " resolvida" : "") },
+    h("div", { class: "decisao-topo" }, h("strong", {}, item.nome), item.em ? h("small", {}, when(item.em)) : null),
+    h("p", { class: "decisao-pergunta" }, item.texto),
+    h("p", { class: "decisao-recomendacao" }, item.recomendacao ? [h("strong", {}, "Recomendação: "), item.recomendacao] : "Sem recomendação escrita."),
+    h("div", { class: "decisao-acoes" },
+      item.link ? h("a", { class: "botao pequeno primario", href: item.link, "aria-label": "Abrir o chat " + item.nome }, "Abrir o chat")
+        : item.chat ? h("button", { class: "botao pequeno primario", type: "button", "aria-label": "Abrir o chat " + item.nome, onclick: (event) => openChat(item.chat, event.currentTarget) }, "Abrir o chat") : null,
+      item.tarefa ? h("button", { class: "botao pequeno", type: "button", title: item.tarefa_titulo, onclick: () => openTask(item.tarefa) }, item.numero ? "Abrir o card @" + item.numero : "Abrir o card") : null,
+      h("button", { class: "botao pequeno", type: "button", "data-focus": "decisao" + item.chave, onclick: () => markDecision(item.chave, !done) }, done ? "Voltar para a lista" : "Já resolvi")));
+}
+
+async function renderDecisions() {
+  if (!app.decisoes) await loadDecisions();
+  const { itens, erro } = app.decisoes, done = decisionsDone(), text = (app.busca || "").trim().toLowerCase();
+  const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
+  const open = items.filter((item) => !done.has(item.chave)), now = open.filter((item) => item.origem !== "fila"), queue = open.filter((item) => item.origem === "fila");
+  const solved = items.filter((item) => done.has(item.chave)), opened = app.decisoesAbertas = app.decisoesAbertas || new Set(text ? ["fila"] : []);
+  const group = (key, title, note, list, finished) => list.length ? h("details", { class: "decisoes-grupo", open: opened.has(key),
+    ontoggle: (event) => { if (event.target.open) opened.add(key); else opened.delete(key); } },
+    h("summary", {}, `${title} (${list.length})`), note ? h("p", { class: "vazio" }, note) : null,
+    h("ul", { class: "decisoes" }, list.map((item) => decisionCard(item, finished)))) : null;
+  app.contagem = now.length;
+  return h("section", { "aria-label": "Decisões" },
+    erro ? h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar: " + erro) : null,
+    now.length ? h("ul", { class: "decisoes" }, now.map((item) => decisionCard(item, false)))
+      : emptyState(text ? "Nenhuma decisão com esse filtro" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
+    group("fila", "Perguntas que a fila deixou", "Trabalhos que terminaram sozinhos. Algumas podem já estar resolvidas em outro lugar.", queue, false),
+    group("resolvidas", "Marcadas como resolvidas", "", solved, true));
+}
+
 // Menções `@N` a tarefas existentes viram botões que abrem o card; o resto do texto fica igual.
 function linkTaskMentions(root) {
   const byNumber = new Map((app.estado?.tarefas || []).map((task) => [String(task.numero), task]));
@@ -3922,10 +3980,11 @@ const VIEWS = {
     },
   },
   perguntas: {
-    titulo: "Perguntas",
-    descricao: "Decisões pendentes e respostas recentes para continuar o trabalho.",
+    titulo: "Decisões",
+    descricao: "O que espera por você em todos os chats, nos cards e na fila.",
     icone: "pergunta",
     render(estado) {
+      if (!SNAPSHOT) return renderDecisions();
       const questions = filtered(estado.tarefas.filter((t) => t.tipo === "pergunta"));
       app.contagem = questions.length;
       const open = questions.filter((t) => !t.resposta && !CLOSED.includes(t.papel));
@@ -5309,7 +5368,7 @@ function buildMenu(nav) {
 function renderTabs() {
   const nav = document.getElementById("abas");
   const current = currentView();
-  const counts = { perguntas: app.estado.perguntas.length, prazos: app.estado.prazos.length, historico: app.estado.eventos_pendentes };
+  const counts = { perguntas: decisionsWaiting(), prazos: app.estado.prazos.length, historico: app.estado.eventos_pendentes };
   if (!app.menu) buildMenu(nav);
   const { buttons, toggle, organize, sum } = app.menu;
   const pinned = pinnedViews(), order = menuOrder(), open = !!app.maisTelas;
@@ -5666,6 +5725,8 @@ function listen() {
   if (SNAPSHOT) { connection("", "Cópia estática: dados do momento da exportação"); return; }
   if (!window.EventSource) { connection("offline", "Atualização automática indisponível neste navegador"); return; }
   const source = new EventSource("/api/stream");
+  const refreshDecisions = () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); });
+  refreshDecisions();
   source.addEventListener("pronto", () => { connection("vivo", "Atualização automática ativa"); });
   source.addEventListener("sync", (event) => {
     const labels = { local: "Salvo neste PC", sincronizando: "Sincronizando",
@@ -5675,7 +5736,7 @@ function listen() {
     status.textContent = label;
     status.title = label;
   });
-  source.addEventListener("conversas", () => { loadActivity(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
+  source.addEventListener("conversas", () => { loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
   source.addEventListener("fila", () => loadQueue());
   source.addEventListener("testes", () => { if (currentView() === "metricas" && pref("analises.aba", "metricas") === "testes") render(); });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });

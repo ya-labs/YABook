@@ -330,6 +330,24 @@ class TelasTest(unittest.TestCase):
         self.agente_grava()
         self.assertEqual(self.web.js(caixa + ".scrollTop"), antes)
 
+    # Decisões
+    def test_decisao_abre_o_card_e_sai_da_lista_quando_resolvida(self):
+        self.web.clicar(".nav-mais")
+        self.ir("Decisões")
+        self.web.ver("Qual cor usar na vitrine?", ".decisoes")
+        self.web.ver("Sem recomendação escrita.", ".decisoes")
+        self.web.clicar(".decisao button", "Abrir o card")
+        self.web.ver("Relacionamentos", "#painel")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o card fechar")
+        espera = "document.querySelectorAll('section > .decisoes .decisao').length === %d"
+        self.web.esperar(espera % 2, "a pergunta do card e a do chat")
+        self.web.clicar(".decisao button", "Já resolvi")
+        self.web.esperar(espera % 1, "a decisão sair da lista")
+        self.web.clicar(".decisoes-grupo summary", "Marcadas como resolvidas (1)")
+        self.web.clicar(".decisao button", "Voltar para a lista")
+        self.web.esperar(espera % 2, "a decisão voltar")
+
     # Todas
     def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):
         for largura in (1440, 390):
