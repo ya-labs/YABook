@@ -89,8 +89,57 @@ class TestarTest(unittest.TestCase):
             self.write("test_a.py", "import nao_existe_mesmo\n"),
             self.write("test_b.py", CASE + "    @classmethod\n    def setUpClass(cls): raise OSError('sem preparo')\n    def test(self): pass\n"))
         self.assertEqual(code, testar.FAILED)
-        for text in ("FALHOU: test_a\n", "nao_existe_mesmo", "FALHOU: test_b\n", "sem preparo"):
+        for text in ("FALHOU: test_a\n", "nao_existe_mesmo", "FALHOU: test_b.A.setUpClass\n", "sem preparo"):
             self.assertIn(text, output)
+
+    def test_every_broken_setup_is_named_and_does_not_hide_the_unstable(self):
+        setup = "    @classmethod\n    def setUpClass(cls): raise OSError('preparo de ' + cls.__name__)\n    def test(self): pass\n"
+        code, output = self.run_it(self.write(
+            "test_a.py", CASE + UNSTABLE + "class B(unittest.TestCase):\n" + setup + "class C(unittest.TestCase):\n" + setup))
+        self.assertEqual(code, testar.FAILED)
+        for text in ("test_a.B.setUpClass", "preparo de B", "test_a.C.setUpClass", "preparo de C",
+                     "INSTÁVEL (falhou e passou sozinho): test_a.A.test_vai_e_volta", "2 falha(s), 1 instável(is)"):
+            self.assertIn(text, output)
+
+    def test_unexpected_success_is_not_hidden_by_an_unstable(self):
+        body = UNSTABLE + "    @unittest.expectedFailure\n    def test_z(self): pass\n"
+        _, text = testar.Runner(self.root, self.config.parent, 60).run(
+            "x", testar.python("test_a"), str(Path(self.write("test_a.py", CASE + body)).parent))
+        if "UNEXPECTED SUCCESS" not in text:
+            self.skipTest("este Python não informa o nome")
+        (self.root / T / "marca").unlink()
+        code, output = self.run_it(T + "test_a.py")
+        self.assertEqual(code, testar.FAILED)
+        self.assertIn("FALHOU: test_a.A.test_z", output)
+
+    def test_many_failures_are_repeated_in_one_process(self):
+        name = self.write("test_a.py", CASE + "    pass\nfor n in range(30):\n"
+                          "    setattr(A, 'test_%d' % n, lambda self: self.fail('x'))\n")
+        with patch.object(testar.Runner, "run", autospec=True, side_effect=testar.Runner.run) as run:
+            code, output = self.run_it(name)
+        self.assertEqual((code, run.call_count), (testar.FAILED, 2))
+        self.assertIn("30 falha(s)", output)
+
+    def test_the_guard_of_the_real_config_is_loaded_in_every_run(self):
+        self.write("test_0_isolamento.py", "import os\nos.environ['PROTEGIDO'] = 'sim'\n")
+        code, output = self.run_it(self.write(
+            "test_a.py", CASE + UNSTABLE + "    def test_b(self): self.assertEqual(os.environ.get('PROTEGIDO'), 'sim')\n"))
+        self.assertEqual(code, testar.UNSTABLE, output)
+
+    def test_node_failure_keeps_the_name_and_the_error_without_the_stack(self):
+        stack = "      at Test.run (node:internal/test_runner/test:1106:25)\n" * 15
+        block = "test at a.test.js:%d:1\n✖ %s (46.7ms)\n  AssertionError: valores\n\n  %s\n" + stack + "    diff: 'simple'\n  }\n\n"
+        found = testar.failures("ℹ fail 2\n\n✖ failing tests:\n\n" + block % (2, "abre (o) painel", "1 !== 2")
+                                + block % (3, "fecha", "3 !== 4"))
+        self.assertEqual(list(found), ["abre (o) painel", "fecha"])
+        text = testar.excerpt(found["fecha"])
+        self.assertIn("3 !== 4", text)
+        self.assertNotIn("1 !== 2", text)
+        self.assertNotIn("node:internal", text)
+
+    def test_long_error_keeps_the_start_and_the_end(self):
+        lines = testar.excerpt("\n".join("linha %d" % n for n in range(100))).splitlines()
+        self.assertEqual((lines[0].strip(), lines[-1].strip(), len(lines)), ("linha 0", "linha 99", testar.LINES + 1))
 
     def test_hung_test_and_its_child_are_stopped(self):
         name = self.write("test_preso.py", CASE + "    def test(self):\n        subprocess.run([sys.executable, '-c', "
@@ -99,6 +148,7 @@ class TestarTest(unittest.TestCase):
         code, output = self.run_it("--limite", "1.5", name)
         self.assertEqual(code, testar.FAILED)
         self.assertIn("Passou do limite de 1.5 s", output)
+        self.assertIn("test (test_preso.A.test) ... ", output)  # diz qual teste prendeu
         time.sleep(max(0, 7 - (time.monotonic() - started)))
         self.assertFalse((self.root / T / "sobrou").exists())
 

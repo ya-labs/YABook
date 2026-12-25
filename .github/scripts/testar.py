@@ -35,12 +35,14 @@ ALONE = {"test_memory_publish_worker", "test_session_state", "test_tasks_batch",
 JOBS, MEMORY_PER_JOB = 4, 500 * 2 ** 20
 LIMIT = 600  # segundos por arquivo de teste
 KEEP = 20  # registros guardados
-SHOWN, LINES, WIDTH = 8, 12, 240  # falhas com trecho, linhas por trecho e letras por linha
+SHOWN, LINES, FIRST, WIDTH = 8, 12, 5, 240  # falhas com trecho; linhas por trecho, quantas do começo; letras por linha
 FAILED, UNKNOWN, UNSTABLE = 1, escolha.UNKNOWN, 4
 # A proteção é só importada: rodar os testes dela em cada processo custaria segundos por arquivo.
 START = ("import sys\nfor s in (sys.stdout, sys.stderr): s.reconfigure(encoding='utf-8', errors='replace')\n"
          "import unittest, %s\nunittest.main(module=None)" % escolha.GUARD)
-HEAD = re.compile(r"^(?:FAIL|ERROR): (\S+)(?: \(([\w.]+)\))?.*$", re.M)
+HEAD = re.compile(r"(?:FAIL|ERROR|UNEXPECTED SUCCESS): (\S+)(?: \(([^\s()]+)\))?")
+NODE = re.compile(r"^test at .*\n✖ (.+?)(?: \([\d.]+ms\))?$", re.M)
+SINGLE = re.compile(r"[\w.]+\.test\w*")  # endereço que o unittest aceita; preparo e importação não têm
 
 
 def free_memory():
@@ -63,7 +65,8 @@ def workers():
 
 
 def python(*names):
-    return [sys.executable, "-c", START, *names]
+    # -u e -v: num teste preso, o registro já tem a saída dele e o nome na última linha.
+    return [sys.executable, "-u", "-c", START, "-v", *names]
 
 
 def commands(tests, extras):
@@ -148,25 +151,30 @@ class Runner:
 
 
 def excerpt(text):
-    lines = [line[:WIDTH] for line in text.strip().splitlines() if line.strip()]
-    return "\n".join("    " + line for line in lines[-LINES:])
+    """Começo (qual teste, em que linha) e fim (o erro), sem as linhas de pilha do Node."""
+    lines = [line[:WIDTH] for line in text.strip().splitlines() if line.strip() and not re.match(r"\s+at \S", line)]
+    if len(lines) > LINES:
+        lines[FIRST:FIRST - LINES] = ["[...]"]
+    return "\n".join("    " + line for line in lines)
 
 
 def failures(output):
-    """{teste: trecho do erro}. A chave é o endereço que o unittest aceita; None quando não há (preparo, importação)."""
+    """{nome: trecho do erro}, do unittest ou do Node."""
     found = {}
-    blocks = re.split(r"^={70}\n", output, flags=re.M)[1:]
-    for block in blocks:
+    for block in re.split(r"^={70}\n", output, flags=re.M)[1:]:
         head = HEAD.match(block)
         if not head:
             continue
         method, address = head.groups()
-        if not address or not method.startswith("test") or "_FailedTest" in address:
-            address = None
-        elif not address.endswith("." + method):  # Python 3.10 não repete o método no endereço
-            address += "." + method
+        name = method
+        if address and "_FailedTest" not in address:  # Python 3.10 não repete o método no endereço
+            name = address if address.endswith("." + method) else address + "." + method
         body = re.split(r"^-{70}\nRan \d+ test", block, maxsplit=1, flags=re.M)[0].replace("-" * 70 + "\n", "")
-        found.setdefault(address, body)
+        found.setdefault(name, body)
+    listed = output.partition("failing tests:\n")[2]
+    heads = list(NODE.finditer(listed))
+    for head, following in zip(heads, heads[1:] + [None]):
+        found.setdefault(head.group(1), listed[head.start():following.start() if following else None])
     return found
 
 
@@ -178,21 +186,20 @@ def count(output):
 
 
 def judge(runner, job, code, output):
-    """(falhas, instáveis) de um arquivo, cada uma como (nome, trecho). Repete sozinho o que falhou."""
+    """(falhas, instáveis) de um arquivo, cada uma como (nome, trecho). Repete sozinho, num processo, o que falhou."""
     if not code:
         return [], []
     name, command, cwd = job
-    found = failures(output)
-    if not found or None in found:  # não dá para repetir só o teste: repete o arquivo
-        items = [(name if test is None else test, text, command) for test, text in (found or {None: output}).items()]
-        again, _ = runner.run(name, command, cwd, "-de-novo")
-        repeated = [again] * len(items)
-    else:
-        items = [(test, text, python(test)) for test, text in found.items()]
-        repeated = [runner.run(name, retry, cwd, "-de-novo-%d" % number)[0]
-                    for number, (_, _, retry) in enumerate(items, 1)]
-    failed = [(test, excerpt(text)) for (test, text, _), again in zip(items, repeated) if again]
-    unstable = [(test, excerpt(text)) for (test, text, _), again in zip(items, repeated) if not again]
+    found = failures(output) or {name: output}
+    if cwd == escolha.TESTS and all(SINGLE.fullmatch(test) for test in found):
+        command = python(*found)
+    code, output = runner.run(name, command, cwd, "-de-novo")
+    again = failures(output)
+    if code and not again.keys() & found.keys():  # falhou sem dizer onde: nada é dado como instável
+        again = found
+    failed, unstable = [], []
+    for test, text in found.items():
+        (failed if code and test in again else unstable).append((test, excerpt(text)))
     return failed, unstable
 
 
