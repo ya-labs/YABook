@@ -144,8 +144,8 @@ PR deste repositório que altera `skills/yabook/scripts/` inclui a seção
 reais, e o resultado observado. O CI recusa a seção ausente ou vazia.
 
 Antes do PR, rode só os testes da parte alterada, com
-`python .github/scripts/testes_da_mudanca.py`. Ele escolhe pelos arquivos da
-branch e termina com 3 quando não conhece o teste de algum. A suíte inteira roda
+`python .github/scripts/testar.py`. Ele escolhe pelos arquivos da branch, espera
+e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
 no CI, depois do merge.
 
 ## Documentação

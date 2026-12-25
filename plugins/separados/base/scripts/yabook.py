@@ -6,7 +6,7 @@ import sys
 import partes
 
 COMMANDS = dict(cards="yabook_tasks", memoria="yabook_memory", docs="yabook_docs", worktree="yabook_worktree",
-                diff="yabook_diff", metricas="yabook_metricas", observador="yabook_observador", retro="yabook_plan_retro")
+                diff="yabook_diff", estado="yabook_estado", metricas="yabook_metricas", observador="yabook_observador", retro="yabook_plan_retro")
 
 
 def main():

@@ -214,6 +214,14 @@ class Board:
         from . import accounts
         return accounts.overview(self.store, self.cfg.get("machine"))
 
+    def working(self):
+        """Quem trabalha agora e quantos cabem, na tela Fila. Uma falha aqui não esconde a fila."""
+        from . import working
+        try:
+            return working.collect(self.store, self.cfg)
+        except Exception as error:  # os arquivos lidos são de outros programas
+            return dict(ligado=True, erro=str(error))
+
     def agent(self, key):
         """Ficha do agente `$n` (#738), pela chave do quadro."""
         from . import agents
@@ -456,7 +464,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not self._valid_token():
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 from . import work_queue
-                return self._send(HTTPStatus.OK, work_queue.overview(work_queue.folder(self.board.cfg)))
+                return self._send(HTTPStatus.OK, dict(work_queue.overview(work_queue.folder(self.board.cfg)), agora=self.board.working()))
             if url.path == "/api/testes":
                 if not self._valid_token():  # a falha pode citar pastas deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -561,13 +569,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        from . import flow_tests, work_queue
+        from . import flow_tests, work_queue, working
         from .sync_worker import status
         last, last_ping = self.board.fingerprint(), time.monotonic()
         last_activity = rounds.signature(self.board.store)
         last_sync = None
         queue = work_queue.folder(self.board.cfg)
-        last_queue = work_queue.signature(queue)
+        last_queue = (work_queue.signature(queue), working.marks(self.board.cfg))
         last_tests = flow_tests.signature(self.board.cfg)
         try:
             self.wfile.write(("event: pronto\ndata: %s\n\n" % last).encode())
@@ -579,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
                     last_sync = sync_status
                     self.wfile.write(("event: sync\ndata: %s\n\n" % sync_status).encode())
                     self.wfile.flush()
-                queue_state = work_queue.signature(queue)
+                queue_state = (work_queue.signature(queue), working.marks(self.board.cfg))
                 if queue_state != last_queue:
                     last_queue = queue_state
                     self.wfile.write(b"event: fila\ndata: \n\n")

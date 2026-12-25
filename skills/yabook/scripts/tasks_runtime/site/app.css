@@ -2203,6 +2203,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .fila-botoes { display: flex; flex-wrap: wrap; gap: 6px; }
 .fila .botao[aria-disabled="true"] { opacity: .6; cursor: default; }
 .fila-numeros { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: var(--esp-4); }
+.fila-agora { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: var(--esp-4); }
 .fila-usos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .fila-numero { min-width: 0; padding: 12px 14px; border: 1px solid var(--borda-suave); border-radius: 10px; background: var(--bg-card); }
 .fila-numero > span, .fila-numero > label { display: block; color: var(--texto-2); font-size: 12px; }

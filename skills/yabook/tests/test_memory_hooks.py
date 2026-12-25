@@ -128,21 +128,19 @@ class HooksTest(unittest.TestCase):
         result = hook.run(dict(self.event, hook_event_name="SessionStart", source="startup"))
         self.assertIn("YABook ativo", result["hookSpecificOutput"]["additionalContext"])
         self.assertNotIn("proxima_etapa", hook.read_json(hook.state_path(self.event)))
-    def test_short_query_retries_with_recent_session_subject(self):
+
+    def test_short_message_is_searched_without_the_previous_one(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
         subject = "qual é o script para reservar fontes no Banco de Fontes?"
         short = "entra também, pode reservar os dois"
-        empty = {"knowledge": [], "topics": [], "already_delivered": 0}
-        match = {**empty, "knowledge": [{"id": "reserva", "revision": 1}]}
-        with patch("memory_runtime.retrieval.retrieve", side_effect=[empty, empty, match, empty]) as retrieve:
+        def found(vault, query, *args, **kwargs):  # a memória só casa com o assunto da mensagem anterior
+            known = [{"id": "reserva", "revision": 1}] if subject in query else []
+            return {"knowledge": known, "topics": [], "already_delivered": 0, "strength": 9 if known else 0}
+        with patch("memory_runtime.retrieval.retrieve", side_effect=found) as retrieve:
             hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=subject))
             result = hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=short))
-            hook.run(dict(self.event, session_id="other", hook_event_name="UserPromptSubmit", prompt=short))
-        self.assertEqual([call.args[1] for call in retrieve.call_args_list],
-                         [subject, short, short + "\n" + subject, short])
-        context = result["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("reserva", context)
-        self.assertNotIn("Pistas fracas", context)
+        self.assertEqual([call.args[1] for call in retrieve.call_args_list], [subject, short])
+        self.assertNotIn("reserva", result["hookSpecificOutput"]["additionalContext"])
 
     def test_stats_record_host_result_and_failure_reason(self):
         hook.write_json(hook.config_path(), {"memory_root": self.tmp.name})
