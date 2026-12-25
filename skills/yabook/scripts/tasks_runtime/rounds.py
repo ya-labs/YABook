@@ -506,6 +506,24 @@ def chats(store, now=None, hours=12, *, machine=None):
     return sorted(result, key=lambda item: _moment(item["ts"]), reverse=True)
 
 
+def open_turns(store, now, machine=None):
+    """Turnos em andamento desta máquina, sem ler as rodadas: serve a quem pergunta a toda hora (`working.py`)."""
+    found = []
+    for path in (Path(store.root) / "local" / "turnos").glob("*.json"):
+        try:
+            turn = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        started = _moment(turn.get("desde") if isinstance(turn, dict) else None)
+        if (not started or now - started > datetime.timedelta(minutes=TURN_MINUTES)
+                or machine is not None and (turn.get("maquina") or machine) != machine
+                or _usage_limit(turn.get("agente"), turn.get("transcricao"), started)
+                or turn.get("agente") == "codex" and _codex_turn_end(turn.get("transcricao"), started)):
+            continue
+        found.append(turn)
+    return found
+
+
 def issue_status(store, ref, *, machine, hours=12, now=None, own=None):
     """Diz se outra conversa trabalha na issue, sem deduzir pela pasta, pela branch ou pela coluna do card.
 

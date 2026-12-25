@@ -4459,8 +4459,8 @@ function createQueue() {
   const form = h("form", { class: "fila-numero", onsubmit: (event) => { event.preventDefault(); sendQueue("vagas", { vagas: Number(slots.value) }); } },
     h("label", { for: "fila-vagas" }, "Trabalhos ao mesmo tempo"),
     h("div", { class: "fila-vagas" }, slots, h("button", { class: "botao", type: "submit" }, "Aplicar")), slotsNow);
-  const empty = h("div", {}), body = h("div", { hidden: true }, head, h("div", { class: "fila-numeros" }, usage, form), lists);
-  app.fila = { ...(app.fila || {}), node: h("section", { class: "fila", "aria-label": "Fila de trabalhos" }, empty, body), head, usage, lists, slots, slotsNow, empty, body };
+  const now = h("div", {}), empty = h("div", {}), body = h("div", { hidden: true }, head, h("div", { class: "fila-numeros" }, usage, form), lists);
+  app.fila = { ...(app.fila || {}), node: h("section", { class: "fila", "aria-label": "Fila de trabalhos" }, now, empty, body), now, head, usage, lists, slots, slotsNow, empty, body };
 }
 
 async function loadQueue(redraw = true) {
@@ -4526,13 +4526,42 @@ function queueRow(job, data) {
         onclick: () => openQueueChat(job) }, "Ver conversa") : null));
 }
 
+// O mesmo retrato do comando `yabook_estado.py`: quem trabalha agora e quantos agentes ainda cabem, com a conta à vista.
+function workingFacts(agent) {
+  const minutes = agent.minutos, hours = Math.floor(minutes / 60);
+  return [agent.etapa, minutes == null ? "sem hora de início" : minutes < 60 ? `há ${minutes} min` : `há ${hours} h ${String(minutes % 60).padStart(2, "0")}`,
+    agent.origem === "fila" ? `fila ${agent.fila}` : agentName(agent.origem), agent.sinal_min >= 5 ? `sem sinal há ${agent.sinal_min} min` : null].filter(Boolean).join(" · ");
+}
+
+function drawWorking(data, absent) {
+  const now = data.agora;
+  if (!now.ligado) return null;
+  if (now.erro) return h("div", { class: "aviso erro", role: "alert" }, "Não foi possível ler quem trabalha agora: " + now.erro);
+  // Os trabalhos da fila desta tela já aparecem em Rodando, com os botões.
+  const others = now.agentes.filter((agent) => !agent.na_tela);
+  const box = (name, value, note) => h("div", { class: "fila-numero" }, h("span", {}, name), h("strong", {}, value), note ? h("small", {}, note) : null);
+  const silent = now.filas.filter((queue) => queue.programa === "sem sinal").map((queue) => queue.nome);
+  return [h("div", { class: "fila-agora" },
+      box("Trabalhando agora", String(now.agentes.length), silent.length ? `sem sinal da fila ${silent.join(", ")}` : null),
+      box("Ainda cabem", now.cabem == null ? "Não sei" : String(now.cabem), now.conta),
+      box("Memória livre", now.memoria_livre_gb == null ? "Sem dados" : `${String(now.memoria_livre_gb).replace(".", ",")} GB`),
+      absent ? [queueUsage("Limite de 5 horas", now.uso.five_hour), queueUsage("Limite da semana", now.uso.seven_day)] : null),
+    others.length ? h("section", { class: "caixa", "aria-label": "Trabalhando agora" },
+      h("header", {}, h("h2", {}, absent ? "Trabalhando agora" : "Trabalhando fora desta fila"), h("span", { class: "contador" }, String(others.length))),
+      h("ul", {}, others.map((agent) => h("li", { class: "fila-linha" }, h("div", { class: "fila-nome" },
+        h("div", { class: "fila-titulo" }, h("span", {}, agent.titulo)), h("small", {}, workingFacts(agent))))))) : null];
+}
+
 function drawQueue() {
   const state = app.fila, data = state.data;
   if (!state.node) return;
   const absent = !data || (data.programa === "ausente" && !data.trabalhos.length);
   state.body.hidden = absent;
+  fill(state.now, data?.agora ? drawWorking(data, absent) : null);
   fill(state.empty, state.error ? h("div", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar a fila: " + state.error) : null,
-    !data && !state.error ? loadingState() : absent && data ? emptyState("Nenhuma fila neste computador", "Os trabalhos aparecem aqui quando o programa da fila rodar nesta máquina.") : null);
+    !data && !state.error ? loadingState() : absent && data ? (data.agora?.filas?.length
+      ? h("p", { class: "vazio" }, "A fila desta máquina ainda não aceita pedidos por aqui: a tela só mostra o que ela está fazendo.")
+      : emptyState("Nenhuma fila neste computador", "Os trabalhos aparecem aqui quando o programa da fila rodar nesta máquina.")) : null);
   if (absent) return;
   const focused = state.node.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
   const request = queueRequest(data, ""), alive = data.programa === "ligado";
@@ -5620,7 +5649,7 @@ function listen() {
     status.textContent = label;
     status.title = label;
   });
-  source.addEventListener("conversas", () => { loadActivity(); if (currentView() === "conversas") loadChats(); });
+  source.addEventListener("conversas", () => { loadActivity(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
   source.addEventListener("fila", () => loadQueue());
   source.addEventListener("testes", () => { if (currentView() === "metricas" && pref("analises.aba", "metricas") === "testes") render(); });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
