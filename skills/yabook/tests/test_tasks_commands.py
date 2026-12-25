@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks
-from tasks_runtime import commands, materials
+from tasks_runtime import commands, materials, subjects
 from tasks_runtime.commands import Tasks, parse_date, sync
 from tasks_runtime.description import description_model
 from tasks_runtime.store import Conflict, TaskStore, scaffold
@@ -294,6 +294,48 @@ class CliAndSyncTest(unittest.TestCase):
         self.assertEqual(self.cli(self.work, "analyze", "--id", moved["id"], "--resultado", "ok")[0], 0)
         self.assertEqual(self.cli(self.work, "review")[1]["eventos_pendentes"], [])
         self.assertEqual(self.cli(self.work, "validate")[1]["ok"], True)
+
+    def test_cli_show_returns_only_requested_fields(self):
+        root = self.base / "dados-campos"
+        scaffold(root)
+        tasks = Tasks(TaskStore(root))
+        subject = subjects.define(tasks.store, "Leitura")["id"]
+        epic = tasks.add("tarefa", "Épico", nivel="epico", assunto=subject)["id"]
+        card = tasks.add("tarefa", "Base", pai=epic)["id"]
+        other = tasks.add("tarefa", "Dependente")["id"]
+        tasks.edit(other, dict(dependencias=[card]))
+        full = tasks.show(card)
+        code, whole = self.cli(root, "show", card)
+        self.assertEqual((code, whole), (0, full))
+        code, result = self.cli(root, "show", "@%d" % full["data"]["numero"], "--campos", "titulo, revision,prazo,assunto,bloqueia")
+        self.assertEqual((code, list(result)), (0, ["titulo", "revision", "prazo", "assunto", "bloqueia"]))
+        self.assertEqual((result["titulo"], result["revision"], result["prazo"]), ("Base", full["revision"], None))
+        self.assertEqual(result["assunto"], dict(id=subject, nome="Leitura", herdado_de=epic))
+        self.assertEqual(result["bloqueia"][0]["id"], other)
+        for names, message in (("titulo,status", "Campo desconhecido: status."), (" ,", "Informe ao menos um campo.")):
+            code, result = self.cli(root, "show", card, "--campos", names)
+            self.assertEqual(code, 1, result)
+            self.assertIn(message + " Válidos: id, numero", result["error"])
+            self.assertIn("revision", result["error"])
+
+    def test_cli_show_fields_come_in_one_line_and_help_has_example(self):
+        root = self.base / "dados-linha"
+        scaffold(root)
+        card = Tasks(TaskStore(root)).add("tarefa", "Base")["id"]
+        config = self.base / "linha.json"
+        config.write_text(json.dumps(dict(tasks=dict(root=str(root)))), encoding="utf-8")
+        for extra, lines in (((), None), (("--campos", "titulo,coluna,refs"), 1)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(yabook_tasks.main(["--config", str(config), "show", card, *extra]), 0)
+            if lines:
+                self.assertEqual(len(out.getvalue().splitlines()), lines)
+            else:
+                self.assertEqual(out.getvalue(), json.dumps(json.loads(out.getvalue()), ensure_ascii=False, indent=2) + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            yabook_tasks.main(["show", "--help"])
+        self.assertIn("--campos numero,titulo", out.getvalue())
 
     def test_cli_dependencies_resolve_numbers_and_review_pending(self):
         root = self.base / "dados-dependencias"

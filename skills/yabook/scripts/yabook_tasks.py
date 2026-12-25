@@ -115,8 +115,11 @@ def build_parser():
     links.add_argument("id")
     links.add_argument("--memoria")
     links.add_argument("--revision")
-    show = sub.add_parser("show")
+    show = sub.add_parser("show", help="Card inteiro, ou só os --campos pedidos",
+                          epilog="Exemplo: show @12 --campos numero,titulo,coluna,proximo_passo,revision")
     show.add_argument("id")
+    show.add_argument("--campos", help="Só estes campos, separados por vírgula, em JSON de uma linha; campo vazio volta null. "
+                                       "Nome errado lista os válidos")
     chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
     chats.add_argument("--desta-maquina", action="store_true", help="Mostra só atividade desta máquina")
     chats.add_argument("--horas", type=int, default=12, help="Janela recente em horas; 0 inclui o histórico")
@@ -826,6 +829,9 @@ def run(args):
                 result["documentos"] = doc_links.of_card(result["data"], docs_folder(args))
             except ValueError:  # máquina sem o Docs: fica só o endereço, em `data`
                 pass
+        if args.campos is not None:
+            from tasks_runtime.commands import pick_fields
+            return pick_fields(result, args.campos)
         return result
     if args.command == "conversas":
         from tasks_runtime import rounds
@@ -1219,7 +1225,8 @@ def main(argv=None):
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    short = args.command == "show" and args.campos is not None
+    print(json.dumps(result, ensure_ascii=False, indent=None if short else 2))
     return 0
 
 
