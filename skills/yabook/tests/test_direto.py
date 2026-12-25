@@ -1,0 +1,193 @@
+"""Modo Direto: ajuste por projeto e máquina, entrega única por conversa e medição por entrega."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import yabook_direto as direto
+import yabook_hook as hook
+from tasks_runtime import capture
+from tasks_runtime.commands import Tasks
+from tasks_runtime.store import TaskStore, scaffold
+
+MARK = "Modo Direto ligado"
+
+
+class DiretoTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.app, self.other = self.home / "app", self.home / "outro"
+        self.app.mkdir()
+        self.other.mkdir()
+        self.transcript = self.home / "conversa.jsonl"
+        self.transcript.write_text("", encoding="utf-8")
+        env = patch.dict(os.environ, YABOOK_CONFIG=str(self.home / "cfg/config.json"),
+                         YABOOK_STATE=str(self.home / "sessions"), YABOOK_QUEUE=str(self.home / "queue"))
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_EFFORT", None)
+
+    def cli(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(direto.main([str(arg) for arg in args]), 0)
+        return out.getvalue()
+
+    def hook(self, name, cwd=None, session="s1", **fields):
+        output = hook.run(dict(hook_event_name=name, session_id=session, cwd=str(cwd or self.app),
+                               transcript_path=str(self.transcript), **fields))
+        return output.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    def start(self, source="startup", **fields):
+        return self.hook("SessionStart", source=source, **fields)
+
+    def answer(self, number, saida=10):
+        message = dict(id="m%d" % number, model="claude-x", usage=dict(input_tokens=5, output_tokens=saida))
+        with self.transcript.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(type="assistant", message=message)) + "\n")
+
+    def reply(self, number, prompt="ajuste a tela", saida=10, **fields):
+        self.hook("UserPromptSubmit", prompt=prompt, **{key: fields[key] for key in ("session", "cwd") if key in fields})
+        self.answer(number, saida)
+        self.hook("Stop", last_assistant_message="Pronto.", **fields)
+
+    def usage(self):
+        path = self.home / "cfg/direto-uso.jsonl"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def test_off_by_default_delivers_and_measures_nothing(self):
+        self.assertNotIn(MARK, self.start())
+        self.reply(1)
+        self.assertEqual(self.usage(), [])
+        self.assertIn("desligado (padrão)", self.cli("ver", "--projeto", self.app))
+
+    def test_on_delivers_once_and_again_only_after_compaction(self):
+        self.cli("ligar", "--projeto", self.app)
+        self.assertEqual(self.start().count(MARK), 1)
+        self.assertNotIn(MARK, self.hook("UserPromptSubmit", prompt="implemente a issue #1"))
+        self.assertNotIn(MARK, self.start("resume"))
+        self.assertIn(MARK, self.start("compact"))
+
+    def test_rules_survive_the_limit_of_the_start_text(self):
+        self.cli("ligar", "--maquina")
+        with patch.object(hook, "CONTEXT_OTHER_LIMIT", 10):
+            self.assertIn("4. Resumo final", self.start())
+
+    def test_open_conversation_keeps_its_choice(self):
+        self.start()
+        self.cli("ligar", "--projeto", self.app)
+        self.assertNotIn(MARK, self.start("compact"))
+        self.assertIn(MARK, self.start(session="s2"))
+        self.cli("desligar", "--projeto", self.app)
+        self.assertIn(MARK, self.start("compact", session="s2"))
+        self.assertNotIn(MARK, self.start(session="s3"))
+
+    def test_project_wins_over_machine_and_machine_command_clears_it(self):
+        self.cli("ligar", "--maquina")
+        self.cli("desligar", "--projeto", self.app)
+        inside = self.app / "sub"
+        inside.mkdir()
+        self.assertEqual([direto.choice(path)[0] for path in (self.app, inside, self.other)], [False, False, True])
+        self.cli("desligar", "--maquina")
+        self.cli("ligar", "--projeto", self.app)
+        self.assertEqual([direto.choice(path)[0] for path in (self.app, inside, self.other)], [True, True, False])
+        self.cli("desligar", "--maquina")
+        self.assertFalse(direto.choice(self.app)[0])
+
+    def test_worktree_follows_the_main_checkout_and_the_conversation(self):
+        git = lambda *args: subprocess.run(["git", "-C", str(self.app), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                           check=True, capture_output=True)
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", "x")
+        tree = self.home / "wt"
+        git("worktree", "add", "-q", str(tree))
+        self.cli("ligar", "--projeto", self.app)
+        self.assertTrue(direto.choice(tree)[0])
+        self.start()
+        self.reply(1, cwd=tree)
+        self.assertTrue(self.usage()[0]["direto"])
+
+    def test_correction_survives_a_folder_change_in_the_middle_of_the_reply(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.hook("UserPromptSubmit", prompt="não era isso, está errado")
+        self.answer(1)
+        self.hook("Stop", cwd=self.other, last_assistant_message="Pronto.")
+        self.assertEqual([row["correcao"] for row in self.usage()], [True])
+
+    def test_broken_setting_is_off_and_failure_is_recorded(self):
+        self.cli("ligar", "--maquina")
+        path = self.home / "cfg/direto.json"
+        path.write_text("{", encoding="utf-8")
+        self.assertNotIn(MARK, self.start())
+        with patch.object(direto, "choice", side_effect=OSError("x")):
+            self.assertIn("YABook ativo", self.start())
+        self.assertEqual(direto.measure()["falhas"], 1)
+
+    def test_measures_each_delivery_with_and_without(self):
+        data = self.home / "dados"
+        scaffold(data)
+        (self.home / "cfg").mkdir()
+        hook.write_json(hook.config_path(), dict(tasks=dict(root=str(data), machine="casa")))
+        self.cli("ligar", "--projeto", self.app)
+        self.start()
+        with patch.object(hook, "direto_task", return_value="card-1"):
+            self.reply(1, effort=dict(level="low"))
+            self.reply(2, prompt="não era isso, está errado", saida=30, effort=dict(level="high"))
+        self.hook("Stop", last_assistant_message="Pronto.")  # repetido: não conta
+        self.start(session="s2", cwd=self.other)
+        self.reply(3, session="s2", cwd=self.other)
+        found = {item["modo"]: item for item in direto.measure()["entregas"]}
+        self.assertEqual(set(found), {"ligado", "desligado"})
+        self.assertEqual(found["ligado"]["entrega"], "card-1")
+        self.assertEqual(found["ligado"]["uso"]["total"]["saida"], 40)
+        self.assertEqual(found["ligado"]["uso"]["total"]["turnos"], 2)
+        self.assertEqual(found["ligado"]["correcoes"], 1)
+        self.assertEqual(found["ligado"]["esforcos"], ["high", "low"])
+        text = self.cli("medir")
+        self.assertIn(direto.QUESTION, text)
+        self.assertIn("sem esforço low", text)
+        self.assertNotIn("não era isso", (self.home / "cfg/direto-uso.jsonl").read_text(encoding="utf-8"))
+
+    def test_task_comes_from_the_conversation(self):
+        data = self.home / "dados"
+        scaffold(data)
+        (self.home / "cfg").mkdir()
+        hook.write_json(hook.config_path(), dict(tasks=dict(root=str(data), machine="casa")))
+        path = data / "local/sessoes/abc.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(ativa="card-1")), encoding="utf-8")
+        self.assertEqual(hook.direto_task("abc"), "card-1")
+        path.write_text(json.dumps(dict(ativa="card-1", sem_tarefa=True)), encoding="utf-8")
+        self.assertIsNone(hook.direto_task("abc"))
+
+    def test_task_finished_in_the_reply_is_the_delivery_not_its_epic(self):
+        data = self.home / "dados"
+        scaffold(data)
+        (self.home / "cfg").mkdir()
+        cfg = dict(tasks=dict(root=str(data), machine="casa"))
+        hook.write_json(hook.config_path(), cfg)
+        tasks = Tasks(TaskStore(data), cfg["tasks"])
+        epic = tasks.add("tarefa", "Frente", nivel="epico", coluna="andamento")["id"]
+        card = tasks.add("tarefa", "Entrega", pai=epic, coluna="andamento")["id"]
+        self.cli("ligar", "--maquina")
+        self.start()
+        capture.set_active(tasks.store, hook.state_path(dict(session_id="s1")).stem, card)
+        self.hook("UserPromptSubmit", prompt="conclua a entrega")
+        tasks.edit(card, dict(coluna=tasks.first_column("concluido")))
+        self.hook("PostToolUse", tool_name="Read", tool_input={}, tool_response="")
+        self.answer(1)
+        self.hook("Stop", last_assistant_message="Pronto.")
+        self.assertEqual([row["tarefa"] for row in self.usage()], [card])
+
+
+if __name__ == "__main__":
+    unittest.main()
