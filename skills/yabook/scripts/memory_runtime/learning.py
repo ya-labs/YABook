@@ -2,8 +2,9 @@
 import re
 from pathlib import Path
 
-from .core import digest, project_scope, read_json, write_json
+from .core import COLLECTIONS, MANAGED, digest, project_scope, read_json, write_json
 from .gitstore import apply_and_publish, clean, git, pending_automatic
+from .lote import LoteError, assessment_problems, learning_problems, plan
 
 
 TRIGGERS = ("agent", "issue", "dev", "pr", "hook", "user", "retrieval", "error", "gravacao")
@@ -163,40 +164,54 @@ def scope_notices(cfg, snapshot, changes):
     return notices
 
 
+def unchanged(snapshot, change):
+    """A mudança traz o mesmo conteúdo do registro vigente."""
+    if not isinstance(change, dict) or change.get("delete") or change.get("collection") not in COLLECTIONS \
+            or not isinstance(change.get("id"), str) or not isinstance(change.get("value", {}), dict):
+        return False
+    previous = snapshot[change["collection"]].get(change["id"])
+    def content(entry):
+        return {k: v for k, v in entry.items() if k not in MANAGED}
+    return previous is not None and content(previous) == content(change.get("value", {}))
+
+
 def learn(vault, payload, actor, config_path, workspace, queue=True, publish=True):
     """publish=False (hook): grava e deixa o envio pendente para o processo de publicação."""
     actor = ACTORS.get(actor.strip().casefold(), actor.strip())  # um nome por agente no histórico
     original = payload
     cfg, mode = policy(config_path, vault.root)
-    learning = payload.get("learning", {})
-    source = learning.get("source")
-    conflicts = learning.get("conflicts")
-    if source not in ("development", "user_statement") or not isinstance(conflicts, list):
-        raise ValueError("Informe learning.source e learning.conflicts após a curadoria")
+    if not isinstance(payload, dict):
+        raise LoteError(["O lote precisa ser um objeto JSON com assessment, learning e changes"])
+    snapshot = vault.snapshot()
+    learning = payload.get("learning")
+    problems = learning_problems(learning, TRIGGERS)
+    requested = payload.get("changes")
+    # Mudança que repete o registro vigente não grava nada e por isso não é conferida.
+    repeated = {index for index, change in enumerate(requested) if unchanged(snapshot, change)} if isinstance(requested, list) else set()
+    if not isinstance(requested, list) or len(repeated) < len(requested):
+        problems += assessment_problems(payload.get("assessment"))
+        problems += plan(snapshot, requested, repeated, learn=True)[2]
+    if problems:
+        raise LoteError(problems)
+    source, conflicts = learning["source"], learning["conflicts"]
     # IDs que o agente comparou e confirmou como outro assunto; ficam no histórico do lote.
     distinct = learning.get("distinct", [])
-    if not isinstance(distinct, list) or not all(isinstance(item, str) for item in distinct):
-        raise ValueError("learning.distinct deve listar IDs de registros")
     # Origem da decisão de gravar: permite medir o efeito do pedido do hook.
     learning = dict(learning, trigger=learning.get("trigger", "agent"))
-    if learning["trigger"] not in TRIGGERS:
-        raise ValueError("learning.trigger inválido: " + ", ".join(TRIGGERS))
     workspace = str(Path(workspace).expanduser().resolve())
     workspace = git(workspace, "rev-parse", "--show-toplevel", check=False).stdout.strip() or workspace
     scope = project_scope(cfg, workspace)
-    snapshot = vault.snapshot()
     changes = []
     reasons = []
     rewritten = []  # mudou o sentido, não só termos de busca
-    for change in payload["changes"]:
+    for index, change in enumerate(requested):
         collection, identifier = change["collection"], change["id"]
         vault.path(collection, identifier)
         previous = snapshot[collection].get(identifier)
         value = change.get("value", {})
         ignored = {"id", "revision", "origin"}
-        if not change.get("delete") and previous is not None:
-            if {k: v for k, v in previous.items() if k not in ignored} == {k: v for k, v in value.items() if k not in ignored}:
-                continue
+        if index in repeated:
+            continue
         changes.append(change)
         # Só termos de busca mudaram: enriquecimento não altera fato, estado nem preferência.
         enrichment = previous is not None and not change.get("delete") and {
@@ -204,10 +219,6 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
         if change.get("delete"):
             reasons.append("Exclusão definitiva exige revisão")
             continue
-        if collection == "records" and value.get("kind", "knowledge") in ("knowledge", "procedure") and not value.get("triggers"):
-            # Recuperação parte do sintoma que a pessoa descreve, não só do termo técnico da solução.
-            raise ValueError("Conhecimento/procedimento precisa de triggers com o sintoma como a pessoa o "
-                             "descreveria (ex.: \"checklist não chega no supervisor\"): " + identifier)
         personal = collection == "records" and value.get("kind") in ("profile", "preference")
         # Só o trecho do erro (#848): a solução vale onde o erro aparecer, inclusive fora do projeto atual.
         error_only = enrichment and {k for k in set(previous) | set(value)
