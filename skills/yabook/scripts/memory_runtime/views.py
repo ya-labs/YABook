@@ -97,6 +97,11 @@ def clip(text, limit):
 
 
 def session_context(vault, scope=(), budget=4500, platform=None):
+    """Consulta do contexto com id e revisão (`context`); o hook usa `start_text`, sem eles."""
+    return bounded(dict(revision=digest(vault.snapshot()), **session_sections(vault, scope, platform)), budget)
+
+
+def session_sections(vault, scope=(), platform=None):
     from .sources import all_entries
     scopes = [["Pessoa"]] + ([list(scope)] if scope else [])
     entries = [e for e in all_entries(vault, scopes) if on_this_machine(e, platform)]
@@ -118,11 +123,61 @@ def session_context(vault, scope=(), budget=4500, platform=None):
     project = [e for e in ordered(groups) if own(e)]
     topics = compact(project[:PROJECT_TOPICS], summary=160) + compact(project[PROJECT_TOPICS:] + [e for e in groups if not own(e)])
     conditional = [e for e in entries if kind(e) in ("preference", "procedure") and e not in active]
-    return bounded(dict(revision=digest(vault.snapshot()), scope=list(scope),
-                        preferences=[brief(e, PREFERENCE_CHARS) for e in preferences],
-                        profile=[brief(e, PROFILE_CHARS) for e in active if kind(e) == "profile"],
-                        topics=topics, conditional=compact(conditional),
-                        index=compact([e for e in entries if e["collection"] != "groups" and e not in active and e not in conditional])), budget)
+    return dict(scope=list(scope), preferences=[brief(e, PREFERENCE_CHARS) for e in preferences],
+                profile=[brief(e, PROFILE_CHARS) for e in active if kind(e) == "profile"],
+                topics=topics, conditional=compact(conditional),
+                index=compact([e for e in entries if e["collection"] != "groups" and e not in active and e not in conditional]))
+
+
+# Do mais folgado ao mais apertado: primeiro cede o perfil, só depois a parte final das preferências longas.
+START_LIMITS = [(PREFERENCE_CHARS, n) for n in range(PROFILE_CHARS, 119, -20)] + [(n, 120) for n in range(230, 79, -10)]
+CLUE_FIELDS = ("knowledge", "others", "topics", "experiences")
+CLUE_INTERNAL = ("revision", "source_revision", "kind", "summary_stale", "origin_updates")
+
+
+def _marks(item):
+    """Origem externa e situação não confirmada mudam a confiança no registro; seguem ao lado do título."""
+    marks = [str(item[k]) for k in ("source", "state") if item.get(k)]
+    return item["title"] + (" (" + ", ".join(marks) + ")" if marks else "")
+
+
+def start_text(memory, budget):
+    """Texto da abertura, sem id, revisão nem outros campos internos, e os itens que couberam.
+
+    memory: `session_sections`. Os itens voltam inteiros, para o hook anotar o que já foi entregue."""
+    head = "Memória" + (" de " + " / ".join(memory["scope"]) if memory["scope"] else "") + ":"
+    def line(item, limit=0):
+        body = " ".join((item.get("content") or item.get("summary") or "").split())
+        return "- " + _marks(item) + (": " + (clip(body, limit) if limit else body) if body else "")
+    def personal(preferences, profile):
+        lines = [head]
+        if memory["preferences"]:
+            lines += ["Preferências permanentes:"] + [line(e, preferences) for e in memory["preferences"]]
+        if memory["profile"]:
+            lines += ["Perfil:"] + [line(e, profile) for e in memory["profile"]]
+        return "\n".join(lines)
+    text = next((t for t in (personal(*limits) for limits in START_LIMITS) if len(t) <= budget), None)
+    kept = dict(preferences=memory["preferences"], profile=memory["profile"], topics=[], conditional=[], index=[])
+    sections = [("topics", "Assuntos:", "\n", line), ("conditional", "Só o título, para quando se aplicar: ", "; ", _marks),
+                ("index", "Outros registros, só o título: ", "; ", _marks)]
+    if text is None:  # base com preferências demais: linhas inteiras até o limite
+        text, kept["preferences"], kept["profile"] = head, [], []
+        shortest = lambda item: line(item, START_LIMITS[-1][0])
+        sections = [("preferences", "Preferências permanentes:", "\n", shortest), ("profile", "Perfil:", "\n", shortest)]
+    for field, label, joint, show in sections:
+        for item in memory[field]:
+            piece = (joint if kept[field] else "\n" + label + ("\n" if joint == "\n" else "")) + show(item)
+            if len(text) + len(piece) > budget:
+                break
+            text += piece
+            kept[field].append(item)
+    return text, kept
+
+
+def clue_text(result):
+    """Pistas da mensagem só com o que o agente usa; o id fica, porque é por ele que se abre ou corrige o registro."""
+    return json.dumps({field: [{k: v for k, v in item.items() if k not in CLUE_INTERNAL} for item in result[field]]
+                       for field in CLUE_FIELDS if result.get(field)}, ensure_ascii=False)
 
 
 def render_views(snapshot):

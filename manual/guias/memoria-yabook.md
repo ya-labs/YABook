@@ -208,8 +208,9 @@ de geração e links simbólicos nos destinos são recusados.
 ### Recuperação progressiva
 
 Na abertura da sessão, o plugin entrega perfil, preferências permanentes e um
-índice do escopo pessoal e do projeto. O resultado respeita um orçamento e
-mantém JSON válido: itens que não cabem ficam para consulta, com `truncated`.
+índice do escopo pessoal e do projeto. O texto respeita um orçamento e sai em
+linhas de título e conteúdo, sem id, revisão nem outros campos internos: itens
+que não cabem ficam para consulta, e `show "<título>"` abre o registro inteiro.
 Ao receber a tarefa, o hook consulta assuntos e conhecimento pertinente,
 incluindo preferências condicionais que correspondem aos termos da mensagem.
 Não carrega experiências ou evidências extensas por padrão. O plugin registra,
@@ -265,15 +266,17 @@ o código atual quando a decisão depende de uma versão ou contrato que mudou.
 
 ## Abertura automática da sessão
 
-`SessionStart` entrega o método, a revisão da base e um contexto do escopo
-configurado limitado por orçamento de caracteres: todas as preferências
-permanentes, o perfil resumido, os assuntos do projeto e um índice com o que
-sobrar. Registros marcados com `platform` só entram na máquina correspondente.
+`SessionStart` entrega o método e um contexto do escopo configurado limitado
+por orçamento de caracteres: todas as preferências permanentes, o perfil
+resumido e, com o que sobrar, os assuntos do projeto e um índice só de títulos.
+Quando falta espaço, o perfil encurta primeiro; depois, o fim das preferências
+mais longas. Registros marcados com `platform` só entram na máquina correspondente.
 Não despeja toda a memória na conversa.
 O agente busca o conteúdo completo quando a intenção da pessoa exige detalhes.
 
 A cada prompt, as pistas trazem o que casou com a pergunta no projeto atual e até
 dois registros de outros projetos com correspondência forte, marcados com a origem.
+Elas levam o id, para abrir ou corrigir o registro, e não os campos internos.
 O arquivo local `hook-stats.jsonl`, ao lado da configuração, registra por evento o
 host (Claude ou Codex), o tamanho injetado, o resultado da busca e o motivo de
 falhas, sem guardar o texto do prompt.
@@ -1146,7 +1149,7 @@ e quantidade `already_delivered`.
 
 Budgets medem **caracteres do JSON serializado com `ensure_ascii=False`**, não
 tokens do provedor. Não há equivalência fixa entre as unidades. O hook usa
-4.200 para memória inicial e 4.500 por prompt; os serviços `context` e `retrieve`
+4.090 para a memória inicial (texto em linhas) e 3.500 por prompt; os serviços `context` e `retrieve`
 têm padrões de 4.500 e 6.000. No início da sessão, regras e tarefas ficam limitadas a 4.400 caracteres e a memória vem depois, inteira,
 com o próprio orçamento: o texto total passa de 8.000. O corte das regras e tarefas nunca atinge a memória,
 e só o que saiu inteiro conta como entregue.

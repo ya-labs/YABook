@@ -82,7 +82,7 @@ class Simulada(Conversa):
                                     transcript_path=str(self.transcript)))
         if answer["erro"].strip() or not answer["saida"].strip():
             raise Falha(self.env.step_name, "%s sem erro" % name, answer["erro"] or "sem resposta")
-        found = Resposta(json.loads(answer["saida"]))
+        found = Resposta(json.loads(answer["saida"]), self.env.records)
         self._memoria(found)
         return found
 
@@ -141,7 +141,7 @@ def components(env, chat, event):
 def clues(answer, records):
     """Registros do texto; o aviso do arquivo aberto traz o conteúdo fora do JSON, seguido de `(id REG-X)`.
 
-    O id solto não conta: o hook repete a mensagem da pessoa, que pode citar um registro que não foi entregue."""
+    O id solto não conta: outro texto do hook pode citar um registro que não foi entregue."""
     found = answer.memoria()
     for item in records:
         if item["id"] not in found and "(id %s)" % item["id"] in answer.text:

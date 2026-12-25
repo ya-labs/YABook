@@ -28,6 +28,16 @@ BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "syn
                "vectors-import", "casos-aprovar", "casos-descartar", "gravacao"}
 
 
+def find(entries, wanted):
+    """Registro pelo id ou pelo título: o texto da abertura traz só o título."""
+    from memory_runtime.search import fold
+    named = [x for x in entries if x["id"] == wanted] or [x for x in entries if fold(x["title"]) == fold(wanted)]
+    named = [x for x in named if x.get("state") not in ("archived", "superseded")] or named
+    if len(named) > 1:
+        raise ValueError("Título repetido; use o id: " + ", ".join(x["id"] for x in named))
+    return named[0] if named else None
+
+
 def _check_destination(args):
     """Escrita só na base configurada nesta máquina; init-apply só na base do plano apresentado."""
     target = Path(args.root).expanduser().resolve()
@@ -62,7 +72,7 @@ def main():
     bootstrap.add_argument("--owner", required=True)
     sub.add_parser("list")
     show = sub.add_parser("show")
-    show.add_argument("id")
+    show.add_argument("id", help="Id ou título exato")
     prepare = sub.add_parser("prepare")
     prepare.add_argument("--input", required=True)
     prepare.add_argument("--actor", required=True)
@@ -375,7 +385,7 @@ def main():
         result = vault.review()
     else:
         entries = list(vault.entries(include_archived=True)) if args.command == "show" else all_entries(vault)
-        result = next((x for x in entries if x["id"] == args.id), None) if args.command == "show" else entries
+        result = find(entries, args.id) if args.command == "show" else entries
         if result is None:
             raise ValueError("Registro não encontrado")
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -41,7 +41,7 @@ $yabook do memory [id]
 - `retrieve <situação>`: assuntos e conhecimento pertinentes; `--experiences`
   e `--evidence` aprofundam.
 - `search <termos>`: busca textual nos registros.
-- `show <id>`: examina um registro.
+- `show <id ou título>`: examina um registro.
 - `add`, `edit <id>`, `forget <id>`: preparam proposta de mudança.
 - `review`: hipóteses, duplicações e propostas pendentes.
 - `recent`: atualizações recentes.

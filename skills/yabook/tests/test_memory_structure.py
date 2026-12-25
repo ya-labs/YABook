@@ -12,8 +12,9 @@ from memory_runtime.map import map_data
 from memory_runtime.retrieval import retrieve
 from memory_runtime.search import search
 from memory_runtime.sources import sanitize, source_add
-from memory_runtime.views import session_context
+from memory_runtime.views import session_context, session_sections, start_text
 import yabook_hook as hook
+from yabook_memory import find
 
 
 class StructureTest(unittest.TestCase):
@@ -50,6 +51,34 @@ class StructureTest(unittest.TestCase):
         changes = [dict(collection=c, id=i, value=v) for i, (c, v) in items.items()]
         p = self.v.prepare(changes, self.assessment, "fixture")
         return self.v.apply(p["id"], p["approval_hash"])
+
+    def test_start_text_has_titles_only_and_says_what_was_delivered(self):
+        text, kept = start_text(session_sections(self.v, ["Org", "demo-app"]), 4000)
+        self.assertIn("- Preferência geral: Explique validações pendentes", text)
+        self.assertIn("\n- Sincronização do supervisor\n", text)
+        self.assertIn("Rota de outra funcionalidade (hypothesis)", text)
+        self.assertNotIn("revision", text)
+        self.assertEqual([e["id"] for e in kept["preferences"] + kept["profile"]], ["PR", "PF"])
+        small, kept = start_text(session_sections(self.v, ["Org", "demo-app"]), 130)
+        self.assertLessEqual(len(small), 130)
+        for field in ("topics", "conditional", "index"):
+            for entry in kept[field]: self.assertIn(entry["title"], small)
+
+    def test_start_text_drops_whole_lines_when_preferences_do_not_fit(self):
+        many = dict(scope=[], profile=[], topics=[], conditional=[], index=[],
+                    preferences=[dict(id="P%d" % n, title="Regra %d" % n, content="x" * 200) for n in range(9)])
+        text, kept = start_text(many, 400)
+        self.assertLessEqual(len(text), 400)
+        self.assertEqual(text.count("\n- "), len(kept["preferences"]))
+        self.assertTrue(0 < len(kept["preferences"]) < 9)
+
+    def test_show_opens_by_title(self):
+        entries = list(self.v.entries())
+        self.assertEqual(find(entries, "PR")["id"], "PR")
+        self.assertEqual(find(entries, "preferencia GERAL")["id"], "PR")
+        self.assertIsNone(find(entries, "não existe"))
+        with self.assertRaisesRegex(ValueError, "PR, X"):
+            find(entries + [dict(id="X", title="Preferência geral")], "Preferência geral")
 
     def test_bootstrap_context_includes_person_and_project_under_valid_json_budget(self):
         context = session_context(self.v, ["Org", "demo-app"], budget=4000)
