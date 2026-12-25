@@ -1,0 +1,283 @@
+"""`yabook_entregar.py`: cada etapa só acontece com a opção que a autoriza, e rodar de novo continua da pendente."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import yabook_entregar as entregar
+import yabook_worktree as worktree
+from tasks_runtime import issueflow, sync_worker
+from test_tasks_store import GIT_ENV
+
+GREEN = dict(name="testes", status="COMPLETED", conclusion="SUCCESS")
+BROKEN = dict(name="lint", status="COMPLETED", conclusion="FAILURE", detailsUrl="https://exemplo/lint")
+SLOW = dict(name="testes", status="IN_PROGRESS")
+
+
+class DeliveryTest(unittest.TestCase):
+    """Git real em pasta temporária, com remoto local; o `gh` e a atualização do plugin são simulados."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(os.path.realpath(tmp.name))
+        self.config = self.base / "config.json"
+        self.repo, self.folder = self.base / "app", self.base / "app-12"
+        for item in (patch.dict(os.environ, dict(GIT_ENV, YABOOK_CONFIG=str(self.config))),
+                     patch.object(worktree, "run", side_effect=self.fake(worktree.run)),
+                     patch.multiple(entregar, STEP=0, CHECKS_START=0)):
+            item.start()
+            self.addCleanup(item.stop)
+        self.start()
+        self.body = self.base / "corpo.md"
+        self.body.write_text("O que mudou, com ação.\n\nCloses #12\n", encoding="utf-8")
+        self.pr, self.calls, self.release, self.plugin = None, [], [], ["synchronized"]
+        self.checks, self.status, self.review = [GREEN], "CLEAN", ""
+
+    def start(self):
+        origin = self.base / "github.com/org/app.git"
+        self.git(self.base, "init", "-q", "--bare", "-b", "main", str(origin))
+        self.git(self.base, "init", "-q", "-b", "main", str(self.repo))
+        self.git(self.repo, "remote", "add", "origin", origin.as_posix())
+        self.commit(self.repo, "base")
+        self.git(self.repo, "worktree", "add", "-q", "-b", "12-entrega", str(self.folder))
+        self.git(self.repo, "push", "-q", "origin", "main")
+        self.origin, self.head = origin, self.commit(self.folder, "feat: entrega")
+
+    def git(self, folder, *args):
+        return subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True, text=True,
+                              encoding="utf-8").stdout.strip()
+
+    def commit(self, folder, message):
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", message)
+        return self.git(folder, "rev-parse", "HEAD")
+
+    def remote(self, branch="12-entrega"):
+        return self.git(self.origin, "for-each-ref", "--format=%(objectname)", "refs/heads/" + branch)
+
+    def fake(self, original):
+        def run(*args, **options):
+            if args[0] == "gh":
+                self.calls.append(args[1:])
+                answer = self.answer(args[1:])
+                return subprocess.CompletedProcess(args, *((1, "", answer) if isinstance(answer, str) and
+                                                          answer.startswith("erro") else (0, answer, "")))
+            if args[0] == sys.executable:
+                self.calls.append(("plugin", *args[2:]))
+                state = self.plugin.pop(0)
+                return subprocess.CompletedProcess(args, 0, json.dumps(dict(components=dict(codex=dict(status=state)))), "")
+            return original(*args, **options)
+        return run
+
+    def answer(self, args):
+        if args[:2] == ("pr", "list"):
+            if "--base" in args or not self.pr:
+                return "[]"
+            return json.dumps([self.seen()])
+        if args[:2] == ("pr", "create"):
+            self.open(args[args.index("--title") + 1])
+            return "https://github.com/org/app/pull/30\n"
+        if args[:2] == ("pr", "view"):
+            return json.dumps(self.seen())
+        if args[:2] == ("pr", "merge"):
+            if "--body-file" in args:
+                self.message = Path(args[args.index("--body-file") + 1]).read_bytes().decode("utf-8")
+            self.pr.update(state="MERGED", mergeCommit=dict(oid="c" * 40))
+            return ""
+        return json.dumps(self.release)
+
+    def open(self, title="Entregar", **fields):
+        self.git(self.repo, "push", "-q", "origin", "12-entrega")
+        self.pr = dict(dict(number=30, title=title, url="https://github.com/org/app/pull/30", state="OPEN", isDraft=False,
+                            headRefName="12-entrega", baseRefName="main", isCrossRepository=False, mergeable="MERGEABLE",
+                            mergeCommit=None), **fields)
+
+    def seen(self):
+        if self.remote():
+            self.pr["headRefOid"] = self.remote()
+        checks = self.checks.pop(0) if isinstance(self.checks[:1] and self.checks[0], list) else self.checks
+        return dict(self.pr, statusCheckRollup=checks, mergeStateStatus=self.status, reviewDecision=self.review)
+
+    def deliver(self, *args, folder=None):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            code = entregar.main(["--repo-dir", str(folder or self.folder), *args])
+        return code, output.getvalue()
+
+    def did(self, *command):
+        return [call for call in self.calls if call[:len(command)] == command]
+
+    def test_without_authorization_each_call_stops_before_changing_anything(self):
+        code, output = self.deliver()
+        self.assertEqual((code, self.remote()), (3, ""))
+        self.assertRegex(output, r"Só com o ok da pessoa: .* 12-entrega --publicar --titulo")
+        self.open()
+        code, output = self.deliver()
+        self.assertEqual(code, 3)
+        self.assertRegex(output, r"--pr 30 --integrar 30 --metodo")
+        self.pr["state"], self.pr["mergeCommit"] = "MERGED", dict(oid="c" * 40)
+        code, output = self.deliver()
+        self.assertEqual(code, 3)
+        self.assertRegex(output, r"--pr 30 --limpar\n")
+        self.assertTrue(self.folder.is_dir() and self.remote())
+        self.assertEqual(self.did("pr", "create") + self.did("pr", "merge"), [])
+
+    def test_two_calls_take_the_branch_to_the_end(self):
+        code, output = self.deliver("--publicar", "--titulo", "Entregar ação", "--corpo", str(self.body))
+        self.assertEqual((code, self.remote()), (3, self.head))
+        self.assertIn(str(self.body), self.did("pr", "create")[0])
+        code, output = self.deliver("--integrar", "30", "--metodo", "squash", "--limpar", folder=self.repo)
+        self.assertEqual(code, 0, output)
+        command = self.did("pr", "merge")[0]
+        self.assertEqual(command[command.index("--match-head-commit") + 1], self.head)
+        self.assertEqual(command[command.index("--subject") + 1], "Entregar ação (#30)")
+        self.assertEqual(self.message, "Histórico da branch contra main:\n- feat: entrega (%s)\n" % self.head[:7])
+        self.assertNotIn("--admin", command)
+        self.assertNotIn(self.message, command)  # o histórico longo não cabe na linha de comando do Windows
+        self.assertEqual((self.folder.exists(), self.remote()), (False, ""))
+        self.assertEqual(self.deliver("--pr", "30", folder=self.repo)[0], 0)  # de novo, sem a branch: nada pendente
+        rows = [json.loads(line) for line in (self.base / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(row["event"], row["pr"], row["etapa"], row["result"]) for row in rows],
+                         [("Entrega", 30, "merge", "decidir"), ("Entrega", 30, "plugin", "ok"), ("Entrega", 30, "plugin", "ok")])
+
+    def test_authorization_is_for_one_pull_request_only(self):
+        self.open()
+        for args in (["--integrar", "30"], ["--integrar", "31", "--pr", "30", "--metodo", "merge"]):
+            with self.subTest(args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.deliver(*args)
+        self.assertEqual(self.did("pr", "merge"), [])
+
+    def test_waits_for_running_checks_and_ignores_the_superseded_run(self):
+        self.open()
+        old = dict(name="testes", status="COMPLETED", conclusion="CANCELLED", startedAt="2026-01-01T00:00:00Z")
+        new = dict(GREEN, startedAt="2026-01-01T00:01:00Z")
+        self.checks = [[SLOW], [SLOW], [SLOW], [new, old]]
+        self.assertIn("integrar o PR #30", self.deliver()[1])
+        self.checks = [SLOW]
+        code, output = self.deliver("--integrar", "30", "--metodo", "merge", "--espera", "0")
+        self.assertEqual((code, self.did("pr", "merge")), (4, []))
+        self.assertIn("repita o comando", output)
+
+    def test_queued_run_replaces_the_finished_one(self):
+        self.open()
+        for state in (dict(status="QUEUED"), dict(status="QUEUED", startedAt="0001-01-01T00:00:00Z")):
+            self.checks = [dict(GREEN, startedAt="2026-01-01T00:00:00Z"), dict(name="testes", **state)]
+            code, _ = self.deliver("--integrar", "30", "--metodo", "merge", "--espera", "0")
+            self.assertEqual((code, self.did("pr", "merge")), (4, []))
+
+    def test_after_a_push_the_checks_of_the_old_commit_do_not_count(self):
+        for old in ([BROKEN], [GREEN]):
+            with self.subTest(old):
+                self.open()
+                before, seen, late = self.remote(), self.seen, [1, 2]
+                pushed = self.commit(self.folder, "fix: check")
+
+                def delayed():
+                    view = seen()
+                    if self.remote() == pushed and late:
+                        late.pop()
+                        view.update(headRefOid=before, statusCheckRollup=old)
+                    return view
+                with patch.object(self, "seen", delayed):
+                    code, output = self.deliver("--publicar")
+                self.assertEqual((code, late), (3, []), output)
+                self.assertIn("integrar o PR #30", output)
+
+    def test_permanent_branch_stays_and_leaves_nothing_pending(self):
+        self.git(self.repo, "push", "-q", "origin", "main:dev")
+        self.git(self.repo, "branch", "dev")
+        self.open(state="MERGED", headRefName="dev", mergeCommit=dict(oid="c" * 40))
+        code, output = self.deliver("--pr", "30", "--limpar", folder=self.repo)
+        self.assertEqual(code, 0, output)
+        self.assertTrue(self.remote("dev") and self.git(self.repo, "branch", "--list", "dev"))
+
+    def test_what_prevents_the_merge_is_reported_and_never_forced(self):
+        for checks, status, review, fields, expected, reason in (
+                ([GREEN, BROKEN], "BLOCKED", "", {}, 1, "lint https://exemplo/lint"),
+                ([GREEN], "DIRTY", "", dict(mergeable="CONFLICTING"), 1, "conflito"),
+                ([GREEN], "BEHIND", "", {}, 1, "atrás de main"),
+                ([GREEN], "BLOCKED", "REVIEW_REQUIRED", {}, 3, "aprovação"),
+                ([GREEN], "BLOCKED", "", {}, 3, "regras de main"),
+                ([GREEN], "CLEAN", "", dict(isDraft=True), 3, "rascunho"),
+                ([GREEN], "CLEAN", "", dict(state="CLOSED"), 1, "fechado sem merge")):
+            with self.subTest(reason):
+                self.open(**fields)
+                self.checks, self.status, self.review = checks, status, review
+                code, output = self.deliver("--integrar", "30", "--metodo", "merge")
+                self.assertEqual((code, self.did("pr", "merge")), (expected, []))
+                self.assertIn(reason, output)
+
+    def test_local_commits_outside_the_pull_request_stop_the_merge(self):
+        self.open()
+        extra = self.commit(self.folder, "fix: depois do PR")
+        code, output = self.deliver("--integrar", "30", "--metodo", "merge")
+        self.assertEqual((code, self.did("pr", "merge")), (3, []))
+        self.assertIn("commits que não estão no PR", output)
+        self.assertEqual(self.deliver("--publicar")[0], 3)
+        self.assertEqual(self.remote(), extra)
+
+    def test_lost_answer_after_the_merge_is_not_a_failure(self):
+        self.open()
+        original = self.answer
+        with patch.object(self, "answer", lambda args: (original(args), "erro de rede")[1] if args[1] == "merge" else original(args)):
+            self.assertIn("integrado em main", self.deliver("--integrar", "30", "--metodo", "merge")[1])
+
+    def test_title_with_type_and_missing_body_are_refused_before_the_push(self):
+        for args in (["--titulo", "feat: ação", "--corpo", str(self.body)], ["--titulo", "Ação"]):
+            code, output = self.deliver("--publicar", *args)
+            self.assertEqual((code, self.remote(), self.did("pr", "create")), (1, "", []))
+
+    def test_cleanup_that_is_not_safe_keeps_the_folder(self):
+        self.open(state="MERGED", mergeCommit=dict(oid="c" * 40))
+        (self.folder / "rascunho.txt").write_text("novo", encoding="utf-8")
+        code, output = self.deliver("--limpar")
+        self.assertEqual((code, self.folder.is_dir()), (3, True))
+        self.assertIn("rascunho.txt", output)
+        (self.folder / "rascunho.txt").unlink()
+        with patch.object(os, "getcwd", return_value=str(self.folder)):
+            self.assertIn("de fora da pasta", self.deliver("--limpar")[1])
+        self.assertTrue(self.folder.is_dir())
+
+    def test_plugin_waits_for_the_suite_and_updates_only_when_authorized(self):
+        project = patch.object(entregar, "ADDRESSES", ("org/app",))
+        project.start(); self.addCleanup(project.stop)
+        self.open(state="MERGED", mergeCommit=dict(oid="c" * 40))
+        self.release = [dict(status="in_progress", conclusion=None, url="u")]
+        self.assertRegex(self.deliver()[1], r"--limpar --sincronizar")
+        self.assertEqual(self.deliver("--sincronizar", "--espera", "0")[0], 4)
+        self.release = [dict(status="completed", conclusion="failure", url="https://exemplo/suite")]
+        code, output = self.deliver("--sincronizar")
+        self.assertEqual((code, self.did("plugin")), (1, []))
+        self.release = [dict(status="completed", conclusion="success", url="u")]
+        self.plugin = ["outdated"]
+        self.assertIn("atualizar o plugin instalado", self.deliver()[1])
+        self.assertEqual(self.did("plugin", "--apply"), [])
+        self.plugin = ["outdated", "updated"]
+        self.assertIn("Plugin: atualizado", self.deliver("--pr", "30", "--sincronizar", "--limpar", folder=self.repo)[1])
+        self.assertEqual(len(self.did("plugin", "--apply")), 1)
+
+    def test_card_follows_the_pull_request_without_the_hook(self):
+        store, moved = SimpleNamespace(list=lambda: []), []
+        with patch.object(worktree, "open_tasks", return_value=(store, {})), patch.object(sync_worker, "schedule"), \
+                patch.object(issueflow, "advance", side_effect=lambda s, c, ref, phase, **o: moved.append((ref, phase, o["pr"]))), \
+                patch.object(issueflow, "opened_pr"), \
+                patch.object(issueflow, "conclude_pr", side_effect=lambda s, c, cwd, number: dict(id="t", coluna="concluido")):
+            self.deliver("--publicar", "--titulo", "Entregar", "--corpo", str(self.body))
+            self.assertEqual(moved, [("org/app#12", "revisao", "https://github.com/org/app/pull/30")])
+            self.assertIn("Card: em concluido.", self.deliver("--integrar", "30", "--metodo", "merge")[1])
+
+    def test_can_be_turned_off(self):
+        self.config.write_text('{"entregar": {"ligado": false}}', encoding="utf-8")
+        code, output = self.deliver("--publicar", "--titulo", "Entregar", "--corpo", str(self.body))
+        self.assertEqual((code, self.calls, self.remote()), (3, [], ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

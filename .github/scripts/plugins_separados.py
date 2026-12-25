@@ -32,7 +32,7 @@ PARTS = {
                "gitea", "indicators", "init", "materials", "merge_check", "metrics", "model_usage", "precommit_hook",
                "remote", "rounds", "sheet", "store", "subjects", "substeps", "sync_data", "sync_worker", "tokens",
                "tree", "work_queue", "working"))),
-    "fluxo-git": ("diff_runtime/", "yabook_diff.py", "yabook_worktree.py",
+    "fluxo-git": ("diff_runtime/", "yabook_diff.py", "yabook_entregar.py", "yabook_worktree.py",
                   *("tasks_runtime/%s.py" % name for name in ("issue_cost", "issue_new", "issueflow", "mirror"))),
     "agentes": tuple("tasks_runtime/%s.py" % name for name in ("delivery", "front_queue", "front_runner", "fronts")),
     "tasks": ("friction.py", "yabook_metricas.py", "yabook_observador.py", "yabook_plan_retro.py", "tasks_runtime/site/",
