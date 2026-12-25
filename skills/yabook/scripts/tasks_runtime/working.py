@@ -32,7 +32,10 @@ SHOWN = 12  # agentes no texto; o JSON traz todos
 
 
 def options(cfg=None):
-    raw = (cfg or {}).get("estado") or {}
+    raw = (cfg or {}).get("estado")
+    raw = {} if raw is None else raw
+    if not isinstance(raw, dict):
+        raise ValueError("tasks.estado precisa ser um objeto com as opções")
     found = dict(gb_por_agente=GB_PER_AGENT, gb_reserva=GB_RESERVE, uso_max=USAGE_LIMIT)
     for key in found:
         value = raw.get(key, found[key])
@@ -69,6 +72,15 @@ def _epoch(value):
     return float(value) if isinstance(value, (int, float)) else accounts._epoch(value) if isinstance(value, str) else None
 
 
+def _table(value):
+    """Os arquivos da fila são de outro programa: um campo com outro formato conta como vazio."""
+    return value if isinstance(value, dict) else {}
+
+
+def _number_or_none(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
 def _minutes(value, now):
     moment = _epoch(value)
     return max(0, int((now - moment) // 60)) if moment else None
@@ -78,10 +90,10 @@ def _minutes(value, now):
 def _contract(folder, now):
     data = work_queue.overview(folder)
     jobs = [job for job in data["trabalhos"] if job.get("situacao") == "rodando"]
-    agents = [dict(titulo=job.get("titulo") or job["id"], etapa=job.get("etapa"), minutos=_minutes(job.get("desde"), now),
+    agents = [dict(titulo=str(job.get("titulo") or job["id"]), etapa=str(job.get("etapa") or "") or None, minutos=_minutes(job.get("desde"), now),
                    sinal_min=_minutes(job.get("sinal"), now), conversa=job.get("conversa"), origem="fila", trabalho=job["id"]) for job in jobs]
-    return dict(programa=data["programa"], gravada=data.get("gravada"), vagas=data.get("vagas"),
-                situacoes=dict(Counter(job.get("situacao") for job in data["trabalhos"])), uso=data.get("uso") or {}), agents
+    return dict(programa=data["programa"], gravada=str(data.get("gravada") or ""), vagas=data.get("vagas"),
+                situacoes=dict(Counter(job.get("situacao") for job in data["trabalhos"])), uso=_table(data.get("uso"))), agents
 
 
 def _panel(folder):
@@ -91,18 +103,19 @@ def _panel(folder):
         return dict(programa="sem sinal", situacoes={}, uso={}), []
     try:
         items = json.loads((folder / "itens.json").read_text(encoding="utf-8"))
-        titles = {item["id"]: item.get("titulo") or item["id"] for item in items}
+        titles = {str(item["id"]): str(item.get("titulo") or item["id"]) for item in items}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         titles = {}
     agents = []
-    for name, live in (data.get("vivos") or {}).items():
+    for name, live in _table(data.get("vivos")).items():
+        live = _table(live)
         # "x-revisao" é a etapa "revisao" do trabalho "x"; vale o nome mais longo que serve.
         job = max((key for key in titles if name == key or name.startswith(key + "-")), key=len, default=name)
-        agents.append(dict(titulo=titles.get(job, job), etapa=name[len(job) + 1:] or None, minutos=live.get("min"),
-                           sinal_min=(live.get("sinal_seg") or 0) // 60, conversa=None, origem="fila", trabalho=job))
+        agents.append(dict(titulo=titles.get(job, job), etapa=name[len(job) + 1:] or None, minutos=_number_or_none(live.get("min")),
+                           sinal_min=int((_number_or_none(live.get("sinal_seg")) or 0) // 60), conversa=None, origem="fila", trabalho=job))
     silent = work_queue._age(data.get("h")) > work_queue.SILENCE_SECONDS
-    return dict(programa="sem sinal" if silent else "ligado", gravada=data.get("h"),
-                situacoes=dict(Counter((data.get("itens") or {}).values())), uso=data.get("uso") or {}), agents
+    return dict(programa="sem sinal" if silent else "ligado", gravada=str(data.get("h") or ""),
+                situacoes=dict(Counter(map(str, _table(data.get("itens")).values()))), uso=_table(data.get("uso"))), agents
 
 
 def queues(opts, now):
@@ -111,6 +124,8 @@ def queues(opts, now):
     for folder in opts["filas"]:
         if (folder / "situacao.json").is_file():
             queue, working = _contract(folder, now)
+            for agent in working:
+                agent["na_tela"] = folder == opts["filas"][0]  # a tela Fila já mostra estes em Rodando
         elif (folder / "painel.json").is_file():
             queue, working = _panel(folder)
         elif folder != opts["filas"][0]:  # citada na configuração: a falta aparece

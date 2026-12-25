@@ -4538,7 +4538,7 @@ function drawWorking(data, absent) {
   if (!now.ligado) return null;
   if (now.erro) return h("div", { class: "aviso erro", role: "alert" }, "Não foi possível ler quem trabalha agora: " + now.erro);
   // Os trabalhos da fila desta tela já aparecem em Rodando, com os botões.
-  const listed = new Set(data.trabalhos.map((job) => job.id)), others = now.agentes.filter((agent) => !listed.has(agent.trabalho));
+  const others = now.agentes.filter((agent) => !agent.na_tela);
   const box = (name, value, note) => h("div", { class: "fila-numero" }, h("span", {}, name), h("strong", {}, value), note ? h("small", {}, note) : null);
   const silent = now.filas.filter((queue) => queue.programa === "sem sinal").map((queue) => queue.nome);
   return [h("div", { class: "fila-agora" },

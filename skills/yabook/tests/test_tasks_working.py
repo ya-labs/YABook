@@ -127,6 +127,27 @@ class WorkingTest(unittest.TestCase):
         self.assertTrue(all(isinstance(line["ms"], float) for line in lines))
         self.assertNotIn("Trabalho A", json.dumps(lines))
 
+    def test_field_in_another_format_does_not_hide_the_rest(self):
+        self.publish()
+        for wrong in (dict(vivos=["a"]), dict(vivos=dict(a=3)), dict(vivos=dict(a=dict(min="7", sinal_seg="x"))),
+                      dict(itens=["a"]), dict(uso=[1]), dict(h=123)):
+            with self.subTest(wrong=wrong):
+                self.write_panel(**wrong)
+                self.assertIn("Trabalho A", working.render(working.collect(None, self.cfg)))
+        for wrong in (True, False, ["pasta"]):
+            with self.subTest(estado=wrong):
+                with self.assertRaisesRegex(ValueError, "tasks.estado"):
+                    working.options(dict(estado=wrong))
+                self.assertEqual(working.marks(dict(estado=wrong)), [])  # não derruba os avisos do quadro
+        self.assertTrue(working.options(dict(estado=None))["ligado"])
+
+    def test_only_the_jobs_of_the_screen_queue_are_marked_as_listed(self):
+        self.publish()
+        self.write_panel(vivos=dict(a=dict(min=1, sinal_seg=0)))  # o mesmo id nas duas filas
+        agents = working.collect(None, self.cfg)["agentes"]
+        self.assertEqual([(a["trabalho"], a["fila"], bool(a.get("na_tela"))) for a in agents],
+                         [("a", "contrato", True), ("a", "antiga", False)])
+
     def test_screen_gets_the_same_picture_and_survives_a_bad_option(self):
         self.publish()
         board = server.Board(self.store(), self.cfg)
@@ -136,6 +157,8 @@ class WorkingTest(unittest.TestCase):
         self.assertNotEqual(working.marks(self.cfg), before)
         board.cfg = dict(self.cfg, estado=dict(uso_max=0))
         self.assertIn("uso_max", board.working()["erro"])
+        with patch("tasks_runtime.working.collect", side_effect=TypeError("formato")):
+            self.assertEqual(board.working()["erro"], "formato")
 
 
 if __name__ == "__main__":

@@ -147,10 +147,10 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             h = (tag, attrs, ...children) => ({tag, attrs, children});
             const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
             const agent = (extra) => ({etapa: null, minutos: 5, sinal_min: 0, origem: "fila", fila: "antiga", ...extra});
-            const agora = {ligado: true, cabem: 4, conta: "a conta", memoria_livre_gb: 4.2, filas: [], uso: {five_hour: {pct: 61}, seven_day: {pct: null}},
-              agentes: [agent({titulo: "Da tela", trabalho: "a"}), agent({titulo: "De outra fila", trabalho: "x", minutos: 65}),
-                        agent({titulo: "Conversa", origem: "claude"})]};
-            const draw = (value, absent) => words(drawWorking({trabalhos: absent ? [] : [{id: "a"}], agora: {...agora, ...value}}, absent));
+            const agora = (absent) => ({ligado: true, cabem: 4, conta: "a conta", memoria_livre_gb: 4.2, filas: [], uso: {five_hour: {pct: 61}, seven_day: {pct: null}},
+              agentes: [agent({titulo: "Da tela", trabalho: "a", na_tela: !absent}), agent({titulo: "De outra fila", trabalho: "a", minutos: 65}),
+                        agent({titulo: "Conversa", origem: "claude"})]});
+            const draw = (value, absent) => words(drawWorking({trabalhos: absent ? [] : [{id: "a"}], agora: {...agora(absent), ...value}}, absent));
             [draw({}, false), draw({cabem: null}, true), draw({ligado: false}, false), draw({erro: "motivo"}, false)]
         """, [])
         for part in ("Trabalhando agora 3", "Ainda cabem 4 a conta", "4,2 GB", "De outra fila", "há 1 h 05 · fila antiga", "Claude"):

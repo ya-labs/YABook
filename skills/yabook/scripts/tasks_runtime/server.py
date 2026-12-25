@@ -219,7 +219,7 @@ class Board:
         from . import working
         try:
             return working.collect(self.store, self.cfg)
-        except (OSError, ValueError) as error:
+        except Exception as error:  # os arquivos lidos são de outros programas
             return dict(ligado=True, erro=str(error))
 
     def agent(self, key):
