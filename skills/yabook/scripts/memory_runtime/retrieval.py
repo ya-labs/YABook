@@ -19,8 +19,7 @@ STRONG_SHARE = 0.75  # parcela dos termos da consulta exigida fora do projeto
 DIRECT = 8  # correspondências diretas que disputam a ordem
 SUBJECT_POOL = 16  # com nome técnico na consulta, candidatos ao assunto do restante da frase
 SUBJECT_MIN = 4  # nota mínima do restante da frase para ocupar a vaga do assunto
-SHORT_WORDS = 12  # mensagem curta pode depender do contexto recente
-CLUE_MIN = 4  # força abaixo da qual pistas de mensagem curta não valem sem o contexto
+CLUE_MIN = 4  # força abaixo da qual o hook avisa que as pistas são fracas
 
 
 def delivered_levels(result, evidence=False):
@@ -91,7 +90,7 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
     limit: máximo de registros com conteúdo, os mais fortes; os seguintes vão em `others`, só com id e título, e os
     assuntos só entram sem registro nenhum. O já entregue ocupa a vaga, para a mensagem seguinte não trazer os
     mais fracos. 0 não limita.
-    O resultado traz essa força em `strength`, para o hook decidir se busca com o contexto recente.
+    O resultado traz essa força em `strength`, para o hook avisar quando as pistas são fracas.
     authority/usage: peso do multiplicador de autoridade e dias de uso por id (#599); peso 0 é neutro."""
     if not 512 <= budget <= 100000: raise ValueError("Orçamento inválido")
     if evidence and not experiences: raise ValueError("Evidências exigem nível de experiência")
@@ -235,15 +234,3 @@ def retrieve(vault, query, includes=(), budget=6000, experiences=False, evidence
                         **(dict(others=titles) if titles else {}),
                         topics=compact((e for e in fresh if e["collection"] == "groups"), summary=200),
                         experiences=[content(e) for e in fresh if e["collection"] == "episodes" and experiences]), budget)
-
-
-def with_recent(prompt, result, recent, again):
-    """Mensagem curta com pistas fracas refaz a busca somando o contexto recente: decide a força
-    (`strength`), não a quantidade, porque três pistas sem relação também barravam a nova busca.
-    again(consulta) repete o `retrieve` com as mesmas opções. Devolve (resultado, usou_contexto)."""
-    if not recent or len(prompt.split()) > SHORT_WORDS or result.get("strength", 0) >= CLUE_MIN:
-        return result, False
-    retry = again(prompt + "\n" + recent)
-    if retry["knowledge"] or (retry["already_delivered"] and not result["knowledge"]):
-        return retry, True
-    return result, False
