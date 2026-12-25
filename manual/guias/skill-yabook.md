@@ -708,16 +708,21 @@ A mesma suíte roda todo dia e sob demanda.
 No PC, antes do PR, rode só os testes da parte alterada, a partir da raiz:
 
 ```bash
-python .github/scripts/testes_da_mudanca.py            # escolhe e roda
-python .github/scripts/testes_da_mudanca.py --listar   # só mostra a escolha
+python .github/scripts/testar.py            # escolhe, roda, espera e resume
+python .github/scripts/testar.py --listar   # só mostra a escolha
 ```
 
 O comando escolhe pelos arquivos alterados na branch, com ou sem commit: os testes
 que importam ou citam cada um, o orçamento de contexto para Markdown da skill e os
 testes da extensão para `apps/vscode/`. Num módulo usado por muitos testes, roda os
-que levam o nome dele e informa quantos ficaram para a suíte. Termina com 1 se algum
-teste falhar e com 3 se um arquivo não tiver teste conhecido; nesse caso, escolha o
-teste à mão ou diga no PR que não há.
+que levam o nome dele e informa quantos ficaram para a suíte (com `--listar`).
+
+A saída traz só o total, o que falhou e o trecho do erro; o registro completo fica na
+pasta temporária informada. O que falha é repetido uma vez, sozinho: se passar, aparece
+como **instável**, com o nome e o erro. Termina com 1 se algum teste falhar, com 4 se só
+houver instável e com 3 se um arquivo não tiver teste conhecido; nesse caso, escolha o
+teste à mão ou diga no PR que não há. Para desligar, grave `"testes": {"ligado": false}`
+no config do YABook.
 
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows

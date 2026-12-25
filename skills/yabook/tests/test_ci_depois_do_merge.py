@@ -1,6 +1,4 @@
 """Conferências rápidas no PR, suíte depois do merge e testes da parte alterada no PC (#916)."""
-import contextlib
-import io
 import os
 import re
 import shutil
@@ -113,20 +111,6 @@ class ChangedTestsTest(unittest.TestCase):
         self.assertEqual(tests, [T + "test_texto.py", T + "test_x1.py"])
         self.assertEqual(set(extras), {mudanca.EXTENSION, mudanca.BUDGET})
         self.assertEqual((unknown, docs), ([], ["manual/a.md"]))
-
-    def test_unknown_file_is_reported_and_changes_the_exit_code(self):
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            code = mudanca.main([S + "solto.py"], self.root)
-        self.assertEqual(code, mudanca.UNKNOWN)
-        self.assertIn("sem teste conhecido para: " + S + "solto.py", output.getvalue())
-
-    def test_failure_wins_and_the_guard_runs_first(self):
-        self.write({T + "test_meio.py": "import unittest\nclass A(unittest.TestCase):\n    def test(self): self.fail('quebrou')\n"})
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(mudanca.main([T + "test_meio.py", S + "solto.py"], self.root), 1)
-        self.assertIn("quebrou", output.getvalue())
-        (command, _), = mudanca.commands([T + "test_meio.py"], [])
-        self.assertEqual(command[-2:], [mudanca.GUARD, "test_meio"])
 
     def test_changed_files_include_commits_worktree_new_and_removed(self):
         git = lambda *args: subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)

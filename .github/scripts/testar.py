@@ -1,0 +1,284 @@
+"""Roda os testes do que mudou, espera e mostra só o total, o que falhou e o trecho útil do erro.
+
+A escolha é a de `testes_da_mudanca.py`. Cada arquivo de teste roda num processo, com a saída inteira num registro.
+O que falha é repetido uma vez, sozinho: se passar, sai como INSTÁVEL, com o nome e o erro da primeira vez.
+Termina com 0 (passou), 1 (falhou), 4 (só instável) ou 3 (arquivo sem teste conhecido, ou desligado).
+
+Desligar: `"testes": {"ligado": false}` no config do YABook.
+Medição: evento `Testes` no log local do hook. Pergunta: em duas semanas, caem pela metade os turnos gastos em
+esperar teste e ler registro (eram 462 chamadas em 7 dias)? Se não, ou se passar defeito que a suíte pega, remover.
+
+Uso: python .github/scripts/testar.py [--listar] [--base origin/main] [--limite segundos] [arquivo ...]
+"""
+import argparse
+import ctypes
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import testes_da_mudanca as escolha
+
+sys.path.insert(0, str(escolha.ROOT / "skills/yabook/scripts"))
+from stdio_utf8 import utf8_stdio
+
+# Medem tempo com limite curto: ao lado de outros testes, falhariam pela carga.
+ALONE = {"test_memory_publish_worker", "test_session_state", "test_tasks_batch", "test_tasks_capture",
+         "test_tasks_server"}
+JOBS, MEMORY_PER_JOB = 4, 500 * 2 ** 20
+LIMIT = 600  # segundos por arquivo de teste
+KEEP = 20  # registros guardados
+SHOWN, LINES, WIDTH = 8, 12, 240  # falhas com trecho, linhas por trecho e letras por linha
+FAILED, UNKNOWN, UNSTABLE = 1, escolha.UNKNOWN, 4
+# A proteção é só importada: rodar os testes dela em cada processo custaria segundos por arquivo.
+START = ("import sys\nfor s in (sys.stdout, sys.stderr): s.reconfigure(encoding='utf-8', errors='replace')\n"
+         "import unittest, %s\nunittest.main(module=None)" % escolha.GUARD)
+HEAD = re.compile(r"^(?:FAIL|ERROR): (\S+)(?: \(([\w.]+)\))?.*$", re.M)
+
+
+def free_memory():
+    """Memória livre em bytes, ou None quando o sistema não informa."""
+    if os.name == "nt":
+        class Status(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in ("total", "free", "a", "b", "c", "d", "e")]
+        status = Status(size=ctypes.sizeof(Status))
+        return status.free if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+    try:
+        return int(re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text()).group(1)) * 1024
+    except (OSError, AttributeError):
+        return None
+
+
+def workers():
+    free = free_memory()
+    return max(1, min(JOBS, os.cpu_count() or 1, JOBS if free is None else free // MEMORY_PER_JOB))
+
+
+def python(*names):
+    return [sys.executable, "-c", START, *names]
+
+
+def commands(tests, extras):
+    """(nome, comando, pasta): um processo por arquivo de teste, mais as verificações extras."""
+    found = [(Path(test).stem, python(Path(test).stem), escolha.TESTS) for test in tests]
+    if escolha.BUDGET in extras:
+        found.append((escolha.BUDGET, [sys.executable, "tests/check_context_budget.py", "--verbose"], "skills/yabook"))
+    if escolha.EXTENSION in extras:
+        found.append((escolha.EXTENSION, ["node", "apps/vscode/scripts/test.js"], "."))
+    return found
+
+
+class Runner:
+    def __init__(self, root, folder, limit):
+        self.root, self.folder, self.limit = Path(root), folder, limit
+        self.running, self.lock, self.stopped = set(), threading.Lock(), False
+
+    def run(self, name, command, cwd, suffix=""):
+        """Código de saída e saída completa. Vai direto ao arquivo: um filho esquecido não prende a leitura."""
+        log = self.folder / (re.sub(r"\W+", "-", name) + suffix + ".log")
+        # Grupo próprio no Linux, para encerrar também os filhos; no Windows, o taskkill segue a árvore.
+        options = {} if os.name == "nt" else dict(start_new_session=True)
+        with log.open("w", encoding="utf-8") as stream:
+            try:
+                with self.lock:
+                    if self.stopped:
+                        return 1, "Interrompido."
+                    process = subprocess.Popen(command, cwd=self.root / cwd, stdin=subprocess.DEVNULL, stdout=stream,
+                                               stderr=subprocess.STDOUT, env=dict(os.environ, PYTHON_COLORS="0"), **options)
+                    self.running.add(process)
+                try:
+                    code = process.wait(self.limit)
+                except subprocess.TimeoutExpired:
+                    self.kill(process)
+                    code, note = 1, "Passou do limite de %g s e foi encerrado." % self.limit
+                    stream.seek(0, os.SEEK_END)
+                    stream.write("\n" + note + "\n")
+                finally:
+                    with self.lock:
+                        self.running.discard(process)
+            except OSError as error:
+                code = 1
+                stream.write("Não consegui iniciar %s: %s\n" % (command[0], error))
+        return code, log.read_text(encoding="utf-8", errors="replace")
+
+    @staticmethod
+    def kill(process):
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.wait()
+
+    def stop(self):
+        with self.lock:
+            self.stopped, pending = True, list(self.running)
+        for process in pending:
+            self.kill(process)
+
+    def all(self, jobs):
+        """Em paralelo o que é seguro; depois, um por vez, os que medem tempo."""
+        together = [job for job in jobs if job[0] not in ALONE]
+        try:
+            with ThreadPoolExecutor(workers()) as pool:
+                try:
+                    done = {job[0]: future for job, future in
+                            [(job, pool.submit(self.run, *job)) for job in together]}
+                    results = {name: future.result() for name, future in done.items()}
+                except BaseException:
+                    self.stop()
+                    raise
+            for job in jobs:
+                if job[0] in ALONE:
+                    results[job[0]] = self.run(*job)
+        except BaseException:
+            self.stop()
+            raise
+        return [results[job[0]] for job in jobs]
+
+
+def excerpt(text):
+    lines = [line[:WIDTH] for line in text.strip().splitlines() if line.strip()]
+    return "\n".join("    " + line for line in lines[-LINES:])
+
+
+def failures(output):
+    """{teste: trecho do erro}. A chave é o endereço que o unittest aceita; None quando não há (preparo, importação)."""
+    found = {}
+    blocks = re.split(r"^={70}\n", output, flags=re.M)[1:]
+    for block in blocks:
+        head = HEAD.match(block)
+        if not head:
+            continue
+        method, address = head.groups()
+        if not address or not method.startswith("test") or "_FailedTest" in address:
+            address = None
+        elif not address.endswith("." + method):  # Python 3.10 não repete o método no endereço
+            address += "." + method
+        body = re.split(r"^-{70}\nRan \d+ test", block, maxsplit=1, flags=re.M)[0].replace("-" * 70 + "\n", "")
+        found.setdefault(address, body)
+    return found
+
+
+def count(output):
+    """Testes rodados e pulados, pelo resumo do unittest."""
+    ran = re.findall(r"^Ran (\d+) tests? in", output, re.M)
+    skipped = re.findall(r"^(?:OK|FAILED) \(.*?skipped=(\d+)", output, re.M)
+    return int(ran[-1]) if ran else 0, int(skipped[-1]) if skipped else 0
+
+
+def judge(runner, job, code, output):
+    """(falhas, instáveis) de um arquivo, cada uma como (nome, trecho). Repete sozinho o que falhou."""
+    if not code:
+        return [], []
+    name, command, cwd = job
+    found = failures(output)
+    if not found or None in found:  # não dá para repetir só o teste: repete o arquivo
+        items = [(name if test is None else test, text, command) for test, text in (found or {None: output}).items()]
+        again, _ = runner.run(name, command, cwd, "-de-novo")
+        repeated = [again] * len(items)
+    else:
+        items = [(test, text, python(test)) for test, text in found.items()]
+        repeated = [runner.run(name, retry, cwd, "-de-novo-%d" % number)[0]
+                    for number, (_, _, retry) in enumerate(items, 1)]
+    failed = [(test, excerpt(text)) for (test, text, _), again in zip(items, repeated) if again]
+    unstable = [(test, excerpt(text)) for (test, text, _), again in zip(items, repeated) if not again]
+    return failed, unstable
+
+
+def log_folder():
+    """Pasta nova para esta rodada; ficam as últimas `KEEP`."""
+    base = Path(tempfile.gettempdir()) / "yabook-testes"
+    base.mkdir(exist_ok=True)
+    for old in sorted(base.glob("2*"))[:-KEEP]:
+        shutil.rmtree(old, ignore_errors=True)
+    return Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=base))
+
+
+def show(title, items):
+    for number, (name, text) in enumerate(items):
+        print("\n%s: %s" % (title, name) + ("\n" + text if number < SHOWN else " (erro no registro)"))
+
+
+def enabled(hook):
+    try:
+        return (hook.config().get("testes") or {}).get("ligado") is not False
+    except (OSError, ValueError, AttributeError):  # config ilegível não impede de testar
+        return True
+
+
+def main(argv=None, root=escolha.ROOT):
+    import yabook_hook as hook
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("arquivos", nargs="*", help="arquivos a considerar; padrão: os alterados na branch")
+    parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--listar", action="store_true", help="só mostra a escolha, sem rodar")
+    parser.add_argument("--limite", type=float, default=LIMIT, help="segundos por arquivo de teste (padrão: %d)" % LIMIT)
+    args = parser.parse_args(argv)
+    files = [name.replace("\\", "/") for name in args.arquivos] or escolha.changed_files(args.base, root)
+    tests, extras, unknown, docs, later = escolha.plan(files, escolha.Selector(root))
+    jobs = commands(tests, extras)
+    on = enabled(hook)
+    if args.listar or not on:
+        print("%d arquivo(s) alterado(s); %d arquivo(s) de teste escolhido(s)." % (len(files), len(tests)))
+        for name, _, _ in jobs:
+            print("  - " + name)
+        for name, others in later.items():
+            print("Só na suíte depois do merge: outros %d testes que usam %s." % (others, name))
+        if docs:
+            print("Sem teste a rodar (documentação ou teste removido): " + ", ".join(docs))
+    if not on and not args.listar:
+        print("Nada rodou: `testes.ligado` está false no config. À mão, em %s: python -m unittest %s <teste>"
+              % (escolha.TESTS, escolha.GUARD))
+        return UNKNOWN
+    failed, unstable, ran, skipped = [], [], 0, 0
+    if jobs and not args.listar:
+        folder, started = log_folder(), time.monotonic()
+        print("%d arquivo(s) alterado(s), %d verificação(ões). Registro completo: %s" % (len(files), len(jobs), folder),
+              flush=True)
+        runner = Runner(root, folder, args.limite)
+        try:
+            for job, (code, output) in zip(jobs, runner.all(jobs)):
+                more, less = count(output)
+                ran, skipped = ran + more, skipped + less
+                bad, shaky = judge(runner, job, code, output)
+                failed += bad
+                unstable += shaky
+        except BaseException as error:
+            runner.stop()
+            hook.record_stats("Testes", 0, ms=round((time.monotonic() - started) * 1000), result="erro",
+                              reason=type(error).__name__)
+            raise
+        seconds = time.monotonic() - started
+        show("FALHOU", failed)
+        show("INSTÁVEL (falhou e passou sozinho)", unstable)
+        print("%s%d testes em %.0f s: %d falha(s), %d instável(is), %d pulado(s)."
+              % ("\n" if failed or unstable else "", ran, seconds, len(failed), len(unstable), skipped))
+        if later:
+            print("Só na suíte depois do merge: testes de %d arquivo(s) muito usado(s); veja com --listar." % len(later))
+        hook.record_stats("Testes", 0, ms=round(seconds * 1000), arquivos=len(jobs), testes=ran, falhas=len(failed),
+                          instaveis=[name for name, _ in unstable],
+                          result="falhou" if failed else "instavel" if unstable else "ok")
+    elif not args.listar:
+        print("%d arquivo(s) alterado(s); nenhum teste a rodar." % len(files))
+    if unknown:
+        print("\nATENÇÃO: sem teste conhecido para: %s.\nEscolha e rode um teste à mão, ou diga no PR que não há."
+              % ", ".join(unknown))
+    return FAILED if failed else UNSTABLE if unstable else UNKNOWN if unknown else 0
+
+
+if __name__ == "__main__":
+    utf8_stdio()
+    if os.name != "nt":
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # encerra os testes em andamento antes de sair
+    sys.exit(main())
