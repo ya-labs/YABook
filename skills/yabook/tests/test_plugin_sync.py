@@ -50,7 +50,7 @@ class PluginSyncTest(unittest.TestCase):
         self.assertTrue((self.source / ".codex-plugin/plugin.json").is_file())
         self.assertFalse((self.source / "plugin.json").exists())
         manifest = read_json(self.source / ".codex-plugin/plugin.json")
-        self.assertEqual((manifest["skills"], manifest["hooks"]), ("./skills/", "./hooks/hooks.json"))
+        self.assertEqual((manifest["skills"], manifest["hooks"]), ("./skills/", "./hooks/codex.json"))
         self.assertLessEqual(len(manifest["interface"]["shortDescription"]), 30)
         # Instalação antiga com manifesto Agent Plugins não pode parecer sincronizada.
         write_json(self.installed / "plugin.json", {"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"})

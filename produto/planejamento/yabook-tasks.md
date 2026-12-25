@@ -162,7 +162,7 @@ A família `task` segue a família `memory` quando há equivalente.
 
 ## Captura
 
-O plugin já registra `hooks/hooks.json` no Claude Code e no Codex. A captura usa
+O plugin já registra os hooks do Claude Code e do Codex. A captura usa
 os eventos existentes:
 
 | Evento | Ação |

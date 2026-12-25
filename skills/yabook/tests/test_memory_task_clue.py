@@ -159,7 +159,8 @@ class HookTest(Base):
 
     def turn(self, **call):
         self.prompt()
-        hook.run(dict(self.event, hook_event_name="PreToolUse", **call))
+        for name in ("PreToolUse", "PostToolUse"):  # o host manda os dois; a leitura conta no segundo
+            hook.run(dict(self.event, hook_event_name=name, **call))
         with patch.object(hook, "publish_automatic"), patch.object(hook, "apply_learning_queue"), \
                 patch("tasks_runtime.sync_worker.schedule"):
             hook.run(dict(self.event, hook_event_name="Stop", last_assistant_message="Pronto."))

@@ -9,7 +9,8 @@ um repositório GitHub sem a aprovação do plano de inicialização.
 
 - Python 3.10 ou superior, Git e GitHub CLI (`gh`) autenticado.
 - Linux ou macOS: o bloqueio de escrita usa `fcntl`, da biblioteca padrão.
-- Um host que aceite plugins e os eventos registrados em `hooks/hooks.json`.
+- Um host que aceite plugins e os eventos registrados em `hooks/hooks.json` (Claude Code 2.1.139 ou mais novo, que
+  abre o hook sem passar pelo shell) ou em `hooks/codex.json` (Codex).
 - Ollama somente se quiser busca semântica; a busca textual não depende dele.
 
 O runtime usa a biblioteca padrão do Python e SQLite com FTS5. Não há instalação

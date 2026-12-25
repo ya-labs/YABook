@@ -280,13 +280,17 @@ class Conversa:
         self.hooks = {}
         for name in dict.fromkeys(["hooks/hooks.json", *([extra] if isinstance(extra, str) else extra)]):
             for event, groups in json.loads((self.env.plugin / name).read_text(encoding="utf-8"))["hooks"].items():
-                self.hooks.setdefault(event, []).extend(hook for group in groups for hook in group["hooks"])
+                self.hooks.setdefault(event, []).extend((group.get("matcher"), hook) for group in groups
+                                                         for hook in group["hooks"])
 
     def evento(self, name, **fields):
         event = dict(fields, hook_event_name=name, session_id=self.id, cwd=str(self.cwd), transcript_path=str(self.transcript))
         merged = {}
-        for hook in self.hooks.get(name, []):
-            command = shlex.split(hook["command"].replace("${CLAUDE_PLUGIN_ROOT}", self.env.plugin.as_posix()))
+        for matcher, hook in self.hooks.get(name, []):
+            if matcher and "tool_name" in fields and fields["tool_name"] not in matcher.split("|"):
+                continue  # o Claude nem abre o hook
+            words = [hook["command"], *hook["args"]] if "args" in hook else shlex.split(hook["command"])
+            command = [word.replace("${CLAUDE_PLUGIN_ROOT}", self.env.plugin.as_posix()) for word in words]
             command[0] = sys.executable if command[0].startswith("python") else command[0]
             started = time.monotonic()
             try:

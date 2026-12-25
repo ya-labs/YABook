@@ -132,6 +132,7 @@ def session_sections(vault, scope=(), platform=None):
 # Do mais folgado ao mais apertado: primeiro cede o perfil, só depois a parte final das preferências longas.
 START_LIMITS = [(PREFERENCE_CHARS, n) for n in range(PROFILE_CHARS, 119, -20)] + [(n, 120) for n in range(230, 79, -10)]
 CLUE_FIELDS = ("knowledge", "others", "topics", "experiences")
+CLUE_WARNINGS = ("degraded", "truncated")
 CLUE_INTERNAL = ("revision", "source_revision", "kind", "summary_stale", "origin_updates")
 
 
@@ -183,9 +184,11 @@ def start_text(memory, budget):
 
 
 def clue_text(result):
-    """Pistas da mensagem só com o que o agente usa; o id fica, porque é por ele que se abre ou corrige o registro."""
-    return json.dumps({field: [{k: v for k, v in item.items() if k not in CLUE_INTERNAL} for item in result[field]]
-                       for field in CLUE_FIELDS if result.get(field)}, ensure_ascii=False)
+    """Pistas da mensagem só com o que o agente usa; o id fica, porque é por ele que se abre ou corrige o registro.
+    Aviso de busca degradada ou de resultado cortado só vai quando está ligado."""
+    clues = {field: [{k: v for k, v in item.items() if k not in CLUE_INTERNAL} for item in result[field]]
+             for field in CLUE_FIELDS if result.get(field)}
+    return json.dumps(dict(clues, **{flag: True for flag in CLUE_WARNINGS if result.get(flag)}), ensure_ascii=False)
 
 
 def render_views(snapshot):

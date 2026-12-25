@@ -36,7 +36,7 @@ durante o trabalho entre as mensagens, e mencione o que foi registrado.
 
 ## Captura e histórico
 
-O `hooks/hooks.json` do plugin serve Claude Code e Codex; não registre a
+O plugin já registra os hooks do Claude Code e do Codex; não registre a
 captura também na configuração global do host, ou ela roda duas vezes.
 
 - `SessionStart` faz pull curto e entrega tarefa sugerida, perguntas, prazos e as
