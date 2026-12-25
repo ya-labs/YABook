@@ -335,17 +335,19 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".nav-mais")
         self.ir("Decisões")
         self.web.ver("Qual cor usar na vitrine?", ".decisoes")
-        self.web.ver("Sem recomendação escrita.", ".decisoes")
+        espera = "document.querySelectorAll('section > .decisoes .decisao').length === %d"
+        self.web.esperar(espera % 2, "a pergunta do card e a do chat")
+        lados = "new Set([...document.querySelectorAll('.decisao')].map((node) => node.getBoundingClientRect().top)).size"
+        self.assertEqual(self.web.js(lados), 1)  # cartões lado a lado
         self.web.clicar(".decisao button", "Abrir o card")
         self.web.ver("Relacionamentos", "#painel")
         self.web.tecla("Escape")
         self.web.esperar(FECHADO, "o card fechar")
-        espera = "document.querySelectorAll('section > .decisoes .decisao').length === %d"
-        self.web.esperar(espera % 2, "a pergunta do card e a do chat")
-        self.web.clicar(".decisao button", "Já resolvi")
-        self.web.esperar(espera % 1, "a decisão sair da lista")
-        self.web.clicar(".decisoes-grupo summary", "Marcadas como resolvidas (1)")
-        self.web.clicar(".decisao button", "Voltar para a lista")
+        self.web.clicar(".decisao-corpo", "Qual cor usar na vitrine?")
+        self.web.clicar(".decisao.aberta button", "Já resolvi")
+        self.web.esperar(espera % 1, "a decisão sair")
+        self.web.clicar(".decisoes-outras button", "Já resolvi: 1")
+        self.web.clicar(".decisao.resolvida button", "Voltar")
         self.web.esperar(espera % 2, "a decisão voltar")
 
     # Todas

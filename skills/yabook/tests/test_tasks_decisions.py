@@ -32,6 +32,11 @@ class DecisionTextTest(unittest.TestCase):
         text = "Recomendo trocar o índice.\n\nMedi os três jeitos.\n\nPosso rodar o teste?"
         self.assertEqual(decisions.decision(text)["recomendacao"], "")
 
+    def test_card_shows_the_question_in_one_sentence(self):
+        self.assertEqual(decisions._short("O teste gasta 1% da semana.\nQuer que eu rode agora?"), "Quer que eu rode agora?")
+        self.assertEqual(decisions._short("Se corrijo as antigas. Falta ver o prazo."), "Se corrijo as antigas.")
+        self.assertLessEqual(len(decisions._short("palavra " * 60)), decisions.SHORT + 1)
+
     def test_several_questions_stay_whole(self):
         text = "1) Troco a cor? Recomendo que sim. 2) Apago o antigo?"
         self.assertEqual(decisions.decision(text), dict(texto=text, recomendacao=""))
@@ -60,7 +65,8 @@ class DecisionsTest(unittest.TestCase):
         for position, row in enumerate(rows):
             stamp = (NOW - datetime.timedelta(days=days, minutes=len(rows) - position)).isoformat()
             if row[:3] in ("P: ", "O: "):
-                item = dict(type="user", origin=dict(kind="human" if row[0] == "P" else "peer"), message=dict(role="user", content=row[3:]))
+                item = dict(type="user", origin=dict(kind="human" if row[0] == "P" else "peer"), message=dict(role="user", content=row[3:]),
+                            isMeta=row[0] == "O")  # é assim que o Claude Code grava o recado de outra sessão
             else:
                 item = dict(type="assistant", message=dict(role="assistant", stop_reason="end_turn", content=[dict(type="text", text=row)]))
             lines.append(json.dumps(dict(item, entrypoint=entry, timestamp=stamp), separators=(",", ":"), ensure_ascii=False))
@@ -69,31 +75,37 @@ class DecisionsTest(unittest.TestCase):
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return conversation
 
-    def app(self, number, archived=False):
+    def app(self, number, **extra):
         path = self.home / ("app/claude-code-sessions/a/b/local_%d.json" % number)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(dict(cliSessionId=CHAT % number, title="Chat %d" % number, isArchived=archived)), encoding="utf-8")
+        path.write_text(json.dumps(dict(cliSessionId=CHAT % number, title="Chat %d" % number, **extra)), encoding="utf-8")
 
     def found(self):
         return decisions.overview(self.store, self.cfg)["decisoes"]
 
-    def test_chat_waits_until_the_person_writes_again(self):
+    def test_chat_waits_until_it_has_a_new_turn(self):
         self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?")
         self.app(1)
         item, = self.found()
         self.assertEqual((item["origem"], item["texto"], item["nome"], item["link"]),
                          ("chat", "Posso publicar?", "Chat 1", "claude://code/continue?session=local_1"))
-        # O recado de outra sessão não é resposta da pessoa.
-        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "O: segue o aviso", "Combinado, sigo esperando.")
-        self.assertEqual([item["texto"] for item in self.found()], ["Posso publicar?"])
-        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "P: pode", "Publicado.")
-        self.assertEqual(self.found(), [])
+        for turn in (("P: pode",), ("P: pode", "Publicado."), ("O: a pessoa liberou",), ("O: a pessoa liberou", "Publicado."), ("Terminei os testes.",)):
+            self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", *turn)  # com o turno aberto, já não espera
+            self.assertEqual(self.found(), [], turn)
+        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "O: mude a cor", "Mudei.\n\nPosso publicar agora?")
+        self.assertEqual([item["texto"] for item in self.found()], ["Posso publicar agora?"])
 
-    def test_automatic_archived_and_old_chats_stay_out(self):
+    def test_automatic_archived_fork_and_old_chats_stay_out(self):
         self.chat(1, "P: rode", "Posso seguir?", entry="sdk-cli")
         self.chat(2, "P: rode", "Posso seguir?")
-        self.app(2, archived=True)
+        self.app(2, isArchived=True)
         self.chat(3, "P: rode", "Posso seguir?", days=30)
+        self.app(3)
+        self.chat(4, "P: rode", "Posso seguir?")
+        self.app(4, forkedFromSessionId="local_9")
+        self.chat(5, "P: rode", "Posso seguir?")  # histórico que o chat 6 deixou para trás
+        self.app(6, priorCliSessionIds=[CHAT % 5])
+        self.chat(7, "P: rode", "Posso seguir?")  # apagado no aplicativo
         self.assertEqual(self.found(), [])
 
     def test_cards_and_queue_enter_once_and_leave_when_solved(self):

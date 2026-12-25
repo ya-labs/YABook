@@ -1,8 +1,8 @@
 """Caixa de decisões: numa lista só, o que espera pela pessoa em todos os chats, nos cards e na fila.
 
 Só lê: o fim de cada chat desta máquina, os cards e as pastas da fila. Nada é gravado e nenhum texto de chat vai para o
-repositório de tarefas. A decisão de um chat sai da lista quando a pessoa escreve nele de novo, e a de um card, quando ele
-é respondido ou concluído.
+repositório de tarefas. A decisão de um chat sai quando ele tem um turno novo depois da pergunta, e a de um card, quando ele é
+respondido ou concluído.
 """
 import datetime
 import hashlib
@@ -16,16 +16,18 @@ from . import conversations, rounds, tree, work_queue, working
 
 DAYS = 14
 TEXT = 1200
+SHORT = 170
 TAIL = 4 * 1024 * 1024
 FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*Você decide\s*:?\s*\*\*\s*:?\s*", re.M | re.I)
 NEXT_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}:\s*\*\*|^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}\*\*\s*:|^#{1,4} ", re.M)
 NOTHING = re.compile(r"^(?:nada|nenhuma decisão|sem decisão)\b", re.I)
 ADVICE = re.compile(r"\brecomend|\bsugiro\b|\bminha sugestão\b", re.I)
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+STAGE = re.compile(r"^([^·\n]{2,30}) · (?:aguardando você|em andamento)$", re.I)  # próximo passo que só diz a fase do chamado
 YOU = ("você", "voce", "ok da pessoa", "a pessoa")
 AUTOMATIC = re.compile(r'"entrypoint":"([^"]*)"')
 _found = {}  # {arquivo: (marca, decisão ou None)}
-_kinds = {}  # {arquivo: execução automática?}; o começo do arquivo não muda
+_kinds = {}  # {arquivo: de onde foi aberto}; o começo do arquivo não muda
 
 
 def _clean(text):
@@ -37,6 +39,16 @@ def _clean(text):
 
 def _clip(text):
     return text if len(text) <= TEXT else text[:TEXT].rsplit(" ", 1)[0] + "…"
+
+
+def _short(text):
+    """A pergunta em uma frase, para o cartão: a última que pergunta algo ou, sem nenhuma, a primeira."""
+    sentences = [part.strip("• ").strip() for part in SENTENCE.split(text) if part.strip("• ").strip()]
+    asked = [part for part in sentences if part.endswith("?")]
+    found = (asked or sentences or [""])[-1 if asked else 0]
+    found = re.sub(r"^(?:\d+[.)]|Próxima etapa:|Proposta:)\s+", "", found)
+    found = found[:1].upper() + found[1:]
+    return found if len(found) <= SHORT else found[:SHORT].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
 def _split(text, near=""):
@@ -78,8 +90,16 @@ def decision(message):
     return dict(texto=_clip(text[:1].upper() + text[1:]), recomendacao=_clip(advice))
 
 
+def _started(item, message, blocks):
+    """Entrada que abre um turno sem ser da pessoa, como o recado de outra sessão. Resultado de ferramenta não abre."""
+    text = message.get("content") if isinstance(message.get("content"), str) else "".join(block.get("text") or "" for block in blocks)
+    injected = item.get("isMeta") and not isinstance(item.get("origin"), dict)  # o recado de outra sessão também vem com isMeta
+    return (item.get("type") == "user" and not injected and not any(block.get("type") == "tool_result" for block in blocks)
+            and bool(text.strip()) and not text.lstrip().startswith(("<command-name>", "<local-command")))
+
+
 def _chat(path):
-    """Última decisão deixada no chat desde que a pessoa escreveu, com o horário dela."""
+    """Decisão deixada no último turno do chat. Turno novo, da pessoa ou de outra sessão, tira a anterior."""
     try:
         stat = path.stat()
     except OSError:
@@ -108,17 +128,16 @@ def _chat(path):
             elif message.get("stop_reason") in ("end_turn", "stop_sequence"):
                 text = "\n\n".join(block["text"].strip() for block in blocks if block.get("type") == "text" and block.get("text"))
                 left = decision(text)
-                found = dict(left, ts=item.get("timestamp")) if left else found
-        elif conversations._person(item):
-            found = asking = None
-        elif asking and any(block.get("tool_use_id") == asking for block in blocks):
+                if text:  # o raciocínio da mesma resposta vem em outra linha, sem texto
+                    found = dict(left, ts=item.get("timestamp")) if left else None
+        elif conversations._person(item) or _started(item, message, blocks) or any(asking and block.get("tool_use_id") == asking for block in blocks):
             found = asking = None
     _found[path] = mark, found
     return found
 
 
-def _automatic(path):
-    """Execução sem pessoa (`claude -p`): duelo, teste ou trabalho da fila. O começo do arquivo já diz."""
+def _entry(path):
+    """De onde o chat foi aberto. `sdk…` é execução sem pessoa (`claude -p`): duelo, teste ou trabalho da fila."""
     if path in _kinds:
         return _kinds[path]
     try:
@@ -126,11 +145,11 @@ def _automatic(path):
             for _, row in zip(range(40), handle):
                 entry = AUTOMATIC.search(row)
                 if entry:
-                    _kinds[path] = entry.group(1).startswith("sdk")
+                    _kinds[path] = entry.group(1)
                     return _kinds[path]
     except OSError:
         pass
-    return False
+    return ""
 
 
 def _app_folders():
@@ -141,7 +160,10 @@ def _app_folders():
 
 
 def app_chats():
-    """{conversa: registro} dos chats do aplicativo Claude: título, id que abre o chat e se foi arquivado."""
+    """{conversa: registro} dos chats do aplicativo Claude: título, id que abre o chat e se fica de fora.
+
+    Fica de fora o arquivado, o fork, que repete as perguntas do original, e o histórico que o chat já deixou para trás.
+    """
     found = {}
     for folder in _app_folders():
         for path in folder.glob("claude-code-sessions/*/*/local_*.json"):
@@ -150,7 +172,11 @@ def app_chats():
             except (OSError, ValueError):
                 continue
             if isinstance(data, dict) and data.get("cliSessionId"):
-                found[str(data["cliSessionId"]).lower()] = dict(id=path.stem, titulo=data.get("title"), arquivado=bool(data.get("isArchived")))
+                found[str(data["cliSessionId"]).lower()] = dict(id=path.stem, titulo=data.get("title"),
+                                                                fora=bool(data.get("isArchived") or data.get("forkedFromSessionId")))
+                for old in data.get("priorCliSessionIds") or ():
+                    if isinstance(old, str):
+                        found.setdefault(old.lower(), dict(fora=True))
     return found
 
 
@@ -168,7 +194,10 @@ def _chats(store, index, since):
     for conversation, path in conversations._files().items():
         record = app.get(conversation) or {}
         try:
-            if record.get("arquivado") or path.stat().st_mtime < since.timestamp() or _automatic(path):
+            if record.get("fora") or path.stat().st_mtime < since.timestamp():
+                continue
+            entry = _entry(path)
+            if entry.startswith("sdk") or entry == "claude-desktop" and not record:  # apagado no aplicativo
                 continue
         except OSError:
             continue
@@ -195,6 +224,8 @@ def _cards(index):
             text, name = task["titulo"], about.get("titulo") or "Pergunta sem tarefa"
         elif str(task.get("aguardando") or "").lower().startswith(YOU):
             text, name = task.get("proximo_passo") or "Aguardando " + task["aguardando"], task["titulo"]
+            if stage := STAGE.match(text.strip()):
+                text = "Espera por você na fase %s." % stage.group(1)
         else:
             continue
         asked, advice = _split(text)
@@ -246,5 +277,5 @@ def overview(store, cfg, now=None):
             continue
         seen.add(same)
         task = index.get(item["tarefa"]) or {}
-        found.append(dict(item, numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
+        found.append(dict(item, resumo=_short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
     return dict(decisoes=sorted(found, key=lambda item: str(item["em"] or ""), reverse=True))
