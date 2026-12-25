@@ -171,6 +171,24 @@ class StoreTest(unittest.TestCase):
             atomic_write(path, "novo\n")
         self.assertEqual(path.read_text(encoding="utf-8"), "novo\n")
 
+    def test_read_waits_for_a_writer_to_release_the_file(self):
+        """A tela lê o quadro enquanto um agente grava; a recusa momentânea não pode derrubar a leitura."""
+        self.store.save(self.task())
+        real, calls = Path.read_text, []
+
+        def read_text(path, *args, **kwargs):
+            calls.append(path)
+            if len(calls) == 1:
+                raise PermissionError(13, "Acesso negado")
+            return real(path, *args, **kwargs)
+
+        for read in (self.store.list, lambda: [self.store.get("demanda-1001")]):
+            calls.clear()
+            self.store._parsed = {}
+            with patch.object(Path, "read_text", read_text):
+                self.assertEqual([task["data"]["id"] for task in read()], ["demanda-1001"])
+            self.assertEqual(len(calls), 2)
+
     def test_returned_revision_matches_the_file_with_windows_line_endings(self):
         tasks = Tasks(self.store)
         identifier = tasks.add("tarefa", "Alvo")["id"]

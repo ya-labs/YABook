@@ -88,6 +88,20 @@ def slug(text, limit=48):
     return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:limit].strip("-") or "tarefa"
 
 
+def _patient(action):
+    """No Windows, trocar e ler o mesmo arquivo ao mesmo tempo é recusado por um instante: tenta de novo."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.3, 0.5):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(wait)
+    return action()
+
+
+def read_text(path):
+    return _patient(lambda: path.read_text(encoding="utf-8"))
+
+
 def atomic_write(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -99,14 +113,7 @@ def atomic_write(path, text):
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        for wait in (0.02, 0.05, 0.1, 0.2, 0.3, 0.5, None):
-            try:
-                os.replace(temporary, path)
-                break
-            except PermissionError:  # no Windows, a troca é recusada enquanto outro processo lê o arquivo
-                if wait is None:
-                    raise
-                time.sleep(wait)
+        _patient(lambda: os.replace(temporary, path))
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -284,13 +291,13 @@ class TaskStore:
 
     # Configuração -------------------------------------------------------
     def config(self):
-        data = fmt.loads((self.root / "config.yml").read_text(encoding="utf-8"))
+        data = fmt.loads(read_text(self.root / "config.yml"))
         if data.get("formato") != FORMAT:
             raise ValueError("Formato do repositório de dados não suportado: %r" % data.get("formato"))
         return data
 
     def columns(self):
-        return validate_quadro(fmt.loads((self.root / "quadro.yml").read_text(encoding="utf-8")))
+        return validate_quadro(fmt.loads(read_text(self.root / "quadro.yml")))
 
     def column_ids(self, papel=None):
         return [c["id"] for c in self.columns() if papel is None or c["papel"] == papel]
@@ -361,7 +368,7 @@ class TaskStore:
         path = self.path(identifier)
         if not path.is_file():
             raise KeyError("Tarefa inexistente: " + identifier)
-        text = path.read_text(encoding="utf-8")
+        text = read_text(path)
         data, body = fmt.split_frontmatter(text)
         return dict(data=data, body=body, revision=revision(text))
 
@@ -369,13 +376,13 @@ class TaskStore:
         """Todas as tarefas. Só relê o arquivo que mudou; cada chamada devolve cópias próprias."""
         tasks, known, parsed = [], self._parsed, {}
         for path in sorted((self.root / "tarefas").glob("*.md")):
-            stat = path.stat()  # antes da leitura: se o arquivo mudar no meio, a próxima chamada relê
+            stat = _patient(path.stat)  # antes da leitura: se o arquivo mudar no meio, a próxima chamada relê
             stamp, entry = (stat.st_mtime_ns, stat.st_size), known.get(path.name)
             if entry and entry[0] == stamp:
                 parsed[path.name] = entry
                 tasks.append(pickle.loads(entry[1]))
                 continue
-            text = path.read_text(encoding="utf-8")
+            text = read_text(path)
             data, body = fmt.split_frontmatter(text)
             task = dict(data=data, body=body, revision=revision(text))
             if time.time_ns() - stat.st_mtime_ns > FRESH_NS:
