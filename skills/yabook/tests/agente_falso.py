@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import delivery, front_queue
+from tasks_runtime import delivery, front_queue, work_queue
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore
 
@@ -43,7 +43,8 @@ def main():
     time.sleep(step.get("esperar", 0))
     if "devolver" in step:
         tasks = Tasks(TaskStore(script["dados"], []), dict(machine="casa"))
-        state = json.loads((Path(script["dados"]) / "local/desenvolvedor/tasks.json").read_text(encoding="utf-8"))
+        # O programa troca este arquivo ao ver a sessão começar; no Windows, só a leitura dele aguenta a troca.
+        state = work_queue._read(Path(script["dados"]) / "local/desenvolvedor/tasks.json")
         task = state["atual"]["tarefa"]
         if step.get("teste"):
             delivery.define(tasks, task, test=step["teste"], paths=["feito.txt"])
