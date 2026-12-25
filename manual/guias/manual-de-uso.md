@@ -520,7 +520,8 @@ o seu; nada disso é exigido pelo método.
 
 As regras comparam o texto do comando: `git push origin main --force`,
 `git -C . push` ou um script que chame `git push` escapam delas. Servem como rede contra engano, não como fronteira de
-segurança. Sintaxe completa em <https://code.claude.com/docs/en/permissions>.
+segurança. Para barrar também o comando de entrega, inclua
+`Bash(*yabook_entregar.py*)`. Sintaxe completa em <https://code.claude.com/docs/en/permissions>.
 
 ---
 
