@@ -6,7 +6,7 @@
     "name": "Nícolas Machado Cardoso"
   },
   "skills": "./skills/",
-  "hooks": "./hooks/hooks.json",
+  "hooks": "./hooks/codex.json",
   "interface": {
     "displayName": "YABook",
     "shortDescription": "Método YABook e memória",

@@ -248,6 +248,12 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         return _retroactive_notice(retroactive(store, cfg, session, apply=not manual, when=when), manual=manual)
 
 
+def active_finished(store, session):
+    """A tarefa ativa da conversa está concluída? Só leitura, sem a trava: quem muda confere de novo com ela."""
+    task = store.get(_read(_session_file(store, session), {})["ativa"])["data"]
+    return task["coluna"] in store.column_ids("concluido")
+
+
 def return_to_epic(cfg, session):
     """Retoma o épico em que a conversa estava quando a tarefa ativa dela foi concluída."""
     store, _ = open_store(cfg)
