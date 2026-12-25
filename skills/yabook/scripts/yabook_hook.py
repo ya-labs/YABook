@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import argparse
 import json
+import mmap
 import os
 import difflib
 import re
@@ -563,19 +564,20 @@ def opening_in_conversation(event):
     """A abertura inteira ainda está na conversa retomada: entregue depois da última compactação, pela transcrição.
     Sem transcrição ou em outro formato, não: a abertura vai inteira de novo."""
     try:
-        lines = Path(event["transcript_path"]).read_bytes().split(b"\n")
-    except (KeyError, TypeError, OSError):
-        return False
-    for line in reversed(lines):
-        if b"compact_boundary" in line[:600]:
-            return False
-        if OPENING_MARK in line and b'"hook_additional_context"' in line:
-            try:
-                attachment = json.loads(line).get("attachment") or {}
-            except (ValueError, AttributeError):
-                continue
-            if attachment.get("type") == "hook_additional_context" and attachment.get("hookEvent") == "SessionStart":
-                return True
+        with open(event["transcript_path"], "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            # Só o marcador de verdade: citado numa mensagem, ele vem com aspas escapadas.
+            at = data.find(OPENING_MARK, max(0, data.rfind(b'"compact_boundary"')))
+            while at >= 0:
+                end = data.find(b"\n", at)
+                end = len(data) if end < 0 else end
+                line = data[data.rfind(b"\n", 0, at) + 1:end]
+                if b'"hook_additional_context"' in line:
+                    attachment = json.loads(line).get("attachment") or {}
+                    if attachment.get("type") == "hook_additional_context" and attachment.get("hookEvent") == "SessionStart":
+                        return True
+                at = data.find(OPENING_MARK, end)
+    except (KeyError, TypeError, OSError, ValueError, AttributeError):  # ausente, vazia ou em outro formato
+        pass
     return False
 
 

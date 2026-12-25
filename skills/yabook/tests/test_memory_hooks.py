@@ -259,10 +259,11 @@ class HooksTest(unittest.TestCase):
         kept = dict(type="attachment", attachment=dict(type="hook_additional_context", hookEvent="SessionStart", content=[full]))
         quoted = dict(type="user", message=dict(content='"hook_additional_context" ' + full))
         cut = dict(type="system", subtype="compact_boundary")
-        for case in ([], [quoted], [kept, cut], [kept, cut, quoted]):  # sem prova de que ela está na conversa, vai inteira
+        far = dict(cwd="C:/" + "pasta/" * 40, gitBranch="b" * 250, sessionId="x" * 200, **cut)  # marcador longe do começo da linha
+        for case in ([], [quoted], [kept, cut], [kept, cut, quoted], [kept, far]):  # sem prova de que ela está na conversa, vai inteira
             self.assertIn(hook.METHOD, self.opening("resume", case), case)
         with patch.object(hook, "tasks_capture", side_effect=lambda name, *a: "YABook Tasks: ativa @7" if name == "session_start" else ""):
-            short = self.opening("resume", [cut, kept, quoted])
+            short = self.opening("resume", [cut, kept, quoted, dict(type="user", message='"compact_boundary"')])  # citado não corta
         self.assertNotIn(hook.METHOD, short)
         self.assertIn("Continuam valendo", short)
         self.assertIn("YABook Tasks: ativa @7", short)  # tarefas e avisos mudam: sempre chegam
