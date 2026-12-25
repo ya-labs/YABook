@@ -1,6 +1,4 @@
 """Conferências rápidas no PR, suíte depois do merge e testes da parte alterada no PC (#916)."""
-import contextlib
-import io
 import os
 import re
 import shutil
@@ -114,29 +112,11 @@ class ChangedTestsTest(unittest.TestCase):
         self.assertEqual(set(extras), {mudanca.EXTENSION, mudanca.BUDGET})
         self.assertEqual((unknown, docs), ([], ["manual/a.md"]))
 
-    def test_screens_run_when_their_tests_change_and_are_only_suggested_for_the_site(self):
+    def test_screens_are_chosen_when_their_tests_change(self):
         changed = T + "telas/test_telas.py"
         self.write({changed: "import unittest\n"})
         tests, extras, unknown, _, _ = self.plan(changed)
         self.assertEqual((tests, extras, unknown), ([], [mudanca.SCREENS], []))
-        self.assertEqual([folder for _, folder in mudanca.commands(tests, extras)], [mudanca.SCREEN_TESTS])
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            mudanca.main(["--listar", mudanca.SITE + "app.js"], self.root)
-        self.assertIn("python -m unittest discover -s " + mudanca.SCREEN_TESTS, output.getvalue())
-
-    def test_unknown_file_is_reported_and_changes_the_exit_code(self):
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            code = mudanca.main([S + "solto.py"], self.root)
-        self.assertEqual(code, mudanca.UNKNOWN)
-        self.assertIn("sem teste conhecido para: " + S + "solto.py", output.getvalue())
-
-    def test_failure_wins_and_the_guard_runs_first(self):
-        self.write({T + "test_meio.py": "import unittest\nclass A(unittest.TestCase):\n    def test(self): self.fail('quebrou')\n"})
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(mudanca.main([T + "test_meio.py", S + "solto.py"], self.root), 1)
-        self.assertIn("quebrou", output.getvalue())
-        (command, _), = mudanca.commands([T + "test_meio.py"], [])
-        self.assertEqual(command[-2:], [mudanca.GUARD, "test_meio"])
 
     def test_changed_files_include_commits_worktree_new_and_removed(self):
         git = lambda *args: subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)

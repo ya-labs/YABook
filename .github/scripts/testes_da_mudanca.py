@@ -1,17 +1,13 @@
-"""Escolhe e roda só os testes da parte alterada, antes do PR (#916). A suíte inteira roda no CI, depois do merge.
+"""Escolhe os testes da parte alterada (#916); quem roda é `testar.py`. A suíte inteira roda no CI, depois do merge.
 
 O teste de um arquivo é o que o importa ou cita pelo nome. Sem nenhum, vale o teste de quem importa o arquivo.
 Módulo muito usado (mais de HUB testes) fica com os testes que levam o nome dele; os outros ficam para a suíte.
-Arquivo sem teste conhecido aparece na saída, e o comando termina com 3 em vez de passar em silêncio.
-
-Uso: python .github/scripts/testes_da_mudanca.py [--listar] [--base origin/main] [arquivo ...]
+Arquivo sem teste conhecido volta separado, para o comando avisar em vez de passar em silêncio.
 """
-import argparse
 import ast
 import re
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,7 +15,7 @@ TESTS = "skills/yabook/tests/"
 SCRIPTS = ("skills/yabook/scripts/", ".github/scripts/", "apps/vscode/scripts/", "apps/vscode/lib/",
            "plugins/yabook-memoria/skills/memoria/scripts/", TESTS)
 GUARD = "test_0_isolamento"  # vem primeiro em cada processo: impede gravar na configuração real
-HUB, JOBS = 8, 4
+HUB = 8
 EXTENSION, BUDGET, SCREENS = "extensão do VS Code", "orçamento de contexto", "telas do Tasks no navegador"
 SCREEN_TESTS, SITE = TESTS + "telas/", "skills/yabook/scripts/tasks_runtime/site/"
 UNKNOWN = 3
@@ -119,62 +115,7 @@ def plan(files, selector):
     return sorted(tests), sorted(extras), unknown, docs, later
 
 
-def commands(tests, extras):
-    """Um processo por arquivo de teste; cada um começa pela proteção da configuração real."""
-    names = [Path(test).stem for test in tests]
-    found = [([sys.executable, "-m", "unittest", *dict.fromkeys((GUARD, name))], TESTS) for name in names]
-    if BUDGET in extras:
-        found.append(([sys.executable, "tests/check_context_budget.py", "--verbose"], "skills/yabook"))
-    if SCREENS in extras:
-        found.append(([sys.executable, "-m", "unittest", "discover", "-s", "."], SCREEN_TESTS))
-    if EXTENSION in extras:
-        found.append((["node", "apps/vscode/scripts/test.js"], "."))
-    return found
-
-
-def run(command, root=ROOT):
-    args, folder = command
-    result = subprocess.run(args, cwd=Path(root) / folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, encoding="utf-8", errors="replace")
-    return result.returncode, result.stdout
-
-
-def main(argv=None, root=ROOT):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("arquivos", nargs="*", help="arquivos a considerar; padrão: os alterados na branch")
-    parser.add_argument("--base", default="origin/main")
-    parser.add_argument("--listar", action="store_true", help="só mostra a escolha, sem rodar")
-    args = parser.parse_args(argv)
-    files = [name.replace("\\", "/") for name in args.arquivos] or changed_files(args.base, root)
-    tests, extras, unknown, docs, later = plan(files, Selector(root))
-    print("%d arquivo(s) alterado(s); %d arquivo(s) de teste escolhido(s)." % (len(files), len(tests)))
-    for item in [Path(test).stem for test in tests] + extras:
-        print("  - " + item)
-    for name, count in later.items():
-        print("Só na suíte depois do merge: outros %d testes que usam %s." % (count, name))
-    if any(name.startswith(SITE) for name in files) and SCREENS not in extras:
-        print("A tela mudou. Para usá-la num navegador, de 1 a 2 minutos: python -m unittest discover -s " + SCREEN_TESTS)
-    if docs:
-        print("Sem teste a rodar (documentação ou teste removido): " + ", ".join(docs))
-    failed = 0
-    if not args.listar:
-        jobs = commands(tests, extras)
-        with ThreadPoolExecutor(JOBS) as pool:
-            for (command, _), (code, output) in zip(jobs, pool.map(lambda job: run(job, root), jobs)):
-                failed += code != 0
-                summary = re.search(r"^Ran .*$", output, re.M)
-                print("%s: %s%s" % ("FALHOU" if code else "ok", command[-1] if summary else " ".join(command[1:]),
-                                    " (%s)" % summary.group() if summary else ""))
-                if code:
-                    print(output)
-    if unknown:
-        print("\nATENÇÃO: sem teste conhecido para: %s.\nEscolha e rode um teste à mão, ou diga no PR que não há."
-              % ", ".join(unknown))
-    return 1 if failed else UNKNOWN if unknown else 0
-
-
-if __name__ == "__main__":
-    sys.path.insert(0, str(ROOT / "skills/yabook/scripts"))
-    from stdio_utf8 import utf8_stdio
-    utf8_stdio()
-    sys.exit(main())
+if __name__ == "__main__":  # endereço antigo do comando
+    import testar
+    testar.utf8_stdio()
+    sys.exit(testar.main())
