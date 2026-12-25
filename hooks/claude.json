@@ -1,6 +1,6 @@
 {
   "hooks": {
-    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_hook.py\"", "timeout": 10}]}],
-    "StopFailure": [{"matcher": "rate_limit", "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_hook.py\"", "timeout": 10}]}]
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 10}]}],
+    "StopFailure": [{"matcher": "rate_limit", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 10}]}]
   }
 }

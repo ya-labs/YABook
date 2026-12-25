@@ -103,18 +103,21 @@ def _objects_env(folder, real):
                 GIT_ALTERNATE_OBJECT_DIRECTORIES=os.pathsep.join(filter(None, (str(real), others))))
 
 
-def git_snapshot(root, objects=None):
+def git_snapshot(root, objects=None, known=None):
     """Árvore com o estado atual do worktree (rastreados e novos não ignorados); None fora do Git ou em falha.
 
-    Os objetos vão para `objects`, uma pasta temporária que quem chama apaga: no repositório, ficariam soltos."""
+    Os objetos vão para `objects`, uma pasta temporária que quem chama apaga: no repositório, ficariam soltos.
+    `known` é o retrato anterior do mesmo worktree: os caminhos dele valem, sem perguntar de novo ao Git."""
     created = result = None
     try:
-        top = _git(root, "rev-parse", "--show-toplevel")
-        if top.returncode:
-            return None
-        top = top.stdout.decode().strip()
-        index, real = (Path(top) / line for line in
-                       _git(top, "rev-parse", "--git-path", "index", "--git-path", "objects").stdout.decode().splitlines())
+        if known and known.get("indice"):
+            top, index, real = known["top"], Path(known["indice"]), Path(known["reais"])
+        else:
+            found = _git(root, "rev-parse", "--show-toplevel", "--git-path", "index", "--git-path", "objects")
+            if found.returncode:
+                return None
+            top, *paths = found.stdout.decode().splitlines()
+            index, real = (Path(os.path.abspath(Path(root) / line)) for line in paths)  # relativos à pasta da consulta
         if objects is None:
             objects = created = _objects_folder()
         with tempfile.TemporaryDirectory() as folder:
@@ -126,7 +129,8 @@ def git_snapshot(root, objects=None):
                 return None
             tree = _git(top, "write-tree", env=env)
         if tree.returncode == 0:
-            result = dict(top=top, tree=tree.stdout.decode().strip(), objetos=str(objects), reais=str(real))
+            result = dict(top=top, tree=tree.stdout.decode().strip(), objetos=str(objects), reais=str(real),
+                          indice=str(index))
         return result
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
@@ -174,7 +178,7 @@ def after_shell(cfg, root, event, state):
 
 
 def _record_changes(cfg, root, event, state, before):
-    after = git_snapshot(before["top"], before["objetos"])
+    after = git_snapshot(before["top"], before["objetos"], before)
     if not after or after["tree"] == before["tree"]:
         return 0
     env = _objects_env(before["objetos"], before["reais"])

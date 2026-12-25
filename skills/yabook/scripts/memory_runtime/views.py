@@ -75,6 +75,17 @@ def bounded(value, budget):
     return result
 
 
+INTERNAL = ("revision", "query", "strength", "already_delivered")
+
+
+def slim(result):
+    """O que o agente usa do resultado: sem revisão, eco da pergunta, contagens, listas vazias e avisos desligados.
+    O id fica, para abrir com show; a CLI e o estado da sessão continuam com o resultado inteiro."""
+    item = lambda value: {k: v for k, v in value.items() if k != "revision"} if isinstance(value, dict) else value
+    return {name: [item(entry) for entry in value] if isinstance(value, list) else value
+            for name, value in result.items() if name not in INTERNAL and value not in ([], False, None)}
+
+
 PLATFORMS = {"linux": "linux", "win32": "windows", "cygwin": "windows", "darwin": "macos"}
 PREFERENCE_CHARS = 240
 PROFILE_CHARS = 360
