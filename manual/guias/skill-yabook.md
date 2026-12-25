@@ -705,6 +705,21 @@ integrado, com Python 3.10 e o atual (`.github/workflows/suite.yml`). O plugin s
 é publicado se eles passarem; veja a [release](../processos/release-do-plugin.md).
 A mesma suíte roda todo dia e sob demanda.
 
+Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório do GitHub:
+
+```bash
+python <skill>/scripts/yabook_entregar.py                    # confere e diz o que falta
+python <skill>/scripts/yabook_entregar.py --publicar --titulo "Título" --corpo pr.md
+python <skill>/scripts/yabook_entregar.py --integrar 12 --metodo squash --limpar --sincronizar
+```
+
+Cada opção autoriza uma etapa: enviar e abrir o PR, integrar aquele PR, apagar a pasta e
+as branches, atualizar o plugin (só no YABook). Sem a opção, o comando espera os checks,
+para antes da etapa e mostra o comando que falta. Rodar de novo continua de onde parou.
+Rode a limpeza de fora da pasta que vai sair. Termina com 0 sem nada pendente, com 1 em
+falha, com 3 se faltar uma decisão e com 4 se os checks ainda rodam. Para desligar, grave
+`"entregar": {"ligado": false}` no config do YABook.
+
 No PC, antes do PR, rode só os testes da parte alterada, a partir da raiz:
 
 ```bash
