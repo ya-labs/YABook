@@ -46,19 +46,11 @@ frentes complementares:
 A sessão de planejamento correspondente está em
 `../sessoes/2026-07-02-aprofundar-engenharia-de-custo-yabook.md`.
 
-## Evolução aprovada após a exportação
+## Retirada da telemetria e do cache compacto
 
-Com a telemetria externa opt-in já definida e o dashboard hospedado iniciado, a
-próxima camada aprovada para essa frente é tornar o painel mais utilizável sem
-ampliar ainda a gramática operacional da skill.
+Em 24/12/2026 saíram a telemetria externa opt-in, o dashboard, o gerador do
+relatório de runtime e o cache compacto, por falta de uso. A validação local do
+relatório de runtime continua.
 
-Direção aprovada:
-
-- manter `README` curto para descoberta do dashboard;
-- ensinar o uso prático no `../../manual/guias/manual-de-uso.md`;
-- oferecer `help dashboard` para consulta rápida com comandos e limites;
-- adiar um comando operacional de build/serve até existir evidência de uso
-  recorrente.
-
-A sessão dessa decisão está em
+A sessão que tinha aprovado o dashboard está em
 `../sessoes/2026-07-04-dashboard-de-contexto.md`.

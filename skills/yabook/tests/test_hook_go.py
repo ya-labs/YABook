@@ -193,8 +193,7 @@ class GoTest(unittest.TestCase):
         notice, state = self.say(self.NOTICE + "go, mas sem merge")
         self.assertNotIn("go:", notice)
         self.assertEqual(state.get("proxima_etapa"), "`do dev ship 605`")
-        self.assertEqual(self.say(self.NOTICE + "relatório de comissão diverge")[1]["recent_memory_query"]["text"],
-                         "relatório de comissão diverge")
+        self.assertEqual(hook.own_prompt(self.NOTICE + "relatório de comissão diverge"), "relatório de comissão diverge")
 
     def test_only_closed_notices_at_the_start_are_removed(self):
         for text in ("<system-reminder>\nsem fechamento\n\ngo", "go\n" + self.NOTICE.strip(), "go", ""):

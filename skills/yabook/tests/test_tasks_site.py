@@ -142,6 +142,26 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertTrue(result[4][1].startswith("Sem sinal"))
         self.assertEqual(result[4][2], "Ligada")
 
+    def test_queue_shows_who_works_now_and_how_many_fit(self):
+        text = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            const agent = (extra) => ({etapa: null, minutos: 5, sinal_min: 0, origem: "fila", fila: "antiga", ...extra});
+            const agora = (absent) => ({ligado: true, cabem: 4, conta: "a conta", memoria_livre_gb: 4.2, filas: [], uso: {five_hour: {pct: 61}, seven_day: {pct: null}},
+              agentes: [agent({titulo: "Da tela", trabalho: "a", na_tela: !absent}), agent({titulo: "De outra fila", trabalho: "a", minutos: 65}),
+                        agent({titulo: "Conversa", origem: "claude"})]});
+            const draw = (value, absent) => words(drawWorking({trabalhos: absent ? [] : [{id: "a"}], agora: {...agora(absent), ...value}}, absent));
+            [draw({}, false), draw({cabem: null}, true), draw({ligado: false}, false), draw({erro: "motivo"}, false)]
+        """, [])
+        for part in ("Trabalhando agora 3", "Ainda cabem 4 a conta", "4,2 GB", "De outra fila", "há 1 h 05 · fila antiga", "Claude"):
+            self.assertIn(part, text[0])
+        self.assertNotIn("Da tela", text[0])  # já aparece em Rodando, com os botões
+        self.assertNotIn("Limite de 5 horas", text[0])
+        for part in ("Não sei", "Da tela", "Limite de 5 horas 61%"):
+            self.assertIn(part, text[1])
+        self.assertEqual(text[2], "")
+        self.assertIn("motivo", text[3])
+
     def test_queue_button_accepts_a_click_after_a_later_request_for_the_whole_queue(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, attrs, children});
