@@ -88,6 +88,8 @@ class DeliveryTest(unittest.TestCase):
         if args[:2] == ("pr", "view"):
             return json.dumps(self.seen())
         if args[:2] == ("pr", "merge"):
+            if "--body-file" in args:
+                self.message = Path(args[args.index("--body-file") + 1]).read_bytes().decode("utf-8")
             self.pr.update(state="MERGED", mergeCommit=dict(oid="c" * 40))
             return ""
         return json.dumps(self.release)
@@ -136,8 +138,9 @@ class DeliveryTest(unittest.TestCase):
         command = self.did("pr", "merge")[0]
         self.assertEqual(command[command.index("--match-head-commit") + 1], self.head)
         self.assertEqual(command[command.index("--subject") + 1], "Entregar ação (#30)")
-        self.assertEqual(command[command.index("--body") + 1], "Histórico da branch contra main:\n- feat: entrega (%s)\n" % self.head[:7])
+        self.assertEqual(self.message, "Histórico da branch contra main:\n- feat: entrega (%s)\n" % self.head[:7])
         self.assertNotIn("--admin", command)
+        self.assertNotIn(self.message, command)  # o histórico longo não cabe na linha de comando do Windows
         self.assertEqual((self.folder.exists(), self.remote()), (False, ""))
         self.assertEqual(self.deliver("--pr", "30", folder=self.repo)[0], 0)  # de novo, sem a branch: nada pendente
         rows = [json.loads(line) for line in (self.base / "hook-stats.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -161,6 +164,39 @@ class DeliveryTest(unittest.TestCase):
         code, output = self.deliver("--integrar", "30", "--metodo", "merge", "--espera", "0")
         self.assertEqual((code, self.did("pr", "merge")), (4, []))
         self.assertIn("repita o comando", output)
+
+    def test_queued_run_replaces_the_finished_one(self):
+        self.open()
+        for state in (dict(status="QUEUED"), dict(status="QUEUED", startedAt="0001-01-01T00:00:00Z")):
+            self.checks = [dict(GREEN, startedAt="2026-01-01T00:00:00Z"), dict(name="testes", **state)]
+            code, _ = self.deliver("--integrar", "30", "--metodo", "merge", "--espera", "0")
+            self.assertEqual((code, self.did("pr", "merge")), (4, []))
+
+    def test_after_a_push_the_checks_of_the_old_commit_do_not_count(self):
+        for old in ([BROKEN], [GREEN]):
+            with self.subTest(old):
+                self.open()
+                before, seen, late = self.remote(), self.seen, [1, 2]
+                pushed = self.commit(self.folder, "fix: check")
+
+                def delayed():
+                    view = seen()
+                    if self.remote() == pushed and late:
+                        late.pop()
+                        view.update(headRefOid=before, statusCheckRollup=old)
+                    return view
+                with patch.object(self, "seen", delayed):
+                    code, output = self.deliver("--publicar")
+                self.assertEqual((code, late), (3, []), output)
+                self.assertIn("integrar o PR #30", output)
+
+    def test_permanent_branch_stays_and_leaves_nothing_pending(self):
+        self.git(self.repo, "push", "-q", "origin", "main:dev")
+        self.git(self.repo, "branch", "dev")
+        self.open(state="MERGED", headRefName="dev", mergeCommit=dict(oid="c" * 40))
+        code, output = self.deliver("--pr", "30", "--limpar", folder=self.repo)
+        self.assertEqual(code, 0, output)
+        self.assertTrue(self.remote("dev") and self.git(self.repo, "branch", "--list", "dev"))
 
     def test_what_prevents_the_merge_is_reported_and_never_forced(self):
         for checks, status, review, fields, expected, reason in (

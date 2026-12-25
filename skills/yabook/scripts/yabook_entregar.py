@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -45,7 +46,8 @@ class Stop(Exception):
 def latest(rollup):
     """A execução mais recente de cada check: a cancelada por outra mais nova não conta."""
     found = {}
-    for entry in sorted(rollup or [], key=lambda item: item.get("startedAt") or ""):
+    # A que está na fila ainda não tem hora de início, e é a mais nova.
+    for entry in sorted(rollup or [], key=lambda item: (checks([item]) == "rodando", item.get("startedAt") or "")):
         found[entry.get("workflowName"), entry.get("name") or entry.get("context")] = entry
     return list(found.values())
 
@@ -58,7 +60,7 @@ class Delivery:
         if not remote:
             raise ValueError("o remoto origin não é do GitHub")
         self.repo, self.deadline = remote[1], time.monotonic() + args.espera
-        self.pushed, self.stage, self.branch = False, "pr", ""
+        self.pushed, self.replaced, self.stage, self.branch = False, None, "pr", ""
 
     def gh(self, *args):
         result = worktree.run("gh", *args, "-R", self.repo)
@@ -150,6 +152,7 @@ class Delivery:
         if not self.args.publicar:
             raise Stop(DECISION, "a branch local tem commits que não estão no PR #%d: enviar" % self.number, "--publicar")
         self.push(item)
+        self.replaced = head
         print("Commits enviados ao PR #%d." % self.number)
 
     def have(self, commit, ref):
@@ -171,6 +174,10 @@ class Delivery:
                 continue
             if view["state"] != "OPEN":
                 return view
+            if view["headRefOid"] == self.replaced:  # os checks ainda são os do commit anterior ao envio
+                begun = time.monotonic()
+                self.pause("o GitHub ainda não mostra os commits enviados ao PR #%d" % self.number)
+                continue
             entries, status = latest(view["statusCheckRollup"]), view["mergeStateStatus"]
             verdict, settled = checks(entries), time.monotonic() - begun >= CHECKS_START
             if view["mergeable"] == "CONFLICTING":
@@ -189,7 +196,7 @@ class Delivery:
                 if status == "BLOCKED" and settled:
                     raise Stop(DECISION, "as regras de %s ainda não permitem o merge" % view["baseRefName"])
                 if status not in ("BLOCKED", "UNKNOWN"):
-                    print("Checks: %s." % ("%d verde(s)" % len(entries) if entries else "nenhum neste PR"))
+                    print("Checks: %s." % ("%d sem falha" % len(entries) if entries else "nenhum neste PR"))
                     return view
             self.pause("os checks do PR #%d ainda não terminaram" % self.number)
 
@@ -198,19 +205,24 @@ class Delivery:
             raise Stop(DECISION, "integrar o PR #%d (%s) em %s" % (view["number"], view["title"], view["baseRefName"]),
                        "--integrar %d --metodo <squash|merge>" % view["number"])
         # Só o commit cujos checks foram conferidos; nunca `--admin`.
-        command = ["--" + self.args.metodo, "--match-head-commit", view["headRefOid"]]
+        command, body = ["--" + self.args.metodo, "--match-head-commit", view["headRefOid"]], ""
         if self.args.metodo == "squash":
             base = view["baseRefName"]
             worktree.git(self.main, "fetch", "-q", "origin", "refs/heads/%s:refs/remotes/origin/%s" % (base, base))
             self.have(view["headRefOid"], "refs/pull/%d/head" % view["number"])
             body = "Histórico da branch contra %s:\n%s" % (base, worktree.git(
                 self.main, "log", "--reverse", "--format=- %s (%h)", "refs/remotes/origin/%s..%s" % (base, view["headRefOid"])))
-            command += ["--subject", "%s (#%d)" % (view["title"], view["number"]), "--body", body]
+            command += ["--subject", "%s (#%d)" % (view["title"], view["number"])]
         failure = None
-        try:
-            self.gh("pr", "merge", str(view["number"]), *command)
-        except ValueError as error:
-            failure = error  # a resposta pode se perder depois de o merge acontecer
+        with tempfile.TemporaryDirectory(prefix="yabook-entregar-") as folder:
+            if body:  # por arquivo: um histórico longo não cabe na linha de comando do Windows
+                path = Path(folder) / "corpo.md"
+                path.write_bytes(body.encode("utf-8"))
+                command += ["--body-file", str(path)]
+            try:
+                self.gh("pr", "merge", str(view["number"]), *command)
+            except ValueError as error:
+                failure = error  # a resposta pode se perder depois de o merge acontecer
         view = self.view()
         if view["state"] != "MERGED":
             raise failure or Stop(RUNNING, "o GitHub recebeu o merge do PR #%d e ainda não o concluiu" % view["number"])
@@ -247,6 +259,9 @@ class Delivery:
         if view["isCrossRepository"]:
             return
         branch = view["headRefName"]
+        if worktree.permanent(branch, None):
+            print("Limpeza: %s é permanente e fica." % branch)
+            return
         try:
             item = worktree.locate(self.main, branch)
         except ValueError:
