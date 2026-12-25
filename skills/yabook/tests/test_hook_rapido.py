@@ -135,13 +135,27 @@ class HookRapidoTest(unittest.TestCase):
                 waiting = worker.is_alive()
             worker.join(15)
             self.assertFalse(waiting, "o hook esperou a trava sem ter o que mudar")
-        with patch.object(capture, "active_finished", side_effect=AssertionError("releu o card")), \
+        with patch.object(capture, "pending_return", side_effect=AssertionError("releu o card")), \
                 patch.object(hook, "tasks_capture", side_effect=AssertionError("pediu a trava")):
             hook.run(event)
         tasks.edit(task, dict(coluna=tasks.first_column("concluido")))
         hook.run(event)
         state = capture._read(capture._session_file(store, session), {})
         self.assertEqual((state.get("ativa"), state.get("epico")), (None, epic))
+
+    def test_finished_task_without_epic_does_not_wait_for_the_lock_and_returns_when_the_epic_appears(self):
+        store, tasks = self.tasks()
+        task = tasks.add("tarefa", "Solta", coluna="andamento")["id"]
+        event = dict(self.event, hook_event_name="PostToolUse", tool_name="Bash", tool_input=dict(command="ls"))
+        session = hook.state_path(event).stem
+        capture.set_active(store, session, task)
+        tasks.edit(task, dict(coluna=tasks.first_column("concluido")))
+        with patch.object(hook, "tasks_capture", side_effect=AssertionError("pediu a trava")):
+            hook.run(event)
+        epic = tasks.add("tarefa", "Épico", nivel="epico", coluna="andamento")["id"]
+        tasks.edit(task, dict(pai=epic))
+        hook.run(event)
+        self.assertEqual(capture._read(capture._session_file(store, session), {}).get("epico"), epic)
 
 
 if __name__ == "__main__":

@@ -1370,9 +1370,11 @@ def tasks_return_to_epic(state, session):
         if state.get("tarefa_conferida") == stamp:
             return
         from tasks_runtime import capture
-        if not capture.active_finished(capture.open_store(config())[0], session.path.stem):
+        finished, epic = capture.pending_return(capture.open_store(config())[0], session.path.stem)
+        if not finished:
             state["tarefa_conferida"] = stamp
             session.save(state)
+        if not epic:  # concluída sem épico: confere de novo na próxima, porque o épico pode surgir em outro card
             return
     except Exception:  # na dúvida, vale a conferência completa, com a trava
         pass

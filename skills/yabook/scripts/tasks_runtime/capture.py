@@ -248,10 +248,11 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         return _retroactive_notice(retroactive(store, cfg, session, apply=not manual, when=when), manual=manual)
 
 
-def active_finished(store, session):
-    """A tarefa ativa da conversa está concluída? Só leitura, sem a trava: quem muda confere de novo com ela."""
-    task = store.get(_read(_session_file(store, session), {})["ativa"])["data"]
-    return task["coluna"] in store.column_ids("concluido")
+def pending_return(store, session):
+    """(tarefa ativa concluída, épico para onde voltar). Só leitura, sem a trava: quem muda confere de novo com ela."""
+    state = _read(_session_file(store, session), {})
+    finished = store.get(state["ativa"])["data"]["coluna"] in store.column_ids("concluido")
+    return finished, _epic_to_return(store, state) if finished else None
 
 
 def return_to_epic(cfg, session):
@@ -263,25 +264,31 @@ def return_to_epic(cfg, session):
         return _return_to_epic(store, session)
 
 
-def _return_to_epic(store, session):
+def _epic_to_return(store, state):
+    """Épico aberto que recebe a conversa, ou None se a tarefa ativa não terminou ou não há épico."""
     from . import tree
-    path = _session_file(store, session)
-    state = _read(path, {})
     current = state.get("ativa")
     if not current or state.get("sem_tarefa") or not store.exists(current):
-        return ""
+        return None
     task = store.get(current)["data"]
     roles = {column["id"]: column["papel"] for column in store.columns()}
     if roles.get(task["coluna"]) != "concluido":
-        return ""
+        return None
     index = tree.index_of(store.list())
     previous = index.get(state.get("epico_anterior"))
     epics = [item for item in ([previous] if previous else []) + tree.chain(task, index)[1:]
              if item.get("nivel") == "epico" and roles.get(item.get("coluna")) not in ("concluido", "arquivado")]
     wanted = (state.get("epico_anterior"), state.get("epico"))
-    epic = next((item for item in epics if item["id"] in wanted), epics[0] if epics else None)
+    return next((item for item in epics if item["id"] in wanted), epics[0] if epics else None)
+
+
+def _return_to_epic(store, session):
+    path = _session_file(store, session)
+    state = _read(path, {})
+    epic = _epic_to_return(store, state)
     if not epic:
         return ""
+    current = state["ativa"]
     for key in ("ativa", "epico_anterior"):
         state.pop(key, None)
     state.update(epico=epic["id"], desde=now(), terminou=current)
