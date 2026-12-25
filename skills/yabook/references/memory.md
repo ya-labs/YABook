@@ -179,7 +179,7 @@ histórico da operação. Segredos e autorizações de sessão não são conheci
 ## Operações
 
 Execute `python3 scripts/yabook_memory.py --root <base> <serviço>` relativo à
-skill instalada. `list`, `show <id>` e `review` inspecionam a base; `prepare
+skill instalada. `list`, `show <id ou título>` e `review` inspecionam a base; `prepare
 --input <json> --actor <agente>` prepara a avaliação e mudanças; `pending [id]`
 mostra a prévia; `discard <id>` descarta uma proposta sem alterar a base. `apply <id> --approval-hash <hash>` é o caminho manual, após aprovação
 do conteúdo exato. `learn` aplica pela política local após curadoria. Não trate

@@ -26,7 +26,7 @@ class FakeChat:
         self.env, self.id = env, "conversa-de-teste"
 
     def evento(self, name, **fields):
-        return Resposta(hook.run(dict(fields, hook_event_name=name, session_id=self.id, cwd=str(self.env.repo))))
+        return Resposta(hook.run(dict(fields, hook_event_name=name, session_id=self.id, cwd=str(self.env.repo))), self.env.records)
 
     def abre(self):
         return self.evento("SessionStart", source="startup")
@@ -106,7 +106,7 @@ class SimulatorTest(unittest.TestCase):
     def test_id_cited_by_the_person_is_not_delivered(self):
         chat = self.play({"pessoa": "o registro REG-FRETE ainda explica o estoque negativo?", "esperado": ["REG-ESTOQUE", "REG-FRETE"]})
         step = chat["passos"][1]
-        self.assertNotIn("REG-FRETE", step["texto"])  # o texto não repete a mensagem da pessoa
+        self.assertNotIn("REG-FRETE", step["texto"])  # a mensagem da pessoa não volta no texto
         self.assertEqual([row["id"] for row in step["registros"]], ["REG-ESTOQUE"])
         self.assertEqual(step["esperados"]["REG-FRETE"], simular.TITLE_BEFORE)
 

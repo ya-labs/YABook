@@ -82,7 +82,7 @@ class Simulada(Conversa):
                                     transcript_path=str(self.transcript)))
         if answer["erro"].strip() or not answer["saida"].strip():
             raise Falha(self.env.step_name, "%s sem erro" % name, answer["erro"] or "sem resposta")
-        found = Resposta(json.loads(answer["saida"]))
+        found = Resposta(json.loads(answer["saida"]), self.env.records)
         self._memoria(found)
         return found
 

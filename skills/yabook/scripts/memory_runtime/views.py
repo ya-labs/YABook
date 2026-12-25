@@ -75,17 +75,6 @@ def bounded(value, budget):
     return result
 
 
-INTERNAL = ("revision", "query", "strength", "already_delivered")
-
-
-def slim(result):
-    """O que o agente usa do resultado: sem revisão, eco da pergunta, contagens, listas vazias e avisos desligados.
-    O id fica, para abrir com show; a CLI e o estado da sessão continuam com o resultado inteiro."""
-    item = lambda value: {k: v for k, v in value.items() if k != "revision"} if isinstance(value, dict) else value
-    return {name: [item(entry) for entry in value] if isinstance(value, list) else value
-            for name, value in result.items() if name not in INTERNAL and value not in ([], False, None)}
-
-
 PLATFORMS = {"linux": "linux", "win32": "windows", "cygwin": "windows", "darwin": "macos"}
 PREFERENCE_CHARS = 240
 PROFILE_CHARS = 360
@@ -108,6 +97,11 @@ def clip(text, limit):
 
 
 def session_context(vault, scope=(), budget=4500, platform=None):
+    """Consulta do contexto com id e revisão (`context`); o hook usa `start_text`, sem eles."""
+    return bounded(dict(revision=digest(vault.snapshot()), **session_sections(vault, scope, platform)), budget)
+
+
+def session_sections(vault, scope=(), platform=None):
     from .sources import all_entries
     scopes = [["Pessoa"]] + ([list(scope)] if scope else [])
     entries = [e for e in all_entries(vault, scopes) if on_this_machine(e, platform)]
@@ -129,11 +123,72 @@ def session_context(vault, scope=(), budget=4500, platform=None):
     project = [e for e in ordered(groups) if own(e)]
     topics = compact(project[:PROJECT_TOPICS], summary=160) + compact(project[PROJECT_TOPICS:] + [e for e in groups if not own(e)])
     conditional = [e for e in entries if kind(e) in ("preference", "procedure") and e not in active]
-    return bounded(dict(revision=digest(vault.snapshot()), scope=list(scope),
-                        preferences=[brief(e, PREFERENCE_CHARS) for e in preferences],
-                        profile=[brief(e, PROFILE_CHARS) for e in active if kind(e) == "profile"],
-                        topics=topics, conditional=compact(conditional),
-                        index=compact([e for e in entries if e["collection"] != "groups" and e not in active and e not in conditional])), budget)
+    return dict(scope=list(scope), preferences=[brief(e, PREFERENCE_CHARS) for e in preferences],
+                profile=[brief(e, PROFILE_CHARS) for e in active if kind(e) == "profile"],
+                topics=topics, conditional=compact(conditional),
+                index=compact([e for e in entries if e["collection"] != "groups" and e not in active and e not in conditional]))
+
+
+# Do mais folgado ao mais apertado: primeiro cede o perfil, só depois a parte final das preferências longas.
+START_LIMITS = [(PREFERENCE_CHARS, n) for n in range(PROFILE_CHARS, 119, -20)] + [(n, 120) for n in range(230, 79, -10)]
+CLUE_FIELDS = ("knowledge", "others", "topics", "experiences")
+CLUE_WARNINGS = ("degraded", "truncated")
+CLUE_INTERNAL = ("revision", "source_revision", "kind", "summary_stale", "origin_updates")
+
+
+def _marks(item):
+    """Origem externa e situação não confirmada mudam a confiança no registro; seguem ao lado do título."""
+    marks = [str(item[k]) for k in ("source", "state") if item.get(k)]
+    return item["title"] + (" (" + ", ".join(marks) + ")" if marks else "")
+
+
+def start_text(memory, budget):
+    """Texto da abertura, sem id, revisão nem outros campos internos, e os itens que couberam.
+
+    memory: `session_sections`. Os itens voltam para o hook anotar o que já foi entregue; o que perdeu o fim
+    aqui leva `partial`, e a pista da mensagem ainda pode trazê-lo."""
+    head = "Memória" + (" de " + " / ".join(memory["scope"]) if memory["scope"] else "") + ":"
+    def full(item):
+        return " ".join((item.get("content") or item.get("summary") or "").split())
+    def line(item, limit=0):
+        body = full(item)
+        return "- " + _marks(item) + (": " + (clip(body, limit) if limit else body) if body else "")
+    def personal(preferences, profile):
+        lines = [head]
+        if memory["preferences"]:
+            lines += ["Preferências permanentes:"] + [line(e, preferences) for e in memory["preferences"]]
+        if memory["profile"]:
+            lines += ["Perfil:"] + [line(e, profile) for e in memory["profile"]]
+        return "\n".join(lines)
+    limits = next((pair for pair in START_LIMITS if len(personal(*pair)) <= budget), None)
+    shown = {field: [dict(e, partial=True) if len(full(e)) > limit else e for e in memory[field]]
+             for field, limit in zip(("preferences", "profile"), limits or START_LIMITS[-1])}
+    kept = dict(shown, topics=[], conditional=[], index=[])
+    sections = [("topics", "Assuntos:", "\n", line), ("conditional", "Só o título, para quando se aplicar: ", "; ", _marks),
+                ("index", "Outros registros, só o título: ", "; ", _marks)]
+    if limits:
+        text = personal(*limits)
+    else:  # base com preferências demais: linhas inteiras até o limite
+        text, kept["preferences"], kept["profile"] = head, [], []
+        memory = dict(memory, **shown)
+        shortest = lambda item: line(item, START_LIMITS[-1][0])
+        sections = [("preferences", "Preferências permanentes:", "\n", shortest), ("profile", "Perfil:", "\n", shortest)]
+    for field, label, joint, show in sections:
+        for item in memory[field]:
+            piece = (joint if kept[field] else "\n" + label + ("\n" if joint == "\n" else "")) + show(item)
+            if len(text) + len(piece) > budget:
+                break
+            text += piece
+            kept[field].append(item)
+    return text, kept
+
+
+def clue_text(result):
+    """Pistas da mensagem só com o que o agente usa; o id fica, porque é por ele que se abre ou corrige o registro.
+    Aviso de busca degradada ou de resultado cortado só vai quando está ligado."""
+    clues = {field: [{k: v for k, v in item.items() if k not in CLUE_INTERNAL} for item in result[field]]
+             for field in CLUE_FIELDS if result.get(field)}
+    return json.dumps(dict(clues, **{flag: True for flag in CLUE_WARNINGS if result.get(flag)}), ensure_ascii=False)
 
 
 def render_views(snapshot):
