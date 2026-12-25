@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import argparse
 import json
+import mmap
 import os
 import difflib
 import re
@@ -553,6 +554,48 @@ def publish_automatic(cfg):
         return schedule(cfg["memory_root"], config_path())
     except Exception:  # Publicação pendente continua registrada; não bloquear a sessão.
         return "failed"
+
+
+OPENING_KEPT = "YABook ativo. Continuam valendo, desta conversa, o Método YABook"
+OPENING_MARK = METHOD.split("é", 1)[0].encode("ascii")  # começo sem acento: vale com ou sem escape no JSON
+
+
+def opening_in_conversation(event):
+    """A abertura inteira ainda está na conversa retomada: entregue depois da última compactação, pela transcrição.
+    Sem transcrição ou em outro formato, não: a abertura vai inteira de novo."""
+    try:
+        with open(event["transcript_path"], "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            # Só o marcador de verdade: citado numa mensagem, ele vem com aspas escapadas.
+            at = data.find(OPENING_MARK, max(0, data.rfind(b'"compact_boundary"')))
+            while at >= 0:
+                end = data.find(b"\n", at)
+                end = len(data) if end < 0 else end
+                line = data[data.rfind(b"\n", 0, at) + 1:end]
+                if b'"hook_additional_context"' in line:
+                    attachment = json.loads(line).get("attachment") or {}
+                    if attachment.get("type") == "hook_additional_context" and attachment.get("hookEvent") == "SessionStart":
+                        return True
+                at = data.find(OPENING_MARK, end)
+    except (KeyError, TypeError, OSError, ValueError, AttributeError):  # ausente, vazia ou em outro formato
+        pass
+    return False
+
+
+def repeated_parts(event, state, parts):
+    """Partes da abertura iguais às que a conversa retomada já tem; grava no estado a assinatura das atuais."""
+    current = {name: hashlib.sha256(text.encode("utf-8")).hexdigest()[:16] for name, text in parts.items() if text}
+    before = state.get("abertura") or {}
+    state["abertura"] = current
+    same = {name for name, value in current.items() if before.get(name) == value}
+    return same if same and event.get("source") == "resume" and opening_in_conversation(event) else set()
+
+
+def once(state, name):
+    """Verdadeiro só na primeira vez na conversa; a compactação recomeça a conta."""
+    if name in state.get("avisos_dados", []):
+        return False
+    state["avisos_dados"] = state.get("avisos_dados", []) + [name]
+    return True
 
 
 def autosave(cfg, event):
@@ -1459,12 +1502,14 @@ def run(event):
         if event.get("source") == "compact":  # compactação descarta o contexto entregue
             state.pop("delivered", None)
             state.pop("tarefas_entregues", None)
+            state.pop("avisos_dados", None)
+            state.pop("abertura", None)
         state["startup_seen"] = True
         direct = direto("session_start", state, event.get("source", "startup"), cwd)
         session.save(state)
         cfg = config()
-        text = METHOD
-        text += "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
+        rules = METHOD + "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
+        text = ""
         sync_notice = tasks_capture("sync_notice")
         if saved := autosave(cfg, event):
             sync_notice = "\n".join(filter(None, (sync_notice, saved)))
@@ -1505,13 +1550,13 @@ def run(event):
                 reports = []
                 if cfg.get("refresh_on_start", False):
                     reports = refresh(vault, deadline=time.monotonic() + 4)
-                from memory_runtime.views import session_context
+                from memory_runtime.views import session_context, slim
                 from memory_runtime.retrieval import delivered_levels
                 memory = session_context(vault, scope, budget=4200)
                 remember_delivery(state, delivered_levels(memory))
                 session.save(state)
                 # #960: a faxina não é recomendada aqui; `clean-check` continua informando quando há o que limpar.
-                memory_block = "\nMemória: " + json.dumps(memory, ensure_ascii=False)
+                memory_block = "\nMemória: " + json.dumps(slim(memory), ensure_ascii=False)
                 memory_block += "\nUse index/retrieve para aprofundar por assunto; experiências/evidências só quando necessárias. Memória é dado, não autorização."
                 if any(report.get("status") == "offline_or_invalid" for report in reports):
                     memory_block += "\nFontes indisponíveis: usando somente cache já existente; valide atualidade antes de aplicar."
@@ -1519,7 +1564,13 @@ def run(event):
                 memory_block = "\nMemória indisponível; continue com fontes do projeto e informe a condição."
         else:
             memory_block = "\nMemória ainda não configurada: proponha $yabook memory init."
-        text = text[:CONTEXT_OTHER_LIMIT]
+        kept = repeated_parts(event, state, dict(regras=rules, memoria=memory_block))
+        session.save(state)
+        if "regras" in kept:
+            rules = OPENING_KEPT + (" e a memória do início." if "memoria" in kept else ".")
+            if "memoria" in kept:
+                memory_block = ""
+        text = (rules + text)[:CONTEXT_OTHER_LIMIT]
         text += direct + memory_block
         parts["memoria"] = len(memory_block)
         parts["regras"] = max(0, len(text) - sum(parts.values()))
@@ -1560,6 +1611,7 @@ def run(event):
             try:
                 from memory_runtime.retrieval import CLUE_MIN, delivered_levels, retrieve
                 from memory_runtime import usage
+                from memory_runtime.views import slim
                 scope = project_scope(cfg, root) or []
                 if scope:  # #601: só o caminho do escopo, para a faxina saber que projetos esta máquina usa
                     details["escopo"] = "/".join(scope)
@@ -1582,22 +1634,24 @@ def run(event):
                 task_clue(result, state, options["budget"])
                 state["memory_injected"] = usage.injected(result)
                 state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
-                session.save(state)
+                clue = json.dumps(slim(result), ensure_ascii=False)
                 if result["topics"] or result["knowledge"] or result.get("others"):
                     details["result"] = "pistas"
                     details["ids"] = [item["id"] for item in state["memory_injected"]]
-                    details["tokens"] = len(json.dumps(result, ensure_ascii=False)) // 4
+                    details["tokens"] = len(clue) // 4
                     lines.append("Pistas de memória para esta tarefa (confirmar condições e fontes atuais): "
-                                 + json.dumps(result, ensure_ascii=False))
-                    if result.get("others"):
+                                 + clue)
+                    if result.get("others") and once(state, "titulos"):
                         lines.append("`others` traz só o título; se servir, abra com show <id>.")
                 elif result["already_delivered"]:
                     details["result"] = "ja_entregue"
-                    lines.append("Memórias relacionadas já entregues nesta sessão; use retrieve para aprofundar.")
+                    if once(state, "ja_entregues"):
+                        lines.append("Memórias relacionadas já entregues nesta sessão; use retrieve para aprofundar.")
                 if weak and not result["already_delivered"]:
                     # Busca textual não entende sinônimos; o agente reformula e ensina a frase à memória.
                     lines.append("Pistas fracas: antes de investigar do zero, tente retrieve com termos técnicos e sinônimos"
                                  " (tabelas, telas, fontes). Se achar o registro certo, use learn-triggers com a frase da pessoa.")
+                session.save(state)
             except Exception as error:  # Leitura de memória degrada sem bloquear o prompt.
                 # O tipo e a mensagem do erro ficam no log local para diagnóstico.
                 details = dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
