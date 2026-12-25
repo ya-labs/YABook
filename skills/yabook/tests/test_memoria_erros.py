@@ -191,7 +191,7 @@ class HookTest(unittest.TestCase):
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         extra = json.loads((ROOT / manifest["hooks"].removeprefix("./")).read_text(encoding="utf-8"))
         self.assertEqual(list(extra["hooks"]), ["PostToolUseFailure", "StopFailure"])
-        shared = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))
+        shared = json.loads((ROOT / "hooks/codex.json").read_text(encoding="utf-8"))
         self.assertNotIn("PostToolUseFailure", shared["hooks"])  # o Codex lê só este arquivo
 
 
