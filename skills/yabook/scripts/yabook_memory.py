@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from memory_runtime.core import Vault, read_json
+from memory_runtime.lote import LoteError, help_text
 from memory_runtime.gitstore import apply_and_publish, init_plan, init_apply, inventory, publish
 from memory_runtime.sources import source_add, refresh, sync, sync_apply, all_entries
 from memory_runtime.search import search, export_vectors, import_vectors
@@ -36,6 +37,17 @@ def find(entries, wanted):
     if len(named) > 1:
         raise ValueError("Título repetido; use o id: " + ", ".join(x["id"] for x in named))
     return named[0] if named else None
+
+
+def _read_batch(path):
+    """Lote de learn/prepare; aceita a marca UTF-8 que o PowerShell põe no começo do arquivo."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError:
+        raise LoteError(["O arquivo de --input precisa estar em UTF-8"]) from None
+    except json.JSONDecodeError as error:
+        raise LoteError(["O arquivo de --input não é JSON válido: confira a linha %d, coluna %d"
+                         % (error.lineno, error.colno)]) from None
 
 
 def _check_destination(args):
@@ -73,10 +85,12 @@ def main():
     sub.add_parser("list")
     show = sub.add_parser("show")
     show.add_argument("id", help="Id ou título exato")
-    prepare = sub.add_parser("prepare")
+    raw = argparse.RawDescriptionHelpFormatter
+    prepare = sub.add_parser("prepare", help="Prepara proposta para a pessoa aprovar", formatter_class=raw, epilog=help_text(False))
     prepare.add_argument("--input", required=True)
     prepare.add_argument("--actor", required=True)
-    learning = sub.add_parser("learn", help="Aplica um lote curado pela política de aprendizado")
+    learning = sub.add_parser("learn", help="Aplica um lote curado pela política de aprendizado",
+                              formatter_class=raw, epilog=help_text(True))
     learning.add_argument("--input", required=True)
     learning.add_argument("--actor", required=True)
     learning.add_argument("--workspace", default=os.getcwd())
@@ -342,7 +356,7 @@ def main():
         result = vault.bootstrap(args.owner)
     elif args.command == "learn":
         from memory_runtime.learning import attach_recent_failure, learn
-        payload = read_json(args.input)
+        payload = _read_batch(args.input)
         result = learn(vault, payload, args.actor, args.config, args.workspace)
         # Conhecimento gravado logo após uma falha no projeto leva o trecho do erro (#848).
         result = attach_recent_failure(vault, payload, result, args.actor, args.config, args.workspace)
@@ -373,8 +387,10 @@ def main():
         from memory_runtime.learning import recent
         result = recent(vault, args.limit)
     elif args.command == "prepare":
-        payload = read_json(args.input)
-        result = vault.prepare(payload["changes"], payload["assessment"], args.actor)
+        payload = _read_batch(args.input)
+        if not isinstance(payload, dict):
+            raise LoteError(["O lote precisa ser um objeto JSON com assessment e changes"])
+        result = vault.prepare(payload.get("changes"), payload.get("assessment"), args.actor)
     elif args.command == "pending":
         result = vault.proposal(args.id)
     elif args.command == "apply":
@@ -400,6 +416,8 @@ if __name__ == "__main__":
     except (ValueError, KeyError, OSError) as exc:
         from memory_runtime.sandbox import hint, is_read_only
         report = {"error": str(exc)}
+        if isinstance(exc, LoteError):
+            report["ajuda"] = "Exemplo completo e valores aceitos: learn --help ou prepare --help"
         if is_read_only(exc) and "--root" in sys.argv:
             report["sandbox"] = hint(sys.argv[sys.argv.index("--root") + 1])
         print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
