@@ -17,12 +17,17 @@ from memory_runtime import publish_worker
 from memory_runtime.core import Vault
 from memory_runtime.file_lock import file_lock
 from memory_runtime.gitstore import apply_and_publish, git
+from tasks_runtime.front_runner import _born
 from test_tasks_store import GIT_ENV
 
 ASSESSMENT = dict(verdict="add", reason="r", utility="u", application="a", evidence_status="e",
                   learning=dict(execution="automatic"))
 # Remoto lento: o push espera no pre-receive para o teste agir durante o envio.
 SLOW_PUSH = "#!/bin/sh\ntouch \"$MARK\"\nsleep %s\n"
+WORKER_PID = """import os, pathlib, sys
+if "publish-background" in sys.argv:
+    pathlib.Path(__file__).with_name("envio.pid").write_text(str(os.getpid()), encoding="utf-8")
+"""
 
 
 class PublishWorkerTest(unittest.TestCase):
@@ -82,6 +87,9 @@ class PublishWorkerTest(unittest.TestCase):
     def test_killing_the_hook_during_the_push_does_not_interrupt_it(self):
         self.learn(self.vault, "R1")
         self.slow_remote(3)
+        # O envio não é filho deste teste: ele anota o próprio número para o teste poder esperar o fim dele.
+        (self.home / "sitecustomize.py").write_text(WORKER_PID, encoding="utf-8")
+        os.environ["PYTHONPATH"] = str(self.home)  # o patch de os.environ do setUp desfaz
         event = dict(session_id="s", cwd=str(self.home), hook_event_name="Stop", last_assistant_message="ok")
         started = time.monotonic()
         process = subprocess.Popen([sys.executable, str(SCRIPTS / "yabook_hook.py")], stdin=subprocess.PIPE,
@@ -104,9 +112,10 @@ class PublishWorkerTest(unittest.TestCase):
         self.assertTrue(finished, "o hook seguia rodando durante o push (%.1f s)" % elapsed)
         self.assertTrue(self.wait(lambda: "records/R1.json" in self.remote_files()), "o push foi interrompido")
         self.assertTrue(self.wait(lambda: not publish_worker.pending(self.vault)))
-        # O processo ainda grava o resultado depois do envio; a trava dele só fica livre quando acaba.
-        with (self.vault.local / "publish-worker.lock").open("a+", encoding="utf-8") as stream, file_lock(stream, timeout=30):
-            self.assertIn('"published"', (self.vault.local / publish_worker.RESULT).read_text(encoding="utf-8"))
+        # Depois do envio o processo ainda usa a pasta (resultado, trava e pedido); a limpeza só pode vir quando ele acabar.
+        worker = int((self.home / "envio.pid").read_text(encoding="utf-8"))
+        self.assertTrue(self.wait(lambda: _born(worker) is None), "o processo de envio não terminou")
+        self.assertIn('"published"', (self.vault.local / publish_worker.RESULT).read_text(encoding="utf-8"))
 
     def test_failed_push_stays_pending_and_is_resumed(self):
         self.learn(self.vault, "R1")
