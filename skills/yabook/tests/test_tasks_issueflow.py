@@ -481,6 +481,28 @@ class IssueFlowTest(unittest.TestCase):
             hook.run(dict(event, hook_event_name="PostToolUse", tool_response=dict(stdout=json.dumps(reply, ensure_ascii=False))))
             self.assertEqual(capture.active(self.store, session) or capture.chosen(self.store, session, include_epic=True), expected)
 
+    def test_only_a_real_change_of_the_conversation_folder_swaps_the_active_card(self):
+        other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
+        session = self.run_hook("git status")
+        capture.set_active(self.store, session, other, self.cfg)
+        (self.repo / "a.txt").write_text("a", encoding="utf-8")
+        folder = self.base / "app-13"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "13-outra", str(folder)],
+                       check=True, capture_output=True)
+        capture.set_active(self.store, session, "issue-agenda", self.cfg)
+        for command in (f"git -C {folder.as_posix()} checkout -- a.txt", f"git -C {folder.as_posix()} switch 13-outra",
+                        f"git worktree add {folder.as_posix()} 13-outra"):
+            self.run_hook(command)
+            self.assertEqual(capture.chosen(self.store, session), "issue-agenda", command)
+        capture.set_active(self.store, session, other, self.cfg)
+        for command in ('git commit -m "ajusta switch"', "git log --grep checkout", "git checkout a.txt",
+                        "git checkout -- a.txt"):
+            self.run_hook(command)
+            self.assertEqual(capture.chosen(self.store, session), other, command)
+        self.run_hook("git switch 12-agenda")  # a troca na própria pasta continua valendo
+        self.assertEqual(capture.chosen(self.store, session), "issue-agenda")
+
     def test_own_branch_still_takes_the_task(self):
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
         with patch.object(hook, "spawn_background"):

@@ -852,6 +852,33 @@ PR_URL = re.compile(r"https?://[^/\s]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls?/\d
 AUTO_MERGE_WAIT = 1800  # segundos que o segundo plano espera os checks de um `gh pr merge --auto`
 
 
+def switches_branch(command, folder):
+    """O comando troca de branch: `switch` ou `checkout` como subcomando do git, e não num texto, numa busca ou num arquivo."""
+    if not GIT_BRANCH.search(command):
+        return False
+    for _, part in shell_segments(command):
+        try:
+            words = shlex.split(part, posix="\\" not in part)  # caminho do Windows guarda a barra
+        except ValueError:
+            words = part.split()
+        if "develop" in words and "gh" in words and {"--checkout", "-c"} & set(words):
+            return True
+        for index, word in enumerate(words):
+            if Path(word.strip("\"'")).stem != "git":
+                if re.search(r"\bgit\s.*\b(?:switch|checkout)\b", word) and words[0] in ("bash", "sh", "pwsh", "powershell", "cmd"):
+                    return True  # `bash -lc "git switch x"`
+                continue
+            rest = words[index + 1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[2 if rest[0] in ("-C", "-c", "--git-dir", "--work-tree") else 1:]
+            if not rest or rest[0] not in ("switch", "checkout") or "--" in rest:
+                continue
+            targets = [item for item in rest[1:] if item == "-" or not item.startswith("-")]
+            if targets and not (rest[0] == "checkout" and folder and Path(folder, targets[-1].strip("\"'")).is_file()):
+                return True
+    return False
+
+
 def other_repository(command, merge, cwd):
     """`gh pr merge` com -R, --repo ou URL de outro repositório: o número não é de um PR da pasta atual."""
     from tasks_runtime.issueflow import repo_of
@@ -1126,6 +1153,13 @@ def by_subagent(event):
     return bool(event.get("agent_id"))
 
 
+def same_tree(first, second):
+    """As duas pastas são do mesmo worktree."""
+    from tasks_runtime import issueflow
+    tops = [issueflow._git(folder, "rev-parse", "--show-toplevel") for folder in (first, second)]
+    return bool(tops[0]) and tops[0] == tops[1]
+
+
 def tasks_issue_flow(event, session):
     """Branch da issue, PR aberto e PR integrado avançam a tarefa da issue sem depender do agente."""
     command = shell_command(event)
@@ -1215,18 +1249,20 @@ def tasks_issue_flow(event, session):
                     issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0), automatic=True)
             if opened := PR_URL.search(output):  # as outras issues que o PR encerra, sem o turno esperar a rede
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-pr-opened", opened.group(0)])
-        elif (GIT_BRANCH.search(command) or worktree_branch(command, origin)[1]
+        elif (switches_branch(command, branch_dir(command, origin)) or worktree_branch(command, origin)[1]
               or (WORKTREE_ADD.search(command) and worktree_target(command, folder_of(WORKTREE_ADD)))):
             # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
-            cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, folder_of(WORKTREE_ADD))
+            switched = switches_branch(command, branch_dir(command, origin))
+            cwd = branch_dir(command, origin) if switched else worktree_target(command, folder_of(WORKTREE_ADD))
             branch = cwd and issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-            if not cwd and not GIT_BRANCH.search(command):
+            if not cwd and not switched:
                 cwd, branch = worktree_branch(command, origin)
             ref = cwd and issueflow.ref_from_branch(cwd, branch)
             if ref:
                 active = capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
-                own = not by_subagent(event)
+                # Só a troca na própria pasta muda o card da conversa; sem card ativo, não há o que trocar (#978).
+                own = not by_subagent(event) and (not context or switched and same_tree(cwd, origin))
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
                                            automatic=True, activate=own)
                 created, cache = None, {}
