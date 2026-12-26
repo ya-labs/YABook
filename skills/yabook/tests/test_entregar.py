@@ -165,6 +165,16 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual((code, self.did("pr", "merge")), (4, []))
         self.assertIn("repita o comando", output)
 
+    def test_checks_that_have_not_appeared_yet_do_not_release_the_merge(self):
+        (self.folder / ".github/workflows").mkdir(parents=True)
+        (self.folder / ".github/workflows/testes.yml").write_text("on:\n  pull_request:\n", encoding="utf-8")
+        self.git(self.folder, "add", "-A")
+        self.commit(self.folder, "ci: testes")
+        self.open()
+        self.checks = ()
+        code, _ = self.deliver("--integrar", "30", "--metodo", "merge", "--espera", "0")
+        self.assertEqual((code, self.did("pr", "merge")), (4, []))
+
     def test_queued_run_replaces_the_finished_one(self):
         self.open()
         for state in (dict(status="QUEUED"), dict(status="QUEUED", startedAt="0001-01-01T00:00:00Z")):

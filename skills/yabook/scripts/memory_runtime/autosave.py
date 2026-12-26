@@ -479,6 +479,8 @@ def _process(vault, config_path, item, since, ask):
         _spend(vault, 0 if tokens is None else tokens - expected)
         scope, results = _scope(cfg, folder), []
         for lesson in answer["licoes"][:LESSONS]:
+            if not settings(policy(config_path, vault.root)[0])["ligada"]:  # desligada durante a leitura: nada mais é gravado
+                return dict(status="desligada")
             identifier, value = _record(lesson, chunk, scope, key, secrets)
             results.append(_save(vault, config_path, folder, identifier, value) if identifier else "barrada_" + value)
         if "falhou" in results and (reason := _pending(vault)):  # a base travou no meio: esta parte será lida de novo
@@ -629,6 +631,8 @@ def erase(vault, identifier, reason=None):
         entry = snapshot["records"].get(identifier)
         if not entry or not _automatic(entry):
             raise ValueError("Registro automático não encontrado: " + identifier)
+        if waiting := _pending(vault):  # antes de preparar: a recusa depois deixaria uma proposta sem dono
+            raise ValueError("Não apaguei: " + waiting + ". Tente de novo quando a rede voltar.")
         proposal = vault.prepare(
             [dict(collection="records", id=identifier, delete=True), *_without(snapshot, identifier)],
             dict(verdict="delete", reason="Apagado pela pessoa: " + (reason or "sem motivo informado"),

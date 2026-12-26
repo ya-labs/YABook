@@ -10,7 +10,7 @@ import yabook_memory_metric as metric
 
 class MemoryMetricTest(unittest.TestCase):
     def test_hidden_request_never_copies_the_title_words(self):
-        entry = dict(title="Fonte lnws_gvintegra grava status do pedido",
+        entry = dict(title="Fonte meta_integrado grava status do pedido",
                      application="Ao conferir o status do pedido, veja a tabela de integração antes de gravar o retorno.")
         request = metric.hidden_request(entry)
         self.assertTrue(request)

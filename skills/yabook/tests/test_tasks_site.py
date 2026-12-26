@@ -179,10 +179,10 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_only_calls_filters_the_board_by_own_demand(self):
         tasks = [
-            dict(id="projeto", tipo="projeto", nivel="epico", projeto="6549"),
-            dict(id="chamado", tipo="demanda", demanda="325581", pai="projeto"),
+            dict(id="projeto", tipo="projeto", nivel="epico", projeto="1234"),
+            dict(id="chamado", tipo="demanda", demanda="111555", pai="projeto"),
             dict(id="filha", tipo="tarefa", pai="chamado"),
-            dict(id="issue", tipo="issue", demanda="325582", projeto="6549"),
+            dict(id="issue", tipo="issue", demanda="111333", projeto="1234"),
         ]
         actual = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, children});
@@ -495,15 +495,15 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_card_demand_prefers_own_then_nearest_parent(self):
         tasks = [
-            self.task("avo", demanda="320100"),
-            self.task("pai", pai="avo", demanda="320200"),
-            self.task("filho", pai="pai", demanda="320300"),
+            self.task("avo", demanda="100100"),
+            self.task("pai", pai="avo", demanda="100200"),
+            self.task("filho", pai="pai", demanda="100300"),
             self.task("herdada", pai="pai"),
-            self.task("apenas-projeto", projeto="5723"),
+            self.task("apenas-projeto", projeto="2468"),
             self.task("ciclo", pai="ciclo"),
         ]
         self.assertEqual(self.evaluate("tasks.map(task => cardCode(task, tasks, \"demanda\"))", tasks),
-                         ["320100", "320200", "320300", "320200", None, None])
+                         ["100100", "100200", "100300", "100200", None, None])
 
     def test_question_status_names_the_recipient_until_answered(self):
         self.assertEqual(self.evaluate("tasks.map(questionStatus)", [
@@ -540,12 +540,12 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_project_badge_displays_only_codes_not_already_visible(self):
         tasks = [
-            self.task("epico", projeto="5723", codigo="5723", issue=["org/Sales-Mobile#255"]),
-            self.task("sem-issue", projeto="5723", codigo="5723"),
+            self.task("epico", projeto="2468", codigo="2468", issue=["org/Sales-Mobile#255"]),
+            self.task("sem-issue", projeto="2468", codigo="2468"),
             self.task("sem-codigo", issue=["org/Sales-Mobile#256"]),
-            self.task("pai", pai="epico", demanda="320100", codigo="320100"),
-            self.task("herdada", pai="pai", codigo="320100", issue=["org/Sales-Mobile#257"]),
-            self.task("repetido", pai="epico", codigo="5723", issue=["org/Sales-Mobile#258"]),
+            self.task("pai", pai="epico", demanda="100100", codigo="100100"),
+            self.task("herdada", pai="pai", codigo="100100", issue=["org/Sales-Mobile#257"]),
+            self.task("repetido", pai="epico", codigo="2468", issue=["org/Sales-Mobile#258"]),
         ]
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
@@ -556,8 +556,8 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               return badges.filter(n => n.attrs.class === "card-projeto").map(n => [n.tag, n.attrs.title]);
             })
         """, tasks)
-        self.assertEqual(result, [[["span", "Projeto 5723"]], [], [], [],
-                                  [["button", "Projeto 5723 · Abrir epico"]], []])
+        self.assertEqual(result, [[["span", "Projeto 2468"]], [], [], [],
+                                  [["button", "Projeto 2468 · Abrir epico"]], []])
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),
@@ -682,24 +682,24 @@ for (const task of tasks) {
 process.stdout.write(JSON.stringify(result));
 '''
         tasks = [
-            dict(id="projeto", titulo="Projeto", tipo="projeto", papel="ativo", coluna="andamento", projeto="5723", codigo="5723", nivel="epico", numero=3),
+            dict(id="projeto", titulo="Projeto", tipo="projeto", papel="ativo", coluna="andamento", projeto="2468", codigo="2468", nivel="epico", numero=3),
             dict(id="chamado", titulo="Chamado", tipo="demanda", papel="ativo", coluna="andamento",
-                 pai="projeto", demanda="322628", codigo="322628", nivel="historia", numero=5),
+                 pai="projeto", demanda="111666", codigo="111666", nivel="historia", numero=5),
             dict(id="issue", titulo="Issue", tipo="issue", papel="ativo", coluna="andamento", pai="chamado", issue=["dono/repo#7"]),
             dict(id="propria", titulo="Própria", tipo="issue", papel="ativo", coluna="andamento", demanda="1001", issue=["dono/repo#8"]),
             dict(id="solta", titulo="Solta", tipo="issue", papel="ativo", coluna="andamento", pai="neta", issue=["dono/repo#9"]),
-            dict(id="neta", titulo="Neta", tipo="tarefa", papel="ativo", coluna="andamento", pai="chamado", numero=4, codigo="322628"),
+            dict(id="neta", titulo="Neta", tipo="tarefa", papel="ativo", coluna="andamento", pai="chamado", numero=4, codigo="111666"),
         ]
         result = subprocess.run(["node", "-e", script, str(SITE), json.dumps(tasks)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
-        self.assertEqual(actual["chamado"], dict(projeto=[], demanda=[["span", "322628", "Chamado 322628"]], pai=["@3 · 5723"], chave="@5"))
-        self.assertEqual(actual["issue"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Chamado 322628 · Abrir Chamado"]], pai=["@5"], chave="dono/repo#7"))
+        self.assertEqual(actual["chamado"], dict(projeto=[], demanda=[["span", "111666", "Chamado 111666"]], pai=["@3 · 2468"], chave="@5"))
+        self.assertEqual(actual["issue"], dict(projeto=[["button", "2468", "Projeto 2468 · Abrir Projeto"]], demanda=[["button", "111666", "Chamado 111666 · Abrir Chamado"]], pai=["@5"], chave="dono/repo#7"))
         self.assertEqual(actual["propria"]["demanda"], [["span", "1001", "Chamado 1001"]])
-        self.assertEqual(actual["solta"]["demanda"], [["button", "322628", "Chamado 322628 · Abrir Chamado"]])
-        self.assertEqual(actual["neta"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "322628", "Chamado 322628 · Abrir Chamado"]], pai=["@5"], chave="@4"))
+        self.assertEqual(actual["solta"]["demanda"], [["button", "111666", "Chamado 111666 · Abrir Chamado"]])
+        self.assertEqual(actual["neta"], dict(projeto=[["button", "2468", "Projeto 2468 · Abrir Projeto"]], demanda=[["button", "111666", "Chamado 111666 · Abrir Chamado"]], pai=["@5"], chave="@4"))
         self.assertEqual(actual["projeto"]["demanda"], [])
-        self.assertEqual(actual["projeto"]["projeto"], [["span", "5723", "Projeto 5723"]])
+        self.assertEqual(actual["projeto"]["projeto"], [["span", "2468", "Projeto 2468"]])
         self.assertEqual(actual["projeto"]["chave"], "@3")
 
     def test_card_references_abbreviate_github_owners_in_badge_and_footer(self):
@@ -714,12 +714,12 @@ process.stdout.write(JSON.stringify(result));
               return [badge.children[1].children[0], badge.attrs.title,
                       fromCode.children[0], fromCode.attrs.title, fromIssue.children[0]];
             })
-        """, ["nicolasmacardoso/agrosys-vscode#2", "ya-labs/YABook#7", "6549"])
+        """, ["nicolasmacardoso/exemplo-vscode#2", "ya-labs/YABook#7", "1234"])
         self.assertEqual(result, [
             ["@218", "Abrir Tarefa pai",
-             "nico.../agrosys-vscode#2", "nicolasmacardoso/agrosys-vscode#2", "nico.../agrosys-vscode#2"],
+             "nico.../exemplo-vscode#2", "nicolasmacardoso/exemplo-vscode#2", "nico.../exemplo-vscode#2"],
             ["@218", "Abrir Tarefa pai", "ya-labs/YABook#7", None, "ya-labs/YABook#7"],
-            ["@218 · 6549", "Abrir Tarefa pai", "6549", None, "6549"],
+            ["@218 · 1234", "Abrir Tarefa pai", "1234", None, "1234"],
         ])
 
     def test_gitea_issue_shows_repository_name_instead_of_url(self):
@@ -1268,6 +1268,39 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
         self.assertEqual(len(sent), 2)
         for change in sent:
             self.assertIn(change, [["r1", "Original e a minha linha"], ["r2", "Texto do agente e a minha linha"]])
+
+    def test_card_changed_while_the_panel_was_open_is_read_again_or_conflicts(self):
+        """O quadro se atualiza sozinho, e o painel aberto não: a lista antiga não pode sair com a revisão nova."""
+        reread, during = self.draft_page(r"""
+const card = {id: "t1", tipo: "tarefa", titulo: "Card", coluna: "andamento", papel: "ativo"};
+const version = (revision, links) => ({revision, body: "", resumo: {...card, revision}, data: {...card, links}});
+const state = revision => ({hoje: "2026-12-23", rotulos: {}, colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}], tarefas: [{...card, revision}]});
+const old = ["https://exemplo.com/a"], fresh = [...old, "https://exemplo.com/agente"];
+const addLink = async () => {
+  const form = flatten(panel).filter(n => n.tag === "form").find(n => n.textContent.includes("Endereço do link") && n.textContent.includes("Adicionar ao rascunho"));
+  inputs(form, "input")[0].value = "https://exemplo.com/pessoa";
+  submit(form);
+  const [change] = await vm.runInContext("draftChanges(app.rascunho, {})", ctx);
+  return [change.revision, change.campos.links.length];
+};
+(async () => {
+  ctx.state = state; ctx.served = version("r1", old);
+  vm.runInContext("app.rascunho = emptyDraft(); app.editando = false; api = async () => structuredClone(served); app.estado = state('r1'); startEditing = () => { app.editando = true; };", Object.assign(ctx, {structuredClone}));
+  await vm.runInContext("openTask('t1')", ctx);
+  ctx.served = version("r2", fresh);
+  vm.runInContext("app.estado = state('r2')", ctx);
+  flatten(panel).find(n => n.tag === "button" && n.textContent.trim() === "Editar").events.click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const reread = await addLink();
+  ctx.served = version("r2", fresh);
+  vm.runInContext("app.rascunho = emptyDraft()", ctx);
+  await vm.runInContext("openTask('t1')", ctx);
+  vm.runInContext("app.estado = state('r3')", ctx);
+  process.stdout.write(JSON.stringify([reread, await addLink()]));
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual(reread, ["r2", 3])
+        self.assertEqual(during[0], "r2")
 
     def test_renaming_or_replacing_a_crlf_attachment_does_not_rewrite_its_text(self):
         renamed, error, replaced = self.draft_page(r"""

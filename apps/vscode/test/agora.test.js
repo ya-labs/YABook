@@ -97,11 +97,11 @@ test('espera identifica o responsável sem realçar conclusão não lida', () =>
 });
 
 test('filtro oculta só conversas ligadas a chamados e o atalho recebe o número', () => {
-  const chats = [{ tarefa: 'chamado', demanda: '325827' }, { tarefa: 'projeto', projeto: '6549' }, {}];
+  const chats = [{ tarefa: 'chamado', demanda: '111222' }, { tarefa: 'projeto', projeto: '1234' }, {}];
   assert.deepEqual(agora.filterChats(chats, true), { visible: chats.slice(1), hidden: 1 });
   assert.deepEqual(agora.filterChats(chats, false), { visible: chats, hidden: 0 });
-  assert.equal(agora.demandNumber(chats[0]), 325827);
-  assert.equal(agora.demandNumber({ demanda: '325827/2' }), null);
+  assert.equal(agora.demandNumber(chats[0]), 111222);
+  assert.equal(agora.demandNumber({ demanda: '111222/2' }), null);
 });
 
 test('conversa removida sai da lista até ter atividade nova ou ser restaurada (#823)', () => {
@@ -186,16 +186,16 @@ test('ordena atividade do histórico e rodadas locais pelo instante real', () =>
 test('Agora mostra título e referências em linhas distintas', () => {
   const { conversationLabel, chatRow } = require('../lib/agora-view');
   const chat = { agente: 'claude', agente_id: 9, agente_rotulo: '$9@trabalho', numero: 224,
-    titulo_chat: '$9@trabalho @224 Ferramentas <Agrosys>', tarefa: 'task' };
+    titulo_chat: '$9@trabalho @224 Ferramentas <Exemplo>', tarefa: 'task' };
   assert.deepEqual(conversationLabel(chat), {
-    title: 'Ferramentas <Agrosys>', detail: 'Claude $9@trabalho · @224',
+    title: 'Ferramentas <Exemplo>', detail: 'Claude $9@trabalho · @224',
   });
   const markup = chatRow(chat, 'key', { now: NOW, seen: {}, scheme: 'vscode', hasCentral: false });
-  assert.match(markup, /class="title">Ferramentas &lt;Agrosys&gt;<\/span>\s*<span class="detail">/);
-  assert.doesNotMatch(markup, /<Agrosys>/);
+  assert.match(markup, /class="title">Ferramentas &lt;Exemplo&gt;<\/span>\s*<span class="detail">/);
+  assert.doesNotMatch(markup, /<Exemplo>/);
   assert.equal(conversationLabel({ agente: 'codex', titulo: 'Filtros do Agora' }).title, 'Filtros do Agora');
-  for (const titulo_chat of ['325771 Incluir código', '$1 @247 325771 Incluir código']) {
-    assert.equal(conversationLabel({ agente: 'claude', demanda: '325771', titulo_chat }).title, 'Incluir código');
+  for (const titulo_chat of ['111444 Incluir código', '$1 @247 111444 Incluir código']) {
+    assert.equal(conversationLabel({ agente: 'claude', demanda: '111444', titulo_chat }).title, 'Incluir código');
   }
 });
 

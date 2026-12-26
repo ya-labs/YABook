@@ -274,7 +274,7 @@ Gere o histórico comparando a branch do PR contra a branch alvo:
 git log --reverse --format='- %s (%h)' branch-alvo..branch-do-pr
 ```
 
-Ao usar `gh pr merge --squash`, prefira passar o corpo por arquivo com `--body-file` para preservar quebras de linha.
+Com a skill, `skills/yabook/scripts/yabook_squash.py gh pr merge <n> --squash` monta assunto e corpo sozinho.
 
 ### Branch de release
 

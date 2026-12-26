@@ -226,11 +226,11 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(capture.chat_title(self.cfg, "claude-s", "claude", "chat-claude", expected), "")
 
     def test_chat_title_is_the_inherited_code_and_the_current_task(self):
-        self.tasks.edit(self.epic, dict(nivel="epico", projeto="6549"))
+        self.tasks.edit(self.epic, dict(nivel="epico", projeto="1234"))
         self.tasks.edit(self.fix, dict(pai=self.epic))
         data = agents.create(self.store, "claude", "casa", "chat-claude", self.fix, WHEN)
-        self.assertEqual(agents.title(self.store, data), "6549 Ajuste fora do épico")
-        self.assertEqual(agents.title(self.store, data, self.epic), "6549 Épico de agentes")
+        self.assertEqual(agents.title(self.store, data), "1234 Ajuste fora do épico")
+        self.assertEqual(agents.title(self.store, data, self.epic), "1234 Épico de agentes")
 
     def test_closed_front_suggests_the_change_only_once(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)

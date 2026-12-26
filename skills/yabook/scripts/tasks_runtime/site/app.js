@@ -1274,7 +1274,7 @@ function taskLinks(detail, editable) {
     : h("p", { class: "vazio" }, "Nenhum link."));
   function stageLinks(next) {
     if (!app.editando || app.salvando) return;
-    draftTask(id, { links: next });
+    draftTask(id, { links: next }, {}, detail.base);
     links = next;
     showLinks();
     renderToolbar();
@@ -1409,7 +1409,7 @@ function taskMaterials(detail, editable) {
     const entry = app.rascunho.tarefas[id];
     draftTask(id, {}, {
       anotacoes: [...(entry?.anotacoes || []), op],
-    });
+    }, detail.base);
     renderNotes();
     renderToolbar();
     announce("Anotação atualizada no rascunho.");
@@ -1776,9 +1776,13 @@ async function openTask(id, detail = null) {
     fill(panel, panelHeader("Carregando tarefa…"), h("div", { class: "painel-corpo" }, loadingState()));
     focusPanel();
   }
+  const revisionNow = () => app.estado.tarefas.find((t) => t.id === id)?.revision;
+  const before = revisionNow();
   try {
     detail ??= await api("/api/tarefa/" + encodeURIComponent(id));
     if (request !== app.painelRequest) return;
+    // Revisão do que está na tela: o rascunho feito aqui sai com ela, mesmo que o quadro se atualize depois.
+    detail.base = !detail.revision || detail.revision === revisionNow() ? revisionNow() : before;
     const task = effectiveState().tarefas.find((t) => t.id === id) || detail.resumo;
     const data = { ...detail.data, ...task };
     const canEdit = !SNAPSHOT && !!TOKEN && data.tipo !== "pergunta";
@@ -1810,7 +1814,7 @@ async function openTask(id, detail = null) {
     } else if (canEdit) {
       editAction = h("button", { class: "botao pequeno", type: "button", onclick: () => {
         startEditing();
-        openTask(id, detail);
+        openTask(id);  // lê de novo: o card pode ter mudado desde que o painel foi aberto
       } }, icon("editar"), "Editar");
     }
     fill(panel,
@@ -1874,7 +1878,7 @@ async function openTask(id, detail = null) {
           detail.confidencial === "bloqueado" && !Object.keys(detail.referencias || {}).length
             ? h("p", { class: "vazio" }, "Complemento confidencial só na máquina que possui a base.") : null,
           editing ? h("div", { class: "comentario" },
-            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao), archiveAction(data))) : null),
+            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao, detail.base), archiveAction(data, detail.base))) : null),
         h("aside", { class: "painel-lateral" },
           sideSection("Campos",
             field("Status", h("span", { class: "selo neutro forte" }, h("span", { class: `status papel-${roleOf(data.coluna)}` }), columnName(data.coluna))),
@@ -4578,7 +4582,7 @@ function drawQueue() {
       request ? h("small", { class: "fila-pedido " + request.situacao }, queueRequestText(request, data.programa)) : null),
     h("div", { class: "fila-botoes" }, queueButton("ligar", request, { primary: !alive || data.modo !== "ligada" }), queueButton("terminar", request), queueButton("parar tudo", request)));
   fill(state.usage, queueUsage("Limite de 5 horas", data.uso?.five_hour), queueUsage("Limite da semana", data.uso?.seven_day));
-  if (!state.slots.value && data.vagas) state.slots.value = data.vagas;
+  if (!state.slots.value && data.vagas && document.activeElement !== state.slots) state.slots.value = data.vagas;
   const slots = queueRequest(data, "vagas");
   state.slotsNow.textContent = (data.vagas ? `Agora: ${data.vagas}` : "Agora: sem número definido") + (slots ? ` · ${queueRequestText(slots, data.programa)}` : "");
   const opened = state.lists.querySelector("details")?.open;
@@ -5878,10 +5882,10 @@ function effectiveState() {
   return value;
 }
 
-function draftTask(id, campos, extra = {}) {
+function draftTask(id, campos, extra = {}, base = null) {
   if (app.salvando) return;
   const original = app.estado.tarefas.find((t) => t.id === id);
-  const entry = app.rascunho.tarefas[id] || { revision: original.revision, campos: {}, unset: [] };
+  const entry = app.rascunho.tarefas[id] || { revision: base || original.revision, campos: {}, unset: [] };
   Object.assign(entry.campos, campos);
   Object.assign(entry, extra);
   app.rascunho.tarefas[id] = entry;
@@ -6009,7 +6013,7 @@ function renameColumn(column) {
   input.select();
 }
 
-function archiveAction(task) {
+function archiveAction(task, base) {
   const reason = app.rascunho.tarefas[task.id]?.arquivar;
   if (reason) return h("p", { class: "aviso" }, "Arquivamento no rascunho. Use Salvar para gravar.");
   if (roleOf(task.coluna) === "arquivado" || !effectiveState().colunas.some(c => c.papel === "arquivado")) return null;
@@ -6023,7 +6027,7 @@ function archiveAction(task) {
       e.preventDefault();
       const reason = input.value.trim();
       if (!reason || !app.editando || app.salvando) return;
-      draftTask(task.id, {}, { arquivar: reason });
+      draftTask(task.id, {}, { arquivar: reason }, base);
       closePanel();
       render();
       announce("Arquivamento no rascunho. Use Salvar para gravar.");
@@ -6031,7 +6035,7 @@ function archiveAction(task) {
     h("label", { class: "campo" }, h("span", {}, "Motivo"), input), confirm));
 }
 
-function editForm(task, originalReport) {
+function editForm(task, originalReport, base) {
   const id = task.id;
   const original = app.estado.tarefas.find((t) => t.id === id);
   const parents = app.estado.tarefas.filter((t) => t.id !== id && ["epico", "historia"].includes(t.nivel));
@@ -6082,7 +6086,7 @@ function editForm(task, originalReport) {
       if (entry) { delete app.rascunho.tarefas[id]; persistDraft(); }
     } else {
       const keep = entry && entry.campos.ordem !== undefined && !("coluna" in campos && campos.coluna !== entry.campos.coluna) ? { ordem: entry.campos.ordem } : {};
-      app.rascunho.tarefas[id] = { revision: entry?.revision || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}), ...(arquivar ? { arquivar } : {}) };
+      app.rascunho.tarefas[id] = { revision: entry?.revision || base || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}), ...(arquivar ? { arquivar } : {}) };
       persistDraft();
     }
   };

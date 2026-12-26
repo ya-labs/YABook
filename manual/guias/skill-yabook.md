@@ -419,23 +419,13 @@ confirmação e mantém a revisão técnica restrita à etapa atual.
 ### Criação e vínculo de branch
 
 `$yabook do branch` e a preparação executada por `$yabook dev` devem partir de
-uma issue inequívoca. O fluxo técnico preferido é:
+uma issue inequívoca. A skill cria a branch com
+`gh issue develop <numero> --name <nome> --base <base> --checkout`, que cria a
+branch no GitHub já associada à issue e prepara o tracking local num comando.
 
-1. consultar os Node IDs da issue e do repositório;
-2. resolver o OID do commit base em `main` ou `dev`, conforme o projeto;
-3. executar `createLinkedBranch(issueId, name, oid, repositoryId)`;
-4. consultar `issue.linkedBranches`;
-5. comparar o nome da ref retornada com `numero-descricao-curta`;
-6. criar ou trocar para a branch local com tracking da remota.
-
-A mutation `createLinkedBranch` cria a branch no GitHub já associada à issue. A
-consulta posterior é obrigatória porque falha de vínculo não pode ser tratada
-como sucesso.
-
-Se a integração não disponibilizar essa mutation, a skill pode usar Git para
-criar e publicar a branch dentro da autorização recebida, mas deve informar que
-o vínculo ficou pendente e orientar a associação manual pela seção Development
-da issue.
+Se o `gh` falhar, a skill pode usar Git para criar e publicar a branch dentro da
+autorização recebida, mas deve informar que o vínculo ficou pendente e orientar
+a associação manual pela seção Development da issue.
 
 ## `$yabook do`
 
@@ -490,10 +480,9 @@ Regras:
 
 Para squash merge:
 
-- usar assunto com referência ao PR, como `tipo: descrição curta (#numero)`;
-- montar o corpo com o histórico de commits da branch contra a branch alvo;
-- gerar o histórico com `git log --reverse --format='- %s (%h)' base..head`;
-- usar `--body-file` quando fizer merge por `gh pr merge --squash`.
+- rodar `skills/yabook/scripts/yabook_squash.py gh pr merge <n> --squash`;
+- o script usa `Título do PR (#numero)` no assunto e o histórico de commits da
+  branch contra a base no corpo.
 
 ## Classificação de issue
 
