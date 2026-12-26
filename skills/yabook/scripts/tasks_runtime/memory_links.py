@@ -58,6 +58,7 @@ def update(store, root, task, memory, action, revision, deliberate=True):
     else:
         ids.discard(memory)
         chosen.discard(memory)
-    return Tasks(store, origem="quadro").edit(current["data"]["id"],
+    return Tasks(store, origem="agente").edit(  # quem chama é a CLI ou o hook: não é ação da pessoa (#991)
+        current["data"]["id"],
                                               {"memorias": sorted(ids), "memorias_proposito": sorted(chosen)},
                                               expected_revision=revision)

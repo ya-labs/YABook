@@ -817,6 +817,8 @@ def cli_service(arguments):
 
 
 TASK_START = re.compile(r"yabook_tasks\.py\b")
+# O `start` logo depois da CLI (e do --config): um script que só cita o programa e a palavra não conta (#991).
+RUNS_START = re.compile(r"""yabook_tasks\.py["']?(?:\s+--config(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+))*\s+start\b""")
 
 
 def tasks_capture(name, *args):
@@ -1808,7 +1810,7 @@ def run(event):
                 bound = tasks_bind(command, state, path.stem)
             session.save(state)
             activated = activated or bound
-        if not activated and not subagent and re.search(r"\bstart\b", command) and TASK_START.search(command):
+        if not activated and not subagent and RUNS_START.search(command):
             response = event.get("tool_response")
             reply = task_tool_result(response)
             failed = isinstance(response, dict) and (response.get("interrupted") or response.get("is_error")
