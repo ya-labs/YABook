@@ -83,6 +83,26 @@ class ConversationsTest(unittest.TestCase):
         self.assertEqual([(turn["pessoa"], turn["resposta"]) for turn in data["turnos"]],
                          [("terceira", "3"), ("enviada no meio do turno", ""), ("/yabook task show", "4")])
 
+    def test_automatic_notice_is_not_what_the_person_wrote(self):
+        # #982: a mesma lista de avisos do hook vale para a leitura de conversas.
+        notices = ["<%s>\naviso inventado\n</%s>" % (tag, tag) for tag in (
+            "task-notification", "side-sessions-event", "ci-monitor-event", "agent-message", "cross-session-message")]
+        notices.append("<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\naviso inventado\n</system-reminder>")
+        bare = "[SYSTEM NOTIFICATION - NOT USER INPUT]\naviso inventado"  # sem fechamento, vai até o fim
+        with self.subTest(text=bare):
+            self.assertIsNone(conversations._person(person(bare)))
+        with self.subTest(text="texto e " + bare):
+            self.assertEqual(conversations._person(person("ajuste a tela\n" + bare)), "ajuste a tela")
+        for notice in notices:
+            for text, expected in ((notice, None), (notice + "\najuste a tela", "ajuste a tela"), ("ajuste a tela\n" + notice, "ajuste a tela")):
+                with self.subTest(text=text):
+                    self.assertEqual(conversations._person(person(text)), expected)
+
+    def test_notice_quoted_in_the_middle_of_a_line_is_kept(self):
+        for quoted in ("por que apareceu <agent-message> na tela?", "o texto [SYSTEM NOTIFICATION some quando?"):
+            with self.subTest(quoted=quoted):
+                self.assertEqual(conversations._person(person(quoted)), quoted)
+
     def test_pending_question_waits_for_the_person_until_answered(self):
         question = dict(type="assistant", timestamp=stamp(1), message=dict(role="assistant", stop_reason="tool_use", content=[
             dict(type="tool_use", id="t1", name="AskUserQuestion", input=dict(questions=[dict(question="Qual tela?")]))]))

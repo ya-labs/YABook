@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from notices import own_prompt
+
 from . import agents, capture, events, rounds, tree
 
 HOURS = 12
@@ -72,6 +74,7 @@ def _person(item):
     blocks = content if isinstance(content, list) else [dict(type="text", text=content or "")]
     blocks = [block for block in blocks if isinstance(block, dict)]
     text = "\n".join(block.get("text") or "" for block in blocks if block.get("type") == "text")
+    text = own_prompt(text)
     command = COMMAND.search(text)
     if command:
         if not isinstance(origin, dict):  # comando do próprio Claude, como /model
