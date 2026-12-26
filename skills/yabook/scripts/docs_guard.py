@@ -163,20 +163,17 @@ def _blobs(git, commit, files):
 def _reasons(message, author, files, blobs, patterns):
     """Motivos para não enviar um commit. `files` traz as linhas mudadas e `blobs` os arquivos que é preciso abrir."""
     restricted = lambda text: any(pattern.search(text.replace("\0", "")) for pattern in patterns)
-    texts = [message, *(name for name, _ in files)]
+    texts, closed, opaque = [message, *(name for name, _ in files)], set(), []
     for name, raw in blobs:
-        text, closed = _inside(name, raw)
-        if closed:
-            return [closed]
+        text, reason = _inside(name, raw)
         texts.append(text)
-    opaque = []
+        closed.add(reason)
     for name, text in files:
         (opaque if _kind(name) in MEDIA | READABLE | CLOSED or _binary(text) else texts).append(text)
-    if any(map(_secret, texts)) or any(pattern.search(text.replace("\0", "")) for pattern in KNOWN for text in opaque):
-        return ["possível senha ou chave"]
-    if restricted("\n".join(texts)):
-        return ["termo restrito"]
-    return ["termo restrito no autor"] if restricted(author) else []
+    known = any(pattern.search(text.replace("\0", "")) for pattern in KNOWN for text in opaque)
+    found = {"possível senha ou chave": known or any(map(_secret, texts)), "termo restrito": restricted("\n".join(texts)),
+             "termo restrito no autor": restricted(author)}
+    return [reason for reason, held in found.items() if held] + sorted(closed - {""}, reverse=True)
 
 
 class Checked:

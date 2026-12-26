@@ -46,6 +46,11 @@ class DocsGuardTest(unittest.TestCase):
             self.assertEqual(self.reasons((name, raw)), ["arquivo não conferido"], name)
         self.assertEqual(self.reasons(("nota.docx", b"PK\x03\x04 pela metade")), ["arquivo que não deu para abrir"])
 
+    def test_every_reason_of_the_commit_is_told(self):
+        files = ("nota.md", b"senha: tigre2026\nFeito para a Fictex\n"), ("pacote.zip", NOISE), ("outro.zip", NOISE), ("a.docx", b"PK")
+        self.assertEqual(self.reasons(*files, terms=["fictex"], author="Pessoa pessoa@fictex.example"), [
+            "possível senha ou chave", "termo restrito", "termo restrito no autor", "arquivo que não deu para abrir", "arquivo não conferido"])
+
 
 if __name__ == "__main__":
     unittest.main()
