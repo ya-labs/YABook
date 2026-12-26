@@ -110,7 +110,7 @@ def working(store, now=None, hours=24):
     found = {}
     for data in agents.all_agents(store):
         card = index.get(data.get("frente"))
-        if not card or data.get("estado") == "mesclado" or card.get("arquivada") or roles.get(card.get("coluna")) in CLOSED:
+        if not card or data.get("estado") == "mesclado" or card.get("arquivada") or card.get("coluna") in CLOSED or roles.get(card.get("coluna")) in CLOSED:
             continue
         stamps = [data.get("atualizado")] + [chat.get("ultimo") or chat.get("desde") for chat in data.get("chats", [])]
         try:

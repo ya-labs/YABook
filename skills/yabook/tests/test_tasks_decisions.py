@@ -277,6 +277,14 @@ class DecisionsTest(unittest.TestCase):
             found = decisions.overview(self.store, self.cfg, wait=False)
         self.assertEqual((found["conferindo"], [item["origem"] for item in found["decisoes"]]), (True, ["chat"]))
 
+    def test_archived_card_is_neither_a_decision_nor_the_card_of_a_branch(self):
+        task = self.add("Guardada")
+        self.tasks.edit(task, dict(aguardando="Você", proximo_passo="Escolha a cor."))
+        self.assertEqual([item["origem"] for item in self.found()], ["card"])
+        index = {task: dict(self.store.get(task)["data"], coluna="arquivado")}
+        self.assertEqual(list(decisions._cards(index)), [])
+        self.assertEqual(decisions._task_of("%d-cores" % index[task]["numero"], index), {})
+
     def test_author_is_the_chat_that_ran_the_commit(self):
         from tasks_runtime import authors
         command = 'git commit -m "feat: trocar \\"a\\" vitrine"'.replace('\\"', '"')

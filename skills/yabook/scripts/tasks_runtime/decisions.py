@@ -25,6 +25,7 @@ DAYS = 14
 TEXT = 1200
 SHORT = 170
 STATE = Path("local", "decisoes.json")
+CLOSED = ("concluido", "arquivado")  # colunas do que já saiu do quadro
 KEPT = 2000
 MARKS = ("depois", "resolvida")
 TAIL = 4 * 1024 * 1024
@@ -241,7 +242,7 @@ def _chats(store, index, since, app, owners):
 
 def _cards(index):
     for task in index.values():
-        if task.get("coluna") == "concluido" or task.get("arquivada"):
+        if task.get("coluna") in CLOSED or task.get("arquivada"):
             continue
         about = index.get(task.get("sobre")) or {}
         if task.get("tipo") == "pergunta":
@@ -286,7 +287,7 @@ def _queue(cfg, index):
     numbers = {str(task.get("numero")): task for task in index.values() if task.get("numero")}
     for identifier, title, card, question, end in _jobs(cfg):
         task = numbers.get(str(card or "").lstrip("@")) or {}
-        if task.get("coluna") == "concluido" or NOTHING.match(question.strip()):
+        if task.get("coluna") in CLOSED or NOTHING.match(question.strip()):
             continue
         asked, advice = _split(question)
         yield dict(chave=_key("fila", identifier, question), origem="fila", texto=_clip(asked), recomendacao=_clip(advice),
@@ -325,7 +326,7 @@ def handle(store, body, by="tela"):
 
 def _task_of(branch, index):
     """Card da branch: pela issue ou pelo card do número no começo do nome, depois da `/`, ou pelo nome escrito no próximo passo ou na descrição."""
-    tasks = [task for task in index.values() if task.get("coluna") != "concluido" and not task.get("arquivada")]
+    tasks = [task for task in index.values() if task.get("coluna") not in CLOSED and not task.get("arquivada")]
     number = re.match(r"(\d+)-", branch.rsplit("/", 1)[-1])
     whole = re.compile(r"(?<![\w/-])%s(?![\w-])" % re.escape(branch))
     issues = lambda task: [str(ref) for ref in (task.get("issue") if isinstance(task.get("issue"), list) else [task.get("issue")]) if ref]
