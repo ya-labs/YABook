@@ -111,6 +111,25 @@ class UnpublishedTest(unittest.TestCase):
         with patch.object(unpublished, "_run", broken):
             self.assertEqual(self.found(), ["pronta"])
 
+    def test_first_reading_can_run_in_the_background(self):
+        self.branch("pronta")
+        started = []
+
+        class Later:
+            def __init__(self, target, args, daemon):
+                started.append(lambda: target(*args))
+
+            def start(self):
+                pass
+
+        unpublished._last.clear()
+        with patch.object(unpublished.threading, "Thread", Later):
+            self.assertIsNone(unpublished.overview([str(self.work)], wait=False))
+            self.assertIsNone(unpublished.overview([str(self.work)], wait=False))
+        self.assertEqual(len(started), 1)  # uma leitura só
+        started[0]()
+        self.assertEqual([item["nomes"] for item in unpublished.overview([str(self.work)], wait=False)], [["pronta"]])
+
     def test_main_branch_is_the_one_of_the_remote(self):
         self.git("switch", "-q", "-c", "dev", "main")
         self.commit("feat: base")

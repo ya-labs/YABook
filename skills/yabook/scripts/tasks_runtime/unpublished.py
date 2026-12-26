@@ -18,6 +18,7 @@ FORMAT = "%(refname:short)%00%(objectname)%00%(committerdate:unix)%00%(upstream:
 _folders = {}  # {pasta: pasta comum do Git ou None}
 _last = {}  # {pastas: (horário, resultado)}
 _verdicts = {}  # {(repositório, principal, ponta): integrada?}; só muda quando uma das duas muda
+_reading = set()  # pastas com a primeira leitura em andamento
 _latest = {}  # {(repositório, ponta): último resultado conhecido}, para quando o Git falha
 _prints = {}  # {(repositório, commit): impressão da diferença dele, ou None}; um commit não muda
 
@@ -174,8 +175,10 @@ def branches(common, now=None):
     return list(found.values())
 
 
-def overview(folders):
-    """[{repositorio, nomes, assunto, em}] das pastas dadas; guarda por dois minutos, porque a tela consulta muito."""
+def overview(folders, wait=True):
+    """[{repositorio, nomes, assunto, em}] das pastas dadas; guarda por dois minutos, porque a tela consulta muito.
+
+    Com `wait=False`, a primeira leitura também vai para segundo plano e a resposta é None até ela terminar."""
     key = tuple(sorted(set(folders)))
     known = _last.get(key)
     if known and time.monotonic() - known[0] < KEEP:
@@ -184,7 +187,19 @@ def overview(folders):
         _last[key] = time.monotonic(), known[1]
         threading.Thread(target=_read, args=(key,), daemon=True).start()
         return known[1]
-    return _read(key)
+    if wait:
+        return _read(key)
+    if key not in _reading:
+        _reading.add(key)
+        threading.Thread(target=_first, args=(key,), daemon=True).start()
+    return None
+
+
+def _first(key):
+    try:
+        _read(key)
+    finally:
+        _reading.discard(key)  # se falhou, a próxima consulta tenta de novo
 
 
 def _read(key):

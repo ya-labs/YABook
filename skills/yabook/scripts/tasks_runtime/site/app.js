@@ -3142,7 +3142,10 @@ async function markDecision(item, marca) {
 
 async function loadDecisions() {
   if (SNAPSHOT || app.decisoesCarregando) return app.decisoesCarregando;
-  app.decisoesCarregando = chatRequest("/api/decisoes").then((data) => { app.decisoes = { itens: data.decisoes }; },
+  app.decisoesCarregando = chatRequest("/api/decisoes").then((data) => {
+    app.decisoes = { itens: data.decisoes, conferindo: data.conferindo };
+    if (data.conferindo) setTimeout(() => loadDecisions().then(() => { if (currentView() === "perguntas") render(); }), 3000);  // as entregas chegam depois
+  },
     (error) => { app.decisoes = { itens: app.decisoes?.itens || [], erro: error.message }; }).finally(() => { app.decisoesCarregando = null; });
   await app.decisoesCarregando;
   if (app.estado) renderTabs();
@@ -3225,7 +3228,8 @@ async function renderDecisions() {
     erro ? h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar: " + erro) : null,
     now.length ? cards(now) : emptyState(text ? "Nenhuma decisão com esse filtro" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
     section("Deixadas para depois", null, later),
-    section("Trabalhos locais", "Código que um agente terminou e que está salvo só neste PC, sem cópia no GitHub.", local),
+    app.decisoes.conferindo ? h("p", { class: "vazio", role: "status" }, "Conferindo entregas") : null,
+    section("Trabalhos locais", "Código que um agente terminou e que ainda não entrou na branch principal.", local),
     groups.length ? h("div", { class: "decisoes-outras" }, groups.map(([key, label, list]) => h("button", { class: "botao pequeno", type: "button", "aria-expanded": String(app.decisoesGrupo === key),
       "data-focus": "grupo" + key, onclick: () => { app.decisoesGrupo = app.decisoesGrupo === key ? null : key; render(); } }, `${label}: ${list.length}`))) : null,
     groups.filter(([key]) => key === app.decisoesGrupo).map(([, , list]) => cards(list)));

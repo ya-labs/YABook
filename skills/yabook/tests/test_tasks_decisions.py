@@ -270,6 +270,13 @@ class DecisionsTest(unittest.TestCase):
         with patch.object(decisions.unpublished, "overview", return_value=items), patch.object(decisions.authors, "find", return_value=None):
             self.assertEqual([item["texto"].splitlines()[1] for item in self.found()], ["Branch rascunhos-salvos."])
 
+    def test_answers_at_once_while_deliveries_are_being_checked(self):
+        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?")
+        self.app(1)
+        with patch.object(decisions.unpublished, "overview", return_value=None):
+            found = decisions.overview(self.store, self.cfg, wait=False)
+        self.assertEqual((found["conferindo"], [item["origem"] for item in found["decisoes"]]), (True, ["chat"]))
+
     def test_author_is_the_chat_that_ran_the_commit(self):
         from tasks_runtime import authors
         command = 'git commit -m "feat: trocar \\"a\\" vitrine"'.replace('\\"', '"')

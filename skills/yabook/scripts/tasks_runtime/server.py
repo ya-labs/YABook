@@ -469,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 from . import decisions
-                return self._send(HTTPStatus.OK, decisions.overview(self.board.store, self.board.cfg))
+                return self._send(HTTPStatus.OK, decisions.overview(self.board.store, self.board.cfg, wait=False))
             if url.path == "/api/testes":
                 if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

@@ -347,7 +347,7 @@ def _integrated(name, moment, bodies):
     return any(cited.search(body) and any(when >= last for when in MERGED.findall(body)) for body in bodies)
 
 
-def _ready(app, since, index, root):
+def _ready(app, since, index, root, pending, wait):
     """Trabalho que um agente terminou e ainda não entrou na branch principal."""
     bodies = []
     for identifier in index:
@@ -358,7 +358,10 @@ def _ready(app, since, index, root):
         if MERGED.search(body):
             bodies.append(body)
     records = {key: record for key, record in app.items() if record.get("pasta") and record["ativo"] / 1000 >= since.timestamp()}
-    for item in unpublished.overview(record["pasta"] for record in records.values()):
+    items = unpublished.overview((record["pasta"] for record in records.values()), wait=wait)
+    if items is None:
+        pending.append(True)  # o Git ainda está conferindo
+    for item in items or ():
         name = min(item["nomes"], key=len)
         if any(DRAFT.intersection(re.split(r"[-/]", branch)) for branch in item["nomes"]):
             continue  # protótipo e rascunho não são entrega para aprovar
@@ -376,7 +379,7 @@ def _ready(app, since, index, root):
                    chat=dict(agente="claude", conversa=chat) if chat else None, link=_link(record))
 
 
-def overview(store, cfg, now=None):
+def overview(store, cfg, now=None, wait=True):
     from chat_title import plain_title
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.list())
@@ -384,7 +387,8 @@ def overview(store, cfg, now=None):
     since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
     people, cards = fronts.identities(store) if fronts else ({}, {})
     chats = list(_chats(store, index, since, app, owners))
-    ready, known = _ready(app, since, index, store.root), state(store) or {}
+    pending = []
+    ready, known = list(_ready(app, since, index, store.root, pending, wait)), state(store) or {}
     for item in [*chats, *_cards(index), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
         if same in seen:
@@ -402,4 +406,4 @@ def overview(store, cfg, now=None):
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
         found.append(dict(item, prazo=task.get("prazo"), marca=entry.get("marca"), frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
     return dict(decisoes=sorted(found, key=lambda item: str(item["em"] or ""), reverse=True),
-                andando=fronts.working(store, now) if fronts else {})
+                andando=fronts.working(store, now) if fronts else {}, conferindo=bool(pending))
