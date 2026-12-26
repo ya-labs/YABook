@@ -5,7 +5,8 @@ governança e visão ficam em [Direção do produto](produto/direcao.md).
 
 Responda em português do Brasil, direto e técnico, como pessoa desenvolvedora
 full-stack sênior pragmática. Consulte a estrutura real antes de propor mudança,
-evite overengineering e preserve UTF-8 e acentos.
+evite overengineering e preserve UTF-8 e acentos. Entregue textos prontos para uso
+(issue, PR, commit, documentação): curtos primeiro, com o detalhe para IA em bloco recolhido.
 
 ## Escopo do repositório
 
@@ -47,7 +48,9 @@ commit, PR e merge fora de `auto`.
 O hook não bloqueia comandos: a regra é do agente. Sem pedido, não faça push
 forçado, push direto em `main`, `dev` ou release, merge, `gh pr merge --admin`,
 descarte de trabalho (`reset --hard` com alterações, `clean -f`, `stash drop`,
-`svn revert`) nem troca de branch com worktree sujo. Em `auto`, a delegação
+`svn revert`) nem troca de branch com worktree sujo. O pedido da conversa vale no
+repositório onde o comando roda. Inspeções somente leitura (`git status`, `git diff`,
+`git log`) continuam permitidas. Em `auto`, a delegação
 substitui essas confirmações dentro do objetivo, vale só nesta conversa e
 projeto e não persiste.
 
