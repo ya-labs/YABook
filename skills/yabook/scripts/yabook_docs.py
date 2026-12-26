@@ -123,16 +123,23 @@ class Docs:
         self.places = self.files | {"."} | {parent.as_posix() for name in self.files for parent in Path(name).parents}
         self.pages = {name: self.read(name) for name in sorted(self.files) if name.lower().endswith(".md")}
         self.committed = set(filter(None, git(self.root, "ls-tree", "-r", "-z", "--name-only", "HEAD", check=False).split("\0")))
-        self.versions = {}
+        self.versions, self.recent = {}, False
         self.pending = self._pending()
 
-    @cached_property
+    @property
     def history(self):
-        """Mudanças de lugar, da mais nova para a mais antiga; a primeira é a que ainda não está em commit. Só é lido
-        quando há link quebrado."""
-        if not self.committed:
-            return [self.pending]
-        return [self.pending, *self._steps(git(self.root, "log", *RAW, "--format=%x01%H"))]
+        """Mudanças de lugar, da mais nova para a mais antiga; a primeira é a que ainda não está em commit. Com `recent`, só ela."""
+        return [self.pending] if self.recent or not self.committed else [self.pending, *self.past]
+
+    @cached_property
+    def past(self):
+        """O histórico inteiro: demora segundos, e só é lido quando há link quebrado."""
+        return self._steps(git(self.root, "log", *RAW, "--format=%x01%H"))
+
+    @cached_property
+    def entering(self):
+        """Páginas do commit em andamento."""
+        return set(git(self.root, "diff", "--cached", "--name-only", "-z", "HEAD").split("\0")) if self.committed else self.files
 
     def read(self, name):
         with open(self.root / name, encoding="utf-8", errors="surrogateescape", newline="") as stream:
@@ -345,6 +352,8 @@ class Docs:
                         problems.append(dict(item, tipo="link", detalhe="outra página ficou com este nome; a antiga está em " + owner))
                         continue
                 else:
+                    # Link que já estava quebrado em página fora do commit não pode atrasar todo commit: fica para o `conferir`.
+                    self.recent = self.staged and page not in self.entering
                     former = self.former(page) if former is None else former
                     found, maybe = self._successors(page, path, label, former)
                     if len(found) != 1:

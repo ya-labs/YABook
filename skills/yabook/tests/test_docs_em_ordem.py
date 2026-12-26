@@ -303,6 +303,17 @@ class DocsTest(unittest.TestCase):
             yabook_docs.before_commit(self.root)
         self.assertEqual(self.read("docs/README.md"), PAGES["docs/README.md"])
 
+    def test_commit_comum_nao_le_o_historico_por_link_ja_quebrado_em_outra_pagina(self):
+        self.move("docs/plano.md", "docs/novo.md"); self.commit()
+        self.write("solta.md", "# Solta\n"); self.git("add", "solta.md")
+        with patch.object(yabook_docs, "git", side_effect=yabook_docs.git) as called:
+            yabook_docs.before_commit(self.root)
+        self.assertNotIn("log", [call.args[1] for call in called.call_args_list])
+        self.assertIn("(plano.md#a-ordem)", self.read("docs/README.md"))
+        self.write("docs/README.md", PAGES["docs/README.md"] + "\nMais.\n"); self.git("add", "docs/README.md")
+        yabook_docs.before_commit(self.root)  # a página está no commit: aqui o histórico corrige
+        self.assertIn("(novo.md#a-ordem)", self.read("docs/README.md"))
+
     def test_commit_de_um_arquivo_diz_o_que_ficou_sem_corrigir(self):
         yabook_docs.connect(self.root)
         self.git("mv", "docs/plano.md", "docs/novo.md")
