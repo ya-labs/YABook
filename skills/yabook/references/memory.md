@@ -1,6 +1,6 @@
 # Memória própria do YABook
 
-Use para `memory`, `search|index|context|retrieve|show|add|edit|forget|review|recent|policy|init|source|sync|map|clean`
+Use para `memory`, `search|index|context|retrieve|show|add|edit|forget|review|recent|policy|gravacao|init|source|sync|map|clean`
 dentro da família `memory`, e `do memory`.
 `memory init` prepara a migração detalhada; `do memory init` aplica somente o
 plano aprovado. Use o mesmo repositório pessoal em casa e no trabalho. Aceite
@@ -89,6 +89,10 @@ Configurações antigas sem `learning` continuam manuais. `do memory policy auto
 ou `do memory policy manual` autoriza `learning-policy --mode <modo>` uma vez.
 A política é configuração local, separada do modo operacional `auto`.
 
+`memory gravacao` mostra a gravação automática de conversas paradas (`gravacao ver`), desligada por padrão.
+`do memory gravacao ligar|desligar|apagar <id>` executa `gravacao <ação>`; ao ligar, `--agente claude|codex`,
+`--modelo`, `--limite <tokens por dia>` e `--dias <n>`; ao apagar, `--motivo`. Só a pessoa liga.
+
 Após uma etapa relevante, faça curadoria compacta e envie um lote para
 `learn --input <json> --actor <agente> --workspace <raiz-projeto>`. O payload contém
 `assessment`, `changes` e `learning: {"source": "development|user_statement",
@@ -175,7 +179,7 @@ histórico da operação. Segredos e autorizações de sessão não são conheci
 ## Operações
 
 Execute `python3 scripts/yabook_memory.py --root <base> <serviço>` relativo à
-skill instalada. `list`, `show <id>` e `review` inspecionam a base; `prepare
+skill instalada. `list`, `show <id ou título>` e `review` inspecionam a base; `prepare
 --input <json> --actor <agente>` prepara a avaliação e mudanças; `pending [id]`
 mostra a prévia; `discard <id>` descarta uma proposta sem alterar a base. `apply <id> --approval-hash <hash>` é o caminho manual, após aprovação
 do conteúdo exato. `learn` aplica pela política local após curadoria. Não trate

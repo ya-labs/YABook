@@ -22,7 +22,8 @@ Leia ao tratar do tema:
 - [assuntos](task/assuntos.md), [frentes](task/frentes.md): `task assunto`,
   `task frente`.
 - [épicos](task/epicos.md): no contexto de épicos e nos avisos do review.
-- [semana](task/semana.md), [uso](task/uso.md): `task plano`, `task uso`.
+- [semana](task/semana.md), [uso](task/uso.md), [rotinas](task/rotinas.md): `task plano`,
+  `uso`, `rotina`.
 - [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
   `task retomar` e `task agente`.
 
@@ -109,13 +110,13 @@ Interprete o texto livre e passe campos estruturados.
 | Pedido | Serviço |
 | --- | --- |
 | `task` | `summary`: ativas, tarefa ativa, prazos, perguntas e colunas |
-| `task show <id>` | `show`; inclui o complemento confidencial quando existe |
+| `task show <id>` | `show [--campos a,b]`; inclui o complemento confidencial |
 | `task search <termo>` | `search [--tipo] [--coluna] [--projeto] [--nivel] [--pai] [--assunto]`; `--projeto` inclui herdados |
 | `task review` | `review`: perguntas abertas, atrasadas, próximas, sem prazo, sem `size`, sem `descricao` e paradas |
 | `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --assunto --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
 | `task edit <id> <mudança>` | `edit <id> [campos] [--unset] [--append <registro>] [--revision]` |
-| `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `documento-geral`, `memorias` | sintaxe em [card](task/card.md) |
-| `task metricas` | sintaxe em [métricas](task/metricas.md) |
+| `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `documento-geral`, `documento`, `memorias` | [card](task/card.md) |
+| `task metricas` | [métricas](task/metricas.md) |
 | `task forget <id>` | `forget <id> [--motivo]`: arquiva sem apagar |
 | `task start <id>` | `start`: define a tarefa ativa e leva `entrada`/`pronto` ao papel `ativo`; `start --sem-tarefa` segue a sessão sem tarefa |
 | `task ask <pergunta>` | `ask [--sobre <id>] [--destinatario <nome>] [--enviada-em <data>]` |
@@ -134,7 +135,7 @@ Interprete o texto livre e passe campos estruturados.
 | `task events` / `task analyze` | `events [--pending] [--limit]`; `analyze --id <evento> --resultado <texto>` |
 | `do task policy automatic\|manual` | `policy <modo>` |
 
-- Use `task start` na entrega ou no épico para trabalho geral. Veja [captura](task/captura.md).
+- Use `task start` na entrega ou no épico para trabalho geral.
 - Ao registrar decisão ou entrega, releia **Próximo passo**. Se o registro
   resolver a ação pendente, grave a próxima ação confirmada junto
   (`edit --append ... --proximo-passo ...` ou `answer --proximo-passo ...`).

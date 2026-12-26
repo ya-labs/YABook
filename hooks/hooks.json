@@ -1,9 +1,9 @@
 {
   "hooks": {
-    "SessionStart": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_hook.py\"", "timeout": 15}]}],
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_hook.py\"", "timeout": 15}]}],
-    "PreToolUse": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_hook.py\"", "timeout": 15}]}],
-    "PostToolUse": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_hook.py\"", "timeout": 15}]}],
-    "Stop": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/yabook_hook.py\"", "timeout": 15}]}]
+    "SessionStart": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 15}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 15}]}],
+    "PreToolUse": [{"matcher": "Bash|PowerShell|Monitor|Edit|Write|MultiEdit|apply_patch", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 15}]}],
+    "PostToolUse": [{"matcher": "Bash|PowerShell|Monitor|Edit|Write|MultiEdit|apply_patch|Read|NotebookEdit", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 15}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 15}]}]
   }
 }

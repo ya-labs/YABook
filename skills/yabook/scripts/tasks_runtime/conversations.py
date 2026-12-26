@@ -221,7 +221,7 @@ def listing(store, machine=None, now=None):
             continue
         task = _task(store, index, conversation, owners) or {}
         owner = owners.get(("claude", conversation)) or {}
-        from diff_runtime.capture import chat_titles
+        from chat_title import chat_titles
         titles = chat_titles(path)
         done, step = rounds.summarize(detail["turnos"][-1]["resposta"])
         working = not detail["encerrado"] and now - moment <= datetime.timedelta(minutes=WORKING_MINUTES)
@@ -284,7 +284,9 @@ def open_chat(agent, conversation):
     if place == "terminal":
         folder, resume = _working_folder(path), "claude --resume " + conversation
         quoted = folder and (shlex.quote(folder) if os.name == "posix" else '"%s"' % folder)
-        return dict(modo="comando", texto="cd %s && %s" % (quoted, resume) if folder else resume)
+        # O PowerShell 5.1 não aceita `&&`; `pushd` também troca de unidade no cmd.
+        joined = "cd %s && %s" if os.name == "posix" else "pushd %s\n%s"
+        return dict(modo="comando", texto=joined % (quoted, resume) if folder else resume)
     link = ("vscode://openai.chatgpt/local/" if agent == "codex" else "vscode://anthropic.claude-code/open?session=") + conversation
     if not sys.platform.startswith("linux"):
         return dict(modo="link", url=link)

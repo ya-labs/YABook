@@ -39,8 +39,9 @@ humana ficam nas métricas de sessão do Tasks.
    primeiras candidatas a ajuste na skill, nos contratos ou no plugin, e a
    queda de um tipo depois do ajuste mostra que ele funcionou. Reincidências
    apontam prevenções que não pegaram.
-5. Para cada melhoria entregue com efeito esperado, compare o pretendido com o
-   observado e classifique: `funciona`, `parcial`, `sem efeito` ou `sem dados`.
+5. O rascunho já mede o indicador de cada entrega, 7 dias antes e depois do merge.
+   Avalie primeiro o conjunto que mexe no mesmo número e diga quais indicadores não
+   ajudaram a decidir. Classifique cada melhoria: `funciona`, `parcial`, `sem efeito` ou `sem dados`.
    Correções (`fix`) valem pela reincidência nos mesmos arquivos.
 6. Proponha no máximo três alternativas para `parcial` ou `sem efeito`, cada uma
    com métrica, como mecanismo e não texto; o resto, num épico.
@@ -60,5 +61,5 @@ grave arquivos nem crie issues.
   Análises: `yabook_tasks.py revisao gravar --documento <md> --registro <json>`.
   O `gravar` troca PR pela issue que ele fechou (`prs_trocados`) e devolve
   `aviso` com o que segue sem card: confira antes de relatar.
-- Crie issues só para as propostas aprovadas. Inclua `Como medir` quando houver um indicador automático que oriente uma decisão.
+- Crie issues só para as propostas aprovadas.
 - Siga a entrega normal: issue, branch, commit e PR da revisão.

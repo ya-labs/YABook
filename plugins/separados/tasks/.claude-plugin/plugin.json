@@ -1,0 +1,11 @@
+{
+  "name": "yabook-tasks",
+  "description": "YABook Tasks: quadro, semana e lembretes por cima dos cards da base.",
+  "skills": "./skills/",
+  "author": {
+    "name": "Nícolas Machado Cardoso"
+  },
+  "dependencies": [
+    "yabook-base"
+  ]
+}

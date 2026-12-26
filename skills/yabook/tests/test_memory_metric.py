@@ -32,6 +32,12 @@ class MemoryMetricTest(unittest.TestCase):
             cwd, items = metric.events_of(path, 10)
         self.assertEqual((cwd, items), ("C:/x", [("prompt", "primeira mensagem"), ("fonte", "a/b.py")]))
 
+    def test_whole_memory_reads_lines_and_the_old_json(self):
+        for text in ("Regras\nMemória de Org / App:\n- A: b\nUse index", 'Memória: {"scope": []}\nUse index'):
+            self.assertTrue(metric.whole_memory(text), text)
+        for text in ("Memória: {\"scope\": [\nUse index", "Memória:\n- A: b", "Memória indisponível"):
+            self.assertFalse(metric.whole_memory(text), text)
+
     def test_compare_reports_only_changed_numbers(self):
         with tempfile.TemporaryDirectory() as tmp:
             before, after = Path(tmp) / "a.json", Path(tmp) / "d.json"

@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -6,7 +7,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import mirror
+from tasks_runtime import commands, mirror
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -99,6 +100,16 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(update.call_args.kwargs["state"], "backlog")
         self.assertEqual(update.call_args.kwargs["project"], dict(id=7, colunas={"backlog": 4}, organizacao=True))
         self.assertEqual(result["publicadas"][0]["alteracoes"], ["Estado: backlog"])
+
+    def test_github_answer_is_read_as_utf8_whatever_the_system_encoding(self):
+        """Python anterior ao 3.15 no Windows lê a saída do gh em cp1252."""
+        def legacy(args, **options):
+            raw = '{"data": {"nome": "Validação QA"}, "title": "Validação QA"}'.encode("utf-8")
+            return subprocess.CompletedProcess(args, 0, raw.decode(options.get("encoding") or "cp1252"), "")
+
+        with patch("subprocess.run", legacy), patch("tasks_runtime.issueflow.issue_size", return_value=None):
+            self.assertEqual(mirror.gh_graphql("query"), dict(nome="Validação QA"))
+            self.assertEqual(commands._issue_info("org/app#1")[0], "Validação QA")
 
     def test_open_epic_leaves_backlog_for_epics_column(self):
         self.tasks.add("issue", "Novo", issue=["dono/repo#8"], coluna="andamento", nivel="epico")

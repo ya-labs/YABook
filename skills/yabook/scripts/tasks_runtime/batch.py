@@ -18,14 +18,15 @@ from pathlib import Path
 
 from repo_identity import identity
 
-from . import events, tree
+from . import events, subjects, tree
 from .commands import Tasks, _append_log, _plain, parse_date, validate_task_details
 from .description import validate_title
 from .precommit_hook import find_terms
 from .sheet import manual_time
-from .store import PAPEIS, TIPOS, Conflict, atomic_write, check_tree, infer_level, promote_story_parent, now
+from .store import PAPEIS, TIPOS, TIPOS_TRABALHO, Conflict, atomic_write, check_tree, infer_level, promote_story_parent, now
 
-FIELDS = ("titulo", "demanda", "projeto", "issue", "prazo", "proximo_passo", "refs", "nivel", "pessoal", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size")
+FIELDS = ("titulo", "demanda", "projeto", "issue", "prazo", "proximo_passo", "refs", "nivel", "pessoal", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size",
+          "assunto", "assuntos_secundarios", "tipo_trabalho")
 CODED = ("demanda", "projeto", "especificacao")
 ITEM_KEYS = FIELDS + ("chave", "id", "tipo", "estado", "registro", "complemento", "pai")
 
@@ -89,11 +90,14 @@ class Capture:
                 raise ValueError(where + ": " + str(error)) from error
             if not entry.get("data"):
                 raise ValueError(where + ": informe o dia; horas passadas exigem data explícita")
-            hours.append(dict(tarefa=target, data=parse_date(entry["data"]), obs=_text(entry.get("obs")), **duration))
+            hours.append(dict(tarefa=target, data=parse_date(entry["data"], past=True), obs=_text(entry.get("obs")), **duration))
         if any(o.get("complemento") for o in ops) and not self.cfg.get("confidential"):
             raise ValueError("Complemento sem base confidencial nesta máquina; omita `complemento` ou configure a base")
         current = {t["data"]["id"]: t["data"] for t in self.store.list()}
         finals = [o["dados"] if o["acao"] == "criar" else dict(current.get(o["id"], {}), **o.get("mudancas", {})) for o in ops]
+        for op, final in zip(ops, finals):
+            if op["acao"] != "sem-alteracao":
+                self.store.check_final(final)
         warnings = [w for w in (tree.mixed_code_warning(d) for d in finals) if w]
         result = dict(operacoes=ops, avisos=warnings, perguntas=plan_questions, ativa=active, horas=hours)
         result["approval_hash"] = self._hash(batch, ops)
@@ -159,6 +163,14 @@ class Capture:
         for key in ("issue", "refs"):
             if key in fields:
                 fields[key] = _list(fields[key])
+        if "assunto" in fields:
+            fields["assunto"] = subjects.resolve(self.store, fields["assunto"])
+        if "assuntos_secundarios" in fields:
+            fields["assuntos_secundarios"] = subjects.resolve_many(self.store, _list(fields["assuntos_secundarios"]))
+        if "tipo_trabalho" in fields:
+            fields["tipo_trabalho"] = _plain(str(fields["tipo_trabalho"]))
+            if fields["tipo_trabalho"] not in TIPOS_TRABALHO:
+                raise ValueError("%s.tipo_trabalho: use %s" % (where, ", ".join(TIPOS_TRABALHO)))
         if "prazo" in fields:
             fields["prazo"] = parse_date(fields["prazo"])
         if "pessoal" in fields and not isinstance(fields["pessoal"], bool):
@@ -261,6 +273,10 @@ class Capture:
         ref = str(ref)
         if ref in keys:
             return keys[ref]
+        try:
+            ref = self.store.resolve(ref)  # @n vira o id; gravado cru, horas e perguntas ficariam sem card
+        except KeyError:
+            pass
         if self.store.exists(ref):
             return ref
         raise ValueError("%s: referência desconhecida %r; use a chave de um item ou o id de uma tarefa" % (where, ref))
@@ -307,7 +323,7 @@ class Capture:
             plan = self.plan(batch)
             if approval_hash and approval_hash != plan["approval_hash"]:
                 raise Conflict("Tarefas ou lote mudaram desde o plano; gere a prévia de novo")
-            created, updated = [], []
+            created, updated, started = [], [], []
             for op in plan["operacoes"]:
                 if op["acao"] == "criar":
                     body = _append_log("", op["registro"]) if op.get("registro") else ""
@@ -321,7 +337,7 @@ class Capture:
                     if "coluna" in op["mudancas"]:
                         data["ordem"] = self.tasks.next_order(op["mudancas"]["coluna"])
                     body = _append_log(task["body"], op["registro"]) if op.get("registro") else task["body"]
-                    self.store.save(data, body, task["revision"])
+                    self._save(task, data, body, started)
                     updated.append(op["id"])
                     if "pessoal" in op["mudancas"]:
                         updated.extend(i for i in self.tasks.cascade_personal(data) if i not in updated)
@@ -340,9 +356,9 @@ class Capture:
             for entry in plan["horas"]:
                 self._write_hours(entry)
             if plan["ativa"]:
-                self._set_active(plan["ativa"])
+                self._set_active(plan["ativa"], started)
             events.record(self.store.root, self.cfg.get("machine"), "agente", "capturar", criadas=created,
-                          atualizadas=updated, perguntas=asked, ativa=plan["ativa"])
+                          atualizadas=updated, perguntas=asked, ativa=plan["ativa"], inicios=started or None)
             return dict(criadas=created, atualizadas=updated, perguntas=asked, ativa=plan["ativa"],
                         horas=len(plan["horas"]))
 
@@ -360,12 +376,18 @@ class Capture:
         with path.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
 
-    def _set_active(self, identifier):
+    def _save(self, task, data, body, started):
+        """Grava e anota em `started` a origem da escolha do card que começa no lote (#917)."""
+        _, chosen = self.tasks.save_start(task["data"].get("coluna"), data, body, task["revision"])
+        if chosen:
+            started.append(dict(chosen, tarefa=data["id"]))
+
+    def _set_active(self, identifier, started):
         roles = self.tasks.roles()
         task = self.store.get(identifier)
         if roles.get(task["data"].get("coluna")) in ("entrada", "pronto"):
             data = dict(task["data"], coluna=self.tasks.first_column("ativo"))
             data["ordem"] = self.tasks.next_order(data["coluna"])
-            self.store.save(data, task["body"], task["revision"])
+            self._save(task, data, task["body"], started)
         state = self.store.root / "local" / "ativa.json"
         atomic_write(state, json.dumps(dict(id=identifier, desde=now(), origem="capture"), ensure_ascii=False) + "\n")

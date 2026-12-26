@@ -7,6 +7,7 @@ ISO-8859-1). Nada aqui chama modelo: a captura roda no hook, sem custo de tokens
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -15,6 +16,8 @@ import shutil
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from memory_runtime.file_lock import file_lock
 
 try:
     from zoneinfo import ZoneInfo
@@ -107,6 +110,13 @@ class Session:
         self.scripts = str(scripts or Path(__file__).resolve().parents[1])
         self.title = title or None  # nome do chat do agente, quando conhecido
 
+    @contextlib.contextmanager
+    def lock(self):
+        """Hooks simultâneos da sessão leem e gravam o mesmo manifesto: sem trava, a versão guardada por um some."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with (self.folder / ".lock").open("a", encoding="utf-8") as stream, file_lock(stream, timeout=5):
+            yield
+
     def manifest(self):
         current = read_manifest(self.folder)
         if current:
@@ -120,16 +130,39 @@ class Session:
             data["titulo"] = self.title
         return data
 
-    def has(self, rel):
-        current = read_manifest(self.folder)
-        return bool(current) and any(item["caminho"] == rel for item in current["arquivos"])
-
     def record(self, target, source=None, origin="copia"):
         """Guarda a versão anterior de `target` uma única vez; `source` ausente marca arquivo novo."""
+        return bool(self.record_all([(target, source)], None, origin))
+
+    def record_round(self, round_info, target, source=None, origin="copia"):
+        """Guarda a versão anterior na primeira edição do arquivo dentro da rodada (mensagem da pessoa)."""
+        with self.lock():
+            data = self.manifest()
+            added = self._add_round(data, round_info, target, source, origin)
+            if added:
+                self._write(data)
+        return added
+
+    def record_all(self, pairs, round_info=None, origin="copia"):
+        """Vários arquivos de uma vez, na sessão e na rodada, com uma gravação só; devolve quantos entraram na sessão."""
+        with self.lock():
+            data = self.manifest()
+            added = in_round = 0
+            for target, source in pairs:
+                added += self._add(data, target, source, origin)
+                in_round += self._add_round(data, round_info, target, source, origin)
+            if added or in_round:
+                self._write(data)
+        return added
+
+    def _write(self, data):
+        data["atualizada"] = now_iso()
+        write_manifest(self.folder, data)
+
+    def _add(self, data, target, source, origin):
         rel = relative(target, self.root)
-        if self.has(rel):
+        if any(item["caminho"] == rel for item in data["arquivos"]):
             return False
-        data = self.manifest()
         before = "antes/" + copy_name(rel)
         destination = self.folder / before
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -138,16 +171,12 @@ class Session:
             shutil.copy2(source, destination)
         data["arquivos"].append(dict(caminho=rel, antes=None if new else before, novo=new, origem=origin,
                                      capturado=now_iso()))
-        data["atualizada"] = now_iso()
-        write_manifest(self.folder, data)
         return True
 
-    def record_round(self, round_info, target, source=None, origin="copia"):
-        """Guarda a versão anterior na primeira edição do arquivo dentro da rodada (mensagem da pessoa)."""
+    def _add_round(self, data, round_info, target, source, origin):
         if not round_info or not round_info.get("chave"):
             return False
         rel = relative(target, self.root)
-        data = self.manifest()
         rounds = data.setdefault("rodadas", [])
         if not rounds or rounds[-1].get("chave") != round_info["chave"]:
             rounds.append(dict(numero=len(rounds) + 1, chave=round_info["chave"], inicio=now_iso(),
@@ -163,8 +192,6 @@ class Session:
             shutil.copy2(source, destination)
         current["arquivos"].append(dict(caminho=rel, antes=None if new else before, novo=new, origem=origin,
                                         capturado=now_iso()))
-        data["atualizada"] = now_iso()
-        write_manifest(self.folder, data)
         return True
 
 

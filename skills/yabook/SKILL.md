@@ -69,14 +69,13 @@ na raiz do repositório antes do push.
 - Execute `&` em ordem.
 - Issue: título objetivo, labels oficiais e `Size` de `1` a `5` no Project.
   `issue package`: descrição estável, sem lista de demandas. Issue/PR sem checklists.
-- Branch: `numero-descricao-curta`; prefira `createLinkedBranch` e confirme
-  `issue.linkedBranches` ao preparar branch de issue.
+- Branch: `numero-descricao-curta`, criada vinculada por
+  `gh issue develop <n> --name <nome> --base <base> --checkout`.
 - Commit: `tipo: descrição curta`. Pacotes e ajustes via `bypass` exigem corpo
   com motivo e alteração. Havendo corpo, separe `Mensagem` e `Descrição`;
   sem corpo, só `Mensagem`. Sem validações; registre a exceção de `bypass`.
 - PR: título objetivo e sem prefixo de tipo, com vínculo à issue quando aplicável.
-  PR de pacote usa merge commit. No squash, o assunto do commit usa
-  `Título do PR (#PR)` e o corpo inclui o histórico da branch.
+  PR de pacote usa merge commit. Squash: `scripts/yabook_squash.py gh pr merge <n> --squash`.
 - Valide os contratos antes de criar issue, branch, commit ou PR; interrompa por
   campo ausente ou inválido, inclusive em `auto`.
 - `apk`: prévia de `.yabook/apk.json`; `do apk` copia o APK e limpa os antigos.

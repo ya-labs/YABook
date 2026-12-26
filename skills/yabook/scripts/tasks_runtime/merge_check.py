@@ -62,3 +62,34 @@ def can_conclude(ref, timeout=20):
         return None
     issue = (((json.loads(result.stdout).get("data") or {}).get("repository") or {}).get("issue")) or {}
     return evaluate(issue) if issue else None
+
+
+def check_failed(entry):
+    """Um check do PR (`statusCheckRollup`) que terminou sem passar."""
+    return _state(entry) not in ("SUCCESS", "NEUTRAL", "SKIPPED", "PENDING", "EXPECTED")
+
+
+def _state(entry):
+    return entry.get("state") or (entry.get("conclusion") if entry.get("status") == "COMPLETED" else "PENDING")
+
+
+def checks(rollup):
+    """`verde` só quando todos terminaram e algum passou; None sem teste nenhum."""
+    if any(map(check_failed, rollup)):
+        return "falhou"
+    states = [_state(entry) for entry in rollup]
+    if any(state in ("PENDING", "EXPECTED") for state in states):
+        return "rodando"
+    return "verde" if "SUCCESS" in states else None
+
+
+def latest(rollup):
+    """A execução mais recente de cada check: a cancelada por outra mais nova não conta."""
+    found = {}
+    run = lambda item: (re.search(r"/actions/runs/(\d+)", item.get("detailsUrl") or "") or [None, None])[1]
+    # A que está na fila ainda não tem hora de início, e é a mais nova.
+    for entry in sorted(rollup or [], key=lambda item: (checks([item]) == "rodando", item.get("startedAt") or "")):
+        key = entry.get("workflowName"), entry.get("name") or entry.get("context")
+        same = run(entry) and found.get(key) and run(found[key][0]) == run(entry)  # dois jobs de mesmo nome na mesma execução
+        found[key] = [*found[key], entry] if same else [entry]
+    return [entry for entries in found.values() for entry in entries]

@@ -419,23 +419,13 @@ confirmação e mantém a revisão técnica restrita à etapa atual.
 ### Criação e vínculo de branch
 
 `$yabook do branch` e a preparação executada por `$yabook dev` devem partir de
-uma issue inequívoca. O fluxo técnico preferido é:
+uma issue inequívoca. A skill cria a branch com
+`gh issue develop <numero> --name <nome> --base <base> --checkout`, que cria a
+branch no GitHub já associada à issue e prepara o tracking local num comando.
 
-1. consultar os Node IDs da issue e do repositório;
-2. resolver o OID do commit base em `main` ou `dev`, conforme o projeto;
-3. executar `createLinkedBranch(issueId, name, oid, repositoryId)`;
-4. consultar `issue.linkedBranches`;
-5. comparar o nome da ref retornada com `numero-descricao-curta`;
-6. criar ou trocar para a branch local com tracking da remota.
-
-A mutation `createLinkedBranch` cria a branch no GitHub já associada à issue. A
-consulta posterior é obrigatória porque falha de vínculo não pode ser tratada
-como sucesso.
-
-Se a integração não disponibilizar essa mutation, a skill pode usar Git para
-criar e publicar a branch dentro da autorização recebida, mas deve informar que
-o vínculo ficou pendente e orientar a associação manual pela seção Development
-da issue.
+Se o `gh` falhar, a skill pode usar Git para criar e publicar a branch dentro da
+autorização recebida, mas deve informar que o vínculo ficou pendente e orientar
+a associação manual pela seção Development da issue.
 
 ## `$yabook do`
 
@@ -490,10 +480,9 @@ Regras:
 
 Para squash merge:
 
-- usar assunto com referência ao PR, como `tipo: descrição curta (#numero)`;
-- montar o corpo com o histórico de commits da branch contra a branch alvo;
-- gerar o histórico com `git log --reverse --format='- %s (%h)' base..head`;
-- usar `--body-file` quando fizer merge por `gh pr merge --squash`.
+- rodar `skills/yabook/scripts/yabook_squash.py gh pr merge <n> --squash`;
+- o script usa `Título do PR (#numero)` no assunto e o histórico de commits da
+  branch contra a base no corpo.
 
 ## Classificação de issue
 
@@ -693,7 +682,7 @@ quick_validate.py skills/yabook
 ### Verificações automáticas
 
 O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR só as
-conferências rápidas: versão do pacote, prova real, orçamento de contexto e
+conferências rápidas: versão do pacote, prova real, avaliação do ranking da memória, orçamento de contexto e
 validação do plugin. A `main` exige os checks `ubuntu-latest · Python 3.x` e
 `Validação do plugin`, então eles aparecem em todo PR: em PR só de documentação
 fora de `skills/`, o job `Mudanças de código` detecta isso e as
@@ -705,19 +694,50 @@ integrado, com Python 3.10 e o atual (`.github/workflows/suite.yml`). O plugin s
 é publicado se eles passarem; veja a [release](../processos/release-do-plugin.md).
 A mesma suíte roda todo dia e sob demanda.
 
+Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório do GitHub:
+
+```bash
+python <skill>/scripts/yabook_entregar.py                    # confere e diz o que falta
+python <skill>/scripts/yabook_entregar.py --publicar --titulo "Título" --corpo pr.md
+python <skill>/scripts/yabook_entregar.py --integrar 12 --metodo squash --limpar --sincronizar
+```
+
+Cada opção autoriza uma etapa: enviar e abrir o PR, integrar aquele PR, apagar a pasta e
+as branches, atualizar o plugin (só no YABook). Sem a opção, o comando espera os checks,
+para antes da etapa e mostra o comando que falta. Rodar de novo continua de onde parou.
+Rode a limpeza de fora da pasta que vai sair. Termina com 0 sem nada pendente, com 1 em
+falha, com 3 se faltar uma decisão e com 4 se os checks ainda rodam. Para desligar, grave
+`"entregar": {"ligado": false}` no config do YABook.
+
 No PC, antes do PR, rode só os testes da parte alterada, a partir da raiz:
 
 ```bash
-python .github/scripts/testes_da_mudanca.py            # escolhe e roda
-python .github/scripts/testes_da_mudanca.py --listar   # só mostra a escolha
+python .github/scripts/testar.py            # escolhe, roda, espera e resume
+python .github/scripts/testar.py --listar   # só mostra a escolha
 ```
 
 O comando escolhe pelos arquivos alterados na branch, com ou sem commit: os testes
 que importam ou citam cada um, o orçamento de contexto para Markdown da skill e os
 testes da extensão para `apps/vscode/`. Num módulo usado por muitos testes, roda os
-que levam o nome dele e informa quantos ficaram para a suíte. Termina com 1 se algum
-teste falhar e com 3 se um arquivo não tiver teste conhecido; nesse caso, escolha o
-teste à mão ou diga no PR que não há.
+que levam o nome dele e informa quantos ficaram para a suíte (com `--listar`).
+
+A saída traz só o total, o que falhou e o trecho do erro; o registro completo fica na
+pasta temporária informada. O que falha é repetido uma vez, sozinho: se passar, aparece
+como **instável**, com o nome e o erro. Termina com 1 se algum teste falhar, com 4 se só
+houver instável e com 3 se um arquivo não tiver teste conhecido; nesse caso, escolha o
+teste à mão ou diga no PR que não há. Para desligar, grave `"testes": {"ligado": false}`
+no config do YABook.
+
+As telas do Tasks têm testes próprios, que usam o Chrome, o Edge ou o Chromium
+instalado com dados de exemplo. Ficam fora da suíte e levam de 1 a 2 minutos. O comando
+acima os roda quando eles mudam; se só a tela mudou, ele lembra de rodar à mão:
+
+```bash
+python -m unittest discover -s skills/yabook/tests/telas
+```
+
+Se um teste falhar, a saída informa onde ficou a imagem da tela. Sem navegador, os
+testes são pulados.
 
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows

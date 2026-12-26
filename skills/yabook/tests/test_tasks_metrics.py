@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import json
 import os
@@ -118,6 +119,22 @@ class MetricsTest(unittest.TestCase):
         summary = metrics.summarize(self.root, "casa", "2026-12-11", [], memory_root=memory)
         self.assertEqual(summary["memoria"]["aprendizado"]["aplicadas"], 1)
         self.assertNotIn("aprendizado", metrics.summarize(self.root, "casa", "2026-12-11", [])["memoria"])
+
+    def test_unreadable_month_is_not_rewritten(self):
+        for day in ("2026-12-10", "2026-12-11"):
+            metrics.write(self.root, dict(maquina="casa", dia=day, tarefas={}))
+        path = self.root / "metricas" / "2026-12-casa.jsonl"
+        real = Path.read_text
+
+        def denied(target, *args, **options):
+            if target == path:
+                raise PermissionError(13, "Acesso negado")
+            return real(target, *args, **options)
+
+        with patch.object(Path, "read_text", denied), contextlib.suppress(OSError):
+            metrics.write(self.root, dict(maquina="casa", dia="2026-12-12", tarefas={}))
+        days = [json.loads(line)["dia"] for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(days[:2], ["2026-12-10", "2026-12-11"])
 
     def test_stats_path_follows_config(self):
         self.assertEqual(metrics.stats_path(self.base / "c" / "config.json"), self.base / "c" / "hook-stats.jsonl")

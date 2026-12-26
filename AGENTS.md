@@ -33,7 +33,7 @@ Formatos e variações (issue individual, `issue package`, dupla na mesma branch
 - `skills/yabook/references/git/mutacoes.md` e `git/checkpoint.md`
 - `skills/yabook/references/guardrails.md`
 
-Issues e PRs não contêm checklists, inclusive nos blocos para IA. Sem padrão
+Issues e PRs não contêm checklists. Sem padrão
 documentado, não invente formato; aponte a divergência antes de executar.
 
 ### Regras de Git
@@ -62,8 +62,8 @@ rodado na máquina, com a configuração e os dados reais, e o resultado observa
 O CI recusa a seção ausente ou vazia.
 
 Antes do PR, rode só os testes da parte alterada, com
-`python .github/scripts/testes_da_mudanca.py`. Ele escolhe pelos arquivos da
-branch e termina com 3 quando não conhece o teste de algum. A suíte inteira roda
+`python .github/scripts/testar.py`. Ele escolhe pelos arquivos da branch, espera
+e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
 no CI, depois do merge.
 
 Ao alterar arquivos, termine com uma sugestão de commit no padrão do YABook.

@@ -9,7 +9,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import agents, subjects, tree
+from . import agents, events, subjects, tree
+from .choice import finished
 from .precommit_hook import find_terms
 from .store import atomic_write, now, slug
 
@@ -45,7 +46,8 @@ def listing(store):
             continue
         cards = [dict(tarefa=card["tarefa"], **({"entrou_depois": True} if card.get("entrou_depois") else {}))
                  for card in data["cards"] if isinstance(card, dict) and isinstance(card.get("tarefa"), str)]
-        items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), assunto=data.get("assunto"),
+        items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data.get("desenvolvedor"),
+                          pausada=data.get("pausada") is True, assunto=data.get("assunto"),
                           documentos=[str(item) for item in data.get("documentos") or []],
                           fechado_em=data.get("fechado_em"), cards=cards))
     return items
@@ -56,11 +58,11 @@ def _plain(name):
 
 
 def find(store, name):
-    """Frente pelo nome (com ou sem `+`) ou pelo `$n` do agente dono."""
+    """Frente pelo nome (com ou sem `+`) ou pelo `$n` de um agente dela."""
     items, name = listing(store), str(name or "").strip()
     if name.startswith("$"):
         owner = agents.reference(agents.get(store, name))
-        found = [item for item in items if item["agente"] == owner]
+        found = [item for item in items if owner in _crew(item)]
     else:
         found = [item for item in items if item["id"] == _plain(name)]
     if not found:
@@ -68,13 +70,18 @@ def find(store, name):
     return found[0]
 
 
+def _crew(item):
+    """Agentes da frente: o dono e, na frente com dois papéis, o desenvolvedor. Com ele, o dono é o coordenador."""
+    return [ref for ref in (item["agente"], item["desenvolvedor"]) if ref]
+
+
 def of_agent(store, data):
     """Frente do agente, ou None."""
-    return next((item for item in listing(store) if item["agente"] == agents.reference(data)), None)
+    return next((item for item in listing(store) if agents.reference(data) in _crew(item)), None)
 
 
 def _write(store, item):
-    content = {key: value for key, value in item.items() if key != "id" and value not in (None, [])}
+    content = {key: value for key, value in item.items() if key != "id" and value not in (None, [], False)}
     content.setdefault("cards", [])
     atomic_write(_folder(store) / (item["id"] + ".json"),
                  json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
@@ -98,7 +105,24 @@ def _card(store, items, own, ref):
     return data["id"]
 
 
-def define(store, name, *, agent=None, subject=None, documents=None, plan=None):
+def _staff(store, items, item, agent, developer):
+    """Troca os agentes da frente. `developer`: `$n`, `novo` (número criado na gravação) ou `-`, que volta a um agente só."""
+    if agent:
+        item["agente"] = agents.reference(agents.get(store, agent))
+    if developer == "-":
+        item["desenvolvedor"], item["pausada"] = None, False
+    elif developer and developer != "novo":
+        item["desenvolvedor"] = agents.reference(agents.get(store, developer))
+    if (developer == "novo" or item["desenvolvedor"]) and not item["agente"]:
+        raise ValueError("Informe --agente com o coordenador antes do desenvolvedor")
+    if item["agente"] and item["agente"] == item["desenvolvedor"]:
+        raise ValueError("Coordenador e desenvolvedor precisam ser agentes diferentes")
+    for ref in _crew(item) if agent or developer else ():
+        if other := next((entry for entry in items if entry["id"] != item["id"] and ref in _crew(entry)), None):
+            raise ValueError("O agente %s já é da frente %s" % (ref, other["nome"]))
+
+
+def define(store, name, *, agent=None, subject=None, documents=None, plan=None, developer=None, machine=None):
     """Cria a frente ou altera só o informado. `plan` é o JSON do plano fechado e substitui os cards do anterior."""
     plan = plan or {}
     if not isinstance(plan, dict):
@@ -107,6 +131,7 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None):
     if not name.strip("+ ") or len(name) > MAX_NAME:
         raise ValueError("O nome da frente precisa ter entre 1 e %d caracteres" % MAX_NAME)
     agent = agent or plan.get("agente")
+    developer = str(developer or plan.get("desenvolvedor") or "").strip()
     subject = subject or plan.get("assunto")
     if documents is None and plan.get("documentos"):
         documents = plan["documentos"]
@@ -117,11 +142,9 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None):
         items = listing(store)
         identifier = _plain(name)
         item = next((entry for entry in items if entry["id"] == identifier), None) or dict(
-            id=identifier, nome=name, agente=None, assunto=None, documentos=[], fechado_em=None, cards=[])
-        if agent:
-            item["agente"] = agents.reference(agents.get(store, agent))
-            if other := next((entry for entry in items if entry["id"] != identifier and entry["agente"] == item["agente"]), None):
-                raise ValueError("O agente %s já é da frente %s" % (item["agente"], other["nome"]))
+            id=identifier, nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, documentos=[],
+            fechado_em=None, cards=[])
+        _staff(store, items, item, agent, developer)
         if subject:
             item["assunto"] = subjects.resolve(store, subject)
         if documents is not None:
@@ -139,6 +162,8 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None):
                     raise ValueError("Card repetido no plano: %s" % entry["card"])
                 cards.append(dict(tarefa=task, **({"entrou_depois": True} if entry.get("entrou_depois") else {})))
             item["cards"], item["fechado_em"] = cards, plan.get("fechado_em") or now()[:10]
+        if developer == "novo" and not item["desenvolvedor"]:  # só depois de todas as validações, para não sobrar número sem frente
+            item["desenvolvedor"] = agents.reference(agents.reserve(store, machine))
         _write(store, item)
     return item
 
@@ -189,11 +214,23 @@ def withdraw(tasks, name, ref):
         kept = [card for card in item["cards"] if card["tarefa"] != task["data"]["id"]]
         if len(kept) == len(item["cards"]):
             raise ValueError("%s não está no plano %s" % (_number(task["data"]), item["nome"]))
-        item["cards"] = kept
-        _write(store, item)
+        # O card primeiro: se a gravação dele for recusada, o plano continua inteiro.
         if _roles(store).get(task["data"]["coluna"]) not in CLOSED + ("entrada",):
             tasks.edit(task["data"]["id"], dict(coluna=tasks.first_column("entrada")),
                        append="Retirado do plano %s; voltou ao Backlog." % item["nome"])
+        item["cards"] = kept
+        _write(store, item)
+    return item
+
+
+def pause(store, name, paused):
+    """Pausa ou libera a fila do desenvolvedor."""
+    with store.lock():
+        item = find(store, name)
+        if not item["desenvolvedor"]:
+            raise ValueError("A frente %s não tem desenvolvedor, então não tem fila para pausar" % item["nome"])
+        item["pausada"] = paused
+        _write(store, item)
     return item
 
 
@@ -260,9 +297,63 @@ def without_plan(store, name):
             for data in sorted(found, key=lambda data: data.get("numero") or 0)]
 
 
+def next_cards(store):
+    """O próximo card de cada plano ativo, para pegar agora. É recomendação: o primeiro que ainda não começou, na ordem
+    do plano, sem espera nem dependência aberta. Entre os planos vale a prioridade calculada do card."""
+    tasks = store.list()
+    index, roles = tree.index_of(tasks), _roles(store)
+    paused = {item["id"] for item in listing(store) if item["pausada"]}
+    role = lambda ref: roles.get(index[ref].get("coluna")) if ref in index else None
+    def brief(data):
+        value, reason = tree.priority(data, index)
+        return dict({key: data[key] for key in ("id", "numero", "titulo") if data.get(key)},
+                    **(dict(prioridade=value, prioridade_motivo=reason) if value else {}))
+    found = []
+    for plan in board(store, tasks):
+        if plan["id"] in paused:
+            continue
+        cards = [index[card["id"]] for card in plan["cards"] if not card["espera"]]
+        ready = next((data for data in cards if role(data["id"]) in ("entrada", "pronto") and not data.get("aguardando")
+                      and all(role(ref) in (*CLOSED, None) for ref in data.get("dependencias") or [])), None)
+        if ready:
+            found.append(dict(plano=plan["nome"], card=brief(ready),
+                              andamento=[brief(data) for data in cards if role(data["id"]) == "ativo"]))
+    return sorted(found, key=lambda item: (item["card"].get("prioridade") or 9, item["plano"].casefold()))
+
+
+def delivered(store, days=7, today=None):
+    """Cards concluídos no período, separados em do plano e fora do plano, para a retrospectiva. Fora do plano não é erro."""
+    planned = {card["tarefa"] for item in listing(store) for card in item["cards"]}
+    done = finished(store, days, today)
+    inside = sum(identifier in planned for identifier in done)
+    return dict(dias=days, do_plano=inside, fora_do_plano=len(done) - inside)
+
+
 def _last(pattern, text):
     found = pattern.findall(text or "")
     return found[-1] if found else None
+
+
+def detail(store, identifier, stopped):
+    """Card com o que o próximo chat precisa: etapa, issue, branch, PR e o que falta."""
+    task = store.get(identifier)
+    data = task["data"]
+    names = {column["id"]: column["nome"] for column in store.columns()}
+    branch = (_last(_NOTE_BRANCH, task["body"])
+              or next((stop.get("branch") for stop in stopped.get(data["id"], {}).values()), None))
+    return {key: value for key, value in dict(
+        id=data["id"], numero=data.get("numero"), titulo=data["titulo"], etapa=names.get(data["coluna"]),
+        issue=data.get("issue"), branch=branch, pr=_last(_NOTE_PR, task["body"]),
+        falta=data.get("proximo_passo")).items() if value}
+
+
+def stop_warnings(data, stopped, machine=None):
+    """Código do card que não saiu do computador onde foi escrito."""
+    return ["%s tem %s no computador %s, na branch %s.%s" % (
+        _number(data), text, place, stop.get("branch") or "?",
+        " Só dá para continuar esse código por lá, ou depois do envio." if machine and place != agents._machine(machine) else
+        " Isso não passa para outro computador.")
+        for place, stop in stopped.get(data["id"], {}).items() if (text := _stop_text(stop))]
 
 
 def resume(store, name, machine=None):
@@ -290,23 +381,11 @@ def resume(store, name, machine=None):
     current = _current([dict(tarefa=card["id"]) for card in opened], index, roles)
     stopped = stops(store)
     if current:
-        task = store.get(current["tarefa"])
-        data = task["data"]
-        places = stopped.get(data["id"], {})
-        branch = _last(_NOTE_BRANCH, task["body"]) or next((stop.get("branch") for stop in places.values()), None)
-        result["atual"] = {key: value for key, value in dict(
-            id=data["id"], numero=data.get("numero"), titulo=data["titulo"], etapa=names.get(data["coluna"]),
-            issue=data.get("issue"), branch=branch, pr=_last(_NOTE_PR, task["body"]),
-            falta=data.get("proximo_passo")).items() if value}
-        result["proximo"] = next((line for line, card in zip(result["abertos"], opened) if card["id"] != data["id"]
+        result["atual"] = detail(store, current["tarefa"], stopped)
+        result["proximo"] = next((line for line, card in zip(result["abertos"], opened) if card["id"] != current["tarefa"]
                                   and not line.get("aguardando") and role(card["id"]) in ("entrada", "pronto", "ativo")), None)
     for card in opened:
-        for place, stop in stopped.get(card["id"], {}).items():
-            if text := _stop_text(stop):
-                result["avisos"].append("%s tem %s no computador %s, na branch %s.%s" % (
-                    _number(index[card["id"]]), text, place, stop.get("branch") or "?",
-                    " Só dá para continuar esse código por lá, ou depois do envio." if machine and place != agents._machine(machine) else
-                    " Isso não passa para outro computador."))
+        result["avisos"] += stop_warnings(index[card["id"]], stopped, machine)
     return result
 
 

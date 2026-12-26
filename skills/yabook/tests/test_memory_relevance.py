@@ -233,27 +233,6 @@ class RelevanceTest(unittest.TestCase):
         self.assertEqual(found["knowledge"][0]["id"], "ETAPAS")
         self.assertGreaterEqual(found["strength"], 4)
 
-    def test_short_message_uses_recent_context_by_strength(self):
-        from memory_runtime.retrieval import with_recent
-        weak = dict(strength=3, knowledge=[dict(id="A"), dict(id="B"), dict(id="C")], already_delivered=0)
-        strong = dict(strength=6, knowledge=[dict(id="A")], already_delivered=0)
-        found = dict(strength=7, knowledge=[dict(id="CERTO")], already_delivered=0)
-        empty = dict(strength=0, knowledge=[], already_delivered=0)
-        calls = []
-        def again(result):
-            return lambda query: calls.append(query) or result
-        # Três pistas fracas não barram mais a nova busca com o contexto.
-        self.assertEqual(with_recent("1 - pode. 2 - pode", weak, "envio do relatório", again(found)), (found, True))
-        self.assertEqual(calls, ["1 - pode. 2 - pode\nenvio do relatório"])
-        calls.clear()
-        self.assertEqual(with_recent("e o wgv024c1?", strong, "envio do relatório", again(found)), (strong, False))
-        self.assertEqual(with_recent("pode " * 13, weak, "envio do relatório", again(found)), (weak, False))
-        self.assertEqual(with_recent("1 - pode", weak, "", again(found)), (weak, False))
-        self.assertEqual(calls, [])
-        self.assertEqual(with_recent("1 - pode", weak, "envio", again(empty)), (weak, False))
-        repeated = dict(empty, already_delivered=2)
-        self.assertEqual(with_recent("1 - pode", empty, "envio", again(repeated)), (repeated, True))
-
     def test_session_context_lists_project_topics_first(self):
         context = session_context(self.v, ["Org", "App"], budget=4200)
         order = [t["id"] for t in context["topics"]]

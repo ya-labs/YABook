@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks
-from tasks_runtime import editing
+from tasks_runtime import editing, issueflow
 from tasks_runtime.commands import Tasks
 from tasks_runtime.description import description_issues, description_model
 from tasks_runtime.store import TaskStore, fmt, scaffold
@@ -137,6 +137,43 @@ class DescriptionTest(unittest.TestCase):
                     data = self.store.get(item["id"])["data"]
                     self.assertNotIn("aguardando", data)
                     self.assertNotIn("aguardando_desde", data)
+
+
+class FreeTextTest(unittest.TestCase):
+    """Issue e PR em texto livre viram card e relatório sem texto genérico nem perda do original (#931)."""
+
+    def report(self, body):
+        return issueflow._report_from_pr(dict(number=7, url="https://x/7", title="Título", body=body))
+
+    def test_first_paragraph_becomes_the_summary(self):
+        body = "Trocar Salvar por Gravar, porque confunde.\n\nFica fora: outras telas.\n\n- Pronto quando o botão mudar."
+        self.assertEqual(issueflow.issue_description(body.replace("\n", "\r\n"), "Título"), "## Resumo rápido\n\n" + body)
+        self.assertEqual(self.report(body), "## Resumo rápido\n\n" + body + "\n\nPR integrado — [PR #7](https://x/7)")
+
+    def test_summary_skips_headings_lists_code_and_links_between_issues(self):
+        cases = {"## Motivo\n\nO botão confunde.\n\n- Item": "O botão confunde.",
+                 "## Motivo\nO botão confunde.": "O botão confunde.",
+                 "YABook-Tasks-Pai: @3\n\nCloses #9\n\n- Item\n\nO botão confunde.": "O botão confunde.",
+                 "```\ncódigo\n\nainda código\n```\n\nO botão confunde.": "O botão confunde.",
+                 "<!--\nDescreva aqui.\n\nApague isto.\n-->\n\nO botão confunde.": "O botão confunde.",
+                 "- Item\n\n<details>\n<summary>Log</summary>\n\nsaída\n</details>\n\nO botão confunde.": "O botão confunde.",
+                 "Closes #9, closes #10\n\nO botão confunde.": "O botão confunde.",
+                 "Closes https://github.com/o/r/issues/9\nO botão confunde.": "O botão confunde.",
+                 "- Só lista": "Título", "": "Título"}
+        for body, summary in cases.items():
+            with self.subTest(body=body):
+                self.assertEqual(issueflow.issue_description(body, "Título"),
+                                 ("## Resumo rápido\n\n" + summary + "\n\n" + body).strip())
+
+    def test_sections_from_the_previous_format_are_kept(self):
+        body = ("## Resumo rápido\n\n- Objetivo: medir.\n\n## Observações\n\n<details>\n<summary>Log</summary>\n\nsaída\n</details>\n\n"
+                "<details>\n<summary>Informações para IA</summary>\n\n- **Riscos:** nenhum.\n</details>")
+        description = issueflow.issue_description(body, "Título")
+        self.assertTrue(description.startswith("## Resumo rápido\n\n- **Tarefa** — medir."))
+        self.assertTrue(description.endswith("## Informações para IA\n\n- **Riscos** — nenhum."))
+        self.assertEqual(description.count("</details>"), 1)  # outro bloco recolhido continua fechado
+        self.assertEqual(self.report(body).count("## Resumo rápido"), 1)
+        self.assertEqual(issueflow.issue_description(description_model(), "Título"), description_model())
 
 
 class ModelCommandTest(unittest.TestCase):

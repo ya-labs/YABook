@@ -170,6 +170,18 @@ class BatchTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             home.plan(dict(itens=[new_item("tarefa", "x", complemento="y")]))
 
+    def test_invalid_issue_in_the_second_item_creates_nothing(self):
+        batch = dict(itens=[new_item("tarefa", "Um"), new_item("tarefa", "Dois", issue="sem-numero")])
+        with self.assertRaisesRegex(ValueError, "Issue inválida"):
+            self.capture.apply(batch)
+        self.assertEqual(self.ids(), [])
+
+    def test_task_number_is_recorded_as_the_task_id(self):
+        target = Tasks(self.store, self.cfg).add("tarefa", "Alvo")["id"]
+        plan = self.capture.plan(dict(perguntas=[dict(texto="Qual layout?", sobre="@1")], ativa="@1",
+                                      horas=[dict(tarefa="@1", data="2026-12-01", horas=2)]))
+        self.assertEqual((plan["perguntas"][0]["sobre"], plan["ativa"], plan["horas"][0]["tarefa"]), (target,) * 3)
+
     def test_stale_plan_is_refused(self):
         plan = self.capture.plan(conversation())
         Tasks(self.store, self.cfg).add("demanda", "Criada em paralelo", demanda="1001")
@@ -207,6 +219,11 @@ class CaptureCliTest(unittest.TestCase):
         self.assertFalse(list((self.root / "tarefas").glob("*.md")))
         code, done = self.cli("manual", "capture", "--input", str(self.batch), "--apply", "--approval-hash", plan["approval_hash"])
         self.assertEqual((code, done["criadas"], done["ativa"]), (0, ["tarefa-nova"], "tarefa-nova"))
+
+    def test_batch_file_with_bom_is_accepted(self):
+        self.batch.write_text(self.batch.read_text(encoding="utf-8"), encoding="utf-8-sig")
+        code, plan = self.cli("automatic", "capture", "--input", str(self.batch))
+        self.assertEqual(code, 0, plan)
 
     def test_automatic_policy_applies_directly(self):
         code, done = self.cli("automatic", "capture", "--input", str(self.batch), "--apply")

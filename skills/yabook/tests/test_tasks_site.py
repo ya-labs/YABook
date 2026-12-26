@@ -31,6 +31,24 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
                                 check=True, capture_output=True, text=True, encoding="utf-8")
         return json.loads(result.stdout)
 
+    def test_routines_show_today_the_week_what_is_off_and_what_waits_for_the_person(self):
+        text = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            app.estado = { hoje: "2026-12-24", tarefas: [] };
+            const base = { vezes: 0, geraram: 0, historico: [], quem_nome: "Agente sozinho", onde: "", nota: "", proxima: null, atrasada: null, contador: null };
+            const vez = { id: "vez-1", data: "2026-12-24 07:00", resultado: "Duas ideias", pendente: "Ler o resto", decisao: "Testar a busca?", tarefas: [{ id: "t", numero: 7, titulo: "Busca" }],
+                          confidencial: true, disponivel: false, nesta_maquina: false, maquina: "trabalho", documento: "" };
+            const rotinas = [{ ...base, id: "a", nome: "Descobertas", quando: "todo-dia 07:00", situacao: "ativa" },
+              { ...base, id: "b", nome: "Revisão", quando: "entregas", situacao: "ativa", contador: { entregas: 38, dias: 10, minimo_entregas: 50, minimo_dias: 3, pronta: false } },
+              { ...base, id: "c", nome: "Estudos", quando: "seg 22:30-06:30", situacao: "desligada" }, { ...base, id: "d", nome: "Resumo", quando: "", situacao: "proposta" }];
+            const dias = [21, 22, 23, 24, 25, 26, 27].map((dia) => ({ data: `2026-12-${dia}`, itens: dia === 23 ? [{ rotina: "a", estado: "falhou", hora: "07:00", vez }] : dia === 25 ? [{ rotina: "a", estado: "vai", hora: "07:00", vez: null }] : [] }));
+            words(weekRoutines({ hoje: "2026-12-24", itens_hoje: [{ rotina: "a", estado: "rodou", hora: "07:00", vez }], dias, rotinas, decisoes: [{ rotina: "a", vez }] }, "2026-12-24"));
+        """, [])
+        for expected in ("Precisa de você (1)", "Testar a busca?", "Hoje, quinta, 24/12", "Duas ideias", "Ficou pendente: Ler o resto", "@7", "Original confidencial em outra máquina: trabalho",
+                         "Falhou", "Vai rodar", "Nada roda", "38 de 50 entregas. Falta: 12 entrega(s)", "Falta ligar (1)", "Segunda, das 22h30 às 6h30", "Só proposta (1)", "horário a definir"):
+            self.assertIn(expected, text)
+
     def test_nested_epic_ancestry_and_story_progress(self):
         tasks = [
             dict(id="raiz", nivel="epico", tipo="projeto"),
@@ -49,6 +67,30 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         self.assertEqual(result[:2], ["filho", ["filho", "raiz"]])
         self.assertEqual(result[2], "1 de 1 tarefas concluídas")
 
+    def test_week_shows_the_limit_the_old_reading_and_the_deadlines_without_charging(self):
+        text = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            const at = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
+            app.estado = { hoje: "2026-12-24", tarefas: [{ id: "a", numero: 3, titulo: "Entregar", prazo: "2026-12-24", papel: "pronto" },
+                { id: "b", numero: 4, titulo: "Entregue", prazo: "2026-12-24", papel: "concluido" }] };
+            const uso = [{ conta: "claude", nome: "Claude pessoal", limite: 35.4 }];
+            const janela = (lido, renova) => ({ estado: "atual", usado: 28, resta: 72, lido: at(lido), renova: at(renova) });
+            const conta = { ...janela(-180, 3000), conta: "claude", nome: "Claude pessoal", desenvolver: 75, maximo: 90, meta: uso[0], curta: janela(-2, 60) };
+            const vencida = { ...conta, curta: janela(-180, -1) };
+            words(weekLimits({ hoje: "2026-12-24", inicio: "2026-12-24", contas: [conta], concluidos: { dias: 7, do_plano: 2, fora_do_plano: 1 },
+                pegar: [{ plano: "+Tasks", card: { id: "c", numero: 9, titulo: "Próximo" }, andamento: [] }],
+                dias: [{ data: "2026-12-24", uso, lembretes: [{ texto: "Reunião", hora: "09:30" }] }] }, "2026-12-24"))
+              + "|" + words(limitCard(vencida));
+        """, [])
+        text, expired = text.split("|")
+        for expected in ("28%", "até 35%", "leitura antiga, de ", "lido às ", "@9 Próximo", "9h30 ", "Prazo: @3 Entregar", "2 do plano e 1 fora"):
+            self.assertIn(expected, text)
+        for word in ("@4", "atrasad", "Não feito", "A fechar"):
+            self.assertNotIn(word, text)
+        self.assertEqual(expired.count("28%"), 1)  # as 5 horas renovaram: o percentual anterior some
+        self.assertIn("Sem leitura nova", expired)
+
     def test_shortcuts_explain_icons_used_by_the_site(self):
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
@@ -62,7 +104,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             const missing = Object.entries(ICONS)
               .filter(([, drawing]) => !drawn.some(svg => svg.includes(drawing)))
               .map(([name]) => name);
-            [missing, ["Pessoal", "Tamanho", "Anexos", "Links", "Épico", "Código do chamado", "Código do projeto"]
+            [missing, ["Pessoal", "Tamanho", "Documentos ou anexos", "Links", "Épico", "Código do chamado", "Código do projeto"]
               .every(label => nodes.includes(label))]
         """, [])
         self.assertEqual(result, [[], True])
@@ -77,6 +119,63 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               {"tipo": "tarefa", "maquina": "casa"},
               {"tipo": "pergunta", "maquina": "outra"}])
         self.assertEqual(result, [["casa", "trabalho"], "casa", ""])
+
+    def test_queue_buttons_requests_and_board_filter(self):
+        result = self.evaluate("""
+            const jobs = [["a", "rodando", "@7"], ["b", "parado"], ["c", "agendado", "card-c"], ["d", "agendado"], ["e", "segurado"], ["f", "falhou"]]
+              .map(([id, situacao, card]) => ({id, situacao, card}));
+            app.fila = {data: {programa: "ligado", trabalhos: jobs}};
+            const request = (situacao, extra) => ({acao: "parar", situacao, ...extra});
+            [jobs.map(job => queueActions(job, jobs)),
+             ["*", "rodando", "agendado", "falhou", ""].map(value => tasks.filter(t => inQueueFilter(t, value)).map(t => t.id)),
+             [queueRequestText(request("enviado"), "ligado"), queueRequestText(request("enviado"), "desligado"),
+              queueRequestText(request("recebido"), "ligado"), queueRequestText(request("recusado", {detalhe: "já terminou"}), "ligado")],
+             [request("enviado"), request("recebido"), request("cumprido"), request("recusado"), null].map(queueWaiting),
+             ["desligado", "sem sinal", "ligado"].map(programa => queueProgramText({programa, modo: "ligada", gravada: null}))]
+        """, [dict(id="card-a", numero=7), dict(id="card-c", numero=8), dict(id="fora", numero=9)])
+        self.assertEqual(result[0], [["parar"], ["continuar"], ["rodar agora", "segurar"], ["rodar agora", "subir", "segurar"], ["soltar"], []])
+        self.assertEqual(result[1], [["card-a", "card-c"], ["card-a"], ["card-c"], [], ["card-a", "card-c", "fora"]])
+        self.assertEqual(result[2], ["Parar: enviado, o programa ainda não leu", "Parar: enviado, mas o programa está desligado e só lê quando voltar",
+                                     "Parar: recebido, ainda não cumprido", "Parar: recusado: já terminou"])
+        self.assertEqual(result[3], [True, True, False, False, False])
+        self.assertTrue(result[4][0].startswith("Programa desligado"))
+        self.assertTrue(result[4][1].startswith("Sem sinal"))
+        self.assertEqual(result[4][2], "Ligada")
+
+    def test_queue_shows_who_works_now_and_how_many_fit(self):
+        text = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            const agent = (extra) => ({etapa: null, minutos: 5, sinal_min: 0, origem: "fila", fila: "antiga", ...extra});
+            const agora = (absent) => ({ligado: true, cabem: 4, conta: "a conta", memoria_livre_gb: 4.2, filas: [], uso: {five_hour: {pct: 61}, seven_day: {pct: null}},
+              agentes: [agent({titulo: "Da tela", trabalho: "a", na_tela: !absent}), agent({titulo: "De outra fila", trabalho: "a", minutos: 65}),
+                        agent({titulo: "Conversa", origem: "claude"})]});
+            const draw = (value, absent) => words(drawWorking({trabalhos: absent ? [] : [{id: "a"}], agora: {...agora(absent), ...value}}, absent));
+            [draw({}, false), draw({cabem: null}, true), draw({ligado: false}, false), draw({erro: "motivo"}, false)]
+        """, [])
+        for part in ("Trabalhando agora 3", "Ainda cabem 4 a conta", "4,2 GB", "De outra fila", "há 1 h 05 · fila antiga", "Claude"):
+            self.assertIn(part, text[0])
+        self.assertNotIn("Da tela", text[0])  # já aparece em Rodando, com os botões
+        self.assertNotIn("Limite de 5 horas", text[0])
+        for part in ("Não sei", "Da tela", "Limite de 5 horas 61%"):
+            self.assertIn(part, text[1])
+        self.assertEqual(text[2], "")
+        self.assertIn("motivo", text[3])
+
+    def test_queue_button_accepts_a_click_after_a_later_request_for_the_whole_queue(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            pill = () => null;
+            const job = {id: "a", situacao: "rodando"}, stop = {acao: "parar", trabalho: "a", situacao: "enviado"};
+            const on = situacao => ({acao: "ligar", situacao});
+            const disabled = pedidos => {
+              const nodes = [queueRow(job, {programa: "ligado", trabalhos: [job], pedidos})];
+              for (const node of nodes) if (Array.isArray(node)) nodes.push(...node); else if (node?.children) nodes.push(...node.children);
+              return nodes.find(node => node?.tag === "button").attrs["aria-disabled"];
+            };
+            [[stop], [on("enviado"), stop], [stop, on("enviado")], [stop, on("cumprido")]].map(disabled)
+        """, [])
+        self.assertEqual(result, ["true", "true", None, "true"])
 
     def test_only_calls_filters_the_board_by_own_demand(self):
         tasks = [
@@ -155,6 +254,28 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             ["epico", "filha", "historia", "neta"],
         ])
 
+    def test_issue_number_search_matches_the_whole_number(self):
+        tasks = [
+            dict(id="a", numero=1, titulo="Sem citar", issue=["dono/repo#92"]),
+            dict(id="b", numero=92, titulo="Cita #92 no título", pai="a", issue=["dono/repo#920"]),
+            dict(id="c", numero=3, titulo="Outro repositório", issue=["dono/repo#7", "outro/projeto#92"]),
+            dict(id="d", numero=4, titulo="Gitea", issue=["https://git.exemplo.com/dono/repo/issues/92"]),
+            dict(id="e", numero=5, titulo="Sem issue"),
+            dict(id="f", numero=6, titulo="Gitea maior", issue=["https://git.exemplo.com/dono/repo/issues/926"]),
+        ]
+        actual = self.evaluate("""
+            const found = {};
+            for (const search of ["#92", " #92 ", "#920", "#9", "@92", "@1", "título", "repo#92"]) {
+              app.busca = search;
+              found[search] = [filtered(tasks), boardSearch(tasks)].map(list => list.map(t => t.id).join(""));
+            }
+            found
+        """, tasks)
+        self.assertEqual(actual, {
+            "#92": ["acd", "acd"], " #92 ": ["acd", "acd"], "#920": ["b", "b"], "#9": ["", ""],
+            "@92": ["b", "b"], "@1": ["a", "ab"], "título": ["b", "b"], "repo#92": ["ab", "ab"],
+        })
+
     def test_board_card_links_issue_and_toggles_code_filters(self):
         actual = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, ...attrs, children,
@@ -194,6 +315,55 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             repoFilter="dono/repo", repoPressedAfter="true", repoCleared="",
             search="@7", numberPressedAfter="true", searchCleared="",
         ))
+
+    def test_waiting_cards_stay_in_a_closed_group_at_the_end_of_the_backlog(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({tag, attrs, children});
+            globalThis.matchMedia = () => ({matches: false});
+            globalThis.localStorage = { getItem: () => null };
+            render = () => {};
+            card = task => "@" + task.id;
+            const words = node => Array.isArray(node) ? node.map(words).flat() : node?.children ? words(node.children) : node ? [node] : [];
+            const find = (node, name) => Array.isArray(node) ? node.map(n => find(n, name)).find(Boolean)
+              : node?.attrs?.class === name ? node : node?.children ? find(node.children, name) : null;
+            const colunas = [["backlog", "entrada"], ["pronto", "pronto"], ["andamento", "ativo"]].map(([id, papel]) => ({id, nome: id, papel}));
+            const draw = list => VIEWS.quadro.render({colunas, tarefas: list.map(t => ({...t, titulo: t.id,
+              papel: colunas.find(c => c.id === t.coluna).papel}))});
+            const columns = node => node.children[0].map(c => words(c));
+            const closed = draw(tasks);
+            find(closed, "grupo-espera-titulo").attrs.onclick();
+            const open = draw(tasks);
+            [columns(closed), columns(open), columns(draw(tasks.map(t => ({...t, aguardando: null}))))]
+        """, [dict(id="ideia", coluna="backlog"), dict(id="b", coluna="backlog", aguardando="QA"),
+              dict(id="p", coluna="pronto", aguardando="cliente"), dict(id="livre", coluna="pronto"),
+              dict(id="a", coluna="andamento", aguardando="QA")])
+        closed, opened, free = result
+        self.assertEqual(closed[0], ["backlog", "3", "@ideia", "▸", "Em espera", "2"])
+        self.assertEqual(closed[1:], [["pronto", "1", "@livre"], ["andamento", "1", "@a"]])
+        self.assertEqual(opened[0], ["backlog", "3", "@ideia", "▾", "Em espera", "2",
+                                     "Aguardando: QA", "@b", "Aguardando: cliente", "@p"])
+        self.assertEqual([column[1] for column in free], ["2", "2", "1"])
+
+    def test_dropping_a_waiting_card_on_its_own_column_keeps_the_order(self):
+        result = self.evaluate("""
+            globalThis.localStorage = { getItem: key => key === "yabook.quadro.ordem" ? "manual" : null };
+            render = persistDraft = clearDrop = announce = () => {};
+            const colunas = [{id: "backlog", papel: "entrada"}, {id: "pronto", papel: "pronto"}];
+            app.estado = {colunas, tarefas: tasks};
+            const drop = (id, coluna) => {
+              app.rascunho = {tarefas: {}};
+              const cards = tasks.filter(t => t.coluna === coluna && !inWaitingGroup(t, colunas));
+              const nodes = cards.map((t, i) => ({dataset: {id: t.id}, closest: () => null,
+                getBoundingClientRect: () => ({top: i * 10, height: 10})}));
+              dropCard({preventDefault() {}, clientY: 999, dataTransfer: {getData: () => id},
+                currentTarget: {querySelectorAll: () => nodes}}, coluna, cards);
+              return app.rascunho.tarefas[id]?.campos || null;
+            };
+            [drop("espera", "backlog"), drop("ideia", "backlog"), drop("espera", "pronto")]
+        """, [dict(id="espera", coluna="backlog", papel="entrada", aguardando="QA", ordem=1),
+              dict(id="ideia", coluna="backlog", papel="entrada", ordem=2),
+              dict(id="outra", coluna="backlog", papel="entrada", ordem=3)])
+        self.assertEqual(result, [None, dict(ordem=4), dict(coluna="pronto")])
 
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
         result = self.evaluate("""
@@ -235,10 +405,66 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
                          [["nova", "espera"], ["pergunta", "espera"], ["turno", "trabalhando"], ["terceiro", "terceiro"], ["limite", "terceiro"], ["lida", "lida"]])
         self.assertEqual(self.evaluate("['trabalho', 'pessoal', 'tudo'].map(s => chatsIn(tasks, s).length)", chats), [3, 3, 6])
 
-    def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
-        self.assertEqual(self.evaluate("ORDER", []),
-                         ["quadro", "agentes", "conversas", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas", "materiais"])
-        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None])
+    MENU = """
+        const menuSaved = {};
+        globalThis.localStorage = { getItem: key => menuSaved[key] ?? null, setItem(key, value) { menuSaved[key] = value; } };
+        globalThis.location = { hash: "" };
+        h = (tag, attrs, ...children) => ({ tag, attrs, ...attrs, children: children.flat(), hidden: false,
+          setAttribute(key, value) { this[key] = value; }, removeAttribute(key) { delete this[key]; },
+          append(...nodes) { this.children = this.children.filter(n => !nodes.includes(n)).concat(nodes); },
+          querySelector() { return this.children.find(n => n?.class === "contador"); }, scrollIntoView() {}, focus() {} });
+        fill = (node, ...children) => { node.children = children.flat(); };
+        icon = () => null;
+        document.getElementById = () => ({});
+        Object.assign(app.estado, { perguntas: [1, 2], prazos: [1, 2, 3], eventos_pendentes: 4 });
+        const menuShown = () => { renderTabs(); return Object.keys(app.menu.buttons).filter(n => !app.menu.buttons[n].hidden); };
+    """
+
+    def test_menu_starts_with_the_daily_views_and_sums_hidden_warnings(self):
+        result = self.evaluate(self.MENU + """
+            const first = [menuShown(), app.menu.sum.textContent, app.menu.toggle["aria-expanded"]];
+            location.hash = "#prazos";
+            const current = [menuShown(), app.menu.sum.textContent, app.menu.buttons.prazos["aria-current"]];
+            app.menu.toggle.onclick();
+            [first, current, [menuShown().length, app.menu.sum.hidden]]
+        """, [])
+        pinned = ["quadro", "semana", "conversas", "ficha"]
+        self.assertEqual(result, [[pinned, 9, "false"], [[*pinned, "prazos"], 6, "page"], [12, True]])
+
+    def test_menu_arrows_only_visit_visible_views(self):
+        self.assertEqual(self.evaluate(self.MENU + """
+            menuShown();
+            const press = (name, key) => { app.menu.buttons[name].onkeydown({ key, preventDefault() {} }); return location.hash; };
+            [press("ficha", "ArrowDown"), press("quadro", "ArrowUp"), press("quadro", "End"), press("ficha", "Home")]
+        """, []), ["quadro", "ficha", "ficha", "quadro"])
+
+    def test_organizer_hands_focus_to_the_menu_button_before_opening(self):
+        self.assertEqual(self.evaluate(self.MENU + """
+            menuShown();
+            const steps = [], node = id => ({ classList: { toggle() {} }, setAttribute() {}, focus() { steps.push("foco " + id); } });
+            document.getElementById = node;
+            document.querySelector = node;
+            showMenuOrganizer = () => steps.push("painel");
+            app.menu.organize.onclick();
+            steps
+        """, []), ["foco menu-visoes", "painel"])
+
+    def test_pinned_views_are_kept_and_lead_the_shortcuts(self):
+        result = self.evaluate(self.MENU + """
+            const menuRead = value => { menuSaved["yabook.menu.fixas"] = value; return pinnedViews(); };
+            const broken = [menuRead("{"), menuRead('"quadro"')], empty = menuRead("[]"), unknown = menuRead('["perguntas", "sumiu", "perguntas"]');
+            const visible = menuShown();
+            [broken, empty, unknown, visible, menuOrder().slice(0, 3), app.menu.buttons.perguntas["aria-keyshortcuts"],
+             app.menu.sum.textContent, app.menu.pinned.children.map(n => n["data-view"])]
+        """, [])
+        default = ["quadro", "semana", "conversas", "ficha"]
+        self.assertEqual(result, [[default, default], [], ["perguntas"], ["quadro", "perguntas"],
+                                  ["perguntas", "quadro", "semana"], "Alt+1", 7, ["perguntas"]])
+
+    def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
+        self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
+                         [["quadro", "semana", "conversas", "ficha", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "materiais", "fila"], []])
+        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None, None])
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
@@ -969,6 +1195,140 @@ vm.runInContext(`app.anexosRascunho = {t1: {revision: "r1", items: [{nome: "novo
             dict(acao="editar", id="c", base64="b2k="), dict(acao="editar", id="d", nome="x.csv", base64="MTsy"),
             dict(nome="novo.txt", local=False, base64="bm92bw==")])
         self.assertEqual(actual["bytes"], 9)
+
+    DRAFT_PAGE = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+class Element {
+  constructor(tag, text = "") { this.tag = tag; this.text = text; this.childNodes = []; this.events = {}; this.style = {}; this.files = []; this.validity = {};
+    this.classList = {add(){}, remove(){}, toggle(){}, contains(){return false;}}; }
+  setAttribute(k, v) { this[k] = v; }
+  addEventListener(k, v) { this.events[k] = v; }
+  append(...n) { this.childNodes.push(...n); }
+  replaceChildren(...n) { this.childNodes = n.flat(); }
+  querySelector() { return null; }
+  get elements() { return Object.fromEntries(flatten(this).filter(n => n.name).map(n => [n.name, n])); }
+  focus() {}
+  contains() { return false; }
+  get textContent() { return this.text + this.childNodes.map(n => n.textContent).join(""); }
+  set textContent(t) { this.text = t; this.childNodes = []; }
+  // Como no navegador: o <textarea> devolve o texto com LF e o <select>, a opção marcada.
+  get value() { return this.tag === "textarea" ? (this.typed ?? this.textContent).replace(/\r\n?/g, "\n")
+    : this.typed ?? (this.tag === "select" ? (this.childNodes.find(n => "selected" in n) || this.childNodes[0])?.value : "") ?? ""; }
+  set value(v) { this.typed = v; }
+}
+const flatten = n => [n, ...n.childNodes.flatMap(flatten)];
+class FormData {
+  constructor(form) { this.fields = flatten(form).filter(n => n.name && !("multiple" in n)).map(n => [n.name, n.value]); }
+  entries() { return this.fields; }
+  getAll() { return []; }
+}
+const panel = new Element("aside");
+const ctx = vm.createContext({Node: Element, FormData, Blob, URL, TextDecoder, console, setTimeout(){}, clearTimeout(){}, requestAnimationFrame(){},
+  localStorage: {getItem(){return null;}, setItem(){}}, window: {addEventListener(){}},
+  document: {querySelector(){return {content: "token"};}, addEventListener(){}, createElement: t => new Element(t),
+    createTextNode: t => new Element("#text", t), getElementById: () => panel}});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+vm.runInContext("app.rascunho = emptyDraft(); app.editando = true; announce = render = renderToolbar = closePanel = () => {};", ctx);
+const submit = form => form.events.submit({preventDefault(){}, target: form});
+const inputs = (form, tag) => flatten(form).filter(n => n.tag === tag);
+"""
+
+    def draft_page(self, script):
+        result = subprocess.run(["node", "-e", self.DRAFT_PAGE + script, str(SITE)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_draft_never_sends_the_text_from_before_with_the_new_revision(self):
+        """O agente editou o card com o modo Editar aberto: o texto antigo com a revisão nova apagaria a edição sem conflito."""
+        sent = self.draft_page(r"""
+const card = {id: "t1", tipo: "tarefa", titulo: "Card", coluna: "andamento", papel: "ativo"};
+const antes = {...card, descricao: "Original", revision: "r1"};
+ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do agente"}, data: {...card, descricao: "Texto do agente"}};
+(async () => {
+  const sent = [];
+  for (const [title, fill] of [["Adicionar ao rascunho", ["https://exemplo.com/guia"]], ["Aplicar anotação ao rascunho", ["Nota", "Texto"]]]) {
+    ctx.antes = {...antes};
+    vm.runInContext(`app.rascunho = emptyDraft(); api = async () => detail;
+      app.estado = {hoje: "2026-12-23", rotulos: {}, colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}], tarefas: [antes]};`, ctx);
+    await vm.runInContext("openTask('t1')", ctx);
+    const forms = flatten(panel).filter(n => n.tag === "form");
+    const material = forms.find(n => n.textContent.includes(title) && (fill.length > 1 || n.textContent.includes("Endereço do link")));
+    [...inputs(material, "input"), ...inputs(material, "textarea")].slice(0, fill.length).forEach((n, i) => { n.value = fill[i]; });
+    submit(material);
+    const edit = forms.find(n => n.textContent.includes("Acrescentar ao registro"));
+    const text = inputs(edit, "textarea").find(n => n.name === "descricao");
+    text.value += " e a minha linha";
+    submit(edit);
+    const [change] = await vm.runInContext("draftChanges(app.rascunho, {})", ctx);
+    sent.push([change.revision, change.campos.descricao]);
+  }
+  process.stdout.write(JSON.stringify(sent));
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual(len(sent), 2)
+        for change in sent:
+            self.assertIn(change, [["r1", "Original e a minha linha"], ["r2", "Texto do agente e a minha linha"]])
+
+    def test_card_changed_while_the_panel_was_open_is_read_again_or_conflicts(self):
+        """O quadro se atualiza sozinho, e o painel aberto não: a lista antiga não pode sair com a revisão nova."""
+        reread, during = self.draft_page(r"""
+const card = {id: "t1", tipo: "tarefa", titulo: "Card", coluna: "andamento", papel: "ativo"};
+const version = (revision, links) => ({revision, body: "", resumo: {...card, revision}, data: {...card, links}});
+const state = revision => ({hoje: "2026-12-23", rotulos: {}, colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}], tarefas: [{...card, revision}]});
+const old = ["https://exemplo.com/a"], fresh = [...old, "https://exemplo.com/agente"];
+const addLink = async () => {
+  const form = flatten(panel).filter(n => n.tag === "form").find(n => n.textContent.includes("Endereço do link") && n.textContent.includes("Adicionar ao rascunho"));
+  inputs(form, "input")[0].value = "https://exemplo.com/pessoa";
+  submit(form);
+  const [change] = await vm.runInContext("draftChanges(app.rascunho, {})", ctx);
+  return [change.revision, change.campos.links.length];
+};
+(async () => {
+  ctx.state = state; ctx.served = version("r1", old);
+  vm.runInContext("app.rascunho = emptyDraft(); app.editando = false; api = async () => structuredClone(served); app.estado = state('r1'); startEditing = () => { app.editando = true; };", Object.assign(ctx, {structuredClone}));
+  await vm.runInContext("openTask('t1')", ctx);
+  ctx.served = version("r2", fresh);
+  vm.runInContext("app.estado = state('r2')", ctx);
+  flatten(panel).find(n => n.tag === "button" && n.textContent.trim() === "Editar").events.click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const reread = await addLink();
+  ctx.served = version("r2", fresh);
+  vm.runInContext("app.rascunho = emptyDraft()", ctx);
+  await vm.runInContext("openTask('t1')", ctx);
+  vm.runInContext("app.estado = state('r3')", ctx);
+  process.stdout.write(JSON.stringify([reread, await addLink()]));
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual(reread, ["r2", 3])
+        self.assertEqual(during[0], "r2")
+
+    def test_renaming_or_replacing_a_crlf_attachment_does_not_rewrite_its_text(self):
+        renamed, error, replaced = self.draft_page(r"""
+ctx.saved = new Blob(["\ufeffnome;valor\r\nação;1\r\n"]);
+ctx.detail = {revision: "r1", data: {id: "t1", anexos: [{id: "a", nome: "dados.csv", local: false, tamanho: 26}]}};
+vm.runInContext("app.estado = {hoje: '2026-12-23'}; fetchAttachment = async () => saved;", ctx);
+(async () => {
+  const open = async () => {
+    vm.runInContext("app.anexosRascunho = {}", ctx);
+    const nodes = flatten({childNodes: vm.runInContext("taskMaterials(detail, true)", ctx)});
+    const box = nodes.find(n => n.tag === "details" && n.textContent.includes("Substituir arquivo"));
+    box.open = true;
+    box.events.toggle();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return flatten(box).find(n => n.tag === "form");
+  };
+  const edit = () => vm.runInContext("app.anexosRascunho.t1?.edits.a", ctx);
+  let form = await open();
+  inputs(form, "input")[0].value = "novo.csv";
+  submit(form);
+  const renamed = Object.keys(edit());
+  form = await open();
+  inputs(form, "input")[1].files = [new Blob(["novo"])];
+  submit(form);
+  process.stdout.write(JSON.stringify([renamed, flatten(form).find(n => n.role === "status").textContent, edit()?.file?.size ?? null]));
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual((renamed, error, replaced), (["nome"], "", 4))
 
     def test_same_date_only_shows_parent(self):
         self.assertEqual(self.deadlines(self.task("epico", "2026-12-18"),

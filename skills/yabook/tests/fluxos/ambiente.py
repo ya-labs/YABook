@@ -226,19 +226,40 @@ class Ambiente:
 
 
 class Resposta:
-    def __init__(self, output):
+    def __init__(self, output, records=()):
+        self.records = records
         hook = output.get("hookSpecificOutput") or {}
         self.text, self.title, self.output = hook.get("additionalContext", ""), hook.get("sessionTitle", ""), output
 
     def memoria(self):
-        """Registros entregues neste texto; JSON cortado no meio não passa."""
-        found = {}
+        """Registros entregues neste texto; memória cortada no meio não passa."""
+        found = self._abertura()
         for mark in ("Memória: ", "Pistas de memória para esta tarefa (confirmar condições e fontes atuais): "):
             for match in re.finditer(r"(?m)^" + re.escape(mark), self.text):
                 data, _ = json.JSONDecoder().raw_decode(self.text, match.end())
                 for section, items in data.items():
                     if isinstance(items, list) and section != "scope":
                         found.update({item["id"]: dict(item, secao=section) for item in items})
+        return found
+
+    def _abertura(self):
+        """Início da conversa: linhas só com título e conteúdo; o id vem da base falsa, pelo título."""
+        start = re.search(r"(?m)^Memória(?: de .*)?:$", self.text)
+        if not start:
+            return {}
+        end = self.text.find("\nUse index", start.end())
+        if end < 0:
+            raise ValueError("memória do início sem o aviso final")
+        sections = {"Preferências permanentes:": "preferences", "Perfil:": "profile", "Assuntos:": "topics"}
+        found, section = {}, None
+        for line in self.text[start.end():end].splitlines():
+            section = sections.get(line, section)
+            for item in self.records:
+                if line.startswith("- %s: " % item["title"]):
+                    found[item["id"]] = dict(id=item["id"], title=item["title"], secao=section,
+                                             content=line[len(item["title"]) + 4:])
+                elif "só o título" in line.casefold() and item["title"] in line.partition(": ")[2].split("; "):
+                    found[item["id"]] = dict(id=item["id"], title=item["title"], secao="index")
         return found
 
 
@@ -259,13 +280,17 @@ class Conversa:
         self.hooks = {}
         for name in dict.fromkeys(["hooks/hooks.json", *([extra] if isinstance(extra, str) else extra)]):
             for event, groups in json.loads((self.env.plugin / name).read_text(encoding="utf-8"))["hooks"].items():
-                self.hooks.setdefault(event, []).extend(hook for group in groups for hook in group["hooks"])
+                self.hooks.setdefault(event, []).extend((group.get("matcher"), hook) for group in groups
+                                                         for hook in group["hooks"])
 
     def evento(self, name, **fields):
         event = dict(fields, hook_event_name=name, session_id=self.id, cwd=str(self.cwd), transcript_path=str(self.transcript))
         merged = {}
-        for hook in self.hooks.get(name, []):
-            command = shlex.split(hook["command"].replace("${CLAUDE_PLUGIN_ROOT}", self.env.plugin.as_posix()))
+        for matcher, hook in self.hooks.get(name, []):
+            if matcher and "tool_name" in fields and fields["tool_name"] not in matcher.split("|"):
+                continue  # o Claude nem abre o hook
+            words = [hook["command"], *hook["args"]] if "args" in hook else shlex.split(hook["command"])
+            command = [word.replace("${CLAUDE_PLUGIN_ROOT}", self.env.plugin.as_posix()) for word in words]
             command[0] = sys.executable if command[0].startswith("python") else command[0]
             started = time.monotonic()
             try:
@@ -277,11 +302,11 @@ class Conversa:
             spent = round((time.monotonic() - started) * 1000)
             if result.returncode or result.stderr.strip():
                 raise Falha(self.env.step_name, "%s sem erro" % name, "saída %d: %s" % (result.returncode, result.stderr[-600:]))
-            answer = Resposta(json.loads(result.stdout))
+            answer = Resposta(json.loads(result.stdout), self.env.records)
             self.env.hooks.append(dict(evento=name, ms=spent, tokens=(len(answer.text) + 3) // 4))
             self.env.confere("%s com até %d caracteres" % (name, TEXT_LIMIT), len(answer.text), len(answer.text) <= TEXT_LIMIT)
             merged.update(answer.output)
-        answer = Resposta(merged)
+        answer = Resposta(merged, self.env.records)
         self._memoria(answer)
         return answer
 

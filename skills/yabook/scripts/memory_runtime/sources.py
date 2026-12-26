@@ -146,6 +146,12 @@ def refresh(vault, force=False, deadline=None):
             ref = source.get("branch", "HEAD")
             if ref.startswith("-") or not re.fullmatch(r"[A-Za-z0-9_./-]+", ref):
                 raise ValueError("Referência da fonte inválida")
+            if ref == "HEAD" and git(mirror, "rev-parse", "--verify", "-q", "HEAD^{commit}", check=False,
+                                     timeout=remaining()).returncode:
+                # Primeira cópia interrompida: o Git deixa HEAD sem ramo, e só o fetch não o conserta.
+                head = re.match(r"ref: (refs/heads/\S+)\tHEAD", git(mirror, "ls-remote", "--symref", "origin", "HEAD",
+                                                                    timeout=remaining()).stdout)
+                if head: git(mirror, "symbolic-ref", "HEAD", head[1])
             revision = git(mirror, "rev-parse", "--verify", ref + "^{commit}", timeout=remaining()).stdout.strip()
             def document(filename):
                 import json

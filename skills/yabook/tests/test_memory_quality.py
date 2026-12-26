@@ -69,6 +69,13 @@ class LearningQualityTest(unittest.TestCase):
                                       corrigidos=1, removidos=1))
         self.assertEqual(usage.quality(self.root, stats, (self.today + timedelta(days=1)).isoformat())["criados"], 0)
 
+    def test_archived_record_counts_as_removed(self):
+        self.receipt("a", self.cohort, [dict(collection="records", id="r1", before=None, after=dict(state="confirmed"))])
+        self.receipt("b", self.cohort + timedelta(days=2), [dict(collection="records", id="r1", before=dict(state="confirmed"),
+                                                                after=dict(state="archived"))])
+        result = usage.quality(self.root, [], self.today.isoformat())
+        self.assertEqual((result["corrigidos"], result["removidos"]), (0, 1))
+
     def test_summary_and_panel_show_quality_and_signals(self):
         self.receipt("a", self.cohort, [dict(collection="records", id="r1", before=None, after={})])
         day = self.today.isoformat()

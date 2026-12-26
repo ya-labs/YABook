@@ -50,6 +50,27 @@ class ActiveAndHoursTest(unittest.TestCase):
         sheet.correct_windows(self.store, "trabalho", DAY, [dict(janela="09:00", tarefa=story, para="projeto-5723")])
         self.assertEqual(sheet.activity(self.root, DAY)[0].get("projeto-5723"), 0.25)  # desfazer devolve à origem
 
+    def test_moved_window_is_not_lost_when_the_destination_one_is_not_current(self):
+        source, story, other = "projeto-5723", "demanda-320321", "tarefa-outra"
+        self.windows(source, ["09:00", "10:00", "11:00"])
+        self.windows(story, ["09:00", "10:00", "11:00"])
+        correct = lambda *items: sheet.correct_windows(self.store, "trabalho", DAY, list(items))
+        correct(dict(janela="09:00", tarefa=story, ignorar=True), dict(janela="10:00", tarefa=story, para=other))
+        sheet.move_windows(self.store, "trabalho", DAY, source, story, {"09:00", "10:00"})
+        correct(dict(janela="11:00", tarefa=source, para=story), dict(janela="11:00", tarefa=story, para=source))  # troca
+        current = {(row["janela"], row["tarefa"]) for row in sheet.window_records(self.root, DAY)[0] if not row["ignorar"]}
+        self.assertEqual(current, {("09:00", story), ("10:00", story), ("10:00", other), ("11:00", source), ("11:00", story)})
+
+    def test_correction_of_a_row_reaches_the_windows_joined_in_it(self):
+        source, story, other = "projeto-5723", "demanda-320321", "tarefa-outra"
+        for start, correction, expected in (("09:00", dict(ignorar=True), {}), ("10:00", dict(para=other), {other: .25})):
+            with self.subTest(correction):
+                self.windows(source, [start])
+                self.windows(story, [start])
+                sheet.move_windows(self.store, "trabalho", DAY, source, story, {start})
+                sheet.correct_windows(self.store, "trabalho", DAY, [dict(correction, janela=start, tarefa=story)])
+                self.assertEqual(sheet.activity(self.root, DAY)[0], expected)
+
     def test_mixed_durations_share_only_the_overlapping_time(self):
         story = "demanda-320321"
         self.windows("projeto-5723", ["09:00", "09:15"])

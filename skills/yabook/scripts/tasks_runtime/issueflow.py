@@ -23,6 +23,7 @@ from repo_identity import identity
 
 from . import events, gitea, tree
 from .commands import Tasks
+from .description import open_ai_block, with_summary
 from .precommit_hook import find_terms
 from .store import Conflict, atomic_write, now
 
@@ -71,7 +72,7 @@ def _issue_info(ref, cache):
     key = ref.lower()
     if key not in cache:
         match = _ISSUE_REF.fullmatch(ref)
-        cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body"])
+        cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body,labels"])
                       if match else gitea.issue(ref))
     return cache[key] or {}
 
@@ -79,6 +80,24 @@ def _issue_info(ref, cache):
 def _canonical_ref(info):
     match = _ISSUE_URL.fullmatch(info.get("url") or "")
     return "%s#%s" % match.groups() if match else None
+
+
+def work_type(issue):
+    """Tipo de trabalho pelas etiquetas da issue: `bug` é correção e `feature`, feature; sem elas, None."""
+    labels = issue.get("labels") or []
+    names = {(item.get("name") or "").lower() for item in (_nodes(labels) if isinstance(labels, dict) else labels)}
+    return "correcao" if "bug" in names else "feature" if "feature" in names else None
+
+
+def _fill_work_type(store, task, kind):
+    """Grava o tipo só no card que não tem: a escolha da pessoa prevalece. Não conta como alteração do card."""
+    if not kind or task["data"].get("tipo_trabalho"):
+        return False
+    try:
+        store.save(dict(task["data"], tipo_trabalho=kind), task["body"], task["revision"], touch=False)
+    except (ValueError, FileNotFoundError):  # inclui Conflict: outra operação mudou a tarefa; tenta na próxima
+        return False
+    return True
 
 
 def find(store, ref, *, cache=None):
@@ -114,15 +133,18 @@ def find(store, ref, *, cache=None):
 
 
 def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=None, relatorio=None, *, factors=None,
-            reason=None, coverage=None, automatic=False):
-    """Aplica a fase à tarefa da issue; devolve None quando não há tarefa para a referência."""
+            reason=None, coverage=None, automatic=False, activate=True):
+    """Aplica a fase à tarefa da issue; devolve None quando não há tarefa para a referência.
+
+    Sem `activate`, o início só move o card: a tarefa ativa da conversa e a da máquina ficam como estão.
+    """
     if fase not in PHASES:
         raise ValueError("Fase inválida: %s; use %s" % (fase, ", ".join(PHASES)))
     task = find(store, ref)
     if task is None:
         return None
     return _advance_task(store, cfg, task, fase, registro, pr, branch, session, relatorio,
-                         factors=factors, reason=reason, coverage=coverage, automatic=automatic)
+                         factors=factors, reason=reason, coverage=coverage, automatic=automatic, activate=activate)
 
 
 def _pass_stages(tasks, task, role, target):
@@ -203,33 +225,14 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
     return result
 
 
-def issue_description(body, title=None):
-    """Corpo de issue YABook no contrato da descrição da tarefa (bloco de IA vira seção)."""
-    text = (body or "").replace("\r\n", "\n").strip()
+def issue_description(body, title):
+    """Corpo da issue como descrição do card: o texto fica como foi escrito, e o livre ganha o resumo."""
+    text = open_ai_block((body or "").replace("\r\n", "\n").strip())
     text = re.sub(r"^- (Tarefa|Entrega esperada|Limite|Objetivo|Entrega): ", r"- **\1** — ", text, flags=re.M)
-    text = re.sub(r"<details>\s*<summary>Informações para IA</summary>\s*", "## Informações para IA\n\n", text)
-    text = text.replace("</details>", "")
     text = re.sub(r"^- \*\*(.+?):\*\* ", r"- **\1** — ", text, flags=re.M).strip()
     for alias, field in (("Objetivo", "Tarefa"), ("Entrega", "Entrega esperada")):
         text = re.sub(r"^- \*\*" + alias + r"\*\*(?: *[—–:] *)?", f"- **{field}** — ", text, flags=re.M)
-    if title is None:
-        return text
-    from .description import AI_FIELDS, description_issues
-
-    if not description_issues(text):
-        return text
-    original = "\n".join("> " + line for line in text.splitlines()) or "Corpo da issue ainda vazio."
-    context = (
-        "Consulte o texto da issue reproduzido nas Observações.",
-        "Confirme os limites ainda ausentes na issue antes de implementar.",
-        "Use a issue vinculada como fonte das atualizações de escopo.",
-        "Use os critérios da issue quando forem definidos.",
-        "Complemente os pontos ainda não registrados na issue.",
-    )
-    ai = "\n".join(f"- **{label}** — {value}" for (label, _), value in zip(AI_FIELDS, context))
-    return (f"## Resumo rápido\n\n- **Tarefa** — {title}\n"
-            "- **Entrega esperada** — A entrega descrita na issue vinculada.\n\n"
-            f"## Observações\n\n{original}\n\n## Informações para IA\n\n{ai}")
+    return with_summary(text, title)
 
 
 def _gh_json(args, timeout=6, partial=False):
@@ -351,6 +354,14 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
     reuse = re.search(r"^YABook-Tasks-Origem:[ \t]*(@[1-9][0-9]*)[ \t]*\r?$", body, re.M)
     parent = None if reuse or forge else issue_parent(store, owner, name, number)
     fields = dict(issue=[canonical], descricao=issue_description(body, info["title"]))
+    kind = work_type(info)
+    if kind:
+        fields["tipo_trabalho"] = kind
+
+    def link(data):
+        """Campos do card que recebe a issue; o tipo que ele já tem prevalece."""
+        return dict(issue=[canonical], **({"tipo_trabalho": kind} if kind and not data.get("tipo_trabalho") else {}))
+
     if parent:
         fields["pai"] = parent["data"]["id"]
     with store.lock():
@@ -368,7 +379,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
             if (data["tipo"] == "pergunta" or data.get("issue")
                     or tasks.roles().get(data["coluna"]) in ("concluido", "arquivado")):
                 raise ValueError("Origem %s precisa ser uma tarefa aberta e sem issue." % reuse[1])
-            tasks.edit(data["id"], {"issue": [canonical]}, expected_revision=origin["revision"])
+            tasks.edit(data["id"], link(data), expected_revision=origin["revision"])
             return None
         entries = store.list()
         index = tree.index_of(entries)
@@ -380,7 +391,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
             elif not child and not parent:
                 if (_same_scope(origin, info["title"], fields["descricao"])
                         or single and _linkable_active(origin) and origin.get("nivel") != "historia"):
-                    tasks.edit(active, {"issue": [canonical]})
+                    tasks.edit(active, link(origin))
                     return None
                 if origin.get("nivel") not in ("epico", "historia"):
                     cache["ativa"] = number
@@ -388,7 +399,7 @@ def create_from_issue(store, cfg, ref, *, cache=None, active=None, single=False,
             matches = [entry for entry in entries if entry["data"]["id"] != active and _reusable(tasks, entry["data"])
                        and _same_scope(entry["data"], info["title"], fields["descricao"])]
             if len(matches) == 1:
-                tasks.edit(matches[0]["data"]["id"], {"issue": [canonical]}, expected_revision=matches[0]["revision"])
+                tasks.edit(matches[0]["data"]["id"], link(matches[0]["data"]), expected_revision=matches[0]["revision"])
                 return None
             cache["duplicadas"] = sorted(f"@{entry['data'].get('numero')}" for entry in matches)
             if not matches:
@@ -483,14 +494,9 @@ def record_size_sync(store, cfg, ref, source, result):
 
 
 def _report_from_pr(info):
-    body = (info.get("body") or "").replace("\r\n", "\n").strip()
-    body = re.sub(r"^<details>[^\S\n]*\n<summary>Informações para IA</summary>(.*?)^</details>[^\S\n]*$",
-                  lambda block: "## Informações para IA\n\n" + block[1].strip(), body, flags=re.M | re.S)
+    body = open_ai_block((info.get("body") or "").replace("\r\n", "\n").strip())
     link = "[PR #%s](%s)" % (info["number"], info["url"])
-    if re.match(r"^## Resumo rápido[^\S\n]*(?:\n|$)", body):
-        return body + "\n\nPR integrado — " + link
-    report = "## Resumo rápido\n\n- **Entrega** — %s\n- **PR integrado** — %s" % (info["title"], link)
-    return report + "\n\n## O que mudou\n\n" + body if body else report
+    return with_summary(body, info["title"]) + "\n\nPR integrado — " + link
 
 
 _CLOSING_ISSUES_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){
@@ -501,14 +507,21 @@ _CLOSES = re.compile(r"(?i)\bcloses:?\s+#([1-9][0-9]*)\b")
 
 
 def _closing_refs(repo, number):
-    """(issues encerradas, sabe), em que `sabe` diz que o GitHub respondeu e o PR é da branch padrão."""
-    """Issues que o GitHub encerra com o PR. Fora da branch padrão, o merge não encerra nenhuma."""
+    """(issues encerradas, sabe), em que `sabe` diz que o GitHub respondeu e o PR é da branch padrão.
+
+    Fora da branch padrão, o merge não encerra nenhuma. Sem resposta do GitHub, as issues são None."""
     owner, name = repo.split("/")
-    result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSING_ISSUES_QUERY,
-                       "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=%s" % number], timeout=20) or {}
-    repository = (result.get("data") or {}).get("repository") or {}
-    pull = repository.get("pullRequest") or {}
-    if not pull or pull.get("baseRefName") != (repository.get("defaultBranchRef") or {}).get("name"):
+    for wait in (2, 5, 0):  # fora da branch padrão a conciliação não acha o PR: uma falha da rede perderia o merge
+        result = _gh_json(["api", "graphql", "-f", "query=" + _CLOSING_ISSUES_QUERY,
+                           "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=%s" % number], timeout=20, partial=True)
+        repository = ((result or {}).get("data") or {}).get("repository") or {}
+        pull = repository.get("pullRequest") or {}
+        if pull:
+            break
+        time.sleep(wait)
+    else:
+        return None, False
+    if pull.get("baseRefName") != (repository.get("defaultBranchRef") or {}).get("name"):
         return [], False
     return ["%s#%d" % (item["repository"]["nameWithOwner"], item["number"])
             for item in (pull.get("closingIssuesReferences") or {}).get("nodes") or [] if item], True
@@ -547,7 +560,7 @@ def merged_pr(cwd, number):
             return (refs, _report_from_pr(report), partial) if refs and report["url"] and report["title"] else None
     try:
         result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,url,number,title,body"],
-                                cwd=str(cwd), capture_output=True, text=True, timeout=20)
+                                cwd=str(cwd), capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode:
@@ -556,6 +569,8 @@ def merged_pr(cwd, number):
     if info.get("state") != "MERGED":
         return None
     closed, known = _closing_refs(repo_of(cwd), info["number"])
+    if closed is None:  # pode ser entrega parcial; na branch padrão, a conciliação decide quando a rede voltar
+        return None
     branch_ref = ref_from_branch(cwd, info.get("headRefName"))
     refs = _branch_first(closed, branch_ref)
     partial = bool(known and branch_ref and not closed and _issue_state(branch_ref) != "CLOSED")
@@ -587,7 +602,7 @@ def _register_partial(store, cfg, ref, pr):
 def opened_pr(store, cfg, url):
     """PR aberto: leva para validação o card de cada issue que ele vai encerrar, além do da branch."""
     if match := _PR_URL.fullmatch(url):
-        refs = _closing_refs(match[1], int(match[2]))[0]
+        refs = _closing_refs(match[1], int(match[2]))[0] or []
     elif match := _GITEA_PR_URL.fullmatch(url):
         info = gitea.request(match[1], f"/repos/{match[2]}/pulls/{match[3]}") or {}
         refs = [f"{match[1]}/{match[2]}/issues/{issue}" for line in _CLOSES_LINE.findall(info.get("body") or "")
@@ -615,7 +630,7 @@ def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, s
         wait -= WAIT_STEP
         merged = merged_pr(cwd, number)
     if not merged:
-        return dict(id=None, motivo="PR não integrado ou sem issue vinculada")
+        return dict(id=None, motivo="PR não integrado, sem issue vinculada ou sem resposta do GitHub; se já foi integrado, rode de novo")
     refs, report, partial = merged
     if partial:
         return _register_partial(store, cfg, refs[0], "#%s" % number)
@@ -688,7 +703,7 @@ def _latest_merged_pr(ref):
 _ISSUES_QUERY = """query($o:String!,$r:String!){repository(owner:$o,name:$r){%s}}"""
 _PR_FIELDS = "{nodes{number url title body state createdAt mergedAt}}"
 # `bN` acha a branch `N-...` e os PRs dela, mesmo quando o PR não declara encerrar a issue.
-_ISSUE_FIELD = ("i%d:issue(number:%d){state closedByPullRequestsReferences(last:20,includeClosedPrs:true)" + _PR_FIELDS + "} "
+_ISSUE_FIELD = ("i%d:issue(number:%d){state labels(first:20){nodes{name}} closedByPullRequestsReferences(last:20,includeClosedPrs:true)" + _PR_FIELDS + "} "
                 'b%d:refs(refPrefix:"refs/heads/",query:"%d-",first:10){nodes{name associatedPullRequests(first:10)' + _PR_FIELDS + "}}")
 _ISSUES_PER_QUERY = 25
 
@@ -710,15 +725,17 @@ def _issue_facts(number, issue, refs):
         prs += own
     waiting = [pr for pr in prs if pr.get("state") == "OPEN"] if issue.get("state") == "OPEN" else []
     return dict(merged=max(merged, key=lambda pr: pr["mergedAt"], default=None),
-                open=max(waiting, key=lambda pr: pr["createdAt"], default=None), branch=branch)
+                open=max(waiting, key=lambda pr: pr["createdAt"], default=None), branch=branch,
+                tipo_trabalho=work_type(issue))
 
 
 def _gitea_facts(ref, pulls):
     """No Gitea, a branch sem PR fica com o hook: a listagem não diz se ela já foi entregue."""
     origin, repository, number = gitea.parse_issue(ref)
-    state = (gitea.issue(ref) or {}).get("state")
+    issue = gitea.issue(ref) or {}
+    state, kind = issue.get("state"), work_type(issue)
     if state == "closed":
-        return dict(merged=_latest_merged_pr(ref))
+        return dict(merged=_latest_merged_pr(ref), tipo_trabalho=kind)
     if state != "open":
         return {}
     key = origin, repository
@@ -726,7 +743,7 @@ def _gitea_facts(ref, pulls):
         pulls[key] = gitea.open_pulls(origin, repository)
     own = [pull for pull in pulls[key] if gitea.pull_of(pull, number)]
     last = max(own, key=lambda pull: pull["created_at"], default=None)
-    return dict(open=last and dict(url=last["html_url"], createdAt=last["created_at"]))
+    return dict(open=last and dict(url=last["html_url"], createdAt=last["created_at"]), tipo_trabalho=kind)
 
 
 def _facts(refs):
@@ -787,7 +804,10 @@ def _reconcile_open(store, cfg):
     chosen, reopened = _last_choices(store, roles)
     updated = False
     for task in waiting:
-        data, own = task["data"], [facts.get(identity(ref)) or {} for ref in task["data"]["issue"]]
+        own = [facts.get(identity(ref)) or {} for ref in task["data"]["issue"]]
+        if _fill_work_type(store, task, next((item["tipo_trabalho"] for item in own if item.get("tipo_trabalho")), None)):
+            task, updated = store.get(task["data"]["id"]), True
+        data = task["data"]
         step = _missed_step(task, own, roles[data["coluna"]], chosen.get(data["id"]), data["id"] in reopened)
         if not step:
             continue
@@ -826,6 +846,7 @@ def _instant(value):
 def reconcile_merges(store, cfg):
     """Conclui tarefas cujo PR vinculado já fechou a issue, quando o aviso do merge não chegou."""
     updated = _reconcile_open(store, cfg)
+    chosen, reopened = _last_choices(store, {column["id"]: column["papel"] for column in store.columns()})
     cards = store.list()
     index = tree.index_of(cards)
     for task in cards:
@@ -835,13 +856,15 @@ def reconcile_merges(store, cfg):
             continue
         for ref in data.get("issue", []):
             info = _latest_merged_pr(ref)
-            if not info:
+            if not info or _keep_reason(store, task, "#%s" % info["number"], True):  # PR de antes da reabertura
                 continue
+            if data["id"] in reopened and _instant(info["mergedAt"]) <= chosen[data["id"]]:
+                continue  # o registro da pessoa pode ter tomado o lugar do texto que cita o PR
             try:
                 _advance_task(store, cfg, task, "integrado", pr="#%s" % info["number"], relatorio=_report_from_pr(info),
                               automatic=True)
-            except (Conflict, FileNotFoundError):
-                break  # Outra operação alterou ou removeu a tarefa durante a consulta.
+            except (ValueError, FileNotFoundError):
+                break  # Mudou durante a consulta ou tem dado antigo inválido: não impede os cards seguintes.
             updated = True
             break
     return updated
@@ -948,34 +971,6 @@ def issue_size(ref):
     if gitea.parse_issue(ref):
         return gitea.size(gitea.issue(ref) or {})
     return next((size for node in (issue_project_items(ref) or []) if (size := item_size(node))), None)
-
-
-def issue_create_measure(command, cwd):
-    """Labels e presença de ## Como medir num `gh issue create`; None se não der para ler o corpo."""
-    from .description import measure_missing
-    try:
-        gh = next(index for index, part in enumerate(command) if Path(part).name in ("gh", "gh.exe"))
-        issue = command.index("issue", gh + 1)
-    except (StopIteration, ValueError):
-        return None
-    if command[issue:issue + 2] != ["issue", "create"]:
-        return None
-    labels, body, args = [], None, iter(command[issue + 2:])
-    for part in args:
-        flag, _, inline = part.partition("=") if part.startswith("--") else (part, "", "")
-        if flag in ("--label", "-l"):
-            labels += [label.strip().casefold() for label in (inline or next(args, "")).split(",") if label.strip()]
-        elif flag in ("--body-file", "-F"):
-            name = inline or next(args, "")
-            path = Path(name) if Path(name).is_absolute() else Path(cwd) / name
-            if name == "-" or not path.is_file():
-                return None
-            body = path.read_text(encoding="utf-8", errors="replace")
-        elif flag in ("--body", "-b"):
-            body = inline or next(args, "")
-    if body is None:
-        return None
-    return dict(correcao="bug" in labels, medir=not measure_missing(body))
 
 
 def sync_size(store, cfg, ref, size=None, *, cache=None):
