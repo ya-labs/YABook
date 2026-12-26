@@ -87,6 +87,12 @@ class ShortOutputHookTest(unittest.TestCase):
         self.assertEqual(specific["additionalContext"], "aviso")
         self.assertIn("updatedToolOutput", specific)
 
+    def test_failure_keeps_the_notices_and_the_original_output(self):
+        with patch.object(hook, "commit_clue", return_value="aviso"), \
+                patch.object(saida_curta, "shorter", side_effect=ValueError("quebrou")):
+            specific = hook.run(dict(self.event, agent="claude"))["hookSpecificOutput"]
+        self.assertEqual(specific, dict(hookEventName="PostToolUse", additionalContext="aviso"))
+
 
 if __name__ == "__main__":
     unittest.main()

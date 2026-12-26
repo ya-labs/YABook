@@ -671,12 +671,17 @@ def shell_command(event):
 
 
 def shorten_output(event, output):
-    """Junta à resposta do hook a saída de busca agrupada; só o Claude Code aceita trocar a saída depois do comando."""
-    if host(event) != "claude" or not (response := saida_curta.shorter(event)):
+    """Junta à resposta do hook a saída de busca agrupada; só o Claude Code aceita trocar a saída depois do comando.
+    Qualquer falha devolve a resposta que já existia, com os avisos dela."""
+    try:
+        if host(event) != "claude" or not (response := saida_curta.shorter(event)):
+            return output
+        record_stats("SaidaCurta", 0, sessao=SESSION["id"], antes=len(event["tool_response"]["stdout"]), depois=len(response["stdout"]))
+        specific = dict(output.get("hookSpecificOutput", {}), hookEventName="PostToolUse", updatedToolOutput=response)
+        return dict(output, hookSpecificOutput=specific)
+    except Exception as error:
+        record_stats("SaidaCurta", 0, sessao=SESSION["id"], erro=type(error).__name__)
         return output
-    record_stats("SaidaCurta", 0, sessao=SESSION["id"], antes=len(event["tool_response"]["stdout"]), depois=len(response["stdout"]))
-    specific = dict(output.get("hookSpecificOutput", {}), hookEventName="PostToolUse", updatedToolOutput=response)
-    return dict(output, hookSpecificOutput=specific)
 
 
 def file_clue(event, state, session):
