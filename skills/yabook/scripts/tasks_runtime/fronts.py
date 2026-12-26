@@ -233,6 +233,8 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
     plan = plan or {}
     if not isinstance(plan, dict):
         raise ValueError("O plano precisa ser um objeto JSON")
+    if plan.get("rascunho"):
+        raise ValueError("O plano ainda é rascunho: falta a pessoa fechar. Escreva de novo depois do \"fechado\"")
     name = " ".join(str(name or plan.get("frente") or "").split())
     if not name.strip("+ ") or len(name) > MAX_NAME:
         raise ValueError("O nome da frente precisa ter entre 1 e %d caracteres" % MAX_NAME)
