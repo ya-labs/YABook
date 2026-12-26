@@ -549,6 +549,8 @@ def resume_agent(data, store, cfg):
 def assume_agent(number, origin, store, cfg, tasks):
     """Liga a conversa que chamou ao agente `$n`; o card atual do plano, ou a frente dele, vira a tarefa ativa."""
     from tasks_runtime import agents
+    if origin.get("sub"):
+        raise ValueError("Subagente não troca o agente do chat; rode pelo chat principal")
     with store.lock():
         data, warning = agents.bind(store, number, origin["provedor"], cfg.get("machine"), origin["conversa"])
         resumed = resume_agent(data, store, cfg)

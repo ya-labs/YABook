@@ -8,7 +8,9 @@
   antes de cada chamada do Tasks. Com duas conversas na janela, a origem fica em branco, nunca errada.
 """
 import datetime
+import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -24,9 +26,11 @@ _SAFE = re.compile(r"[^a-z0-9-]+")
 # Sinal do papel: `$n` desenvolvedor, `%n` coordenador e `>n` Orquestrador; o número é o mesmo agente. Na frente pode
 # vir o símbolo colorido do nome do chat.
 SIGNS = "$%>"
-_SYMBOL = r"(?:[^\w\s$%>@]+\s*)*"
-_NUMBER = re.compile(r"^%s[$%%>]?(\d+)$" % _SYMBOL)
-_TAG = re.compile(r"^(?P<symbol>%s)(?P<sign>[$%%>])(?P<number>\d+)(?=\s|$)" % _SYMBOL)
+_SYMBOL = r"[^\w$%>@]*"  # uma classe só: repetição aninhada trava num nome cheio de traços
+# Símbolo na frente só vale junto do sinal: "#12", "+2" e "-2" não são agente.
+_NUMBER = re.compile(r"^(?:%s[$%%>])?(\d+)$" % _SYMBOL)
+_TAG = re.compile(r"^(?P<symbol>%s)(?P<sign>[$%%>])(?P<number>\d+)(?:@[\w-]+)?(?=$|[\s:·,.;)\-—])" % _SYMBOL)
+_ROLE_FOLLOWS = re.compile(r"(?:@[\w-]+)?(?:\s+·|\s*$)")  # só assim o número de outro agente é trocado
 
 
 def is_ref(text):
@@ -342,7 +346,7 @@ def _calls(store):
     return Path(store.root).joinpath(*CALLS)
 
 
-def mark_call(store, session, provider, conversation, number, when=None):
+def mark_call(store, session, provider, conversation, number, when=None, subagent=False):
     """O hook registra a conversa logo antes de um comando do Tasks."""
     path = _calls(store)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -351,34 +355,55 @@ def mark_call(store, session, provider, conversation, number, when=None):
     except OSError:
         lines = []
     lines.append(json.dumps(dict(ts=_now(when), sessao=session, provedor=provider, conversa=conversation,
-                                 agente_id=number), ensure_ascii=False))
+                                 agente_id=number, **(dict(sub=True) if subagent else {})), ensure_ascii=False))
     atomic_write(path, "\n".join(lines) + "\n")
+
+
+def _marked(store):
+    """Chamadas que o hook registrou, da mais antiga para a mais nova."""
+    try:
+        lines = _calls(store).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    found = []
+    for line in lines[-CALLS_KEPT:]:
+        try:
+            found.append(json.loads(line))
+        except ValueError:
+            continue
+    return found
 
 
 def recent_callers(store, when=None, window=CALL_WINDOW):
     """Conversas que chamaram a CLI na janela, por sessão."""
-    try:
-        lines = _calls(store).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return {}
-    found = {}
-    for line in lines[-CALLS_KEPT:]:
-        try:
-            item = json.loads(line)
-        except ValueError:
-            continue
-        if _recent(item.get("ts"), when, window):
-            found[item.get("sessao")] = item
-    return found
+    return {item.get("sessao"): item for item in _marked(store) if _recent(item.get("ts"), when, window)}
+
+# O comando recebe o id da conversa no ambiente. O Codex primeiro: aberto de dentro do Claude, ele traz os dois.
+OWN_CONVERSATION = (("CODEX_THREAD_ID", "codex"), ("CLAUDE_CODE_SESSION_ID", "claude"))
 
 
 def caller(store, when=None, window=CALL_WINDOW):
-    """Conversa que chamou a CLI: só quando uma única conversa chamou na janela."""
+    """Conversa que chamou a CLI: a do ambiente; sem ela, só quando uma única conversa chamou na janela.
+
+    `sub`: a última chamada marcada pelo hook nesta conversa veio de um subagente, que traz o id do chat principal."""
+    for variable, provider in OWN_CONVERSATION:
+        conversation = os.environ.get(variable)
+        if not conversation:
+            continue
+        mine = [item for item in _marked(store) if item.get("conversa") == conversation]
+        latest = mine[-1] if mine else {}
+        number = latest.get("agente_id")
+        if number is None:
+            found = find_chat(store, provider, conversation)
+            number = found["numero"] if found else None
+        session = latest.get("sessao") or hashlib.sha256(conversation.encode()).hexdigest()  # o nome que o hook dá
+        sub = bool(latest.get("sub")) and _recent(latest.get("ts"), when, window)
+        return dict(sessao=session, provedor=provider, conversa=conversation, agente_id=number, **(dict(sub=True) if sub else {}))
     found = recent_callers(store, when, window)
     if len(found) != 1:
         return {}
     item = next(iter(found.values()))
-    return {key: item.get(key) for key in ("sessao", "provedor", "conversa", "agente_id")}
+    return {key: item[key] for key in ("sessao", "provedor", "conversa", "agente_id", "sub") if key in item}
 
 
 def event_fields(store):
@@ -389,7 +414,7 @@ def event_fields(store):
 
 
 TITLE_LIMIT = 40
-OLD_TITLE = re.compile(r"^\$\d+(?:@[\w-]+)? (?:@\d+|·)(?:\s|$)")  # até a 0.33.0: `$n @n ...` ou `$n · ...`
+OLD_TITLE = re.compile(r"^\$\d+(?:@[\w-]+)? (?:@\d+(?:\s|$)|·(?!\s+\+)(?:\s|$))")  # até a 0.33.0: `$n @n ...` ou `$n · ...`
 
 
 def title(store, data, task_id=None):
@@ -423,6 +448,10 @@ def numbered(store, data, name):
         if not inner or int(found.group("number")) not in (own, int(inner.group("number"))):
             break
         name, found = name[found.end():].lstrip(), inner
+    # `$n` sem símbolo é o prefixo que o próprio YABook põe; nos demais, o que segue o número diz se é nome.
+    ours = found and found.group("sign") == "$" and not found.group("symbol")
+    if found and not ours and int(found.group("number")) != own and not _ROLE_FOLLOWS.match(name, found.end("number")):
+        found = None  # ">3 dias sem resposta" é nome
     if not found:
         return ("$%d %s" % (own, name)).strip()
     return name[:found.start("number")] + str(own) + name[found.end("number"):]

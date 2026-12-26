@@ -1065,7 +1065,28 @@ def tasks_work(event, session, command):
     if tool in ("apply_patch", "Edit", "Write", "MultiEdit") or (
             command and not TASK_START.search(command) and
             (TASK_WORK_COMMAND.search(command) or diff_capture.edit_command(config(), command))):
-        tasks_capture("work", session)
+        if not by_subagent(event):
+            tasks_capture("work", session)
+            return
+        card = subagent_card(event, command)  # as horas do subagente não vão para o card do chat (#978)
+        if card:
+            tasks_capture("work", session, None, card)
+
+
+def subagent_card(event, command):
+    """Card da branch da pasta em que o subagente trabalhou; None quando não dá para saber."""
+    try:
+        from tasks_runtime import capture, issueflow
+        origin = event.get("cwd") or os.getcwd()
+        given = event.get("tool_input")
+        target = given.get("file_path") if isinstance(given, dict) else None
+        folder = str(Path(origin, target).parent) if target else command_dir(command, origin) if command else origin
+        ref = folder and issueflow.ref_from_branch(folder)
+        store = capture.open_store(config())[0] if ref else None
+        task = issueflow.find(store, ref) if store else None
+        return task["data"]["id"] if task else None
+    except Exception:
+        return None
 
 
 def tasks_issue_created(ref, active=None, sleep=time.sleep, source="hook_issue_create"):
@@ -1145,8 +1166,9 @@ def tasks_issue_flow(event, session):
             # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
             single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
             for ref in created:
-                # Só a escolha desta conversa: a sugestão da máquina pode ser de outra conversa paralela.
-                active = capture.chosen(store, session)
+                # Só a escolha desta conversa: a sugestão da máquina pode ser de outra conversa paralela. O subagente
+                # não entrega a issue dele ao card ativo do chat principal (#978).
+                active = None if by_subagent(event) else capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
                 cache = {}
                 try:
@@ -1214,7 +1236,7 @@ def tasks_issue_flow(event, session):
                                            automatic=True, activate=own)
                 created, cache = None, {}
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
-                    created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active,
+                    created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active if own else None,
                                                          session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
                                                automatic=True, activate=own)
@@ -1286,7 +1308,7 @@ def apply_chat_title(event, session, result):
         output = result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
         output["sessionTitle"] = title
         if app and current:  # o aplicativo ignora o `sessionTitle` em nome dado por outro agente ou pela pessoa (#919)
-            line = RENAME_CHAT % (title.split()[0], "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
+            line = RENAME_CHAT % (re.search(r"[$%>]\d+", title).group(), "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
             output["additionalContext"] = "\n".join(filter(None, (output.get("additionalContext"), line)))
         return
     try:  # Subir o app-server leva cerca de 1 s: roda separado, sem atrasar o prompt.
@@ -1764,7 +1786,7 @@ def run(event):
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
-                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""))
+                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event))
             track_turn_command(shell_command(event), state)
         session.save(state)
         return {}  # só registra: o agente não recebe texto antes da ferramenta (#841)
