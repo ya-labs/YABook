@@ -750,7 +750,7 @@ def chat_title(cfg, session, agent="", conversation="", current="", app=False, t
         return desired
 
 
-def mark_call(cfg, session, agent="", conversation=""):
+def mark_call(cfg, session, agent="", conversation="", subagent=False):
     """Antes de um comando do Tasks: registra a conversa que chamou, para a autoria dos eventos (#693)."""
     store, _ = open_store(cfg)
     if store is None or not conversation:
@@ -760,7 +760,7 @@ def mark_call(cfg, session, agent="", conversation=""):
         if number is None:
             found = agents.find_chat(store, agent, conversation)
             number = found["numero"] if found else None
-        agents.mark_call(store, session, agent, conversation, number)
+        agents.mark_call(store, session, agent, conversation, number, subagent=subagent)
     return ""
 
 
@@ -1007,7 +1007,7 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
     return "\n".join(lines)
 
 
-def work(cfg, session, when=None):
+def work(cfg, session, when=None, card=None):
     """Registra edição ou teste do turno na tarefa que estava ativa durante a ação."""
     store, tasks_cfg = open_store(cfg)
     if not store or tasks_cfg.get("capturar_horas") is False:
@@ -1015,9 +1015,9 @@ def work(cfg, session, when=None):
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
         state = _read(_session_file(store, session), {})
-        target = state.get("ativa") or state.get("epico")
+        target = card or state.get("ativa") or state.get("epico")
         started = state.get("turno_trabalho")
-        if not started or not target or state.get("sem_tarefa") or not store.exists(target):
+        if not started or not target or state.get("sem_tarefa") and not card or not store.exists(target):
             return False
         elapsed = (when - datetime.datetime.fromisoformat(started)).total_seconds()
         if not 0 <= elapsed < 4 * 3600:

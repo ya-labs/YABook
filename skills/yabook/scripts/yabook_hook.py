@@ -1054,7 +1054,45 @@ def tasks_work(event, session, command):
     if tool in ("apply_patch", "Edit", "Write", "MultiEdit") or (
             command and not TASK_START.search(command) and
             (TASK_WORK_COMMAND.search(command) or diff_capture.edit_command(config(), command))):
-        tasks_capture("work", session)
+        if not by_subagent(event):
+            tasks_capture("work", session)
+            return
+        card = subagent_card(event, command, session)  # as horas do subagente não vão para o card do chat (#978)
+        if card:
+            tasks_capture("work", session, None, card)
+
+
+CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
+
+
+def subagent_card(event, command, session):
+    """Card da branch da pasta em que o subagente trabalhou; None quando não dá para saber ou não há o que gravar.
+
+    Roda a cada edição: não usa rede e só varre os cards uma vez por branch a cada intervalo."""
+    try:
+        from tasks_runtime import capture, issueflow
+        origin = event.get("cwd") or os.getcwd()
+        given = event.get("tool_input")
+        target = given.get("file_path") if isinstance(given, dict) else None
+        folder = str(Path(origin, target).parent) if target else command_dir(command, origin) if command else origin
+        store, tasks_cfg = capture.open_store(config())
+        if not store or tasks_cfg.get("capturar_horas") is False \
+                or not capture._read(capture._session_file(store, session), {}).get("turno_trabalho"):
+            return None
+        ref = folder and issueflow.ref_from_branch(folder)
+        if not ref:
+            return None
+        path = store.root / "local" / "cards_da_branch.json"
+        kept, now = capture._read(path, {}), time.time()
+        if ref in kept and now - kept[ref][1] < CARD_KEPT:
+            return kept[ref][0]
+        task = issueflow.find(store, ref, offline=True)
+        found = task["data"]["id"] if task else None
+        kept = {key: value for key, value in kept.items() if now - value[1] < CARD_KEPT}
+        capture._write_session(path, dict(kept, **{ref: [found, now]}))
+        return found
+    except Exception:
+        return None
 
 
 def tasks_issue_created(ref, active=None, sleep=time.sleep, source="hook_issue_create"):
@@ -1134,8 +1172,9 @@ def tasks_issue_flow(event, session):
             # Só um comando que criou uma issue pode entregá-la à tarefa ativa com outro título.
             single = len(created) == 1 and len(ISSUE_CREATE.findall(command)) == 1
             for ref in created:
-                # Só a escolha desta conversa: a sugestão da máquina pode ser de outra conversa paralela.
-                active = capture.chosen(store, session)
+                # Só a escolha desta conversa: a sugestão da máquina pode ser de outra conversa paralela. O subagente
+                # não entrega a issue dele ao card ativo do chat principal (#978).
+                active = None if by_subagent(event) else capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
                 cache = {}
                 try:
@@ -1203,7 +1242,7 @@ def tasks_issue_flow(event, session):
                                            automatic=True, activate=own)
                 created, cache = None, {}
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
-                    created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active,
+                    created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active if own else None,
                                                          session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
                                                automatic=True, activate=own)
@@ -1275,7 +1314,7 @@ def apply_chat_title(event, session, result):
         output = result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
         output["sessionTitle"] = title
         if app and current:  # o aplicativo ignora o `sessionTitle` em nome dado por outro agente ou pela pessoa (#919)
-            line = RENAME_CHAT % (title.split()[0], "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
+            line = RENAME_CHAT % (re.search(r"[$%>]\d+", title).group(), "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
             output["additionalContext"] = "\n".join(filter(None, (output.get("additionalContext"), line)))
         return
     try:  # Subir o app-server leva cerca de 1 s: roda separado, sem atrasar o prompt.
@@ -2056,7 +2095,7 @@ def run(event, ready=None):
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
-                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""))
+                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event))
             track_turn_command(shell_command(event), state)
         session.save(state)
         return {}  # só registra: o agente não recebe texto antes da ferramenta (#841)
@@ -2091,7 +2130,8 @@ def run(event, ready=None):
         issue_notice = tasks_issue_flow(event, path.stem)
         if (activated or issue_notice) and not subagent and claude_app(host(event)):  # tarefa assumida no meio da resposta (#919)
             if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", "")):
-                line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome)" % number)
+                line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome), salvo se o nome já trouxer "
+                                   "esse número com $, %% ou >" % number)
                 issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
         tasks_return_to_epic(state, session)  # a volta ao épico é registro; o agente não é avisado
         clue = commit_clue(event, state, session, command) if command else file_clue(event, state, session)

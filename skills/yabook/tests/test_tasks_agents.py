@@ -23,6 +23,9 @@ ANSWER = "Implementei o registro.\n\n**Próxima etapa:** rodar a suíte."
 
 class AgentsTest(unittest.TestCase):
     def setUp(self):
+        for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):  # o chat que roda o teste não é o autor
+            if name in os.environ:
+                self.addCleanup(os.environ.__setitem__, name, os.environ.pop(name))
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
@@ -322,6 +325,159 @@ class AgentsTest(unittest.TestCase):
         capture.set_active(self.store, "nova", self.fix)
         capture.record_round(self.cfg, "nova", "claude", "chat-nova", "", ANSWER, WHEN)
         self.assertEqual(agents.get(self.store, 1)["frente"], self.fix)
+
+    def test_chat_name_that_already_has_the_number_is_not_numbered_again(self):
+        for number in range(1, 4):
+            agents.create(self.store, "claude", "casa", "chat-%d" % number, self.epic)
+        two = agents.get(self.store, 2)
+        for name in ("$2 Tarefa", "%2 · +Design", ">2 · +Orquestrador", "\U0001F9E1 %2 · +Design", "\U0001F499>2 · Casa"):
+            self.assertEqual(agents.numbered(self.store, two, name), name)
+        self.assertEqual(agents.numbered(self.store, two, "\U0001F9E1 %1 · +Design"), "\U0001F9E1 %2 · +Design")
+        self.assertEqual(agents.numbered(self.store, two, ">3 · +Orquestrador"), ">2 · +Orquestrador")
+        for repeated in ("$2 \U0001F9E1 %2 · +Design", "$2 $2 \U0001F9E1 %2 · +Design", "$1 \U0001F9E1 %1 · +Design"):
+            self.assertEqual(agents.numbered(self.store, two, repeated), "\U0001F9E1 %2 · +Design", repeated)
+        self.assertEqual(agents.numbered(self.store, two, "$100 de desconto"), "$2 $100 de desconto")
+        self.assertEqual(agents.numbered(self.store, two, "Última revisão"), "$2 Última revisão")
+
+    def test_every_sign_reaches_the_same_agent_and_none_is_taken_for_a_front_name(self):
+        from tasks_runtime import reminders
+        agents.create(self.store, "claude", "casa", "chat-1", self.epic)
+        for ref in ("$1", "%1", ">1", "1", "\U0001F9E1 %1", ">1@casa"):
+            self.assertEqual(agents.get(self.store, ref)["numero"], 1, ref)
+        self.assertEqual(self.cli("agente", "mostrar", ">1")[1]["numero"], 1)
+        item = reminders.create(self.root, "casa", "rever", "agente:>1", store=self.store)
+        self.assertEqual(item["destino"]["valor"], "$1@casa")
+        self.assertTrue(agents.is_ref(">1") and agents.is_ref("%1@casa"))
+        self.assertFalse(agents.is_ref("+Design") or agents.is_ref("1") or agents.is_ref("$100 de desconto"))
+
+    def three(self):
+        for number in range(1, 4):
+            agents.create(self.store, "claude", "casa", "chat-%d" % number, self.epic)
+        return agents.get(self.store, 2)
+
+    def test_a_name_full_of_dashes_is_read_at_once(self):
+        two = self.three()
+        started = datetime.datetime.now()
+        agents.numbered(self.store, two, "- " * 40 + "nota")
+        agents.is_ref("-" * 60)
+        self.assertLess((datetime.datetime.now() - started).total_seconds(), 1)
+
+    def test_only_a_number_followed_by_the_role_or_nothing_changes_owner(self):
+        two = self.three()
+        self.assertEqual(agents.numbered(self.store, two, ">3 dias sem resposta"), "$2 >3 dias sem resposta")
+        self.assertEqual(agents.numbered(self.store, two, "%3 · +Casa"), "%2 · +Casa")
+        self.assertEqual(agents.numbered(self.store, two, ">3"), ">2")
+        for name in ("%2@casa · X", "$2@casa X", ">2: X"):
+            self.assertEqual(agents.numbered(self.store, two, name), name)
+
+    def test_role_title_is_not_taken_for_the_old_automatic_one(self):
+        for name in ("$2 · +Design", "$2@casa · +Design"):
+            self.assertIsNone(agents.OLD_TITLE.match(name), name)
+        for name in ("$2 @12 Ajuste", "$2 · Ajuste"):
+            self.assertIsNotNone(agents.OLD_TITLE.match(name), name)
+
+    def test_symbol_without_a_sign_is_not_an_agent(self):
+        self.three()
+        for ref in ("#2", "+2", "-2"):
+            self.assertFalse(agents.is_ref(ref), ref)
+            with self.assertRaises(ValueError):
+                agents.parse(ref)
+        code, result = self.cli("agente", "vincular", "#2")
+        self.assertNotEqual(code, 0, result)
+
+    def test_rename_notice_uses_the_number_and_not_the_symbol(self):
+        event = dict(session_id="chat-nova", prompt="siga", session_title="Nome")
+        result = dict(hookSpecificOutput=dict(additionalContext=""))
+        with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="claude"), \
+                patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT="claude-desktop"), \
+                patch.object(hook, "tasks_capture", return_value="\U0001F9E1 %2 · +Design"):
+            hook.apply_chat_title(event, "nova", result)
+        self.assertIn("do agente %2.", result["hookSpecificOutput"]["additionalContext"])
+
+    def test_the_conversation_in_the_environment_wins_over_the_window(self):
+        self.three()
+        for number in (1, 3):
+            agents.mark_call(self.store, "s%d" % number, "claude", "chat-%d" % number, number)
+        self.assertEqual(agents.caller(self.store), {})  # duas conversas na janela e sem ambiente
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="chat-2"):
+            self.assertEqual(agents.caller(self.store)["agente_id"], 2)
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="chat-1", CODEX_THREAD_ID="chat-3"):
+            self.assertEqual(agents.caller(self.store)["conversa"], "chat-3")
+
+    def test_subagent_cannot_take_another_agent_for_the_main_chat(self):
+        self.three()
+        agents.mark_call(self.store, "s1", "claude", "chat-1", 1, subagent=True)
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="chat-1"):
+            code, result = self.cli("agente", "vincular", "3")
+            self.assertNotEqual(code, 0)
+            self.assertIn("Subagente", json.dumps(result, ensure_ascii=False))
+            agents.mark_call(self.store, "s1", "claude", "chat-1", 1)  # o chat principal continua podendo
+            self.assertEqual(self.cli("agente", "vincular", "3")[0], 0)
+
+    def test_the_three_signs_work_on_resume_and_front_commands(self):
+        from tasks_runtime import fronts, front_plan
+        self.three()
+        code, result = self.cli("frente", "definir", "+Casa", "--agente", "$1", "--desenvolvedor", "$2")
+        self.assertEqual(code, 0, result)
+        for ref in ("$1", "%1", ">1"):
+            self.assertEqual(self.cli("retomar", ref)[0], 0, ref)
+            self.assertEqual(fronts.find(self.store, ref)["nome"], "+Casa", ref)
+            self.assertEqual(self.cli("frente", "pausar", ref)[0], 0, ref)
+            self.assertEqual(self.cli("frente", "retomar", ref)[0], 0, ref)
+        for ref in ("%9", ">9", "$9"):
+            with self.assertRaises(KeyError, msg=ref):
+                front_plan.write(self.store, ref, {})
+
+    def many(self, last=73):
+        for number in range(1, last + 1):
+            agents.create(self.store, "claude", "casa", "chat-%d" % number, self.epic)
+        return agents.get(self.store, last)
+
+    def once(self, data, name):
+        one = agents.numbered(self.store, data, name)
+        self.assertEqual(agents.numbered(self.store, data, one), one, name)
+        return one
+
+    def test_d1_one_pass_removes_every_prefix_before_another_marked_number(self):
+        data, heart = self.many(), "\U0001FA75"
+        for other in (73, 40):
+            self.assertEqual(self.once(data, "$12 %s %%%d · X" % (heart, other)), heart + " %73 · X")
+        self.assertEqual(self.once(data, "$12 $73 %s %%40 · X" % heart), heart + " %73 · X")
+
+    def test_d7_an_amount_after_the_number_is_kept(self):
+        data = self.many()
+        self.assertEqual(self.once(data, "$73 $5 de desconto"), "$73 $5 de desconto")
+        self.assertEqual(self.once(data, "$73 $5 mil de verba"), "$73 $5 mil de verba")
+        self.assertEqual(self.once(data, "$12 Meu nome"), "$73 Meu nome")  # prefixo que o próprio YABook pôs
+
+    def test_d8_symbols_made_of_letters_or_digits_do_not_repeat_the_number(self):
+        data = self.many()
+        for symbol in ("\u2139\ufe0f", "1\ufe0f\u20e3", "\u24c2\ufe0f", "\u2764\ufe0f"):
+            for sign in "$%>":
+                name = "%s %s73 · +Rotinas" % (symbol, sign)
+                self.assertEqual(self.once(data, name), name)
+        started = datetime.datetime.now()
+        agents.numbered(self.store, data, "\u2764\ufe0f" * 60 + " nota")
+        self.assertLess((datetime.datetime.now() - started).total_seconds(), 1)
+
+    def test_d2_two_conversations_in_the_environment_use_the_one_marked_last(self):
+        from tasks_runtime import front_runner
+        self.three()
+        both = dict(CODEX_THREAD_ID="chat-3", CLAUDE_CODE_SESSION_ID="chat-1")
+        agents.mark_call(self.store, "s1", "claude", "chat-1", 1)
+        with patch.dict(os.environ, both):
+            self.assertEqual(agents.caller(self.store)["conversa"], "chat-1")
+            agents.mark_call(self.store, "s3", "codex", "chat-3", 3)
+            self.assertEqual(agents.caller(self.store)["conversa"], "chat-3")
+            with patch.object(front_runner.delivery, "_git", side_effect=ValueError):
+                self.assertNotIn("CODEX_THREAD_ID", front_runner._environment(str(self.base)))
+
+    def test_d9_after_binding_the_events_carry_the_new_number(self):
+        self.three()
+        agents.mark_call(self.store, "s1", "claude", "chat-1", 1)
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="chat-1"):
+            self.assertEqual(self.cli("agente", "vincular", "2")[0], 0)
+            self.assertEqual(agents.event_fields(self.store)["agente_id"], 2)
 
     def test_app_number_is_asked_once_when_the_task_starts_in_the_middle_of_the_answer(self):
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
