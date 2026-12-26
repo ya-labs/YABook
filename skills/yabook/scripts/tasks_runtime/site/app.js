@@ -1896,8 +1896,8 @@ async function openTask(id, detail = null) {
             (() => {  // perguntas abertas desta tarefa, com acesso direto
               const asked = (effectiveState().tarefas || []).filter((t) => t.tipo === "pergunta" && t.sobre === data.id && !t.resposta);
               return asked.length ? [h("span", { class: "vazio" }, "Perguntas abertas"),
-                asked.map((q) => h("div", { class: "relacao" }, icon("pergunta"), goTo(q),
-                  h("span", { class: "vazio" }, questionStatus(q))))] : null;
+                asked.map((q) => h("div", { class: "relacao-pergunta", title: q.titulo }, icon("pergunta"),
+                  h("div", {}, goTo(q), h("span", { class: "vazio" }, questionStatus(q)))))] : null;
             })()),
           !SNAPSHOT && !editing && task.tipo !== "pergunta" ? taskMemories(detail) : null,
           !SNAPSHOT && task.tipo !== "pergunta" ? taskMaterials(detail, editing) : null)));

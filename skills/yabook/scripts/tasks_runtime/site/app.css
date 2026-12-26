@@ -652,6 +652,11 @@ button.selo { cursor: pointer; text-align: left; }
 .relacao.duas-acoes { flex-wrap: wrap; }
 .relacao.duas-acoes > :first-child { flex-basis: 100%; }
 .relacao .link { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Pergunta aberta: duas linhas do texto e, abaixo, de quem é a resposta; o resto aparece ao passar o mouse ou abrir. */
+.relacao-pergunta { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.relacao-pergunta > .icone { flex: none; margin-top: 2px; }
+.relacao-pergunta > div { flex: 1; display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.relacao-pergunta .link { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.45; overflow-wrap: anywhere; }
 .comentario { overflow: hidden; }
 .comentario > header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 15px; color: var(--texto-2); font-size: 11px; }
 .comentario > header > .vazio { overflow-wrap: anywhere; }
