@@ -406,6 +406,26 @@ class TwoMachinesTest(unittest.TestCase):
     def test_rebase_started_by_another_person_right_before_ours_is_kept(self):
         self.check_rebase_of_another_person("antes")
 
+    def test_page_edited_while_our_rebase_is_stopped_is_kept(self):
+        page = self.home / "quadro.yml"
+
+        def edit():
+            page.write_text(page.read_text(encoding="utf-8") + "# editado no meio\n", encoding="utf-8")
+
+        self.assertIn("nada foi desfeito", str(self.interfere("rebase", edit)))
+        self.assertIn("# editado no meio", page.read_text(encoding="utf-8"))
+
+    def test_commit_made_while_our_rebase_is_stopped_is_kept(self):
+        def commit():
+            (self.home / "nota.md").write_text("de outra pessoa", encoding="utf-8")
+            self.git(self.home, "add", "nota.md")
+            self.git(self.home, "checkout", "-q", "--ours", "--", "tarefas")
+            self.git(self.home, "add", "tarefas")
+            self.git(self.home, "commit", "-qm", "nota de outra pessoa")
+
+        self.assertIn("nada foi desfeito", str(self.interfere("rebase", commit)))
+        self.assertTrue((self.home / "nota.md").is_file())
+
     def test_event_recorded_before_the_rebase_does_not_ask_for_review(self):
         events.record(self.home, "casa", "agente", "antigo")
         self.sync(self.home)

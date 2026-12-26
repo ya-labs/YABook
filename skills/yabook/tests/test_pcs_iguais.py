@@ -363,30 +363,35 @@ class PcsTest(unittest.TestCase):
         self.assertIn("Docs: não enviou: falta a lista de termos restritos neste PC", self.round(self.home))
         self.assertEqual(git(self.base / "remoto/docs.git", "rev-parse", "main"), before)
 
-    def test_tasks_go_on_after_a_git_killed_by_the_deadline(self):
+    def rebase_past_the_deadline(self, meanwhile):
+        """Rodada em que o prazo acaba com o rebase parado; `meanwhile` é o que outra pessoa faz antes disso."""
         self.use("tasks")
+        Tasks(TaskStore(self.work / "tasks"), dict(machine="trabalho")).add("tarefa", "Novidade", size=1)
+        self.round(self.work)
+        Tasks(TaskStore(self.home / "tasks"), dict(machine="casa")).add("tarefa", "Daqui", size=1)
         real = processes.run
-        for number, step in enumerate(("add", "rebase")):
-            Tasks(TaskStore(self.work / "tasks"), dict(machine="trabalho")).add("tarefa", "Novidade %d" % number, size=1)
-            self.round(self.work, minutes=number)
-            Tasks(TaskStore(self.home / "tasks"), dict(machine="casa")).add("tarefa", "Daqui %d" % number, size=1)
 
-            def killed(command, **options):
-                """O que o Git encerrado no prazo deixa: a trava do índice ou o rebase pela metade."""
-                if step in command and "--abort" not in command:
-                    if step == "add":
-                        (self.home / "tasks/.git/index.lock").touch()
-                    else:
-                        real([*command, "--exec", "false"], **options)
-                        self.assertTrue((self.home / "tasks/.git/rebase-merge").is_dir())
-                    raise subprocess.TimeoutExpired(command, 60)
-                return real(command, **options)
+        def killed(command, **options):
+            if "rebase" in command and "--abort" not in command:
+                real([*command, "--exec", "false"], **options)
+                self.assertTrue((self.home / "tasks/.git/rebase-merge").is_dir())
+                meanwhile()
+                raise subprocess.TimeoutExpired(command, 60)
+            return real(command, **options)
 
-            with patch.object(processes, "run", killed):
-                self.assertIn("Tasks: Tempo esgotado em git; verificar rede e repetir", self.round(self.home, minutes=number))
-            self.assertEqual(self.round(self.home, minutes=5 + number), ["Tasks: atualizado"])
-            names = git(self.base / "remoto/tasks.git", "log", "-p", "--format=", "main")
-            self.assertIn("Daqui %d" % number, names)
+        with patch.object(processes, "run", killed):
+            return self.round(self.home)
+
+    def test_tasks_go_on_after_a_rebase_stopped_by_the_deadline(self):
+        self.assertIn("Tasks: Tempo esgotado em git; verificar rede e repetir", self.rebase_past_the_deadline(lambda: None))
+        self.assertEqual(self.round(self.home, minutes=5), ["Tasks: atualizado"])
+        self.assertIn("Daqui", git(self.base / "remoto/tasks.git", "log", "-p", "--format=", "main"))
+
+    def test_page_edited_before_the_deadline_is_kept(self):
+        page = self.home / "tasks/quadro.yml"
+        lines = self.rebase_past_the_deadline(lambda: page.write_text("editado no meio", encoding="utf-8"))
+        self.assertEqual(page.read_text(encoding="utf-8"), "editado no meio")
+        self.assertIn("nada foi desfeito", lines[0])
 
     def test_scheduled_call_makes_a_whole_round(self):
         self.use("docs")

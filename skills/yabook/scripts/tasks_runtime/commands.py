@@ -966,6 +966,23 @@ def _own_rebase(root, git, mark):
                for path in _git_paths(root, git, "rebase-merge/done", "rebase-merge/git-rebase-todo"))
 
 
+def _undo_rebase(root, git, mark, merged):
+    """Desfaz o rebase desta chamada; com edição ou commit de outra pessoa no meio, nada é desfeito: o `--abort` apagaria.
+
+    `merged` é a árvore que `merge_conflicts` montou. Sem ela, os arquivos têm de estar como o Git os deixou."""
+    if not _own_rebase(root, git, mark):
+        return
+    onto, before = (path.read_text(encoding="utf-8").strip() for path in _git_paths(root, git, "rebase-merge/onto", "rebase-merge/orig-head"))
+    commits = lambda tip: set(git("log", "--format=%at %ae %s", onto + ".." + tip).stdout.splitlines())
+    conflicts = git("diff", "--name-only", "--diff-filter=U").stdout.strip()
+    trees = [merged, "AUTO_MERGE" if conflicts else "HEAD"]
+    untouched = any(not found.returncode and not found.stdout.strip()
+                    for found in (git("diff", "--name-only", tree, "--", check=False) for tree in trees if tree))
+    if not untouched or commits("HEAD") - commits(before) or git("rebase", "--abort", check=False).returncode:
+        raise SyncConflict("A sincronização parou no meio de um rebase, e nada foi desfeito para não apagar o que mudou durante ela. "
+                           "Confira a pasta do Tasks e termine com `git rebase --continue` ou `--abort`")
+
+
 def _sync(store, root, message, *, repository=None, confidential=None):
     from . import precommit_hook, sync_data
     from .store import ensure_attributes
@@ -1004,23 +1021,23 @@ def _sync(store, root, message, *, repository=None, confidential=None):
     if repository:
         git("fetch", "-q", "origin")
         _check_idle(root, git)  # outra pessoa pode ter começado um rebase enquanto a rede respondia
-    held, mark = [], "yabook-" + uuid.uuid4().hex
+    held, merged, mark = [], "", "yabook-" + uuid.uuid4().hex
     marked = ("-c", "rebase.backend=merge", "-c", "rebase.instructionFormat=%s " + mark)
     try:
         pulled = (git(*marked, "rebase", "-q", "origin/main", check=False) if repository
                   else git(*marked, "pull", "--rebase", "-q", check=False))
         while pulled.returncode and _own_rebase(root, git, mark):
-            merged, held = sync_data.merge_conflicts(root, git)
-            if not merged or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
+            joined, held = sync_data.merge_conflicts(root, git)
+            if joined:
+                merged = git("write-tree").stdout.strip()
+            if not joined or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
                 break
             pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
     except ValueError:  # prazo esgotado no meio: um rebase pela metade pararia todas as próximas sincronizações
-        if _own_rebase(root, git, mark):
-            git("rebase", "--abort", check=False)
+        _undo_rebase(root, git, mark, merged)
         raise
     if pulled.returncode:
-        if _own_rebase(root, git, mark):
-            git("rebase", "--abort", check=False)
+        _undo_rebase(root, git, mark, merged)
         _check_idle(root, git)
         if not held and git("status", "--porcelain").stdout.strip():
             # Um hook gravou sem a trava durante a rede: não há conflito, e a próxima tentativa inclui a gravação.
