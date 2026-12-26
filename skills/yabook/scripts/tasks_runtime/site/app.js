@@ -3799,14 +3799,15 @@ function agentBox(key, attrs, summary, detail) {
 
 function coordinatorCard(item, real) {
   const face = { ...item, papel: "coordenador" }, off = item.situacao === "desligado", id = "coord" + item.numero;
-  const waiting = item.decisoes ? `${item.decisoes} ${item.decisoes > 1 ? "decisões esperam" : "decisão espera"}` : "Nenhuma decisão esperando";
+  const waiting = item.decisoes ? `${item.decisoes} ${item.decisoes > 1 ? "decisões esperam" : "decisão espera"}` : "";
   return agentBox(id, { ...frontCard(face), "data-situacao": item.situacao }, [
     frontTag(face),
     agentStatus(AGENT_SITUATIONS[item.situacao], item.situacao),
     h("span", { class: "agc-texto" }, item.agora),
-    item.desenvolvedor ? frontTag({ ...face, numero: item.desenvolvedor, papel: "desenvolvedor" }, "Desenvolvedor") : h("small", {}, "Sem desenvolvedor"),
-    h("small", {}, `Hoje: ${item.uso}% de ${item.teto}% do teto`),
-    h("small", { class: item.decisoes ? "agc-espera" : null }, waiting),
+    h("span", { class: "agc-linha" },
+      item.desenvolvedor ? frontTag({ ...face, numero: item.desenvolvedor, papel: "desenvolvedor" }, "Desenvolvedor") : null,
+      h("small", {}, `${item.uso}% de ${item.teto}% hoje`)),
+    waiting ? h("small", { class: "agc-espera" }, waiting) : null,
   ], () => [
     h("div", { class: "fila-botoes" },
       switchInput("Ligado", !off, (event) => { event.target.checked = !off; notYet(); }),
@@ -3847,8 +3848,7 @@ function colleagueCard(item) {
 function compactAccount(account) {
   const known = account.estado !== "sem_dados", share = (value) => Math.round(value) + "%";
   return h("li", { class: "agc-conta", title: known && account.lido ? `Lido ${agentAgo(account.lido)}` : null },
-    h("span", {}, account.nome),
-    h("strong", {}, known ? `${share(account.usado)} da semana` : "Sem dados"),
+    h("span", { class: "agc-linha" }, h("span", {}, account.nome), h("strong", {}, known ? `${share(account.usado)} da semana` : "Sem dados")),
     known ? h("span", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, account.usado)}%` })) : null,
     account.meta ? h("small", {}, `Hoje: ${share(account.meta.usado_hoje)} de ${share(account.meta.pontos)} da meta`) : null);
 }
@@ -3857,11 +3857,11 @@ function agentsSummary(usage) {
   const sample = AGENTES_EXEMPLO, { hoje, teto } = sample.uso;
   const card = (title, ...children) => h("div", { class: "caixa agc-resumo-item" }, h("small", {}, title), children);
   return h("section", { class: "agc-resumo", "aria-label": "Resumo dos agentes" },
-    card("Controle geral", switchInput(sample.ligados ? "Agentes ligados" : "Agentes desligados", sample.ligados,
+    card("Agentes", switchInput(sample.ligados ? "Ligados" : "Desligados", sample.ligados,
       (event) => { event.target.checked = sample.ligados; notYet(); })),
     card("Uso de hoje", h("strong", {}, `${hoje}% de ${teto}% do teto`),
       h("span", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, hoje / teto * 100)}%` }))),
-    card("Trocas por assunto", h("strong", {}, `No máximo ${sample.limiteTrocas}`), prototypeButton("Mudar", "agc-limite")),
+    card("Trocas por assunto", h("span", { class: "agc-linha" }, h("strong", {}, `No máximo ${sample.limiteTrocas}`), prototypeButton("Mudar", "agc-limite"))),
     usage?.contas?.length ? card("Contas", h("ul", { class: "agc-contas" }, usage.contas.map(compactAccount))) : null);
 }
 
