@@ -573,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
         from .sync_worker import status
         last, last_ping = self.board.fingerprint(), time.monotonic()
         last_activity = rounds.signature(self.board.store)
-        last_sync = last_pcs = None
+        last_sync, last_pcs = None, dict(linhas=[], alerta=False)  # é assim que a página começa: vazio não é novidade
         queue = work_queue.folder(self.board.cfg)
         last_queue = (work_queue.signature(queue), working.marks(self.board.cfg))
         last_tests = flow_tests.signature(self.board.cfg)
@@ -587,10 +587,10 @@ class Handler(BaseHTTPRequestHandler):
                     last_sync = sync_status
                     self.wfile.write(("event: sync\ndata: %s\n\n" % sync_status).encode())
                     self.wfile.flush()
-                pcs = json.dumps(pc_situation.panel(self.board.store.root), ensure_ascii=False)
+                pcs = pc_situation.panel(self.board.store.root)
                 if pcs != last_pcs:
                     last_pcs = pcs
-                    self.wfile.write(("event: pcs\ndata: %s\n\n" % pcs).encode())
+                    self.wfile.write(("event: pcs\ndata: %s\n\n" % json.dumps(pcs, ensure_ascii=False)).encode())
                     self.wfile.flush()
                 queue_state = (work_queue.signature(queue), working.marks(self.board.cfg))
                 if queue_state != last_queue:

@@ -250,7 +250,7 @@ class ServerTest(unittest.TestCase):
                 pass
             return json.loads(response.fp.readline().removeprefix(b"data: "))
 
-        self.assertEqual(heard(), dict(linhas=[], alerta=False))  # sem a sincronização ligada, nada aparece
+        self.assertEqual(response.fp.readline(), b"event: pronto\n")  # sem a sincronização ligada, nenhum aviso vai à página
         now = datetime.datetime.now().astimezone()
         path = self.root / "situacao/casa.json"
         path.parent.mkdir()
