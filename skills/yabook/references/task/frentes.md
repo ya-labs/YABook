@@ -57,6 +57,7 @@ e `mostrar` seguem só ele. Uma tarefa fica em um plano só.
 
 Cada plano é um arquivo em `frentes/planos/`. Dois PCs que criam plano sem se falar
 repetem o número; a sincronização deixa o mais antigo e renumera o outro.
+`frente excluir` descarta os planos 2 em diante e apaga o título do plano 1.
 
 ## Dois papéis
 

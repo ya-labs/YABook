@@ -241,6 +241,8 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
             item["cards"], item["fechado_em"] = cards, plan.get("fechado_em") or now()[:10]
         if developer == "novo" and not item["desenvolvedor"]:  # só depois de todas as validações, para não sobrar número sem frente
             item["desenvolvedor"] = agents.reference(agents.reserve(store, machine))
+        if not (_folder(store) / (identifier + ".json")).exists():  # sobra de uma frente apagada pela versão antiga
+            _retire(store, identifier)
         _write(store, item)
     return item
 
@@ -318,6 +320,7 @@ def delete(store, name):
     """Exclui o cadastro da frente; os cards ficam como estão."""
     with store.lock():
         item = find(store, name)
+        _retire(store, item["id"])
         (_folder(store) / (item["id"] + ".json")).unlink()
     return dict(excluida=item["nome"])
 
@@ -360,10 +363,22 @@ def _plan_groups(store):
 
 
 def _planned(store):
-    """Cards que estão em algum plano."""
-    cards = {card["tarefa"] for item in listing(store) for card in item["cards"]}
-    return cards | {card["tarefa"] for plans in _plan_groups(store).values() for plan in plans
+    """Cards que estão em algum plano. Plano de frente que não existe (apagada pela versão antiga) não conta."""
+    items, groups = listing(store), _plan_groups(store)
+    cards = {card["tarefa"] for item in items for card in item["cards"]}
+    return cards | {card["tarefa"] for item in items for plan in groups.get(item["id"], ())
                     if plan.get("situacao") != "descartado" for card in plan["cards"]}
+
+
+def _retire(store, front):
+    """A frente saiu: os planos 2 em diante ficam descartados, para o número não voltar, e o título do plano 1 sai."""
+    for plan in _plan_files(store):
+        if plan["frente"] != front:
+            continue
+        if plan["numero"] == 1:
+            (_folder(store) / PLANS / (plan["id"] + ".json")).unlink()
+        elif plan.get("situacao") != "descartado":
+            _write_plan(store, dict(plan, situacao="descartado"))
 
 
 def _write_plan(store, plan):

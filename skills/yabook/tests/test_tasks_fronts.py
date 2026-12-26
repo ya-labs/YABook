@@ -102,6 +102,28 @@ class FrontsTest(unittest.TestCase):
         self.assertEqual([entry["card"]["id"] for entry in fronts.next_cards(self.store)], [self.ids[0]])  # a fila não muda
         self.assertEqual(fronts.without_plan(self.store, "tasks"), [])
 
+    def test_deleting_a_front_retires_its_plans_and_touches_no_task(self):
+        before = {task: self.store.get(task)["revision"] for task in self.ids}
+        for by_command in (True, False):  # pelo comando e apagada direto, como faz a versão antiga
+            with self.subTest(by_command=by_command):
+                number = fronts.create_plan(self.store, "tasks", "Telas")["numero"]
+                fronts.change_plan(self.store, "tasks", 1, title="Base")
+                fronts.link(self.store, "tasks", number, self.numbers[3])
+                if by_command:
+                    fronts.delete(self.store, "tasks")
+                else:
+                    (self.root / "frentes" / "tasks.json").unlink()
+                self.assertNotIn(self.ids[3], fronts._planned(self.store))  # sem-plano, delivered e checkpoint usam isto
+                self.assertEqual(fronts.delivered(self.store)["do_plano"], 0)
+                self.assertFalse(fronts.checkpoint(self.store, "casa", self.ids[3], str(self.root)))
+                fronts.define(self.store, "+Tasks", plan=self.plan())
+                found = fronts.plans(self.store, "tasks")
+                self.assertEqual([plan.get("titulo") for plan in found if plan["numero"] == 1], [None])
+                self.assertEqual({plan["situacao"] for plan in found if plan["numero"] > 1}, {"descartado"})
+                self.assertEqual([card["id"] for entry in fronts.board_plans(self.store) for card in entry["cards"]].count(self.ids[3]), 0)
+                self.assertEqual(number, 2 if by_command else 3)  # o número não volta
+        self.assertEqual({task: self.store.get(task)["revision"] for task in self.ids}, before)
+
     def test_two_computers_create_plans_and_the_sync_renumbers_without_stopping(self):
         from tasks_runtime.commands import sync
         remote, other = Path(self.tmp.name) / "remoto.git", Path(self.tmp.name) / "outro"
