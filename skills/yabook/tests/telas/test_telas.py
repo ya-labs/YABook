@@ -340,7 +340,8 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(espera % 2, "a pergunta do card e a do chat")
         lados = "new Set([...document.querySelectorAll('.decisao')].map((node) => node.getBoundingClientRect().top)).size"
         self.assertEqual(self.web.js(lados), 1)  # cartões lado a lado
-        self.web.esperar("document.title.startsWith('(2) ')", "o número no título da aba")
+        contador = "document.querySelector('[data-view=perguntas] .contador').textContent === '%d'"
+        self.assertEqual(self.web.js("document.title"), "Decisões · YABook Tasks")  # o número fica só no menu
         self.web.js("location.hash = 'quadro'")
         self.web.esperar("document.querySelector('[data-view=perguntas] .contador').offsetParent && "
                          "document.querySelector('[data-view=perguntas] .contador').textContent === '2'", "o número no menu, fora da tela")
@@ -353,7 +354,7 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".decisao-corpo", "Qual cor usar na vitrine?")
         self.web.clicar(".decisao.aberta button", "Já resolvi")
         self.web.esperar(espera % 1, "a decisão sair")
-        self.web.esperar("document.title.startsWith('(1) ')", "o número baixar")
+        self.web.esperar(contador % 1, "o número baixar")
         self.web.clicar(".decisoes-outras button", "Já resolvi: 1")
         self.web.clicar(".decisao.marcada button", "Trazer de volta")
         self.web.esperar(espera % 2, "a decisão voltar")
@@ -361,7 +362,7 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(espera % 1, "a decisão ir para depois")
         self.web.js("app.decisoes = null; render()")  # vale também em outro navegador
         self.web.ver("Deixadas para depois", ".decisoes-secao")
-        self.web.esperar("document.title.startsWith('(1) ')", "o número contar só as que esperam")
+        self.web.esperar(contador % 1, "o número contar só as que esperam")
         self.web.clicar(".decisoes-secao button", "Trazer de volta")
         self.web.esperar(espera % 2, "a decisão voltar de depois")
 

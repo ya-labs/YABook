@@ -3139,8 +3139,9 @@ function decisionsWaiting() {
 
 // Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
 function frontTag(front, text) {
-  return h("span", { class: "frente-tag", "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null },
-    h("i", { "aria-hidden": "true" }), text || frontName(front));
+  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? "Desenvolvedor do " + front.nome : null, "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null },
+    h("b", {}, front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero : front.nome.replace(/^\+/, "")[0]),
+    h("span", {}, text?.replace(/^[$%]\d+[\s·]*/, "") || front.nome));
 }
 
 function frontName(front) {
@@ -3155,7 +3156,7 @@ function decisionCard(item) {
   return h("li", { class: "caixa decisao" + (item.marca ? " marcada" : "") + (open ? " aberta" : "") },
     h("button", { class: "decisao-corpo", type: "button", "aria-expanded": String(open), "data-focus": "decisao" + item.chave,
       title: open ? "Recolher" : "Ver o texto inteiro", onclick: toggle },
-      item.frente ? frontTag(item.frente, item.chat && !local ? name : null) : null, item.frente && item.chat && !local ? null : h("small", {}, card), h("strong", {}, open ? item.texto : item.resumo),
+      item.frente ? frontTag(item.frente, item.chat && !local ? name : null) : null, item.frente && item.chat && !(local && item.tarefa_titulo) ? null : h("small", {}, card), h("strong", {}, open ? item.texto : item.resumo),
       item.recomendacao ? h("span", {}, item.recomendacao) : null),
     h("div", { class: "decisao-datas" }, item.em ? h("small", {}, (local ? "Terminado em " : "Criada em ") + when(item.em)) : null,
       item.prazo ? h("small", { class: late ? "atrasado" : null }, `Prazo ${fmtDate(item.prazo)}${late ? " · atrasado" : ""}`) : null),
@@ -5354,8 +5355,7 @@ function decisionsLabel(count) {
 }
 
 function renderTitle() {
-  const count = decisionsWaiting();
-  document.title = (count ? `(${count}) ` : "") + VIEWS[currentView()].titulo + " · YABook Tasks";
+  document.title = VIEWS[currentView()].titulo + " · YABook Tasks";
 }
 
 function renderViewHeader(name) {
@@ -5561,7 +5561,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "fila";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = effectiveState();

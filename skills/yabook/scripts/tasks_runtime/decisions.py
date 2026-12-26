@@ -36,7 +36,6 @@ SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 STAGE = re.compile(r"^([^·\n]{2,30}) · (?:aguardando você|em andamento)$", re.I)  # próximo passo que só diz a fase do chamado
 YOU = ("você", "voce", "ok da pessoa", "a pessoa")
 AUTOMATIC = re.compile(r'"entrypoint":"([^"]*)"')
-BALL = re.compile(r"^[\U0001F534\U0001F535\U0001F7E0-\U0001F7EB\u26AA\u26AB\u2B1B\u2B1C\uFE0F\s]+")  # a bolinha do nome do chat; na tela, vale a cor da frente
 _found = {}  # {arquivo: (marca, decisão ou None)}
 _kinds = {}  # {arquivo: de onde foi aberto}; o começo do arquivo não muda
 
@@ -185,10 +184,11 @@ def app_chats():
             if isinstance(data, dict) and data.get("cliSessionId"):
                 found[str(data["cliSessionId"]).lower()] = dict(id=path.stem, titulo=data.get("title"), ativo=data.get("lastActivityAt") or 0,
                                                                 pasta=data.get("originCwd") or data.get("cwd"), branches=data.get("workedBranches") or (),
-                                                                fora=bool(data.get("isArchived") or data.get("forkedFromSessionId")))
+                                                                fora=bool(data.get("isArchived") or data.get("forkedFromSessionId")),
+                                                                fork=bool(data.get("forkedFromSessionId")))
                 for old in data.get("priorCliSessionIds") or ():
-                    if isinstance(old, str):
-                        found.setdefault(old.lower(), dict(fora=True))
+                    if isinstance(old, str) and (old.lower() not in found or found[old.lower()].get("fork") and not data.get("forkedFromSessionId")):
+                        found[old.lower()] = dict(fora=True, fork=bool(data.get("forkedFromSessionId")), atual=str(data["cliSessionId"]).lower())
     return found
 
 
@@ -339,7 +339,7 @@ def _ready(app, since, index):
         name = min(item["nomes"], key=len)
         mine = [(record["ativo"], key) for key, record in records.items() if name in record["branches"] and not record["fora"]]
         # Quem gravou o commit; sem achar, o último chat que o aplicativo ligou à branch.
-        chat = authors.find((item["assunto"], " commit"), item["em"], [key for key, record in app.items() if record["fora"]]) or (max(mine)[1] if mine else None)
+        chat = authors.chat(app, (item["assunto"], " commit"), item["em"]) or (max(mine)[1] if mine else None)
         record = app.get(chat) or {}
         subject = re.sub(r"^\w+(?:\([^)]*\))?!?:\s*", "", item["assunto"])
         task = _task_of(name, index)
@@ -350,6 +350,7 @@ def _ready(app, since, index):
 
 
 def overview(store, cfg, now=None):
+    from chat_title import plain_title
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.list())
     found, seen = [], set()
@@ -364,8 +365,8 @@ def overview(store, cfg, now=None):
         seen.add(same)
         task = index.get(item["tarefa"]) or {}
         agent = owners.get(("claude", item["chat"]["conversa"])) if item["chat"] else None
-        front = people.get(conversations.agents.reference(agent)) if agent else cards.get(item["tarefa"])
-        item["nome"] = BALL.sub("", item["nome"]) or item["nome"]
+        front = authors.identity(people, agent, app.get(item["chat"]["conversa"])) if item["chat"] and agent else cards.get(item["tarefa"])
+        item["nome"] = plain_title(item["nome"])
         entry = known.get(item["chave"]) or {}
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)

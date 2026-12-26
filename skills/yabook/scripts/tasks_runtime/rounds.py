@@ -420,7 +420,7 @@ def chats(store, now=None, hours=12, *, machine=None):
         else:
             working.add(key)
             entry["turno_desde"] = turn["desde"]
-    from chat_title import chat_titles
+    from chat_title import chat_titles, plain_title
     from . import tree
     from .commands import CLOSED, DEFAULT_RECIPIENT
     index = tree.index_of(store.list())
@@ -489,7 +489,7 @@ def chats(store, now=None, hours=12, *, machine=None):
         state = ("trabalhando" if key in working else "aguardando" if limited
                  else "precisa de voce" if DEFAULT_RECIPIENT in pending else "aguardando" if waiting else "terminou")
         titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
-        title = titles.get("custom") or titles.get("ai") or (codex_titles.get(key[1]) if key[0] == "codex" else None)
+        title = plain_title(titles.get("custom") or titles.get("ai")) or (codex_titles.get(key[1]) if key[0] == "codex" else None)
         owner = owners.get(key, {})
         number = owner.get("numero") or entry.get("agente_id")
         label = reference(owner) if owner and counts[number] > 1 else None

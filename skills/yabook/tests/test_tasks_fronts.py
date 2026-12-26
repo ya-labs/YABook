@@ -247,14 +247,14 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
   app.estado = { colunas: [{ id: "testes", nome: "Testes" }, { id: "backlog", nome: "Backlog" }],
     tarefas: [{ id: "a", papel: "concluido", titulo: "A" }, { id: "b", papel: "validacao", coluna: "testes", titulo: "B" },
       { id: "x", papel: "arquivado", titulo: "X" }, { id: "c", papel: "entrada", coluna: "backlog", titulo: "C" }],
-    frentes: [{ id: "tasks", nome: "+Tasks", cards: [{ id: "a" }, { id: "x" }, { id: "b", espera: true }, { id: "c", depois: true }, { id: "sumiu" }] }] };
+    frentes: [{ id: "tasks", nome: "+Tasks", numero: 58, papel: "coordenador", cards: [{ id: "a" }, { id: "x" }, { id: "b", espera: true }, { id: "c", depois: true }, { id: "sumiu" }] }] };
   const plan = boardPlans(app.estado)[0];
   ({ feitos: plan.feitos, espera: plan.espera, total: plan.itens.length, rotulo: text(planBadges({ id: "b" })), fora: planBadges({ id: "x" }).length,
      botao: text(planControl(plan)), lista: text(planList(plan)) })`, context)));
 '''
         result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
         found = json.loads(result.stdout)
-        self.assertEqual([found[key] for key in ("feitos", "espera", "total", "rotulo", "fora")], [1, 1, 3, "+Tasks · 2 de 3", 0])
+        self.assertEqual([found[key] for key in ("feitos", "espera", "total", "rotulo", "fora")], [1, 1, 3, "%58+Tasks · 2 de 3", 0])
         self.assertIn("1 espera você", found["botao"])
         self.assertIn("2BEspera seu ok", found["lista"])
         self.assertIn("3Centrou depoisBacklog", found["lista"])

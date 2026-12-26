@@ -4,6 +4,7 @@ Serve ao commit (o assunto dele aparece no comando que o gravou) e ao duelo (o n
 segundo plano: a primeira busca pode passar por muitos arquivos, e a resposta de um trabalho pronto não muda.
 """
 import json
+import re
 import threading
 import time
 
@@ -58,10 +59,25 @@ def find(words, until, skip=()):
     return None
 
 
+def chat(app, words, until):
+    """O chat de hoje que rodou o comando: um histórico que ele já deixou para trás aponta para o atual."""
+    found = find(words, until, [key for key, record in app.items() if record.get("fork")])
+    return (app.get(found) or {}).get("atual") or found
+
+
 def answered():
     """Quantas buscas acharam o chat: a tela se atualiza quando muda."""
     with _lock:
         return sum(1 for _, found in _known.values() if found)
+
+
+def identity(people, agent, record):
+    """Frente do agente de um chat. O Orquestrador não tem frente nem cor: o chat dele leva a bússola no nome."""
+    title = str((record or {}).get("titulo") or "")
+    if title.startswith("\U0001F9ED"):
+        number = re.search(r"[$%](\d+)", title)
+        return dict(nome="Orquestrador", cor=None, numero=agent["numero"] if agent else int(number.group(1)) if number else None, papel="orquestrador")
+    return people.get(conversations.agents.reference(agent)) if agent else None
 
 
 def sign(store, duels):
@@ -69,10 +85,9 @@ def sign(store, duels):
     from . import decisions
     if not duels or not decisions.fronts:
         return duels
-    forks = [key for key, record in decisions.app_chats().items() if record["fora"]]
-    people, owners = decisions.fronts.identities(store)[0], decisions._owners(store)
+    app, people, owners = decisions.app_chats(), decisions.fronts.identities(store)[0], decisions._owners(store)
     for duel in duels:
         moment = rounds._moment(duel.get("criado"))
-        agent = owners.get(("claude", find((duel["id"], "duelo.py"), moment.timestamp(), forks))) if moment else None
-        duel["frente"] = people.get(conversations.agents.reference(agent)) if agent else None
+        found = chat(app, (duel["id"], "duelo.py"), moment.timestamp()) if moment else None
+        duel["frente"] = identity(people, owners.get(("claude", found)), app.get(found))
     return duels

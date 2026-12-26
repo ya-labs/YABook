@@ -221,7 +221,7 @@ def listing(store, machine=None, now=None):
             continue
         task = _task(store, index, conversation, owners) or {}
         owner = owners.get(("claude", conversation)) or {}
-        from chat_title import chat_titles
+        from chat_title import chat_titles, plain_title
         titles = chat_titles(path)
         done, step = rounds.summarize(detail["turnos"][-1]["resposta"])
         working = not detail["encerrado"] and now - moment <= datetime.timedelta(minutes=WORKING_MINUTES)
@@ -230,7 +230,7 @@ def listing(store, machine=None, now=None):
                            estado="precisa de voce" if detail["pergunta"] else "trabalhando" if working else "terminou",
                            aguardando=None, tarefa=task.get("id"), numero=task.get("numero"),
                            demanda=tree.inherited(task, index, "demanda") if task else None, titulo=task.get("titulo"),
-                           titulo_chat=titles.get("custom") or titles.get("ai"), resultado=done, proxima_etapa=step,
+                           titulo_chat=plain_title(titles.get("custom") or titles.get("ai")), resultado=done, proxima_etapa=step,
                            onde=_place("claude", detail), pessoal=tree.personal(task, index) if task else True))
     for chat in result:
         chat.pop("subagentes", None)

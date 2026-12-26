@@ -209,6 +209,17 @@ class DecisionsTest(unittest.TestCase):
         self.assertIsNone(authors.search(words, made + 9000))
         self.assertIsNone(authors.search(("feat: outra coisa", " commit"), made))
 
+    def test_old_history_points_to_the_chat_of_today_and_the_compass_marks_the_orchestrator(self):
+        from tasks_runtime import authors
+        app = {"velho": dict(fora=True, atual="novo"), "copia": dict(fora=True, fork=True), "novo": dict(titulo="\U0001F9ED $6")}
+        with patch.object(authors, "find", return_value="velho") as find:
+            self.assertEqual(authors.chat(app, ("a",), 1), "novo")
+            self.assertEqual(find.call_args[0][2], ["copia"])
+        for agent in (dict(numero=6), None):  # sem agente no Tasks, vale o número do nome
+            found = authors.identity({}, agent, app["novo"])
+            self.assertEqual((found["papel"], found["numero"]), ("orquestrador", 6))
+        self.assertIsNone(authors.identity({}, None, app["copia"]))
+
     def test_left_for_later_keeps_the_first_date_and_never_alerts(self):
         watch, shown = self.watch()
         watch.tick()
