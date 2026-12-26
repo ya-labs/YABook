@@ -47,6 +47,17 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("if: github.ref == 'refs/heads/main'\n", publish)
         self.assertNotRegex(publish, r"always\(|failure\(|cancelled\(")  # qualquer uma publicaria com a suíte vermelha
 
+    def test_pull_request_to_dev_runs_the_whole_suite_under_the_required_names(self):
+        text = workflow("suite-do-pr.yml")
+        self.assertIn("branches: [dev]\n", text)
+        block = job(text, "suite")
+        self.assertIn("name: Suíte do PR\n", block)
+        self.assertIn("uses: ./.github/workflows/suite.yml", block)
+        self.assertNotRegex(text, r"(?m)^\s*(?:if|paths(?:-ignore)?|continue-on-error):")  # pulado contaria como aprovado
+        suite = job(workflow("suite.yml"), "suite")
+        self.assertIn("name: Suíte · Python ${{ matrix.python }}\n", suite)
+        self.assertIn('"3.10", "3.x"]', suite)
+
     def test_pull_request_bills_a_single_job(self):
         # O GitHub cobra cada job arredondado ao minuto; o filtro e a validação do plugin ficam no job exigido (#992).
         text = workflow("testes.yml")
