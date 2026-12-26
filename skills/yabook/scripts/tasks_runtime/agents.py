@@ -394,6 +394,8 @@ def title(store, data, task_id=None):
 
 def numbered(store, data, name):
     """`$n <nome>` para o aplicativo do Claude (#919). Troca só o `$n` de um agente que existe: `$100 de desconto` é nome."""
+    if re.match(r"[^\w$%%]*[$%%]%d(?!\w)" % data["numero"], name):  # já tem o número, com a bolinha do coordenador ou sem ela
+        return name
     prefix = re.match(r"\$(\d+)(?:\s+|$)", name)
     if prefix and any(item["numero"] == int(prefix.group(1)) for item in all_agents(store)):
         name = name[prefix.end():]

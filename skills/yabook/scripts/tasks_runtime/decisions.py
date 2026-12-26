@@ -14,6 +14,11 @@ from pathlib import Path
 
 from . import conversations, rounds, tree, unpublished, work_queue, working
 
+try:
+    from . import fronts
+except ImportError:  # plugins separados: sem a parte de Agentes
+    fronts = None
+
 DAYS = 14
 TEXT = 1200
 SHORT = 170
@@ -26,6 +31,7 @@ SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 STAGE = re.compile(r"^([^·\n]{2,30}) · (?:aguardando você|em andamento)$", re.I)  # próximo passo que só diz a fase do chamado
 YOU = ("você", "voce", "ok da pessoa", "a pessoa")
 AUTOMATIC = re.compile(r'"entrypoint":"([^"]*)"')
+BALL = re.compile(r"^[\U0001F534\U0001F535\U0001F7E0-\U0001F7EB\u26AA\u26AB\u2B1B\u2B1C\uFE0F\s]+")  # a bolinha do nome do chat; na tela, vale a cor da frente
 _found = {}  # {arquivo: (marca, decisão ou None)}
 _kinds = {}  # {arquivo: de onde foi aberto}; o começo do arquivo não muda
 
@@ -190,12 +196,16 @@ def _link(record):
     return "claude://code/continue?session=" + record["id"] if record.get("id") else None
 
 
-def _chats(store, index, since, app):
-    from chat_title import chat_titles
-    owners = {}
+def _owners(store):
+    found = {}
     for agent in conversations.agents.all_agents(store):
         if agent.get("estado") != "mesclado":
-            owners.update({(chat.get("provedor"), chat.get("conversa")): agent for chat in agent.get("chats", [])})
+            found.update({(chat.get("provedor"), chat.get("conversa")): agent for chat in agent.get("chats", [])})
+    return found
+
+
+def _chats(store, index, since, app, owners):
+    from chat_title import chat_titles
     for conversation, path in conversations._files().items():
         record = app.get(conversation) or {}
         try:
@@ -293,8 +303,9 @@ def overview(store, cfg, now=None):
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.list())
     found, seen = [], set()
-    since, app = now - datetime.timedelta(days=DAYS), app_chats()
-    chats = list(_chats(store, index, since, app))
+    since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
+    people, cards = fronts.identities(store) if fronts else ({}, {})
+    chats = list(_chats(store, index, since, app, owners))
     ready = _ready(app, since, {item["chat"]["conversa"] for item in chats})
     for item in [*chats, *_cards(index), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
@@ -302,5 +313,8 @@ def overview(store, cfg, now=None):
             continue
         seen.add(same)
         task = index.get(item["tarefa"]) or {}
-        found.append(dict(item, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
+        agent = owners.get(("claude", item["chat"]["conversa"])) if item["chat"] else None
+        front = people.get(conversations.agents.reference(agent)) if agent else cards.get(item["tarefa"])
+        item["nome"] = BALL.sub("", item["nome"]) or item["nome"]
+        found.append(dict(item, frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
     return dict(decisoes=sorted(found, key=lambda item: str(item["em"] or ""), reverse=True))

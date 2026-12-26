@@ -310,6 +310,12 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(self.app_prompt("claude-s", "siga", "$1 Meu nome")[0], "$2 Meu nome")
         self.assertEqual(self.app_prompt("claude-s", "siga", "$100 de desconto")[0], "$2 $100 de desconto")
 
+    def test_name_with_the_number_after_the_front_ball_is_kept(self):
+        data = agents.create(self.store, "claude", "casa", "bolinha", self.fix)
+        for name in ("🔵 %1 · +Tasks", "%1 · +Tasks", "🧭 $1 · Orquestrador", "⚫ $1"):
+            self.assertEqual(agents.numbered(self.store, data, name), name)
+        self.assertEqual(agents.numbered(self.store, data, "🔵 %12 · +Tasks"), "$1 🔵 %12 · +Tasks")
+
     def test_app_chat_unrelated_to_tasks_creates_no_agent(self):
         self.tasks.edit(self.fix, dict(coluna=self.tasks.first_column("concluido")))
         for text in ("Atualize meu currículo", "Desenvolva o @2", "Desenvolva o @999", "Como está o @1?", "task show @1"):

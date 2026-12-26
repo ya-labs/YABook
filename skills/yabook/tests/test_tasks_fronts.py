@@ -59,6 +59,33 @@ class FrontsTest(unittest.TestCase):
             code = cli.main(["--config", str(config), *args])
         return code, json.loads(output.getvalue()), schedule.called
 
+    # Cor
+    def test_each_front_has_its_own_color_and_the_developer_inherits_it(self):
+        colors = [fronts.define(self.store, "+F%d" % number)["cor"] for number in range(9)]
+        used = [item["cor"] for item in fronts.listing(self.store)]
+        self.assertEqual(len(set(used)), 10)
+        self.assertTrue(colors[-1].endswith("-quadrado"), colors)  # a décima frente
+        code, result, _ = self.run_cli("frente", "definir", "+F0", "--cor", "azul")
+        self.assertIn("já é da frente +Tasks", json.dumps(result, ensure_ascii=False))
+        for color in ("rosa", used[1]):
+            with self.assertRaises(ValueError):
+                fronts.define(self.store, "+Tasks", color=color)
+        code, result, _ = self.run_cli("frente", "definir", "+Tasks", "--cor", "branco-quadrado")
+        self.assertEqual((code, result["cor"]), (0, "branco-quadrado"))
+        fronts.define(self.store, "+Tasks", documents=["a.md"])  # outra alteração mantém a cor
+        agents.create(self.store, "claude", "casa", "chat-dev", self.ids[1])
+        agents.create(self.store, "claude", "casa", "chat-solto", self.ids[3])
+        people, cards = fronts.identities(self.store)
+        self.assertEqual({ref: (item["cor"], item["papel"]) for ref, item in people.items()},
+                         {"$1@casa": ("branco-quadrado", "coordenador"), "$2@casa": ("branco-quadrado", "desenvolvedor")})
+        self.assertEqual((cards[self.ids[0]]["numero"], cards[self.ids[0]]["nome"], self.ids[3] in cards), (1, "+Tasks", False))
+
+    def test_front_saved_before_the_color_gets_a_free_one(self):
+        path = self.root / "frentes" / "tasks.json"
+        path.write_text(json.dumps(dict(nome="+Tasks", cards=[])), encoding="utf-8")
+        fronts.define(self.store, "+Docs", color="azul")
+        self.assertEqual([item["cor"] for item in fronts.listing(self.store)], ["azul", "verde"])
+
     # Dados
     def test_plan_keeps_only_the_order_and_the_stage_follows_the_card(self):
         saved = json.loads((self.root / "frentes" / "tasks.json").read_text(encoding="utf-8"))

@@ -3150,13 +3150,19 @@ function decisionsWaiting() {
   return app.decisoes ? app.decisoes.itens.filter((item) => item.origem !== "fila" && !done.has(item.chave)).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
+// Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
+function frontTag(front, text) {
+  return h("span", { class: "frente-tag", "data-cor": front.cor.replace("-quadrado", ""), "data-forma": front.cor.endsWith("-quadrado") ? "quadrado" : null },
+    h("i", { "aria-hidden": "true" }), text || (front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero + " · " : "") + front.nome);
+}
+
 function decisionCard(item, done) {
   const opened = app.decisoesTexto = app.decisoesTexto || new Set(), open = opened.has(item.chave), name = item.nome;
   const toggle = () => { if (open) opened.delete(item.chave); else opened.add(item.chave); render(); };
   return h("li", { class: "caixa decisao" + (done ? " resolvida" : "") + (open ? " aberta" : "") },
     h("button", { class: "decisao-corpo", type: "button", "aria-expanded": String(open), "data-focus": "decisao" + item.chave,
       title: open ? "Recolher" : "Ver o texto inteiro", onclick: toggle },
-      h("small", {}, name), h("strong", {}, open ? item.texto : item.resumo),
+      item.frente ? frontTag(item.frente, item.chat ? name : null) : null, item.frente && item.chat ? null : h("small", {}, name), h("strong", {}, open ? item.texto : item.resumo),
       item.recomendacao ? h("span", {}, item.recomendacao) : null),
     h("div", { class: "decisao-acoes" },
       item.link ? h("a", { class: "botao pequeno", href: item.link, "aria-label": "Abrir o chat " + name }, "Abrir o chat")

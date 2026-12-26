@@ -19,6 +19,9 @@ STOPS = "paradas"
 MAX_NAME = 40
 MAX_CARDS = 200
 CLOSED = ("concluido", "arquivado")
+# Cor da frente, na ordem em que o programa entrega. A décima frente em diante usa as mesmas em um quadrado.
+COLORS = ("azul", "verde", "laranja", "roxo", "marrom", "amarelo", "vermelho", "preto", "branco")
+COLORS += tuple(color + "-quadrado" for color in COLORS)
 POSITIONS = ("agora", "seguida", "fim")
 _NOTE_BRANCH = re.compile(r"— Desenvolvimento iniciado na branch (\S+?)\.?$", re.M)
 _NOTE_PR = re.compile(r"— PR aberto: (\S+?)\.?$", re.M)
@@ -49,8 +52,32 @@ def listing(store):
         items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data.get("desenvolvedor"),
                           pausada=data.get("pausada") is True, assunto=data.get("assunto"),
                           documentos=[str(item) for item in data.get("documentos") or []],
-                          fechado_em=data.get("fechado_em"), cards=cards))
+                          fechado_em=data.get("fechado_em"), cor=data.get("cor") if data.get("cor") in COLORS else None, cards=cards))
+    for item in items:  # frente de antes da cor: recebe uma livre, gravada na próxima alteração
+        item["cor"] = item["cor"] or _free_color(items)
     return items
+
+
+def _free_color(items):
+    used = {item["cor"] for item in items}
+    return next((color for color in COLORS if color not in used), COLORS[0])
+
+
+def identities(store):
+    """Quem é cada agente e de que frente é cada card: (`agente -> {nome, cor, papel}`, `card -> {nome, cor, agente}`).
+
+    O desenvolvedor herda a cor do coordenador: pelo segundo papel da frente ou pelo card dela em que trabalha."""
+    items = listing(store)
+    cards = {card["tarefa"]: item for item in items for card in item["cards"]}
+    crew = {ref: item for item in items for ref in _crew(item)}
+    show = lambda item, number, role: dict(nome=item["nome"], cor=item["cor"], numero=number, papel=role)
+    owner = lambda item: int(re.match(r"\$(\d+)", item["agente"]).group(1)) if item["agente"] else None
+    people = {}
+    for data in agents.all_agents(store):
+        ref = agents.reference(data)
+        if item := crew.get(ref) or cards.get(data.get("frente")):
+            people[ref] = show(item, data["numero"], "coordenador" if item["agente"] == ref else "desenvolvedor")
+    return people, {task: show(item, owner(item), "coordenador") for task, item in cards.items()}
 
 
 def _plain(name):
@@ -122,7 +149,7 @@ def _staff(store, items, item, agent, developer):
             raise ValueError("O agente %s já é da frente %s" % (ref, other["nome"]))
 
 
-def define(store, name, *, agent=None, subject=None, documents=None, plan=None, developer=None, machine=None):
+def define(store, name, *, agent=None, subject=None, documents=None, plan=None, developer=None, machine=None, color=None):
     """Cria a frente ou altera só o informado. `plan` é o JSON do plano fechado e substitui os cards do anterior."""
     plan = plan or {}
     if not isinstance(plan, dict):
@@ -143,7 +170,14 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
         identifier = _plain(name)
         item = next((entry for entry in items if entry["id"] == identifier), None) or dict(
             id=identifier, nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, documentos=[],
-            fechado_em=None, cards=[])
+            fechado_em=None, cor=_free_color(items), cards=[])
+        if color:
+            if color not in COLORS:
+                raise ValueError("Cor inválida: %s. Use %s" % (color, ", ".join(COLORS)))
+            if other := next((entry for entry in items if entry["id"] != identifier and entry["cor"] == color
+                               and (_read(_folder(store) / (entry["id"] + ".json")) or {}).get("cor")), None):  # a cor automática cede
+                raise ValueError("A cor %s já é da frente %s" % (color, other["nome"]))
+            item["cor"] = color
         _staff(store, items, item, agent, developer)
         if subject:
             item["assunto"] = subjects.resolve(store, subject)

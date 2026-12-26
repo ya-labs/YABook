@@ -42,7 +42,7 @@ que ainda não saiu do computador.
 ## Dois papéis
 
 Desligado por padrão. `frente definir +Tasks --desenvolvedor novo` liga: o agente
-dono vira o coordenador e o desenvolvedor ganha um `$n`. `--desenvolvedor -` desliga.
+dono vira o coordenador e o desenvolvedor ganha um `$n` com a cor dele (`--cor` troca). `--desenvolvedor -` desliga.
 
 | Pedido | Serviço |
 | --- | --- |

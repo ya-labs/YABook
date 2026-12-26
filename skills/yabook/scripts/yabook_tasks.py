@@ -210,6 +210,7 @@ def build_parser():
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
     front.add_argument("--agente", help="definir: $n do agente dono")
     front.add_argument("--desenvolvedor", help="definir: liga o segundo papel, com $n ou novo; - volta a um agente só")
+    front.add_argument("--cor", help="definir: cor do coordenador nas telas; sem ela, o programa escolhe uma livre")
     front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
     front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
     front.add_argument("--texto", help="devolver: resumo da entrega, pergunta ou motivo")
@@ -632,11 +633,11 @@ def agent_command(args, store, cfg, tasks):
 def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
     from tasks_runtime import agents, front_queue, fronts
-    allowed = dict(incluir=("posicao",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano"),
+    allowed = dict(incluir=("posicao",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor"),
                    continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"),
                    escrever=("assunto", "conversa", "desde", "ate"))
     extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "repo_dir", "mensagem", "assunto", "documento", "plano",
-                             "conversa", "desde", "ate")
+                             "cor", "conversa", "desde", "ate")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
@@ -654,7 +655,7 @@ def front_command(args, store, cfg, tasks):
             except (OSError, ValueError) as error:
                 raise ValueError("Não foi possível ler o plano: %s" % error) from None
         result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan,
-                               developer=args.desenvolvedor, machine=cfg.get("machine"))
+                               developer=args.desenvolvedor, machine=cfg.get("machine"), color=args.cor)
         if plan and "cards" in plan:
             result = dict(result, **front_queue.release(tasks, result["nome"]))
     elif not args.nome:
