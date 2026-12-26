@@ -2252,8 +2252,8 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 [data-cor="vermelho"] { --frente: light-dark(oklch(.48 .13 20), oklch(.68 .13 20)); }
 [data-cor="preto"] { --frente: light-dark(oklch(.50 .025 290), oklch(.76 .025 290)); }
 [data-cor="branco"] { --frente: light-dark(oklch(.38 .03 285), oklch(.92 .03 285)); }
-[data-frente-linha] { border-top: 2px solid var(--frente, var(--tema-texto-2)); }
-[data-frente-linha][data-forma="quadrado"] { border-top-style: dashed; }
+:root [data-frente-linha][data-cor] { border-top: 2px solid var(--frente, var(--tema-texto-2)); }
+:root [data-frente-linha][data-forma="quadrado"] { border-top-style: dashed; }
 .frente-tag[data-papel="desenvolvedor"] { color: var(--texto-2); font-weight: 400; }
 .frente-tag[data-papel="orquestrador"] { --frente: var(--tema-texto-2); }
 /* No rótulo do card e no filtro do plano, acompanha o texto em volta. */
