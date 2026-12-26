@@ -260,10 +260,11 @@ class ReinforcementTest(unittest.TestCase):
 
     def test_session_start_carries_the_rules(self):
         text = capture.session_start(self.cfg, "s1")
-        self.assertIn("task edit --append", text)
+        # #984: o detalhe de cada comando saiu do início e fica em references/task.md e no --help.
         self.assertIn("task capture", text)
-        self.assertIn("contrato Markdown", text)
-        self.assertIn("add --help", text)
+        self.assertIn("sem pedir autorização", text)
+        self.assertIn("references/task.md e --help", text)
+        self.assertNotIn("task edit --append", text)
 
     def test_deadline_code_or_conclusion_in_message_asks_nothing(self):
         Tasks(self.store).add("tarefa", "A", coluna="pronto")

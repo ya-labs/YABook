@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from tasks_runtime import epic_context, init as task_init
-from tasks_runtime.description import TITLE_RULE, description_help, description_model
+from tasks_runtime.description import SESSION_RULE, TITLE_RULE, description_help, description_model
 from tasks_runtime.store import TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
@@ -206,7 +206,7 @@ def build_parser():
     review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
     review.add_argument("--sobre", help="Mostra as perguntas abertas ligadas à tarefa e à sua hierarquia")
     add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
-                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + epic_context.GUIDANCE)
+                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + SESSION_RULE + "\n\n" + epic_context.GUIDANCE)
     add.add_argument("--tipo", required=True)
     add.add_argument("--titulo", required=True, help=TITLE_RULE)
     edit = sub.add_parser("edit", epilog=epic_context.GUIDANCE)
@@ -342,7 +342,8 @@ def build_parser():
     analyze.add_argument("--id", action="append", required=True)
     analyze.add_argument("--resultado", required=True)
     capture = sub.add_parser("capture", help="Cria ou atualiza em lote as tarefas levantadas de uma conversa",
-                             formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help())
+                             formatter_class=argparse.RawDescriptionHelpFormatter,
+                             epilog=description_help() + "\n\n" + SESSION_RULE)
     capture.add_argument("--input", required=True, help="JSON com itens, perguntas, ativa e horas")
     capture.add_argument("--apply", action="store_true", help="Grava; na política manual exige --approval-hash")
     capture.add_argument("--approval-hash", help="Hash da prévia apresentada")

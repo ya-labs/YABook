@@ -93,7 +93,7 @@ class WaitingTest(unittest.TestCase):
             text = capture.session_start(dict(tasks=dict(root=str(self.root), machine="trabalho")), "s1")
         self.assertRegex(text, r"Aguardando terceiros: @\d+ Consultar clientes em atraso")
         self.assertIn("validação de QA, 3d", text)
-        self.assertIn("--aguardando", text)
+        # #984: a regra de --aguardando fica em references/task.md, não no início.
 
     def test_cli_site_and_capture_accept_the_field(self):
         config = Path(self.tmp.name) / "cfg.json"

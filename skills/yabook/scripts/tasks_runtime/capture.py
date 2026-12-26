@@ -19,20 +19,16 @@ from pathlib import Path
 from background import launch
 from repo_identity import identity
 from . import agents, epic_context, events, reminders, rounds, tokens
-from .description import SESSION_RULE
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
 
 MAX_EVENTS = 3
 PENDING_DAYS = 7  # horas sem tarefa mais antigas deixam de ser oferecidas
-RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
-         "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
-         "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
-         "O que começar: task fila. Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
-         "--aguardando só fora do papel validacao, até o retorno. "
-         "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. "
-         "Pendência que depende de arquivo, base ou ambiente de outra máquina vira task lembrete add --destino maquina:<nome> --origem agente. "
-         + SESSION_RULE + " " + epic_context.GUIDANCE)
+# #984: o detalhe de cada comando fica em references/task.md e no --help (SESSION_RULE e epic_context.GUIDANCE);
+# aqui só o que o agente precisa fazer sem ser perguntado.
+RULES = ("Manter o Tasks não pede do nem confirmação: em automatic, grave sem pedir autorização; conversa sem registro "
+         "vira task capture e pendência de outra máquina, task lembrete add --destino maquina:<nome> --origem agente. "
+         "Regras de cada comando: references/task.md e --help.")
 COMMIT_MESSAGE = "chore: registra atividade do YABook Tasks"
 _GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")
 
@@ -289,7 +285,7 @@ def suggest(store, session):
     return None
 
 
-SESSION_LIMIT = 2500  # as regras fixas ocupam cerca de 1.100 caracteres
+SESSION_LIMIT = 1550  # regras fixas com cerca de 270 caracteres; o espaço dos itens é o mesmo de antes do #984
 MORE = " (+%d em task review)"
 MORE_RE = re.compile(r" \(\+(\d+) em task review\)$")
 CONTEXT_STATES = {"ausente": "ausente", "sem_data": "sem data", "desatualizado": "desatualizado",
