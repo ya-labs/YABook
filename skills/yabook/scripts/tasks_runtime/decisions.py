@@ -467,6 +467,7 @@ def _waiting(store, index, app, chats):
     """Chats que os eventos dizem estar parados (#995). Pergunta que a leitura do chat já achou não entra de novo."""
     from . import waiting
     seen = {item["chat"]["conversa"] for item in chats if item["chat"]}
+    waiting.settle(store)
     for conversation, item, kind, found in waiting.pending(store):
         if kind == "pergunta" and conversation in seen:
             continue

@@ -1,19 +1,20 @@
 """Chat parado esperando a pessoa (#995): um registro por conversa, feito só dos eventos do hook.
 
-`pergunta` vem do Stop; `parada` é a interrupção ou o pedido de permissão. A parada some quando o chat volta a trabalhar;
-a pergunta, só quando a pessoa escreve. Vale nesta máquina."""
+`pergunta` vem do Stop; `parada` é o pedido de permissão. Quem limpa é o servidor, lendo a conversa: a parada some quando
+o chat volta a trabalhar; a pergunta, só quando a pessoa escreve. A interrupção é lida direto da conversa. Vale nesta
+máquina, para conversas do Claude."""
 import datetime
 import json
 from pathlib import Path
 
-from . import agents, decisions, fronts
+from . import agents, conversations, decisions, fronts, rounds
 from .store import atomic_write
 
 FILE = Path("local", "esperas.json")
 ANSWERED = Path("local", "esperas-respondidas.jsonl")  # quanto cada espera durou, para medir o efeito
 AFTER = 600  # segundos parado até o aviso
 KINDS = {"pergunta": "Esperando a sua resposta", "interrompido": "Você parou o chat; falta dizer o próximo passo",
-         "permissao": "Esperando você permitir"}
+         "permissao": "Pedido de permissão"}
 
 
 def records(store):
@@ -73,6 +74,8 @@ def _put(store, session, provider, conversation, field, value, when=None):
 
 def stopped(store, session, provider, conversation, message, when=None):
     """Fim de resposta: o chat voltou a falar, então a parada acabou; pergunta nova vale no lugar da anterior."""
+    if not str(provider).startswith("claude"):
+        return  # sem a conversa para ler, a espera nunca sairia da lista
     clear(store, conversation, ("parada",), when)
     left = decisions.decision(message or "")
     if left:
@@ -105,6 +108,42 @@ def clear(store, conversation, fields=("parada", "pergunta"), when=None):
         _save(store, data, when)
 
 
+def settle(store):
+    """Tira o que a conversa mostra que já passou. A mensagem automática ou de outro chat não responde pergunta."""
+    from notices import own_prompt
+    files = None
+    for conversation, item in records(store).items():
+        files = conversations._files() if files is None else files
+        path = files.get(conversation)
+        if not path:
+            continue
+        since = {field: rounds._moment(item[field]["desde"]) for field in ("parada", "pergunta") if field in item}
+        rows = list(rounds._lines(path, decisions.TAIL))
+        marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
+        for row in rows:
+            try:
+                line = json.loads(row)
+            except ValueError:
+                continue
+            if not isinstance(line, dict) or line.get("isSidechain") or line.get("isMeta"):
+                continue
+            moment = rounds._moment(line.get("timestamp")) if line.get("timestamp") else None
+            if not moment:
+                continue
+            message = line.get("message") if isinstance(line.get("message"), dict) else {}
+            content = message.get("content")
+            blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+            said = content if isinstance(content, str) else " ".join(str(block.get("text") or "") for block in blocks)
+            person = (conversations._person(line) and (not marked or decisions._typed(line))
+                      and not decisions._interrupted(message) and own_prompt(said))
+            worked = line.get("type") == "assistant" or any(block.get("type") == "tool_result" for block in blocks)
+            fields = ("parada", "pergunta") if person else ("parada",) if worked else ()
+            done = tuple(field for field in fields if field in since and moment > since[field])
+            if done:
+                clear(store, conversation, done, moment)
+                since = {field: value for field, value in since.items() if field not in done}
+
+
 def pending(store):
     """(conversa, registro, tipo, dados) de cada chat parado; a parada vale mais que a pergunta guardada."""
     for conversation, item in records(store).items():
@@ -116,7 +155,7 @@ def pending(store):
 def text(kind, found):
     if kind == "pergunta":
         return found.get("texto") or KINDS[kind]
-    return KINDS[kind] + (" `%s`" % found["ferramenta"] if found.get("ferramenta") else "")
+    return KINDS[kind] + (" para `%s`" % found["ferramenta"] if found.get("ferramenta") else "")
 
 
 def young(since, now=None):

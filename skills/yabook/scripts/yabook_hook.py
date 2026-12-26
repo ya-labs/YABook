@@ -1611,10 +1611,6 @@ def run(event):
     if event_name == "Notification":  # o chat parou esperando a pessoa (#995)
         waiting_event(event)
         return {}
-    if event_name in ("UserPromptSubmit", "PostToolUse") and not by_subagent(event):
-        # Mensagem automática ou ferramenta: o chat voltou a trabalhar, mas a pergunta feita a ela continua.
-        person = event_name == "UserPromptSubmit" and own_prompt(event.get("prompt"))
-        tasks_capture("waiting", "clear", event.get("session_id", ""), *(() if person else (("parada",),)))
     if event_name == "UserPromptSubmit":
         prompt = own_prompt(event.get("prompt"))
         if not prompt and (event.get("prompt") or "").strip():
