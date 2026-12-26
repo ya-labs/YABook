@@ -210,7 +210,8 @@ def _file(root, machine, day):
 def _keep_counted(previous, summary):
     """O registro do hook guarda cerca de um dia: refeito depois disso, um dia já contado volta menor ou zerado.
 
-    Vale o dia com mais eventos do hook, junto com tudo o que sai do mesmo registro."""
+    Vale o dia com mais eventos do hook, junto com tudo o que sai do mesmo registro. Limite: se o registro gira no meio
+    de um dia cheio, o que vier depois só entra quando passar do total já guardado."""
     size = lambda item: sum((((item or {}).get("hook") or {}).get("eventos") or {}).values())
     if size(previous) <= size(summary):
         return

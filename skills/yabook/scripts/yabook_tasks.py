@@ -1202,9 +1202,6 @@ def run(args):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    from python_direto import warning
-    if notice := warning(Path(__file__).resolve().parents[3]):
-        print(notice, file=sys.stderr)
     try:
         result = run(args)
     except (ValueError, KeyError) as exc:
