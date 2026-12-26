@@ -100,7 +100,7 @@ def _fill_work_type(store, task, kind):
     return True
 
 
-def find(store, ref, *, cache=None):
+def find(store, ref, *, cache=None, offline=False):
     wanted = identity(ref)
     number = wanted.rpartition("#")[2]
     roles = {c["id"]: c["papel"] for c in store.columns()}
@@ -115,7 +115,7 @@ def find(store, ref, *, cache=None):
             if existing.rpartition("#")[2] == number:
                 candidates.append((existing, task))
 
-    if not candidates:
+    if not candidates or offline:
         return None
     if cache is None:
         cache = {}

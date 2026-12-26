@@ -58,9 +58,9 @@ def _plain(name):
 
 
 def find(store, name):
-    """Frente pelo nome (com ou sem `+`) ou pelo `$n` de um agente dela."""
+    """Frente pelo nome (com ou sem `+`) ou pelo número de um agente dela (`$n`, `%n` ou `>n`)."""
     items, name = listing(store), str(name or "").strip()
-    if name.startswith("$"):
+    if agents.is_ref(name):
         owner = agents.reference(agents.get(store, name))
         found = [item for item in items if owner in _crew(item)]
     else:
@@ -127,6 +127,8 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
     plan = plan or {}
     if not isinstance(plan, dict):
         raise ValueError("O plano precisa ser um objeto JSON")
+    if plan.get("rascunho"):
+        raise ValueError("O plano ainda é rascunho: falta a pessoa fechar. Escreva de novo depois do \"fechado\"")
     name = " ".join(str(name or plan.get("frente") or "").split())
     if not name.strip("+ ") or len(name) > MAX_NAME:
         raise ValueError("O nome da frente precisa ter entre 1 e %d caracteres" % MAX_NAME)
