@@ -948,6 +948,19 @@ def _fix_numbers(store, git, confidential=None):
     return changed
 
 
+def _fix_plan_numbers(store, git):
+    """Como os `@n`: dois PCs que criaram plano sem se ver repetem o número; corrige antes de publicar."""
+    try:
+        from . import fronts
+    except ImportError:  # plugins separados: sem a parte de agentes não há planos
+        return []
+    changed = fronts.renumber_plans(store)
+    if changed:
+        git("add", "--", *["frentes/planos/%s.json" % item["id"] for item in changed])
+        git("commit", "-q", "-m", "chore: renumera planos com número repetido")
+    return changed
+
+
 def _sync(store, root, message, *, repository=None, confidential=None):
     from . import precommit_hook, sync_data
     from .store import ensure_attributes
@@ -1007,11 +1020,13 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         raise SyncConflict("Conflito ao integrar o remoto em %s. Alterações locais preservadas." % ", ".join(held),
                            "conflito", held)
     renumbered = _fix_numbers(store, git, confidential)
+    plans = _fix_plan_numbers(store, git)
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
         target = ("origin", "HEAD:refs/heads/main") if repository else ()
         git("push", "-q", *target)
     result = dict(commit=committed, pulled=True, pushed=ahead != "0")
+    result = dict(result, planos_renumerados=plans) if plans else result
     return dict(result, renumeradas=renumbered) if renumbered else result
 
 

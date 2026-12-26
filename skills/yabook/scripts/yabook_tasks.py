@@ -203,7 +203,13 @@ def build_parser():
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
     front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
-                                       "sem-plano", "excluir", "fila", "pausar", "retomar", "caixa", "devolver", "rodar"])
+                                       "sem-plano", "excluir", "fila", "pausar", "retomar", "caixa", "devolver", "rodar",
+                                       "planos", "plano-criar", "plano-mudar", "plano-descartar"])
+    front.add_argument("--numero", type=int, help="plano-mudar, plano-descartar, incluir e retirar: número do plano; incluir e retirar sem ele usam o 1")
+    front.add_argument("--titulo", help="plano-criar e plano-mudar: título do plano")
+    front.add_argument("--descricao", help="plano-criar e plano-mudar: descrição do plano")
+    front.add_argument("--situacao", help="plano-mudar: planejando, pausado ou - para tirar")
+    front.add_argument("--mover", action="store_true", default=None, help="incluir: aceita o card que está em outro plano e o muda de lugar")
     front.add_argument("--continuo", action="store_true", help="rodar: não termina; olha a fila de novo a cada minuto")
     front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono")
     front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card")
@@ -633,11 +639,13 @@ def agent_command(args, store, cfg, tasks):
 def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
     from tasks_runtime import agents, front_queue, fronts
-    allowed = dict(incluir=("posicao",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor"),
+    texts = ("titulo", "descricao", "documento")
+    allowed = dict(incluir=("posicao", "numero", "mover"), retirar=("numero",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor"),
+                   **{"plano-criar": texts, "plano-mudar": texts + ("numero", "situacao"), "plano-descartar": ("numero",)},
                    continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"),
                    escrever=("assunto", "conversa", "desde", "ate"))
     extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "repo_dir", "mensagem", "assunto", "documento", "plano",
-                             "cor", "conversa", "desde", "ate")
+                             "cor", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
@@ -660,6 +668,20 @@ def front_command(args, store, cfg, tasks):
             result = dict(result, **front_queue.release(tasks, result["nome"]))
     elif not args.nome:
         raise ValueError("Informe o nome da frente")
+    elif args.acao.startswith("plano"):
+        if args.acao != "planos" and args.acao != "plano-criar" and args.numero is None:
+            raise ValueError("Informe --numero do plano")
+        if args.acao == "planos":
+            return dict(planos=fronts.plans(store, args.nome))
+        if args.documento and len(args.documento) > 1:
+            raise ValueError("O plano tem um documento só")
+        document = args.documento[0] if args.documento else None
+        if args.acao == "plano-criar":
+            result = fronts.create_plan(store, args.nome, args.titulo, args.descricao, document)
+        elif args.acao == "plano-mudar":
+            result = fronts.change_plan(store, args.nome, args.numero, args.titulo, args.descricao, document, args.situacao)
+        else:
+            result = fronts.discard_plan(store, args.nome, args.numero)
     elif args.acao == "mostrar":
         return front_queue.view(store, args.nome, cfg.get("machine"))
     elif args.acao == "fila":
@@ -691,9 +713,15 @@ def front_command(args, store, cfg, tasks):
         result = front_plan.write(store, args.nome, task_init.read_config(args.config).get("plano"), conversation=args.conversa,
                                   since=args.desde, until=args.ate, subject=args.assunto)
     elif args.acao == "incluir":
-        result = fronts.include(store, args.nome, args.card, args.posicao)
+        if args.numero not in (None, 1):
+            if args.posicao:
+                raise ValueError("--posicao vale só no plano 1")
+            result = fronts.link(store, args.nome, args.numero, args.card, bool(args.mover))
+        else:
+            result = fronts.include(store, args.nome, args.card, args.posicao, bool(args.mover))
     elif args.acao == "retirar":
-        result = fronts.withdraw(tasks, args.nome, args.card)
+        result = (fronts.withdraw(tasks, args.nome, args.card) if args.numero in (None, 1)
+                  else fronts.unlink(store, args.nome, args.numero, args.card))
     elif args.acao in ("pausar", "retomar"):
         result = fronts.pause(store, args.nome, args.acao == "pausar")
     elif args.acao == "devolver":
@@ -1222,7 +1250,7 @@ def main(argv=None):
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
-    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa"})
+    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule

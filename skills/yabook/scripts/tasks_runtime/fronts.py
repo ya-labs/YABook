@@ -6,6 +6,7 @@ cada resposta em `frentes/paradas/<máquina>.json`. Um arquivo por máquina não
 """
 import json
 import re
+import secrets
 import subprocess
 from pathlib import Path
 
@@ -23,6 +24,10 @@ CLOSED = ("concluido", "arquivado")
 COLORS = ("azul", "verde", "laranja", "roxo", "marrom", "amarelo", "vermelho", "preto", "branco")
 COLORS += tuple(color + "-quadrado" for color in COLORS)
 POSITIONS = ("agora", "seguida", "fim")
+# Vários planos por frente (#901): só se grava a situação que os cards não dizem.
+PLANS = "planos"
+PLAN_STATES = ("planejando", "pausado", "descartado")
+MAX_TITLE, MAX_DESCRIPTION = 120, 2000
 _NOTE_BRANCH = re.compile(r"— Desenvolvimento iniciado na branch (\S+?)\.?$", re.M)
 _NOTE_PR = re.compile(r"— PR aberto: (\S+?)\.?$", re.M)
 
@@ -74,7 +79,10 @@ def identities(store):
 
     O desenvolvedor herda a cor do coordenador: pelo segundo papel da frente ou pelo card dela em que trabalha."""
     items = listing(store)
-    cards = {card["tarefa"]: item for item in items for card in item["cards"]}
+    groups = _plan_groups(store)
+    cards = {card["tarefa"]: item for item in items for plan in groups.get(item["id"], ())
+             if plan["numero"] > 1 and plan.get("situacao") != "descartado" for card in plan["cards"]}
+    cards.update({card["tarefa"]: item for item in items for card in item["cards"]})
     crew = {ref: item for item in items for ref in _crew(item)}
     people = {}
     for data in agents.all_agents(store):
@@ -118,22 +126,53 @@ def _write(store, item):
                  json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
 
 
-def _elsewhere(items, task, own):
-    return next((item for item in items if item["id"] != own and any(card["tarefa"] == task for card in item["cards"])), None)
+def _holder(store, items, task):
+    """Onde o card está: (frente, número do plano), ou None. O plano 1 é a lista da própria frente."""
+    if found := next((item for item in items if any(card["tarefa"] == task for card in item["cards"])), None):
+        return found, 1
+    groups = _plan_groups(store)
+    for item in items:
+        for plan in groups.get(item["id"], ()):
+            if plan["numero"] > 1 and plan.get("situacao") != "descartado" and any(card["tarefa"] == task for card in plan["cards"]):
+                return item, plan["numero"]
+    return None
+
+
+def _label(item, number):
+    return "%s-%d" % (item["nome"].lstrip("+"), number)
 
 
 def _number(data):
     return "@%s" % data["numero"] if data.get("numero") else data["id"]
 
 
-def _card(store, items, own, ref):
+def _task(store, ref):
     ref = str(ref).strip()
-    data = store.get(store.resolve("@" + ref if ref.isdigit() else ref))["data"]
+    return store.get(store.resolve("@" + ref if ref.isdigit() else ref))["data"]
+
+
+def _card(store, items, own, ref, number=1, move=False):
+    """Id do card que pode entrar no plano `number` da frente `own`. Com `move`, o card em outro plano é aceito."""
+    data = _task(store, ref)
     if data.get("tipo") == "pergunta" or data.get("nivel") == "epico":
         raise ValueError("%s é %s e não entra em plano" % (_number(data), "pergunta" if data.get("tipo") == "pergunta" else "épico"))
-    if other := _elsewhere(items, data["id"], own):
-        raise ValueError("%s já está no plano %s" % (_number(data), other["nome"]))
+    found = _holder(store, items, data["id"])
+    if not move and found and (found[0]["id"], found[1]) != (own, number):
+        raise ValueError("%s já está no plano %s (%s); use --mover para mudar de plano"
+                         % (_number(data), _label(*found), found[0]["nome"]))
     return data["id"]
+
+
+def _release(store, items, task):
+    """Tira o card do plano em que está, sem mexer nele."""
+    for item in items:
+        if any(card["tarefa"] == task for card in item["cards"]):
+            item["cards"] = [card for card in item["cards"] if card["tarefa"] != task]
+            _write(store, item)
+    for plans in _plan_groups(store).values():
+        for plan in plans:
+            if plan["numero"] > 1 and any(card["tarefa"] == task for card in plan["cards"]):
+                _write_plan(store, dict(plan, cards=[card for card in plan["cards"] if card["tarefa"] != task]))
 
 
 def _staff(store, items, item, agent, developer):
@@ -219,11 +258,14 @@ def _current(cards, index, roles):
     return None
 
 
-def include(store, name, ref, position=None):
+def include(store, name, ref, position=None, move=False):
     """Põe o card no plano ou muda a posição de um que já está nele. Card novo fica marcado como `entrou_depois`."""
     with store.lock():
         item = find(store, name)
-        task = _card(store, listing(store), item["id"], ref)
+        items = listing(store)
+        task = _card(store, items, item["id"], ref, move=move)
+        if move and (found := _holder(store, items, task)) and (found[0]["id"], found[1]) != (item["id"], 1):
+            _release(store, items, task)
         existing = next((card for card in item["cards"] if card["tarefa"] == task), None)
         cards = [card for card in item["cards"] if card is not existing]
         position = str(position or "fim").strip().casefold()
@@ -280,6 +322,177 @@ def delete(store, name):
     return dict(excluida=item["nome"])
 
 
+# Planos da frente (#901) -----------------------------------------------------
+def _plan_files(store):
+    """Um arquivo por plano, fora do alcance da versão antiga, que só lê `frentes/*.json`."""
+    folder, found = _folder(store) / PLANS, []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
+        data = _read(path)
+        if not data or not isinstance(data.get("frente"), str) or not isinstance(data.get("numero"), int):
+            continue
+        cards = [dict(tarefa=card["tarefa"]) for card in data.get("cards") or []
+                 if isinstance(card, dict) and isinstance(card.get("tarefa"), str)]
+        state = data.get("situacao") if data.get("situacao") in PLAN_STATES else None
+        found.append(dict(data, id=path.stem, cards=cards, situacao=state))
+    return found
+
+
+def _plan_groups(store):
+    """{frente: planos em ordem de número}. Número repetido por dois PCs: o mais antigo mantém e o outro recebe o seguinte.
+
+    O plano 1 não guarda cards (são os da frente); o arquivo dele só existe para título e descrição, e, se os dois PCs
+    criarem um, vale o mais novo."""
+    groups = {}
+    for plan in sorted(_plan_files(store), key=lambda plan: (str(plan.get("criado") or ""), plan["id"])):
+        groups.setdefault(plan["frente"], []).append(plan)
+    for front, plans in groups.items():
+        top, used, kept = max([1] + [plan["numero"] for plan in plans]), {1}, []
+        for plan in plans:
+            if plan["numero"] == 1:
+                kept = [other for other in kept if other["numero"] != 1]
+            elif plan["numero"] in used or plan["numero"] < 1:
+                top += 1
+                plan["anterior"], plan["numero"] = plan["numero"], top
+            used.add(plan["numero"])
+            kept.append(plan)
+        groups[front] = sorted(kept, key=lambda plan: plan["numero"])
+    return groups
+
+
+def _planned(store):
+    """Cards que estão em algum plano."""
+    cards = {card["tarefa"] for item in listing(store) for card in item["cards"]}
+    return cards | {card["tarefa"] for plans in _plan_groups(store).values() for plan in plans
+                    if plan.get("situacao") != "descartado" for card in plan["cards"]}
+
+
+def _write_plan(store, plan):
+    content = {key: value for key, value in plan.items() if key not in ("id", "anterior") and value not in (None, "")}
+    if content["numero"] > 1:
+        content.setdefault("cards", [])
+    else:
+        content.pop("cards", None)
+    atomic_write(_folder(store) / PLANS / (plan["id"] + ".json"),
+                 json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
+
+
+def renumber_plans(store):
+    """Grava os números repetidos já resolvidos; devolve os planos que mudaram. Roda depois de sincronizar."""
+    with store.lock():
+        changed = [plan for plans in _plan_groups(store).values() for plan in plans if "anterior" in plan]
+        for plan in changed:
+            _write_plan(store, plan)
+    return [dict(id=plan["id"], frente=plan["frente"], numero=plan["numero"], anterior=plan["anterior"]) for plan in changed]
+
+
+def _plan(store, item, number):
+    plan = next((plan for plan in _plan_groups(store).get(item["id"], ()) if plan["numero"] == number), None)
+    if number == 1:
+        return plan or dict(id="%s-%s" % (item["id"], secrets.token_hex(6)), frente=item["id"], numero=1, criado=now(), cards=[])
+    if not plan:
+        raise KeyError("A frente %s não tem o plano %s" % (item["nome"], number))
+    if plan.get("situacao") == "descartado":
+        raise ValueError("O plano %s foi descartado" % _label(item, number))
+    return plan
+
+
+def _texts(store, title=None, description=None, document=None):
+    values = dict(titulo=None if title is None else " ".join(title.split()),
+                  descricao=None if description is None else description.strip(),
+                  documento=None if document is None else document.strip())
+    if values["titulo"] is not None and not 0 < len(values["titulo"]) <= MAX_TITLE:
+        raise ValueError("O título do plano precisa ter entre 1 e %d caracteres" % MAX_TITLE)
+    if len(values["descricao"] or "") > MAX_DESCRIPTION:
+        raise ValueError("A descrição do plano passa de %d caracteres" % MAX_DESCRIPTION)
+    if find_terms("\n".join(filter(None, values.values())), store.terms):
+        raise ValueError("Título, descrição ou documento do plano com termo confidencial; reescreva")
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def _shown(item, plan):
+    cards = item["cards"] if plan["numero"] == 1 else plan["cards"]
+    return dict({key: plan[key] for key in ("numero", "titulo", "descricao", "documento", "situacao", "criado") if plan.get(key)},
+                plano=_label(item, plan["numero"]), frente=item["nome"], cards=[card["tarefa"] for card in cards])
+
+
+def plans(store, name):
+    """Todos os planos da frente, inclusive os descartados."""
+    item = find(store, name)
+    found = _plan_groups(store).get(item["id"], [])
+    if not any(plan["numero"] == 1 for plan in found):
+        found = [dict(numero=1, cards=[])] + found
+    return [_shown(item, plan) for plan in found]
+
+
+def create_plan(store, name, title, description=None, document=None):
+    if not title:
+        raise ValueError("Informe --titulo do plano novo")
+    texts = _texts(store, title, description, document)
+    with store.lock():
+        item = find(store, name)
+        number = max([1] + [plan["numero"] for plan in _plan_groups(store).get(item["id"], ())]) + 1
+        plan = dict(texts, id="%s-%s" % (item["id"], secrets.token_hex(6)), frente=item["id"], numero=number, criado=now(), cards=[])
+        _write_plan(store, plan)
+    return _shown(item, plan)
+
+
+def change_plan(store, name, number, title=None, description=None, document=None, state=None):
+    """Renomeia ou muda só o informado; `state` `-` tira a situação gravada."""
+    texts = _texts(store, title, description, document)
+    if state not in (None, "-", "planejando", "pausado"):
+        raise ValueError("Situação inválida: use planejando, pausado ou -; descartar tem comando próprio")
+    if not texts and state is None:
+        raise ValueError("Informe o que mudar: --titulo, --descricao, --documento ou --situacao")
+    with store.lock():
+        item = find(store, name)
+        plan = dict(_plan(store, item, number), **texts)
+        if state is not None:
+            plan["situacao"] = None if state == "-" else state
+        _write_plan(store, plan)
+    return _shown(item, plan)
+
+
+def discard_plan(store, name, number):
+    """Muda a situação e mantém o arquivo, para o número não voltar. Nenhuma tarefa muda."""
+    with store.lock():
+        item = find(store, name)
+        if number == 1:
+            raise ValueError("O plano 1 é o da própria frente, que a fila usa; ele não é descartado")
+        plan = dict(_plan(store, item, number), situacao="descartado")
+        _write_plan(store, plan)
+    return _shown(item, plan)
+
+
+def link(store, name, number, ref, move=False):
+    """Liga a tarefa a um plano de número 2 em diante; no plano 1 vale `include`."""
+    with store.lock():
+        item, items = find(store, name), listing(store)
+        plan = _plan(store, item, number)
+        task = _card(store, items, item["id"], ref, number, move)
+        if any(card["tarefa"] == task for card in plan["cards"]):
+            return _shown(item, plan)
+        if len(plan["cards"]) >= MAX_CARDS:
+            raise ValueError("O plano passa de %d cards" % MAX_CARDS)
+        _release(store, items, task)
+        plan = dict(_plan(store, item, number))
+        plan["cards"] = plan["cards"] + [dict(tarefa=task)]
+        _write_plan(store, plan)
+    return _shown(item, plan)
+
+
+def unlink(store, name, number, ref):
+    """Tira a tarefa de um plano de número 2 em diante, sem mudar a tarefa."""
+    with store.lock():
+        item = find(store, name)
+        plan, data = _plan(store, item, number), _task(store, ref)
+        kept = [card for card in plan["cards"] if card["tarefa"] != data["id"]]
+        if len(kept) == len(plan["cards"]):
+            raise ValueError("%s não está no plano %s" % (_number(data), _label(item, number)))
+        plan = dict(plan, cards=kept)
+        _write_plan(store, plan)
+    return _shown(item, plan)
+
+
 # Leitura ---------------------------------------------------------------------
 def _waits(data, role, asked, stage):
     """O card espera o ok da pessoa: pergunta aberta para ela, `aguardando` dela ou PR à espera na primeira validação."""
@@ -320,13 +533,51 @@ def board(store, tasks=None):
     return result
 
 
+def board_plans(store, tasks=None):
+    """`board` mais os outros planos de cada frente (#901). Frente com um plano só sai como no `board`."""
+    fronts_items = listing(store)
+    groups = _plan_groups(store)
+    tasks = tasks if tasks is not None else store.list()
+    first = {entry["id"]: entry for entry in board(store, tasks)}
+    if not groups:
+        return list(first.values())
+    index, roles = tree.index_of(tasks), _roles(store)
+    asked, stage = _asked(index, roles), next(iter(store.column_ids("validacao")), None)
+    seen = {card["tarefa"] for item in fronts_items for card in item["cards"]}
+    result = []
+    for item in fronts_items:
+        plans = [plan for plan in groups.get(item["id"], ()) if plan.get("situacao") != "descartado"]
+        extras = [plan for plan in plans if plan["numero"] > 1]
+        own = next((plan for plan in plans if plan["numero"] == 1), {})
+        if entry := first.get(item["id"]):
+            result.append(dict(entry, **_heading(item, own or dict(numero=1), bool(extras))))
+        for plan in extras:
+            cards = []
+            for card in plan["cards"]:
+                data = index.get(card["tarefa"])
+                role = roles.get(data.get("coluna")) if data else None
+                # Card repetido por dois PCs, ou posto na frente pela versão antiga: vale o primeiro plano.
+                if data and role != "arquivado" and card["tarefa"] not in seen:
+                    seen.add(card["tarefa"])
+                    cards.append(dict(id=data["id"], depois=False, espera=_waits(data, role, asked, stage)))
+            result.append(dict(face(item), id="%s:%s" % (item["id"], plan["id"]), cards=cards, **_heading(item, plan, True)))
+    return result
+
+
+def _heading(item, plan, several):
+    """Identificador (`Agentes-2`) só quando a frente tem mais de um plano; título e descrição, quando houver."""
+    return {key: value for key, value in dict(
+        rotulo=_label(item, plan["numero"]) if several or plan["numero"] > 1 else None,
+        titulo=plan.get("titulo"), situacao=plan.get("situacao")).items() if value}
+
+
 def without_plan(store, name):
     """Cards abertos do assunto da frente que não estão em nenhum plano."""
     item = find(store, name)
     if not item["assunto"]:
         raise ValueError("A frente %s não tem assunto; informe com task frente definir --assunto" % item["nome"])
     index, roles = tree.index_of(store.list()), _roles(store)
-    planned = {card["tarefa"] for entry in listing(store) for card in entry["cards"]}
+    planned = _planned(store)
     known = {entry["id"] for entry in subjects.listing(store)}
     found = [data for data in index.values() if data["id"] not in planned and data.get("tipo") != "pergunta"
              and data.get("nivel") != "epico" and roles.get(data.get("coluna")) not in CLOSED
@@ -361,7 +612,7 @@ def next_cards(store):
 
 def delivered(store, days=7, today=None):
     """Cards concluídos no período, separados em do plano e fora do plano, para a retrospectiva. Fora do plano não é erro."""
-    planned = {card["tarefa"] for item in listing(store) for card in item["cards"]}
+    planned = _planned(store)
     done = finished(store, days, today)
     inside = sum(identifier in planned for identifier in done)
     return dict(dias=days, do_plano=inside, fora_do_plano=len(done) - inside)
@@ -468,7 +719,7 @@ def _worktree(cwd, numbers):
 
 def checkpoint(store, machine, task, cwd, when=None):
     """Ao fim da resposta, anota se o card do plano tem código que não saiu deste computador. Só grava mudança."""
-    if not cwd or not any(card["tarefa"] == task for item in listing(store) for card in item["cards"]):
+    if not cwd or task not in _planned(store):
         return False
     numbers = {ref.rsplit("#", 1)[1] for ref in store.get(task)["data"].get("issue") or [] if "#" in ref}
     place = _worktree(cwd, numbers) if numbers else None

@@ -40,6 +40,24 @@ primeira coluna de validação. O início, o PR e o merge chegam ao card pelo fl
 da issue. Ao fim de cada resposta, o hook anota se o card do plano tem código
 que ainda não saiu do computador.
 
+## Vários planos
+
+Uma frente pode ter mais de um plano, identificado pelo nome sem `+` e o número
+(`Agentes-2`). O plano 1 é a lista de cards da própria frente: a fila, `continuar`
+e `mostrar` seguem só ele. Uma tarefa fica em um plano só.
+
+| Pedido | Serviço |
+| --- | --- |
+| Ver os planos | `frente planos +Agentes` |
+| Criar | `frente plano-criar +Agentes --titulo "..." [--descricao "..."] [--documento <página>]` |
+| Renomear ou pausar | `frente plano-mudar +Agentes --numero 2 [--titulo "..."] [--situacao planejando\|pausado\|-]`; o plano 1 também ganha título assim |
+| Ligar uma tarefa | `frente incluir +Agentes @n --numero 2`; se ela já está em outro plano, só com `--mover` |
+| Tirar uma tarefa | `frente retirar +Agentes @n --numero 2`; a tarefa não muda |
+| Descartar | `frente plano-descartar +Agentes --numero 2`; o arquivo fica e o número não volta. O plano 1 não é descartado |
+
+Cada plano é um arquivo em `frentes/planos/`. Dois PCs que criam plano sem se falar
+repetem o número; a sincronização deixa o mais antigo e renumera o outro.
+
 ## Dois papéis
 
 Desligado por padrão. `frente definir +Tasks --desenvolvedor novo` liga: o agente

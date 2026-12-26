@@ -59,6 +59,70 @@ class FrontsTest(unittest.TestCase):
             code = cli.main(["--config", str(config), *args])
         return code, json.loads(output.getvalue()), schedule.called
 
+    # Vários planos
+    def test_plans_are_created_renamed_linked_and_discarded_without_touching_tasks(self):
+        before = {task: self.store.get(task)["revision"] for task in self.ids}
+        front = (self.root / "frentes" / "tasks.json").read_bytes()
+        code, plan, sync = self.run_cli("frente", "plano-criar", "+Tasks", "--titulo", "Telas", "--descricao", "Exemplo")
+        self.assertEqual((code, plan["plano"], plan["numero"], sync), (0, "Tasks-2", 2, True))
+        self.run_cli("frente", "plano-mudar", "+Tasks", "--numero", "2", "--titulo", "Telas novas")
+        self.run_cli("frente", "plano-mudar", "+Tasks", "--numero", "1", "--titulo", "Base")
+        code, linked, _ = self.run_cli("frente", "incluir", "+Tasks", str(self.numbers[3]), "--numero", "2")
+        self.assertEqual(linked["cards"], [self.ids[3]])
+        self.assertEqual((self.root / "frentes" / "tasks.json").read_bytes(), front)
+        code, result, _ = self.run_cli("frente", "incluir", "+Tasks", str(self.numbers[0]), "--numero", "2")
+        self.assertIn("já está no plano Tasks-1", json.dumps(result, ensure_ascii=False))
+        code, result, _ = self.run_cli("frente", "incluir", "+Tasks", str(self.numbers[3]))
+        self.assertIn("já está no plano Tasks-2", json.dumps(result, ensure_ascii=False))
+        fronts.link(self.store, "tasks", 2, self.numbers[0], move=True)
+        self.assertEqual((self.order(), fronts.plans(self.store, "tasks")[1]["cards"]), (self.ids[1:3], [self.ids[3], self.ids[0]]))
+        fronts.include(self.store, "tasks", self.numbers[0], move=True)
+        self.assertEqual((self.order()[-1], fronts.plans(self.store, "tasks")[1]["cards"]), (self.ids[0], [self.ids[3]]))
+        self.run_cli("frente", "retirar", "+Tasks", str(self.numbers[3]), "--numero", "2")
+        fronts.link(self.store, "tasks", 2, self.numbers[3])
+        self.assertEqual(self.run_cli("frente", "plano-descartar", "+Tasks", "--numero", "1")[0] == 0, False)
+        code, gone, _ = self.run_cli("frente", "plano-descartar", "+Tasks", "--numero", "2")
+        self.assertEqual(gone["situacao"], "descartado")
+        fronts.include(self.store, "tasks", self.numbers[3])  # o descartado não segura a tarefa
+        self.assertEqual(fronts.create_plan(self.store, "tasks", "Outro")["numero"], 3)  # o número não volta
+        with self.assertRaises(ValueError):
+            fronts.change_plan(self.store, "tasks", 2, title="Volta")
+        with self.assertRaises(ValueError):
+            fronts.create_plan(self.store, "tasks", "Segredo")
+        self.assertEqual({task: self.store.get(task)["revision"] for task in self.ids}, before)
+
+    def test_board_shows_each_plan_and_keeps_a_single_plan_as_before(self):
+        self.assertEqual(fronts.board_plans(self.store), fronts.board(self.store))
+        fronts.create_plan(self.store, "tasks", "Telas")
+        fronts.link(self.store, "tasks", 2, self.numbers[3])
+        first, second = Board(self.store).state()["frentes"]
+        self.assertEqual((first["id"], first["rotulo"], second["rotulo"], second["titulo"], second["cor"]),
+                         ("tasks", "Tasks-1", "Tasks-2", "Telas", first["cor"]))
+        self.assertEqual([card["id"] for card in second["cards"]], [self.ids[3]])
+        self.assertEqual([entry["card"]["id"] for entry in fronts.next_cards(self.store)], [self.ids[0]])  # a fila não muda
+        self.assertEqual(fronts.without_plan(self.store, "tasks"), [])
+
+    def test_two_computers_create_plans_and_the_sync_renumbers_without_stopping(self):
+        from tasks_runtime.commands import sync
+        remote, other = Path(self.tmp.name) / "remoto.git", Path(self.tmp.name) / "outro"
+        git = lambda *args: subprocess.run(["git", *args], check=True, capture_output=True, env=os.environ)
+        git("init", "-q", "--bare", "-b", "main", str(remote))
+        git("-C", str(self.root), "init", "-q", "-b", "main")
+        git("-C", str(self.root), "remote", "add", "origin", str(remote))
+        sync(self.root)
+        git("clone", "-q", str(remote), str(other))
+        there = TaskStore(other)
+        for store, title, hour in ((self.store, "Daqui", 10), (there, "De lá", 11)):  # o mais antigo mantém o número
+            with patch.object(fronts, "now", lambda: "2026-12-21T%d:00:00-03:00" % hour):
+                fronts.create_plan(store, "tasks", title)
+        sync(self.root)
+        result = sync(other)
+        self.assertEqual([item["numero"] for item in result["planos_renumerados"]], [3])
+        self.assertEqual(sync(self.root).get("planos_renumerados"), None)
+        for store in (self.store, there):
+            self.assertEqual([(plan["plano"], plan.get("titulo")) for plan in fronts.plans(store, "tasks")][1:],
+                             [("Tasks-2", "Daqui"), ("Tasks-3", "De lá")])
+
     # Cor
     def test_each_front_has_its_own_color_and_the_developer_inherits_it(self):
         colors = [fronts.define(self.store, "+F%d" % number)["cor"] for number in range(9)]

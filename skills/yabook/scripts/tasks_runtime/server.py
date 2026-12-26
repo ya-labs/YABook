@@ -148,7 +148,7 @@ class Board:
             eventos_pendentes=len(events.pending(self.store.root, months=2)),
             filtros_salvos=saved_filters.listing(self.store),
             assuntos=[dict(id=item["id"], nome=item["nome"]) for item in subjects.listing(self.store)],
-            frentes=fronts.board(self.store, tasks) if fronts else [],
+            frentes=fronts.board_plans(self.store, tasks) if fronts else [],
         )
 
     def task(self, identifier):
