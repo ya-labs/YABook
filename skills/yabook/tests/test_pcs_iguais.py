@@ -505,6 +505,10 @@ class PcsTest(unittest.TestCase):
     def test_scheduled_call_makes_a_whole_round(self):
         self.use("docs")
         head = self.news("docs")
+        old = time.time() - 600  # a rodada é outro processo e espera a pasta parada de verdade
+        for path in (self.home / "docs").rglob("*"):
+            if path.is_file() and "objects" not in path.parts:
+                os.utime(path, (old, old))
         self.assertEqual(pcs.main(["--config", str(self.config(self.home)), "agendado"]), 0)
         self.assertEqual(self.head(self.home, "docs"), head)
         self.assertIn("Docs: baixou 1 commit(s)", (self.home / "config/pcs-iguais/registro.log").read_text(encoding="utf-8"))
