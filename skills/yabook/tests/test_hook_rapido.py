@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,16 @@ class HookRapidoTest(unittest.TestCase):
             result = subprocess.run([sys.executable, "-c", code], input=json.dumps(dict(event, hook_event_name=name)),
                                     cwd=str(SCRIPTS), capture_output=True, text=True, encoding="utf-8")
             self.assertEqual((json.loads(result.stdout), result.stderr.strip()), ({}, "[]"))
+
+    def test_compiled_code_is_kept_even_when_the_app_forbids_it(self):
+        copy = self.home / "plugin/scripts"
+        shutil.copytree(SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        event = dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_input=dict(command="ls"))
+        env = {key: value for key, value in os.environ.items() if key != "PYTHONPYCACHEPREFIX"}
+        result = subprocess.run([sys.executable, str(copy / "hook_entrada.py")], input=json.dumps(event), text=True,
+                                env=dict(env, PYTHONDONTWRITEBYTECODE="1"), capture_output=True, encoding="utf-8")
+        self.assertEqual((result.returncode, json.loads(result.stdout)), (0, {}), result.stderr)
+        self.assertTrue(list((copy / "__pycache__").glob("yabook_hook.*.pyc")))
 
     def test_project_root_is_the_one_git_gives(self):
         inside = self.repo / "pasta/funda"; inside.mkdir(parents=True)
