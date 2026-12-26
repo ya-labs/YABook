@@ -31,6 +31,7 @@ def describe(item, now):
         interrompido="%s com uma operação do Git pela metade" % name,
         parado="%s sem enviar nem receber %s" % (name, since),
         sem_commit="%s parado %s: alteração sem commit" % (name, since),
+        ignorado="%s sem baixar: trocaria um arquivo que o Git ignora neste PC" % name,
     ).get(item["codigo"], "%s precisa de conferência" % name)
 
 

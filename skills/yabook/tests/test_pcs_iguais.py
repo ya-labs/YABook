@@ -249,6 +249,20 @@ class PcsTest(unittest.TestCase):
         self.assertEqual({name: self.head(self.home, name) for name in REPOS}, before)
         self.assertTrue((self.home / "docs/.git/rebase-merge").is_dir())
 
+    def test_file_ignored_by_git_is_not_overwritten(self):
+        self.use("docs")
+        folder = self.home / "docs"
+        (folder / ".git/info").mkdir(exist_ok=True)
+        (folder / ".git/info/exclude").write_text("rascunho.md\n", encoding="utf-8")
+        (folder / "rascunho.md").write_text("meu", encoding="utf-8")
+        self.news("docs", name="rascunho.md", text="do outro PC")
+        head = self.head(self.home, "docs")
+        lines = self.round(self.home)
+        self.assertEqual((folder / "rascunho.md").read_text(encoding="utf-8"), "meu")
+        self.assertEqual(self.head(self.home, "docs"), head)
+        self.assertEqual(lines, ["Docs: não baixou, porque trocaria arquivo ignorado deste PC: rascunho.md",  # só no registro local
+                                 "Docs sem baixar: trocaria um arquivo que o Git ignora neste PC"])
+
     # Rodada
     def test_off_by_default_and_only_the_chosen_repositories(self):
         self.use("tasks", "docs")

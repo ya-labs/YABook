@@ -69,7 +69,7 @@ def _count(git, span):
 
 def _forward(git, target):
     """Só avanço simples. Um `merge.autoStash` ligado esconderia a alteração de quem usa a pasta."""
-    return git("-c", "merge.autoStash=false", "merge", "-q", "--ff-only", target)
+    return git("-c", "merge.autoStash=false", "merge", "-q", "--ff-only", "--no-overwrite-ignore", target)
 
 
 # Dados -----------------------------------------------------------------------
@@ -143,6 +143,12 @@ def docs(cfg, root, found, say):
     if behind:
         moved = _forward(git, "@{upstream}")
         if moved.returncode:
+            names = [line.strip() for line in moved.stderr.splitlines() if line.startswith("\t")]  # os que seriam trocados
+            ignored = git("check-ignore", "--", *names).stdout.splitlines() if names else []
+            if ignored:
+                found["ignorado"] = 1
+                say("Docs: não baixou, porque trocaria arquivo ignorado deste PC: " + ", ".join(ignored))
+                return
             if not _ask(git, "status", "--porcelain").strip():
                 raise ValueError(_reason(moved))
             found["sem_commit"] = 1
