@@ -793,7 +793,10 @@ def run(args):
     if args.command == "sync-background":
         from tasks_runtime.sync_worker import work
         if cfg.get("repository") and cfg.get("sync_automatico") is not False:
-            work(store, cfg["repository"], cfg.get("confidential"))
+            from tasks_runtime import metrics
+            work(store, cfg["repository"], cfg.get("confidential"),
+                 lambda: metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config),
+                                         memory_root=cfg.get("memory_root"), lock=store.lock))
         return {}
     tasks = Tasks(store, cfg)
     if args.command == "retomar" and str(args.id).startswith("$"):

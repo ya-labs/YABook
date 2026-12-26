@@ -206,8 +206,7 @@ def external_entries(vault, includes=(), excludes=(), include_inactive=False):
 
 
 def all_entries(vault, includes=(), excludes=()):
-    snapshot = vault.snapshot()
-    vault.validate(snapshot)
+    snapshot = vault.valid_snapshot()
     complete = list(snapshot_entries(snapshot))
     own = sanitize([e for e in complete if e.get("state") not in ("archived", "superseded")], includes, excludes)
     result = list(own)

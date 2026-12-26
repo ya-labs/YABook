@@ -4,13 +4,15 @@ on:
   # Depois do merge, chamada por `release-plugin.yml` no commit integrado: a publicação espera por ela (#916).
   # Sem `concurrency`: um merge logo em seguida não cancela a suíte do anterior.
   workflow_call:
-  # Todo dia (06:00 em Brasília) e sob demanda.
+  # Todo dia (06:00 em Brasília), na dev, e sob demanda.
   schedule:
     - cron: "0 9 * * *"
+  # Em qualquer branch: em branch de PR, é o teste de código antes do merge na dev.
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read  # o agendamento consulta a última suíte verde
 
 jobs:
   suite:
@@ -20,32 +22,53 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.x"]  # o mínimo do guia de instalação e a versão atual
+        # O mínimo do guia de instalação e a versão atual. No agendamento, só o mínimo: a versão atual já roda
+        # nos PCs de quem desenvolve, e cada job é cobrado à parte quando o repositório é privado (#992).
+        python: ${{ fromJSON(github.event_name == 'schedule' && '["3.10"]' || '["3.10", "3.x"]') }}
     steps:
-      - uses: actions/checkout@v7
+      # No agendamento, a dev sem commit novo desde a última suíte verde não roda de novo; vermelha roda todo dia.
+      - id: novo
+        if: github.event_name == 'schedule'
+        name: Commit novo desde a última suíte verde
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ultimo=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/suite.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+          if [ "$ultimo" = "$GITHUB_SHA" ]; then
+            echo "testar=false" >> "$GITHUB_OUTPUT"
+            echo "A dev não mudou desde a última suíte verde (${GITHUB_SHA::7}); nada a testar." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - uses: actions/setup-python@v7
+      - if: steps.novo.outputs.testar != 'false'
+        uses: actions/checkout@v7
+
+      - if: steps.novo.outputs.testar != 'false'
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
       # A extensão roda no Node embutido do VS Code 1.90+, que é o 20.
-      - uses: actions/setup-node@v7
+      - if: steps.novo.outputs.testar != 'false'
+        uses: actions/setup-node@v7
         with:
           node-version: 20
 
-      - name: Identidade Git para os repositórios temporários dos testes
+      - if: steps.novo.outputs.testar != 'false'
+        name: Identidade Git para os repositórios temporários dos testes
         run: |
           git config --global user.name "YABook CI"
           git config --global user.email "ci@yabook.invalid"
 
-      - name: Orçamento de contexto
+      - if: steps.novo.outputs.testar != 'false'
+        name: Orçamento de contexto
         working-directory: skills/yabook
         run: python tests/check_context_budget.py --verbose
 
-      - name: Suíte da skill
+      - if: steps.novo.outputs.testar != 'false'
+        name: Suíte da skill
         working-directory: skills/yabook/tests
         run: python -m unittest discover -s .
 
       - name: Testes da extensão do VS Code
-        if: ${{ !cancelled() }}  # as duas falhas aparecem na mesma execução
+        if: ${{ !cancelled() && steps.novo.outputs.testar != 'false' }}  # as duas falhas aparecem na mesma execução
         run: npm run vscode:test
