@@ -2,7 +2,8 @@
 
 O card guarda o endereço em `documentos`; a página guarda número e título do card, logo abaixo do título da
 seção. Arquivo que não é Markdown não tem onde guardar a marca: ela fica na linha dele no README da pasta.
-A situação do card nunca é copiada para o texto. `check` completa o lado que falta e avisa quando um some.
+A situação do card nunca é copiada para o texto. `check` completa o lado que falta e avisa quando um some. O que a
+pessoa desligou fica em `documentos_desligados`: outro computador, com a página antiga, retira a marca e não religa.
 """
 import re
 from pathlib import Path
@@ -13,6 +14,7 @@ import yabook_docs
 from yabook_docs import CARD, FENCE, INDEX, blank, headings, quoted
 
 FIELD = "documentos"
+GONE = "documentos_desligados"
 MAX = 100
 MARK = re.compile(r"^> %s(\d+) · (.+?)[ \t]*(?=\r?$)" % CARD, re.M)
 ENTRY = re.compile(r"^- \[[^\]\n]*\]\(([^()\s]+)\) · %s(\d+) · (.+?)[ \t]*(?=\r?$)" % CARD, re.M)
@@ -129,10 +131,18 @@ def _mark(docs, key, data):
     docs.write(target, text)
 
 
-def _unmark(docs, mark):
-    text, (start, stop) = docs.pages[mark["pagina"]], mark["_onde"]
-    if docs.fresh(mark["pagina"]) != text:
+def _again(docs, mark):
+    """A marca na página como está agora: outra gravação pode ter mudado a posição dela."""
+    fresh = next((item for item in _marks(mark["pagina"], docs.fresh(mark["pagina"]) or "")
+                  if all(item[key] == mark[key] for key in ("alvo", "secao", "card", "titulo"))), None)
+    if fresh is None:
         raise ValueError("%s mudou enquanto era lida; repita" % mark["pagina"])
+    return fresh
+
+
+def _unmark(docs, mark):
+    start, stop = _again(docs, mark)["_onde"]
+    text = docs.pages[mark["pagina"]]
     before, after = text[:start], text[stop:]
     if mark["alvo"] == mark["pagina"]:
         before = before.rstrip("\r\n")
@@ -144,11 +154,8 @@ def _unmark(docs, mark):
 
 def _relabel(docs, mark, data):
     """Número ou título novo do card, na mesma marca."""
-    fresh = next((item for item in _marks(mark["pagina"], docs.fresh(mark["pagina"]) or "")
-                  if all(item[key] == mark[key] for key in ("alvo", "secao", "card", "titulo"))), None)
-    if fresh is None:
-        raise ValueError("%s mudou enquanto era lida; repita" % mark["pagina"])
-    text, (start, stop) = docs.pages[mark["pagina"]], fresh["_card"]
+    start, stop = _again(docs, mark)["_card"]
+    text = docs.pages[mark["pagina"]]
     docs.write(mark["pagina"], text[:start] + "@%s · %s" % (data["numero"], _title(data)) + text[stop:])
 
 
@@ -204,8 +211,9 @@ def connect(tasks, root, card, address, attachment=None, docs=None):
             links.append(_entry(key, **extra))
         else:
             current.update(extra)
-        if links != data.get(FIELD, []):
-            tasks.edit(data["id"], {FIELD: links}, expected_revision=task["revision"])
+        gone = [item for item in data.get(GONE, []) if _key(item) != key]
+        if links != data.get(FIELD, []) or gone != data.get(GONE, []):
+            tasks.edit(data["id"], {FIELD: links, GONE: gone}, expected_revision=task["revision"])
         if not any((mark["alvo"], mark["secao"], mark["card"]) == (*key, data.get("numero")) for mark in _all_marks(docs)):
             _mark(docs, key, data)
     return dict(card=_name(data), documento=_address(key), novo=current is None)
@@ -225,9 +233,10 @@ def disconnect(tasks, root, card, address):
         kept = [item for item in links if _key(item) != key]
         if kept == links and not marks:
             raise ValueError("%s não está ligado a %s" % (_name(data), _address(key)))
-        if kept != links:
-            tasks.edit(data["id"], {FIELD: kept}, expected_revision=task["revision"])
-        for mark in reversed(marks):  # de trás para a frente: as posições anteriores continuam valendo
+        gone = [*(item for item in data.get(GONE, []) if _key(item) != key), _entry(key)][-MAX:]
+        if kept != links or gone != data.get(GONE, []):
+            tasks.edit(data["id"], {FIELD: kept, GONE: gone}, expected_revision=task["revision"])
+        for mark in marks:
             _unmark(docs, mark)
     return dict(card=_name(data), documento=_address(key), desligado=True)
 
@@ -311,6 +320,14 @@ def check(tasks, root, correct=False):
                     retitle(mark, data)
                 if not same:
                     waiting.append((data, position, key))
+        for data in cards:  # desligado em outro computador: a marca que ainda está nesta página sai, e o card não religa
+            old = [mark for mark in left if data.get(GONE) and mark["card"] == data.get("numero") and mark["titulo"] == _title(data)]
+            gone = {(docs.follow(item["pagina"]), item.get("secao") or "") for item in data[GONE]} if old else ()
+            for mark in old:
+                if (mark["alvo"], mark["secao"]) in gone:
+                    take([mark])
+                    todo.append("%s: marca de %s retirada, porque foi desligado" % (_address((mark["pagina"], mark["secao"])), _name(data)))
+                    writes.append(lambda mark=mark: _unmark(docs, mark))
         for data, position, key in waiting:
             own = [mark for mark in left if mark["alvo"] == key[0] and mark["card"] == data.get("numero")]
             renumbered = [mark for mark in left if (mark["alvo"], mark["secao"]) == key and mark["titulo"] == _title(data)]
