@@ -157,8 +157,13 @@ def _blocks(text):
     return "\n".join(lead).strip(), {key: (title, "\n".join(lines).strip()) for key, (title, lines) in found.items()}
 
 
+SHORT_TEXT = 1500  # letras; acima disso a recusa devolve só o que falta, e não o texto de volta
+
+
 def description_template(text):
     """O modelo com o que a pessoa escreveu no lugar; o que falta vem em comentário, que não conta como preenchido."""
+    if len(text) > SHORT_TEXT:
+        return _missing_only(text)
     lead, written = _blocks(text)
     required = _required(_sections(text))
     rest = NOTES if (NOTES, ()) in required else SCOPE  # onde cai o texto solto
@@ -170,13 +175,29 @@ def description_template(text):
         if fields:
             missing = _missing_fields(body.splitlines(), fields)
             kept = [line for line in body.splitlines()
-                    if not ((item := _FIELD.match(line)) and (item[1] or item[2]).strip(" :\t") in missing)]
+                    if not ((item := _FIELD.match(line)) and not _has_text(item[3])
+                            and (item[1] or item[2]).strip(" :\t").casefold() in {name.casefold() for name in missing})]
             added = [f"- **{name}** — <!-- {example} -->" for name, example in fields if name in missing]
-            body = "\n".join(filter(str.strip, kept + added))
+            body = "\n".join(kept + added).strip()
         elif not any(_has_text(line) for line in _sections("## x\n" + body).get("x", [])):
-            body = f"- <!-- {SECTION_EXAMPLES[title]} -->"
+            body = "\n\n".join(filter(None, (body, f"- <!-- {SECTION_EXAMPLES[title]} -->")))  # o código já escrito fica
         result.append(f"## {title}\n\n{body}")
     result += [f"## {title}\n\n{body}" for title, body in written.values()]
+    return "\n\n".join(result)
+
+
+def _missing_only(text):
+    sections, result = _sections(text), []
+    for title, fields in _required(sections):
+        body = sections.get(title.casefold(), [])
+        empty = not any(_has_text(line) and not line.lstrip().startswith("#") for line in body)
+        if fields:
+            missing = [name for name, _ in fields] if empty else _missing_fields(body, fields)
+            lines = [f"- **{name}** — <!-- {example} -->" for name, example in fields if name in missing]
+        else:
+            lines = [f"- <!-- {SECTION_EXAMPLES[title]} -->"] if empty else []
+        if lines:
+            result.append(f"## {title}\n\n" + "\n".join(lines))
     return "\n\n".join(result)
 
 

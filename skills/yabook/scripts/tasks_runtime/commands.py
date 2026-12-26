@@ -16,7 +16,7 @@ from pathlib import Path
 from repo_identity import identity
 
 from . import dependencies, epic_context, events, remote, subjects, tree
-from .description import description_issues, description_template
+from .description import SHORT_TEXT, description_issues, description_template
 from .materials import SAO_PAULO
 from .precommit_hook import find_terms
 from .store import Conflict, ORDER, TIPOS, atomic_write, now
@@ -49,7 +49,9 @@ def validate_task_details(fields, *, required=False, location=""):
     if "prioridade" in fields and (type(fields["prioridade"]) is not int or not 1 <= fields["prioridade"] <= 5):
         errors.append(prefix + "prioridade: informe um inteiro de 1 (mais urgente) a 5")
     if errors:  # uma recusa só, com tudo o que falta e o modelo para completar e repetir
-        tail = "\n\nModelo para completar (troque cada comentário pelo texto):\n\n" + template if template else ""
+        head = ("Acrescente ao seu texto só o que segue (troque cada comentário); o resto está certo e deve ser mantido"
+                if len(str(fields.get("descricao") or "")) > SHORT_TEXT else "Modelo para completar (troque cada comentário pelo texto)")
+        tail = f"\n\n{head}:\n\n{template}" if template else ""
         raise ValueError(". ".join(errors) + tail)
 
 

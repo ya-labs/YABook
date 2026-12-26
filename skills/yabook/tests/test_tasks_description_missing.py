@@ -41,6 +41,21 @@ class MissingTest(unittest.TestCase):
         self.assertIn("Trocar a lâmpada da sala.", scope)
         self.assertIn("## Extra\n\n```\n## não é seção\n```", model)
 
+    def test_a_section_with_only_code_keeps_it_and_lowercase_fields_are_not_doubled(self):
+        message = refusal("## Escopo\n\n```md\nexemplo\n```\n\n## Resumo rápido\n\n- **tarefa** —")
+        self.assertIn("```md\nexemplo\n```", message)
+        self.assertEqual(message.split("texto):\n\n")[1].casefold().count("**tarefa**"), 1)
+        self.assertEqual(refusal(filled(message)), "")
+
+    def test_a_long_text_gets_back_only_what_is_missing(self):
+        complete = filled(refusal(""))
+        long = complete.replace("- preenchido", "- " + "palavra " * 1200, 1).replace("- **Limite** — preenchido\n", "")
+        message = refusal(long)
+        self.assertLess(len(message), 700)
+        self.assertIn("deve ser mantido", message)
+        added = message.split("mantido:\n\n")[1].split("\n\n", 1)[1]
+        self.assertEqual(refusal(long.replace("## Resumo rápido\n\n", "## Resumo rápido\n\n" + added.replace("<!--", "").replace("-->", "") + "\n")), "")
+
     def test_nothing_missing_says_nothing(self):
         self.assertEqual(refusal(filled(refusal(""))), "")
 
