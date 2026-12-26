@@ -694,6 +694,13 @@ integrado, com Python 3.10 e o atual (`.github/workflows/suite.yml`). O plugin s
 é publicado se eles passarem; veja a [release](../processos/release-do-plugin.md).
 A mesma suíte roda todo dia e sob demanda.
 
+Nos PRs para a `dev`, a suíte roda antes do merge (`.github/workflows/suite-do-pr.yml`), e a `dev`
+exige os checks `Suíte do PR / Suíte · Python 3.10` e `Suíte do PR / Suíte · Python 3.x`. A regra vale
+enquanto o repositório for público, porque os minutos do Actions são grátis. Para voltar atrás, nesta ordem:
+
+1. Em Settings > Branches, na regra da `dev`, retire os dois checks da lista de exigidos.
+2. Remova `suite-do-pr.yml` por PR. Na ordem inversa, os PRs esperariam um check que não existe mais.
+
 Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório do GitHub:
 
 ```bash
