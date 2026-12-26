@@ -72,6 +72,14 @@ def _blocked(vault):
     return None
 
 
+def _waits(vault, error):
+    """A falha é do momento, e não do lote: outro processo gravava, enviava ou segurava um arquivo."""
+    from .gitstore import pending_automatic
+    if isinstance(error, OSError) or str(error).startswith("Base mudou"):
+        return True
+    return bool((vault.local / "publication.json").exists() and not pending_automatic(vault) or _blocked(vault))
+
+
 def _log(directory, outcome):
     with open(directory / "results.jsonl", "a", encoding="utf-8") as log:
         log.write(json.dumps(outcome, ensure_ascii=False) + "\n")
@@ -120,6 +128,8 @@ def apply_queue(config_path):
                 outcome.update(learn(vault, item["payload"], item["actor"], config_path,
                                      item["workspace"], queue=False, publish=False))
             except Exception as error:  # Falha fica registrada e é avisada no início da sessão.
+                if _waits(vault, error):
+                    break  # o lote continua na fila para a próxima vez
                 outcome.update(status="failed", error=str(error)[:300])
             if outcome.get("status") == "sandbox_read_only":
                 break  # este processo também não grava na base: o lote espera um que grave

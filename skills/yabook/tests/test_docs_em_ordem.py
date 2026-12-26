@@ -150,6 +150,13 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(self.git("show", "HEAD:tasks/README.md"), PAGES["tasks/README.md"])  # tinha alteração de fora
         self.assertEqual(self.git("status", "--short").split(), ["M", "tasks/README.md", "??", "tasks/solta.md"])
 
+    def test_pasta_de_hooks_comum_a_outros_repositorios_e_recusada(self):
+        shared = self.root.parent / (self.root.name + "-hooks")
+        self.git("config", "core.hooksPath", shared.as_posix())
+        with self.assertRaisesRegex(ValueError, "pasta comum"):
+            yabook_docs.connect(self.root)
+        self.assertFalse(shared.exists())
+
     def test_link_sem_conserto_nao_impede_o_commit_e_hook_da_pessoa_fica(self):
         yabook_docs.connect(self.root)
         self.write("docs/plano.md", "# Plano\n\n[sumiu](velho.md)\n\n## A ordem\n")

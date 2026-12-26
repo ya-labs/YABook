@@ -52,12 +52,17 @@ jobs:
   rapidas:
     name: ubuntu-latest · Python 3.x
     needs: mudancas
+    if: ${{ !cancelled() }}  # pulado contaria como aprovado no GitHub
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       CODIGO: ${{ needs.mudancas.outputs.codigo }}
       SCRIPTS: ${{ needs.mudancas.outputs.scripts }}
     steps:
+      - if: needs.mudancas.result != 'success'
+        name: A leitura dos arquivos do PR falhou
+        run: exit 1
+
       - if: env.CODIGO == 'true'
         uses: actions/checkout@v7
         with:

@@ -164,6 +164,16 @@ class MergeCardTest(unittest.TestCase):
         self.assertEqual(self.merge(base, ours, theirs), expected)
         self.assertEqual(self.merge(base, theirs, ours), expected)
 
+    def test_conversations_of_both_machines_are_joined(self):
+        """A lista é escrita sozinha a cada entrega: não é escolha da pessoa e não pode parar a sincronização."""
+        def talk(name, hour):
+            return dict(provedor="claude", conversa=name * 8, em="2026-12-21T%s:00-03:00" % hour)
+        ours, theirs = [talk("a", "09:00"), talk("b", "11:00")], [talk("b", "10:00"), talk("c", "10:30")]
+        versions = self.card(), self.card("11:00", conversas=ours), self.card("10:30", conversas=theirs)
+        expected = self.card("11:00", conversas=[talk("a", "09:00"), talk("c", "10:30"), talk("b", "11:00")])
+        self.assertEqual(self.merge(*versions), expected)
+        self.assertEqual(self.merge(versions[0], versions[2], versions[1]), expected)
+
     def test_unicode_line_separator_is_kept_as_text(self):
         entry, row = "um\u2028dois", json.dumps(dict(id="a", texto="um\u2028dois"), ensure_ascii=False) + "\n"
         merged = self.merge(self.card(), self.card(log=[("09:00", entry)]), self.card(log=[("10:00", "Outra.")]))

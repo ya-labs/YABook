@@ -24,11 +24,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import yabook_worktree as worktree  # noqa: E402
 from repo_identity import ADDRESSES, identity  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
-from tasks_runtime.merge_check import check_failed, checks  # noqa: E402
+from tasks_runtime.merge_check import check_failed, checks, latest  # noqa: E402
 
 DONE, FAILED, DECISION, RUNNING = 0, 1, 3, 4
 WAIT = 540  # segundos por chamada: cabe no limite de 10 minutos de um comando do agente
 STEP, CHECKS_START = 10, 30  # entre consultas; até os checks aparecerem no GitHub
+CHECKS_LATE = 300  # o repositório tem workflow de PR, e o GitHub pode demorar a registrar os checks
 RELEASE = "release-plugin.yml"
 FIELDS = ("number,title,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,"
           "mergeStateStatus,reviewDecision,statusCheckRollup,mergeCommit")
@@ -41,15 +42,6 @@ class Stop(Exception):
     def __init__(self, code, reason, options=""):
         super().__init__(reason)
         self.code, self.options = code, options
-
-
-def latest(rollup):
-    """A execução mais recente de cada check: a cancelada por outra mais nova não conta."""
-    found = {}
-    # A que está na fila ainda não tem hora de início, e é a mais nova.
-    for entry in sorted(rollup or [], key=lambda item: (checks([item]) == "rodando", item.get("startedAt") or "")):
-        found[entry.get("workflowName"), entry.get("name") or entry.get("context")] = entry
-    return list(found.values())
 
 
 class Delivery:
@@ -159,6 +151,12 @@ class Delivery:
         if worktree.run("git", "-C", self.main, "cat-file", "-e", commit + "^{commit}").returncode:
             worktree.git(self.main, "fetch", "-q", "origin", ref)
 
+    def expects_checks(self, view):
+        """O commit do PR traz workflow que roda em PR: "nenhum check" ainda não quer dizer aprovado."""
+        head = view["headRefOid"]
+        self.have(head, "refs/pull/%d/head" % self.number)
+        return not worktree.run("git", "-C", self.main, "grep", "-q", "-E", "^[^#]*pull_request", head, "--", ".github/workflows").returncode
+
     # Checks e merge
     def ready(self):
         """Espera os checks terminarem; devolve o PR pronto para o merge, ou já integrado."""
@@ -180,6 +178,9 @@ class Delivery:
                 continue
             entries, status = latest(view["statusCheckRollup"]), view["mergeStateStatus"]
             verdict, settled = checks(entries), time.monotonic() - begun >= CHECKS_START
+            if verdict is None and settled and time.monotonic() - begun < CHECKS_LATE and self.expects_checks(view):
+                self.pause("os checks do PR #%d ainda não apareceram" % self.number)
+                continue
             if view["mergeable"] == "CONFLICTING":
                 raise Stop(FAILED, "o PR tem conflito com %s" % view["baseRefName"])
             if verdict == "falhou":

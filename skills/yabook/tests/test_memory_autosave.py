@@ -189,6 +189,43 @@ class AutosaveTest(unittest.TestCase):
             self.assertNotIn(secret, base)
         self.assertEqual(self.listing()["contagem"], dict(barrada_senha=2))
 
+    def test_pasted_and_joined_formats_are_also_hidden(self):
+        for text in ("Senha\nvioleta", "Senha do painel:\n\nvioleta", "entra com admin/violeta", "mysql -uroot -pvioleta banco",
+                     "sshpass -p violeta ssh servidor", "a palavra-passe é violeta", "x-api-key violeta", "o CPF dele é 52998224725",
+                     "CPF 529.982.247-25", "cartão 4111 1111 1111 1111", "cartão 4111111111111111"):
+            with self.subTest(text):
+                self.assertNotEqual(Filter().clean(text), text)
+                self.assertTrue(Filter().has_secret(text))
+        for text in ("Abrir skills/yabook/tests antes", "Nunca grave a senha\nObrigado pela ajuda de hoje", "O pedido 12345678901 atrasou",
+                     "Rodar mysql -P 3306 no servidor", "Entre na pasta docs/planos e leia"):
+            with self.subTest(text):
+                self.assertEqual(Filter().clean(text), text)
+
+    def test_turning_off_during_the_reading_saves_nothing_else(self):
+        self.chat(RULE)
+        self.on()
+        answer = self.ask
+
+        def turned_off(*args):
+            result = answer(*args)
+            autosave.configure(self.vault, self.config, False)
+            return result
+        with patch.object(self, "ask", turned_off):
+            self.run_once()
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.vault.snapshot()["records"], {})
+
+    def test_erasing_while_the_base_waits_leaves_no_proposal_behind(self):
+        self.chat(RULE)
+        self.on()
+        self.run_once()
+        identifier = self.listing()["gravadas"][0]["id"]
+        before = {path.name for path in self.vault.root.rglob("P-*.json")}
+        with patch.object(autosave, "_pending", return_value="sem rede"), self.assertRaisesRegex(ValueError, "sem rede"):
+            autosave.erase(self.vault, identifier)
+        self.assertEqual({path.name for path in self.vault.root.rglob("P-*.json")}, before)
+        self.assertEqual(len(self.listing()["gravadas"]), 1)
+
     def test_common_text_is_not_taken_for_a_password(self):
         for text in (RULE, "Nunca grave senhas no repositório", "O limite é de 200000 tokens por dia",
                      "Abrir o card 683 na coluna andamento", "Rodar tests/test_memory.py antes do PR"):

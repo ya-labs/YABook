@@ -10,13 +10,13 @@ import hashlib
 import os
 import posixpath
 import re
-import signal
 import subprocess
 import tempfile
 from pathlib import Path
 
 from . import fronts, substeps
 from .precommit_hook import find_terms
+from .processes import kill_tree as _kill
 from .store import now
 
 TEST_TIMEOUT = 30 * 60
@@ -100,17 +100,6 @@ def _own_commits(place, data):
 
 
 # Teste -----------------------------------------------------------------------
-def _kill(pid):
-    """Encerra o processo e os que ele abriu."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
-    else:
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-
-
 def _stop(process):
     _kill(process.pid)
     process.wait()

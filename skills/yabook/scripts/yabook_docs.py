@@ -321,6 +321,9 @@ def connect(root):
     """Liga a correção a cada commit do Docs nesta máquina, sem trocar um hook que já exista."""
     root = Path(git(root, "rev-parse", "--show-toplevel").strip())
     folder = root / git(root, "rev-parse", "--git-path", "hooks").strip()
+    own = (root / git(root, "rev-parse", "--git-common-dir").strip()).resolve()
+    if not folder.resolve().is_relative_to(own):  # `core.hooksPath` global: o hook valeria em todos os repositórios
+        raise ValueError("Os hooks deste computador ficam numa pasta comum, %s; nada foi ligado" % folder)
     hook, program = folder / "pre-commit", folder / "yabook_docs.py"
     if hook.exists() and HOOK not in hook.read_text(encoding="utf-8", errors="replace"):
         raise ValueError("O Docs já tem um hook de commit em %s; nada foi trocado" % hook)

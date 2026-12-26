@@ -10,6 +10,7 @@ from posixpath import dirname, normpath, relpath
 from urllib.parse import unquote
 
 import yabook_docs
+from .store import atomic_write
 from yabook_docs import CARD, FENCE, INDEX, blank, headings, quoted
 
 FIELD = "documentos"
@@ -82,10 +83,16 @@ def _all_marks(docs):
 def _write(docs, page, text):
     path = docs.root / page
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as stream:
-        stream.write(text)
+    atomic_write(path, text.encode("utf-8", "surrogateescape"))
     docs.pages[page] = text
     docs.files.add(page)
+
+
+def _fresh(docs, page):
+    """A página como está agora: outro chat pode ter escrito nela depois que o Docs foi lido."""
+    if (docs.root / page).is_file():
+        docs.pages[page] = docs.read(page)
+    return docs.pages.get(page)
 
 
 def _line_end(text, position):
@@ -102,7 +109,7 @@ def _mark(docs, key, data):
     label = "%s%s · %s" % (CARD, data["numero"], _title(data))
     if not target.lower().endswith(".md"):
         page = normpath(dirname(target) + "/" + INDEX) if dirname(target) else INDEX
-        text = docs.pages.get(page) or "# %s\n" % (Path(dirname(target)).name or "Arquivos").capitalize()
+        text = _fresh(docs, page) or "# %s\n" % (Path(dirname(target)).name or "Arquivos").capitalize()
         end = "\r\n" if "\r\n" in text else "\n"
         entry = "- [%s](%s) · %s" % (re.sub(r"[\[\]]", "", Path(target).name), quoted(relpath(target, dirname(page) or ".")), label)
         clean = FENCE.sub(blank, text)
@@ -115,7 +122,7 @@ def _mark(docs, key, data):
         else:
             text = text.rstrip() + end * 2 + FILES + end * 2 + entry + end
         return _write(docs, page, text)
-    text = docs.pages[target]
+    text = _fresh(docs, target)
     end = "\r\n" if "\r\n" in text else "\n"
     whole, sections = _sections(text)
     start = next((position for position, anchor in sections if anchor == section), None) if section else whole
@@ -135,6 +142,8 @@ def _mark(docs, key, data):
 
 def _unmark(docs, mark):
     text, (start, stop) = docs.pages[mark["pagina"]], mark["_onde"]
+    if _fresh(docs, mark["pagina"]) != text:
+        raise ValueError("%s mudou enquanto era lida; repita" % mark["pagina"])
     before, after = text[:start], text[stop:]
     if mark["alvo"] == mark["pagina"]:
         before = before.rstrip("\r\n")
@@ -146,7 +155,7 @@ def _unmark(docs, mark):
 
 def _relabel(docs, mark, data):
     """Número ou título novo do card, na mesma marca."""
-    fresh = next(item for item in _marks(mark["pagina"], docs.pages[mark["pagina"]])
+    fresh = next(item for item in _marks(mark["pagina"], _fresh(docs, mark["pagina"]))
                  if all(item[key] == mark[key] for key in ("alvo", "secao", "card", "titulo")))
     text, (start, stop) = docs.pages[mark["pagina"]], fresh["_card"]
     _write(docs, mark["pagina"], text[:start] + "@%s · %s" % (data["numero"], _title(data)) + text[stop:])

@@ -19,6 +19,11 @@ DONE = dict(escrever="feito.txt", teste="git --version", devolver=["conferir", "
 ALWAYS = "00:00-00:00"
 
 
+def front_runner_tasks(test):
+    from tasks_runtime.commands import Tasks
+    return Tasks(test.store, dict(test.cfg["tasks"], machine="casa"))
+
+
 def outside():
     """Faixa de uma hora que não contém agora."""
     start = datetime.datetime.now() + datetime.timedelta(hours=3)
@@ -184,6 +189,26 @@ class FrontRunnerTest(unittest.TestCase):
         first, second = self.calls()[:2]
         self.assertEqual((second["modo"], second["conversa"], second["pasta"]), ("--resume", first["conversa"], first["pasta"]))
 
+    def test_network_program_really_stops_at_the_limit(self):
+        child = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(30)'])"
+        begun = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "não respondeu"):
+            front_runner._run([sys.executable, "-c", child], self.repo, timeout=1)
+        self.assertLess(time.monotonic() - begun, 15)
+
+    def test_front_removed_elsewhere_does_not_end_the_continuous_program(self):
+        class Stop(Exception):
+            pass
+        with patch.object(front_runner.Runner, "turn", side_effect=[KeyError("frente"), Stop]) as turn, \
+                patch.object(front_runner.time, "sleep"), self.assertRaises(Stop):
+            front_runner.run(front_runner_tasks(self), "+Tasks", command="tasks", continuous=True)
+        self.assertEqual(turn.call_count, 2)
+
+    def test_powershell_has_the_same_forbidden_commands(self):
+        for tool in ("Bash", "PowerShell"):
+            for command in ("git push", "gh pr merge", "gh api"):
+                self.assertIn("%s(%s:*)" % (tool, command), front_runner.FORBIDDEN)
+
     def test_reading_of_the_window_and_of_a_refusal(self):
         runner, renews = front_runner.Runner(self.tasks, "+Tasks", command=""), time.time() + 600
         for used, status, expected in ((0.01, "allowed", 1), (0.7, "allowed", 70), (1.05, "allowed", 105), (0.2, "rejected", 100)):
@@ -343,7 +368,8 @@ class FrontRunnerTest(unittest.TestCase):
                 self.assertEqual(args[-1], pulls[0]["headRefOid"])
                 pulls[0]["state"] = "MERGED"
                 return ""
-            return json.dumps(dict(pulls[0], statusCheckRollup=[dict(status="COMPLETED", conclusion=value) for value in checks]))
+            return json.dumps(dict(pulls[0], statusCheckRollup=[
+                dict(name="teste %d" % number, status="COMPLETED", conclusion=value) for number, value in enumerate(checks)]))
 
         with patch.object(front_runner.Runner, "gh", gh), patch.object(front_runner, "_push") as push, \
                 patch.object(front_runner, "CHECKS_START", 0):

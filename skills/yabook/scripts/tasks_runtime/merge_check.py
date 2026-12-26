@@ -81,3 +81,12 @@ def checks(rollup):
     if any(state in ("PENDING", "EXPECTED") for state in states):
         return "rodando"
     return "verde" if "SUCCESS" in states else None
+
+
+def latest(rollup):
+    """A execução mais recente de cada check: a cancelada por outra mais nova não conta."""
+    found = {}
+    # A que está na fila ainda não tem hora de início, e é a mais nova.
+    for entry in sorted(rollup or [], key=lambda item: (checks([item]) == "rodando", item.get("startedAt") or "")):
+        found[entry.get("workflowName"), entry.get("name") or entry.get("context")] = entry
+    return list(found.values())
