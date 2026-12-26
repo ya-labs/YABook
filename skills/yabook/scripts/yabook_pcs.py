@@ -13,8 +13,10 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -24,10 +26,13 @@ from memory_runtime import publish_worker  # noqa: E402
 from memory_runtime.core import Vault  # noqa: E402
 from memory_runtime.file_lock import file_lock  # noqa: E402
 from memory_runtime.gitstore import VIEWS_MESSAGE, reconcile  # noqa: E402
+from memory_runtime.secrets_filter import LONG, Filter  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
-from tasks_runtime import commands, init as task_init, processes, sync_worker  # noqa: E402
+from tasks_runtime import commands, init as task_init, processes, remote, sync_worker  # noqa: E402
 from tasks_runtime.card_docs import _git, _reason, root_of  # noqa: E402
+from tasks_runtime.doc_transfer import KEYS  # noqa: E402
 from tasks_runtime.pc_situation import NAMES, describe, lines as situation, moment, publish  # noqa: E402
+from tasks_runtime.precommit_hook import find_terms, load_terms  # noqa: E402
 from tasks_runtime.store import TaskStore, atomic_write, data_lock  # noqa: E402
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
@@ -141,6 +146,63 @@ def memory(cfg, root, found, say):
             say("Memória: atualizada")
 
 
+def _slug(address):
+    """dono/nome de um endereço do GitHub; vazio para qualquer outro, que não dá para conferir."""
+    found = re.fullmatch(r"(?:https://github\.com/|(?:ssh://)?git@github\.com[:/])([\w-]+/[\w.-]+?)(?:\.git)?/?", address)
+    return found[1] if found else ""
+
+
+def _changes(diff):
+    """(arquivo, linhas acrescentadas e retiradas) do diff de um commit. O contexto fica de fora: não é deste commit."""
+    files, parents = [], 0
+    for line in diff.split("\n"):
+        if line.startswith("@@"):
+            parents = len(line) - len(line.lstrip("@")) - 1  # a junção tem uma coluna por lado
+        elif line.startswith("diff --"):
+            name, parents = line.split(" ", 2)[2], 0
+            files.append((name[:len(name) // 2] if line.startswith("diff --git") else name, []))
+        elif parents and set("+-") & set(line[:parents]):
+            files[-1][1].append(line[parents:])
+    return [(name, "\n".join(lines)) for name, lines in files]
+
+
+def _secret(text):
+    """Arquivo que não é texto, como imagem, só tem os formatos certos de chave conferidos."""
+    plain = text.replace("\0", "")
+    noise = sum(char == "\ufffd" or char < " " and char not in "\t\r\n" for char in plain)
+    return bool(KEYS.search(plain)) or not ("\0" in text and noise * 10 > len(plain)) and Filter().has_secret(plain)
+
+
+def _leak(git, span, terms):
+    """Motivo para não enviar estes commits, ou vazio. O valor achado nunca aparece."""
+    mark = uuid.uuid4().hex
+    shown = _ask(git, "log", "--reverse", "-p", "-c", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+                 "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/", "--format=%s%%H%%n%%B%s" % (mark, mark), span).split(mark)[1:]
+    for about, diff in zip(shown[::2], shown[1::2]):
+        commit, _, message = about.partition("\n")
+        files = _changes(diff)
+        # Nome comprido com data parece chave solta; o resto do filtro vale para ele.
+        if _secret(message) or any(_secret(LONG.sub("", name)) or _secret(text) for name, text in files):
+            return "possível senha ou chave no commit " + commit[:10]
+        if find_terms("\n".join([message, *(name + "\n" + text for name, text in files)]), terms):
+            return "termo restrito no commit " + commit[:10]
+    return "" if len(shown) == 2 * _count(git, span) else "não deu para conferir todos os commits"
+
+
+def _refusal(cfg, git, name, span):
+    """(código, motivo) para não enviar o Docs, ou None. Só vale a resposta clara de que o destino é privado."""
+    listed = (cfg.get("tasks") or {}).get("terms")
+    terms = load_terms(listed)
+    if listed and not terms:
+        return "retido", "falta a lista de termos restritos neste PC"
+    for address in _ask(git, "remote", "get-url", "--push", "--all", name).splitlines():
+        slug = _slug(address)
+        if not slug or (remote.info(slug) or {}).get("private") is not True:
+            return "destino", "não deu para confirmar que o destino é privado"
+    reason = _leak(git, span, terms)
+    return ("retido", reason) if reason else None
+
+
 def docs(cfg, root, found, say):
     git = _git(root)
     if _halted(git, root):
@@ -150,9 +212,10 @@ def docs(cfg, root, found, say):
     if not upstream:
         found["revisao"] = 1
         return
-    remote, branch = upstream
-    _ask(git, "fetch", "-q", "--no-prune", remote)
-    ahead, behind = _count(git, "@{upstream}..HEAD"), _count(git, "HEAD..@{upstream}")
+    source, branch = upstream
+    _ask(git, "fetch", "-q", "--no-prune", source)
+    tip = _ask(git, "rev-parse", "HEAD").strip()  # só vai o que foi conferido, mesmo com um commit novo no meio
+    ahead, behind = _count(git, "@{upstream}.." + tip), _count(git, tip + "..@{upstream}")
     if ahead and behind:
         found["divergiu"] = 1  # juntar pediria um commit, e aqui nenhum é feito
         return
@@ -171,7 +234,11 @@ def docs(cfg, root, found, say):
             return
         say("Docs: baixou %d commit(s)" % behind)
     if ahead:
-        _ask(git, "push", "-q", remote, "HEAD:" + branch)
+        if refused := _refusal(cfg, git, source, "@{upstream}.." + tip):
+            found[refused[0]] = 1
+            say("Docs: não enviou: " + refused[1])
+            return
+        _ask(git, "push", "-q", "--no-follow-tags", "--no-recurse-submodules", source, tip + ":" + branch)
         say("Docs: enviou %d commit(s)" % ahead)
 
 
@@ -202,7 +269,10 @@ def look(cfg, name, root, found, say):
         say("Memória: enviaria a gravação pendente")
     if news:
         say("%s: baixaria novidades%s" % (title, ", se as %d alterações sem commit deixarem" % dirty if dirty and name == "docs" else ""))
-    if ahead:
+    if ahead and name == "docs" and (refused := _refusal(cfg, git, upstream[0], "@{upstream}..HEAD")):
+        found[refused[0]] = 1
+        say("Docs: não enviaria: " + refused[1])
+    elif ahead:
         say("%s: enviaria %d commit(s)" % (title, ahead))
 
 

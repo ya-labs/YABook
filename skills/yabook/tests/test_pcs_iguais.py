@@ -24,6 +24,7 @@ from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
 
 REPOS = ("tasks", "memoria", "docs")
+TOKEN = "glpat-" + "a1B2c3D4e5F6g7H8i9J0k1"  # montado aqui para o filtro não achar uma chave neste arquivo
 # Guarda cada chamada; `consulta` diz o que responder à leitura do que já existe.
 FAKE = """import json, pathlib, sys
 here = pathlib.Path(__file__).parent
@@ -89,6 +90,7 @@ class PcsTest(unittest.TestCase):
                         CLAUDE_CONFIG_DIR=str(self.agents / ".claude"), YABOOK_CONFIG=str(self.base / "config.json"))
         for item in (patch.dict(os.environ, settings),
                      patch("tasks_runtime.remote.url", side_effect=lambda name: "../../remoto/%s.git" % name.split("/")[1]),
+                     patch.object(pcs, "_slug", return_value="org/docs"),
                      patch("tasks_runtime.remote.info", side_effect=lambda name: self.answer)):
             item.start()
             self.addCleanup(item.stop)
@@ -286,6 +288,77 @@ class PcsTest(unittest.TestCase):
         self.assertEqual(self.round(self.home), ["Memória: atualizada"])
         self.assertIn("records/R2.json", git(self.base / "remoto/memoria.git", "ls-tree", "-r", "--name-only", "main"))
 
+    def test_docs_with_a_secret_are_not_sent(self):
+        self.use("docs")
+        folder = self.home / "docs"
+        before = git(self.base / "remoto/docs.git", "rev-parse", "main")
+        self.commit(folder, text="chave %s\n" % TOKEN)
+        bad = git(folder, "rev-parse", "--short=10", "HEAD")
+        self.commit(folder, text="limpo\n")  # o texto final não tem a chave, mas o histórico tem
+        lines = self.round(self.home)
+        self.assertEqual(lines, ["Docs: não enviou: possível senha ou chave no commit " + bad,
+                                 "Docs com commit sem enviar: possível senha, chave ou termo restrito"])
+        self.assertNotIn(TOKEN, "\n".join(lines))
+        self.assertEqual(git(self.base / "remoto/docs.git", "rev-parse", "main"), before)
+
+    def test_every_part_of_a_new_commit_is_checked(self):
+        self.use("docs")
+        folder = self.home / "docs"
+
+        def leak(terms=(), since="main"):
+            return pcs._leak(pcs._git(folder), since + "..HEAD", list(terms))
+
+        def start(name):
+            git(folder, "switch", "-q", "-c", name, "main")
+
+        start("mensagem")
+        git(folder, "commit", "-q", "--allow-empty", "-m", "chave " + TOKEN)
+        self.assertIn("possível senha ou chave", leak())
+        start("nome")
+        self.commit(folder, TOKEN + ".md")
+        self.assertIn("possível senha ou chave", leak())
+        start("senha")
+        self.commit(folder, "a.md", "um\nsenha do banco: tigre2026\ntres\n")
+        self.assertIn("possível senha ou chave", leak())
+        public = git(folder, "rev-parse", "HEAD")
+        self.commit(folder, "a.md", "mudou\nsenha do banco: tigre2026\ntres\n")
+        self.assertEqual(leak(since=public), "")  # a linha vizinha já estava no remoto
+        self.commit(folder, "a.md", "mudou\ntres\n")
+        self.assertIn("possível senha ou chave", leak(since=public))  # linha retirada
+        start("juncao")
+        self.commit(folder, "b.md")
+        start("lado")
+        self.commit(folder, "c.md")
+        git(folder, "merge", "-q", "--no-commit", "juncao")
+        (folder / "b.md").write_text(TOKEN, encoding="utf-8")  # a chave entra só na junção
+        git(folder, "add", "-A")
+        git(folder, "commit", "-qm", "junta")
+        self.assertIn("possível senha ou chave", leak())
+        start("termos")
+        self.commit(folder, "empresa-x.md", "texto\n")
+        self.assertIn("termo restrito", leak(["empresa-x"]))
+        self.commit(folder, "d.md", "feito para a Empresa Y\n")
+        self.assertIn("termo restrito", leak(["empresa y"]))
+        self.assertEqual(leak(["outra"]), "")
+        start("limpa")
+        (folder / "tela.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 40)
+        self.commit(folder, "2026-12-26-plano-de-sincronizacao-entre-os-pcs.md", "Texto comum.\n")
+        self.assertEqual(leak(), "")
+
+    def test_docs_go_only_to_a_private_repository(self):
+        self.use("docs")
+        self.commit(self.home / "docs")
+        before = git(self.base / "remoto/docs.git", "rev-parse", "main")
+        for self.answer in (dict(private=False), None, {}):
+            self.assertEqual(self.round(self.home), ["Docs: não enviou: não deu para confirmar que o destino é privado",
+                                                     "Docs com commit sem enviar: falta confirmar que o destino é privado"])
+        with patch("tasks_runtime.remote.info", side_effect=ValueError("sem rede")):
+            self.assertEqual(self.round(self.home), ["Docs: sem rede"])  # sem resposta conta como rede: tenta de novo
+        self.configure(self.home, terms=self.base / "termos.txt")  # lista citada, mas o arquivo não existe
+        self.answer = dict(private=True)
+        self.assertIn("Docs: não enviou: falta a lista de termos restritos neste PC", self.round(self.home))
+        self.assertEqual(git(self.base / "remoto/docs.git", "rev-parse", "main"), before)
+
     # Rodada
     def test_off_by_default_and_only_the_chosen_repositories(self):
         self.use("tasks", "docs")
@@ -376,6 +449,16 @@ class PcsTest(unittest.TestCase):
         store.terms = ["casa"]
         with self.assertRaisesRegex(ValueError, "termo restrito"):
             pcs.publish(store, "casa", [dict(codigo="x")], None, self.now)
+
+
+class SlugTest(unittest.TestCase):
+    def test_only_a_github_address_is_recognized(self):
+        for address in ("https://github.com/dono/nome.git", "https://github.com/dono/nome", "git@github.com:dono/nome.git",
+                        "ssh://git@github.com/dono/nome.git"):
+            self.assertEqual(pcs._slug(address), "dono/nome")
+        for address in ("https://github.com.exemplo.net/dono/nome", "../../remoto/docs.git", "https://exemplo.net/github.com/dono/nome",
+                        "https://github.com/dono/nome/../outro"):
+            self.assertEqual(pcs._slug(address), "")
 
 
 class SchedulerTest(unittest.TestCase):
