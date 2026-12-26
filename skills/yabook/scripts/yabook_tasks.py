@@ -199,7 +199,7 @@ def build_parser():
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
     front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
-                                       "sem-plano", "excluir", "fila", "pausar", "retomar", "caixa", "devolver", "rodar",
+                                       "sem-plano", "excluir", "restaurar", "fila", "pausar", "retomar", "caixa", "devolver", "rodar",
                                        "planos", "plano-criar", "plano-mudar", "plano-descartar"])
     front.add_argument("--numero", type=int, help="plano-mudar, plano-descartar, incluir e retirar: número do plano; incluir e retirar sem ele usam o 1")
     front.add_argument("--titulo", help="plano-criar e plano-mudar: título do plano")
@@ -712,6 +712,8 @@ def front_command(args, store, cfg, tasks):
     elif args.acao == "devolver":
         result = front_queue.give_back(tasks, args.nome, args.card, args.estado, args.texto, folder=args.repo_dir or ".",
                                        message=args.mensagem, origin=agents.caller(store))
+    elif args.acao == "restaurar":
+        result = fronts.restore(store, args.nome)
     else:
         result = fronts.delete(store, args.nome)
     tasks._event("frente_" + args.acao, alvo=result.get("nome") or result.get("excluida"))

@@ -3167,7 +3167,9 @@ function decisionCard(item) {
     h("div", { class: "decisao-acoes" },
       item.link ? h("a", { class: "botao pequeno", href: item.link, "aria-label": "Abrir o chat " + name }, "Abrir o chat")
         : item.chat ? h("button", { class: "botao pequeno", type: "button", "aria-label": "Abrir o chat " + name, onclick: (event) => openChat(item.chat, event.currentTarget) }, "Abrir o chat")
-          : item.tarefa ? h("button", { class: "botao pequeno", type: "button", title: item.tarefa_titulo, onclick: () => openTask(item.tarefa) }, "Abrir o card") : null,
+          : null,
+      // Sem endereço do chat (pergunta de outro PC), o card é o caminho.
+      !item.link && item.tarefa ? h("button", { class: "botao pequeno", type: "button", title: item.tarefa_titulo, onclick: () => openTask(item.tarefa) }, "Abrir o card") : null,
       item.marca ? action("Trazer de volta", null) : action("Deixar para depois", "depois"),
       open && !item.marca ? action("Já resolvi", "resolvida") : null));
 }

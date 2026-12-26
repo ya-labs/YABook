@@ -258,8 +258,7 @@ def update(store, number, *, front=None, conclude=False, when=None):
     stamp = _now(when)
     if front:
         data["frente"] = front
-        if front not in data.setdefault("tarefas", []):
-            data["tarefas"].append(front)
+        data["tarefas"] = [item for item in data.get("tarefas", []) if item != front] + [front]  # a última é a atual
     if conclude:
         data["estado"] = "concluido"
     data["atualizado"] = stamp

@@ -102,6 +102,7 @@ def working(store, now=None, hours=24):
     items, groups, roles = listing(store), _plan_groups(store), _roles(store)
     planned = {card["tarefa"]: item for item in items for plan in groups.get(item["id"], ())
                if plan.get("situacao") != "descartado" for card in plan["cards"]}
+    planned.update({card["tarefa"]: item for item in items for card in item["cards"]})  # o plano principal
     index, known = tree.index_of(store.list()), {entry["id"] for entry in subjects.listing(store)}
     by_subject = {}
     for item in items:
@@ -109,7 +110,7 @@ def working(store, now=None, hours=24):
             by_subject.setdefault(item["assunto"], item)
     found = {}
     for data in agents.all_agents(store):
-        card = index.get(data.get("frente"))
+        card = index.get((data.get("tarefas") or [data.get("frente")])[-1])  # o card em que está agora, não o primeiro
         if not card or data.get("estado") == "mesclado" or card.get("arquivada") or card.get("coluna") in CLOSED or roles.get(card.get("coluna")) in CLOSED:
             continue
         stamps = [data.get("atualizado")] + [chat.get("ultimo") or chat.get("desde") for chat in data.get("chats", [])]
@@ -351,13 +352,48 @@ def pause(store, name, paused):
     return item
 
 
+DELETED = "excluidas"
+
+
 def delete(store, name):
-    """Exclui o cadastro da frente; os cards ficam como estão."""
+    """Exclui o cadastro da frente; os cards ficam como estão. Uma cópia permite trazer a frente e os planos de volta."""
     with store.lock():
         item = find(store, name)
+        path = _folder(store) / (item["id"] + ".json")
+        plans = [plan for plan in _plan_files(store) if plan["frente"] == item["id"]]
+        atomic_write(_folder(store) / DELETED / path.name, json.dumps(dict(
+            frente=_read(path), planos={plan["id"]: _read(_folder(store) / PLANS / (plan["id"] + ".json")) for plan in plans}),
+            ensure_ascii=False, indent=2) + "\n")
+        lost = ["plano %d%s: %d card(s)" % (plan["numero"], " · " + plan["titulo"] if plan.get("titulo") else "",
+                                             len(plan["cards"] if plan["numero"] > 1 else item["cards"]))
+                for plan in sorted(plans, key=lambda plan: plan["numero"]) if plan.get("situacao") != "descartado"]
         _retire(store, item["id"])
-        (_folder(store) / (item["id"] + ".json")).unlink()
-    return dict(excluida=item["nome"])
+        path.unlink()
+    return dict(excluida=item["nome"], saiu=lost or ["%d card(s) do plano" % len(item["cards"])],
+                recuperar="task frente restaurar " + item["nome"])
+
+
+def restore(store, name):
+    """Traz de volta a frente excluída, com os planos; o card que já entrou em outra frente fica onde está."""
+    with store.lock():
+        identifier = _plain(name)
+        copy = _read(_folder(store) / DELETED / (identifier + ".json"))
+        if not copy or not copy.get("frente"):
+            raise ValueError("Não há cópia da frente %s para restaurar" % name)
+        if (_folder(store) / (identifier + ".json")).exists():
+            raise ValueError("Já existe uma frente %s; a cópia continua guardada" % copy["frente"]["nome"])
+        taken = {card["tarefa"] for item in listing(store) for card in item["cards"]}
+        taken |= {card["tarefa"] for plan in _plan_files(store) if plan.get("situacao") != "descartado"
+                  and plan["numero"] > 1 and plan["frente"] != identifier for card in plan["cards"]}
+        free = lambda data: dict(data, cards=[card for card in data.get("cards") or [] if card.get("tarefa") not in taken])
+        atomic_write(_folder(store) / (identifier + ".json"),
+                     json.dumps(free(copy["frente"]), ensure_ascii=False, indent=2) + "\n")
+        for plan, data in (copy.get("planos") or {}).items():
+            if data:
+                atomic_write(_folder(store) / PLANS / (plan + ".json"),
+                             json.dumps(free(data) if "cards" in data else data, ensure_ascii=False, indent=2) + "\n")
+        (_folder(store) / DELETED / (identifier + ".json")).unlink()
+    return dict(restaurada=copy["frente"]["nome"], nome=copy["frente"]["nome"])
 
 
 # Planos da frente (#901) -----------------------------------------------------
