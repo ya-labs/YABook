@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import time
+import uuid
 import unicodedata
 from pathlib import Path
 
@@ -948,6 +949,23 @@ def _fix_numbers(store, git, confidential=None):
     return changed
 
 
+def _git_paths(root, git, *names):
+    found = git("rev-parse", *(part for name in names for part in ("--git-path", name))).stdout.splitlines()
+    return [Path(root) / path for path in found]
+
+
+def _check_idle(root, git):
+    if any(path.exists() for path in _git_paths(root, git, "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD",
+                                                "REVERT_HEAD")):
+        raise SyncConflict("Há uma integração Git em andamento no Tasks")
+
+
+def _own_rebase(root, git, mark):
+    """Se o rebase em andamento é o desta chamada: a marca está na lista de passos que o Git guarda."""
+    return any(path.is_file() and mark in path.read_text(encoding="utf-8", errors="replace")
+               for path in _git_paths(root, git, "rebase-merge/done", "rebase-merge/git-rebase-todo"))
+
+
 def _sync(store, root, message, *, repository=None, confidential=None):
     from . import precommit_hook, sync_data
     from .store import ensure_attributes
@@ -965,10 +983,7 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         if (git("ls-files", "--", "local/").stdout.strip() or
                 git("check-ignore", "-q", "local/", check=False).returncode):
             raise SyncConflict("A pasta local do Tasks precisa estar excluída do Git")
-    for operation in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
-        location = Path(git("rev-parse", "--git-path", operation).stdout.strip())
-        if (Path(root) / location).exists():
-            raise SyncConflict("Há uma integração Git em andamento no Tasks")
+    _check_idle(root, git)
     ensure_attributes(root)
     terms = precommit_hook.load_terms(git("config", "--get", "yabook.terms", check=False).stdout.strip())
     held = sync_data.protect_rounds(root, git, confidential, terms)
@@ -988,19 +1003,25 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         return dict(commit=committed, pulled=False, pushed=True)
     if repository:
         git("fetch", "-q", "origin")
-    held = []
+        _check_idle(root, git)  # outra pessoa pode ter começado um rebase enquanto a rede respondia
+    held, mark = [], "yabook-" + uuid.uuid4().hex
+    marked = ("-c", "rebase.backend=merge", "-c", "rebase.instructionFormat=%s " + mark)
     try:
-        pulled = git("rebase", "-q", "origin/main", check=False) if repository else git("pull", "--rebase", "-q", check=False)
-        while pulled.returncode:
+        pulled = (git(*marked, "rebase", "-q", "origin/main", check=False) if repository
+                  else git(*marked, "pull", "--rebase", "-q", check=False))
+        while pulled.returncode and _own_rebase(root, git, mark):
             merged, held = sync_data.merge_conflicts(root, git)
             if not merged or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
                 break
             pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
     except ValueError:  # prazo esgotado no meio: um rebase pela metade pararia todas as próximas sincronizações
-        git("rebase", "--abort", check=False)
+        if _own_rebase(root, git, mark):
+            git("rebase", "--abort", check=False)
         raise
     if pulled.returncode:
-        git("rebase", "--abort", check=False)
+        if _own_rebase(root, git, mark):
+            git("rebase", "--abort", check=False)
+        _check_idle(root, git)
         if not held and git("status", "--porcelain").stdout.strip():
             # Um hook gravou sem a trava durante a rede: não há conflito, e a próxima tentativa inclui a gravação.
             raise ValueError("Os dados mudaram durante a sincronização; tente de novo")

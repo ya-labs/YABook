@@ -370,6 +370,42 @@ class TwoMachinesTest(unittest.TestCase):
         writers[0].join(10)
         self.assertEqual(sorted(item["texto"] for item in reminders.pending(self.home)), ["Antigo", "Novo"])
 
+    def interfere(self, when, action):
+        """Sincroniza com conflito no card; `action` roda uma vez, logo antes ou depois do Git que `when` aponta."""
+        self.tasks(self.work).edit(self.CARD, dict(proximo_passo="Publicar"))
+        self.sync(self.work)
+        self.tasks(self.home).edit(self.CARD, dict(proximo_passo="Testar"))
+        real, done = remote.git, []
+
+        def git(root, *args, **options):
+            if when == "antes" and "rebase" in args and not done:
+                done.append(action())
+            result = real(root, *args, **options)
+            if when in args and not done:
+                done.append(action())
+            return result
+
+        with patch.object(remote, "git", git), self.assertRaises(commands.SyncConflict) as raised:
+            self.sync(self.home)
+        return raised.exception
+
+    def check_rebase_of_another_person(self, when):
+        page = self.home / "tarefas" / (self.CARD + ".md")
+
+        def start():
+            subprocess.run(["git", "-C", str(self.home), "rebase", "-q", "origin/main"], capture_output=True)
+            page.write_text("resolvido por outra pessoa", encoding="utf-8")
+
+        self.assertIn("integração Git em andamento", str(self.interfere(when, start)))
+        self.assertEqual(page.read_text(encoding="utf-8"), "resolvido por outra pessoa")
+        self.assertTrue((self.home / ".git/rebase-merge").is_dir())
+
+    def test_rebase_started_by_another_person_during_the_fetch_is_kept(self):
+        self.check_rebase_of_another_person("fetch")
+
+    def test_rebase_started_by_another_person_right_before_ours_is_kept(self):
+        self.check_rebase_of_another_person("antes")
+
     def test_event_recorded_before_the_rebase_does_not_ask_for_review(self):
         events.record(self.home, "casa", "agente", "antigo")
         self.sync(self.home)
