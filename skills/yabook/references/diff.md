@@ -18,6 +18,11 @@ mensagem sem edição não cria rodada):
   `checkout`, `pull`, `merge`, `reset`, `stash` e afins ficam de fora;
   `diff.shell: false` desliga. Fora do Git, só os casos acima.
 
+Se o retrato falha (Git acima de 25 s ou com erro, ou hook cancelado pelo aplicativo), o
+comando roda sem cópia: o agente recebe um aviso por rodada e o `hook-stats.jsonl`
+registra o evento `diff`. Se só o registro depois do comando falha, a versão
+anterior fica guardada por até um dia e entra no próximo comando ou edição.
+
 Arquivos do scratchpad temporário do Claude ficam fora da captura.
 
 A cópia mantém a extensão original, para o editor aplicar a mesma linguagem e

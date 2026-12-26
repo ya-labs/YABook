@@ -29,7 +29,7 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/yabook_hook.py\"",
-            "timeout": 15
+            "timeout": 60
           }
         ]
       }
@@ -41,7 +41,7 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/yabook_hook.py\"",
-            "timeout": 15
+            "timeout": 60
           }
         ]
       }

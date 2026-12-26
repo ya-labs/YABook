@@ -747,22 +747,63 @@ def remember_delivery(state, levels):
 PATCH_TARGET = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 
 
-def capture_diff(event, state, root, stage):
-    """Versão anterior para `$yabook diff`; erro na captura nunca bloqueia nem altera a ferramenta."""
+NO_COPY = ("YABook: o retrato do projeto falhou; não há cópia da versão anterior dos arquivos que este comando mudar. "
+           "Pode acontecer de novo nesta rodada, sem outro aviso.")
+CANCELLED = ("YABook: o aplicativo cancelou o retrato antes de um comando; não há cópia da versão anterior dos arquivos que ele "
+             "mudou. Pode acontecer de novo nesta rodada, sem outro aviso.")
+COPY_WAITS = ("YABook: a versão anterior dos arquivos que este comando mudou está guardada, mas ainda não entrou no "
+              "`$yabook diff`; o próximo comando a registra.")
+
+
+def diff_mark(event):
+    """Marca do retrato deste comando; sem o id da ferramenta, é única e só conta como abandonada pela idade."""
+    path, call = state_path(event), str(event.get("tool_use_id") or (os.getpid(), time.time_ns()))
+    name = path.stem[:diff_capture.MARK_SESSION] + "-" + hashlib.sha256(call.encode()).hexdigest()[:16] + ".json"
+    return path.parent / "retratos" / name
+
+
+def capture_diff(event, state, root, stage, mark=None, unfinished=(0, ())):
+    """Versão anterior para `$yabook diff`; erro na captura nunca bloqueia nem altera a ferramenta.
+    Devolve o aviso ao agente quando falta a cópia, uma vez por rodada."""
+    lost, pending = unfinished
+    notice = ""
+
+    def attempt(function, *args, warn=True):
+        nonlocal notice
+        try:
+            function(*args)
+        except Exception as error:
+            record_stats("diff", 0, result="erro", etapa=stage, error=type(error).__name__ + ": " + str(error)[:160])
+            if warn and not getattr(error, "guardado", False):
+                notice = NO_COPY
+            elif warn and stage == "after":
+                notice = notice or COPY_WAITS
+
+    if lost:
+        record_stats("diff", 0, result="cancelado", etapa="before", hooks=lost)
+        notice = CANCELLED
     try:
-        cfg = config()
+        cfg, command = config(), shell_command(event)
         if event.get("tool_name") in ("apply_patch", "Edit", "Write", "MultiEdit"):
             if stage == "before":
+                if pending:  # antes da edição, que mudaria o que falta registrar
+                    attempt(diff_capture.before_shell, cfg, root, "", state, event, mark, pending)
                 diff_capture.before_edit(cfg, root, event, edit_targets(event.get("tool_input", {}), root),
                                          state.get("diff_round"))
         elif stage == "before":
-            diff_capture.before_command(cfg, root, shell_command(event), state)
-            diff_capture.before_shell(cfg, root, shell_command(event), state)
+            attempt(diff_capture.before_command, cfg, root, command, state, warn=False)
+            attempt(diff_capture.before_shell, cfg, root, command, state, event, mark, pending)
         else:  # backup do comando de edição primeiro; o retrato do Git cobre o que sobrar
-            diff_capture.after_command(cfg, root, event, state)
-            diff_capture.after_shell(cfg, root, event, state)
+            attempt(diff_capture.after_command, cfg, root, event, state, warn=False)
+            attempt(diff_capture.after_shell, cfg, root, event, state, mark, pending)
     except Exception as error:
         record_stats("diff", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    current, given = (state.get("diff_round") or {}).get("chave", ""), state.get("diff_avisos") or {}
+    kinds = given.get("dados", []) if given.get("rodada") == current else []
+    if not notice or (kind := "espera" if notice == COPY_WAITS else "falta") in kinds:
+        return ""
+    state["diff_avisos"] = dict(rodada=current, dados=kinds + [kind])
+    return notice
 
 
 def edit_targets(args, root):
@@ -1738,22 +1779,27 @@ def run(event):
         state["pretool_seen"] = True
         if event.get("tool_name") != "Read":  # a leitura só é registrada depois (hooks.json)
             track_tool(event, state)
-        capture_diff(event, state, root, "before")
+        mark = diff_mark(event)
+        missing = capture_diff(event, state, root, "before", mark, diff_capture.abandoned(mark, "before"))
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
                 tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""))
             track_turn_command(shell_command(event), state)
-        session.save(state)
-        return {}  # só registra: o agente não recebe texto antes da ferramenta (#841)
+        if session.save(state):  # sem gravar o estado, o retrato se perde: a marca fica e o próximo hook avisa
+            diff_capture.finish(mark)
+        # O agente só recebe texto antes da ferramenta quando ficou sem a cópia (#841, #998).
+        return context(event_name, missing) if missing else {}
     if event_name == "PostToolUse":
         command = shell_command(event)
         if event.get("tool_name") == "Read":
             track_tool(event, state)
             session.save(state)
         harvest_case(event, state, command)
-        if diff_capture.STARTED in state or diff_capture.GIT_SNAPSHOT in state:
-            capture_diff(event, state, root, "after")
+        missing, mark = "", diff_mark(event)
+        unfinished = diff_capture.abandoned(mark, "after")
+        if diff_capture.STARTED in state or diff_capture.GIT_SNAPSHOT in state or any(unfinished):
+            missing = capture_diff(event, state, root, "after", mark, unfinished)
             session.save(state)
         track_task_origin(command, state)
         tasks_work(event, path.stem, command)
@@ -1786,7 +1832,7 @@ def run(event):
             learning = learn_notice(learn_result(event.get("tool_response")))
             apply_learning_queue()
         # Só resultado que o agente não vê na saída: vínculo da tarefa ou da issue e o learn que não gravou.
-        notices = "\n".join(line for line in (activated, issue_notice, learning, clue) if line)
+        notices = "\n".join(line for line in (missing, activated, issue_notice, learning, clue) if line)
         return context(event_name, notices, parts=dict(tarefa=len(notices) - len(clue), memoria=len(clue))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
