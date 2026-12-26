@@ -25,12 +25,12 @@ sem inventar requisitos. Antes de editar, confira branch, tipo (`feat`, `fix`,
 `main`, `dev` ou release. Branch incompatível: avise antes. Fora do fluxo, só com
 confirmação explícita, registrada na resposta como exceção.
 
-Formatos e variações (issue individual, `issue package`, dupla na mesma branch,
+Padrões em `manual/`. Formatos e variações (issue individual, `issue package`, dupla na mesma branch,
 `bypass`, `mode: auto`) ficam nas fontes centrais; não os duplique aqui:
 
 - `manual/padroes/padroes-rapidos.md`
 - `manual/processos/fluxo-de-trabalho-github.md`
-- `skills/yabook/references/git/mutacoes.md` e `git/checkpoint.md`
+- `skills/yabook/references/git/mutacoes.md` e `skills/yabook/references/git/checkpoint.md`
 - `skills/yabook/references/guardrails.md`
 
 Issues e PRs não contêm checklists. Sem padrão
@@ -53,7 +53,7 @@ projeto e não persiste.
 
 Antes de novas edições, se o worktree tiver trabalho concluído de outra
 responsabilidade, atualize status, diffs e último commit e proponha checkpoint
-(detalhes em `git/checkpoint.md`).
+(detalhes em `skills/yabook/references/git/checkpoint.md`).
 
 ## Padrões deste repositório
 
