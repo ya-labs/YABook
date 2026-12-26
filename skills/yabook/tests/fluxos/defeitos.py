@@ -8,7 +8,7 @@ DEFEITOS = [
      '                fields["pai"] = inherited["id"]\n', "                pass\n"),
     ("worktree-duas-issues", "PR #887, só a issue da branch conclui", "tasks_runtime/issueflow.py",
      "    refs = _branch_first(closed, branch_ref)\n", "    refs = [branch_ref]\n"),
-    ("go", "#779, aviso do aplicativo antes do go", "yabook_hook.py",
+    ("go", "#779, aviso do aplicativo antes do go", "notices.py",
      'own = re.sub(r"^(?:" + HOST_NOTICE + r")+\\s*", "", prompt or "", flags=re.S)', 'own = prompt or ""'),
     ("inicio-com-memoria", "#903, corte único no início", "yabook_hook.py",
      "text = text[:CONTEXT_OTHER_LIMIT]\n        text += memory_block", "text = (text + memory_block)[:6500]"),

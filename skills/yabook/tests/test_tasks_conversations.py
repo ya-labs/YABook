@@ -83,6 +83,67 @@ class ConversationsTest(unittest.TestCase):
         self.assertEqual([(turn["pessoa"], turn["resposta"]) for turn in data["turnos"]],
                          [("terceira", "3"), ("enviada no meio do turno", ""), ("/yabook task show", "4")])
 
+    def test_automatic_notice_is_not_what_the_person_wrote(self):
+        # #982: a mesma lista de avisos do hook vale para a leitura de conversas.
+        notices = ["<%s>\naviso inventado\n</%s>" % (tag, tag) for tag in (
+            "task-notification", "side-sessions-event", "ci-monitor-event", "agent-message", "cross-session-message")]
+        notices.append("<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\naviso inventado\n</system-reminder>")
+        bare = "[SYSTEM NOTIFICATION - NOT USER INPUT]\naviso inventado"  # sem fechamento, vai até o fim
+        with self.subTest(text=bare):
+            self.assertIsNone(conversations._person(person(bare)))
+        with self.subTest(text="texto e " + bare):
+            self.assertEqual(conversations._person(person("ajuste a tela\n" + bare)), "ajuste a tela")
+        for notice in notices:
+            for text, expected in ((notice, None), (notice + "\najuste a tela", "ajuste a tela"), ("ajuste a tela\n" + notice, "ajuste a tela")):
+                with self.subTest(text=text):
+                    self.assertEqual(conversations._person(person(text)), expected)
+
+    def test_notice_quoted_in_the_middle_of_a_line_is_kept(self):
+        for quoted in ("por que apareceu <agent-message> na tela?", "o texto [SYSTEM NOTIFICATION some quando?"):
+            with self.subTest(quoted=quoted):
+                self.assertEqual(conversations._person(person(quoted)), quoted)
+
+    def test_doubtful_notice_never_erases_what_the_person_wrote(self):
+        # Na dúvida, a fala fica: colagem, seleção, argumentos e tag sem fechamento não apagam o que vem depois.
+        opening, bare = "<agent-message>\naviso inventado", "[SYSTEM NOTIFICATION - NOT USER INPUT]\naviso inventado"
+        notice, ask = opening + "\n</agent-message>", "por que isso apareceu?"
+        fence = "```\n<agent-message>\n```\n" + ask
+        command = "<command-name>/exemplo</command-name>\n<command-args>%s</command-args>"
+        for name, text, expected in (
+                ("tag aberta na colagem", "<pasted_content>\n" + opening + "\n</pasted_content>\n" + ask, opening + "\n\n" + ask),
+                ("aviso fechado na colagem", "<pasted_content>\n" + notice + "\n</pasted_content>\n" + ask, notice + "\n\n" + ask),
+                ("[SYSTEM na colagem", "<pasted_content>\n" + bare + "\n</pasted_content>\n" + ask, bare + "\n\n" + ask),
+                ("comando na colagem", "<pasted_content>" + command % "x" + "</pasted_content>\n" + ask, command % "x" + "\n" + ask),
+                ("bloco de código", fence, fence),
+                ("[SYSTEM no bloco de código", "```\n" + bare + "\n```\n" + ask, "```\n" + bare + "\n```\n" + ask),
+                ("[SYSTEM na colagem aberta", "<pasted_content>\n" + bare + "\n" + ask, bare + "\n" + ask),
+                ("[SYSTEM antes do comando", bare + "\n" + command % "ajuste a tela", "/exemplo ajuste a tela"),
+                ("bloco de código e aviso real depois", fence + "\n" + notice, fence),
+                ("tag aberta na seleção", "<ide_selection>\n" + opening + "\n</ide_selection>\n" + ask, ask),
+                ("[SYSTEM na seleção", "<ide_selection>\n" + bare + "\n</ide_selection>\n" + ask, ask),
+                ("tag aberta no system-reminder", "antes\n<system-reminder>\nnota\n" + opening + "\n</system-reminder>\n" + ask, "antes\n\n" + ask),
+                ("[SYSTEM no system-reminder", "antes\n<system-reminder>\nnota\n" + bare + "\n</system-reminder>\n" + ask, "antes\n\n" + ask),
+                ("[SYSTEM nos argumentos", command % ("ajuste a tela\n" + bare), "/exemplo ajuste a tela\n" + bare),
+                ("tag aberta nos argumentos", command % ("ajuste a tela\n" + opening), "/exemplo ajuste a tela\n" + opening),
+                ("aviso fechado nos argumentos", command % ("ajuste a tela\n" + notice), "/exemplo ajuste a tela"),
+                ("comando citado no aviso", "<agent-message>\n" + command % "x" + "\n</agent-message>\n" + ask, ask)):
+            with self.subTest(name):
+                self.assertEqual(conversations._person(person(text)), expected)
+        for name, first, expected in (("tag aberta", opening, opening + "\n" + ask), ("[SYSTEM", bare, ask),
+                                      ("task-notification aberta", "<task-notification>\naviso", ask)):
+            with self.subTest("dois blocos: " + name):
+                blocks = [dict(type="text", text=first), dict(type="text", text=ask)]
+                self.assertEqual(conversations._person(person("", message=dict(role="user", content=blocks))), expected)
+
+    def test_image_with_only_a_notice_counts_when_the_person_sent_it(self):
+        notice = "<task-notification>\naviso inventado\n</task-notification>"
+        for text, origin, expected in ((notice, HUMAN, "[imagem]"), (notice, None, None), ("", None, "[imagem]"),
+                                       ("<ide_opened_file>arquivo aberto</ide_opened_file>", None, "[imagem]")):
+            with self.subTest(text=text, origin=origin):
+                blocks = [dict(type="text", text=text), dict(type="image")]
+                row = person("", origin=origin, message=dict(role="user", content=blocks))
+                self.assertEqual(conversations._person(row), expected)
+
     def test_pending_question_waits_for_the_person_until_answered(self):
         question = dict(type="assistant", timestamp=stamp(1), message=dict(role="assistant", stop_reason="tool_use", content=[
             dict(type="tool_use", id="t1", name="AskUserQuestion", input=dict(questions=[dict(question="Qual tela?")]))]))
