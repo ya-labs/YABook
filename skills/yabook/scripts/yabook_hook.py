@@ -15,6 +15,7 @@ import unicodedata
 from pathlib import Path
 
 import friction
+import saida_curta
 from diff_runtime import capture as diff_capture
 from background import launch
 from memory_runtime.core import Vault, project_scope, read_json, write_json
@@ -667,6 +668,15 @@ def shell_command(event):
     args = event.get("tool_input", {})
     command = args.get("command", args.get("cmd", "")) if isinstance(args, dict) else ""
     return command if isinstance(command, str) else ""
+
+
+def shorten_output(event, output):
+    """Junta à resposta do hook a saída de busca agrupada; só o Claude Code aceita trocar a saída depois do comando."""
+    if host(event) != "claude" or not (response := saida_curta.shorter(event)):
+        return output
+    record_stats("SaidaCurta", 0, sessao=SESSION["id"], antes=len(event["tool_response"]["stdout"]), depois=len(response["stdout"]))
+    specific = dict(output.get("hookSpecificOutput", {}), hookEventName="PostToolUse", updatedToolOutput=response)
+    return dict(output, hookSpecificOutput=specific)
 
 
 def file_clue(event, state, session):
@@ -1789,7 +1799,8 @@ def run(event):
             apply_learning_queue()
         # Só resultado que o agente não vê na saída: vínculo da tarefa ou da issue e o learn que não gravou.
         notices = "\n".join(line for line in (activated, issue_notice, learning, clue) if line)
-        return context(event_name, notices, parts=dict(tarefa=len(notices) - len(clue), memoria=len(clue))) if notices else {}
+        output = context(event_name, notices, parts=dict(tarefa=len(notices) - len(clue), memoria=len(clue))) if notices else {}
+        return shorten_output(event, output)
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
         message = event.get("last_assistant_message", "")
