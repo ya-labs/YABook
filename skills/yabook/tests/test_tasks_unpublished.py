@@ -43,6 +43,16 @@ class UnpublishedTest(unittest.TestCase):
     def found(self):
         return sorted(name for item in unpublished.branches(str(self.work / ".git"), self.now) for name in item["nomes"])
 
+    def test_old_integrated_branch_does_not_hide_its_continuation(self):
+        self.branch("9-loja")
+        self.git("push", "-q", "-u", "origin", "9-loja")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--squash", "9-loja")
+        self.commit("feat: loja (#1)")
+        self.git("push", "-q", "origin", "main")
+        self.branch("9-loja-ajuste")
+        self.assertEqual(self.found(), ["9-loja-ajuste"])
+
     def test_finished_work_missing_from_main_stays_even_when_pushed(self):
         self.branch("pronta")
         self.branch("agora", hours=0)

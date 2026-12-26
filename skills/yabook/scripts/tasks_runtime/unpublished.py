@@ -155,13 +155,14 @@ def branches(common, now=None):
     parents = {row.split()[0]: row.split()[1:] for row in (_git(common, "rev-list", "--parents", "--branches", "--not", main) or "").splitlines()}
     heads = [dict(nome=row[0], ponta=row[1], em=int(row[2]), sumiu=row[3] == "[gone]", pasta=row[4], assunto=row[5])
              for row in rows if len(row) == 6 and row[1] in parents]
-    names = {head["nome"] for head in heads}
     reach = {head["ponta"]: _reach(parents, head["ponta"]) for head in heads}
     found = {}
     for head in heads:
         if head["sumiu"] or now - head["em"] > DAYS * 86400 or now - head["em"] < QUIET:
             continue
-        if any(head["nome"].startswith(name + "-") for name in names):
+        # A branch antiga já integrada não é um pacote: a continuação dela é entrega nova.
+        if any(head["nome"].startswith(other["nome"] + "-") and not other["sumiu"]
+               and _integrated(common, main, top, other["ponta"]) is False for other in heads):
             continue  # nasceu de um pacote ainda não integrado e leva o nome dele
         # Outra branch com este commit só conta como entrega se não nasceu dele.
         if any(head["ponta"] in reach[other["ponta"]] and head["ponta"] != other["ponta"] and
@@ -204,7 +205,12 @@ def _first(key):
 
 def _read(key):
     commons = sorted({common for common in map(_common, key) if common})
-    found = [dict(item, repositorio=Path(common).parent.name) for common in commons for item in branches(common)]
+    found = []
+    for common in commons:
+        folder = Path(common).parent.name
+        remote = (_git(common, "remote", "get-url", "origin") or "").strip().rstrip("/").removesuffix(".git")
+        names = tuple(filter(None, {folder, remote.replace("\\", "/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]}))
+        found += [dict(item, repositorio=folder, repositorios=names) for item in branches(common)]
     _last.clear()
     _last[key] = time.monotonic(), found
     return found

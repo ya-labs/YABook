@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import authors
@@ -19,12 +20,13 @@ from . import authors
 PROGRAM = "duelo.py"
 TIMEOUT = 60
 LOG_TAIL = 64 * 1024
+FAILED_WAIT = 300  # o programa que falhou só roda de novo depois disso, ou quando um resultado mudar
 STOPPED = re.compile(r"^(\d\d/\d\d \d\d:\d\d):\d\d (?:para aqui|não começa nada novo): (.+?) \| para seguir: retomar (\S+)\s*$", re.M)
 ORDER = ("rodando", "parado", "interrompido", "pronto", "inválido", "terminado")
 # O motivo do programa fala de faixa e desafiante; a tela diz o mesmo sem os termos da conta.
 PLAIN = {"custo ou tempo do modelo maior, com a faixa inteira acima de zero": "custou mais ou demorou mais, e a diferença não parece sorte",
          "a faixa de custo ou de tempo do modelo inclui zero ou piora": "a diferença de custo ou de tempo pode ser sorte"}
-_scores = {}  # {pasta do duelo: (marca dos arquivos, placar)}
+_scores = {}  # {pasta do duelo: (marca dos arquivos, placar ou None, horário)}
 _lock = threading.Lock()
 
 
@@ -85,7 +87,7 @@ def _score(root, path):
     mark = _mark(path)
     with _lock:
         known = _scores.get(path)
-        if known and known[0] == mark:
+        if known and known[0] == mark and (known[1] is not None or time.monotonic() - known[2] < FAILED_WAIT):
             return known[1]
         try:
             # Sem DUELO_MEDIR=0, cada consulta entraria nas medições do programa.
@@ -94,8 +96,8 @@ def _score(root, path):
                                   env=dict(os.environ, DUELO_MEDIR="0"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             score = json.loads(done.stdout)[path.name][0]
         except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.TimeoutExpired):
-            return None
-        _scores[path] = mark, score
+            score = None
+        _scores[path] = mark, score, time.monotonic()
         return score
 
 

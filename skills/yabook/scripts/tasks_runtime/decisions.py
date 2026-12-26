@@ -27,6 +27,7 @@ SHORT = 170
 STATE = Path("local", "decisoes.json")
 CLOSED = ("concluido", "arquivado")  # colunas do que já saiu do quadro
 KEPT = 2000
+EARLY = "_antes_do_aviso"  # o registro nasceu de uma marca, antes da primeira volta do aviso
 MARKS = ("depois", "resolvida")
 TAIL = 4 * 1024 * 1024
 FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*(?:Você decide|Espera você)\s*:?\s*\*\*\s*:?\s*", re.M | re.I)
@@ -36,7 +37,8 @@ ADVICE = re.compile(r"\brecomend|\bsugiro\b|\bminha sugestão\b", re.I)
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 STAGE = re.compile(r"^([^·\n]{2,30}) · (?:aguardando você|em andamento)$", re.I)  # próximo passo que só diz a fase do chamado
 YOU = ("você", "voce", "ok da pessoa", "a pessoa")
-MERGED = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d) .*Integrado no PR", re.M)  # linha do histórico do card
+MERGED = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d) (.*Integrado no PR.*)$", re.M)  # linha do histórico do card
+BRANCH = re.compile(r"\bbranch\s+`?([\w./-]*[-/][\w./-]*\w)")  # só nomes com `-` ou `/`: "branch main" não conta
 DRAFT = {"prototipo", "rascunho"}
 AUTOMATIC = re.compile(r'"entrypoint":"([^"]*)"')
 _found = {}  # {arquivo: (marca, decisão ou None)}
@@ -339,7 +341,9 @@ def handle(store, body, by="tela"):
     if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{16}", key) or mark not in (None, *MARKS):
         raise ValueError("Ação de decisão inválida")
     with store.lock():
-        data = state(store) or {}
+        data = state(store)
+        if data is None:
+            data = {EARLY: {}}
         entry = data.pop(key, None) or dict(visto=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
         for field in ("marca", "por", "quando"):
             entry.pop(field, None)
@@ -372,14 +376,22 @@ def _newer(asked, marked):
     return bool(asked and marked and asked > marked)
 
 
-def _task_of(branch, index):
+def _repository(ref):
+    """Nome do repositório de `dono/repo#n` ou da URL de uma issue."""
+    return re.split(r"#|/issues/", ref)[0].rstrip("/").rsplit("/", 1)[-1].lower()
+
+
+def _task_of(branch, index, repositories=()):
     """Card da branch: pela issue ou pelo card do número no começo do nome, depois da `/`, ou pelo nome escrito no próximo passo ou na descrição."""
     tasks = [task for task in index.values() if task.get("coluna") not in CLOSED and not task.get("arquivada")]
     number = re.match(r"(\d+)-", branch.rsplit("/", 1)[-1])
     whole = re.compile(r"(?<![\w/-])%s(?![\w-])" % re.escape(branch))
     issues = lambda task: [str(ref) for ref in (task.get("issue") if isinstance(task.get("issue"), list) else [task.get("issue")]) if ref]
-    checks = [lambda task: number and any(ref.endswith("#" + number.group(1)) for ref in issues(task)),
-              lambda task: number and str(task.get("numero")) == number.group(1)]
+    wanted = {name.lower() for name in repositories}
+    # O número só vale no mesmo repositório: a issue 12 de outro projeto não é desta branch.
+    here = lambda task: [ref for ref in issues(task) if not wanted or _repository(ref) in wanted]
+    checks = [lambda task: number and any(re.search(r"(?:#|/issues/)%s$" % number.group(1), ref) for ref in here(task)),
+              lambda task: number and str(task.get("numero")) == number.group(1) and (here(task) or not issues(task))]
     if re.search(r"[-/]", branch):  # nome de uma palavra só apareceria em qualquer texto
         checks += [lambda task: whole.search(str(task.get("proximo_passo") or "")), lambda task: whole.search(str(task.get("descricao") or ""))]
     for check in checks:
@@ -390,10 +402,18 @@ def _task_of(branch, index):
 
 
 def _integrated(name, moment, bodies):
-    """Um card que cita a branch registrou PR integrado depois do último commit dela."""
+    """Um card que cita a branch registrou PR integrado depois do último commit dela.
+
+    A linha do PR que não diz a branch só vale no card de uma branch só: com duas, ela pode ser da outra."""
     last = datetime.datetime.fromtimestamp(moment).strftime("%Y-%m-%d %H:%M")
     cited = re.compile(r"(?<![\w/-])%s(?![\w-])" % re.escape(name))
-    return any(cited.search(body) and any(when >= last for when in MERGED.findall(body)) for body in bodies)
+    for body in bodies:
+        if not cited.search(body):
+            continue
+        alone = not set(BRANCH.findall(body)) - {name}
+        if any(when >= last and (cited.search(line) or alone and not BRANCH.search(line)) for when, line in MERGED.findall(body)):
+            return True
+    return False
 
 
 def _ready(app, since, index, root, pending, wait):
@@ -421,7 +441,7 @@ def _ready(app, since, index, root, pending, wait):
         chat = authors.chat(app, (item["assunto"], " commit"), item["em"]) or (max(mine)[1] if mine else None)
         record = app.get(chat) or {}
         subject = re.sub(r"^\w+(?:\([^)]*\))?!?:\s*", "", item["assunto"])
-        task = _task_of(name, index)
+        task = _task_of(name, index, item.get("repositorios") or (item["repositorio"],))
         yield dict(chave=_key("entrega", item["repositorio"], name), origem="entrega", recomendacao="", tarefa=task.get("id"),
                    resumo=_short(subject), texto="%s\nBranch %s." % (_short(subject), name),
                    em=datetime.datetime.fromtimestamp(item["em"]).astimezone().isoformat(timespec="seconds"), nome=record.get("titulo") or item["repositorio"],

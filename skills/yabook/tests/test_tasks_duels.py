@@ -36,6 +36,13 @@ class DuelsTest(unittest.TestCase):
         self.cfg = dict(duelos=str(self.root))
         duels._scores.clear()
 
+    def test_a_failing_program_is_not_run_again_at_every_query(self):
+        (self.root / "duelo.py").write_text("open('n', 'a').write('x')\nraise SystemExit(1)\n", encoding="utf-8")
+        self.duel("um", pairs=1, done=("1A", "1B"))
+        for _ in range(3):
+            duels.overview(self.cfg)
+        self.assertEqual((self.root / "n").read_text(), "x")
+
     def write(self, name, value):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)

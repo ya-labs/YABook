@@ -14,14 +14,15 @@ RETRY = 600
 BEFORE = 3600  # o comando que cria algo termina logo depois de começar
 _known = {}  # {(palavras, até): (horário da busca, conversa ou None)}
 _lock = threading.Lock()
+_busy = False  # uma busca por vez: cada uma lê muitos arquivos
 
 
-def search(words, until, skip=()):
+def search(words, until, skip=(), since=0):
     """Conversa do último comando com todas as palavras, na hora que termina em `until`. `skip`: forks, que repetem o original."""
     needles, found = [json.dumps(word, ensure_ascii=False)[1:-1].encode() for word in words], []
     for conversation, path in conversations._files().items():
         try:
-            if conversation in skip or path.stat().st_mtime < until - BEFORE:
+            if conversation in skip or path.stat().st_mtime < max(until - BEFORE, since):
                 continue
             data = path.read_bytes()
         except OSError:
@@ -43,18 +44,28 @@ def search(words, until, skip=()):
 
 
 def find(words, until, skip=()):
-    """Como `search`, sem esperar: None até a busca terminar."""
+    """Como `search`, sem esperar: None até a busca terminar.
+
+    A que não achou é repetida depois de `RETRY`, só nos históricos que mudaram desde a anterior."""
+    global _busy
     key = tuple(words), int(until)
     with _lock:
         known = _known.get(key)
         if known and (known[1] or time.monotonic() - known[0] < RETRY):
             return known[1]
-        _known[key] = time.monotonic(), None
+        if _busy:
+            return None
+        _busy, started = True, time.time()
 
     def run():
-        found = search(words, until, skip)
-        with _lock:
-            _known[key] = time.monotonic(), found
+        global _busy
+        try:
+            found = search(words, until, skip, known[2] if known else 0)
+            with _lock:
+                _known[key] = time.monotonic(), found, started
+        finally:
+            with _lock:
+                _busy = False
     threading.Thread(target=run, daemon=True).start()
     return None
 
@@ -68,7 +79,7 @@ def chat(app, words, until):
 def answered():
     """Quantas buscas acharam o chat: a tela se atualiza quando muda."""
     with _lock:
-        return sum(1 for _, found in _known.values() if found)
+        return sum(1 for _, found, _ in _known.values() if found)
 
 
 def identity(people, agent, record):

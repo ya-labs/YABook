@@ -5,6 +5,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from contextlib import redirect_stdout
@@ -146,6 +148,51 @@ class DecisionsTest(unittest.TestCase):
             board = Tasks(self.store, self.cfg["tasks"] if "tasks" in self.cfg else self.cfg, origem="quadro")
             board.edit(asked["tarefa"], dict(proximo_passo="Qual cor, afinal?"))
         self.assertEqual(self.store.get(asked["tarefa"])["data"]["perguntado_por"]["conversa"], CHAT % 1)
+
+    def test_the_pr_of_one_branch_does_not_hide_the_delivery_of_another(self):
+        started = "Desenvolvimento iniciado na branch 12-menu-a.\nDesenvolvimento iniciado na branch 12-menu-b.\n"
+        merged = "- 2099-01-01 10:00 — Integrado no PR org/loja#7.\n"
+        self.assertFalse(decisions._integrated("12-menu-b", 0, [started + merged]))
+        self.assertTrue(decisions._integrated("12-menu-a", 0, ["Desenvolvimento iniciado na branch 12-menu-a.\n" + merged]))
+        named = started + "- 2099-01-01 10:00 — Integrado no PR org/loja#7 (branch 12-menu-a).\n"
+        self.assertEqual((decisions._integrated("12-menu-a", 0, [named]), decisions._integrated("12-menu-b", 0, [named])), (True, False))
+
+    def test_delivery_is_not_linked_to_a_card_of_another_repository(self):
+        index = dict(c=dict(id="c", numero=12, coluna="andamento", issue=["org/loja#12"]))
+        self.assertEqual(decisions._task_of("12-menu", index, {"site"}), {})
+        self.assertEqual(decisions._task_of("12-menu", index, {"loja", "copia"})["id"], "c")
+
+    def test_marking_before_the_first_round_does_not_warn_the_old_ones(self):
+        self.ask("Antiga", "Qual cor usar?")
+        self.ask("Antiga 2", "Qual dia?")
+        watch, shown = self.watch()
+        decisions.handle(self.store, dict(chave=self.found()[0]["chave"], marca="depois"))
+        watch.tick(), watch.tick()
+        self.assertEqual(shown, [])
+        self.ask("Nova", "Qual nome?")
+        watch.tick(), watch.tick()
+        self.assertEqual(len(shown), 1)
+
+    def test_one_search_at_a_time_and_a_retry_reads_only_what_changed(self):
+        from tasks_runtime import authors
+        authors._known.clear()
+        started, release = [], threading.Event()
+
+        def slow(words, until, skip=(), since=0):
+            started.append((words[0], since))
+            release.wait(5)
+
+        with patch.object(authors, "search", slow):
+            authors.find(["um"], 1000), authors.find(["dois"], 1000)
+            time.sleep(0.2)
+            self.assertEqual([word for word, _ in started], ["um"])
+            release.set()
+            time.sleep(0.2)
+            with patch.object(authors, "RETRY", 0):
+                authors.find(["um"], 1000)
+                time.sleep(0.2)
+        self.assertEqual(started[-1][0], "um")
+        self.assertGreater(started[-1][1], 0)
 
     def test_failing_to_read_the_marks_does_not_erase_them(self):
         self.ask("Antiga", "Qual cor usar?")

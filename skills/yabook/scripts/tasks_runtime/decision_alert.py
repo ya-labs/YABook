@@ -22,14 +22,18 @@ class Watch:
         self.mark = " ".join(sorted(item["chave"] + (item["marca"] or "") + str(item["chat"] and item["chat"]["conversa"]) for item in items))
         with self.store.lock():
             known = decisions.state(self.store)
-            quiet = known is None or self.cfg.get("avisar_decisoes") is False
+            first = known is None or decisions.EARLY in known
+            quiet = first or self.cfg.get("avisar_decisoes") is False
             new = [item for item in items if item["chave"] not in (known or {})]
             asked = [item for item in new if item["origem"] != "entrega"]  # trabalho local tem seção própria e não avisa
             ready = any(item["chave"] in self.waiting for item in asked)
             self.waiting = {item["chave"] for item in asked}
             saved = new if quiet or ready else [item for item in new if item["origem"] == "entrega"]
-            if saved or known is None:  # gravado antes de avisar: na dúvida, um aviso a menos em vez de um repetido
-                decisions.save_state(self.store, {**(known or {}), **{item["chave"]: dict(visto=item["em"]) for item in saved}})
+            if saved or first:  # gravado antes de avisar: na dúvida, um aviso a menos em vez de um repetido
+                seen = {key: value for key, value in (known or {}).items() if key != decisions.EARLY}
+                for item in saved:
+                    seen.setdefault(item["chave"], dict(visto=item["em"]))  # a marca já posta fica
+                decisions.save_state(self.store, seen)
         if quiet or not ready:
             return []
         new = asked
