@@ -32,8 +32,8 @@ ROWS = [
     person("2026-12-22T00:10:00Z", "Bom dia, outro assunto."),
     agent("2026-12-22T00:50:00Z", "Sugiro duas entregas: arrumar as pastas e criar a tela."),
     voice("2026-12-22T00:51:00Z", "Claude", "Posso guardar a senha: segredo123 no Docs?"),
-    voice("2026-12-22T00:52:00Z", "User", "Certo. Arquivo em uma pasta só."),
-    person("2026-12-22T00:53:00Z", CALL + "Certo. Arquivo em uma pasta só."),
+    voice("2026-12-22T00:52:00Z", "User", "Certo. Quero arquivo em uma pasta só."),
+    person("2026-12-22T00:53:00Z", CALL + "Certo. Quero arquivo em uma pasta só."),
     dict(person("2026-12-22T00:54:00Z", "texto de subagente"), isSidechain=True),
     person("2026-12-22T00:55:00Z", "Certo. Fechado."),
 ]
@@ -95,13 +95,13 @@ class FrontPlanTest(unittest.TestCase):
     def test_excerpt_keeps_speech_once_in_order_and_hides_the_password(self):
         lines = front_plan.excerpt(self.chat, front_plan.parse_moment("2026-12-21 21:50"))
         self.assertEqual([line["quem"] for line in lines], ["AGENTE", "ASSISTENTE DE VOZ", "PESSOA", "PESSOA"])
-        self.assertEqual(lines[2]["texto"], "Certo. Arquivo em uma pasta só.")
+        self.assertEqual(lines[2]["texto"], "Certo. Quero arquivo em uma pasta só.")
         self.assertNotIn("segredo123", str(lines))
 
     def test_until_includes_the_whole_minute_and_stops_there(self):
         self.chat.write_text(self.chat.read_text(encoding="utf-8").replace("00:53:00Z", "00:53:40Z"), encoding="utf-8")
         lines = front_plan.excerpt(self.chat, until=front_plan.parse_moment("2026-12-21 21:52"))
-        self.assertEqual(lines[-1]["texto"], "Certo. Arquivo em uma pasta só.")
+        self.assertEqual(lines[-1]["texto"], "Certo. Quero arquivo em uma pasta só.")
         with self.assertRaisesRegex(ValueError, r"Recorte vazio.*até 21/12/2026 21:00"):
             self.write(since=None, until="2026-12-21 21:00")
         self.assertEqual(self.asked, [])
@@ -150,7 +150,7 @@ class FrontPlanTest(unittest.TestCase):
         self.assertIn("- **Proposta sem resposta:** Mapa entra depois.", self.page("docs/rascunho.md"))
         self.assertIn("Texto da pessoa.", self.page("memoria/README.md"))
         self.assertIn("- Lição curta fica na memória. ([plano](../docs/planos/2026-12-21-docs.md), "
-                      "aprovado em 21/12/2026 21:52: “Arquivo em uma pasta só.”)", self.page("memoria/README.md"))
+                      "aprovado em 21/12/2026 21:52: “Quero arquivo em uma pasta só.”)", self.page("memoria/README.md"))
         cards = json.loads(self.page(result["cards"]))
         self.assertEqual([card["card"] for card in cards["cards"]], [self.number, None])
         self.assertEqual(cards["documentos"], ["memoria/README.md", "docs/README.md", "docs/planos/2026-12-21-docs.md"])
@@ -236,12 +236,32 @@ class FrontPlanTest(unittest.TestCase):
                      "Aprovo criar a tela se couber no mês.", "Aprovo criar a tela. Não.", "Aprovo criar a tela. Mas só depois.",
                      "Não aprovo:\n- criar a tela\n- criar o painel", "Não aprovo:\n\n1. criar a tela\n2. criar o painel",
                      "Não. Criar a tela agora atrasa tudo.", "Não... criar a tela seria demais.", "Talvez criar a tela.",
-                     "Não aprovo estas aqui.\n- criar a tela", "Aprovo criar a tela. Sobre hoje: nada. Não aprovo criar a tela."):
+                     "Não aprovo estas aqui.\n- criar a tela", "Aprovo criar a tela. Sobre hoje: nada. Não aprovo criar a tela.",
+                     "n quero criar a tela.", "ñ criar a tela", "Aprovo criar a tela. Pensando bem, não aprovo.", "Evita criar a tela.",
+                     "Para de criar a tela.", "Deixa pra la criar a tela.", "Tira criar a tela do plano.", "Criar a tela fica para depois.",
+                     "Ainda preciso pensar em criar a tela.", "Criar a tela é má ideia.", "Pode deixar pra lá criar a tela.",
+                     "Vamos esperar para criar a tela.", "Pode tirar criar a tela do plano.", "Certo. Foge de criar a tela.", "Criar a tela custa caro."):
             with self.subTest(text=text):
                 self.assertFalse(self.decided(text, "criar a tela"))
-        for text in ("Aprovo criar a tela.", "Pode criar a tela. O resto fica para conversar amanhã.", "Bom dia! Vamos criar a tela"):
+        for text in ("Aprovo criar a tela.", "Pode criar a tela. O resto fica para conversar amanhã.", "Bom dia! Vamos criar a tela", "Sim, pode criar a tela.", "Eu autorizo criar a tela."):
             with self.subTest(text=text):
                 self.assertTrue(self.decided(text, "criar a tela"))
+
+    def test_a_nod_alone_only_counts_as_an_answer(self):
+        self.say("Certo.")
+        lines = front_plan.read(self.chat)
+        entry = dict(fala=2, trecho="Certo.")
+        self.assertTrue(front_plan._approval(dict(entry, resposta_a=1), lines))
+        self.assertFalse(front_plan._approval(dict(entry, resposta_a=None), lines))
+
+    def test_only_a_clear_sentence_closes_the_plan(self):
+        for text, closes in (("Fechado.", True), ("Certo, fechado!", True), ("Pode fechar.", True), ("Plano aprovado.", True), ("Aprovo tudo.", True),
+                             ("Aprovo o plano.", True), ("Fecha a janela aí.", False), ("Vou fechar o computador.", False),
+                             ("Ainda falta fechar o plano.", False), ("Pode fechar a janela.", False), ("Fechado. Pensando bem, não aprovo.", False)):
+            with self.subTest(text=text):
+                self.say(text)
+                proof = dict(fala=2, trecho=text.split(". ")[0], resposta_a=1)
+                self.assertEqual(bool(front_plan._closing(dict(fechamento=proof, entregas=[], itens=[]), front_plan.read(self.chat))), closes)
 
     def test_the_whole_sentence_is_the_proof(self):
         self.assertTrue(self.decided("Bom dia. Aprovo criar a tela do gestor. Até logo.", "criar a tela"))
@@ -286,7 +306,7 @@ class FrontPlanTest(unittest.TestCase):
 
     # Fechamento e outro plano no mesmo dia
     def test_without_closing_speech_the_plan_is_a_draft(self):
-        self.say("Aprovo arrumar as pastas.", "Certo. Arquivo em uma pasta só.")
+        self.say("Aprovo arrumar as pastas.", "Certo. Quero arquivo em uma pasta só.")
         yes = dict(fala=2, trecho="Aprovo arrumar as pastas.", resposta_a=1)
         lesson = dict(self.answer()["itens"][1], fala=3, resposta_a=None)
         for closing in (dict(fala=None, trecho="", resposta_a=None), yes, dict(fala=1, trecho="arrumar as pastas", resposta_a=None)):

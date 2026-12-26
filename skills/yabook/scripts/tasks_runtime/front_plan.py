@@ -38,12 +38,23 @@ OPENING, CLOSING = (re.compile(rb"<%spasted_content\b[^>]*>" % bar) for bar in (
 NOT_TYPED = re.compile(r"\x02.*?(?:\x03|\Z)|<([a-zA-Z][\w-]*)\b[^>]*>.*?(?:</\1>|\Z)|\[SYSTEM NOTIFICATION\b.*|^Another Claude session\b.*|\ABackground \(from the session that started this one\).*"
                        r"|^[ \t]*```.*?(?:```|\Z)|^[ \t]*>[^\n]*", re.S | re.M)
 # Sem acento e em minúsculas. Na dúvida a frase não aprova: o custo é só a pessoa confirmar.
-DOUBT = re.compile(r"\b(?:na+o+|nem|nunca|jamais|nada|nenhum\w*|tampouco|negativo|desaprov\w+|reprov\w+|rejeit\w+|recus\w+|discord\w+|"
+DOUBT = re.compile(r"\b(?:na+o+|n|nem|nunca|jamais|nada|nenhum\w*|tampouco|negativo|desaprov\w+|reprov\w+|rejeit\w+|recus\w+|discord\w+|"
                    r"cancel\w+|descart\w+|desist\w+|esquec\w+|sem|se|caso|talvez|quando|enquanto|(?:ate|assim|desde|depois|antes) que|"
                    r"(?:depois|antes) d\w+|a menos|contanto|mas|porem|entretanto|exceto|salvo|depende|sera|acho|quem sabe)\b")
 TAKEN_BACK = re.compile(r"(?:mas|porem|so|desde|espera|alias|quer dizer|na verdade|mentira|melhor|se|caso|quando|depois)\b"
                         r"|(?:na+o+|nem|negativo)\b(?:\W+\w+){0,2}\W*$|na+o+\b.*\b(?:aprov\w+|quero|isso)\b")
-CLOSED_PLAN = re.compile(r"\b(?:fech\w+|encerr\w+)\b|\baprov\w+\b.*\b(?:plano|tudo)\b|\b(?:plano|tudo)\b.*\baprov\w+\b")
+# Retratação em qualquer frase seguinte da mesma fala.
+RECANT = re.compile(r"\b(?:pensando (?:bem|melhor)|mudei de ideia|deixa (?:pra|para) la|melhor nao|(?:na+o+|n) (?:aprov|quer|autoriz|faz|fac|cri|pode)\w*"
+                    r"|(?:cancel|esquec|desist|desaprov|reprov)\w+)\b")
+# A frase só aprova se começa com um destes sinais; o resto vai para "A confirmar". Lista de recusas sempre deixa alguma de fora.
+NOD = r"(?:sim|certo|ok|okay|beleza|perfeito|combinado|isso|claro|entao|eu|tudo bem|tudo certo|ta bom)"
+YES = re.compile(r"(?:%s\W+)*(?:aprov(?:o|ad[oa]s?)|autorizo|podem?|quero|vamos|concordo|fechad[oa]|sim|(?:o )?plano aprovado|tudo aprovado)\b" % NOD)
+ONLY_NOD = re.compile(r"(?:%s\W*)+" % NOD)  # sozinho, vale como resposta a uma proposta
+# Com o sinal na frente, ainda adia, para ou tira do plano.
+HELD = re.compile(r"\b(?:evit\w+|para de|parar|deix\w+ (?:pra|para|de)|adi(?:a|ar|o|amos)|suspend\w+|esper\w+|aguard\w+|pens\w+|depois|ainda|falta\w*"
+                  r"|ma ideia|pular?|(?:tir|remov|exclu)\w+\b.*\bd[oa] (?:plano|lista|fila))\b")
+CLOSED_PLAN = re.compile(r"(?:%s\W+)*(?:(?:ta |esta )?fechado|(?:plano|tudo) fechado|pode fechar(?: o plano| tudo)?|(?:o )?plano (?:ta |esta )?aprovado|tudo aprovado"
+                         r"|(?:aprovo|aprovado) (?:tudo|o plano)(?: todo| inteiro)?)\W*" % NOD)
 SECRET = next(pattern for kind, _, pattern in CRITICAL if kind == "senha ou token")
 
 REQUEST = """Você registra o planejamento da frente {name} a partir da conversa entre a PESSOA e os agentes.
@@ -293,6 +304,7 @@ def _proof(entry, lines):
 
 
 def _simple(text):
+    text = re.sub(r"\bñ\b", "nao", unicodedata.normalize("NFC", text), flags=re.I)
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
 
 
@@ -304,7 +316,9 @@ def _sentences(text):
 
 
 def _approval(entry, lines):
-    """Como `_proof`, mas vale a frase inteira que a pessoa digitou, e nunca a que nega, pergunta, condiciona ou é desdita em seguida."""
+    """Como `_proof`, mas vale a frase inteira que a pessoa digitou, e só com sinal claro no começo ("aprovo", "pode", "quero").
+
+    Negação, pergunta, condição, adiamento ou recuo na mesma fala não aprovam."""
     if not _proof(entry, lines):
         return None
     sentences, quote = _sentences(lines[entry["fala"] - 1]["digitado"]), re.findall(r"\w+", _simple(entry["trecho"]))
@@ -314,11 +328,16 @@ def _approval(entry, lines):
         if not quote or [word for word, _ in words[start:start + len(quote)]] != quote:
             continue
         first, last = words[start][1], words[start + len(quote) - 1][1]
-        before, after = ([_simple(item) for item in side] for side in (sentences[:first][-1:], sentences[last + 1:][:1]))
+        before, after = [_simple(item) for item in sentences[:first][-1:]], [_simple(item) for item in sentences[last + 1:]]
         whole = " ".join(sentences[first:last + 1])
         listed = re.match(r"(?:[-*•]|\d+[.)])\s", whole)
-        if ("?" in whole or DOUBT.search(_simple(whole)) or any(TAKEN_BACK.match(item) for item in after)
-                or any(re.match(r"(?:na+o+|nem|negativo)\b", item) and (listed or len(item.split()) <= 3) for item in before)):
+        said = [re.sub(r"^\W+", "", _simple(item)) for item in sentences[first:last + 1]]
+        if (not any(map(YES.match, said)) or not all(YES.match(item) or ONLY_NOD.fullmatch(item) for item in said)) and not (
+                isinstance(entry.get("resposta_a"), int) and all(map(ONLY_NOD.fullmatch, said))):
+            return None
+        if ("?" in whole or any(DOUBT.search(item) or HELD.search(item) for item in said)
+                or any(TAKEN_BACK.match(item) for item in after[:1]) or any(map(RECANT.search, after))
+                or any(re.match(r"(?:na+o+|n|nem|negativo)\b", item) and (listed or len(item.split()) <= 3) for item in before)):
             return None
     return whole and _proof(dict(entry, trecho=whole), lines)
 
@@ -348,7 +367,7 @@ def _closing(answer, lines):
     """(prova, horário) da fala que fechou o plano, ou None. Aprovação que veio depois reabre o plano."""
     entry = answer["fechamento"]
     proof = _approval(entry, lines)
-    if not proof or not CLOSED_PLAN.search(_simple(proof[0])):
+    if not proof or not CLOSED_PLAN.fullmatch(_simple(proof[0].partition("“")[2][:-1])):
         return None
     later = [item["fala"] for item in (*answer["entregas"], *(item for item in answer["itens"] if item["tipo"] == "decisao")) if _approval(item, lines)]
     return None if max(later, default=0) > entry["fala"] else (proof, lines[entry["fala"] - 1]["em"])
