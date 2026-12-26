@@ -5136,7 +5136,7 @@ async function decideRoutine(run, button, answer) {
     const response = await fetch("/api/rotinas", { method: "POST",
       headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ vez: run.id, resposta: answer }) });
     if (!response.ok) throw new Error((await response.json()).error || response.statusText);
-    announce("Marcada como decidida");
+    announce({ aceito: "Marcada: pode seguir", descartado: "Marcada: não", depois: "Deixada para depois" }[answer] || "Marcada como decidida");
     render();
   } catch (error) { button.disabled = false; announce("Não foi possível marcar: " + error.message); }
 }
@@ -5184,6 +5184,18 @@ function routineGroup(title, rows, hint) {
       h("span", { class: "vazio" }, [routineRule(item), item.nota].filter(Boolean).join(". "))))) : null);
 }
 
+function routineDecisions(title, entries, byId) {
+  return entries.length ? h("section", { class: "rotinas-decidir" }, h("h2", {}, `${title} (${entries.length})`),
+    h("ul", {}, entries.map(({ rotina, vez }) => h("li", {}, h("div", {}, h("strong", {}, vez.decisao),
+      h("span", { class: "vazio" }, routineName(byId[rotina]), " · ", routineMoment(vez.data)), routineCards(vez), routineDocument(vez),
+      vez.item ? h("span", {}, "Recomendação: " + vez.item.recomendacao) : null),
+      vez.item ? [["Pode seguir", "aceito"], ["Não", "descartado"], ["Depois", "depois"]].map(([label, answer]) =>
+        h("button", { class: "botao", type: "button", "data-focus": answer + "-" + vez.id, "aria-label": label + ": " + vez.decisao,
+          onclick: (event) => decideRoutine(vez, event.currentTarget, answer) }, label))
+      : h("button", { class: "botao", type: "button", "data-focus": "decidir-" + vez.id, "aria-label": "Já decidi: " + vez.decisao,
+        onclick: (event) => decideRoutine(vez, event.currentTarget) }, "Já decidi"))))) : null;
+}
+
 function weekRoutines(data, ref) {
   if (!data.rotinas.length) return emptyState("Nenhuma rotina ainda", "Peça ao agente para criar uma rotina, dizendo o nome e quando ela acontece.");
   const byId = Object.fromEntries(data.rotinas.map((item) => [item.id, item]));
@@ -5192,15 +5204,8 @@ function weekRoutines(data, ref) {
   const late = active.filter((item) => item.atrasada), counted = active.filter((item) => item.quando === "entregas");
   const undated = active.filter((item) => !item.quando || (item.quando === "sem-dia" && !item.proxima));
   return [
-    data.decisoes.length ? h("section", { class: "rotinas-decidir" }, h("h2", {}, `Precisa de você (${data.decisoes.length})`),
-      h("ul", {}, data.decisoes.map(({ rotina, vez }) => h("li", {}, h("div", {}, h("strong", {}, vez.decisao),
-        h("span", { class: "vazio" }, routineName(byId[rotina]), " · ", routineMoment(vez.data)), routineCards(vez), routineDocument(vez),
-        vez.item ? h("span", {}, "Recomendação: " + vez.item.recomendacao) : null),
-        vez.item ? [["Pode seguir", "aceito"], ["Não", "descartado"], ["Depois", "depois"]].map(([label, answer]) =>
-          h("button", { class: "botao", type: "button", "data-focus": answer + "-" + vez.id, "aria-label": label + ": " + vez.decisao,
-            onclick: (event) => decideRoutine(vez, event.currentTarget, answer) }, label))
-        : h("button", { class: "botao", type: "button", "data-focus": "decidir-" + vez.id, "aria-label": "Já decidi: " + vez.decisao,
-          onclick: (event) => decideRoutine(vez, event.currentTarget) }, "Já decidi"))))) : null,
+    routineDecisions("Precisa de você", data.decisoes, byId),
+    routineDecisions("Para depois", data.para_depois || [], byId),
     h("section", {}, h("h2", {}, `Hoje, ${longDay(data.hoje)}, ${fmtDate(data.hoje)}`),
       data.itens_hoje.length ? h("ul", { class: "rotinas-hoje" }, data.itens_hoje.map((entry) => routineToday(entry, byId[entry.rotina])))
         : h("p", { class: "rotinas-nada" }, "Nenhuma rotina roda hoje.", next ? h("span", { class: "vazio" }, `Próxima: ${next.nome}, ${routineMoment(next.proxima)}.`) : null),

@@ -3,6 +3,7 @@ import datetime
 import json
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -248,6 +249,31 @@ class FrontQueueTest(unittest.TestCase):
         self.ok("rotina", "decidir", found["id"], "--resposta", "aceito", "--nota", "Virou card")
         self.assertNotIn("Rotinas para", self.start("s"))
         self.assertNotIn("rotinas", self.ok("frente", "mostrar", "+Tasks"))
+
+    def test_whole_notice_has_three_lines_and_keeps_the_risk(self):
+        fronts.define(self.store, "+Rotinas", agent="$%d" % agents.create(self.store, "claude", "casa", "chat-r", None)["numero"])
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        entry = lambda **extra: dict(dict(tipo="achado", frente="tasks", texto="Tela sem título", prova="x"), **extra)
+        routines.register(self.store, "casa", "Noite", "x", items=[entry()])
+        for position, state in enumerate(("conferir", "bloqueada", "plano")):
+            self.give_back(position, state)
+        self.assume("coordenador", "coord")
+        found = lambda text: [line for line in text.splitlines() if line.startswith(("Caixa da", "Rotinas para", "Aviso das", "E mais"))]
+        lines = found(self.start())
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[2], "E mais: volta pro plano (1), rotinas (1); veja em task frente caixa e task rotina itens")
+        self.assertEqual(self.ok("frente", "mostrar", "+Tasks")["caixa"], lines)
+        risk = ["Aviso das rotinas (1): perda"]
+        with unittest.mock.patch.object(routines, "lines", return_value=[(True, 1, risk[0]), (False, 2, "Rotinas para +Tasks (2): x")]):
+            lines = found(self.start())
+        self.assertEqual((len(lines), lines[0]), (3, risk[0]))
+        self.assertIn("E mais: bloqueadas (1), volta pro plano (1), rotinas (2)", lines[2])
+
+    def test_broken_routines_never_take_the_other_lines(self):
+        self.give_back(0, "conferir")
+        self.assume("coordenador", "coord")
+        with unittest.mock.patch.object(routines, "_state", side_effect=RuntimeError("x")):
+            self.assertIn("Caixa da", self.start())
 
     def test_substeps_keep_their_state_in_the_card(self):
         ref = "@%d" % self.numbers[0]

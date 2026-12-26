@@ -25,7 +25,7 @@ const context = vm.createContext({
 vm.runInContext(fs.readFileSync(site, "utf8"), context);
 vm.runInContext(`app.estado = { colunas: [{id: "andamento", nome: "Em andamento"}] };`, context);
 context.tasks = JSON.parse(tasks);
-process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
+Promise.resolve(vm.runInContext(expression, context)).then((value) => process.stdout.write(JSON.stringify(value)));
 '''
         result = subprocess.run(["node", "-e", script, str(SITE), expression, json.dumps(tasks)],
                                 check=True, capture_output=True, text=True, encoding="utf-8")
@@ -48,6 +48,27 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         for expected in ("Precisa de você (1)", "Testar a busca?", "Hoje, quinta, 24/12", "Duas ideias", "Ficou pendente: Ler o resto", "@7", "Original confidencial em outra máquina: trabalho",
                          "Falhou", "Vai rodar", "Nada roda", "38 de 50 entregas. Falta: 12 entrega(s)", "Falta ligar (1)", "Segunda, das 22h30 às 6h30", "Só proposta (1)", "horário a definir"):
             self.assertIn(expected, text)
+
+    def test_postponed_routine_decision_stays_on_the_screen_with_its_buttons(self):
+        text, labels, said = self.evaluate("""(async () => {
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            app.estado = { hoje: "2026-12-24", tarefas: [] };
+            const row = { id: "a", nome: "Noite", quando: "", situacao: "encerrada", proxima: null };
+            const vez = { id: "item-1", data: "2026-12-24", decisao: "<b>Trocar?</b>", tarefas: [], documento: "", item: { recomendacao: "<i>Trocar</i>" } };
+            const dias = [21, 27].map((dia) => ({ data: `2026-12-${dia}`, itens: [] }));
+            const week = weekRoutines({ hoje: "2026-12-24", itens_hoje: [], dias: Array(7).fill(dias[0]), rotinas: [row], decisoes: [], para_depois: [{ rotina: "a", vez }] }, "2026-12-24");
+            const find = (node) => Array.isArray(node) ? node.flatMap(find) : node?.tag === "button" && node.attrs.class === "botao" && node.attrs["aria-label"]?.includes("Trocar?") ? [words(node).trim()] : node?.children ? find(node.children) : [];
+            const said = [];
+            announce = (text) => said.push(text); render = () => {};
+            fetch = async () => ({ ok: true });
+            for (const answer of ["aceito", "descartado", "depois", undefined]) await decideRoutine(vez, {}, answer);
+            return [words(week), find(week), said];
+        })()""", [])
+        self.assertIn("Para depois (1)", text)
+        self.assertIn("<b>Trocar?</b>", text)  # chega como texto; `h` cria nó de texto, nunca HTML
+        self.assertEqual(labels, ["Pode seguir", "Não", "Depois"])
+        self.assertEqual(said, ["Marcada: pode seguir", "Marcada: não", "Deixada para depois", "Marcada como decidida"])
 
     def test_nested_epic_ancestry_and_story_progress(self):
         tasks = [

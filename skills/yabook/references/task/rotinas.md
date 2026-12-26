@@ -31,9 +31,12 @@ continuam iniciando cada rotina. Rotina não vira card.
     `tarefa` e `prazo`; vai para "Precisa de você".
   - `falha`: `texto` e, se algum dado pode se perder, `"risco": true`; vai para a +Rotinas.
 - **Resposta do item:** respondido, não volta. `depois` sai do aviso e continua em `rotina itens`.
-- **Mesma rodada:** repetir `--rodada` não grava de novo. Item recusado não derruba os outros e vira aviso.
+- **Repetido:** maiúsculas, acentos, espaços e pontuação final não contam. Na decisão valem `pergunta` e `sobre`.
+  O que foi descartado como repetido fica contado na vez. Repetir `--rodada` não grava de novo.
+- **Recusado:** não derruba os outros itens e vira aviso; o motivo nunca traz o texto digitado.
 - **Aviso:** a frente vê os itens sem resposta no início da conversa. Duas falhas seguidas ou risco de
-  perder dado viram um aviso só para a +Rotinas; vez sem novidade não aparece.
+  perder dado viram um aviso só para a +Rotinas; vez sem novidade não aparece. Com a caixa do
+  coordenador, são até três linhas; o risco não é cortado, e o que não couber vira contagem.
 - **Documento confidencial:** `--documento <arquivo> --confidencial` copia o arquivo para a base
   confidencial desta máquina. Só o aviso de que ele existe e a máquina sincronizam.
 - **Sem registro** e **atraso** querem dizer que falta o registro, e não que a rotina deixou de rodar.

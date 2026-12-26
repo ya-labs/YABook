@@ -350,6 +350,126 @@ class RoutinesTest(unittest.TestCase):
         routines.decide(self.store, "casa", "vez-0a0a0a0a", "Sim")
         self.assertEqual(routines.week(self.store)["decisoes"], [])
 
+    # Correções da revisão do #918
+    RISCO = dict(tipo="falha", texto="Falas perdidas", risco=True)
+
+    def other_pc(self, *entries):
+        """Linhas que chegam de outra máquina pela sincronização."""
+        base = dict(ts="2026-12-20T10:00:00-03:00", rotina="noite")
+        with (self.root / "rotinas" / "trabalho.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write("".join(json.dumps(dict(base, **entry)) + "\n" for entry in entries))
+
+    def ready(self):
+        self.front()
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+
+    def test_refusal_never_repeats_what_was_typed(self):
+        self.ready()
+        fields = dict(self.DECISAO, prazo="2026-12-30", se_nao="Fica.")
+        bad = [dict(fields, **{field: "Segredo do cliente"}) for field in fields]
+        bad += [dict(self.ACHADO, **{field: "Segredo do cliente"}) for field in ("frente", "texto", "prova")]
+        bad += [dict(self.ACHADO, **{"Segredo": "x"}), dict(self.DECISAO, tarefa="Segredo"), dict(self.DECISAO, prazo="Segredo")]
+        run = self.night(bad)
+        self.assertEqual(len(run["recusados"]), len(bad))
+        self.assertNotIn("segredo", "".join(self.lines()).casefold())
+
+    def test_wrong_type_refuses_only_that_item(self):
+        self.ready()
+        wrong = [dict(self.ACHADO, **{field: value}) for field in ("tipo", "frente", "texto", "prova") for value in (5, ["x"], {"a": 1})]
+        wrong += [dict(self.DECISAO, **{field: 5}) for field in ("sobre", "tarefa", "prazo", "se_nao")] + [dict(self.RISCO, risco="não"), None, 3]
+        run = self.night(wrong + [self.ACHADO])
+        self.assertEqual((len(run["recusados"]), run["itens"][0]["texto"]), (len(wrong), "Página sem dono"))
+
+    def test_malformed_record_is_ignored_and_the_good_ones_stay(self):
+        self.ready()
+        self.night([self.ACHADO])
+        good = dict(id="item-1", tipo="achado", frente="docs", prova="x", texto="Bom", destino="docs")
+        run = lambda number, **extra: dict(dict(tipo="vez", id="vez-%d" % number, data="2026-12-20 10:00", resultado="x", situacao="rodou"), **extra)
+        without = lambda item, field: {key: value for key, value in item.items() if key != field}
+        self.other_pc(without(run(1), "data"), run(2, data="ontem"), run(3, data=None), run(4, itens="x"), run(5, itens={"a": 1}), without(run(6), "id"),
+                      run(7, itens=[without(good, "id"), without(good, "destino"), dict(good, texto=None), dict(good, tipo=[]), "x", None]),
+                      run(8, itens=[dict(good, id="item-2", tipo="decisao", destino="pessoa", texto="", pergunta=None)]), run(9, id=["x"]),
+                      run(10, itens=[good], tarefas=5, recusados=5, resultado=None), dict(tipo="definicao"), dict(tipo="definicao", nome=None, quando="qua"),
+                      dict(tipo="definicao", nome="Noite", quando="nunca", situacao="ativa"), dict(tipo="definicao", nome="Noite", quando="qua", situacao="outra"),
+                      dict(tipo="resposta", item=["x"], resposta="aceito"), dict(tipo="decidida", vez={}), dict(tipo="vez", rotina=["x"]), dict(tipo="vez", ts="0001-01-01T00:00:00"))
+        self.assertEqual({item["texto"] for item in routines.items(self.store, "docs")}, {"Bom", "Página sem dono"})
+        self.assertEqual(len(routines.notice(self.store, "docs")), 1)
+        self.assertEqual(routines.week(self.store)["rotinas"][0]["quando"], "todo-dia 23:30")
+
+    def test_same_round_from_two_machines_shows_once_and_keeps_every_item(self):
+        self.ready()
+        self.night([self.ACHADO, self.DECISAO], "r1")
+        twin = json.loads(self.lines()[-1])
+        extra = dict(twin["itens"][0], id="item-extra", texto="Só no outro")
+        self.other_pc(dict(twin, maquina="trabalho", itens=twin["itens"] + [extra]))
+        self.other_pc(dict(twin, id="vez-0b0b0b0b", itens=twin["itens"][:1]))  # o mesmo item noutra vez
+        self.assertEqual(sorted(item["texto"] for item in routines.items(self.store)), ["Página sem dono", "Só no outro", "Trocar o nome da página?"])
+        result = routines.week(self.store)
+        self.assertEqual((len(result["decisoes"]), result["rotinas"][0]["vezes"]), (1, 2))
+
+    def test_small_writing_differences_are_the_same_item_and_are_counted(self):
+        self.ready()
+        run = self.night([self.ACHADO, dict(self.ACHADO, texto=" PAGINA  sem dono. ", prova="outra hora"), self.DECISAO,
+                          dict(self.DECISAO, sobre="O NOME atual  confunde"), dict(self.DECISAO, sobre="Outro motivo")])
+        self.assertEqual((len(run["itens"]), run["repetidos"]), (3, 2))
+        routines.decide(self.store, "casa", run["itens"][0]["id"], "descartado")
+        self.night([dict(self.ACHADO, texto="página sem dono!")])
+        self.assertEqual(json.loads(self.lines()[-1])["repetidos"], 1)
+        self.assertEqual(routines.items(self.store, "docs"), [])
+
+    def test_failure_that_comes_back_with_risk_warns(self):
+        self.ready()
+        open_ones = lambda: [(item["grave"], item["resposta"]) for item in routines.items(self.store, "rotinas")]
+        self.night([dict(self.RISCO, risco=False)])
+        self.night([self.RISCO])
+        self.assertEqual(open_ones(), [(True, "")])
+        self.night([dict(self.RISCO, risco=False)]), self.night([self.RISCO])
+        self.assertEqual(open_ones(), [(True, "")])
+        routines.decide(self.store, "casa", routines.items(self.store, "rotinas")[0]["id"], "depois")
+        self.assertEqual(routines.notice(self.store, "rotinas"), [])
+        self.night([self.RISCO])
+        self.assertEqual(open_ones(), [(True, "")])
+        self.night([dict(self.RISCO, texto="Outra", risco=False), dict(self.RISCO, texto="Outra")])
+        self.assertEqual(open_ones(), [(True, ""), (True, "")])
+
+    def test_older_run_from_another_machine_does_not_reopen_answered_failures(self):
+        for situation, expected in (("falhou", []), ("rodou", [])):
+            with self.subTest(situation=situation):
+                self.setUp()
+                self.ready()
+                self.night(when="2026-12-21 23:30", failed=True), self.night(when="2026-12-23 23:30", failed=True)
+                routines.decide(self.store, "casa", routines.items(self.store, "rotinas")[0]["id"], "aceito")
+                day = "2026-12-20 23:30" if situation == "falhou" else "2026-12-22 23:30"
+                self.other_pc(dict(tipo="vez", id="vez-0c0c0c0c", data=day, resultado="x", situacao=situation))
+                self.assertEqual(routines.items(self.store, "rotinas"), expected)
+
+    def test_older_item_from_another_machine_does_not_reopen_the_answered_one(self):
+        self.ready()
+        run = self.night([self.RISCO])
+        routines.decide(self.store, "casa", run["itens"][0]["id"], "aceito")
+        self.other_pc(dict(tipo="vez", id="vez-0d0d0d0d", data="2026-12-20 10:00", resultado="x", itens=[dict(
+            run["itens"][0], id="item-antigo")]))
+        self.assertEqual(routines.items(self.store, "rotinas"), [])
+
+    def test_answer_to_the_first_failure_does_not_hide_the_second(self):
+        self.ready()
+        self.night(when="2026-12-21 23:30", failed=True)
+        routines.decide(self.store, "casa", routines.items(self.store, "rotinas")[0]["id"], "aceito")
+        self.assertEqual(routines.items(self.store, "rotinas"), [])
+        self.night(when="2026-12-22 23:30", failed=True)
+        found, = routines.items(self.store, "rotinas")
+        self.assertTrue(found["grave"])
+        routines.decide(self.store, "casa", found["id"], "depois")
+        self.assertEqual(routines.notice(self.store, "rotinas"), [])
+        self.night(when="2026-12-23 23:30", failed=True)
+        self.assertEqual(len(routines.notice(self.store, "rotinas")), 1)
+
+    def test_risk_text_is_never_cut(self):
+        self.ready()
+        text = "Perda " + "x" * 180 + " fim"
+        self.night([dict(self.RISCO, texto=text)])
+        self.assertIn(text, routines.notice(self.store, "rotinas")[0])
+
 
 if __name__ == "__main__":
     unittest.main()

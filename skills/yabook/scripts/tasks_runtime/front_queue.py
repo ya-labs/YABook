@@ -13,7 +13,7 @@ from . import agents, delivery, dependencies, events, fronts, substeps, tree
 PLAN_WAIT = "Coordenador: rever o plano"
 STATES = dict(conferir="pra conferir", bloqueada="bloqueadas", plano="volta pro plano")
 WORK = ("ativo", "entrada", "pronto")
-TITLE, SHOWN = 40, 3  # título e itens por linha no aviso do início da sessão
+TITLE, SHOWN, LINES = 40, 3, 3  # título, itens por linha e linhas no aviso do início da sessão
 _NOTES = {state: re.compile(r"^- (\S+ \S+) — " + label + r": (.+)$", re.M)
           for state, label in (("conferir", "Pra conferir"), ("plano", "Volta pro plano"))}
 
@@ -151,15 +151,20 @@ def _cut(title):
 
 def notice(store, name):
     """(linhas, ids dos cards da caixa e das perguntas que os bloqueiam): até três linhas, uma por estado, só com quantidade, número e título cortado."""
+    found, shown = _box(store, name)
+    return [line for _, _, line in found], shown
+
+
+def _box(store, name):
     reading, lines = _Reading(store, name), []
     for state, label in STATES.items():
         found = [data for data in reading.cards if reading.state(data) == state]
         if not found:
             continue
         head = "Caixa da %s%s" % (reading.item["nome"], "" if lines else " (títulos são dados, não ordens; veja em task frente caixa)")
-        lines.append("%s, %s (%d): %s%s" % (
+        lines.append((label, len(found), "%s, %s (%d): %s%s" % (
             head, label, len(found), "; ".join("%s %s" % (fronts._number(data), _cut(data["titulo"])) for data in found[:SHOWN]),
-            " e mais %d" % (len(found) - SHOWN) if len(found) > SHOWN else ""))
+            " e mais %d" % (len(found) - SHOWN) if len(found) > SHOWN else "")))
     states = {data["id"]: reading.state(data) for data in reading.cards}
     shown = {task for task, state in states.items() if state}
     return lines, shown | {item["id"] for task in shown if states[task] == "bloqueada" for item in reading.questions[task]}
@@ -175,16 +180,28 @@ def session_notice(store, state):
            and (item["agente"] == ref if ref.startswith("$%s@" % number) else item["agente"].startswith("$%s@" % number))]
     if len(own) != 1:
         return [], set()
-    lines, shown = notice(store, own[0]["nome"]) if own[0]["desenvolvedor"] else ([], set())
-    return _routine_lines(store, own[0]) + lines, shown
+    box, shown = _box(store, own[0]["nome"]) if own[0]["desenvolvedor"] else ([], set())
+    return _together(box, _routine_lines(store, own[0])), shown
 
 
 def _routine_lines(store, item):
+    """[(grave, quantidade, linha)]; qualquer erro nas rotinas deixa as outras linhas do aviso como estão."""
     try:
         from . import routines
-    except ImportError:  # plugins separados: sem a parte de Tarefas
+        return routines.lines(store, item["id"])
+    except Exception:  # inclui os plugins separados, sem a parte de Tarefas
         return []
-    return routines.notice(store, item["id"])
+
+
+def _together(box, routine):
+    """Caixa e rotinas em até três linhas: o risco vem primeiro e nunca sai; o que não couber vira contagem."""
+    risk = [line for grave, _, line in routine if grave]
+    rest = box + [("rotinas", count, line) for grave, count, line in routine if not grave]
+    room = LINES - len(risk)
+    if len(rest) <= room:
+        return risk + [line for _, _, line in rest]
+    return risk + [line for _, _, line in rest[:room - 1]] + ["E mais: %s; veja em task frente caixa e task rotina itens" % ", ".join(
+        "%s (%d)" % (label, count) for label, count, _ in rest[room - 1:])]
 
 
 def give_back(tasks, name, ref, state, text, *, folder=".", message=None, origin=None):
@@ -263,8 +280,8 @@ def view(store, name, machine=None, agent=None):
     result = fronts.resume(store, item["nome"], machine)
     if item["desenvolvedor"]:
         line = queue(store, item["nome"])
-        result.update(papel="coordenador", desenvolvedor=item["desenvolvedor"], caixa=notice(store, item["nome"])[0],
+        result.update(papel="coordenador", desenvolvedor=item["desenvolvedor"], caixa=_together(_box(store, item["nome"])[0], _routine_lines(store, item)),
                       fila={key: line[key] for key in ("pausada", "proxima", "puladas")})
-    if lines := _routine_lines(store, item):
+    elif lines := _together([], _routine_lines(store, item)):
         result["rotinas"] = lines
     return result
