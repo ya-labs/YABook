@@ -1,4 +1,3 @@
-import copy
 import json
 import os
 import subprocess
@@ -128,25 +127,6 @@ class DiffShellTest(ProjetoTest):
         self.assertNotIn("-um", compare.unified(change))  # só a linha alterada entra no .patch
         self.assertIn("-dois", compare.unified(change))  # e a versão anterior não fica vazia
 
-    def test_parallel_command_does_not_discard_the_snapshot_in_use(self):
-        """Dois agentes da mesma sessão: o segundo comando começa enquanto o hook do primeiro registra."""
-        source = self.repo / "novo.txt"  # fora do commit: a versão anterior só existe nos objetos do retrato
-        source.write_text("um\n", encoding="utf-8")
-        cfg, state, snapshot = hook.config(), {}, capture.git_snapshot
-        capture.before_shell(cfg, self.repo, "python3 a.py", state)
-        other = copy.deepcopy(state)  # cada hook lê o próprio estado do disco
-        source.write_text("dois\n", encoding="utf-8")
-
-        def during(*args):
-            result = snapshot(*args)
-            if args[1]:  # o retrato de depois
-                capture.before_shell(cfg, self.repo, "python3 b.py", other)
-            return result
-
-        with patch.object(capture, "git_snapshot", during):
-            self.assertEqual(capture.after_shell(cfg, self.repo, dict(session_id="s", agent="claude"), state), 1)
-        capture.after_shell(cfg, self.repo, dict(session_id="s", agent="claude"), other)
-
     def test_autocrlf_keeps_previous_version_of_every_file(self):
         self.git("config", "core.autocrlf", "true")
         paths = [self.repo / name for name in ("com espaço.txt", "d.txt", "é.txt")]
@@ -163,44 +143,41 @@ class RetratoLentoTest(ProjetoTest):
 
     def setUp(self):
         super().setUp()
-        self.calls = 0
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="ajuste por script"))
+        temporary = Path(self.tmp.name) / "tmp"; temporary.mkdir()
+        folder = patch.object(tempfile, "tempdir", str(temporary))
+        folder.start(); self.addCleanup(folder.stop)
+        self.temporary, self.calls = temporary, 0
+        self.prompt("ajuste por script")
 
-    def tool(self, name, command="python3 gerar.py", tool="Bash", **values):
+    def prompt(self, text):
+        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt=text))
+
+    def tool(self, name, command="python3 gerar.py", tool="Bash", call=None, **values):
         self.calls += name == "PreToolUse"
-        event = dict(self.event, hook_event_name=name, tool_name=tool, tool_use_id="t%d" % self.calls,
+        event = dict(self.event, hook_event_name=name, tool_name=tool, tool_use_id=call or "t%d" % self.calls,
                      tool_input=values or {"command": command})
         return hook.run(event).get("hookSpecificOutput", {}).get("additionalContext", "")
 
-    def slow(self, limit=0.3):
-        """Git de verdade que demora no `add`, por um filtro do repositório, com prazo curto."""
-        self.git("config", "filter.lento.clean", "sleep 3; cat")
+    def edit(self, name="PreToolUse", path="a.txt", **options):
+        return self.tool(name, tool="Edit", file_path=str(self.repo / path), **options)
+
+    def filter(self, script):
+        """Git de verdade que demora no `add`, por um filtro do repositório."""
+        self.git("config", "filter.lento.clean", script)
         (self.repo / ".git/info").mkdir(exist_ok=True)
         (self.repo / ".git/info/attributes").write_text("*.txt filter=lento\n", encoding="utf-8")
-        timeout = patch.object(capture, "GIT_TIMEOUT", limit)
-        timeout.start(); self.addCleanup(timeout.stop)
-        self.addCleanup(self.wait_free)
-
-    def wait_free(self):
-        """O filtro interrompido ainda segura a pasta no Windows por alguns segundos."""
-        for _ in range(100):
-            try:
-                self.repo.rename(self.repo.with_name("livre"))
-                return
-            except OSError:
-                time.sleep(0.1)
-
-    def fast(self):
-        (self.repo / ".git/info/attributes").unlink()
-        limit = patch.object(capture, "GIT_TIMEOUT", 30)
-        limit.start(); self.addCleanup(limit.stop)
 
     def write(self, text, name="a.txt"):
         (self.repo / name).write_text(text, encoding="utf-8")
 
-    def previous(self, name="a.txt"):
-        [(folder, data)] = self.sessions()
-        return (folder / next(i for i in data["arquivos"] if i["caminho"] == name)["antes"]).read_text(encoding="utf-8")
+    def copies(self, view="sessao"):
+        """{arquivo: versão anterior} da sessão ou de cada rodada, na ordem."""
+        found = self.sessions()
+        if not found:
+            return {}
+        [(folder, data)] = found
+        read = lambda items: {i["caminho"]: i["antes"] and (folder / i["antes"]).read_text(encoding="utf-8") for i in items}
+        return read(data["arquivos"]) if view == "sessao" else [read(r["arquivos"]) for r in data["rodadas"]]
 
     def stats(self, result):
         path = hook.config_path().parent / "hook-stats.jsonl"
@@ -210,76 +187,191 @@ class RetratoLentoTest(ProjetoTest):
     def marks(self):
         return list((Path(self.tmp.name) / "sessions/retratos").glob("*"))
 
+    def age(self, seconds):
+        [mark] = self.marks()
+        os.utime(mark, (time.time() - seconds,) * 2)
+
+    def fail_after(self, call=None):
+        """O comando muda a.txt, e o registro depois dele falha por tempo."""
+        self.assertEqual(self.tool("PreToolUse", call=call), "")
+        self.write("dois\n")
+        with patch.object(capture, "git_snapshot", side_effect=capture.SnapshotFailed("lento")):
+            self.tool("PostToolUse", call=call)
+        self.assertEqual(len(self.marks()), 1)
+
+    def after_pause(self):
+        return patch.object(capture, "PAUSE", 0)
+
     def test_deadlines_end_before_the_app_limit(self):
         root = Path(__file__).resolve().parents[3]
-        for name in ("hooks/hooks.json", "hooks/codex.json", "plugins/separados/base/hooks/hooks.json"):
+        total = capture.GIT_TIMEOUT + capture.RECORD_TIMEOUT + 8 + 3 + 5
+        for name in ("hooks/hooks.json", "hooks/codex.json"):
             events = json.loads((root / name).read_text(encoding="utf-8"))["hooks"]
             for event in ("PreToolUse", "PostToolUse"):
-                limit = events[event][0]["hooks"][0]["timeout"]
-                self.assertGreaterEqual(limit, capture.GIT_TIMEOUT + 8 + 3 + 5 + 10, name)  # e 10 para o Python abrir
-                self.assertLess(capture.STALE, limit)
-        self.assertGreaterEqual(capture.STALE, capture.GIT_TIMEOUT + 5 + 5)
+                self.assertGreaterEqual(events[event][0]["hooks"][0]["timeout"], total + 10)  # 10 para o Python abrir
+        self.assertGreaterEqual(capture.STALE, capture.GIT_TIMEOUT + 10)
 
-    def test_old_leftovers_are_removed_a_few_at_a_time(self):
-        with patch.object(tempfile, "tempdir", self.tmp.name):
-            for number in range(8):
-                folder = Path(self.tmp.name) / (capture.OBJECTS + "velha%d" % number); folder.mkdir()
-                os.utime(folder, (time.time() - 90000,) * 2)
-            left = []
-            for _ in range(2):
-                capture._clean_leftovers()
-                left.append(len(list(Path(self.tmp.name).glob(capture.OBJECTS + "*"))))
-        self.assertEqual(left, [3, 0])
-
-    def test_success_says_nothing_and_leaves_no_mark(self):
+    def test_success_says_nothing_and_leaves_nothing_behind(self):
         self.assertEqual(self.tool("PreToolUse"), "")
         self.write("dois\n")
-        self.assertEqual((self.tool("PostToolUse"), self.previous(), self.marks()), ("", "um\n", []))
+        self.assertEqual((self.tool("PostToolUse"), self.copies()), ("", {"a.txt": "um\n"}))
+        self.assertEqual((self.marks(), list(self.temporary.iterdir())), ([], []))
 
-    def test_slow_snapshot_warns_once_in_the_round_and_respects_the_deadline(self):
-        self.write("dois\n"); self.slow()
+    def test_slow_git_dies_with_everything_it_opened(self):
+        """O filtro escreve enquanto viver; no Windows, o Git do PATH é o lançador `cmd\\git.exe`."""
+        launcher = Path(os.environ.get("ProgramFiles", "")) / "Git/cmd"
+        if (launcher / "git.exe").is_file():
+            path = patch.dict(os.environ, PATH=str(launcher) + os.pathsep + os.environ["PATH"])
+            path.start(); self.addCleanup(path.stop)
+        alive = Path(self.tmp.name) / "vivo"
+        self.write("dois\n"); self.filter("for i in $(seq 100); do echo x >> '%s'; sleep 0.1; done; cat" % alive.as_posix())
         started = time.monotonic()
-        self.assertEqual(self.tool("PreToolUse"), hook.NO_COPY)
-        self.assertLess(time.monotonic() - started, 2.5)  # não espera o filtro, que leva 3 s
-        self.assertEqual((self.tool("PostToolUse"), self.tool("PreToolUse")), ("", ""))
-        self.assertEqual([line["error"] for line in self.stats("erro")], ["SnapshotFailed: Git passou do prazo"] * 2)
-        hook.run(dict(self.event, hook_event_name="UserPromptSubmit", prompt="outro pedido"))
-        self.assertEqual(self.tool("PreToolUse"), hook.NO_COPY)
+        with patch.object(capture, "GIT_TIMEOUT", 3):
+            self.assertEqual(self.tool("PreToolUse"), capture.SnapshotFailed.notice)
+        self.assertLess(time.monotonic() - started, 8)  # o filtro levaria 10 s ou mais
+        self.assertTrue(alive.exists(), "o filtro não chegou a rodar")
+        size = alive.stat().st_size
+        time.sleep(1)
+        self.assertEqual(alive.stat().st_size, size)
+        self.assertEqual((self.marks(), list(self.temporary.iterdir())), ([], []))
+        self.repo.rename(self.repo.with_name("livre"))  # no Windows, um Git vivo seguraria a pasta
+
+    def test_missing_copy_warns_once_in_the_round(self):
+        with patch.object(capture, "_git", side_effect=subprocess.TimeoutExpired("git", 1)):
+            self.assertEqual([self.tool("PreToolUse"), self.tool("PostToolUse"), self.tool("PreToolUse")],
+                             [capture.SnapshotFailed.notice, "", ""])
+            self.assertEqual([line["error"] for line in self.stats("erro")], ["SnapshotFailed: Git passou do prazo"] * 2)
+            self.prompt("outro pedido")
+            self.assertEqual(self.tool("PreToolUse"), capture.SnapshotFailed.notice)
         self.assertEqual(self.marks(), [])
 
     def test_commands_without_snapshot_stay_silent_with_slow_git(self):
-        self.write("dois\n"); self.slow()
-        self.assertEqual(self.tool("PreToolUse", "git switch -c outra"), "")
         outside = Path(self.tmp.name) / "fora"; outside.mkdir()
-        self.event = dict(self.event, cwd=str(outside))
         with patch.object(capture, "_git", side_effect=subprocess.TimeoutExpired("git", 1)):
+            for command in ("git switch -c outra", "ls -la", "rtk git status", "grep -rn texto ."):
+                self.assertEqual(self.tool("PreToolUse", command), "", command)
+            self.event = dict(self.event, cwd=str(outside))
             self.assertEqual((self.tool("PreToolUse"), self.tool("PostToolUse")), ("", ""))
         self.assertFalse(self.stats("erro"))
 
-    def fail_after(self):
-        """Comando 1 muda a.txt, e o registro depois dele falha por tempo."""
-        self.assertEqual(self.tool("PreToolUse"), "")
+    def test_only_a_single_reading_command_skips_the_snapshot(self):
+        for command in ("ls", "cat a.txt", "git log -3", "rtk ls src"):
+            self.assertFalse(capture.shell_command({}, command), command)
+        for command in ("ls > a.txt", "cat a.txt | tee b.txt", "ls; rm a.txt", "git diff --output=a.txt", "lsof", "ls\nrm a.txt",
+                        "git show --output=a.txt", "cat $(rm a.txt)", "git -C x status && python3 gerar.py"):
+            self.assertTrue(capture.shell_command({}, command), command)
+
+    def test_late_record_goes_to_its_own_round_and_keeps_the_next_ones(self):
+        self.fail_after()
+        self.write("novo\n", "novo.txt")
+        self.prompt("segundo pedido")
+        with patch.object(capture, "_git", side_effect=AssertionError("abriu o Git")):  # a edição não espera o Git
+            self.edit()
+            self.write("tres\n")
+            self.edit(path="b.txt")
+        self.write("editado\n", "b.txt")
+        self.prompt("terceiro pedido")
+        with patch.object(capture.time, "time", return_value=time.time() + capture.PAUSE + 1):
+            self.tool("PreToolUse", "python3 outro.py")
+        self.assertEqual(self.copies("rodadas"), [{"a.txt": "um\n", "novo.txt": None}, {"a.txt": "dois\n", "b.txt": "apagar\n"}])
+        self.assertEqual(self.copies(), {"a.txt": "um\n", "novo.txt": None, "b.txt": "apagar\n"})
+        [(folder, data)] = self.sessions()
+        self.assertEqual([c["caminho"] for c in compare.changes(folder, data, "ultima")], ["a.txt", "b.txt"])
+
+    def test_edit_during_the_command_does_not_replace_the_older_version(self):
+        """`quando` é a hora do retrato: a cópia da edição, tirada com o comando em curso, já é posterior a ele."""
+        self.tool("PreToolUse", call="longo"); self.write("dois\n")
+        self.edit(call="outro"); self.write("tres\n")
+        self.tool("PostToolUse", call="longo")
+        self.assertEqual((self.copies(), self.copies("rodadas")), ({"a.txt": "um\n"}, [{"a.txt": "um\n"}]))
+
+    def test_parallel_actions_keep_one_snapshot_each(self):
+        self.write("fora do commit\n", "novo.txt")  # a versão anterior só existe nos objetos do retrato
+        self.tool("PreToolUse", call="um"); self.tool("PreToolUse", call="dois")
+        self.tool("PostToolUse", tool="Read", call="leitura", file_path=str(self.repo / "a.txt"))
+        self.write("mudou\n", "novo.txt")
+        self.tool("PostToolUse", call="um")
         self.write("dois\n")
-        self.slow()
-        self.assertEqual(self.tool("PostToolUse"), hook.COPY_WAITS)
-        self.assertEqual((self.sessions(), len(self.marks())), ([], 1))
-        self.fast()
+        self.assertEqual((self.tool("PostToolUse", call="dois"), self.marks()), ("", []))
+        self.assertEqual(self.copies(), {"novo.txt": "fora do commit\n", "a.txt": "um\n"})
 
-    def test_failed_record_is_done_by_the_next_command(self):
-        self.fail_after()
-        self.assertEqual(self.tool("PreToolUse", "ls"), "")
-        self.assertEqual(self.previous(), "um\n")
-        self.write("tres\n")
-        self.assertEqual((self.tool("PostToolUse", "ls"), self.previous(), self.marks()), ("", "um\n", []))
+    def test_command_without_id_uses_its_text(self):
+        for number in range(2):
+            event = dict(self.event, tool_name="Bash", tool_input=dict(command="python3 gerar.py"))
+            hook.run(dict(event, hook_event_name="PreToolUse"))
+            self.write("versao %d\n" % number, "c%d.txt" % number)
+            with patch.object(capture, "git_snapshot", side_effect=capture.SnapshotFailed("lento")):
+                hook.run(dict(event, hook_event_name="PostToolUse"))
+        self.assertEqual(len(self.marks()), 2)  # a repetição não apaga o que falta registrar
 
-    def test_edit_copies_without_git_and_the_late_record_brings_the_older_version(self):
-        self.fail_after()
+    def test_failed_command_is_recorded_by_the_next_one(self):
+        self.tool("PreToolUse"); self.write("dois\n")
         with patch.object(capture, "_git", side_effect=AssertionError("abriu o Git")):
-            self.assertEqual(self.tool("PreToolUse", tool="Edit", file_path=str(self.repo / "a.txt")), "")
-        self.assertEqual((self.previous(), len(self.marks())), ("dois\n", 1))
-        self.write("tres\n")
-        self.tool("PreToolUse", "ls")
-        self.assertEqual((self.previous(), len(self.sessions()[0][1]["arquivos"])), ("um\n", 1))
+            hook.run(dict(self.event, hook_event_name="PostToolUseFailure", tool_name="Bash", tool_use_id="t1", error="falhou",
+                          tool_input=dict(command="python3 gerar.py")))
+        self.tool("PreToolUse", "git checkout .")  # antes de o Git trocar o arquivo
+        self.assertEqual((self.copies(), self.marks()), ({"a.txt": "um\n"}, []))
+
+    def test_pending_record_waits_and_does_not_delay_who_only_reads(self):
+        self.fail_after()
+        with patch.object(capture, "git_snapshot", side_effect=capture.SnapshotFailed("lento")) as snapshot:
+            for number in range(3):
+                for name in ("PreToolUse", "PostToolUse"):
+                    self.tool(name, "ls", call="ls%d" % number)
+                self.tool("PostToolUse", tool="Read", call="r%d" % number, file_path=str(self.repo / "a.txt"))
+                self.tool("PreToolUse", "git checkout .", call="g%d" % number)  # em pausa
+            self.assertEqual(snapshot.call_count, 0)
+        with patch.object(capture.time, "time", return_value=time.time() + capture.PAUSE + 1):
+            self.assertEqual(self.tool("PreToolUse"), "")
+        self.assertEqual(self.copies(), {"a.txt": "um\n"})
+
+    def test_record_after_the_command_has_a_short_deadline(self):
+        self.tool("PreToolUse"); self.write("dois\n")
+        limits, original = [], capture._git
+
+        def spy(*args, until=None, **options):
+            limits.append(until - time.monotonic())
+            return original(*args, until=until, **options)
+        with patch.object(capture, "_git", spy):
+            self.tool("PostToolUse")
+        self.assertLessEqual(max(limits), capture.RECORD_TIMEOUT)
+
+    def test_lost_objects_are_reported(self):
+        self.fail_after()
+        for folder in self.temporary.glob(capture.OBJECTS + "*"):
+            capture._discard(folder)
+        self.assertEqual(self.tool("PreToolUse", "ls"), capture.Lost.notice)
+        self.assertEqual((len(self.stats("perdido")), self.marks()), (1, []))
+
+    def test_cleaning_keeps_what_a_mark_still_needs(self):
+        self.fail_after()
+        for number in range(8):
+            (self.temporary / (capture.OBJECTS + "velha%d" % number)).mkdir()
+        for folder in self.temporary.glob(capture.OBJECTS + "*"):
+            os.utime(folder, (time.time() - 90000,) * 2)
+        left = []
+        for _ in range(3):
+            capture._clean_leftovers({}, self.marks()[0].parent)
+            left.append(len(list(self.temporary.glob(capture.OBJECTS + "*"))))
+        self.assertEqual(left, [4, 1, 1])  # poucas por vez, e nunca a pendente
+        self.age(15 * 86400)
+        for _ in range(2):
+            capture._clean_leftovers({}, Path(self.tmp.name) / "sessions/retratos")
+        self.assertEqual((self.marks(), list(self.temporary.iterdir())), ([], []))
+
+    def test_error_that_repeats_ends_with_a_warning(self):
+        self.tool("PreToolUse"); self.write("dois\n")
+        with patch.object(capture, "_record_changes", side_effect=OSError("recusado")), self.after_pause():
+            answers = [self.tool("PostToolUse")] + [self.tool("PreToolUse", "git stash list") for _ in range(2)]
+        self.assertEqual((answers, self.marks()), ([capture.Postponed.notice, "", capture.Lost.notice], []))
+
+    def test_state_that_was_not_saved_does_not_cost_the_copy(self):
+        for number, action in enumerate((self.tool, self.edit)):
+            with patch.object(hook.SessionState, "save", return_value=False):
+                self.assertEqual(action("PreToolUse"), "")
+            self.write("versao %d\n" % number)
+            self.assertEqual((action("PostToolUse"), self.copies()), ("", {"a.txt": "um\n"}))
+        self.assertEqual(self.stats("cancelado"), [])
 
     def test_edit_that_cannot_copy_warns_and_keeps_the_other_targets(self):
         original = store.Session.record_all
@@ -290,13 +382,8 @@ class RetratoLentoTest(ProjetoTest):
             return original(session, pairs, *args, **options)
         targets = "*** Update File: a.txt\n*** Update File: b.txt\n"
         with patch.object(store.Session, "record_all", refuse):
-            self.assertEqual(self.tool("PreToolUse", tool="apply_patch", input=targets), hook.NO_COPY)
-        self.assertEqual((self.previous("b.txt"), len(self.stats("erro")), self.marks()), ("apagar\n", 1, []))
-
-    def test_cancelled_edit_copy_is_noticed(self):
-        with patch.object(capture, "before_edit", side_effect=SystemExit), self.assertRaises(SystemExit):
-            self.tool("PreToolUse", tool="Edit", file_path=str(self.repo / "a.txt"))
-        self.assertEqual(self.tool("PostToolUse", tool="Edit", file_path=str(self.repo / "a.txt")), hook.CANCELLED)
+            self.assertEqual(self.tool("PreToolUse", tool="apply_patch", input=targets), capture.SnapshotFailed.notice)
+        self.assertEqual((self.copies(), len(self.stats("erro")), self.marks()), ({"b.txt": "apagar\n"}, 1, []))
 
     def test_copy_comes_before_the_slow_part_of_the_hook(self):
         for part in ("track_tool", "tasks_marks"):
@@ -304,11 +391,11 @@ class RetratoLentoTest(ProjetoTest):
                 self.tool("PreToolUse")  # cancelado na parte lenta
             self.write(part)
             self.assertEqual((self.tool("PostToolUse"), self.marks()), ("", []))
-        self.assertEqual(self.previous(), "um\n")
+        self.assertEqual(self.copies(), {"a.txt": "um\n"})
 
     def test_hook_killed_by_the_app_in_the_middle_is_reported(self):
         """O hook de verdade, em outro processo, com o Git atrasado, encerrado como o aplicativo faz."""
-        self.write("dois\n"); self.slow(30)
+        self.write("dois\n"); self.filter("sleep 2; cat")
         event = dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_use_id="t0",
                      tool_input=dict(command="python3 gerar.py"))
         script = Path(hook.__file__).with_name("hook_entrada.py")
@@ -318,46 +405,35 @@ class RetratoLentoTest(ProjetoTest):
             while not self.marks() and time.monotonic() < limit:
                 time.sleep(0.02)
             process.kill()
-        self.assertEqual(self.tool("PostToolUse"), hook.CANCELLED)
-        self.assertEqual((len(self.stats("cancelado")), self.sessions()), (1, []))
+        self.assertEqual(self.tool("PostToolUse"), capture.Cancelled.notice)
+        self.assertEqual((len(self.stats("cancelado")), self.sessions(), self.marks()), (1, [], []))
+        if os.name != "nt":  # sem o grupo do Windows, o Git órfão ainda termina o que fazia
+            time.sleep(6)
 
-    def test_failed_record_is_done_before_a_branch_change(self):
-        self.assertEqual(self.tool("PreToolUse", "python3 outro.py"), "")
-        self.write("mudou\n", "b.txt")
-        with patch.object(capture, "_record_changes", side_effect=subprocess.TimeoutExpired("git", 1)):
-            self.tool("PostToolUse", "python3 outro.py")
-        self.tool("PreToolUse", "git checkout .")
-        self.assertEqual((self.previous("b.txt"), self.marks()), ("apagar\n", []))
+    def test_cancelled_edit_copy_is_noticed(self):
+        with patch.object(capture, "before_edit", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.edit()
+        self.assertEqual(self.edit("PostToolUse"), capture.Cancelled.notice)
 
-    def test_error_that_repeats_does_not_hold_the_next_commands(self):
-        self.tool("PreToolUse"); self.write("dois\n")
-        with patch.object(capture, "_record_changes", side_effect=OSError("recusado")):
-            answers = [self.tool("PostToolUse")] + [self.tool("PreToolUse", "git status; git stash list") for _ in range(2)]
-        self.assertEqual((answers, self.marks()), ([hook.COPY_WAITS, "", hook.NO_COPY], []))
-
-    def test_cancelled_snapshot_is_noticed_by_the_next_hook(self):
-        with patch.object(capture, "git_snapshot", side_effect=SystemExit):  # o aplicativo encerra o processo
-            with self.assertRaises(SystemExit):
-                self.tool("PreToolUse")
-        self.assertEqual(len(self.marks()), 1)
-        self.assertEqual(self.tool("PostToolUse"), hook.CANCELLED)
-        self.assertEqual((len(self.stats("cancelado")), self.marks()), (1, []))
-
-    def test_only_an_old_mark_of_another_command_counts_as_cancelled(self):
+    def test_only_an_old_mark_of_another_action_counts_as_cancelled(self):
         with patch.object(capture, "git_snapshot", side_effect=SystemExit), self.assertRaises(SystemExit):
             self.tool("PreToolUse")
         self.assertEqual((self.tool("PreToolUse", "ls"), len(self.marks())), ("", 1))  # pode estar em andamento
-        [mark] = self.marks()
-        os.utime(mark, (time.time() - capture.STALE - 1,) * 2)
-        self.assertEqual((self.tool("PreToolUse", "ls"), self.marks()), (hook.CANCELLED, []))
+        self.age(capture.STALE + 1)
+        self.assertEqual((self.tool("PreToolUse", "ls"), self.marks()), (capture.Cancelled.notice, []))
 
-    def test_cancelled_record_is_done_by_the_next_command(self):
-        self.tool("PreToolUse"); self.write("dois\n")
-        with patch.object(capture, "_record_changes", side_effect=SystemExit), self.assertRaises(SystemExit):
-            self.tool("PostToolUse")
-        [mark] = self.marks()
-        os.utime(mark, (time.time() - capture.STALE - 1,) * 2)
-        self.assertEqual((self.tool("PreToolUse", "ls"), self.previous(), self.marks()[1:]), ("", "um\n", []))
+    def test_record_that_was_cancelled_or_command_interrupted_is_done_later(self):
+        for age, text in ((capture.STALE, "dois\n"), (capture.ORPHAN, "tres\n")):
+            self.prompt("pedido"); self.tool("PreToolUse")
+            before = (self.repo / "a.txt").read_text(encoding="utf-8")
+            self.write(text)
+            if age == capture.STALE:  # a pessoa interrompe o segundo: ele não tem hook depois
+                with patch.object(capture, "_record_changes", side_effect=SystemExit), self.assertRaises(SystemExit):
+                    self.tool("PostToolUse")
+            self.tool("PreToolUse", "git checkout ."); self.assertEqual(len(self.marks()), 1)
+            self.age(age + 1)
+            self.tool("PreToolUse", "git checkout .")
+            self.assertEqual((self.copies("rodadas")[-1], self.marks()), ({"a.txt": before}, []))
 
     def test_snapshot_finished_after_the_app_gave_up_is_not_used(self):
         original = capture.git_snapshot
@@ -368,12 +444,8 @@ class RetratoLentoTest(ProjetoTest):
                 mark.unlink()
             return result
         with patch.object(capture, "git_snapshot", late):
-            self.assertEqual(self.tool("PreToolUse"), hook.NO_COPY)
-
-    def test_state_that_was_not_saved_counts_as_missing_copy(self):
-        with patch.object(hook.SessionState, "save", return_value=False):
-            self.tool("PreToolUse")
-        self.assertEqual(self.tool("PostToolUse"), hook.CANCELLED)
+            self.assertEqual(self.tool("PreToolUse"), capture.SnapshotFailed.notice)
+        self.assertEqual((self.marks(), list(self.temporary.iterdir())), ([], []))
 
 
 if __name__ == "__main__":

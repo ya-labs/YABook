@@ -7,8 +7,8 @@ Em repositório Git, qualquer comando de shell também é comparado: o hook tira
 antes e depois (árvore gravada por um índice temporário, sem tocar no índice real nem no stash) e
 registra a versão anterior de cada arquivo que o comando alterou, criou ou removeu.
 
-Com o PC cheio, o Git pode passar do prazo ou o aplicativo pode cancelar o hook. Uma marca em disco por comando
-mostra ao próximo hook o que não terminou, e o retrato que ainda não foi registrado continua guardado.
+Cada ação tem uma marca em disco, que guarda o retrato até o registro. A que sobra mostra ao próximo hook o que o
+aplicativo cancelou ou o que o Git lento deixou por registrar.
 """
 from __future__ import annotations
 
@@ -23,25 +23,50 @@ import uuid
 from pathlib import Path
 
 from chat_title import chat_titles  # noqa: F401  (o hook usa por aqui)
-from . import store
+from . import process, store
 
 STARTED = "diff_command_started"
-GIT_SNAPSHOT = "diff_git_snapshot"
-# Prazos, em segundos, para as chamadas Git de um hook somadas. Um hook tem ainda até 8 da raiz do projeto, 3 do
-# estado da sessão e 5 da trava do diff: 41 no total, antes dos 60 em que o aplicativo o cancela (hooks.json).
+# Prazos, em segundos, somadas as chamadas Git. Antes do comando a espera é maior, porque depois não há como recuperar;
+# o registro pode esperar o próximo comando. Um hook tem ainda até 8 da raiz do projeto, 3 do estado da sessão e 5 da
+# trava do diff: 46 no total, antes dos 60 em que o aplicativo o cancela (hooks.json).
 GIT_TIMEOUT = 25  # com o PC cheio, um retrato já levou 19 s; no caso normal, menos de 1 s
-STALE = 40  # marca mais velha que isto é de hook que não vai concluir
+RECORD_TIMEOUT = 5
+PAUSE = 60  # depois de um registro que falhou, até tentar de novo
+STALE = 40  # marca de cópia ou registro mais velha que isto é de hook que não vai concluir
+ORPHAN = 900  # comando sem fim avisado: a pessoa o interrompeu
 ATTEMPTS = 3
-MARK_SESSION = 16  # letras do nome da marca que identificam a conversa
 GITLINK = "160000"
 OBJECTS = "yabook-objetos-"
 # Comandos Git que trocam o conteúdo do worktree por decisão da pessoa, não por edição do agente.
 GIT_WORKTREE = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout|pull|merge|rebase|reset|stash|cherry-pick|revert|restore|"
                           r"apply|am|clone)\b")
+# Comando único que só lê: sem retrato e sem esperar pelo que ficou pendente.
+READ_ONLY = re.compile(r"(?!.*--(?:output|pre))[ \t]*(?:rtk[ \t]+)?(?:ls|dir|pwd|cat|head|tail|wc|grep|rg|git[ \t]+(?:status|log|show|rev-parse))"
+                       r"(?:[ \t][^;&|<>`$(){}\r\n]*)?")
 
 
 class SnapshotFailed(Exception):
-    """O projeto está no Git, mas o retrato não saiu."""
+    """O projeto está no Git, mas a cópia não saiu. `notice` é o aviso ao agente, uma vez por rodada."""
+    result = "erro"
+    notice = ("YABook: a cópia antes desta ação falhou; a versão anterior dos arquivos que ela mudar não está guardada. "
+              "Pode acontecer de novo nesta rodada, sem outro aviso.")
+
+
+class Cancelled(SnapshotFailed):
+    result = "cancelado"
+    notice = ("YABook: o aplicativo cancelou a cópia antes de uma ação; a versão anterior dos arquivos que ela mudou "
+              "não está guardada. Pode acontecer de novo nesta rodada, sem outro aviso.")
+
+
+class Lost(SnapshotFailed):
+    result = "perdido"
+    notice = ("YABook: a versão anterior dos arquivos mudados por um comando estava guardada e se perdeu antes de entrar no "
+              "`$yabook diff`.")
+
+
+class Postponed(SnapshotFailed):
+    notice = ("YABook: a versão anterior dos arquivos que este comando mudou está guardada, mas ainda não entrou no "
+              "`$yabook diff`; um dos próximos comandos a registra.")
 
 
 def _git(cwd, *args, env=None, input=None, until=None):
@@ -51,11 +76,10 @@ def _git(cwd, *args, env=None, input=None, until=None):
         if input:
             source.write(input)
             source.seek(0)
-        result = subprocess.run(["git", "-C", str(cwd), *args], stdin=source, stdout=output, stderr=subprocess.DEVNULL,
-                                timeout=timeout, env=env)
+        command = ["git", "-C", str(cwd), *args]
+        code = process.run(command, stdin=source, stdout=output, timeout=timeout, env=env)
         output.seek(0)
-        result.stdout = output.read()
-    return result
+        return subprocess.CompletedProcess(command, code, output.read())
 
 
 def _checked(result):
@@ -107,26 +131,42 @@ def _disk_contents(top, objects, env, until=None):
 
 def _discard(folder):
     """Apaga a pasta de objetos; o Git os grava só para leitura, e o Windows recusa apagar assim."""
-    for path in Path(folder).rglob("*"):
-        try:
-            path.chmod(0o700)
-        except OSError:
-            pass
-    shutil.rmtree(folder, ignore_errors=True)
+    for _ in range(5):
+        for path in Path(folder).rglob("*"):
+            try:
+                path.chmod(0o700)
+            except OSError:
+                pass
+        shutil.rmtree(folder, ignore_errors=True)
+        if not Path(folder).exists():
+            return
+        time.sleep(0.05)  # processo recém-encerrado ainda solta os arquivos
 
 
-def _clean_leftovers():
-    """Apaga os objetos que sobraram de comandos que falharam há mais de um dia.
+def _clean_leftovers(cfg, marks):
+    """Apaga os objetos sem marca há mais de um dia e as marcas de conversas que não voltaram no prazo de guarda.
 
     Depois do registro e poucos por vez: centenas de uma vez passariam do prazo do hook."""
-    removed = 0
-    for old in Path(tempfile.gettempdir()).glob(OBJECTS + "*"):
+    now, old = time.time(), []
+    for folder in Path(tempfile.gettempdir()).glob(OBJECTS + "*"):
         try:
-            if removed < 5 and old.stat().st_mtime < time.time() - 86400:
-                _discard(old)
-                removed += 1
+            if folder.stat().st_mtime < now - 86400:
+                old.append(folder)
         except OSError:
             continue
+    if not old:
+        return
+    kept = set()
+    for mark in marks.glob("*.json"):
+        try:
+            if mark.stat().st_mtime < now - store.settings(cfg)["retention"] * 86400:
+                mark.unlink()
+                continue
+        except OSError:
+            pass
+        kept.add(Path(((_read(mark) or {}).get("retrato") or {}).get("objetos", "")).name)
+    for folder in [folder for folder in old if folder.name not in kept][:5]:
+        _discard(folder)
 
 
 def _objects_env(folder, real, *more):
@@ -180,14 +220,14 @@ def git_snapshot(root, objects=None, known=None, until=None):
             index, real = (Path(os.path.abspath(Path(root) / line)) for line in paths)  # relativos à pasta da consulta
         if objects is None:
             objects = created = tempfile.mkdtemp(prefix=OBJECTS)
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            temporary = Path(folder) / "index"
-            if index.exists():
-                shutil.copy2(index, temporary)  # parte do índice real: o cache de stat deixa o add rápido
-            env = dict(_objects_env(objects, real), GIT_INDEX_FILE=str(temporary))
-            if _git(top, "-c", "core.compression=0", "add", "-A", env=env, until=until).returncode:
-                raise SnapshotFailed("git add recusou o worktree")
-            tree = _git(top, "write-tree", env=env, until=until)
+        # Junto dos objetos: se o hook for encerrado no meio, sai com eles.
+        temporary = Path(objects) / ("indice-" + uuid.uuid4().hex)
+        if index.exists():
+            shutil.copy2(index, temporary)  # parte do índice real: o cache de stat deixa o add rápido
+        env = dict(_objects_env(objects, real), GIT_INDEX_FILE=str(temporary))
+        if _git(top, "-c", "core.compression=0", "add", "-A", env=env, until=until).returncode:
+            raise SnapshotFailed("git add recusou o worktree")
+        tree = _git(top, "write-tree", env=env, until=until)
         if tree.returncode:
             raise SnapshotFailed("git write-tree falhou")
         result = dict(top=top, tree=tree.stdout.decode().strip(), objetos=str(objects), reais=str(real),
@@ -206,80 +246,82 @@ def git_snapshot(root, objects=None, known=None, until=None):
 
 def shell_command(cfg, command):
     options = store.settings(cfg)
-    return bool(command) and options["enabled"] and options["shell"] and not GIT_WORKTREE.search(command)
+    return bool(command) and options["enabled"] and options["shell"] and not (GIT_WORKTREE.search(command)
+                                                                              or READ_ONLY.fullmatch(command))
 
 
 def begin(mark, **data):
-    """Anota o que este hook começou; a marca que sobra diz ao próximo que ele não concluiu."""
-    if mark is None:
-        return False
-    data.setdefault("quando", time.time())
+    """Grava a marca da ação; sem retrato, ela diz que a cópia começou."""
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _read(mark):
     try:
-        try:
-            mark.write_text(json.dumps(data), encoding="utf-8")
-        except FileNotFoundError:
-            mark.parent.mkdir(parents=True, exist_ok=True)
-            mark.write_text(json.dumps(data), encoding="utf-8")
-        return True
+        return json.loads(mark.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}  # gravação cortada
     except OSError:
-        return False
+        return None
 
 
-def finish(mark):
+def finish(mark, data=None):
+    """Encerra a ação; falso se outro hook já a encerrou."""
     try:
         mark.unlink()
     except OSError:
-        pass
+        return False
+    if data:
+        _discard(data["retrato"]["objetos"])
+    return True
 
 
-def abandoned(mark, stage):
-    """O que hooks desta conversa deixaram sem concluir: (retratos que não terminaram, retratos ainda por registrar)."""
-    lost, pending, now = 0, [], time.time()
-    try:
-        found = list(mark.parent.iterdir())
-    except OSError:
-        return 0, []
-    for path in found:
+def unfinished(mark):
+    """O que as outras ações desta conversa deixaram: (falhas a avisar, marcas ainda por registrar)."""
+    failures, pending, paused, now = [], [], False, time.time()
+    for path in mark.parent.glob(mark.name.partition("-")[0] + "-*"):
         try:
             age = now - path.stat().st_mtime
-            if path.name[:MARK_SESSION] != mark.name[:MARK_SESSION]:
-                if age > 86400:  # conversa que não voltou; os objetos dela também já saíram
-                    path.unlink()
-                continue
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except ValueError:  # gravação cortada
-                data = {}
-            # A marca deste mesmo comando, vista depois dele, já basta; as outras podem ser de um hook em andamento.
-            if not (data.get("pendente") or age > STALE or (stage == "after" and path == mark)):
-                continue
-            if data.get("retrato"):
-                pending.append((path, data))
-            else:
-                path.unlink()
-                lost += 1
         except OSError:
             continue
-    return lost, sorted(pending, key=lambda item: item[1]["quando"])
+        data = _read(path)
+        if path == mark or data is None:
+            continue
+        if not data.get("retrato"):
+            if age > STALE and finish(path):
+                failures.append(Cancelled("cópia não terminou"))
+        elif data.get("pendente") or age > (STALE if data.get("registrando") else ORPHAN):
+            if Path(data["retrato"]["objetos"]).is_dir():
+                pending.append((path, data))
+                paused = paused or data.get("pausa", 0) > now
+            elif finish(path):
+                failures.append(Lost("objetos do retrato sumiram"))
+    return failures, [] if paused else sorted(pending, key=lambda item: item[1]["quando"])
 
 
-def before_shell(cfg, root, command, state, event=None, mark=None, pending=()):
-    """Tira o retrato antes do comando e registra os que ficaram pendentes; SnapshotFailed se não houver retrato."""
-    until, snapshot = time.monotonic() + GIT_TIMEOUT, None
-    if shell_command(cfg, command):
-        left = state.pop(GIT_SNAPSHOT, None)  # comando que falhou não passa pelo after_shell
-        if left and left.get("objetos"):
-            _discard(left["objetos"])
-        marked = (Path(root) / ".git").exists() and begin(mark)
-        snapshot = git_snapshot(root, None, None, until)
+def before_shell(cfg, root, command, state, mark):
+    """Tira o retrato antes do comando e o guarda na marca; SnapshotFailed se não conseguir."""
+    if not shell_command(cfg, command):
+        return None
+    late, snapshot = time.monotonic() + STALE, None
+    if mark.exists():  # sem o id da ferramenta, o mesmo comando repetido tem a mesma marca
+        mark.replace(mark.with_name(mark.stem + "-" + uuid.uuid4().hex[:8] + ".json"))
+    try:
+        repository = (Path(root) / ".git").exists()
+        if repository:
+            begin(mark)
+        snapshot = git_snapshot(root)
         if snapshot:
             # Hook cancelado pode continuar rodando: o retrato que termina com o comando em curso não é o de antes.
-            if (marked and not mark.exists()) or time.monotonic() > until + STALE - GIT_TIMEOUT:
-                _discard(snapshot["objetos"])
+            if (repository and not mark.exists()) or time.monotonic() > late:
                 raise SnapshotFailed("retrato terminou depois do prazo")
-            state[GIT_SNAPSHOT] = snapshot
-    if pending:
-        _settle(cfg, event, state, pending, until, snapshot)
+            begin(mark, quando=time.time(), retrato=snapshot, raiz=str(root), rodada=state.get("diff_round"))
+        return snapshot
+    except Exception:
+        finish(mark)
+        if snapshot:
+            _discard(snapshot["objetos"])
+        raise
 
 
 def _windows_lines(path):
@@ -290,61 +332,65 @@ def _windows_lines(path):
         return True
 
 
-def after_shell(cfg, root, event, state, mark=None, pending=()):
-    """Registra a versão anterior dos arquivos que o comando de shell mudou no repositório."""
-    until, waiting = time.monotonic() + GIT_TIMEOUT, list(pending)
-    before = state.pop(GIT_SNAPSHOT, None)
-    if before and before.get("objetos"):
-        try:  # com outro nome, o before_shell de outro agente da mesma sessão não apaga os objetos em uso
-            before["objetos"] = str(Path(before["objetos"]).rename(before["objetos"] + "-uso"))
-        except OSError:
-            pass  # em uso por outro programa, ou outro comando já o descartou
-        if Path(before["objetos"]).is_dir():
-            data = dict(quando=time.time(), retrato=before, raiz=str(root))
-            waiting.append((mark if begin(mark, **data) else None, data))
-    recorded = _settle(cfg, event, state, waiting, until)
-    if before:
-        _clean_leftovers()
+def after_shell(cfg, event, mark):
+    """Registra a versão anterior dos arquivos que o comando mudou; em falha, ela continua guardada na marca."""
+    data = _read(mark)
+    if data is None or data.get("pendente"):
+        return 0
+    if not data.get("retrato"):
+        finish(mark)
+        raise Cancelled("cópia não terminou")
+    if not Path(data["retrato"]["top"]).is_dir():  # o comando removeu o próprio projeto
+        finish(mark, data)
+        return 0
+    if not Path(data["retrato"]["objetos"]).is_dir():
+        finish(mark)
+        raise Lost("objetos do retrato sumiram")
+    data["registrando"] = True
+    begin(mark, **data)
+    recorded = _settle(cfg, event, mark, data, None, time.monotonic() + RECORD_TIMEOUT)
+    _clean_leftovers(cfg, mark.parent)
     return recorded
 
 
-def _settle(cfg, event, state, waiting, until, after=None):
-    """Registra o que mudou desde cada retrato, do mais antigo ao mais novo.
+def postpone(mark):
+    """O comando terminou com erro: o próximo comando registra o que ele mudou."""
+    data = _read(mark)
+    if data and data.get("retrato"):
+        begin(mark, **dict(data, pendente=True))
 
-    Em falha, os que faltam continuam guardados para o próximo hook, e o erro sai com `guardado` dizendo se todos ficaram."""
-    recorded, done = 0, []
+
+def settle_pending(cfg, event, pending, after):
+    """Registra o que ficou pendente, do mais antigo ao mais novo, com o retrato do comando atual se houver."""
+    until = time.monotonic() + RECORD_TIMEOUT
+    for mark, data in pending:
+        _settle(cfg, event, mark, data, after, until)
+
+
+def _settle(cfg, event, mark, data, after, until):
+    before = data["retrato"]
     try:
-        for position, (mark, data) in enumerate(waiting):
-            before = data["retrato"]
-            if Path(before["top"]).is_dir() and Path(before["objetos"]).is_dir():
-                try:
-                    if not after or after["top"] != before["top"]:
-                        after = git_snapshot(before["top"], before["objetos"], before, until)
-                    recorded += _record_changes(cfg, data["raiz"], event, state, before, after, until,
-                                                data["quando"])
-                except Exception as error:
-                    # Demora, trava e retrato recusado passam; outro erro que se repete não pode segurar os seguintes.
-                    if not isinstance(error, (SnapshotFailed, subprocess.TimeoutExpired, BlockingIOError)):
-                        data["erros"] = data.get("erros", 0) + 1
-                    error.guardado = True
-                    for item in waiting[position:]:
-                        if item[0] is None or item[1].get("erros", 0) >= ATTEMPTS:
-                            done.append(item)
-                            error.guardado = False
-                        else:
-                            begin(item[0], **dict(item[1], pendente=True))
-                    raise
-            done.append((mark, data))
-        return recorded
-    finally:  # só no fim: `after` pode estar nos objetos do primeiro
-        for mark, data in done:
-            _discard(data["retrato"]["objetos"])
-            if mark:
-                finish(mark)
+        if not after or after["top"] != before["top"]:
+            after = git_snapshot(before["top"], before["objetos"], before, until)
+        recorded = _record_changes(cfg, event, data, after, until)
+    except Exception as error:
+        # Demora, trava e retrato recusado passam; outro erro que se repete não pode ficar para sempre.
+        if not isinstance(error, (SnapshotFailed, subprocess.TimeoutExpired, BlockingIOError)):
+            data["erros"] = data.get("erros", 0) + 1
+        reason = type(error).__name__ + ": " + str(error)[:120]
+        if data.get("erros", 0) >= ATTEMPTS and finish(mark, data):
+            raise Lost(reason) from error
+        if mark.exists():  # sem ela, outro hook já registrou
+            begin(mark, **dict(data, pendente=True, pausa=time.time() + PAUSE))
+        raise Postponed(reason) from error
+    finish(mark, data)
+    return recorded
 
 
-def _record_changes(cfg, root, event, state, before, after, until, since=None):
-    if not after or after["tree"] == before["tree"]:
+def _record_changes(cfg, event, data, after, until):
+    """Compara o retrato da marca com `after` e guarda as versões anteriores na rodada em que o comando rodou."""
+    before = data["retrato"]
+    if after["tree"] == before["tree"]:
         return 0
     env = _objects_env(before["objetos"], before["reais"], after["objetos"])
     listing = _git(before["top"], "diff", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"], after["tree"],
@@ -358,7 +404,7 @@ def _record_changes(cfg, root, event, state, before, after, until, since=None):
             objects[rel] = old_object
     if not changes:
         return 0
-    current, options = session(cfg, root, event, state.get("diff_round"))
+    current, options = session(cfg, data["raiz"], event, data["rodada"])
     # Versão anterior vem da árvore do retrato; arquivo criado não tem.
     previous = [rel for status, rel in changes if status != "A"]
     contents = _contents(before["top"], before["tree"], previous, env, until)
@@ -366,7 +412,7 @@ def _record_changes(cfg, root, event, state, before, after, until, since=None):
     windows = [rel for rel in previous if b"\r\n" not in contents.get(rel, b"") and _windows_lines(Path(before["top"]) / rel)]
     contents.update(_disk_contents(before["top"], {rel: objects[rel] for rel in windows}, env, until))
     pairs = []
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(dir=before["objetos"]) as folder:
         for number, (status, rel) in enumerate(changes):
             source = None
             if status != "A":
@@ -375,7 +421,7 @@ def _record_changes(cfg, root, event, state, before, after, until, since=None):
                 source = Path(folder) / str(number)
                 source.write_bytes(contents[rel])
             pairs.append((Path(before["top"]) / rel, source))
-        recorded = current.record_all(pairs, state.get("diff_round"), origin="shell", since=since)
+        recorded = current.record_all(pairs, data["rodada"], origin="shell", since=data["quando"])
     _prune(current, options)
     return recorded
 
