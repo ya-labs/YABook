@@ -10,7 +10,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from . import conversations, rounds, subjects, tree
+from . import agents, conversations, rounds, subjects, tree
 try:
     from . import fronts
 except ImportError:  # plugins separados: sem a parte de Agentes, o plano sai sem frente cadastrada
@@ -381,7 +381,7 @@ def write(store, name, settings=None, *, conversation=None, since=None, until=No
             raise KeyError(name)
         front = fronts.find(store, name)
     except KeyError:
-        if str(name).startswith("$"):
+        if agents.is_ref(name):
             raise
         front = dict(id=slug(name.lstrip("+"), limit=60), nome=name, agente=None, assunto=None, documentos=[])
     root = docs_root(settings)

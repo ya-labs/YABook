@@ -21,7 +21,18 @@ CALL_WINDOW = 15  # segundos entre o hook e a CLI
 CALLS_KEPT = 200
 RECENT_TASKS = 20
 _SAFE = re.compile(r"[^a-z0-9-]+")
-_NUMBER = re.compile(r"^\$?(\d+)$")
+# Sinal do papel: `$n` desenvolvedor, `%n` coordenador e `>n` Orquestrador; o número é o mesmo agente. Na frente pode
+# vir o símbolo colorido do nome do chat.
+SIGNS = "$%>"
+_SYMBOL = r"(?:[^\w\s$%>@]+\s*)*"
+_NUMBER = re.compile(r"^%s[$%%>]?(\d+)$" % _SYMBOL)
+_TAG = re.compile(r"^(?P<symbol>%s)(?P<sign>[$%%>])(?P<number>\d+)(?=\s|$)" % _SYMBOL)
+
+
+def is_ref(text):
+    """`$3`, `%3`, `>3` (com ou sem `@máquina`), e não o nome de uma frente."""
+    value = str(text or "").strip().partition("@")[0]
+    return any(sign in value for sign in SIGNS) and bool(_NUMBER.match(value))
 
 
 def _now(when=None):
@@ -33,7 +44,7 @@ def _machine(value):
 
 
 def parse(ref):
-    """`$3`, `3` ou 3 viram 3."""
+    """`$3`, `%3`, `>3`, `3` ou 3 viram 3."""
     match = _NUMBER.match(str(ref).strip())
     if not match:
         raise ValueError("Agente inválido: %r; use $n" % ref)
@@ -393,11 +404,28 @@ def title(store, data, task_id=None):
 
 
 def numbered(store, data, name):
-    """`$n <nome>` para o aplicativo do Claude (#919). Troca só o `$n` de um agente que existe: `$100 de desconto` é nome."""
-    prefix = re.match(r"\$(\d+)(?:\s+|$)", name)
-    if prefix and any(item["numero"] == int(prefix.group(1)) for item in all_agents(store)):
-        name = name[prefix.end():]
-    return ("$%d %s" % (data["numero"], name)).strip()
+    """Nome do chat com o número do agente, para o aplicativo do Claude (#919).
+
+    Nome que já traz o número, com qualquer sinal e símbolo na frente, volta igual. Com o número de outro agente, só o
+    número muda. O `$n` posto antes de um número que já estava no nome é retirado. `$100 de desconto`, sem agente 100,
+    é nome e ganha o número na frente.
+    """
+    numbers = {item["numero"] for item in all_agents(store)}
+    own, name = data["numero"], name.strip()
+
+    def tag(text):
+        found = _TAG.match(text)
+        return found if found and int(found.group("number")) in numbers else None
+
+    found = tag(name)
+    while found and found.group("sign") == "$" and not found.group("symbol"):
+        inner = tag(name[found.end():].lstrip())
+        if not inner or int(found.group("number")) not in (own, int(inner.group("number"))):
+            break
+        name, found = name[found.end():].lstrip(), inner
+    if not found:
+        return ("$%d %s" % (own, name)).strip()
+    return name[:found.start("number")] + str(own) + name[found.end("number"):]
 
 
 def resume(store, number, rounds_per_task=3):

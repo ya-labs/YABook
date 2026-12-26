@@ -323,6 +323,30 @@ class AgentsTest(unittest.TestCase):
         capture.record_round(self.cfg, "nova", "claude", "chat-nova", "", ANSWER, WHEN)
         self.assertEqual(agents.get(self.store, 1)["frente"], self.fix)
 
+    def test_chat_name_that_already_has_the_number_is_not_numbered_again(self):
+        for number in range(1, 4):
+            agents.create(self.store, "claude", "casa", "chat-%d" % number, self.epic)
+        two = agents.get(self.store, 2)
+        for name in ("$2 Tarefa", "%2 · +Design", ">2 · +Orquestrador", "\U0001F9E1 %2 · +Design", "\U0001F499>2 · Casa"):
+            self.assertEqual(agents.numbered(self.store, two, name), name)
+        self.assertEqual(agents.numbered(self.store, two, "\U0001F9E1 %1 · +Design"), "\U0001F9E1 %2 · +Design")
+        self.assertEqual(agents.numbered(self.store, two, ">3 · +Orquestrador"), ">2 · +Orquestrador")
+        for repeated in ("$2 \U0001F9E1 %2 · +Design", "$2 $2 \U0001F9E1 %2 · +Design", "$1 \U0001F9E1 %1 · +Design"):
+            self.assertEqual(agents.numbered(self.store, two, repeated), "\U0001F9E1 %2 · +Design", repeated)
+        self.assertEqual(agents.numbered(self.store, two, "$100 de desconto"), "$2 $100 de desconto")
+        self.assertEqual(agents.numbered(self.store, two, "Última revisão"), "$2 Última revisão")
+
+    def test_every_sign_reaches_the_same_agent_and_none_is_taken_for_a_front_name(self):
+        from tasks_runtime import reminders
+        agents.create(self.store, "claude", "casa", "chat-1", self.epic)
+        for ref in ("$1", "%1", ">1", "1", "\U0001F9E1 %1", ">1@casa"):
+            self.assertEqual(agents.get(self.store, ref)["numero"], 1, ref)
+        self.assertEqual(self.cli("agente", "mostrar", ">1")[1]["numero"], 1)
+        item = reminders.create(self.root, "casa", "rever", "agente:>1", store=self.store)
+        self.assertEqual(item["destino"]["valor"], "$1@casa")
+        self.assertTrue(agents.is_ref(">1") and agents.is_ref("%1@casa"))
+        self.assertFalse(agents.is_ref("+Design") or agents.is_ref("1") or agents.is_ref("$100 de desconto"))
+
     def test_app_number_is_asked_once_when_the_task_starts_in_the_middle_of_the_answer(self):
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
         capture.set_active(self.store, "nova", self.fix)
