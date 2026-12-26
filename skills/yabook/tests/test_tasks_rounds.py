@@ -437,13 +437,13 @@ class RoundsTest(unittest.TestCase):
 
     def test_local_chats_keep_local_activity_when_same_chat_has_a_newer_remote_round(self):
         later = WHEN + datetime.timedelta(minutes=5)
-        demand = self.tasks.add("demanda", "Chamado de teste", demanda="325827", nivel="epico")["id"]
+        demand = self.tasks.add("demanda", "Chamado de teste", demanda="111222", nivel="epico")["id"]
         child = self.tasks.add("tarefa", "Validação do chamado", pai=demand, nivel="historia")["id"]
         rounds.record(self.store, "casa", child, "claude", "compartilhada", "", ANSWER, WHEN)
         rounds.record(self.store, "trabalho", child, "claude", "compartilhada", "", ANSWER, later)
         rounds.record(self.store, "trabalho", child, "codex", "remota", "", ANSWER, later)
         chat, = rounds.chats(self.store, later, hours=0, machine="casa")
-        self.assertEqual((chat["conversa"], chat["maquina"], chat["demanda"]), ("compartilhada", "casa", "325827"))
+        self.assertEqual((chat["conversa"], chat["maquina"], chat["demanda"]), ("compartilhada", "casa", "111222"))
         self.assertEqual(rounds._moment(chat["ts"]), WHEN)
         self.assertEqual(len(rounds.chats(self.store, later, hours=0)), 2)
 

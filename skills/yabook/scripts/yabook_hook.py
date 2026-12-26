@@ -310,7 +310,7 @@ def needs_memory(prompt):
     prompt = own_prompt(prompt)  # aviso automático não é pedido da pessoa
     terms = {t.casefold() for t in re.findall(r"[\w-]+", prompt)} - STOPWORDS - CONTINUATION
     terms = {t for t in terms if not trivial(t)}
-    # Um nome técnico sozinho (ex.: lnws_gvintegra.p) já é assunto suficiente para buscar.
+    # Um nome técnico sozinho (ex.: meta_integrado.p) já é assunto suficiente para buscar.
     return len(terms) >= 2 or bool(identifiers(prompt))
 
 
