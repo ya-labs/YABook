@@ -257,7 +257,7 @@ def _chats(store, index, since, app, owners):
                    link=_link(record), tarefa=task.get("id"))
 
 
-def _cards(index):
+def _cards(index, app):
     for task in index.values():
         if task.get("coluna") in CLOSED or task.get("arquivada"):
             continue
@@ -273,8 +273,11 @@ def _cards(index):
         else:
             continue
         asked, advice = _split(text)
+        who = task.get("perguntado_por") or {}  # sem o registro, o autor fica em branco: não há chute
+        chat = dict(agente=who.get("provedor"), conversa=who["conversa"]) if who.get("conversa") else None
         yield dict(chave=_key("card", task["id"], text), origem="card", texto=_clip(asked), recomendacao=_clip(advice), nome=name,
-                   em=task.get("enviada_em") or task.get("atualizada") or task.get("criada"), chat=None, link=None, tarefa=task["id"])
+                   em=task.get("enviada_em") or task.get("atualizada") or task.get("criada"), chat=chat,
+                   link=_link(app.get(who.get("conversa")) or {}), autor=who.get("agente"), tarefa=task["id"])
 
 
 def _jobs(cfg):
@@ -435,17 +438,17 @@ def overview(store, cfg, now=None, wait=True):
     chats = list(_chats(store, index, since, app, owners))
     pending = []
     ready, known = list(_ready(app, since, index, store.root, pending, wait)), _marks(store)
-    for item in [*chats, *_cards(index), *ready, *_queue(cfg, index)]:
+    for item in [*chats, *_cards(index, app), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
         if item["tarefa"] and same in seen:  # sem card, perguntas iguais de chats diferentes são duas
             continue
         seen.add(same)
         task = index.get(item["tarefa"]) or {}
-        agent = owners.get(("claude", item["chat"]["conversa"])) if item["chat"] else None
+        agent = owners.get((item["chat"]["agente"], item["chat"]["conversa"])) if item["chat"] else None
         # Sem agente, o título do chat ainda diz se é o Orquestrador; chat com agente não herda a frente do card.
         # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
         front = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
-        front = front or (None if agent else cards.get(item["tarefa"]))
+        front = front or (None if agent and item["origem"] != "card" else cards.get(item["tarefa"]))  # sem autor, a frente do card
         item["nome"] = plain_title(item["nome"])
         entry = known.get(item["chave"]) or {}
         if item["origem"] == "chat" and entry.get("marca") and _newer(item["em"], entry.get("quando")):

@@ -460,6 +460,27 @@ class Tasks:
         )]
 
     # Escrita ----------------------------------------------------------------
+    def _asker(self, data, before=None):
+        """Guarda quem fez a pergunta do card quando o agente cria uma ou muda a espera dele."""
+        before = before or {}
+        step = data.get("proximo_passo")
+        if self.origem != "agente" or not (
+                data.get("tipo") == "pergunta" and not before
+                or data.get("aguardando") and data.get("aguardando") != before.get("aguardando")
+                or step != before.get("proximo_passo") and "?" in str(step or "")):
+            return
+        from . import agents
+        try:
+            origin = agents.caller(self.store)
+            found = agents.find_chat(self.store, origin.get("provedor"), origin.get("conversa")) if origin else None
+        except (OSError, ValueError):
+            origin = found = None
+        if not origin or not origin.get("conversa"):
+            data.pop("perguntado_por", None)  # a pergunta é nova: quem fez a anterior não responde por ela
+            return
+        who = dict(provedor=origin["provedor"], conversa=origin["conversa"])
+        data["perguntado_por"] = dict(who, agente=agents.reference(found)) if found else who
+
     def add(self, tipo, titulo, coluna=None, prazo=None, body="", **fields):
         if tipo not in TIPOS:
             raise ValueError("Tipo inválido: %r" % (tipo,))
@@ -475,6 +496,7 @@ class Tasks:
         data.setdefault("maquina", events._machine(self.cfg.get("machine")))
         if prazo:
             data["prazo"] = parse_date(prazo)
+        self._asker(data)
         with self.store.lock():
             if data.get("dependencias"):
                 dependencies.validate(tree.index_of(self.store.list()), data)
@@ -572,6 +594,7 @@ class Tasks:
                 body = _append_log(body, append)
             if round_note:
                 body = _append_log(body, round_note)
+            self._asker(data, task["data"])
             before = task["data"].get("coluna")
             if chosen:
                 revision, choice = self.save_start(before, data, body, task["revision"])

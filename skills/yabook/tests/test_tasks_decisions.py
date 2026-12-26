@@ -74,6 +74,8 @@ class DecisionsTest(unittest.TestCase):
                      patch.object(decisions, "_app_folders", return_value=[self.home / "app"])):
             item.start()
             self.addCleanup(item.stop)
+        for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):  # o chat que roda o teste não é autor de nada
+            os.environ.pop(name, None)  # o patch.dict acima devolve no fim
         scaffold(self.home / "dados")
         self.store = TaskStore(self.home / "dados")
         self.cfg = dict(machine="casa", fila=str(self.home / "fila"))
@@ -128,6 +130,22 @@ class DecisionsTest(unittest.TestCase):
             self.app(number)
         with patch.object(decisions.authors, "find", return_value=None):
             self.assertEqual(sorted(item["nome"] for item in self.found()), ["Chat 1", "Chat 2"])
+
+    def test_card_question_says_which_chat_asked(self):
+        self.app(1)
+        agent = cli_agents.ensure(self.store, "claude", "casa", CHAT % 1, None)
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID=CHAT % 1):
+            self.ask("Cores", "Qual cor usar?")
+        self.ask("Datas", "Qual dia?")
+        found = {item["tarefa_titulo"]: item for item in self.found()}
+        asked, unknown = found["Cores"], found["Datas"]
+        self.assertEqual((asked["chat"]["conversa"], asked["autor"]), (CHAT % 1, cli_agents.reference(agent)))
+        self.assertIn("local_1", asked["link"])
+        self.assertEqual((unknown["chat"], unknown["autor"], unknown["link"]), (None, None, None))
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID=CHAT % 1):
+            board = Tasks(self.store, self.cfg["tasks"] if "tasks" in self.cfg else self.cfg, origem="quadro")
+            board.edit(asked["tarefa"], dict(proximo_passo="Qual cor, afinal?"))
+        self.assertEqual(self.store.get(asked["tarefa"])["data"]["perguntado_por"]["conversa"], CHAT % 1)
 
     def test_failing_to_read_the_marks_does_not_erase_them(self):
         self.ask("Antiga", "Qual cor usar?")
@@ -341,7 +359,7 @@ class DecisionsTest(unittest.TestCase):
         self.tasks.edit(task, dict(aguardando="Você", proximo_passo="Escolha a cor."))
         self.assertEqual([item["origem"] for item in self.found()], ["card"])
         index = {task: dict(self.store.get(task)["data"], coluna="arquivado")}
-        self.assertEqual(list(decisions._cards(index)), [])
+        self.assertEqual(list(decisions._cards(index, {})), [])
         self.assertEqual(decisions._task_of("%d-cores" % index[task]["numero"], index), {})
 
     def test_author_is_the_chat_that_ran_the_commit(self):
