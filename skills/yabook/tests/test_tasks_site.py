@@ -179,10 +179,10 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_only_calls_filters_the_board_by_own_demand(self):
         tasks = [
-            dict(id="projeto", tipo="projeto", nivel="epico", projeto="6549"),
+            dict(id="projeto", tipo="projeto", nivel="epico", projeto="1234"),
             dict(id="chamado", tipo="demanda", demanda="325581", pai="projeto"),
             dict(id="filha", tipo="tarefa", pai="chamado"),
-            dict(id="issue", tipo="issue", demanda="325582", projeto="6549"),
+            dict(id="issue", tipo="issue", demanda="111333", projeto="1234"),
         ]
         actual = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, children});
@@ -714,12 +714,12 @@ process.stdout.write(JSON.stringify(result));
               return [badge.children[1].children[0], badge.attrs.title,
                       fromCode.children[0], fromCode.attrs.title, fromIssue.children[0]];
             })
-        """, ["nicolasmacardoso/agrosys-vscode#2", "ya-labs/YABook#7", "6549"])
+        """, ["nicolasmacardoso/exemplo-vscode#2", "ya-labs/YABook#7", "1234"])
         self.assertEqual(result, [
             ["@218", "Abrir Tarefa pai",
-             "nico.../agrosys-vscode#2", "nicolasmacardoso/agrosys-vscode#2", "nico.../agrosys-vscode#2"],
+             "nico.../exemplo-vscode#2", "nicolasmacardoso/exemplo-vscode#2", "nico.../exemplo-vscode#2"],
             ["@218", "Abrir Tarefa pai", "ya-labs/YABook#7", None, "ya-labs/YABook#7"],
-            ["@218 · 6549", "Abrir Tarefa pai", "6549", None, "6549"],
+            ["@218 · 1234", "Abrir Tarefa pai", "1234", None, "1234"],
         ])
 
     def test_gitea_issue_shows_repository_name_instead_of_url(self):

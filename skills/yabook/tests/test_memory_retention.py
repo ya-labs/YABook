@@ -41,7 +41,7 @@ class RetentionTest(unittest.TestCase):
 
     def test_cold_lists_person_and_local_projects_only(self):
         entries = [record("pessoa"), record("aqui", scope=("YA LABS", "YABook", "x")),
-                   record("trabalho", scope=("Agrosys", "Promotor")), record("pref", "preference"),
+                   record("trabalho", scope=("Exemplo", "Promotor")), record("pref", "preference"),
                    record("recente", day="2026-12-01")]
         rows = retention.cold(entries, today=TODAY, scopes={("YA LABS", "YABook")})
         self.assertEqual([row["id"] for row in rows], ["aqui", "pessoa"])
