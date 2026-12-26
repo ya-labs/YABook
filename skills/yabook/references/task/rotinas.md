@@ -8,7 +8,9 @@ continuam iniciando cada rotina. Rotina não vira card.
 | --- | --- |
 | ver as rotinas | `rotina` |
 | criar ou mudar | `rotina definir "<nome>" [--quando <regra>] [--quem pessoa\|pedido\|agente] [--onde <lugar>] [--situacao <situação>] [--nota <texto>] [--inicio <data>] [--marcada <data>]`; o que não for informado continua igual |
-| registrar uma vez | `rotina registrar "<nome>" --resultado <uma linha> [--falhou] [--pendente <texto>] [--decisao <texto>] [--tarefas @n ...] [--documento <endereço>] [--data "AAAA-MM-DD HH:MM"]` |
+| registrar uma vez | `rotina registrar "<nome>" --resultado <uma linha> [--falhou] [--pendente <texto>] [--decisao <texto>] [--tarefas @n ...] [--documento <endereço>] [--data "AAAA-MM-DD HH:MM"] [--itens <arquivo JSON>] [--rodada <id>]` |
+| ver o que espera resposta | `rotina itens [<frente>\|pessoa]` |
+| responder um item | `rotina decidir <id do item> --resposta aceito\|descartado\|depois [--nota <texto>]` |
 | marcar como decidido | `rotina decidir <id da vez> [--resposta <texto>]`, ou o botão da aba |
 
 - **Regra:** `todo-dia 07:00`, `qua 16:00`, `seg,ter 22:30-06:30`, `sab` ou
@@ -23,6 +25,15 @@ continuam iniciando cada rotina. Rotina não vira card.
 - **Início:** com `--inicio`, a primeira vez é a partir dessa data, e nada atrasa antes.
 - **Decisão:** `--decisao` aparece em "Precisa de você" até ser marcada como decidida, mesmo
   com a rotina encerrada.
+- **Itens:** `--itens` recebe uma lista do que a vez trouxe. O tipo define o destino:
+  - `achado`: `frente`, `texto` e `prova`; vai para a frente, ou para a +Rotinas se ela não estiver cadastrada.
+  - `decisao`: `frente`, `prova`, `pergunta`, `sobre`, `recomendacao`, `se_sim` e, quando houver, `se_nao`,
+    `tarefa` e `prazo`; vai para "Precisa de você".
+  - `falha`: `texto` e, se algum dado pode se perder, `"risco": true`; vai para a +Rotinas.
+- **Resposta do item:** respondido, não volta. `depois` sai do aviso e continua em `rotina itens`.
+- **Mesma rodada:** repetir `--rodada` não grava de novo. Item recusado não derruba os outros e vira aviso.
+- **Aviso:** a frente vê os itens sem resposta no início da conversa. Duas falhas seguidas ou risco de
+  perder dado viram um aviso só para a +Rotinas; vez sem novidade não aparece.
 - **Documento confidencial:** `--documento <arquivo> --confidencial` copia o arquivo para a base
   confidencial desta máquina. Só o aviso de que ele existe e a máquina sincronizam.
 - **Sem registro** e **atraso** querem dizer que falta o registro, e não que a rotina deixou de rodar.

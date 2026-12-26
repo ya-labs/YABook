@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import agents, capture, front_queue, fronts
+from tasks_runtime import agents, capture, front_queue, fronts, routines
 import test_tasks_fronts as base
 
 
@@ -231,6 +231,24 @@ class FrontQueueTest(unittest.TestCase):
         self.assertIn(" e mais 1", self.start())
 
     # Subetapas
+    def test_front_with_one_agent_sees_what_the_routines_brought(self):
+        fronts.define(self.store, "+Tasks", developer="-")
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        self.ok("frente", "continuar", "+Tasks", caller=dict(sessao="s", provedor="claude", conversa="c"))
+        self.assertNotIn("Rotinas para", self.start("s"))
+        items = self.root.parent / "itens.json"
+        items.write_text(json.dumps([dict(tipo="achado", frente="tasks", texto="Tela sem título", prova="tasks/telas.md")]), encoding="utf-8")
+        for _ in range(2):
+            self.ok("rotina", "registrar", "Noite", "--resultado", "Um achado", "--itens", str(items), "--rodada", "r1")
+        self.assertIn("Rotinas para +Tasks (1", self.start("s"))
+        self.assertNotIn("Rotinas para", self.start("s", "compact"))
+        self.assertNotIn("Rotinas para", self.start("sem-agente"))
+        self.assertEqual(len(self.ok("frente", "mostrar", "+Tasks")["rotinas"]), 1)
+        found, = self.ok("rotina", "itens", "+Tasks")["itens"]
+        self.ok("rotina", "decidir", found["id"], "--resposta", "aceito", "--nota", "Virou card")
+        self.assertNotIn("Rotinas para", self.start("s"))
+        self.assertNotIn("rotinas", self.ok("frente", "mostrar", "+Tasks"))
+
     def test_substeps_keep_their_state_in_the_card(self):
         ref = "@%d" % self.numbers[0]
         self.ok("subetapa", ref, "incluir", "--titulo", "Dados: ler, gravar", "--titulo", "Tela")

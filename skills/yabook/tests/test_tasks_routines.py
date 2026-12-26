@@ -232,5 +232,124 @@ class RoutinesTest(unittest.TestCase):
         self.assertEqual(self.store.list(), [])
 
 
+    # Itens da vez (#918)
+    ACHADO = dict(tipo="achado", frente="+Docs", texto="Página sem dono", prova="docs/mapa.md")
+    DECISAO = dict(tipo="decisao", frente="docs", pergunta="Trocar o nome da página?", sobre="O nome atual confunde.",
+                   recomendacao="Trocar.", se_sim="A página muda de nome.", prova="docs/mapa.md")
+
+    def night(self, items=(), round_id=None, when=None, **extra):
+        return routines.register(self.store, "casa", "Noite", "Feito", when=when, items=list(items), round_id=round_id, **extra)["ultima"]
+
+    def front(self, name="docs"):
+        folder = self.root / "frentes"
+        folder.mkdir(exist_ok=True)
+        (folder / (name + ".json")).write_text(json.dumps(dict(nome="+" + name.capitalize(), cards=[])), encoding="utf-8")
+
+    def lines(self):
+        return (self.root / "rotinas" / "casa.jsonl").read_text(encoding="utf-8").splitlines()
+
+    def test_each_item_goes_to_the_place_of_its_type(self):
+        self.front()
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        run = self.night([self.ACHADO, self.DECISAO, dict(tipo="falha", texto="Um chat não foi lido"), dict(self.ACHADO, frente="geral")])
+        self.assertEqual([item["destino"] for item in run["itens"]], ["docs", "pessoa", "rotinas", "rotinas"])
+        self.assertEqual([item["texto"] for item in routines.items(self.store, "+Docs")], ["Página sem dono"])
+        self.assertEqual([entry["vez"]["decisao"] for entry in routines.week(self.store)["decisoes"]], ["Trocar o nome da página?"])
+
+    def test_answered_item_does_not_come_back(self):
+        self.front()
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        first, second = self.night([self.ACHADO, dict(self.ACHADO, texto="Outra página")])["itens"]
+        with self.assertRaises(ValueError):
+            routines.decide(self.store, "casa", first["id"], "talvez")
+        self.assertEqual(routines.decide(self.store, "casa", first["id"], "aceito", "Virou card")["resposta"], "aceito")
+        routines.decide(self.store, "casa", first["id"], "aceito", "Virou card")
+        routines.decide(self.store, "casa", second["id"], "depois")
+        self.assertEqual(len(self.lines()), 4)  # definição, vez e uma resposta de cada item
+        self.night([self.ACHADO])
+        self.assertNotIn("itens", json.loads(self.lines()[-1]))
+        self.assertEqual([(item["texto"], item["resposta"]) for item in routines.items(self.store, "docs")], [("Outra página", "depois")])
+        self.assertEqual(routines.notice(self.store, "docs"), [])
+
+    def test_same_round_is_recorded_once(self):
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        for _ in range(2):
+            self.night([self.ACHADO, self.ACHADO], "20261225-noite")
+        self.assertEqual((len(self.lines()), len(routines.items(self.store))), (2, 1))
+
+    def test_refused_item_does_not_lose_the_others_and_warns(self):
+        self.front()
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        bad = [dict(self.ACHADO, texto="Sobre Segredo"), dict(self.DECISAO, recomendacao=""), dict(self.DECISAO, pergunta="Sem interrogação"),
+               dict(self.ACHADO, prova=""), dict(tipo="outro"), "solto", dict(self.DECISAO, sobre="x" * 201), dict(self.ACHADO, extra="y")]
+        run = self.night(bad + [self.ACHADO])
+        self.assertEqual((len(run["recusados"]), [item["destino"] for item in run["itens"]]), (8, ["docs", "rotinas"]))
+        self.assertNotIn("Segredo", "".join(self.lines()))
+        self.assertIn("8 itens recusados", routines.notice(self.store, "rotinas")[0])
+
+    def test_two_failures_in_a_row_give_one_warning_and_a_good_run_clears_it(self):
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        fail = lambda day: self.night(when=day, failed=True)
+        fail("2026-12-20 23:30")
+        self.assertEqual([(item["texto"], item["grave"]) for item in routines.items(self.store, "rotinas")], [("Noite falhou: Feito", False)])
+        fail("2026-12-21 23:30"), fail("2026-12-22 23:30")
+        only, = routines.items(self.store, "rotinas")
+        self.assertEqual((only["texto"], only["grave"]), ("Noite falhou 3 vezes seguidas: Feito", True))
+        routines.decide(self.store, "casa", only["id"], "aceito")
+        fail("2026-12-23 23:30")
+        self.assertEqual(routines.items(self.store, "rotinas"), [])
+        self.night(when="2026-12-24 23:30")
+        fail("2026-12-25 08:00")
+        self.assertEqual(len(routines.items(self.store, "rotinas")), 1)
+        self.night(when="2026-12-25 23:30")
+        self.assertEqual(routines.items(self.store, "rotinas"), [])
+
+    def test_risk_warns_once_while_open_and_again_after_answered(self):
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        risk = dict(tipo="falha", texto="Falas perdidas", risco=True)
+        self.night([risk]), self.night([risk])
+        found, = routines.items(self.store, "rotinas")
+        line, = routines.notice(self.store, "rotinas")
+        self.assertTrue(line.startswith("Aviso das rotinas (1"))
+        routines.decide(self.store, "casa", found["id"], "aceito")
+        self.night([risk])
+        self.assertEqual(len(routines.items(self.store, "rotinas")), 1)
+
+    def test_notice_is_short_and_silent_without_news(self):
+        self.front()
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        self.night()
+        self.assertEqual(routines.notice(self.store, "docs"), [])
+        self.night([dict(self.ACHADO, texto="Achado %d; com ponto e vírgula " % n + "x" * 120) for n in range(9)])
+        line, = routines.notice(self.store, "docs")
+        self.assertIn("(9", line)
+        self.assertTrue(line.endswith(" e mais 6"))
+        self.assertLess(len(line), 420)
+
+    def test_person_answers_the_item_on_the_screen(self):
+        self.front()
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        self.night([self.DECISAO])
+        entry, = routines.week(self.store)["decisoes"]
+        routines.define(self.store, "casa", "Noite", situation="encerrada")
+        self.assertEqual(len(routines.week(self.store)["decisoes"]), 1)
+        self.assertEqual(entry["vez"]["item"]["recomendacao"], "Trocar.")
+        editing.handle(server.Board(self.store, dict(machine="casa")), "/api/rotinas", dict(vez=entry["vez"]["id"], resposta="depois"))
+        result = routines.week(self.store)
+        self.assertEqual((result["decisoes"], len(result["para_depois"])), ([], 1))
+
+    def test_old_record_without_items_still_reads(self):
+        folder = self.root / "rotinas"
+        folder.mkdir(exist_ok=True)
+        old = [dict(ts="2026-12-20T10:00:00-03:00", tipo="definicao", rotina="antiga", nome="Antiga", quando="sab", quem="agente", onde="",
+                    situacao="ativa", nota=""),
+               dict(ts="2026-12-20T11:00:00-03:00", tipo="vez", id="vez-0a0a0a0a", rotina="antiga", data="2026-12-20 11:00",
+                    resultado="Algo", pendente="", situacao="rodou", tarefas=[], decisao="Testar?")]
+        (folder / "casa.jsonl").write_text("".join(json.dumps(line) + "\n" for line in old), encoding="utf-8")
+        self.assertEqual((routines.listing(self.store)["rotinas"][0]["ultima"]["itens"], routines.items(self.store)), ([], []))
+        routines.decide(self.store, "casa", "vez-0a0a0a0a", "Sim")
+        self.assertEqual(routines.week(self.store)["decisoes"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
