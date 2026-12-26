@@ -17,7 +17,7 @@ import yabook_pcs as pcs
 import yabook_tasks
 from memory_runtime.core import Vault
 from memory_runtime.file_lock import file_lock
-from memory_runtime.gitstore import apply_and_publish
+from memory_runtime.gitstore import apply_and_publish, publish, reconcile
 from tasks_runtime import precommit_hook
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
@@ -262,6 +262,29 @@ class PcsTest(unittest.TestCase):
         self.assertEqual(self.head(self.home, "docs"), head)
         self.assertEqual(lines, ["Docs: não baixou, porque trocaria arquivo ignorado deste PC: rascunho.md",  # só no registro local
                                  "Docs sem baixar: trocaria um arquivo que o Git ignora neste PC"])
+
+    def test_manual_commit_of_the_memory_is_never_sent(self):
+        self.use("memoria")
+        head = self.news("memoria", name="outra.md")
+        own = self.commit(self.home / "memoria", "nota.md")
+        for _ in range(2):  # a segunda rodada mostra que a primeira não deixou recibo de envio
+            self.assertEqual(self.round(self.home), ["Memória com commit manual à espera de envio"])
+        self.learn(self.home, "R1")
+        self.round(self.home)
+        self.assertEqual(git(self.base / "remoto/memoria.git", "rev-parse", "main"), head)
+        self.assertEqual(self.head(self.home, "memoria"), own)
+
+    def test_automatic_commits_rebuilt_without_network_are_still_sent(self):
+        self.use("memoria")
+        self.learn(self.work, "R1")
+        self.round(self.work)
+        self.learn(self.home, "R2")
+        vault, away = Vault(self.home / "memoria"), (self.base / "remoto").rename(self.base / "fora")
+        self.assertEqual(publish(vault)["status"], "pending_push")
+        away.rename(self.base / "remoto")
+        self.assertEqual(reconcile(vault)["status"], "rebased")  # refeito, mas ainda sem envio
+        self.assertEqual(self.round(self.home), ["Memória: atualizada"])
+        self.assertIn("records/R2.json", git(self.base / "remoto/memoria.git", "ls-tree", "-r", "--name-only", "main"))
 
     # Rodada
     def test_off_by_default_and_only_the_chosen_repositories(self):

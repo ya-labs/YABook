@@ -23,7 +23,7 @@ import scheduler  # noqa: E402
 from memory_runtime import publish_worker  # noqa: E402
 from memory_runtime.core import Vault  # noqa: E402
 from memory_runtime.file_lock import file_lock  # noqa: E402
-from memory_runtime.gitstore import reconcile  # noqa: E402
+from memory_runtime.gitstore import VIEWS_MESSAGE, reconcile  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
 from tasks_runtime import commands, init as task_init, processes, sync_worker  # noqa: E402
 from tasks_runtime.card_docs import _git, _reason, root_of  # noqa: E402
@@ -94,6 +94,21 @@ def tasks(cfg, root, found, say):
             say("Tasks: atualizado")
 
 
+def _manual(git, vault):
+    """Commits da memória à espera de envio que não vieram da gravação automática: enviá-los é decisão da pessoa.
+
+    O recibo não basta: `reconcile` cria um automático para qualquer commit que refaz. Vale a mensagem e os arquivos dele."""
+    receipt = publish_worker.pending(vault) or {}
+    messages = {receipt["message"], VIEWS_MESSAGE} if receipt.get("commit") else set()
+    paths = {Path(path).as_posix() for path in receipt.get("paths", ())}
+    count = 0
+    for line in _ask(git, "log", "--format=%H %s", "@{upstream}..HEAD").splitlines():
+        commit, _, subject = line.partition(" ")
+        files = filter(None, _ask(git, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit).split("\0"))
+        count += subject not in messages or not paths.issuperset(files)
+    return count
+
+
 def memory(cfg, root, found, say):
     vault, git = Vault(root), _git(root)
     if not (vault.root / ".git").exists():
@@ -109,6 +124,9 @@ def memory(cfg, root, found, say):
             if _halted(git, root):
                 found["interrompido"] = 1
                 return
+        if number := _manual(git, vault):
+            found["manual"] = number
+            return
         before = _ask(git, "rev-parse", "HEAD")
         sent = publish_worker._send(vault)
         state = "conflict" if sent["status"] == "conflict" else reconcile(vault)["status"]
@@ -119,8 +137,6 @@ def memory(cfg, root, found, say):
             return
         if state in ("offline", "pending_commit") or sent["status"] not in publish_worker.DONE:
             raise ValueError(sent.get("error") or "sem acesso ao repositório da memória")
-        if _count(git, "@{upstream}..HEAD"):
-            found["revisao"] = 1  # commit feito à mão: o envio dele é da pessoa
         if sent["status"] == "published" or _ask(git, "rev-parse", "HEAD") != before:
             say("Memória: atualizada")
 
@@ -179,6 +195,9 @@ def look(cfg, name, root, found, say):
         return
     if dirty and name == "tasks":
         say("Tasks: gravaria e enviaria %d arquivo(s) alterado(s)" % dirty)
+    if name == "memoria" and (number := _manual(git, Vault(root))):
+        found["manual"] = number
+        return
     if name == "memoria" and publish_worker.pending(Vault(root)):
         say("Memória: enviaria a gravação pendente")
     if news:
