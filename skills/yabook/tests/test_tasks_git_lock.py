@@ -15,7 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import yabook_hook as hook
-from tasks_runtime import capture, commands, sync_worker
+from tasks_runtime import capture, commands, processes, remote, sync_worker
 from tasks_runtime.store import TaskStore, atomic_write, scaffold
 from test_tasks_store import GIT_ENV
 
@@ -91,6 +91,15 @@ class GitLockTest(unittest.TestCase):
                 self.orphan(age)
                 self.assertFalse(commands._clear_stale_lock(self.root))
                 self.assertTrue(self.lock.exists())
+
+    def test_deadline_keeps_the_lock_of_another_git(self):
+        def slow(command, **options):
+            self.lock.touch()  # o commit de outra pessoa começa enquanto o nosso comando demora
+            raise subprocess.TimeoutExpired(command, 5)
+
+        with patch.object(processes, "run", slow), self.assertRaisesRegex(ValueError, "Tempo esgotado"):
+            remote.git(self.root, "fetch", timeout=5)
+        self.assertTrue(self.lock.exists())
 
     def test_unknown_process_list_counts_as_running(self):
         with patch.object(commands.subprocess, "run", side_effect=OSError("indisponível")):
