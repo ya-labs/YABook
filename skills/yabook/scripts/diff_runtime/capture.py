@@ -115,10 +115,10 @@ def _discard(folder):
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def _objects_folder():
-    """Pasta temporária dos objetos do retrato; as que sobraram de comandos que falharam saem depois de um dia.
+def _clean_leftovers():
+    """Apaga os objetos que sobraram de comandos que falharam há mais de um dia.
 
-    Poucas por vez: centenas de uma vez passariam do prazo do hook."""
+    Depois do registro e poucos por vez: centenas de uma vez passariam do prazo do hook."""
     removed = 0
     for old in Path(tempfile.gettempdir()).glob(OBJECTS + "*"):
         try:
@@ -127,7 +127,6 @@ def _objects_folder():
                 removed += 1
         except OSError:
             continue
-    return tempfile.mkdtemp(prefix=OBJECTS)
 
 
 def _objects_env(folder, real, *more):
@@ -180,7 +179,7 @@ def git_snapshot(root, objects=None, known=None, until=None):
             top, *paths = found.stdout.decode().splitlines()
             index, real = (Path(os.path.abspath(Path(root) / line)) for line in paths)  # relativos à pasta da consulta
         if objects is None:
-            objects = created = _objects_folder()
+            objects = created = tempfile.mkdtemp(prefix=OBJECTS)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             temporary = Path(folder) / "index"
             if index.exists():
@@ -210,10 +209,11 @@ def shell_command(cfg, command):
     return bool(command) and options["enabled"] and options["shell"] and not GIT_WORKTREE.search(command)
 
 
-def _write_mark(mark, data):
+def begin(mark, **data):
     """Anota o que este hook começou; a marca que sobra diz ao próximo que ele não concluiu."""
     if mark is None:
         return False
+    data.setdefault("quando", time.time())
     try:
         try:
             mark.write_text(json.dumps(data), encoding="utf-8")
@@ -270,7 +270,7 @@ def before_shell(cfg, root, command, state, event=None, mark=None, pending=()):
         left = state.pop(GIT_SNAPSHOT, None)  # comando que falhou não passa pelo after_shell
         if left and left.get("objetos"):
             _discard(left["objetos"])
-        marked = (Path(root) / ".git").exists() and _write_mark(mark, dict(quando=time.time()))
+        marked = (Path(root) / ".git").exists() and begin(mark)
         snapshot = git_snapshot(root, None, None, until)
         if snapshot:
             # Hook cancelado pode continuar rodando: o retrato que termina com o comando em curso não é o de antes.
@@ -301,8 +301,11 @@ def after_shell(cfg, root, event, state, mark=None, pending=()):
             pass  # em uso por outro programa, ou outro comando já o descartou
         if Path(before["objetos"]).is_dir():
             data = dict(quando=time.time(), retrato=before, raiz=str(root))
-            waiting.append((mark if _write_mark(mark, data) else None, data))
-    return _settle(cfg, event, state, waiting, until)
+            waiting.append((mark if begin(mark, **data) else None, data))
+    recorded = _settle(cfg, event, state, waiting, until)
+    if before:
+        _clean_leftovers()
+    return recorded
 
 
 def _settle(cfg, event, state, waiting, until, after=None):
@@ -317,7 +320,8 @@ def _settle(cfg, event, state, waiting, until, after=None):
                 try:
                     if not after or after["top"] != before["top"]:
                         after = git_snapshot(before["top"], before["objetos"], before, until)
-                    recorded += _record_changes(cfg, data["raiz"], event, state, before, after, until)
+                    recorded += _record_changes(cfg, data["raiz"], event, state, before, after, until,
+                                                data["quando"])
                 except Exception as error:
                     # Demora, trava e retrato recusado passam; outro erro que se repete não pode segurar os seguintes.
                     if not isinstance(error, (SnapshotFailed, subprocess.TimeoutExpired, BlockingIOError)):
@@ -328,7 +332,7 @@ def _settle(cfg, event, state, waiting, until, after=None):
                             done.append(item)
                             error.guardado = False
                         else:
-                            _write_mark(item[0], dict(item[1], pendente=True))
+                            begin(item[0], **dict(item[1], pendente=True))
                     raise
             done.append((mark, data))
         return recorded
@@ -339,7 +343,7 @@ def _settle(cfg, event, state, waiting, until, after=None):
                 finish(mark)
 
 
-def _record_changes(cfg, root, event, state, before, after, until):
+def _record_changes(cfg, root, event, state, before, after, until, since=None):
     if not after or after["tree"] == before["tree"]:
         return 0
     env = _objects_env(before["objetos"], before["reais"], after["objetos"])
@@ -354,7 +358,7 @@ def _record_changes(cfg, root, event, state, before, after, until):
             objects[rel] = old_object
     if not changes:
         return 0
-    current, _ = session(cfg, root, event, state.get("diff_round"))
+    current, options = session(cfg, root, event, state.get("diff_round"))
     # Versão anterior vem da árvore do retrato; arquivo criado não tem.
     previous = [rel for status, rel in changes if status != "A"]
     contents = _contents(before["top"], before["tree"], previous, env, until)
@@ -371,16 +375,26 @@ def _record_changes(cfg, root, event, state, before, after, until):
                 source = Path(folder) / str(number)
                 source.write_bytes(contents[rel])
             pairs.append((Path(before["top"]) / rel, source))
-        return current.record_all(pairs, state.get("diff_round"), origin="shell")
+        recorded = current.record_all(pairs, state.get("diff_round"), origin="shell", since=since)
+    _prune(current, options)
+    return recorded
 
 
 def session(cfg, root, event, round_info=None):
     options = store.settings(cfg)
     current = store.Session(options["base"], root, store.session_key(event), event.get("agent", ""),
                             title=(round_info or {}).get("titulo"))
-    if not current.folder.exists():
-        store.prune(options["base"], options["retention"], keep=current.folder)
+    current.fresh = not current.folder.exists()
     return current, options
+
+
+def _prune(current, options):
+    """Sessões vencidas saem quando uma nova começa, só depois de a cópia estar guardada."""
+    if current.fresh:
+        try:
+            store.prune(options["base"], options["retention"], keep=current.folder)
+        except OSError:
+            pass
 
 
 def new_round(prompt, titles=None):
@@ -407,15 +421,20 @@ def before_edit(cfg, root, event, targets, round_info=None):
     """Guarda a versão de cada alvo antes da primeira edição na sessão e na rodada."""
     if not targets or not store.settings(cfg)["enabled"]:
         return 0
-    current, _ = session(cfg, root, event, round_info)
-    recorded = 0
+    current, options = session(cfg, root, event, round_info)
+    recorded, failure = 0, None
     for target in targets:
-        target = Path(target)
-        if target.is_dir() or is_scratchpad(target):
-            continue
-        source = target if target.exists() else None
-        recorded += current.record(target, source)
-        current.record_round(round_info, target, source)
+        try:  # um alvo que falha não tira a cópia dos outros
+            target = Path(target)
+            if target.is_dir() or is_scratchpad(target):
+                continue
+            source = target if target.exists() else None
+            recorded += current.record_all([(target, source)], round_info)
+        except Exception as error:
+            failure = failure or error
+    if failure:
+        raise failure
+    _prune(current, options)
     return recorded
 
 
@@ -465,9 +484,10 @@ def after_command(cfg, root, event, state):
     )
     if not pairs:
         return 0
-    current, _ = session(cfg, root, event, state.get("diff_round"))
+    current, options = session(cfg, root, event, state.get("diff_round"))
     recorded = 0
     for original, backup, _ in pairs:
         recorded += current.record(original, backup, origin="backup")
         current.record_round(state.get("diff_round"), original, backup, origin="backup")
+    _prune(current, options)
     return recorded

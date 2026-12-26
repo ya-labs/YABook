@@ -747,10 +747,10 @@ def remember_delivery(state, levels):
 PATCH_TARGET = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 
 
-NO_COPY = ("YABook: o retrato do projeto falhou; não há cópia da versão anterior dos arquivos que este comando mudar. "
+NO_COPY = ("YABook: a cópia antes desta ação falhou; a versão anterior dos arquivos que ela mudar não está guardada. "
            "Pode acontecer de novo nesta rodada, sem outro aviso.")
-CANCELLED = ("YABook: o aplicativo cancelou o retrato antes de um comando; não há cópia da versão anterior dos arquivos que ele "
-             "mudou. Pode acontecer de novo nesta rodada, sem outro aviso.")
+CANCELLED = ("YABook: o aplicativo cancelou a cópia antes de uma ação; a versão anterior dos arquivos que ela mudou "
+             "não está guardada. Pode acontecer de novo nesta rodada, sem outro aviso.")
 COPY_WAITS = ("YABook: a versão anterior dos arquivos que este comando mudou está guardada, mas ainda não entrou no "
               "`$yabook diff`; o próximo comando a registra.")
 
@@ -786,13 +786,13 @@ def capture_diff(event, state, root, stage, mark=None, unfinished=(0, ())):
         cfg, command = config(), shell_command(event)
         if event.get("tool_name") in ("apply_patch", "Edit", "Write", "MultiEdit"):
             if stage == "before":
-                if pending:  # antes da edição, que mudaria o que falta registrar
-                    attempt(diff_capture.before_shell, cfg, root, "", state, event, mark, pending)
-                diff_capture.before_edit(cfg, root, event, edit_targets(event.get("tool_input", {}), root),
-                                         state.get("diff_round"))
+                # O alvo é conhecido: copia direto, sem Git. O retrato pendente fica para o próximo comando.
+                diff_capture.begin(mark)
+                attempt(diff_capture.before_edit, cfg, root, event, edit_targets(event.get("tool_input", {}), root),
+                        state.get("diff_round"))
         elif stage == "before":
-            attempt(diff_capture.before_command, cfg, root, command, state, warn=False)
             attempt(diff_capture.before_shell, cfg, root, command, state, event, mark, pending)
+            attempt(diff_capture.before_command, cfg, root, command, state, warn=False)
         else:  # backup do comando de edição primeiro; o retrato do Git cobre o que sobrar
             attempt(diff_capture.after_command, cfg, root, event, state, warn=False)
             attempt(diff_capture.after_shell, cfg, root, event, state, mark, pending)
@@ -1779,17 +1779,18 @@ def run(event):
         return result
     if event_name == "PreToolUse":
         state["pretool_seen"] = True
+        mark = diff_mark(event)  # a cópia e o estado que aponta para ela vêm antes do resto, que pode demorar (#998)
+        missing = capture_diff(event, state, root, "before", mark, diff_capture.abandoned(mark, "before"))
+        if session.save(state):  # sem gravar o estado, o retrato se perde: a marca fica e o próximo hook avisa
+            diff_capture.finish(mark)
         if event.get("tool_name") != "Read":  # a leitura só é registrada depois (hooks.json)
             track_tool(event, state)
-        mark = diff_mark(event)
-        missing = capture_diff(event, state, root, "before", mark, diff_capture.abandoned(mark, "before"))
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
                 tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""))
             track_turn_command(shell_command(event), state)
-        if session.save(state):  # sem gravar o estado, o retrato se perde: a marca fica e o próximo hook avisa
-            diff_capture.finish(mark)
+        session.save(state)
         # O agente só recebe texto antes da ferramenta quando ficou sem a cópia (#841, #998).
         return context(event_name, missing) if missing else {}
     if event_name == "PostToolUse":

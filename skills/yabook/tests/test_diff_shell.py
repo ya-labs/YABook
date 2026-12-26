@@ -227,7 +227,7 @@ class RetratoLentoTest(ProjetoTest):
                 os.utime(folder, (time.time() - 90000,) * 2)
             left = []
             for _ in range(2):
-                Path(capture._objects_folder()).rmdir()
+                capture._clean_leftovers()
                 left.append(len(list(Path(self.tmp.name).glob(capture.OBJECTS + "*"))))
         self.assertEqual(left, [3, 0])
 
@@ -272,10 +272,56 @@ class RetratoLentoTest(ProjetoTest):
         self.write("tres\n")
         self.assertEqual((self.tool("PostToolUse", "ls"), self.previous(), self.marks()), ("", "um\n", []))
 
-    def test_failed_record_is_done_before_an_edit_and_before_a_branch_change(self):
+    def test_edit_copies_without_git_and_the_late_record_brings_the_older_version(self):
         self.fail_after()
-        self.assertEqual(self.tool("PreToolUse", tool="Edit", file_path=str(self.repo / "a.txt")), "")
-        self.assertEqual((self.previous(), self.marks()), ("um\n", []))
+        with patch.object(capture, "_git", side_effect=AssertionError("abriu o Git")):
+            self.assertEqual(self.tool("PreToolUse", tool="Edit", file_path=str(self.repo / "a.txt")), "")
+        self.assertEqual((self.previous(), len(self.marks())), ("dois\n", 1))
+        self.write("tres\n")
+        self.tool("PreToolUse", "ls")
+        self.assertEqual((self.previous(), len(self.sessions()[0][1]["arquivos"])), ("um\n", 1))
+
+    def test_edit_that_cannot_copy_warns_and_keeps_the_other_targets(self):
+        original = store.Session.record_all
+
+        def refuse(session, pairs, *args, **options):
+            if Path(pairs[0][0]).name == "a.txt":
+                raise PermissionError("em uso")
+            return original(session, pairs, *args, **options)
+        targets = "*** Update File: a.txt\n*** Update File: b.txt\n"
+        with patch.object(store.Session, "record_all", refuse):
+            self.assertEqual(self.tool("PreToolUse", tool="apply_patch", input=targets), hook.NO_COPY)
+        self.assertEqual((self.previous("b.txt"), len(self.stats("erro")), self.marks()), ("apagar\n", 1, []))
+
+    def test_cancelled_edit_copy_is_noticed(self):
+        with patch.object(capture, "before_edit", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.tool("PreToolUse", tool="Edit", file_path=str(self.repo / "a.txt"))
+        self.assertEqual(self.tool("PostToolUse", tool="Edit", file_path=str(self.repo / "a.txt")), hook.CANCELLED)
+
+    def test_copy_comes_before_the_slow_part_of_the_hook(self):
+        for part in ("track_tool", "tasks_marks"):
+            with patch.object(hook, part, side_effect=SystemExit), self.assertRaises(SystemExit):
+                self.tool("PreToolUse")  # cancelado na parte lenta
+            self.write(part)
+            self.assertEqual((self.tool("PostToolUse"), self.marks()), ("", []))
+        self.assertEqual(self.previous(), "um\n")
+
+    def test_hook_killed_by_the_app_in_the_middle_is_reported(self):
+        """O hook de verdade, em outro processo, com o Git atrasado, encerrado como o aplicativo faz."""
+        self.write("dois\n"); self.slow(30)
+        event = dict(self.event, hook_event_name="PreToolUse", tool_name="Bash", tool_use_id="t0",
+                     tool_input=dict(command="python3 gerar.py"))
+        script = Path(hook.__file__).with_name("hook_entrada.py")
+        with subprocess.Popen([sys.executable, str(script)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as process:
+            process.stdin.write(json.dumps(event).encode()); process.stdin.close()
+            limit = time.monotonic() + 30
+            while not self.marks() and time.monotonic() < limit:
+                time.sleep(0.02)
+            process.kill()
+        self.assertEqual(self.tool("PostToolUse"), hook.CANCELLED)
+        self.assertEqual((len(self.stats("cancelado")), self.sessions()), (1, []))
+
+    def test_failed_record_is_done_before_a_branch_change(self):
         self.assertEqual(self.tool("PreToolUse", "python3 outro.py"), "")
         self.write("mudou\n", "b.txt")
         with patch.object(capture, "_record_changes", side_effect=subprocess.TimeoutExpired("git", 1)):

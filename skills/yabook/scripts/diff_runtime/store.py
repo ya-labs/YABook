@@ -147,14 +147,16 @@ class Session:
                 self._write(data)
         return added
 
-    def record_all(self, pairs, round_info=None, origin="copia"):
-        """Vários arquivos de uma vez, na sessão e na rodada, com uma gravação só; devolve quantos entraram na sessão."""
+    def record_all(self, pairs, round_info=None, origin="copia", since=None):
+        """Vários arquivos de uma vez, na sessão e na rodada, com uma gravação só; devolve quantos entraram na sessão.
+
+        `since`: momento da versão em `pairs`; registrada com atraso, ela toma o lugar da cópia tirada depois."""
         with self.lock():
             data = self.manifest()
             added = in_round = 0
             for target, source in pairs:
-                added += self._add(data, target, source, origin)
-                in_round += self._add_round(data, round_info, target, source, origin)
+                added += self._add(data, target, source, origin, since)
+                in_round += self._add_round(data, round_info, target, source, origin, since)
             if added or in_round:
                 self._write(data)
         return added
@@ -163,9 +165,18 @@ class Session:
         data["atualizada"] = now_iso()
         write_manifest(self.folder, data)
 
-    def _add(self, data, target, source, origin):
+    @staticmethod
+    def _kept(items, rel, since):
+        """O arquivo já tem a versão mais antiga; uma cópia posterior a `since` sai para dar lugar a ela."""
+        item = next((item for item in items if item["caminho"] == rel), None)
+        if item and since and item.get("instante", 0) > since:
+            items.remove(item)
+            return False
+        return bool(item)
+
+    def _add(self, data, target, source, origin, since=None):
         rel = relative(target, self.root)
-        if any(item["caminho"] == rel for item in data["arquivos"]):
+        if self._kept(data["arquivos"], rel, since):
             return False
         before = "antes/" + copy_name(rel)
         destination = self.folder / before
@@ -174,10 +185,10 @@ class Session:
         if not new:
             shutil.copy2(source, destination)
         data["arquivos"].append(dict(caminho=rel, antes=None if new else before, novo=new, origem=origin,
-                                     capturado=now_iso()))
+                                     capturado=now_iso(since), instante=since or time.time()))
         return True
 
-    def _add_round(self, data, round_info, target, source, origin):
+    def _add_round(self, data, round_info, target, source, origin, since=None):
         if not round_info or not round_info.get("chave"):
             return False
         rel = relative(target, self.root)
@@ -186,7 +197,7 @@ class Session:
             rounds.append(dict(numero=len(rounds) + 1, chave=round_info["chave"], inicio=now_iso(),
                                pedido=round_info.get("pedido", ""), arquivos=[]))
         current = rounds[-1]
-        if any(item["caminho"] == rel for item in current["arquivos"]):
+        if self._kept(current["arquivos"], rel, since):
             return False
         before = "rodadas/%d/antes/%s" % (current["numero"], copy_name(rel))
         new = source is None or not Path(source).exists()
@@ -195,7 +206,7 @@ class Session:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
         current["arquivos"].append(dict(caminho=rel, antes=None if new else before, novo=new, origem=origin,
-                                        capturado=now_iso()))
+                                        capturado=now_iso(since), instante=since or time.time()))
         return True
 
 

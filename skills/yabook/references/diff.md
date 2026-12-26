@@ -16,12 +16,12 @@ mensagem sem edição não cria rodada):
 - outro comando de shell em repositório Git: retrato do worktree antes e depois
   (índice temporário, sem tocar no índice real nem no stash); `switch`,
   `checkout`, `pull`, `merge`, `reset`, `stash` e afins ficam de fora;
-  `diff.shell: false` desliga. Fora do Git, só os casos acima.
+  `diff.shell: false` desliga. Fora do Git, só os casos acima: um script que muda arquivo ali não gera cópia nem aviso.
 
 Se o retrato falha (Git acima de 25 s ou com erro, ou hook cancelado pelo aplicativo), o
 comando roda sem cópia: o agente recebe um aviso por rodada e o `hook-stats.jsonl`
 registra o evento `diff`. Se só o registro depois do comando falha, a versão
-anterior fica guardada por até um dia e entra no próximo comando ou edição.
+anterior fica guardada por até um dia e entra no próximo comando.
 
 Arquivos do scratchpad temporário do Claude ficam fora da captura.
 
