@@ -47,8 +47,46 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("if: github.ref == 'refs/heads/main'\n", publish)
         self.assertNotRegex(publish, r"always\(|failure\(|cancelled\(")  # qualquer uma publicaria com a suíte vermelha
 
-    def test_plugin_validation_blocks_the_pull_request(self):
-        self.assertNotIn("continue-on-error", job(workflow("testes.yml"), "plugin"))
+    def test_pull_request_to_dev_runs_the_whole_suite_under_the_required_names(self):
+        text = workflow("suite-do-pr.yml")
+        self.assertIn("branches: [dev]\n", text)
+        block = job(text, "suite")
+        self.assertIn("name: Suíte do PR\n", block)
+        self.assertIn("uses: ./.github/workflows/suite.yml", block)
+        self.assertNotRegex(text, r"(?m)^\s*(?:if|paths(?:-ignore)?|continue-on-error):")  # pulado contaria como aprovado
+        suite = job(workflow("suite.yml"), "suite")
+        self.assertIn("name: Suíte · Python ${{ matrix.python }}\n", suite)
+        self.assertIn('"3.10", "3.x"]', suite)
+
+    def test_pull_request_bills_a_single_job(self):
+        # O GitHub cobra cada job arredondado ao minuto; o filtro e a validação do plugin ficam no job exigido (#992).
+        text = workflow("testes.yml")
+        self.assertEqual(re.findall(r"(?m)^  (\w+):\n", text.split("\njobs:\n")[1]), ["rapidas"])
+        required = job(text, "rapidas")
+        self.assertIn("claude plugin validate . --strict", required)
+        self.assertNotIn("continue-on-error", required)
+        self.assertIn("statuses: write", text)
+
+    @unittest.skipUnless(shutil.which("bash"), "precisa de bash")
+    def test_plugin_status_reports_the_validation_on_the_pull_request_commit(self):
+        # Status, e não check run: um segundo run no mesmo commit não deixa o PR barrado (#992).
+        block = workflow("testes.yml").split("- name: Validação do plugin")[1].split("run: |\n")[1]
+        script = "\n".join(line[10:] for line in block.splitlines())
+        fake = 'gh() { printf "%s\\n" "$@" > "$SAIDA"; }\n'
+        for codigo, resultado, code, conclusion in (("true", "success", 0, "success"),
+                                                    ("true", "failure", 1, "failure"),
+                                                    ("true", "skipped", 1, "failure"),
+                                                    ("false", "", 0, "success")):
+            with self.subTest(codigo=codigo, resultado=resultado), tempfile.TemporaryDirectory() as folder:
+                out, summary = Path(folder, "gh.txt"), Path(folder, "resumo.md")
+                env = dict(os.environ, GITHUB_REPOSITORY="o/r", SHA="abc123", CODIGO=codigo, RESULTADO=resultado,
+                           EXECUCAO="http://x/1", SAIDA=str(out), GITHUB_STEP_SUMMARY=str(summary))
+                result = subprocess.run(["bash", "-e", "-s"], input=(fake + script).encode(), capture_output=True,
+                                        env=env)
+                self.assertEqual(result.returncode, code, result.stderr)
+                sent = out.read_text(encoding="utf-8").splitlines()
+                for item in ("repos/o/r/statuses/abc123", "context=Validação do plugin", "state=" + conclusion):
+                    self.assertIn(item, sent)
 
     def test_publication_reads_the_feature_label(self):
         publish = job(workflow("release-plugin.yml"), "publicar")
@@ -61,6 +99,13 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn(item, text)
         self.assertNotIn("continue-on-error", text)
         self.assertNotRegex(text, r"(?m)^\s*concurrency:")  # um merge não cancela a suíte do anterior
+
+    def test_schedule_runs_one_python_and_skips_an_unchanged_dev(self):
+        text = workflow("suite.yml")
+        suite = job(text, "suite")
+        self.assertIn("""github.event_name == 'schedule' && '["3.10"]' || '["3.10", "3.x"]'""", suite)
+        self.assertIn("event=schedule&status=success", suite)
+        self.assertIn("actions: read", job(workflow("release-plugin.yml"), "suite"))  # a chamada não recebe mais
 
     @unittest.skipUnless(shutil.which("bash"), "precisa de bash")
     def test_warning_mentions_the_person_in_the_merged_pull_request(self):

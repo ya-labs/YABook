@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -15,9 +16,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_docs
 import yabook_tasks
-from tasks_runtime import doc_links, doc_transfer, subjects
+from tasks_runtime import card_docs, doc_links, doc_transfer, subjects
 from tasks_runtime.commands import Tasks
-from tasks_runtime.store import TaskStore, scaffold
+from tasks_runtime.store import TaskStore, data_lock, scaffold
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 20 + b"IEND\xaeB`\x82"
 FAKE_KEY = "ghp_" + "a1B2" * 9  # montada aqui para o repositório não ter nada com cara de chave
@@ -105,6 +106,14 @@ class CardDocumentTest(unittest.TestCase):
         result = doc_links.check(self.tasks, self.docs, correct)
         return result["completar"], result["para_ver"]
 
+    def publish(self):
+        """Commit e push do Docs, com o remoto criado na primeira vez."""
+        self.commit()
+        if not (remote := self.home / "remoto.git").exists():
+            subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+            self.git("remote", "add", "origin", remote.as_posix())
+        self.git("push", "-q", "-u", "origin", "main")
+
     def attach(self, name, raw, local=False, card=None):
         raw = raw.encode() if isinstance(raw, str) else raw
         upload = dict(nome=name, local=local, base64=base64.b64encode(raw).decode())
@@ -140,6 +149,22 @@ class CardDocumentTest(unittest.TestCase):
         doc_links.disconnect(self.tasks, self.docs, self.card, "docs/plano.md")
         doc_links.disconnect(self.tasks, self.docs, self.card, "docs/plano.md#a-ordem")
         self.assertEqual((self.read("docs/plano.md"), self.links()), (PLAN, []))
+
+    def test_disconnecting_on_one_computer_is_not_undone_on_the_other(self):
+        self.connect()
+        self.connect("docs/plano.md")
+        other = self.home / "outro"
+        shutil.copytree(self.docs, other)  # o outro computador ainda tem a página com as marcas
+        doc_links.disconnect(self.tasks, self.docs, self.card, "docs/plano.md#a-ordem")
+        result = doc_links.check(self.tasks, other, True)
+        self.assertEqual(self.links(), [dict(pagina="docs/plano.md")])
+        self.assertEqual((other / "docs/plano.md").read_bytes(), (self.docs / "docs/plano.md").read_bytes())
+        self.assertIn("desligado", result["completar"][0])
+        self.assertEqual(doc_links.check(self.tasks, other)["completar"], [])
+        self.connect()  # ligar de novo volta a valer nas duas
+        doc_links.check(self.tasks, other, True)
+        self.assertEqual((len(self.links()), self.check()), (2, ([], [])))
+        self.assertIn("## A ordem\n\n> Card @1", (other / "docs/plano.md").read_text(encoding="utf-8"))
 
     def test_page_shapes_keep_their_text(self):
         for name, text in {"docs/a.md": "---\ntipo: x\n---\nSem título.\n", "docs/b.md": "# T\r\nColado.\r\n",
@@ -251,7 +276,7 @@ class CardDocumentTest(unittest.TestCase):
         self.assertEqual(len(self.copy()["ja_no_docs"]), 5)  # repetir não copia de novo
 
         self.assertEqual(self.withdraw()["retirar"], [])  # ainda sem commit
-        self.commit()
+        self.publish()
         with self.assertRaises(ValueError):
             self.withdraw(apply=True)
         result = self.withdraw(apply=True, approval_hash=self.withdraw()["approval_hash"])
@@ -262,12 +287,66 @@ class CardDocumentTest(unittest.TestCase):
         self.attach("nota.md", "# Nota\n")
         self.copy()
         self.commit()
+        self.assertEqual(self.withdraw()["retirar"], [])  # sem remoto, a cópia só existe nesta máquina
         remote = self.home / "remoto.git"
         subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
         self.git("remote", "add", "origin", remote.as_posix())
         self.assertIn("push", self.withdraw()["ficam"][0]["motivo"])
         self.git("push", "-q", "-u", "origin", "main")
         self.assertEqual(len(self.withdraw()["retirar"]), 1)
+        remote.rename(self.home / "fora")  # o que esta máquina lembra do remoto não basta
+        self.assertIn("remoto", self.withdraw()["ficam"][0]["motivo"])
+        (self.home / "fora").rename(remote)
+        self.git("branch", "outra")
+        self.git("branch", "-u", "outra")  # acompanhar outra branch daqui não é ter enviado
+        self.assertEqual(self.withdraw()["retirar"], [])
+
+    def test_withdraw_reaches_the_remote_without_holding_the_tasks_lock(self):
+        self.attach("nota.md", "# Nota\n")
+        self.copy()
+        self.publish()
+        original, free = card_docs._git, []
+
+        def git(root):
+            run = original(root)
+
+            def other():  # outra linha de execução: a trava pode ser pedida de novo por quem já a tem
+                try:
+                    with data_lock(self.tasks.store.root, timeout=0.2):
+                        free.append(True)
+                except BlockingIOError:
+                    free.append(False)
+
+            def call(*args):
+                if args[0] == "fetch":
+                    thread = threading.Thread(target=other)
+                    thread.start()
+                    thread.join()
+                return run(*args)
+            return call
+
+        with patch.object(card_docs, "_git", git):
+            self.assertEqual(len(self.withdraw()["retirar"]), 1)
+        self.assertEqual(free, [True])
+
+    def test_withdraw_approval_is_only_for_the_copy_that_was_seen(self):
+        self.attach("nota.md", "# Nota\n\nUma linha.\n")
+        self.copy()
+        self.publish()
+        approved = self.withdraw()["approval_hash"]
+        page = next((self.docs / "docs/registros").glob("*nota.md"))
+        page.write_text(page.read_text(encoding="utf-8") + "\nTexto novo.\n", encoding="utf-8")
+        self.publish()
+        with self.assertRaisesRegex(ValueError, "a lista mudou"):
+            self.withdraw(apply=True, approval_hash=approved)
+        page.write_text("# Nota\n", encoding="utf-8")
+        self.publish()
+        released = self.withdraw()["ficam"][0]["chave"]
+        self.assertEqual(len(self.withdraw(seen=[released])["retirar"]), 1)
+        page.write_text("# Outra\n", encoding="utf-8")
+        self.publish()
+        self.assertEqual(self.withdraw(seen=[released])["retirar"], [])  # liberar uma versão não libera a seguinte
+        self.assertEqual(self.attachments(), ["nota.md"])
 
     def test_text_written_by_another_chat_during_the_copy_stays(self):
         docs = doc_links._open(self.docs)
@@ -287,23 +366,24 @@ class CardDocumentTest(unittest.TestCase):
         self.assertEqual(self.read("docs/plano.md").count("Ligar as páginas"), 1)
 
     def test_damaged_copy_keeps_the_attachment(self):
-        key = self.attach("nota.md", "# Nota\n\nUma linha.\n")
+        self.attach("nota.md", "# Nota\n\nUma linha.\n")
         self.attach("Carta.docx", docx("Bom dia"))
         self.copy()
         for path in (self.docs / "docs").rglob("*nota.md"):
             path.write_text("# Nota\n", encoding="utf-8")
         for path in (self.docs / "docs").rglob("*.docx"):
             path.write_bytes(path.read_bytes()[:40])
-        self.commit()
+        self.publish()
         result = self.withdraw()
         self.assertEqual(result["retirar"], [])
         self.assertEqual(sorted("não abre" in row["motivo"] for row in result["ficam"]), [False, True])
-        self.assertEqual([row["nome"] for row in self.withdraw(seen=[key[:12]])["retirar"]], ["nota.md"])
+        key = next(row["chave"] for row in result["ficam"] if row["nome"] == "nota.md")
+        self.assertEqual([row["nome"] for row in self.withdraw(seen=[key])["retirar"]], ["nota.md"])
 
     def test_copy_deleted_from_the_docs_keeps_the_attachment(self):
         self.attach("nota.md", "# Nota\n")
         self.copy()
-        self.commit()
+        self.publish()
         next((self.docs / "docs/registros").glob("*nota.md")).unlink()  # apagada aqui; a versão enviada ainda existe
         result = self.withdraw()
         self.assertEqual(result["retirar"], [])
@@ -349,6 +429,52 @@ class CardDocumentTest(unittest.TestCase):
             with self.subTest(key[:5]):
                 self.assertEqual(doc_transfer.secret("a.md", key.encode()), ("tem token ou chave na linha 1", True))
 
+    def test_common_password_shapes_are_noticed(self):
+        sure = ["npm_" + "a1B2" * 6, "hf_" + "a1B2" * 6, "sk_" + "live_" + "a1B2" * 4, "glpat-" + "a1B2" * 4, "AIza" + "a1B2" * 8]
+        doubt = ["senha: abacaxi", "senha é abacaxi", "senha abacaxi", "login ana / senha abacaxi", "password=abacaxi", "PIN: 4821",
+                 "Senha\n\nabacaxi", "senha (abacaxi)", "usa abacaxi77 como senha", "código de acesso: 9931", "a senha agora virou abacaxi",
+                 "| Nome | PIN |\n|---|---|\n| ana | 4821 |", "mysql -uroot -pabacaxi9", "curl -u ana:abacaxi http://servidor",
+                 "https://ana:abacaxi@servidor/x", "https://:abacaxi@servidor", "postgres://ana:aba/caxi@servidor/x", "aB3" * 14]
+        for text in sure + doubt:
+            with self.subTest(text[:12]):
+                reason, certain = doc_transfer.secret("a.md", ("# Nota\n\n" + text).encode())
+                self.assertRegex(reason or "", "token ou chave na linha 3" if text in sure else "senha ou token na linha [35]")
+                self.assertEqual(certain, text in sure)
+                self.assertNotIn("abacaxi", reason)
+                self.assertIsNotNone(doc_transfer.secret("a.docx", docx(*text.split("\n")))[0])
+
+    def test_links_and_notes_of_office_files_are_searched(self):
+        def package(kind, name, raw):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as parts:
+                parts.writestr({"docx": "word/document.xml", "odt": "content.xml"}[kind], "<d><p>Bom dia</p></d>")
+                parts.writestr(name, raw)
+            return doc_transfer.secret("a." + kind, out.getvalue())
+        address = "https://ana:abacaxi@servidor/x"
+        for kind, name, raw in (("docx", "word/_rels/document.xml.rels", '<R Target="%s"/>' % address),
+                                ("docx", "word/_rels/footnotes.xml.rels", "<R Target='%s'/>" % address),
+                                ("docx", "word/comments.xml", "<w:comment><w:p>senha: abacaxi</w:p></w:comment>"),
+                                ("docx", "word/footnotes.xml", "<w:p>senha: abacaxi</w:p>"), ("docx", "word/footer1.xml", "<w:p>senha: abacaxi</w:p>"),
+                                ("docx", "word/header1.xml", '<pic descr="senha: abacaxi"/>'),
+                                ("odt", "styles.xml", '<text:a xlink:href="%s">site</text:a>' % address),
+                                ("odt", "meta.xml", "<office:annotation><text:p>senha: abacaxi</text:p></office:annotation>")):
+            with self.subTest(name + raw[:12]):
+                self.assertIn("parece ter senha", package(kind, name, raw)[0] or "")
+        self.assertEqual(package("odt", "styles.xml", '<text:a xlink:href="https://exemplo.com/guia">guia</text:a>'), (None, False))
+
+    def test_pdf_is_never_called_clean(self):
+        with patch.object(doc_transfer, "_pdf_text", return_value="Como usar a tela"):
+            self.assertIn("não conferido, abra o arquivo", doc_transfer.secret("a.pdf", pdf("Como usar a tela"))[0] or "")
+
+    def test_registered_term_waits_for_the_person(self):
+        self.attach("Nota.docx", docx("Reunião do projeto-lua"))
+        self.attach("Outra.docx", docx("Reunião comum"))
+        self.store.terms = ["projeto-lua"]
+        result = doc_transfer.copy(self.tasks, self.docs, [self.card])
+        self.assertEqual([row["nome"] for row in result["copiar"]], ["Outra.docx"])
+        self.assertIn("termo confidencial", result["precisam_de_voce"][0]["motivo"])
+        self.assertNotIn("projeto-lua", json.dumps(result))
+
     def test_doubt_waits_for_the_person(self):
         doubts = {"a.md": "Senha do banco: abacaxi", "b.md": "| Usuário | Senha |\n|---|---|\n| ana | abacaxi |",
                   "c.csv": "nome,senha\nana,abacaxi", "d.docx": docx("Senha", "abacaxi"), "e.docx": docx("Bom dia", image=True),
@@ -385,7 +511,7 @@ class CardDocumentTest(unittest.TestCase):
     def test_attachment_with_general_document_stays(self):
         key = self.attach("interno.md", "# Interno\n\nTexto.\n", local=True)
         self.copy(confidential=True)
-        self.commit()
+        self.publish()
         self.assertEqual(len(self.withdraw()["retirar"]), 1)
         task = self.store.get(self.card)
         document = dict(anexo=key)

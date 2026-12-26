@@ -97,7 +97,7 @@ class SeparatedPluginsTest(unittest.TestCase):
         self.assertEqual(seen["tasks_runtime/agents.py"], "base")
         self.assertEqual(seen["tasks_runtime/server.py"], "tasks")
         self.assertEqual([name for name, part in seen.items() if part == "base" and name.startswith("memory_runtime/")
-                          and name.rsplit("/", 1)[1] not in ("__init__.py", "file_lock.py", "padroes.py")], [])
+                          and name.rsplit("/", 1)[1] not in ("__init__.py", "file_lock.py", "padroes.py", "secrets_filter.py")], [])
 
     def test_no_module_breaks_on_load_without_another_part(self):
         # a montagem do setUpClass já recusaria um import assim no código atual; aqui, a prova de que ela enxerga
