@@ -286,7 +286,10 @@ def _notices(state, results, now):
     for name, found in results.items():
         for problem, number in found.items():
             key = name + ":" + problem
-            since = state["desde"][key] = old.get(key) or now.isoformat(timespec="seconds")
+            since = old.get(key)
+            if not since or moment(since) > now:  # data futura, de um relógio adiantado, esconderia o aviso até lá
+                since = now.isoformat(timespec="seconds")
+            state["desde"][key] = since
             if now - moment(since) >= WAIT.get(problem, timedelta()):
                 notices.append(dict(repositorio=name, codigo=problem, desde=since, quantidade=number))
     return notices
@@ -348,6 +351,8 @@ def round_once(config, only_look=False, now=None):
         notices = _notices(state, results, now)
         if not any(results.values()):
             state["em_dia"] = now.isoformat(timespec="seconds")
+        elif state.get("em_dia") and moment(state["em_dia"]) > now:
+            state["em_dia"] = None
         atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
         data = cfg.get("tasks") or {}
         if data.get("root"):

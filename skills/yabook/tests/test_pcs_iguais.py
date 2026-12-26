@@ -416,6 +416,20 @@ class PcsTest(unittest.TestCase):
         self.assertNotEqual(path.read_bytes(), first)
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["agentes"], dict(vivo=True))  # parte de outro programa
 
+    def test_clock_ahead_does_not_hide_the_situation(self):
+        self.use("tasks")
+        path = self.home / "tasks/situacao/casa.json"
+        self.round(self.home, minutes=600)  # relógio adiantado 10 horas
+        self.assertEqual(pcs.situation(self.home / "tasks", self.now)[1:],
+                         ["Casa com horário adiantado: confira o relógio dos PCs"])
+        self.assertEqual(pcs.situation(self.home / "tasks", self.now + timedelta(minutes=598))[1:], [])  # diferença comum
+        self.round(self.home)
+        written = json.loads(path.read_text(encoding="utf-8"))["sincronizacao"]
+        self.assertEqual({written["em"], written["em_dia"]}, {self.now.isoformat(timespec="seconds")})
+        state = dict(desde={"docs:parado": (self.now + timedelta(hours=10)).isoformat()})
+        pcs._notices(state, dict(docs=dict(parado=1)), self.now)
+        self.assertEqual(state["desde"], {"docs:parado": self.now.isoformat(timespec="seconds")})
+
     def test_old_situation_becomes_a_warning(self):
         self.use("tasks")
         now = datetime(2026, 12, 26, 10, 39).astimezone()

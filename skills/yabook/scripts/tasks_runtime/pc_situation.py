@@ -10,6 +10,7 @@ from .working import duration
 
 NAMES = dict(tasks="Tasks", memoria="Memória", docs="Docs")
 EVERY, STALE = timedelta(minutes=30), timedelta(minutes=45)
+AHEAD = timedelta(minutes=5)  # diferença comum entre os relógios de dois PCs
 LOCK_WAIT = 60
 
 
@@ -46,9 +47,12 @@ def publish(store, machine, notices, complete, now):
             content = json.loads(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
             content = {}
-        old = content.get("sincronizacao") or {}
-        if old.get("avisos") == notices and now - moment(old["em"]) < EVERY:
-            return False
+        try:
+            old = content["sincronizacao"]  # data futura, de um relógio que estava adiantado, conta como vencida
+            if old["avisos"] == notices and timedelta(0) <= now - moment(old["em"]) < EVERY:
+                return False
+        except (KeyError, TypeError, ValueError):
+            pass
         content["sincronizacao"] = dict(em=now.isoformat(timespec="seconds"), em_dia=complete, avisos=notices)
         text = json.dumps(content, ensure_ascii=False, indent=2) + "\n"
         if find_terms(path.name + "\n" + text, store.terms):
@@ -79,4 +83,6 @@ def lines(root, now=None):
             continue  # arquivo de outro programa ou de outra versão
         if now - last > STALE:
             silent.append("%s sem notícia %s" % (name, duration(_minutes(last, now))))
+        elif last - now > AHEAD:
+            silent.append("%s com horário adiantado: confira o relógio dos PCs" % name)
     return [" · ".join(parts) or "Nenhum PC gravou a situação ainda", *silent]
