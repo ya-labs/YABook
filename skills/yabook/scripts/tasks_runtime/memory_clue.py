@@ -12,7 +12,7 @@ from . import fmt
 from .store import FRESH_NS, atomic_write
 
 INDEX = "memorias-na-pista.json"
-VERSION = 1
+VERSION = 2
 DOCUMENTS = 3  # nomes por tarefa; o resto vira contagem
 NAME_CHARS = 160
 TITLE_CHARS = 80
@@ -22,14 +22,43 @@ PAGE = re.compile(r"(YABook-docs-[\w.-]+)[/\\](?:blob/[^/\s]+/)?([^\s()\[\]<>\"'
                   r"(?:\?[^\s#()]*)?(#[^\s()\[\]<>\"'`|*,;]+)?")
 
 
-def documents(data, body):
-    """Páginas do Docs citadas no card, com a seção, e nomes dos anexos que ainda estão nele."""
+UNCHECKED = " (não conferido)"
+
+
+def pages(data, body):
+    """(repositório, página com a seção) de cada página do Docs citada no texto do card."""
     links = [item["url"] if isinstance(item, dict) else item for item in data.get("links", [])]
     notes = [note["texto"] for note in data.get("anotacoes", [])]
     text = "\n".join([*links, data.get("descricao", ""), data.get("proximo_passo", ""), *notes, body])
-    pages = [unquote("%s/%s%s" % (repo, path.replace("\\", "/"), (section or "").rstrip(".:")))
-             for repo, path, section in PAGE.findall(text)]
-    return list(dict.fromkeys([*pages, *(item["nome"] for item in data.get("anexos", []))]))
+    return list(dict.fromkeys((repo, unquote(path.replace("\\", "/") + (section or "").rstrip(".:")))
+                              for repo, path, section in PAGE.findall(text)))
+
+
+def _docs(cfg):
+    """Pasta do Docs desta máquina, ou None quando ela não é conhecida."""
+    try:
+        from .front_plan import docs_root  # só o card com página paga este import
+        root = docs_root((cfg or {}).get("plano") or {})
+    except (ImportError, OSError, ValueError):
+        return None
+    return next((path for path in (root, *root.parents) if (path / ".git").exists()), root)
+
+
+def _documents(card, cfg):
+    """O card com os nomes que vão para a pista: página que sumiu sai, e a que não dá para conferir vai marcada."""
+    root = _docs(cfg) if card["ligadas"] or card["citadas"] else None
+    home, path = root.name if root else "", lambda page: page.partition("#")[0]
+    cited = {path(page) for repo, page in card["citadas"] if repo == (home or repo)}
+    found, unchecked = [], []
+    for repo, page in [*((home, page) for page in card["ligadas"] if path(page) not in cited), *card["citadas"]]:
+        name = "/".join(filter(None, (repo, page)))
+        if not root or repo != home:
+            unchecked.append(name)
+        elif not (root / path(page)).is_file():
+            continue
+        found.append(name)
+    found = list(dict.fromkeys([*found, *card["anexos"]]))
+    return dict(card, documentos=found[:DOCUMENTS], outros=max(0, len(found) - DOCUMENTS), nao_conferidos=unchecked)
 
 
 def _card(raw):
@@ -39,10 +68,10 @@ def _card(raw):
     linked = sorted(set(data.get("memorias_proposito", [])) & set(data.get("memorias", [])))
     if not linked:
         return None
-    found = documents(data, body)
     return dict(id=data["id"], numero=data.get("numero"), titulo=data["titulo"], coluna=data.get("coluna"),
-                atualizada=data.get("atualizada") or "", memorias=linked, documentos=found[:DOCUMENTS],
-                outros=max(0, len(found) - DOCUMENTS))
+                atualizada=data.get("atualizada") or "", memorias=linked, citadas=pages(data, body),
+                ligadas=["#".join(filter(None, (item["pagina"], item.get("secao")))) for item in data.get("documentos", [])],
+                anexos=[item["nome"] for item in data.get("anexos", [])])
 
 
 def cards(store):
@@ -95,13 +124,14 @@ def _clip(text, limit):
 def line(card):
     text = "%s %s" % ("@%s" % card["numero"] if card["numero"] else card["id"], _clip(card["titulo"], TITLE_CHARS))
     if card["documentos"]:
-        text += " · documentos: " + ", ".join(_clip(name, NAME_CHARS) for name in card["documentos"])
+        text += " · documentos: " + ", ".join(
+            _clip(name, NAME_CHARS) + (UNCHECKED if name in card["nao_conferidos"] else "") for name in card["documentos"])
         if card["outros"]:
             text += " e mais %d" % card["outros"]
     return text
 
 
-def attach(result, store, delivered, budget):
+def attach(result, store, delivered, budget, cfg=None):
     """Põe `tarefa` nos registros da pista, sem passar do orçamento nem repetir tarefa já entregue na conversa.
 
     Devolve os cards que entraram."""
@@ -112,6 +142,7 @@ def attach(result, store, delivered, budget):
         card = found.get(item["id"])
         if not card or card["id"] in seen:
             continue
+        card = _documents(card, cfg)
         item["tarefa"] = line(card)
         if len(json.dumps(result, ensure_ascii=False)) > budget:
             del item["tarefa"]
