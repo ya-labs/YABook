@@ -264,6 +264,12 @@ class DecisionsTest(unittest.TestCase):
         index[by_card]["coluna"] = "concluido"
         self.assertEqual(decisions._task_of(branch, index), {})
 
+    def test_prototype_and_draft_branches_are_not_deliveries(self):
+        items = [dict(repositorio="loja", nomes=[name], assunto="feat: " + name, em=int(NOW.timestamp()) - 3600)
+                 for name in ("9-prototipo-tela", "claude/rascunho-da-tela", "rascunhos-salvos")]
+        with patch.object(decisions.unpublished, "overview", return_value=items), patch.object(decisions.authors, "find", return_value=None):
+            self.assertEqual([item["texto"].splitlines()[1] for item in self.found()], ["Branch rascunhos-salvos."])
+
     def test_author_is_the_chat_that_ran_the_commit(self):
         from tasks_runtime import authors
         command = 'git commit -m "feat: trocar \\"a\\" vitrine"'.replace('\\"', '"')

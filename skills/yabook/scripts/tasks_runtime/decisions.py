@@ -36,6 +36,7 @@ SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 STAGE = re.compile(r"^([^·\n]{2,30}) · (?:aguardando você|em andamento)$", re.I)  # próximo passo que só diz a fase do chamado
 YOU = ("você", "voce", "ok da pessoa", "a pessoa")
 MERGED = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d) .*Integrado no PR", re.M)  # linha do histórico do card
+DRAFT = {"prototipo", "rascunho"}
 AUTOMATIC = re.compile(r'"entrypoint":"([^"]*)"')
 _found = {}  # {arquivo: (marca, decisão ou None)}
 _kinds = {}  # {arquivo: de onde foi aberto}; o começo do arquivo não muda
@@ -359,6 +360,8 @@ def _ready(app, since, index, root):
     records = {key: record for key, record in app.items() if record.get("pasta") and record["ativo"] / 1000 >= since.timestamp()}
     for item in unpublished.overview(record["pasta"] for record in records.values()):
         name = min(item["nomes"], key=len)
+        if any(DRAFT.intersection(re.split(r"[-/]", branch)) for branch in item["nomes"]):
+            continue  # protótipo e rascunho não são entrega para aprovar
         if _integrated(name, item["em"], bodies):
             continue
         mine = [(record["ativo"], key) for key, record in records.items() if name in record["branches"] and not record["fora"]]
