@@ -1,7 +1,7 @@
-"""Entregar menos memória à toa (#750); opção `memory_quiet` da configuração, desligada por padrão.
+"""Achar melhor a memória certa pela mensagem (#750); opção `memory_focus` da configuração, desligada por padrão.
 
-A busca é a mesma. Mudam o texto que ela recebe e, em mensagem com muitos termos, a força exigida para entregar.
-Os números foram fixados num estudo antes da prova; mudar um deles exige medir de novo."""
+A busca é a mesma: só saem do texto dela o que o aplicativo acrescenta na chamada de voz e as palavras de ligação.
+A lista e o mínimo de termos foram medidos com casos reais; mudar um deles exige medir de novo."""
 import re
 
 from .retrieval import QUERY_CHARS, retrieve
@@ -18,8 +18,6 @@ tanto tal tao cujo cuja enquanto embora porem contudo portanto assim apenas alem
 da vez vezes hoje quero quer queria acho sei fica ficar ficou dar deu ver fala""".split())
 WORD = re.compile(r"(?<![\w./-])[\w-]+(?![\w/-]|\.\w)")  # palavra solta; pedaço de nome técnico não conta
 KEEP = 4  # termos que precisam sobrar para tirar as palavras de ligação
-LONG = 15  # até aqui vale só a força mínima da busca
-FACTOR = 1.2  # acima, a força mínima cresce com a raiz do número de termos
 
 
 def terms(query):
@@ -35,14 +33,8 @@ def focused(prompt):
     return short if len(terms(short)) >= KEEP else prompt
 
 
-def quiet(vault, prompt, includes=(), **options):
-    """`retrieve` com a fala enxuta. Mensagem longa casa palavras por acaso: sem força para o tamanho dela, nada sai,
-    e o resultado traz `silenced`."""
-    query = focused(prompt)
-    result = retrieve(vault, query, includes, **options)
+def focus(vault, prompt, includes=(), **options):
+    """`retrieve` com a fala enxuta; a consulta que volta no resultado é a mensagem como veio."""
+    result = retrieve(vault, focused(prompt), includes, **options)
     result["query"] = clip(prompt, QUERY_CHARS)
-    count = len(terms(query))
-    if count > LONG and result["strength"] < FACTOR * count ** .5:
-        result.pop("others", None)
-        result.update(knowledge=[], topics=[], experiences=[], already_delivered=0, silenced=True)
     return result

@@ -1694,16 +1694,15 @@ def run(event):
                     options.update(authority=float(cfg["memory_authority"]),
                                    usage=importance.values(vault, config_path().parent / "hook-stats.jsonl"))
                 # Só a mensagem: somar a anterior trazia registro sem relação e nenhum certo a mais.
-                if cfg.get("memory_quiet") is True:  # #750: entrega menos à toa, desligado por padrão
-                    from memory_runtime.quiet import quiet as retrieve
+                if cfg.get("memory_focus") is True:  # #750: busca sem as palavras de ligação, desligado por padrão
+                    from memory_runtime.focus import focus as retrieve
                 result = retrieve(vault, prompt, scopes, **options)
-                silenced = result.pop("silenced", False)
-                weak = result.pop("strength", 0) < CLUE_MIN and not silenced  # a força decide; não vai ao agente
+                weak = result.pop("strength", 0) < CLUE_MIN  # a força decide; não vai ao agente
                 remember_delivery(state, delivered_levels(result))
                 details = dict(result="sem_pistas", knowledge=len(result["knowledge"]), topics=len(result["topics"]),
                                titulos=len(result.get("others", [])),
                                other=sum(1 for k in result["knowledge"] if k.get("project")),
-                               repeated=result["already_delivered"], **(dict(calada=True) if silenced else {}))
+                               repeated=result["already_delivered"])
                 task_clue(result, state, options["budget"])
                 state["memory_injected"] = usage.injected(result)
                 state["memoria_pergunta"] = prompt[:600]  # só local: pergunta de um candidato a caso do avaliador
