@@ -134,7 +134,7 @@ def normalize_event(event, protocol="native"):
 def event_response(output, protocol="native"):
     if protocol == "native":
         return output
-    # Só o PreToolUse de subagente recusa (#978); nenhum evento pede continuação nos adaptadores existentes.
+    # Nenhum evento recusa ação nem pede continuação; os campos ficam para os adaptadores existentes.
     return dict(context=output.get("hookSpecificOutput", {}).get("additionalContext", ""),
                 decision="observe", reason="")
 
@@ -1053,12 +1053,13 @@ def tasks_work(event, session, command):
             tasks_capture("work", session, None, card)
 
 
-def subagent_refusal(event):
+def restricted_actions(command):
+    """Ações do comando que o subagente não pode rodar; a marca as leva e a CLI é quem recusa (#978)."""
     try:
         from tasks_runtime import agents
-        return agents.subagent_refusal(shell_command(event))
+        return agents.restricted_actions(command)
     except Exception:
-        return None
+        return []
 
 
 CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
@@ -1594,9 +1595,6 @@ def account_usage(event, limited=False):
 
 def run(event):
     event_name = event["hook_event_name"]
-    if event_name == "PreToolUse" and by_subagent(event) and (refusal := subagent_refusal(event)):
-        return {"hookSpecificOutput": {"hookEventName": event_name, "permissionDecision": "deny",
-                                       "permissionDecisionReason": refusal}}
     if event_name == "StopFailure":  # resposta recusada pelo limite não passa pelo Stop
         return account_usage(event, limited=True)
     if event_name == "PostToolUseFailure":
@@ -1794,7 +1792,8 @@ def run(event):
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
-                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event))
+                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event),
+                              restricted_actions(shell_command(event)))
             track_turn_command(shell_command(event), state)
         session.save(state)
         return {}  # só registra: o agente não recebe texto antes da ferramenta (#841)
