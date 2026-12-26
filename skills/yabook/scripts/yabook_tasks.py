@@ -279,7 +279,7 @@ def build_parser():
                              help="Acrescenta dependência por id ou @n, repetível")
         command.add_argument("--coluna")
         command.add_argument("--prazo", help="AAAA-MM-DD, DD/MM, hoje, amanhã, +Nd ou dia da semana")
-        command.add_argument("--projeto", help="Código de projeto da empresa (ex.: 6549); tira a tarefa do trabalho pessoal. "
+        command.add_argument("--projeto", help="Código de projeto da empresa (ex.: 1234); tira a tarefa do trabalho pessoal. "
                              "Tarefas do YABook e outras pessoais não usam: o vínculo vem de --issue")
         command.add_argument("--demanda")
         command.add_argument("--issue", action="append", help="dono/repo#n, repetível")

@@ -237,7 +237,7 @@ def task_clue(result, state, budget):
         store, _ = capture.open_store(cfg)
         if store is None:
             return
-        added = memory_clue.attach(result, store, state.get("tarefas_entregues", []), budget)
+        added = memory_clue.attach(result, store, state.get("tarefas_entregues", []), budget, cfg)
         if added:
             state["tarefas_entregues"] = state.get("tarefas_entregues", []) + [card["id"] for card in added]
             state["turno_tarefas"] = [{key: card[key] for key in ("id", "numero", "documentos")} for card in added]
@@ -308,7 +308,7 @@ def needs_memory(prompt):
     prompt = own_prompt(prompt)  # aviso automático não é pedido da pessoa
     terms = {t.casefold() for t in re.findall(r"[\w-]+", prompt)} - STOPWORDS - CONTINUATION
     terms = {t for t in terms if not trivial(t)}
-    # Um nome técnico sozinho (ex.: lnws_gvintegra.p) já é assunto suficiente para buscar.
+    # Um nome técnico sozinho (ex.: meta_integrado.p) já é assunto suficiente para buscar.
     return len(terms) >= 2 or bool(identifiers(prompt))
 
 
