@@ -1031,6 +1031,14 @@ def work(cfg, session, when=None, card=None):
         return mark(store, tasks_cfg.get("machine"), target, when)
 
 
+def waiting(cfg, action, *args):
+    """Registro de chat parado (#995): `stopped`, `halted` ou `clear` de `tasks_runtime/waiting.py`."""
+    from . import waiting as records
+    store, _ = open_store(cfg)
+    if store:
+        getattr(records, action)(store, *args)
+
+
 def end_turn(cfg, session):
     store, _ = open_store(cfg)
     if store:

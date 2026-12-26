@@ -1053,6 +1053,15 @@ def tasks_work(event, session, command):
             tasks_capture("work", session, None, card)
 
 
+def waiting_event(event):
+    """Botão de permissão aberto; o subagente não registra espera. A interrupção o servidor lê da conversa."""
+    if by_subagent(event) or event.get("notification_type") != "permission_prompt":
+        return
+    asked = re.search(r"permission to use (\S+)", event.get("message") or "")
+    tool = event.get("tool_name") or (asked.group(1) if asked else "")
+    tasks_capture("waiting", "halted", state_path(event).stem, host(event), event.get("session_id", ""), "permissao", tool)
+
+
 def subagent_refusal(event):
     try:
         from tasks_runtime import agents
@@ -1601,6 +1610,13 @@ def run(event):
         return account_usage(event, limited=True)
     if event_name == "PostToolUseFailure":
         return failure_clue(event)
+    if event_name == "Notification":  # o chat parou esperando a pessoa (#995)
+        waiting_event(event)
+        return {}
+    if event_name in ("UserPromptSubmit", "PostToolUse") and not by_subagent(event):
+        # Mensagem automática ou ferramenta: o chat voltou a trabalhar, mas a pergunta feita a ela continua.
+        person = event_name == "UserPromptSubmit" and own_prompt(event.get("prompt"))
+        tasks_capture("waiting", "clear", event.get("session_id", ""), *(() if person else (("parada",),)))
     if event_name == "UserPromptSubmit":
         prompt = own_prompt(event.get("prompt"))
         if not prompt and (event.get("prompt") or "").strip():
@@ -1854,6 +1870,8 @@ def run(event):
                 session.save(state)
         except Exception:  # medição nunca bloqueia o turno
             pass
+        if not by_subagent(event):
+            tasks_capture("waiting", "stopped", path.stem, host(event), event.get("session_id", ""), message)
         step = next_step(message)
         if step != state.get("proxima_etapa"):
             if step:
