@@ -211,7 +211,7 @@ def link_used_memories(found, items, session):
         store, _ = capture.open_store(cfg)
         if store is None:
             return 0
-        task = capture.active(store, session)
+        task = capture.chosen(store, session)  # só a escolha desta conversa, nunca a sugestão da máquina (#978)
         if not task or not store.exists(task):
             return 0
         linked = 0
@@ -1093,8 +1093,7 @@ def subagent_card(event, command, session):
         target = given.get("file_path") if isinstance(given, dict) else None
         folder = str(Path(origin, target).parent) if target else command_dir(command, origin) if command else origin
         store, tasks_cfg = capture.open_store(config())
-        if not store or tasks_cfg.get("capturar_horas") is False \
-                or not capture._read(capture._session_file(store, session), {}).get("turno_trabalho"):
+        if not store or tasks_cfg.get("capturar_horas") is False:
             return None
         ref = folder and issueflow.ref_from_branch(folder)
         if not ref:
@@ -1505,6 +1504,9 @@ def tasks_bind(command, state, session):
             capture.set_without_task(store, session)
             return "YABook Tasks: sessão segue sem tarefa; o trabalho não atribui horas."
         marker = json.loads((store.root / "local" / "ativa.json").read_text(encoding="utf-8"))
+        # `npm start` não adota o card que outra conversa marcou: sem a CLI no comando, a marca tem de ser desta (#978).
+        if after[0] != before[0] and not TASK_START.search(command) and marker.get("sessao") != session:
+            return ""
         identifier = marker.get("id") or marker.get("epico")
         if after[0] != before[0] and identifier and re.search(r"\bstart\b", command) and store.exists(identifier):
             notice = capture.set_active(store, session, identifier, tasks_cfg)
@@ -1580,7 +1582,7 @@ def direto_task(session):
 def follow_project(state, event, root):
     """Estado lido de outro projeto recomeça; vale também para o que outro hook gravar antes desta gravação.
     Só a Próxima etapa segue para o `go`, que pode ser digitado com o workspace já trocado."""
-    if state.get("project") == root:
+    if state.get("project") == root or by_subagent(event):  # o subagente em outra pasta não troca o projeto
         return state
     step = state.get("proxima_etapa")
     # O Direto é da conversa: entrar numa worktree não o desliga.

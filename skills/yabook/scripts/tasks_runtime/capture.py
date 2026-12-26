@@ -288,8 +288,7 @@ def _return_to_epic(store, session):
     for key in ("ativa", "epico_anterior"):
         state.pop(key, None)
     state.update(epico=epic["id"], desde=now(), terminou=current)
-    _write_session(path, state)
-    _update_turn_focus(store, session, state)
+    _write_session(path, state)  # o turno em curso continua no card concluído: o custo da entrega é dele (#978)
     ref = "@%s" % epic["numero"] if epic.get("numero") else epic["id"]
     return "YABook Tasks: sessão de volta ao épico %s." % ref
 
@@ -589,7 +588,7 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
         found = {}
         try:
             return _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands,
-                                 counts or {}, found)
+                                 counts or {}, found, turn.get("tarefa"))
         finally:
             # Os tokens do turno são gravados mesmo sem rodada, com o `$n` da conversa (#949).
             if counts:
@@ -618,16 +617,17 @@ def front_checkpoint(cfg, session, cwd):
     return ""
 
 
-def _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands, counts, found):
+def _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands, counts, found, focus=None):
     """Rodada da tarefa ativa; `found` recebe o `$n` criado ou tocado nesta rodada."""
     path = _session_file(store, session)
     state = _read(path, {})
-    current = state.get("ativa") or state.get("epico")
+    finished = focus if focus and focus == state.get("terminou") else None  # concluído neste turno, não no épico
+    current = finished or state.get("ativa") or state.get("epico")
     if state.get("sem_tarefa") or not current or not store.exists(current):
         return ""
     # Tarefa já integrada não recebe os turnos seguintes da conversa (#597).
     roles = {column["id"]: column["papel"] for column in store.columns()}
-    if roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
+    if not finished and roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
         return ""
     # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
     key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
@@ -1015,11 +1015,11 @@ def work(cfg, session, when=None, card=None):
         state = _read(_session_file(store, session), {})
         target = card or state.get("ativa") or state.get("epico")
         started = state.get("turno_trabalho")
-        if not started or not target or state.get("sem_tarefa") and not card or not store.exists(target):
+        if not target or state.get("sem_tarefa") and not card or not store.exists(target):
             return False
-        elapsed = (when - datetime.datetime.fromisoformat(started)).total_seconds()
-        if not 0 <= elapsed < 4 * 3600:
-            return False
+        if not card:  # o subagente em segundo plano trabalha depois do Stop, sem turno aberto
+            if not started or not 0 <= (when - datetime.datetime.fromisoformat(started)).total_seconds() < 4 * 3600:
+                return False
         data = store.get(target)["data"]
         closed = {c["id"] for c in store.columns() if c["papel"] in ("arquivado", "concluido")}
         if data["coluna"] in closed or data["tipo"] == "pergunta":

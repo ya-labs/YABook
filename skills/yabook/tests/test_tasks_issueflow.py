@@ -447,15 +447,8 @@ class IssueFlowTest(unittest.TestCase):
         session = self.run_hook("git status")
         path = capture._session_file(self.store, session)
         event = dict(agent_id="a1", cwd=str(folder), tool_name="Edit", tool_input=dict(file_path=str(folder / "a.txt")))
-        state = capture._read(path, {})
-        state.pop("turno_trabalho", None)
-        capture._write_session(path, state)
         with patch.object(issueflow, "_gh_json") as network, patch.object(TaskStore, "list", autospec=True,
                                                                          side_effect=TaskStore.list) as listing:
-            hook.tasks_work(event, session, "")
-            self.assertEqual(listing.call_count, 0)  # sem turno aberto não há o que gravar
-            capture._write_session(path, dict(capture._read(path, {}),
-                                              turno_trabalho=datetime.datetime.now().astimezone().isoformat()))
             for _ in range(3):
                 self.assertEqual(hook.subagent_card(event, "", session), other)
             self.assertEqual(listing.call_count, 1)
