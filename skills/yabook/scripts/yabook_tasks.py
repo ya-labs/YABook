@@ -147,8 +147,8 @@ def build_parser():
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
     routine = sub.add_parser("rotina", help="Rotinas: o que se repete, com a próxima e a última vez; não agenda nem dispara")
-    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir"])
-    routine.add_argument("nome", nargs="?", help="Nome da rotina; em decidir, o id da vez")
+    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir", "itens"])
+    routine.add_argument("nome", nargs="?", help="Nome da rotina; em decidir, o id da vez ou do item; em itens, a frente ou pessoa")
     routine.add_argument("--quando", help='"todo-dia 07:00", "qua 16:00", "seg,ter 22:30-06:30", "sab", "entregas", "sem-dia" ou "" com horário a definir')
     routine.add_argument("--quem", choices=["pessoa", "pedido", "agente"], help="pedido: o agente, quando a pessoa pede")
     routine.add_argument("--onde", help="Onde acontece, como casa ou trabalho")
@@ -165,7 +165,9 @@ def build_parser():
     routine.add_argument("--documento", help="Endereço http(s) do documento; com --confidencial, o arquivo deste computador")
     routine.add_argument("--confidencial", action="store_true", help="Guarda o arquivo só na base confidencial desta máquina")
     routine.add_argument("--data", help="Quando aconteceu: AAAA-MM-DD ou AAAA-MM-DD HH:MM; padrão agora")
-    routine.add_argument("--resposta", help="O que a pessoa decidiu")
+    routine.add_argument("--resposta", help="O que a pessoa decidiu; em item: aceito, descartado ou depois")
+    routine.add_argument("--itens", help="Arquivo JSON com a lista do que a vez trouxe")
+    routine.add_argument("--rodada", help="Identificador da rodada; repetir a mesma não grava de novo")
     plan = sub.add_parser("plano", help="Tela Semana: metas de uso por dia, próximo card de cada plano, contas e limites")
     plan.add_argument("acao", nargs="?", default="mostrar",
                       choices=["mostrar", "uso", "limites", "adicionar-conta", "remover-conta"])
@@ -891,9 +893,12 @@ def run(args):
                                    parse_date(args.inicio) if args.inicio else args.inicio, args.marcada)
         if args.acao == "registrar":
             return routines.register(store, machine, args.nome, args.resultado, args.pendente, args.data, args.falhou,
-                                     args.tarefas, args.decisao, args.documento, args.confidencial, cfg)
+                                     args.tarefas, args.decisao, args.documento, args.confidencial, cfg,
+                                     json.loads(Path(args.itens).read_text(encoding="utf-8")) if args.itens else None, args.rodada)
         if args.acao == "decidir":
-            return routines.decide(store, machine, args.nome, args.resposta)
+            return routines.decide(store, machine, args.nome, args.resposta, args.nota)
+        if args.acao == "itens":
+            return dict(itens=routines.items(store, args.nome))
         return routines.listing(store, cfg)
     if args.command == "plano":
         from tasks_runtime import plan
@@ -1220,7 +1225,7 @@ def main(argv=None):
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "entrega" and args.acao != "conferir")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
-    links_write = links_write or (args.command == "rotina" and args.acao != "lista")
+    links_write = links_write or (args.command == "rotina" and args.acao not in ("lista", "itens"))
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
