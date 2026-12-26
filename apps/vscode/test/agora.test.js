@@ -194,8 +194,8 @@ test('Agora mostra título e referências em linhas distintas', () => {
   assert.match(markup, /class="title">Ferramentas &lt;Exemplo&gt;<\/span>\s*<span class="detail">/);
   assert.doesNotMatch(markup, /<Exemplo>/);
   assert.equal(conversationLabel({ agente: 'codex', titulo: 'Filtros do Agora' }).title, 'Filtros do Agora');
-  for (const titulo_chat of ['325771 Incluir código', '$1 @247 325771 Incluir código']) {
-    assert.equal(conversationLabel({ agente: 'claude', demanda: '325771', titulo_chat }).title, 'Incluir código');
+  for (const titulo_chat of ['111444 Incluir código', '$1 @247 111444 Incluir código']) {
+    assert.equal(conversationLabel({ agente: 'claude', demanda: '111444', titulo_chat }).title, 'Incluir código');
   }
 });
 

@@ -22,7 +22,7 @@ class ActiveAndHoursTest(unittest.TestCase):
         self.cfg = dict(machine="trabalho")
         self.tasks = Tasks(self.store, self.cfg)
         self.tasks.add("projeto", "Épico", projeto="5723", nivel="epico", coluna="andamento")
-        self.tasks.add("demanda", "História", demanda="320321", pai="projeto-5723", coluna="pronto")
+        self.tasks.add("demanda", "História", demanda="111777", pai="projeto-5723", coluna="pronto")
         self.tasks.add("tarefa", "Outra", coluna="andamento")
         capture.set_active(self.store, "s1", "projeto-5723")
 
@@ -51,7 +51,7 @@ class ActiveAndHoursTest(unittest.TestCase):
         self.assertEqual(sheet.activity(self.root, DAY)[0].get("projeto-5723"), 0.25)  # desfazer devolve à origem
 
     def test_moved_window_is_not_lost_when_the_destination_one_is_not_current(self):
-        source, story, other = "projeto-5723", "demanda-320321", "tarefa-outra"
+        source, story, other = "projeto-5723", "demanda-111777", "tarefa-outra"
         self.windows(source, ["09:00", "10:00", "11:00"])
         self.windows(story, ["09:00", "10:00", "11:00"])
         correct = lambda *items: sheet.correct_windows(self.store, "trabalho", DAY, list(items))
@@ -62,7 +62,7 @@ class ActiveAndHoursTest(unittest.TestCase):
         self.assertEqual(current, {("09:00", story), ("10:00", story), ("10:00", other), ("11:00", source), ("11:00", story)})
 
     def test_correction_of_a_row_reaches_the_windows_joined_in_it(self):
-        source, story, other = "projeto-5723", "demanda-320321", "tarefa-outra"
+        source, story, other = "projeto-5723", "demanda-111777", "tarefa-outra"
         for start, correction, expected in (("09:00", dict(ignorar=True), {}), ("10:00", dict(para=other), {other: .25})):
             with self.subTest(correction):
                 self.windows(source, [start])
@@ -72,7 +72,7 @@ class ActiveAndHoursTest(unittest.TestCase):
                 self.assertEqual(sheet.activity(self.root, DAY)[0], expected)
 
     def test_mixed_durations_share_only_the_overlapping_time(self):
-        story = "demanda-320321"
+        story = "demanda-111777"
         self.windows("projeto-5723", ["09:00", "09:15"])
         when = datetime.datetime.fromisoformat(DAY + "T09:12:00")
         capture.mark(self.store, "trabalho", story, when)
@@ -90,7 +90,7 @@ class ActiveAndHoursTest(unittest.TestCase):
         self.assertEqual(sheet.activity(self.root, DAY)[0]["projeto-5723"], .75)
 
     def test_moving_longer_window_to_legacy_window_keeps_coverage(self):
-        story = "demanda-320321"
+        story = "demanda-111777"
         self.windows(story, ["09:00"])
         capture.mark(self.store, "trabalho", "projeto-5723", datetime.datetime.fromisoformat(DAY + "T09:05:00"))
         sheet.move_windows(self.store, "trabalho", DAY, "projeto-5723", story)
