@@ -8,6 +8,7 @@ Desligado por padrão. Opções em `pcs_iguais`, no config do YABook:
   ligado        true faz a rodada agendada valer
   olhar         true só registra o que faria
   repositorios  quais acompanhar: tasks, memoria e docs; sem a opção, os três
+  exigir_termos true só envia o Docs com a lista de termos restritos (`tasks.terms`); sem a opção, avisa e envia
 """
 import argparse
 import contextlib
@@ -150,8 +151,8 @@ def _refusal(cfg, git, root, name, span, save=True):
     """(código, motivo) para não enviar o Docs, ou None. Só vale a resposta clara de que o destino é privado."""
     listed = (cfg.get("tasks") or {}).get("terms")
     terms = load_terms(listed)
-    if listed and not terms:
-        return "retido", "falta a lista de termos restritos neste PC"
+    if not terms and (listed or (cfg.get("pcs_iguais") or {}).get("exigir_termos")):
+        return "falta_termos", "falta a lista de termos restritos neste PC"
     for address in _ask(git, "remote", "get-url", "--push", "--all", name).splitlines():
         slug = _slug(address)
         if not slug or (remote.info(slug) or {}).get("private") is not True:

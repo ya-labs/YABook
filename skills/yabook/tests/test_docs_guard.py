@@ -1,13 +1,16 @@
 """Conferência dos commits do Docs (#1012), sem Git: só o texto de um commit e o conteúdo dos arquivos."""
 import random
+import subprocess
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import docs_guard
+import yabook_pcs as pcs
 from test_card_e_documento import docx, pdf
 
 NOISE = random.Random(1012).randbytes(200_000)
@@ -50,6 +53,23 @@ class DocsGuardTest(unittest.TestCase):
         files = ("nota.md", b"senha: tigre2026\nFeito para a Fictex\n"), ("pacote.zip", NOISE), ("outro.zip", NOISE), ("a.docx", b"PK")
         self.assertEqual(self.reasons(*files, terms=["fictex"], author="Pessoa pessoa@fictex.example"), [
             "possível senha ou chave", "termo restrito", "termo restrito no autor", "arquivo que não deu para abrir", "arquivo não conferido"])
+
+    def test_list_of_terms_can_be_required(self):
+        """Em casa avisa e envia; com `exigir_termos`, no PC do trabalho, o Docs espera a lista."""
+        git = lambda *args: subprocess.CompletedProcess(args, 0, "https://github.com/dono/docs.git\n", "")
+        checks = dict(Checked=Mock(), _leak=Mock(return_value=""))
+        with patch.multiple(pcs, **checks), patch.object(pcs.remote, "info", return_value=dict(private=True)):
+            def refusal(tasks, **options):
+                return pcs._refusal(dict(tasks=tasks, pcs_iguais=options), git, ".", "origin", "a..b")
+
+            self.assertIsNone(refusal({}))
+            self.assertIsNone(refusal({}, exigir_termos=False))
+            code, reason = refusal({}, exigir_termos=True)
+            self.assertEqual((code, reason), ("falta_termos", "falta a lista de termos restritos neste PC"))
+            self.assertEqual(refusal(dict(terms="nao-existe.txt")), (code, reason))  # lista citada que sumiu, com ou sem a opção
+        notice = pcs.describe(dict(repositorio="docs", codigo=code, desde="2026-12-26T10:00:00-03:00"),
+                              datetime.fromisoformat("2026-12-26T10:00:00-03:00"))
+        self.assertEqual(notice, "Docs com commit sem enviar: falta a lista de termos restritos neste PC")
 
 
 if __name__ == "__main__":
