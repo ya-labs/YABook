@@ -18,7 +18,7 @@ import yabook_tasks
 from memory_runtime.core import Vault
 from memory_runtime.file_lock import file_lock
 from memory_runtime.gitstore import apply_and_publish, publish, reconcile
-from tasks_runtime import precommit_hook
+from tasks_runtime import precommit_hook, processes
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -358,6 +358,31 @@ class PcsTest(unittest.TestCase):
         self.answer = dict(private=True)
         self.assertIn("Docs: não enviou: falta a lista de termos restritos neste PC", self.round(self.home))
         self.assertEqual(git(self.base / "remoto/docs.git", "rev-parse", "main"), before)
+
+    def test_tasks_go_on_after_a_git_killed_by_the_deadline(self):
+        self.use("tasks")
+        real = processes.run
+        for number, step in enumerate(("add", "rebase")):
+            Tasks(TaskStore(self.work / "tasks"), dict(machine="trabalho")).add("tarefa", "Novidade %d" % number, size=1)
+            self.round(self.work, minutes=number)
+            Tasks(TaskStore(self.home / "tasks"), dict(machine="casa")).add("tarefa", "Daqui %d" % number, size=1)
+
+            def killed(command, **options):
+                """O que o Git encerrado no prazo deixa: a trava do índice ou o rebase pela metade."""
+                if step in command:
+                    if step == "add":
+                        (self.home / "tasks/.git/index.lock").touch()
+                    else:
+                        real([*command, "--exec", "false"], **options)
+                        self.assertTrue((self.home / "tasks/.git/rebase-merge").is_dir())
+                    raise subprocess.TimeoutExpired(command, 60)
+                return real(command, **options)
+
+            with patch.object(processes, "run", killed):
+                self.assertIn("Tasks: Tempo esgotado em git; verificar rede e repetir", self.round(self.home, minutes=number))
+            self.assertEqual(self.round(self.home, minutes=5 + number), ["Tasks: atualizado"])
+            names = git(self.base / "remoto/tasks.git", "log", "-p", "--format=", "main")
+            self.assertIn("Daqui %d" % number, names)
 
     # Rodada
     def test_off_by_default_and_only_the_chosen_repositories(self):

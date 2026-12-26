@@ -988,15 +988,17 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         return dict(commit=committed, pulled=False, pushed=True)
     if repository:
         git("fetch", "-q", "origin")
-        pulled = git("rebase", "-q", "origin/main", check=False)
-    else:
-        pulled = git("pull", "--rebase", "-q", check=False)
     held = []
-    while pulled.returncode:
-        merged, held = sync_data.merge_conflicts(root, git)
-        if not merged or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
-            break
-        pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
+    try:
+        pulled = git("rebase", "-q", "origin/main", check=False) if repository else git("pull", "--rebase", "-q", check=False)
+        while pulled.returncode:
+            merged, held = sync_data.merge_conflicts(root, git)
+            if not merged or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
+                break
+            pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
+    except ValueError:  # prazo esgotado no meio: um rebase pela metade pararia todas as próximas sincronizações
+        git("rebase", "--abort", check=False)
+        raise
     if pulled.returncode:
         git("rebase", "--abort", check=False)
         if not held and git("status", "--porcelain").stdout.strip():

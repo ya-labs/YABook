@@ -1,6 +1,7 @@
 """Acesso ao GitHub pelo `gh`, isolado para os testes substituírem."""
 import json
 import subprocess
+from pathlib import Path
 
 from . import processes
 
@@ -17,7 +18,18 @@ def run(*args, check=True, timeout=60, cwd=None):
 
 
 def git(root, *args, check=True, timeout=60):
-    return run("git", "-C", str(root), *args, check=check, timeout=timeout)
+    lock = Path(root) / ".git" / "index.lock"
+    before = lock.exists()
+    try:
+        return run("git", "-C", str(root), *args, check=check, timeout=timeout)
+    except ValueError as error:
+        # A trava surgiu no comando que o prazo encerrou: é dele, e ficaria para sempre num PC em que sempre há um Git rodando.
+        if isinstance(error.__cause__, subprocess.TimeoutExpired) and not before:
+            try:
+                lock.unlink(missing_ok=True)
+            except OSError:
+                pass  # ainda aberta: a limpeza por idade resolve depois
+        raise
 
 
 def whoami():
