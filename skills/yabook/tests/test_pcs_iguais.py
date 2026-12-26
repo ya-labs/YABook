@@ -91,7 +91,7 @@ class PcsTest(unittest.TestCase):
                         CLAUDE_CONFIG_DIR=str(self.agents / ".claude"), YABOOK_CONFIG=str(self.base / "config.json"))
         for item in (patch.dict(os.environ, settings),
                      patch("tasks_runtime.remote.url", side_effect=lambda name: "../../remoto/%s.git" % name.split("/")[1]),
-                     patch.object(pcs, "_slug", return_value="org/docs"),
+                     patch.object(pcs, "_slug", return_value="org/docs"), patch.object(pcs, "QUIET", 0, create=True),
                      patch("tasks_runtime.remote.info", side_effect=lambda name: self.answer)):
             item.start()
             self.addCleanup(item.stop)
@@ -222,6 +222,35 @@ class PcsTest(unittest.TestCase):
         (self.home / "docs/README.md").write_text("aberto\n", encoding="utf-8")
         self.assertEqual(self.round(self.home), ["Docs: baixou 1 commit(s)"])
         self.assertEqual((self.head(self.home, "docs"), git(self.home / "docs", "status", "--porcelain")), (head, "M README.md"))
+
+    def test_docs_in_use_wait_before_receiving(self):
+        self.use("docs")
+        head, folder = self.news("docs"), self.home / "docs"
+        page, index, before = folder / "README.md", folder / ".git/index", self.head(self.home, "docs")
+        page.write_text("aberto agora", encoding="utf-8")
+        old = datetime.now().timestamp() - 600
+        with patch.object(pcs, "QUIET", 180):
+            os.utime(index, (old, old))
+            self.assertEqual((self.round(self.home), self.head(self.home, "docs")), ([], before))  # página gravada há pouco
+            os.utime(page, (old, old))
+            index.touch()
+            self.assertEqual((self.round(self.home), self.head(self.home, "docs")), ([], before))  # commit feito há pouco
+            self.assertEqual(self.round(self.home, minutes=31), ["Docs sem baixar há 31 min: a pasta está em uso"])
+            os.utime(index, (old, old))
+            with open(folder / ".git/yabook.lock", "a+") as stream, file_lock(stream):
+                self.assertEqual((self.round(self.home), self.head(self.home, "docs")), ([], before))  # o quadro está gravando
+            self.assertEqual((self.round(self.home), self.head(self.home, "docs")), (["Docs: baixou 1 commit(s)"], head))
+
+    def test_receiving_stopped_by_a_direct_commit_is_completed_later(self):
+        self.use("docs")
+        head, folder = self.news("docs"), self.home / "docs"
+        lock = folder / ".git/refs/heads/main.lock"  # o `git commit` de outro chat, que não conhece a nossa trava
+        lock.touch()
+        self.round(self.home)
+        self.assertEqual((folder / "plano.md").read_text(encoding="utf-8"), "novo\n")  # arquivos já trocados, sem o commit
+        lock.unlink()
+        self.assertEqual(self.round(self.home), ["Docs: baixou 1 commit(s)"])
+        self.assertEqual((self.head(self.home, "docs"), git(folder, "status", "--porcelain")), (head, ""))
 
     def test_without_network_nothing_is_lost_and_the_warning_waits_an_hour(self):
         self.use(*REPOS)

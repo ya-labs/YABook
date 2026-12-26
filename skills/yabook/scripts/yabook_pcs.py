@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -29,7 +30,7 @@ from memory_runtime.gitstore import VIEWS_MESSAGE, reconcile  # noqa: E402
 from memory_runtime.secrets_filter import ANY_KEY, KNOWN, LONG, Filter  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
 from tasks_runtime import commands, init as task_init, processes, remote, sync_worker  # noqa: E402
-from tasks_runtime.card_docs import _git, _reason, root_of  # noqa: E402
+from tasks_runtime.card_docs import DocsBusy, _git, _reason, docs_lock, root_of  # noqa: E402
 from tasks_runtime.pc_situation import NAMES, describe, lines as situation, moment, publish  # noqa: E402
 from tasks_runtime.precommit_hook import find_terms, load_terms  # noqa: E402
 from tasks_runtime.store import TaskStore, atomic_write, data_lock  # noqa: E402
@@ -42,8 +43,9 @@ QUIET_GIT = dict(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", GCM_INTERACTIVE="n
 SCRIPT = Path(__file__).resolve()
 LOCK_WAIT = 60
 ROUND_LIMIT = 15 * 60
-WAIT = dict(parado=timedelta(hours=1), sem_commit=timedelta(minutes=30))  # antes disso, só tenta de novo
+WAIT = dict(parado=timedelta(hours=1), sem_commit=timedelta(minutes=30), ocupado=timedelta(minutes=30))  # antes disso, só tenta de novo
 LOG_LINES = 3000
+QUIET = 3 * 60  # o Docs só avança com a pasta parada por este tempo
 
 
 # Git -------------------------------------------------------------------------
@@ -208,7 +210,18 @@ def _refusal(cfg, git, name, span):
     return ("retido", reason) if reason else None
 
 
+def _in_use(git, root):
+    """Se alguém gravou página ou fez commit no Docs há pouco. Baixar agora poderia fazer falhar o commit que vem em seguida."""
+    pages = _ask(git, "ls-files", "-m", "-o", "--exclude-standard", "-z").split("\0")
+    for path in [_ask(git, "rev-parse", "--git-path", "index").strip(), *filter(None, pages)]:
+        with contextlib.suppress(OSError):  # página apagada
+            if 0 <= time.time() - (Path(root) / path).stat().st_mtime < QUIET:
+                return True
+    return False
+
+
 def docs(cfg, root, found, say):
+    root = Path(_ask(_git(root), "rev-parse", "--show-toplevel").strip())  # a configuração pode apontar uma pasta dentro do Docs
     git = _git(root)
     if _halted(git, root):
         found["interrompido"] = 1
@@ -225,7 +238,14 @@ def docs(cfg, root, found, say):
         found["divergiu"] = 1  # juntar pediria um commit, e aqui nenhum é feito
         return
     if behind:
-        moved = _forward(git, "@{upstream}")
+        try:
+            with docs_lock(root, 0):
+                moved = None if _in_use(git, root) else _forward(git, "@{upstream}")
+        except DocsBusy:
+            moved = None
+        if not moved:
+            found["ocupado"] = 1
+            return
         if moved.returncode:
             names = [line.strip() for line in moved.stderr.splitlines() if line.startswith("\t")]  # os que seriam trocados
             ignored = git("ls-files", "-o", "-i", "--exclude-standard", "--", *names).stdout.splitlines() if names else []

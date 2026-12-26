@@ -32,6 +32,7 @@ def describe(item, now):
         interrompido="%s com uma operação do Git pela metade" % name,
         parado="%s sem enviar nem receber %s" % (name, since),
         sem_commit="%s parado %s: alteração sem commit" % (name, since),
+        ocupado="%s sem baixar %s: a pasta está em uso" % (name, since),
         retido="%s com commit sem enviar: possível senha, chave ou termo restrito" % name,
         destino="%s com commit sem enviar: falta confirmar que o destino é privado" % name,
         manual="%s com commit manual à espera de envio" % name,
