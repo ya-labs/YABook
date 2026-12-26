@@ -1,0 +1,11 @@
+{
+  "name": "yabook-fluxo-git",
+  "description": "YABook Fluxo Git: issue, branch, commit, PR e revisão.",
+  "skills": "./skills/",
+  "author": {
+    "name": "Nícolas Machado Cardoso"
+  },
+  "dependencies": [
+    "yabook-base"
+  ]
+}

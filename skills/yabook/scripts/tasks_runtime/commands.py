@@ -19,11 +19,14 @@ from . import dependencies, epic_context, events, remote, subjects, tree
 from .description import MODEL_COMMANDS, description_issues
 from .materials import SAO_PAULO
 from .precommit_hook import find_terms
-from .store import Conflict, TIPOS, atomic_write, now
+from .store import Conflict, ORDER, TIPOS, atomic_write, now
 
 WEEKDAYS = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
 CLOSED = ("concluido", "arquivado")
 OPEN_WORK = ("pronto", "ativo", "validacao")
+# O segundo grupo só existe em parte dos cards e não tem ordem fixa no arquivo; sem ele, o nome valeria num card e daria erro em outro.
+SHOW_FIELDS = ORDER + ("body", "revision", "bloqueia", "complemento") + (
+    "motivo_conclusao", "repassada_para", "memorias", "memorias_proposito", "contexto_epico_decisao", "maquina")
 DEFAULT_RECIPIENT = "Você"
 
 
@@ -47,14 +50,26 @@ def validate_task_details(fields, *, required=False, location=""):
         raise ValueError(". ".join(errors))
 
 
-def priority_key(data):
+def pick_fields(shown, names):
+    """Só os campos pedidos de `Tasks.show`, num nível só. O que `show` já resolve (assunto, dependências) vale sobre `data`."""
+    card = {**shown["data"], **{key: value for key, value in shown.items() if key != "data"}}
+    wanted = [name.strip() for name in names.split(",") if name.strip()]
+    valid = list(dict.fromkeys((*SHOW_FIELDS, *card)))
+    unknown = [name for name in wanted if name not in valid]
+    if unknown or not wanted:
+        raise ValueError(("Campo desconhecido: " + ", ".join(unknown) if unknown else "Informe ao menos um campo")
+                         + ". Válidos: " + ", ".join(valid))
+    return {name: card.get(name) for name in wanted}
+
+
+def priority_key(data, value=None):
     """Ordem por prioridade e, em seguida, pela última alteração; sem prioridade vai para o fim.
 
-    O quadro repete esta ordem em `byPriority` (site/app.js).
+    `value` é a prioridade calculada (`tree.priority`). O quadro repete esta ordem em `byPriority` (site/app.js).
     """
     changed = data.get("atualizada") or data.get("criada")
     recent = -datetime.datetime.fromisoformat(changed).timestamp() if changed else float("inf")
-    return data.get("prioridade") or 9, recent, data.get("ordem") or 0, data["titulo"].casefold()
+    return value or data.get("prioridade") or 9, recent, data.get("ordem") or 0, data["titulo"].casefold()
 
 
 def question_recipient(value):
@@ -80,8 +95,11 @@ def today():
     return datetime.datetime.now().astimezone().date()
 
 
-def parse_date(text, base=None):
-    """Aceita AAAA-MM-DD, DD/MM[/AAAA], hoje, amanhã, +Nd e dia da semana."""
+def parse_date(text, base=None, past=False):
+    """Aceita AAAA-MM-DD, DD/MM[/AAAA], hoje, amanhã, +Nd e dia da semana.
+
+    Sem ano, DD/MM é a próxima data (prazo); com `past`, a última (horas lançadas, pergunta enviada).
+    O dia da semana segue a mesma regra: com `past`, o próprio dia é hoje; como prazo, é o da semana que vem."""
     base = base or today()
     value = _plain(str(text)).replace("-feira", "").replace(" feira", "")
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
@@ -92,8 +110,15 @@ def parse_date(text, base=None):
         if year:
             year = int(year) + (2000 if len(year) == 2 else 0)
             return datetime.date(year, month, day).isoformat()
-        candidate = datetime.date(base.year, month, day)
-        return (candidate if candidate >= base else datetime.date(base.year + 1, month, day)).isoformat()
+        years = range(base.year, base.year - 9, -1) if past else range(base.year, base.year + 9)
+        for candidate_year in years:  # 29/02 só existe em ano bissexto
+            try:
+                candidate = datetime.date(candidate_year, month, day)
+            except ValueError:
+                continue
+            if candidate <= base if past else candidate >= base:
+                return candidate.isoformat()
+        raise ValueError("Data inexistente: %r" % text)
     if value == "hoje":
         return base.isoformat()
     if value in ("amanha",):
@@ -105,7 +130,7 @@ def parse_date(text, base=None):
         if value.startswith(prefix):
             value = value[len(prefix):]
     if value in WEEKDAYS:
-        delta = (WEEKDAYS.index(value) - base.weekday()) % 7 or 7
+        delta = -((base.weekday() - WEEKDAYS.index(value)) % 7) if past else (WEEKDAYS.index(value) - base.weekday()) % 7 or 7
         return (base + datetime.timedelta(days=delta)).isoformat()
     raise ValueError("Prazo não reconhecido: %r; use AAAA-MM-DD, DD/MM, hoje, amanhã, +Nd ou dia da semana" % text)
 
@@ -146,7 +171,7 @@ class Tasks:
 
     def brief(self, task, index=None):
         data = task["data"]
-        keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
+        keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
                 "aguardando", "aguardando_desde", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
@@ -234,13 +259,16 @@ class Tasks:
                 result["assunto"] = dict(id=subject, nome=names[subject])
                 if owner != data["id"]:
                     result["assunto"]["herdado_de"] = owner
+            if others := tree.secondary_subjects(data, subject, names):
+                result["assuntos_secundarios"] = [dict(id=item, nome=names[item]) for item in others]
             result["bloqueia"] = [dependencies.describe(item["id"], index, roles) for item in index.values()
                                   if data["id"] in item.get("dependencias", [])]
         if result["complemento"] is None:
             result.pop("complemento")
         return result
 
-    def search(self, query="", tipo=None, coluna=None, projeto=None, limit=20, nivel=None, pai=None, assunto=None):
+    def search(self, query="", tipo=None, coluna=None, projeto=None, limit=20, nivel=None, pai=None, assunto=None,
+               tipo_trabalho=None):
         needle = _plain(query)
         found, tasks = [], self.store.list()
         index = tree.index_of(tasks)
@@ -249,7 +277,15 @@ class Tasks:
             wanted = None if assunto == "-" else subjects.resolve(self.store, assunto)
         for task in tasks:
             data = task["data"]
-            if assunto and (data.get("tipo") == "pergunta" or tree.subject(data, index, known)[0] != wanted):
+            if (assunto or tipo_trabalho) and data.get("tipo") == "pergunta":
+                continue
+            secondary = False
+            if assunto:
+                primary = tree.subject(data, index, known)[0]
+                secondary = primary != wanted
+                if secondary and wanted not in tree.secondary_subjects(data, primary, known):
+                    continue
+            if tipo_trabalho and data.get("tipo_trabalho", "-") != tipo_trabalho:
                 continue
             if tipo and data.get("tipo") != tipo or coluna and data.get("coluna") != coluna:
                 continue
@@ -259,7 +295,8 @@ class Tasks:
                 continue
             haystack = _plain(" ".join(str(v) for v in data.values()) + " " + task["body"])
             if needle in haystack:
-                found.append(self.brief(task, index))
+                found.append((secondary, self.brief(task, index)))
+        found = [item for _, item in sorted(found, key=lambda entry: entry[0])]  # assunto principal antes do secundário
         return dict(total=len(found), tarefas=found[:limit])
 
     def recent(self, limit=10):
@@ -267,10 +304,9 @@ class Tasks:
         index = tree.index_of(tasks)
         return [dict(self.brief(t, index), atualizada=t["data"].get("atualizada")) for t in tasks[:limit]]
 
-    def queue(self, limit=5, recorte=None):
-        """Próximas tarefas a começar, na ordem de `priority_key`."""
-        tasks, roles = self.store.list(), self.roles()
-        index = tree.index_of(tasks)
+    def _ready(self, tasks, index, recorte=None):
+        """Tarefas que podem começar, na ordem de `priority_key`."""
+        roles = self.roles()
         ready = []
         for task in tasks:
             data = task["data"]
@@ -282,11 +318,47 @@ class Tasks:
             if any(dependencies.describe(ref, index, roles).get("papel") != "concluido" for ref in data.get("dependencias", [])):
                 continue
             ready.append(task)
-        ready.sort(key=lambda task: priority_key(task["data"]))
-        keys = ("id", "numero", "titulo", "codigo", "coluna", "prioridade", "prazo", "size", "pessoal", "proximo_passo")
-        shown = [self.brief(task, index) for task in ready[:max(0, limit)]]
-        return dict(total=len(ready), sem_prioridade=sum("prioridade" not in task["data"] for task in ready),
-                    tarefas=[{key: item[key] for key in keys if key in item} for item in shown])
+        return sorted(ready, key=lambda task: priority_key(task["data"], tree.priority(task["data"], index)[0]))
+
+    def queue(self, limit=3, recorte=None):
+        """Próximas tarefas a começar, com a prioridade calculada e o motivo dela."""
+        tasks = self.store.list()
+        index = tree.index_of(tasks)
+        ready = self._ready(tasks, index, recorte)
+        keys = ("id", "numero", "titulo", "codigo", "coluna", "prioridade", "prioridade_motivo", "prazo", "size", "pessoal", "proximo_passo")
+        shown = []
+        for task in ready[:max(0, limit)]:
+            value, reason = tree.priority(task["data"], index)
+            item = dict(self.brief(task, index), **(dict(prioridade=value, prioridade_motivo=reason) if value else {}))
+            shown.append({key: item[key] for key in keys if key in item})
+        without = [task["data"] for task in ready if not tree.priority(task["data"], index)[0]]
+        # Épicos que dariam prioridade a esses cards: o agente sugere a deles, e a pessoa confirma.
+        epics = {}
+        for data in without:
+            epic = next((d for d in tree.chain(data, index)[1:] if d.get("nivel") == "epico"), None)
+            if epic and not tree.ticket(data, index):
+                epics.setdefault(epic["id"], dict(numero=epic.get("numero"), titulo=epic["titulo"], na_fila=0))["na_fila"] += 1
+        return dict(total=len(ready), sem_prioridade=len(without), tarefas=shown,
+                    epicos_sem_prioridade=sorted(epics.values(), key=lambda item: -item["na_fila"])[:5])
+
+    def save_start(self, before, data, body, revision):
+        """Grava o card e devolve (revisão, origem da escolha e posição na fila); origem vazia quando ele não está começando."""
+        from . import choice
+        roles = self.roles()
+        if (roles.get(before) not in ("entrada", "pronto") or roles.get(data.get("coluna")) != "ativo"
+                or data.get("nivel") == "epico" or data.get("tipo") == "pergunta"):
+            return self.store.save(data, body, revision), {}
+        chosen = self._choice(data["id"])  # a posição é a de antes de o card sair da fila
+        saved = self.store.save(data, body, revision)
+        choice.consume(self.store, self.origem)
+        return saved, chosen
+
+    def _choice(self, identifier):
+        from . import choice
+        tasks = self.store.list()
+        ids = [task["data"]["id"] for task in self._ready(tasks, tree.index_of(tasks))]
+        return dict(escolha=choice.source(self.store, identifier, self.origem),
+                    posicao=ids.index(identifier) + 1 if identifier in ids else None)
 
     def suspected_duplicates(self, tasks, roles):
         by_day = {}
@@ -395,6 +467,8 @@ class Tasks:
                 else fields.get("demanda") or fields.get("projeto") if tipo == "especificacao" else None)
         if fields.get("assunto"):
             fields["assunto"] = subjects.resolve(self.store, fields["assunto"])
+        if fields.get("assuntos_secundarios"):
+            fields["assuntos_secundarios"] = subjects.resolve_many(self.store, fields["assuntos_secundarios"])
         identifier = fields.pop("id", None) or self.store.new_id(tipo, code, titulo)
         column = coluna or self.first_column("entrada")
         data = dict(fields, id=identifier, tipo=tipo, titulo=titulo, coluna=column, ordem=self.next_order(column))
@@ -419,7 +493,7 @@ class Tasks:
             return None
         return target
 
-    def edit(self, identifier, changes=None, unset=(), append=None, expected_revision=None, *, cascade=True):
+    def edit(self, identifier, changes=None, unset=(), append=None, expected_revision=None, *, cascade=True, chosen=True):
         if {"anotacoes", "anotacoes_seq", "anexos", "documentos_gerais"} & set(unset):
             raise ValueError("Use os comandos de anotação e anexos para alterar materiais da tarefa")
         with self.store.lock():
@@ -434,8 +508,10 @@ class Tasks:
                     value = question_recipient(value)
                 elif key == "assunto" and value:
                     value = subjects.resolve(self.store, value)
+                elif key == "assuntos_secundarios" and value:
+                    value = subjects.resolve_many(self.store, value)
                 elif key in ("prazo", "enviada_em") and value:
-                    value = parse_date(value)
+                    value = parse_date(value, past=key == "enviada_em")
                 data[key] = value
             if "aguardando" in (changes or {}) and "aguardando_pergunta" not in changes:
                 data.pop("aguardando_pergunta", None)
@@ -496,10 +572,13 @@ class Tasks:
                 body = _append_log(body, append)
             if round_note:
                 body = _append_log(body, round_note)
-            revision = self.store.save(data, body, task["revision"])
             before = task["data"].get("coluna")
+            if chosen:
+                revision, choice = self.save_start(before, data, body, task["revision"])
+            else:
+                revision, choice = self.store.save(data, body, task["revision"]), {}
             if before != data["coluna"]:
-                self._event("mover", tarefa=identifier, de=before, para=data["coluna"])
+                self._event("mover", tarefa=identifier, de=before, para=data["coluna"], **choice)
             elif data.get("ordem") != task["data"].get("ordem"):
                 self._event("reordenar", tarefa=identifier, coluna=data["coluna"], ordem=data.get("ordem"))
             changed = sorted(k for k in set(data) | set(task["data"])
@@ -561,7 +640,7 @@ class Tasks:
             seen.add(parent)
             current = self.store.get(parent)["data"]
             if roles.get(current.get("coluna")) in ("entrada", "pronto"):
-                self.edit(current["id"], dict(coluna=self.first_column("ativo")), append=note)
+                self.edit(current["id"], dict(coluna=self.first_column("ativo")), append=note, chosen=False)
             parent = current.get("pai")
 
     def update_materials(self, identifier, operations=(), uploads=(), expected_revision=None):
@@ -627,7 +706,10 @@ class Tasks:
 
     def _reminders(self, result, identifier):
         """Lembretes da tarefa ou do épico iniciado, mostrados com a origem sem trocar o próximo passo."""
-        from . import reminders
+        try:
+            from . import reminders
+        except ImportError:  # plugins separados: sem a parte do Tasks
+            return
         found = reminders.for_task(self.store.root, reminders.chain_ids(self.store, identifier))
         if found:
             reminders.record_shown(self.store.root, self.cfg.get("machine"), found)
@@ -662,7 +744,7 @@ class Tasks:
     def ask(self, question, about=None, *, recipient=DEFAULT_RECIPIENT, sent=None):
         fields = dict(destinatario=question_recipient(recipient))
         if sent:
-            fields["enviada_em"] = parse_date(sent)
+            fields["enviada_em"] = parse_date(sent, past=True)
         with self.store.lock():
             task = self.store.get(about) if about else None
             if task:
@@ -700,7 +782,7 @@ class Tasks:
         self.store.get(identifier)
         duration = manual_time(hours, inicio, fim)
         self._check_text(note)
-        date = parse_date(day) if day else today().isoformat()
+        date = parse_date(day, past=True) if day else today().isoformat()
         machine = machine or self.cfg.get("machine") or "local"
         entry = dict(tipo="manual", data=date, tarefa=identifier, ts=now(), **duration)
         if note:
@@ -807,9 +889,10 @@ def _append_log(body, text):
 class SyncConflict(ValueError):
     """A integração requer revisão antes de uma nova tentativa."""
 
-    def __init__(self, message, code="validacao"):
+    def __init__(self, message, code="validacao", files=()):
         super().__init__(message)
         self.code = code
+        self.files = list(files)
 
 
 def sync(root, message="chore: atualiza tarefas", *, repository=None, confidential=None):
@@ -908,13 +991,21 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         pulled = git("rebase", "-q", "origin/main", check=False)
     else:
         pulled = git("pull", "--rebase", "-q", check=False)
-    while pulled.returncode and sync_data.merge_appends(root, git):
-        if terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout):
+    held = []
+    while pulled.returncode:
+        merged, held = sync_data.merge_conflicts(root, git)
+        if not merged or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
             break
         pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
     if pulled.returncode:
         git("rebase", "--abort", check=False)
-        raise SyncConflict("Conflito ao integrar o remoto. Alterações locais preservadas.", "conflito")
+        if not held and git("status", "--porcelain").stdout.strip():
+            # Um hook gravou sem a trava durante a rede: não há conflito, e a próxima tentativa inclui a gravação.
+            raise ValueError("Os dados mudaram durante a sincronização; tente de novo")
+        if not held:
+            raise SyncConflict("Não foi possível integrar o remoto. Alterações locais preservadas.", "indisponivel")
+        raise SyncConflict("Conflito ao integrar o remoto em %s. Alterações locais preservadas." % ", ".join(held),
+                           "conflito", held)
     renumbered = _fix_numbers(store, git, confidential)
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
@@ -944,9 +1035,12 @@ def _issue_info(ref):
         return None, None
     try:
         result = subprocess.run(["gh", "issue", "view", match.group(2), "-R", match.group(1), "--json", "title"],
-                                capture_output=True, text=True, timeout=20)
+                                capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
         title = json.loads(result.stdout).get("title") if not result.returncode else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         title = None
-    from .issueflow import issue_size
+    try:
+        from .issueflow import issue_size
+    except ImportError:  # plugins separados: sem a parte do Fluxo Git
+        return title, None
     return title, issue_size(ref)

@@ -5,7 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from memory_runtime.core import Vault, write_json
-from memory_runtime.sources import source_add, external_entries, sanitize, all_entries
+from memory_runtime.gitstore import git, run
+from memory_runtime.sources import source_add, external_entries, sanitize, all_entries, refresh
 
 
 class SourcesTest(unittest.TestCase):
@@ -24,6 +25,29 @@ class SourcesTest(unittest.TestCase):
             self.assertNotIn('summary',result[1])
             source['includes']=[["Outra"]];source_add(v,source)
             self.assertEqual(list(external_entries(v)),[])
+
+    def test_interrupted_first_copy_does_not_disable_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); v = Vault(root / "vault"); v.bootstrap("demo")
+            peer = Vault(root / "peer"); peer.bootstrap("peer")
+            git(root, "init", "-q", "-b", "main", str(peer.root)); git(peer.root, "add", "-A")
+            git(peer.root, "-c", "user.name=P", "-c", "user.email=p@x.invalid", "commit", "-q", "-m", "base")
+            source_add(v, dict(id="peer", remote="https://github.com/demo/memory", includes=[["Org"]]))
+            interrupted = []
+
+            def clone(*args, **options):
+                args = [str(peer.root) if a == "https://github.com/demo/memory" else a for a in args]
+                if interrupted:
+                    return run(*args, **options)
+                interrupted.append(True)  # o que o Git deixa quando o tempo acaba: remoto gravado e HEAD sem ramo
+                git(root, "init", "-q", "--bare", args[-1])
+                git(args[-1], "remote", "add", "origin", str(peer.root))
+                (Path(args[-1]) / "HEAD").write_text("ref: refs/heads/.invalid\n", encoding="utf-8")
+                raise ValueError("Tempo esgotado em git")
+
+            with patch("memory_runtime.sources.run", side_effect=clone):
+                self.assertEqual(refresh(v, force=True)[0]["status"], "offline_or_invalid")
+                self.assertEqual(refresh(v, force=True)[0]["status"], "updated")
 
     def test_origin_loop_does_not_duplicate(self):
         with tempfile.TemporaryDirectory() as d:

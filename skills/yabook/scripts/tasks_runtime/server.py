@@ -20,14 +20,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import events, fronts, materials, notes, rounds, saved_filters, sheet, subjects, tree
+from . import events, materials, notes, rounds, saved_filters, sheet, subjects, tree
 from .commands import Tasks, today
+try:
+    from . import fronts
+except ImportError:  # plugins separados: sem a parte de Agentes
+    fronts = None
 
 SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
 POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
-WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes")
+WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
@@ -112,6 +116,10 @@ class Board:
             for key in ("refs", "sobre", "resposta", "pessoal", "size_manual"):
                 if key in data:
                     item[key + ("_marcado" if key == "pessoal" else "")] = data[key]
+            if not data.get("prioridade") and data.get("tipo") != "pergunta" and item["papel"] not in ("concluido", "arquivado"):
+                value, reason = tree.priority(data, index)
+                if value:
+                    item["prioridade_regra"] = dict(valor=value, motivo=reason)
             since = moved.get((data["id"], data.get("coluna")))
             if since:
                 item["coluna_desde"] = since
@@ -119,6 +127,7 @@ class Board:
                     item["concluida_em"] = since
             item["perguntas_abertas"] = open_questions.get(data["id"], 0)
             item["anexos_total"] = len(data.get("anexos", []))
+            item["documentos_total"] = len(data.get("documentos", []))
             item["links_total"] = len(data.get("links", []))
             confidential = self.confidential_state(data)
             if confidential:
@@ -139,7 +148,7 @@ class Board:
             eventos_pendentes=len(events.pending(self.store.root, months=2)),
             filtros_salvos=saved_filters.listing(self.store),
             assuntos=[dict(id=item["id"], nome=item["nome"]) for item in subjects.listing(self.store)],
-            frentes=fronts.board(self.store, tasks),
+            frentes=fronts.board(self.store, tasks) if fronts else [],
         )
 
     def task(self, identifier):
@@ -152,6 +161,14 @@ class Board:
         if task["data"].get("documentos_gerais"):
             from .general_docs import listing
             result["documentos_gerais"] = listing(self.store, self.cfg, task)
+        if task["data"].get("tipo") != "pergunta":
+            try:
+                from . import card_docs
+            except ImportError:  # plugins separados: sem a parte Docs, os documentos ligados aparecem sem abrir
+                result["docs"] = dict(ligado=False, documentos=[dict(item, nome=Path(item["pagina"]).name, disponivel=False)
+                                                                for item in task["data"].get("documentos", [])])
+            else:
+                result["docs"] = card_docs.shown(self.store, self.cfg, task["data"], index)
         complement = self.tasks.complement(identifier) if self.base() else None
         if complement:
             result["complemento"] = complement
@@ -161,8 +178,11 @@ class Board:
                 path = self._ref_path(ref.split(":", 1)[1])
                 refs[ref] = path.read_text(encoding="utf-8", errors="replace")[:MAX_REF_BYTES] if path else None
         result["referencias"] = refs
-        from .memory_links import entries, related
-        if task["data"].get("memorias"):
+        try:
+            from .memory_links import entries, related
+        except ImportError:  # plugins separados: sem a parte da Memória, o card só não mostra os registros
+            entries = None
+        if entries and task["data"].get("memorias"):
             try:
                 records = entries(self.cfg["memory_root"]) if self.cfg.get("memory_root") else {}
             except (OSError, ValueError):
@@ -194,6 +214,14 @@ class Board:
         from . import accounts
         return accounts.overview(self.store, self.cfg.get("machine"))
 
+    def working(self):
+        """Quem trabalha agora e quantos cabem, na tela Fila. Uma falha aqui não esconde a fila."""
+        from . import working
+        try:
+            return working.collect(self.store, self.cfg)
+        except Exception as error:  # os arquivos lidos são de outros programas
+            return dict(ligado=True, erro=str(error))
+
     def agent(self, key):
         """Ficha do agente `$n` (#738), pela chave do quadro."""
         from . import agents
@@ -210,12 +238,12 @@ class Board:
         monday = date - datetime.timedelta(days=date.weekday())
         return dict(inicio=monday.isoformat(), dias=self._activity(monday))
 
-    def _activity(self, first, count=7):
-        """Atividade capturada em `count` dias seguidos, a partir de `first`."""
+    def _activity(self, first):
+        """Atividade capturada em sete dias seguidos, a partir de `first`."""
         titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.list()}
         machine = self.store.config().get("ficha", {}).get("maquina")
         days = []
-        for offset in range(count):
+        for offset in range(7):
             current = (first + datetime.timedelta(days=offset)).isoformat()
             windows, manual, _, intervals = sheet.window_records(self.store.root, current, machine)
             captured, informed, hours, timed = sheet.activity_totals(windows, manual, intervals)
@@ -228,10 +256,10 @@ class Board:
         return days
 
     def plan(self, day=None):
-        """Aba Planejamento da Semana (#927): contas, limites, o dia `day` (sem ele, hoje) e os sete seguintes."""
+        """Aba Limites da Semana (#965): contas, o próximo card de cada plano, o dia `day` (sem ele, hoje) e os sete seguintes."""
         from . import plan
-        first = datetime.date.fromisoformat(day) if day else today()
-        return plan.week(self.store, self._activity(first, 8), today().isoformat())
+        current = today().isoformat()
+        return plan.week(self.store, datetime.date.fromisoformat(day or current).isoformat(), current, self.cfg.get("machine"))
 
     def history(self, limit=200):
         entries = events.read_all(self.store.root, months=2)
@@ -280,17 +308,22 @@ class Board:
 
     def metrics(self, days=7, machine=None):
         """Agregado do painel de métricas (o mesmo do `yabook metricas`) e as máquinas com resumos."""
-        from . import flow, issue_cost, metrics, panel, reviews
+        from . import flow, metrics, panel, reviews
+        try:
+            from . import issue_cost
+        except ImportError:  # plugins separados: sem a parte do Fluxo Git
+            issue_cost = None
         days = max(1, min(int(days), 366))
         files = (self.store.root / "metricas").glob("*.jsonl")
         machines = sorted({path.stem[8:] for path in files if len(path.stem) > 8})
         result = panel.build(metrics.read(self.store.root, days, machine or None))
         try:
-            result["issues"] = issue_cost.by_issue(self.store, days)
+            result["issues"] = issue_cost.by_issue(self.store, days) if issue_cost else None
             result["fluxo"] = flow.summarize(self.store, days, result["comandos"]["bypass"])
+            result["planos"] = fronts.delivered(self.store, days) if fronts else None
             result["retro"] = reviews.trigger(self.store, self.cfg)
         except (OSError, ValueError):
-            result["issues"] = result["fluxo"] = result["retro"] = None
+            result["issues"] = result["fluxo"] = result["planos"] = result["retro"] = None
         return dict(result, periodo=days, maquina=machine or "", maquinas_disponiveis=machines)
 
     # Exportação -------------------------------------------------------------
@@ -369,9 +402,12 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
             if url.path in ("/memoria", "/api/map", "/api/query", "/api/memorias"):
-                from memory_runtime.core import Vault
-                from memory_runtime.map import html, map_data, query_map
-                from .memory_links import entries, origins
+                try:
+                    from memory_runtime.core import Vault
+                    from memory_runtime.map import html, map_data, query_map
+                    from .memory_links import entries, origins
+                except ImportError:  # plugins separados
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Memória não instalada")
                 root = self.board.cfg.get("memory_root")
                 if not root:
                     return self._error(HTTPStatus.NOT_FOUND, "Memória não configurada")
@@ -395,6 +431,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
                     "Content-Disposition": "attachment; filename*=UTF-8''" + quote(item["nome"], safe=""),
                 })
+            if url.path == "/api/documento":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                try:
+                    from . import card_docs
+                except ImportError:  # plugins separados
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Docs não instalada")
+                name, data = card_docs.read(self.board.store, self.board.cfg, query["tarefa"], query["pagina"])
+                return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
+                    "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.state())
             if url.path == "/api/materiais":
@@ -414,6 +460,16 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path.endswith("lista"):
                     return self._send(HTTPStatus.OK, dict(conversas=conversations.listing(self.board.store, self.board.cfg.get("machine"))))
                 return self._send(HTTPStatus.OK, conversations.messages(query.get("agente"), query.get("conversa")))
+            if url.path == "/api/fila":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import work_queue
+                return self._send(HTTPStatus.OK, dict(work_queue.overview(work_queue.folder(self.board.cfg)), agora=self.board.working()))
+            if url.path == "/api/testes":
+                if not self._valid_token():  # a falha pode citar pastas deste computador
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import flow_tests
+                return self._send(HTTPStatus.OK, flow_tests.overview(self.board.cfg))
             if url.path.startswith("/api/retomar/"):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -432,6 +488,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, self.board.week(query.get("data")))
             if url.path == "/api/plano":
                 return self._send(HTTPStatus.OK, self.board.plan(query.get("data")))
+            if url.path == "/api/rotinas":
+                from . import routines
+                return self._send(HTTPStatus.OK, routines.week(self.board.store, self.board.cfg, query.get("data")))
+            if url.path == "/api/rotinas/documento":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import routines
+                name, data = routines.document(self.board.store, self.board.cfg, query.get("vez"))
+                return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
+                    "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
             if url.path == "/api/estimativa":
                 from . import calibration, estimate
                 result = estimate.compare(self.board.store)
@@ -503,10 +569,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+        from . import flow_tests, work_queue, working
         from .sync_worker import status
         last, last_ping = self.board.fingerprint(), time.monotonic()
         last_activity = rounds.signature(self.board.store)
         last_sync = None
+        queue = work_queue.folder(self.board.cfg)
+        last_queue = (work_queue.signature(queue), working.marks(self.board.cfg))
+        last_tests = flow_tests.signature(self.board.cfg)
         try:
             self.wfile.write(("event: pronto\ndata: %s\n\n" % last).encode())
             self.wfile.flush()
@@ -516,6 +586,16 @@ class Handler(BaseHTTPRequestHandler):
                 if sync_status != last_sync:
                     last_sync = sync_status
                     self.wfile.write(("event: sync\ndata: %s\n\n" % sync_status).encode())
+                    self.wfile.flush()
+                queue_state = (work_queue.signature(queue), working.marks(self.board.cfg))
+                if queue_state != last_queue:
+                    last_queue = queue_state
+                    self.wfile.write(b"event: fila\ndata: \n\n")
+                    self.wfile.flush()
+                tests_state = flow_tests.signature(self.board.cfg)
+                if tests_state != last_tests:
+                    last_tests = tests_state
+                    self.wfile.write(b"event: testes\ndata: \n\n")
                     self.wfile.flush()
                 current = self.board.fingerprint()
                 if current != last:

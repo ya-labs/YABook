@@ -260,7 +260,10 @@ def publish(vault, paths=None, message=None):
                 raise ValueError("Arquivos aprovados mudaram antes do commit; revisar publicação")
             vault.validate(vault._snapshot())
             try:
-                git(vault.root, "add", "--", *receipt["paths"])
+                # Arquivo criado e apagado antes do primeiro commit não existe em lugar nenhum; o add falharia por ele.
+                tracked = set(git(vault.root, "ls-files", "-z", "--", *receipt["paths"]).stdout.split("\0"))
+                present = [p for p in receipt["paths"] if p in tracked or (vault.root / p).exists()]
+                if present: git(vault.root, "add", "--", *present)
             except ValueError:
                 # Sandbox de agente protege .git: memória local atualizada, commit fica para fora dele.
                 return dict(status="pending_commit", retry="publish",
@@ -321,7 +324,7 @@ def reconcile(vault):
         if not ahead:
             git(vault.root, "merge", "--ff-only", "origin/" + branch)
             return dict(status="updated", behind=behind)
-        conflicts = []
+        conflicts, before = [], git(vault.root, "rev-parse", "HEAD").stdout.strip()
         rebase = git(vault.root, "-c", "core.editor=true", "rebase", "origin/" + branch, check=False)
         while rebase.returncode:
             conflicts = git(vault.root, "diff", "--name-only", "--diff-filter=U").stdout.split()
@@ -336,8 +339,14 @@ def reconcile(vault):
                     git(vault.root, "rm", "-q", "--", path)  # apagada de um dos lados
             git(vault.root, "add", "-A", "--", "views")
             rebase = git(vault.root, "-c", "core.editor=true", "rebase", "--continue", check=False)
-        snapshot = vault._snapshot()
-        vault.validate(snapshot)
+        try:
+            snapshot = vault._snapshot()
+            vault.validate(snapshot)
+        except (OSError, ValueError) as error:
+            # Sem conflito de texto, mas inválido junto (ex.: relação para registro apagado na outra máquina).
+            git(vault.root, "reset", "--keep", before)
+            return dict(status="conflict", records=[], ahead=ahead, behind=behind,
+                        hint="A junção com a outra máquina ficou inválida (%s); a base local ficou como estava." % error)
         from .views import write_views
         changed = write_views(vault, snapshot)
         if changed:

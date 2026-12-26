@@ -14,8 +14,8 @@ FENCE = re.compile(r"^ {0,3}(```|~~~)")
 COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 
-def section(body):
-    """Linhas da seção `## Prova real` até o próximo título de nível 1 ou 2 ou o bloco `<details>`; None sem a seção."""
+def section(body, title=SECTION):
+    """Linhas da seção `## <title>` até o próximo título de nível 1 ou 2 ou o bloco `<details>`; None sem a seção."""
     found, fence = None, None
     for line in COMMENT.sub("", (body or "").replace("\r\n", "\n")).split("\n"):
         marker = FENCE.match(line)
@@ -23,7 +23,7 @@ def section(body):
             fence = None if fence == marker.group(1) else fence or marker.group(1)
         heading = None if fence or marker else HEADING.match(line)
         if found is None:
-            if heading and len(heading.group(1)) == 2 and heading.group(2).strip().lower() == SECTION:
+            if heading and len(heading.group(1)) == 2 and heading.group(2).strip().lower() == title:
                 found = []
             continue
         if not fence and (heading and len(heading.group(1)) <= 2 or line.lstrip().lower().startswith("<details")):

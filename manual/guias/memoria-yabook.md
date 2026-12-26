@@ -67,6 +67,34 @@ não há publicação a cada mensagem. O próprio agente processa o checkpoint.
 Não há trabalhador independente em segundo plano nesta versão: o hook solicita
 a avaliação uma vez e evita repetição no encerramento.
 
+## Gravação automática das conversas paradas
+
+Guarda o que importa sem depender de o agente lembrar. Vem desligada, e cada pessoa liga na própria máquina:
+
+```bash
+python3 "$SCRIPT" --root "$BASE" gravacao ligar --agente claude --limite 200000
+python3 "$SCRIPT" --root "$BASE" gravacao            # o que gravou, quanto gastou e por que parou
+python3 "$SCRIPT" --root "$BASE" gravacao apagar auto-0123456789abcdef --motivo errado
+python3 "$SCRIPT" --root "$BASE" gravacao desligar
+```
+
+- **Quando roda:** ao abrir uma conversa nova, em segundo plano, nas conversas do Claude e do Codex paradas há mais de
+  uma hora. Ligar vale daqui para a frente; `--dias 7` inclui as da última semana. Cada parte é lida uma vez.
+- **O que sai da máquina:** as falas vão para o modelo que a pessoa escolheu, Claude ou Codex, na conta dela.
+- **O que grava:** até cinco lições por leitura, só com um trecho que exista na fala da pessoa. Texto colado e
+  sugestão do agente sem resposta não valem. A lição passa pelas regras do aprendizado automático; na política manual,
+  fica em revisão.
+- **Senhas e acessos:** a fala que parece ter senha, chave ou acesso sai inteira antes do envio, e o valor achado
+  some das outras falas. A lição é conferida de novo antes de gravar. A conferência é por formato e palavras: não garante
+  todo caso. Código longo, como id ou hash, também é trocado por uma marca.
+- **Limite de gasto:** tokens por dia, 200 mil se nada for informado. Antes de cada leitura, o programa estima o gasto e
+  para se passar do limite. O motivo aparece na próxima conversa e em `gravacao`.
+- **Falha:** para e tenta de novo depois de uma hora, até três vezes por trecho. Falta de rede ou de acesso, limite do plano ou
+  memória que não aceita gravação não contam: a conversa espera na fila.
+- **Apagar:** tira o registro da memória e das buscas. O histórico da base e o Git ainda guardam o texto antigo.
+
+O plugin `yabook-memoria`, só com a memória, ainda não tem esta função.
+
 ## Organização: tipos e níveis de recuperação
 
 A memória tem duas dimensões independentes: o tipo de informação e o nível de
@@ -180,8 +208,9 @@ de geração e links simbólicos nos destinos são recusados.
 ### Recuperação progressiva
 
 Na abertura da sessão, o plugin entrega perfil, preferências permanentes e um
-índice do escopo pessoal e do projeto. O resultado respeita um orçamento e
-mantém JSON válido: itens que não cabem ficam para consulta, com `truncated`.
+índice do escopo pessoal e do projeto. O texto respeita um orçamento e sai em
+linhas de título e conteúdo, sem id, revisão nem outros campos internos: itens
+que não cabem ficam para consulta, e `show "<título>"` abre o registro inteiro.
 Ao receber a tarefa, o hook consulta assuntos e conhecimento pertinente,
 incluindo preferências condicionais que correspondem aos termos da mensagem.
 Não carrega experiências ou evidências extensas por padrão. O plugin registra,
@@ -237,15 +266,17 @@ o código atual quando a decisão depende de uma versão ou contrato que mudou.
 
 ## Abertura automática da sessão
 
-`SessionStart` entrega o método, a revisão da base e um contexto do escopo
-configurado limitado por orçamento de caracteres: todas as preferências
-permanentes, o perfil resumido, os assuntos do projeto e um índice com o que
-sobrar. Registros marcados com `platform` só entram na máquina correspondente.
+`SessionStart` entrega o método e um contexto do escopo configurado limitado
+por orçamento de caracteres: todas as preferências permanentes, o perfil
+resumido e, com o que sobrar, os assuntos do projeto e um índice só de títulos.
+Quando falta espaço, o perfil encurta primeiro; depois, o fim das preferências
+mais longas. O registro encurtado ainda pode vir na pista de uma mensagem. Registros marcados com `platform` só entram na máquina correspondente.
 Não despeja toda a memória na conversa.
 O agente busca o conteúdo completo quando a intenção da pessoa exige detalhes.
 
 A cada prompt, as pistas trazem o que casou com a pergunta no projeto atual e até
 dois registros de outros projetos com correspondência forte, marcados com a origem.
+Elas levam o id, para abrir ou corrigir o registro, e não os campos internos.
 O arquivo local `hook-stats.jsonl`, ao lado da configuração, registra por evento o
 host (Claude ou Codex), o tamanho injetado, o resultado da busca e o motivo de
 falhas, sem guardar o texto do prompt.
@@ -286,6 +317,9 @@ mostra `derived_views`, os arquivos de índices afetados pela proposta.
 | Revisar hipóteses e duplicações | `$yabook memory review` |
 | Consultar atualizações recentes | `$yabook memory recent` |
 | Habilitar/desabilitar aprendizado automático | `$yabook do memory policy automatic` / `manual` |
+| Ver o que a gravação automática guardou e gastou | `$yabook memory gravacao` |
+| Ligar ou desligar a gravação automática | `$yabook do memory gravacao ligar` / `desligar` |
+| Apagar um registro gravado sozinho | `$yabook do memory gravacao apagar <id>` |
 | Aprovar proposta específica | `$yabook do memory P-identificador` |
 | Aprovar única proposta pendente | `$yabook do memory` |
 | Preparar conexão com outra base | `$yabook memory source add <URL>` |
@@ -1115,7 +1149,7 @@ e quantidade `already_delivered`.
 
 Budgets medem **caracteres do JSON serializado com `ensure_ascii=False`**, não
 tokens do provedor. Não há equivalência fixa entre as unidades. O hook usa
-4.200 para memória inicial e 4.500 por prompt; os serviços `context` e `retrieve`
+4.090 para a memória inicial (texto em linhas) e 3.500 por prompt; os serviços `context` e `retrieve`
 têm padrões de 4.500 e 6.000. No início da sessão, regras e tarefas ficam limitadas a 4.400 caracteres e a memória vem depois, inteira,
 com o próprio orçamento: o texto total passa de 8.000. O corte das regras e tarefas nunca atinge a memória,
 e só o que saiu inteiro conta como entregue.
@@ -1301,6 +1335,14 @@ do título, que pode errar).
 - `yabook_memory.py --root <base> eval-compare --antes a.json --depois b.json`:
   diferença das métricas gerais e por tipo, da latência e dos tokens, e os casos
   que melhoraram ou pioraram. Use antes e depois de mudar a busca ou o ranking.
+- PR que muda o ranking (`memory_runtime/ranking.py` lista os arquivos) só passa no
+  CI com a comparação. Rode o `eval` com o código da main e com o do PR, já
+  atualizado com a main, com os mesmos casos, a mesma base e o mesmo
+  `--autoridade`, sem `--floor` nem `--limite`. Depois rode
+  `eval-compare --antes a.json --depois b.json --pr` e cole a saída na seção
+  `## Avaliação da memória` do corpo; pode haver um JSON por conjunto de casos.
+  `--pr` traz só números, porque as perguntas e os ids são privados. Caso que
+  piorou vira aviso e não barra o PR.
 - Multiplicador de autoridade: depois da fusão das buscas, o estado (hipótese
   vale 0,8), o tipo (preferência 1,1; procedimento 1,05) e a importância do
   registro (0 → 0,7; neutra → 1; 1 → 1,3) viram um fator limitado a
@@ -1331,3 +1373,8 @@ do título, que pode errar).
 - O hook só injeta quando a melhor correspondência atinge a nota mínima
   (`usage.FLOOR`) ou quando um assunto casa por apelido ou gatilho; abaixo disso,
   nada é injetado.
+- Por mensagem, o hook entrega no máximo dois registros com conteúdo; até quatro
+  dos seguintes vão em `others`, só com id e título, para abrir com `show`. Os
+  assuntos só aparecem quando nenhum registro casa. `memory_limit` e
+  `memory_floor`, na configuração, mudam o limite e a nota mínima; `memory_limit`
+  `0` entrega tudo o que couber. O `eval` usa o mesmo limite; `--limite` testa outro.

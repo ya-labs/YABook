@@ -24,7 +24,8 @@ def config():
 
 
 def project_root(path):
-    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
     return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else str(Path(path).resolve())
 
 
@@ -62,7 +63,9 @@ def open_in_editor(folder, files, explain=False, view_key="sessao"):
         query = {"manifest": str(Path(folder) / "manifest.json"), "visao": view_key}
         if explain:
             query["explicar"] = "1"
-        subprocess.run([code, "--open-url", "vscode://" + EXTENSION + "/diff?" + urlencode(query)], timeout=20)
+        url = "vscode://" + EXTENSION + "/diff?" + urlencode(query)
+        # No Windows o `code` é um .cmd: sem aspas, o cmd.exe corta a URL no primeiro `&`.
+        subprocess.run('"%s" --open-url "%s"' % (code, url) if os.name == "nt" else [code, "--open-url", url], timeout=20)
         return dict(modo="extensao")
     pairs = [(c["antes"], c["depois"]) for c in files if c["estado"] == "alterado"][:FALLBACK_LIMIT]
     for before, after in pairs:

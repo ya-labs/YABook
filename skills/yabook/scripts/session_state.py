@@ -65,25 +65,29 @@ class SessionState:
         self.base = {}
 
     def load(self):
-        def read():
-            return read_json(self.path) if self.path.exists() else None
         try:
-            found = self._locked(read, "leitura", shared=True)
+            found = self._locked(self._read, "leitura", shared=True)
         except OSError:
             try:
-                found = read()
+                found = self._read()
             except OSError:
                 found = None  # sem estado legível o hook segue com estado vazio
         state = self.adjust(found if found is not None else {})
         self.base = plain(state)
         return state
 
+    def _read(self):
+        try:
+            return read_json(self.path) if self.path.exists() else None
+        except ValueError:
+            return None  # vazio ou cortado por uma queda: recomeça, senão todo hook da sessão pararia aqui
+
     def save(self, state):
         """Funde e grava; devolve False se a trava ou o arquivo seguiram inacessíveis."""
         mine = plain(state)
 
         def write():
-            found = read_json(self.path) if self.path.exists() else None
+            found = self._read()
             current = self.adjust(found if found is not None else {})
             merged = merge(self.base, mine, current, ACCUMULATED)
             if merged != found:

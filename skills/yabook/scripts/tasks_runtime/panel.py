@@ -93,13 +93,13 @@ def build(rows):
     memory, learning, modes, triggers = Counter(), Counter(), Counter(), Counter()
     hook_events, errors, blocks, released = Counter(), Counter(), Counter(), Counter()
     frictions = Counter()
-    issues = Counter()
     cleanup = Counter()
     issue_size_sync = {}
     latency, context, reply = {}, Counter(), dict(n=0, mediana=0.0, p90=0.0)
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
     epics, epics_day = None, ""
+    undelivered = {}
     reminders, reminder_created, reminder_board = Counter(), Counter(), Counter()
     reminder_agent, findings, finding_results = Counter(), Counter(), Counter()
     agent_view = Counter()
@@ -116,8 +116,9 @@ def build(rows):
         _sum(reminder_board, day_reminders.get("quadro"))
         day_agent = day_reminders.get("agente") or {}
         _sum(reminder_agent, {"entregues": day_agent.get("entregues")})
-        if day_agent.get("sem_entrega_7_dias") is not None and (row.get("dia") or "") >= epics_day:
-            reminder_agent["sem_entrega_7_dias"] = day_agent["sem_entrega_7_dias"]  # estado: vale o dia mais recente
+        # Estado: vale o dia mais recente de cada máquina; a linha sai sem `lembretes` quando a contagem é zero.
+        current = (row.get("dia") or "", day_agent.get("sem_entrega_7_dias") or 0)
+        undelivered[row.get("maquina")] = max(undelivered.get(row.get("maquina"), current), current, key=lambda item: item[0])
         if day_agent.get("horas_ate_entrega") is not None:
             delivery_hours.append(day_agent["horas_ate_entrega"])
         day_findings = tasks.get("achados") or {}
@@ -149,7 +150,6 @@ def build(rows):
         _sum(blocks, hook.get("bloqueios"))
         _sum(released, hook.get("liberados"))
         _sum(frictions, hook.get("atritos"))
-        _sum(issues, hook.get("issues"))
         for source, statuses in (hook.get("issue_size_sync") or {}).items():
             _sum(issue_size_sync.setdefault(source, Counter()), statuses)
         for name, values in (hook.get("latencia_ms") or {}).items():
@@ -183,7 +183,7 @@ def build(rows):
                                     concluidos_ate_2_dias=reminders["concluidos_ate_2_dias"],
                                     quadro=dict(reminder_board),
                                     agente=dict(entregues=reminder_agent["entregues"],
-                                                sem_entrega_7_dias=reminder_agent["sem_entrega_7_dias"],
+                                                sem_entrega_7_dias=sum(total for _, total in undelivered.values()),
                                                 horas_ate_entrega=_median(delivery_hours))),
                      achados=dict(registrados=findings["registrados"], triados=dict(finding_results),
                                   fichas_abertas=findings["fichas"], triados_pelo_quadro=findings["pelo_quadro"],
@@ -219,8 +219,6 @@ def build(rows):
                                    if hook_events["UserPromptSubmit"] else None,
                                    agente_pct=_rate(frictions["autocorrecao"],
                                                     frictions["correcao"] + frictions["autocorrecao"])),
-                    issues=dict(com_medir=issues["com_medir"], sem_medir=issues["sem_medir"], correcao=issues["correcao"],
-                                taxa_medir=_rate(issues["com_medir"], issues["com_medir"] + issues["sem_medir"])),
                     issue_size_sync={source: dict(statuses) for source, statuses in sorted(issue_size_sync.items())},
                     latencia_ms={name: dict(n=v["n"], p50=round(v["p50"] / v["n"], 1), p95=round(v["p95"] / v["n"], 1))
                                  for name, v in sorted(latency.items()) if v["n"]},
@@ -325,8 +323,6 @@ def render(panel):
         f"({'—' if plugin['correcoes']['reincidencia_pct'] is None else str(round(plugin['correcoes']['reincidencia_pct'] * 100)) + '%'}).",
         f"- Reflexão em correções: {plugin['correcoes']['reflexoes']}/{plugin['correcoes']['pessoa']} turnos com causa e ajuste "
         f"({'—' if plugin['correcoes']['reflexao_pct'] is None else str(round(plugin['correcoes']['reflexao_pct'] * 100)) + '%'}).",
-        f"- Issues criadas: {plugin['issues']['com_medir']} com Como medir, {plugin['issues']['sem_medir']} sem, "
-        f"{plugin['issues']['correcao']} correções.",
         f"- Sincronização de Size por caminho: {_issue_size_sync_line(plugin.get('issue_size_sync') or {})}.",
         f"- Contexto injetado: {_number(plugin['contexto_tokens'])} tokens estimados ({_items(plugin['contexto'])}).",
         "",
@@ -348,6 +344,10 @@ def render(panel):
         lines += ["", "**Issues entregues**"] + issue_lines(panel["issues"])
     if panel.get("fluxo"):
         lines += ["", "**Aderência ao fluxo**"] + flow_lines(panel["fluxo"])
+    if panel.get("planos"):
+        done = panel["planos"]
+        lines += ["", "**Planos das frentes**",
+                  f"- Cards concluídos: {done['do_plano']} do plano e {done['fora_do_plano']} fora do plano."]
     if panel.get("retro"):
         from .reviews import trigger_line
         lines += ["", "**Próxima retro**", "- " + trigger_line(panel["retro"])]

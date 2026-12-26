@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from memory_runtime import usage
 from memory_runtime.core import Vault
-from memory_runtime.retrieval import retrieve
+from memory_runtime.retrieval import delivered_levels, retrieve
 
 EVIDENCE = [dict(type="code", ref="fixture", level="static")]
 RECORDS = {
@@ -51,6 +51,43 @@ class UsageTest(unittest.TestCase):
         kept = retrieve(self.v, weak, [["Pessoa"]], budget=3500, floor=usage.FLOOR)
         self.assertIn("R-sync", [k["id"] for k in kept["knowledge"]])
 
+    def test_limit_keeps_the_strongest_and_lists_the_rest_by_title(self):
+        prompt = "O hook de memória injeta pistas e o sync do Tasks usa pull antes do push; o apk gerado é copiado para a pasta?"
+        free = retrieve(self.v, prompt, [["Pessoa"]], budget=3500)
+        ids = [k["id"] for k in free["knowledge"]]
+        self.assertEqual(len(ids), 3)
+        self.assertNotIn("others", free)  # a consulta do agente continua sem limite
+        cut = retrieve(self.v, prompt, [["Pessoa"]], budget=3500, limit=2)
+        self.assertEqual([k["id"] for k in cut["knowledge"]], ids[:2])
+        self.assertEqual([set(o) for o in cut["others"]], [{"id", "revision", "title"}])
+        self.assertEqual([o["id"] for o in cut["others"]], ids[2:])
+        # Mensagem seguinte igual: não repete nada nem desce para os mais fracos.
+        delivered = {k: list(v) for k, v in delivered_levels(cut).items()}
+        again = retrieve(self.v, prompt, [["Pessoa"]], budget=3500, limit=2, delivered=delivered)
+        self.assertEqual((again["knowledge"], again.get("others", []), again["already_delivered"]), ([], [], 2))
+        # Título não é conteúdo: se virar o mais forte noutra mensagem, chega completo.
+        name = ids[2]
+        own = retrieve(self.v, RECORDS[name][1], [["Pessoa"]], budget=3500, limit=2, delivered=delivered)
+        self.assertIn(name, [k["id"] for k in own["knowledge"]])
+
+    def test_clue_options_come_from_config_and_ignore_invalid_values(self):
+        self.assertEqual(usage.clue_options({}), dict(floor=usage.FLOOR, limit=2))
+        self.assertEqual(usage.clue_options(dict(memory_floor=5, memory_limit=0)), dict(floor=5, limit=0))
+        self.assertEqual(usage.clue_options(dict(memory_floor="x", memory_limit=-1)), dict(floor=usage.FLOOR, limit=2))
+
+    def test_topics_only_fill_in_when_no_record_matches(self):
+        members = list(RECORDS)
+        plan = self.v.prepare([dict(collection="groups", id="T-hook", value=dict(
+            title="Pistas de memória", scope=["Pessoa"], kind="topic", members=members, summary="Pistas do hook por prompt.",
+            summary_sources={m: 1 for m in members}))],
+            dict(verdict="add", reason="t", utility="t", application="t", evidence_status="t"), "test")
+        self.v.apply(plan["id"], plan["approval_hash"])
+        prompt = CASES[1]["prompt"]
+        self.assertTrue(retrieve(self.v, prompt, [["Pessoa"]], budget=3500)["topics"])
+        cut = retrieve(self.v, prompt, [["Pessoa"]], budget=3500, limit=2)
+        self.assertTrue(cut["knowledge"])
+        self.assertEqual(cut["topics"], [])
+
     def test_case_set_precision_recall_and_silent_prompts(self):
         report = usage.evaluate(self.v, CASES, k=3)
         self.assertGreaterEqual(report["precisao_k"], 0.5)
@@ -73,6 +110,14 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(len(report["identidade"]["casos"]), 16)
         self.assertEqual(report["identidade"]["base"], usage.evaluate(self.v, CASES)["identidade"]["base"])
         self.assertEqual(report["detalhe"][0]["posicao"], 1)
+
+    def test_banned_record_delivered_only_by_title_is_reported(self):
+        prompt = "O hook de memória injeta pistas e o sync do Tasks usa pull antes do push; o apk gerado é copiado para a pasta?"
+        result = retrieve(self.v, prompt, [["Pessoa"]], budget=3500, limit=2)
+        banned = result["others"][0]["id"]
+        report = usage.evaluate(self.v, [dict(prompt=prompt, esperados=[result["knowledge"][0]["id"]], proibidos=[banned])])
+        self.assertEqual(report["detalhe"][0]["proibidos_recebidos"], [banned])
+        self.assertEqual(report["proibidos_ok"], "0/1")
 
     def test_compare_lists_cases_that_improved_or_worsened(self):
         before = usage.evaluate(self.v, CASES, k=3)
@@ -108,6 +153,15 @@ class UsageTest(unittest.TestCase):
         result = usage.report(path, 7)
         self.assertEqual((result["prompts"], result["registros_injetados"], result["taxa_de_uso"], result["tokens_por_registro_util"]),
                          (2, 2, 0.5, 400))
+
+    def test_report_counts_tokens_of_messages_with_titles_only(self):
+        path = Path(self.tmp.name) / "stats.jsonl"
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        rows = [dict(ts=now, event="UserPromptSubmit", result="pistas", ids=["a"], tokens=300),
+                dict(ts=now, event="UserPromptSubmit", result="pistas", ids=[], titulos=2, tokens=100)]
+        path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        result = usage.report(path, 7)
+        self.assertEqual((result["prompts_com_memoria"], result["registros_injetados"], result["tokens_injetados"]), (1, 1, 400))
 
     def test_learning_counts_applied_discarded_and_pending_by_origin(self):
         assessment = dict(verdict="add", reason="t", utility="t", application="t", evidence_status="t",

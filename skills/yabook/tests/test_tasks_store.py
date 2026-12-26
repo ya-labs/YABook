@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import fmt
+from tasks_runtime import fmt, precommit_hook
 from tasks_runtime.commands import Tasks
-from tasks_runtime.store import Conflict, TaskStore, scaffold
+from tasks_runtime.store import Conflict, TaskStore, atomic_write, scaffold
 
 GIT_ENV = dict(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
                GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -65,6 +65,20 @@ class StoreTest(unittest.TestCase):
 
     def titles(self):
         return [task["data"]["titulo"] for task in self.store.list()]
+
+    @unittest.skipUnless(os.name == "nt", "a espera limitada é do msvcrt")
+    def test_lock_keeps_waiting_when_windows_gives_up(self):
+        import msvcrt
+        real, refusals = msvcrt.locking, [OSError(36, "Resource deadlock avoided"), OSError(13, "Permission denied")]
+
+        def locking(*args):
+            if refusals:
+                raise refusals.pop()
+            return real(*args)
+
+        with patch("msvcrt.locking", side_effect=locking):
+            with self.store.lock():
+                self.assertEqual(refusals, [])
 
     def test_list_reads_again_only_what_changed(self):
         self.aged("a", self.task_text("a", "Um"))
@@ -142,6 +156,45 @@ class StoreTest(unittest.TestCase):
         self.assertFalse(store.exists("demanda-1001"))
         store.save(self.task(titulo="Ajuste de exemplos"))
 
+    def test_write_waits_for_a_reader_to_release_the_file(self):
+        """No Windows, trocar o arquivo falha enquanto outro processo o lê."""
+        real, calls = os.replace, []
+
+        def replace(source, target):
+            calls.append(target)
+            if len(calls) == 1:
+                raise PermissionError(13, "Acesso negado")
+            real(source, target)
+
+        path = self.root / "nota.md"
+        with patch("tasks_runtime.store.os.replace", replace):
+            atomic_write(path, "novo\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), "novo\n")
+
+    def test_read_waits_for_a_writer_to_release_the_file(self):
+        """A tela lê o quadro enquanto um agente grava; a recusa momentânea não pode derrubar a leitura."""
+        self.store.save(self.task())
+        real, calls = Path.read_text, []
+
+        def read_text(path, *args, **kwargs):
+            calls.append(path)
+            if len(calls) == 1:
+                raise PermissionError(13, "Acesso negado")
+            return real(path, *args, **kwargs)
+
+        for read in (self.store.list, lambda: [self.store.get("demanda-1001")]):
+            calls.clear()
+            self.store._parsed = {}
+            with patch.object(Path, "read_text", read_text):
+                self.assertEqual([task["data"]["id"] for task in read()], ["demanda-1001"])
+            self.assertEqual(len(calls), 2)
+
+    def test_returned_revision_matches_the_file_with_windows_line_endings(self):
+        tasks = Tasks(self.store)
+        identifier = tasks.add("tarefa", "Alvo")["id"]
+        revision = tasks.edit(identifier, append="linha 1\r\nlinha 2")["revision"]
+        self.assertEqual(revision, self.store.get(identifier)["revision"])
+
     def test_new_id(self):
         self.assertEqual(self.store.new_id("demanda", 1001), "demanda-1001")
         self.store.save(self.task())
@@ -181,6 +234,31 @@ class PrecommitTest(unittest.TestCase):
         self.git("reset", "-q")
         (self.root / "tarefas" / "a.md").unlink()
         self.assertEqual(self.commit("b.md", "titulo: exemplos de clientes\n").returncode, 0)
+
+    def test_list_with_bom_keeps_the_first_term(self):
+        terms = Path(self.tmp.name) / "termos.txt"
+        terms.write_text("Cliente Exemplo\nOutro\n", encoding="utf-8-sig")
+        self.assertEqual(precommit_hook.load_terms(terms), ["Cliente Exemplo", "Outro"])
+
+    def test_term_after_unicode_line_separator_is_found(self):
+        diff = "+++ b/tarefas/a.md\n@@ -0,0 +1 @@\n+um\u2028Cliente Exemplo\n"
+        self.assertEqual(precommit_hook.staged_hits(["Cliente Exemplo"], lambda *args: diff),
+                         [("tarefas/a.md", "Cliente Exemplo")])
+
+    def test_accents_are_read_as_utf8_whatever_the_system_encoding(self):
+        """Python anterior ao 3.15 no Windows lê a saída do Git em cp1252."""
+        real = subprocess.run
+
+        def legacy(args, **options):
+            raw = real(args, capture_output=True)
+            return subprocess.CompletedProcess(args, raw.returncode,
+                                               raw.stdout.decode(options.get("encoding") or "cp1252", "replace"), "")
+
+        (self.root / "a.md").write_text("obra do Município\n", encoding="utf-8")
+        self.git("add", "a.md")
+        with patch.object(precommit_hook.subprocess, "run", legacy):
+            hits = precommit_hook.staged_hits(["Município"], lambda *args: precommit_hook._git("-C", str(self.root), *args))
+        self.assertEqual(hits, [("a.md", "Município")])
 
     def test_warns_without_list(self):
         result = self.commit("a.md", "titulo: qualquer\n")

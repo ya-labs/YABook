@@ -60,7 +60,7 @@ def _lines(path, tail=TAIL_BYTES):
             data = handle.read().decode("utf-8", errors="replace")
     except OSError:
         return []
-    rows = data.splitlines()
+    rows = data.split("\n")  # splitlines quebraria a mensagem em U+2028
     return rows[1:] if tail is not None and size > tail else rows  # A primeira linha pode ter sido cortada.
 
 
@@ -382,7 +382,7 @@ def chats(store, now=None, hours=12, *, machine=None):
     root = Path(store.root)
     found = {}
     for path in (root / "rodadas").glob("*/*.jsonl"):
-        for item in (_records(path, 8192)[-3:] if hours else _records(path, None)):
+        for item in _records(path, 8192 if hours else None):
             if machine is not None and (item.get("maquina") or path.stem) != machine:
                 continue
             moment = _moment(item["ts"])
@@ -420,7 +420,7 @@ def chats(store, now=None, hours=12, *, machine=None):
         else:
             working.add(key)
             entry["turno_desde"] = turn["desde"]
-    from diff_runtime.capture import chat_titles
+    from chat_title import chat_titles
     from . import tree
     from .commands import CLOSED, DEFAULT_RECIPIENT
     index = tree.index_of(store.list())
@@ -504,6 +504,24 @@ def chats(store, now=None, hours=12, *, machine=None):
                            turno_desde=entry.get("turno_desde") if key in working else None,
                            subagentes=subagents(transcript, now) if key[0] == "claude" else []))
     return sorted(result, key=lambda item: _moment(item["ts"]), reverse=True)
+
+
+def open_turns(store, now, machine=None):
+    """Turnos em andamento desta máquina, sem ler as rodadas: serve a quem pergunta a toda hora (`working.py`)."""
+    found = []
+    for path in (Path(store.root) / "local" / "turnos").glob("*.json"):
+        try:
+            turn = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        started = _moment(turn.get("desde") if isinstance(turn, dict) else None)
+        if (not started or now - started > datetime.timedelta(minutes=TURN_MINUTES)
+                or machine is not None and (turn.get("maquina") or machine) != machine
+                or _usage_limit(turn.get("agente"), turn.get("transcricao"), started)
+                or turn.get("agente") == "codex" and _codex_turn_end(turn.get("transcricao"), started)):
+            continue
+        found.append(turn)
+    return found
 
 
 def issue_status(store, ref, *, machine, hours=12, now=None, own=None):

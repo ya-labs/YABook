@@ -26,9 +26,33 @@ def subject(data, index, known):
     return next(((d["assunto"], d["id"]) for d in chain(data, index) if d.get("assunto") in known), (None, None))
 
 
+def secondary_subjects(data, primary, known):
+    """Outros assuntos em que o próprio card mexe, sem herança; o principal e os que saíram do cadastro não contam."""
+    return [item for item in data.get("assuntos_secundarios", []) if item in known and item != primary]
+
+
 def ticket(data, index):
     """Chamado: demanda na própria tarefa ou acima dela. As colunas dele ficam com o agente (#918)."""
     return bool(inherited(data, index, "demanda"))
+
+
+DEFECT_PRIORITY = 2  # alta; P1 fica para o que a pessoa marcar
+
+
+def priority(data, index):
+    """(prioridade, motivo) por regra (#917): a do próprio card; defeito nasce alta; os demais herdam do ancestral.
+
+    Calculada na leitura, sem regravar cards. Chamado só usa a do próprio card; sem encaixe, (None, None)."""
+    if data.get("prioridade"):
+        return data["prioridade"], "definida no card"
+    if ticket(data, index):
+        return None, None
+    source = next((d for d in chain(data, index)[1:] if d.get("prioridade")), None)
+    if data.get("tipo_trabalho") == "correcao" and (not source or source["prioridade"] >= DEFECT_PRIORITY):
+        return DEFECT_PRIORITY, "defeito"
+    if source:
+        return source["prioridade"], "herdada de %s" % ("@%s" % source["numero"] if source.get("numero") else source["titulo"])
+    return None, None
 
 
 def personal(data, index):

@@ -1,0 +1,349 @@
+"""Telas do Tasks usadas como uma pessoa usaria, em navegador de verdade e com dados de exemplo.
+
+Fica fora da suíte comum, que não entra nesta pasta. Precisa do Chrome, do Edge ou do Chromium:
+
+    python -m unittest discover -s skills/yabook/tests/telas
+
+`YABOOK_TELAS_IMAGENS=<pasta>` guarda a imagem do fim de cada teste; sem ela, só a falha deixa imagem.
+"""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from exemplo import CHATS, Exemplo, dia
+from navegador import Navegador, encontrar
+
+ABERTO = "!document.getElementById('painel').hidden && !document.querySelector('#painel.fechando')"
+FECHADO = "document.getElementById('painel').hidden"
+
+
+@unittest.skipUnless(encontrar(), "Chrome, Edge ou Chromium não encontrado; aponte YABOOK_NAVEGADOR")
+class TelasTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.web = Navegador()
+        cls.addClassCleanup(cls.web.fechar)
+
+    def setUp(self):
+        base = Exemplo()
+        self.base = base.__enter__()
+        self.addCleanup(base.__exit__, None, None, None)
+        self.addCleanup(self.web.abrir, "about:blank")  # antes de o servidor parar, para a página não registrar a queda
+        self.web.erros.clear()
+        self.web.dialogos.clear()
+        self.web.tamanho(1440)
+        self.web.abrir(self.base.url)  # porta nova a cada teste: preferências e rascunho começam vazios
+        self.web.ver("Trocar a vitrine")
+        self.web.esperar("document.getElementById('conexao').classList.contains('vivo')", "a conexão ao vivo")
+
+    def tearDown(self):
+        falhou = not self._outcome.success
+        pasta = os.environ.get("YABOOK_TELAS_IMAGENS") or (tempfile.mkdtemp(prefix="yabook-telas-falha-") if falhou else None)
+        if pasta:
+            destino = Path(pasta) / (self._testMethodName + ".png")
+            self.web.imagem(destino)
+            if falhou:
+                print("\nImagem da falha: %s" % destino)
+        if not falhou:
+            self.assertEqual(self.web.erros, [], "o navegador registrou erros")
+
+    # Apoio
+    def titulos(self, coluna=None):
+        """Cards à vista, na ordem da tela; os épicos têm coluna própria e ficam de fora."""
+        onde = "[data-coluna=%s]" % coluna if coluna else ".coluna:not(.coluna-epicos)"
+        return self.web.js("[...document.querySelectorAll('%s .card .card-titulo')].map((node) => node.innerText.trim())" % onde)
+
+    def esperar_titulos(self, esperados, coluna=None):
+        fim = time.monotonic() + 8
+        while sorted(self.titulos(coluna)) != sorted(esperados) and time.monotonic() < fim:
+            time.sleep(0.05)
+        self.assertEqual(sorted(self.titulos(coluna)), sorted(esperados))
+
+    def ir(self, tela):
+        self.web.clicar(".nav-item", tela)
+        self.web.esperar("document.querySelector('.nav-item[aria-current]').innerText.includes(%r)" % tela, "a tela " + tela)
+
+    def abrir_card(self, titulo):
+        self.web.clicar(".card .card-titulo", titulo)
+        self.web.ver("Relacionamentos", "#painel")
+
+    def editar_card(self, titulo):
+        self.abrir_card(titulo)
+        self.web.clicar("#painel button", "Editar")
+        self.web.ver("Editar tarefa", "#painel")
+
+    def salvar(self):
+        self.web.clicar("#salvar")
+        self.web.ver("Salvamento do quadro", "#painel")
+
+    def agente_grava(self):
+        """Outra ponta grava nos dados, e a tela se atualiza sozinha."""
+        antes = self.web.js("app.estado.revisao")
+        self.base.tarefas().edit(self.base.id["pessoal"], dict(proximo_passo="Medir a parede"))
+        self.web.esperar("app.estado.revisao !== '%s' && document.getElementById('conteudo').getAttribute('aria-busy') === 'false'" % antes,
+                         "a tela receber a mudança")
+
+    # Quadro e card
+    def test_quadro_mostra_os_cards_nas_colunas_e_abre_o_card(self):
+        self.assertEqual(self.titulos("pronto"), ["Corrigir o caixa"])
+        self.assertEqual(self.titulos("testes"), ["Revisar o cadastro"])
+        self.web.ver("8 abertas · 1 épico")
+        self.web.clicar(".grupo-espera-titulo", "Em espera")
+        self.web.ver("Aguardando: Resposta da transportadora", "[data-coluna=backlog]")
+        self.web.clicar(".exibir-todas")
+        self.web.esperar("document.querySelectorAll('[data-coluna=concluido] .card').length === 7", "todas as concluídas")
+        self.abrir_card("Trocar a vitrine")
+        for texto in ("Mostrar os produtos novos", "Escolher as fotos", "exemplo/loja#11", "1h 30min", "Qual cor usar na vitrine?"):
+            self.web.ver(texto, "#painel")
+        self.web.clicar("#painel button", "Reforma da loja")
+        self.web.ver("Histórias (2)", "#painel")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o card fechar")
+
+    def test_teclado_abre_o_card_e_devolve_o_foco(self):
+        foco = "document.activeElement.dataset.id"
+        self.web.js("document.querySelector('.card[data-id=%s]').focus()" % self.base.id["caixa"])
+        self.agente_grava()
+        self.assertEqual(self.web.js(foco), self.base.id["caixa"])  # a atualização não tira a pessoa do lugar
+        self.web.tecla("Enter")
+        self.web.ver("Corrigir o caixa", "#painel-titulo")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o card fechar")
+        self.assertEqual(self.web.js(foco), self.base.id["caixa"])
+        self.web.tecla("2", alt=True)
+        self.web.ver("Pegar agora")
+
+    def test_arrastar_o_card_e_salvar_grava_a_coluna(self):
+        self.web.clicar("#edicao button", "Editar")
+        self.web.esperar("document.querySelector('.card[draggable]')", "o modo Editar")
+        self.web.arrastar(".card .card-titulo", "Corrigir o caixa", "[data-coluna=andamento] .itens", 0.9)
+        self.web.ver("1 alteração no rascunho", "#edicao")
+        self.assertIn("Corrigir o caixa", self.titulos("andamento"))
+        self.assertEqual(self.base.card("caixa")["coluna"], "pronto")  # rascunho ainda não grava
+        self.salvar()
+        self.assertEqual(self.base.card("caixa")["coluna"], "andamento")
+
+    def test_descartar_volta_ao_que_estava_gravado(self):
+        self.web.clicar("#edicao button", "Editar")
+        self.web.esperar("document.querySelector('.card[draggable]')", "o modo Editar")
+        self.web.arrastar(".card .card-titulo", "Corrigir o caixa", "[data-coluna=andamento] .itens", 0.9)
+        self.web.ver("1 alteração no rascunho", "#edicao")
+        self.web.clicar("#descartar")
+        self.esperar_titulos(["Corrigir o caixa"], "pronto")
+        self.assertEqual(self.web.dialogos, ["Descartar as alterações não salvas?"])
+
+    def test_texto_digitado_no_card_nao_se_perde_ao_fechar(self):
+        self.editar_card("Calcular o frete")
+        self.web.escrever("#painel input[name=titulo]", "Calcular o frete por peso")
+        self.web.escrever("#painel textarea[name=proximo_passo]", "Pedir a tabela")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o card fechar")
+        self.web.ver("1 alteração no rascunho", "#edicao")
+        self.web.ver("Calcular o frete por peso", "[data-coluna=backlog]")
+        self.salvar()
+        self.assertEqual((self.base.card("frete")["titulo"], self.base.card("frete")["proximo_passo"]),
+                         ("Calcular o frete por peso", "Pedir a tabela"))
+
+    def test_apagar_o_que_digitou_desfaz_o_rascunho(self):
+        self.editar_card("Calcular o frete")
+        self.web.escrever("#painel textarea[name=proximo_passo]", "Engano")
+        self.web.ver("Descartar", "#painel-descartar")
+        self.web.escrever("#painel textarea[name=proximo_passo]", "")
+        self.web.ver("Sair", "#painel-descartar")
+        self.assertEqual(self.web.js("draftCount()"), 0)
+
+    def test_data_pela_metade_nao_apaga_o_prazo(self):
+        self.editar_card("Calcular o frete")
+        self.web.js("document.querySelector('#painel input[name=prazo]').focus()")
+        self.web.tecla("Backspace")  # apaga só a primeira parte da data
+        self.assertTrue(self.web.js("document.querySelector('#painel input[name=prazo]').validity.badInput"))
+        self.assertEqual(self.web.js("draftCount()"), 0)
+        self.web.js("(() => { const campo = document.querySelector('#painel input[name=prazo]'); campo.value = '';"
+                    " campo.dispatchEvent(new Event('input', { bubbles: true })); })()")
+        self.assertIsNone(self.web.js("app.rascunho.tarefas['%s'].campos.prazo" % self.base.id["frete"]))  # limpar de propósito ainda vale
+        self.assertEqual(self.web.js("draftCount()"), 1)
+
+    def test_card_mudado_por_outra_ponta_nao_e_sobrescrito(self):
+        self.editar_card("Calcular o frete")
+        self.web.escrever("#painel input[name=titulo]", "Meu título")
+        self.base.tarefas().edit(self.base.id["frete"], dict(titulo="Título do agente"))
+        self.web.tecla("Escape")
+        self.web.ver("repositório mudou", "#edicao")
+        self.web.clicar("#salvar")
+        self.web.ver("Nada foi gravado", "#painel")
+        self.web.ver("Meu título", "#painel")  # o que a pessoa escreveu aparece para refazer
+        self.assertEqual(self.base.card("frete")["titulo"], "Título do agente")
+        self.assertTrue(all("409" in erro for erro in self.web.erros), self.web.erros)
+        self.web.erros.clear()
+
+    def test_voltar_do_navegador_nao_deixa_o_card_sobre_outra_tela(self):
+        self.ir("Semana")
+        self.web.clicar(".pegar-agora button", "Corrigir o caixa")
+        self.web.ver("Relacionamentos", "#painel")
+        self.web.js("history.back()")
+        self.web.ver("Quadro de tarefas", "#visao-titulo")
+        self.web.esperar(FECHADO, "o card fechar")
+
+    # Filtros
+    def test_busca_filtros_e_contexto_mostram_so_o_pedido(self):
+        todos = self.titulos()
+        self.web.tecla("/")
+        self.web.chamar("Input.insertText", text="caixa")
+        self.esperar_titulos(["Corrigir o caixa"])
+        self.web.escrever("#filtro", "#13")
+        self.esperar_titulos(["Revisar o cadastro"])
+        self.web.escrever("#filtro", "transportadora inexistente")
+        self.esperar_titulos([])
+        self.web.clicar("#limpar-filtros")
+        self.esperar_titulos(todos)
+        self.web.clicar(".contexto-opcao", "Trabalho")
+        self.esperar_titulos(["Corrigir o caixa", "Trocar a vitrine", "Ajustar o relatório"])
+        self.web.clicar(".contexto-opcao", "Tudo")
+        self.web.clicar("[data-coluna=pronto] .card-assunto", "Loja")
+        self.esperar_titulos(["Corrigir o caixa", "Trocar a vitrine"])
+        self.web.ver("Assunto: Loja", "#filtros-ativos")
+        self.web.clicar(".filtro-ativo-remover")
+        self.esperar_titulos(todos)
+        self.web.clicar(".plano-filtrar", "Loja")
+        self.esperar_titulos(["Corrigir o caixa", "Trocar a vitrine", "Revisar o cadastro"])
+
+    def test_filtro_salvo_volta_com_um_clique_e_depois_de_recarregar(self):
+        todos = self.titulos()
+        self.web.clicar("#alternar-filtros")
+        self.web.escolher("select[aria-label=Prioridade]", "P2")
+        self.esperar_titulos(["Corrigir o caixa"])
+        self.web.escrever("input[name=nome]", "Urgentes")
+        self.web.tecla("Enter")
+        self.web.ver("Urgentes", "#filtros-salvos")
+        self.web.clicar("#limpar-filtros")
+        self.esperar_titulos(todos)
+        self.web.chamar("Page.reload")
+        self.web.clicar(".filtro-salvo-aplicar", "Urgentes")
+        self.esperar_titulos(["Corrigir o caixa"])
+        self.web.clicar(".filtro-salvo-aplicar", "Urgentes")
+        self.esperar_titulos(todos)
+
+    def test_nome_do_filtro_continua_quando_um_agente_grava(self):
+        self.web.clicar("#alternar-filtros")
+        self.web.clicar("input[name=nome]")
+        self.web.chamar("Input.insertText", text="Meu fil")
+        self.agente_grava()
+        self.web.chamar("Input.insertText", text="tro")
+        self.assertEqual(self.web.js("document.querySelector('input[name=nome]').value"), "Meu filtro")
+
+    def test_ocultar_um_card_e_mostrar_de_novo(self):
+        todos = self.titulos()
+        self.web.clicar("#alternar-filtros")
+        self.web.clicar(".quadro-ocultas summary")
+        self.web.escrever("#quadro-ocultas-busca", "caixa")
+        self.web.clicar(".quadro-ocultas-item", "Corrigir o caixa")
+        self.web.ver("1 card oculto", "#filtros-ativos")
+        self.assertNotIn("Corrigir o caixa", self.titulos())
+        self.web.clicar(".filtro-ativo-remover")
+        self.esperar_titulos(todos)
+
+    # Semana e ficha
+    def test_semana_mostra_limites_atividade_e_rotinas(self):
+        self.ir("Semana")
+        self.web.ver("Conta exemplo 40% usado na semana", ".limites-topo")
+        self.web.ver("@3 Corrigir o caixa", ".pegar-agora")
+        self.web.ver("Prazo: @2 Trocar a vitrine", ".plano-card.hoje")
+        self.web.clicar(".semana-abas button", "Rotinas")
+        self.web.ver("Testar a vitrine azul?")
+        self.web.clicar("#conteudo button", "Já decidi")
+        self.web.esperar("!document.getElementById('conteudo').innerText.includes('Testar a vitrine azul?')", "a decisão sair da lista")
+        self.web.clicar(".semana-abas button", "Atividade")
+        self.web.ver("2h 45min", ".dia-card.hoje .dia-horas")
+        self.web.clicar(".dia-card.hoje .dia-topo button")
+        self.web.ver("Ficha de horas", "#visao-titulo")
+        self.web.ver("30min capturado + 2h 15min informado", ".ficha-indicadores")
+        self.web.clicar("#conteudo button", "Dia anterior")
+        self.web.ver("%s/%s" % (dia(-1)[8:], dia(-1)[5:7]), ".ficha-periodo")
+
+    def test_ficha_desconsidera_uma_janela(self):
+        self.ir("Ficha de horas")
+        self.web.ver("30min capturado", ".ficha-indicadores")
+        self.web.clicar("#edicao button", "Editar")
+        self.web.clicar(".janela-acoes button", "Desconsiderar")
+        self.web.ver("1 alteração no rascunho", "#edicao")
+        self.salvar()
+        self.web.ver("15min capturado", ".ficha-indicadores")
+
+    def test_detalhe_aberto_e_rolagem_ficam_quando_um_agente_grava(self):
+        self.web.tamanho(1440, 500)
+        self.ir("Ficha de horas")
+        self.web.clicar(".ficha-detalhes summary", "Como ler os tempos")
+        self.web.clicar(".ficha-detalhes summary", "Janelas de atividade")
+        rolagem = "(document.getElementById('conteudo').scrollTop = 150, document.getElementById('conteudo').scrollTop)"
+        antes = self.web.js(rolagem)
+        self.assertGreater(antes, 0)
+        self.agente_grava()
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ficha-detalhes[open] > summary')].map((node) => node.innerText.trim().split('\\n')[0])"),
+                         ["Como ler os tempos", "Janelas de atividade"])
+        self.assertEqual(self.web.js("document.getElementById('conteudo').scrollTop"), antes)
+
+    def test_abrir_um_complemento_nao_abre_os_outros_na_atualizacao(self):
+        reservado = self.base.casa / "reservado" / "tarefas"
+        reservado.mkdir(parents=True)
+        for apelido in ("vitrine", "chamado"):
+            (reservado / (self.base.id[apelido] + ".md")).write_text("Nota de " + apelido, encoding="utf-8")
+        self.base.cfg["confidential"] = str(reservado.parent)
+        self.ir("Ficha de horas")
+        self.web.esperar("document.querySelectorAll('.ficha-complemento').length === 2", "os dois complementos")
+        self.web.clicar(".ficha-complemento summary")
+        self.agente_grava()
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.ficha-complemento')].map((node) => node.open)"), [True, False])
+
+    # Conversas
+    def test_conversas_le_marca_como_lida_e_abre_a_tarefa(self):
+        self.ir("Conversas")
+        self.web.ver("Relatório ajustado.", ".chats-colunas")
+        self.assertEqual(self.web.js("document.querySelectorAll('.chat-coluna').length"), 1)  # abre em Trabalho
+        self.web.clicar(".chats-recortes button", "Tudo")
+        for texto in ("Qual tamanho da vitrine?", "Pinho serve."):
+            self.web.ver(texto, ".chats-colunas")
+        self.assertEqual(self.web.texto(".chats-recortes"), "Trabalho1 Pessoal2 Tudo3")
+        self.web.clicar(".chat-coluna[aria-label='Relatório da loja'] button", "Marcar como lida")
+        self.web.esperar("document.querySelector('.chats-recortes').innerText.replace(/\\s+/g, '') === 'TrabalhoPessoal2Tudo2'", "a conversa sair da espera")
+        self.web.clicar(".chats-topo button", "Lista completa de conversas")
+        self.web.ver("Já lidas · 1", ".chats-lista")
+        self.web.tecla("Escape")
+        self.web.clicar(".chat-coluna button", "Abrir a conversa Dúvida sobre a estante")
+        self.web.ver("Comando copiado", "#feedback")
+        self.web.clicar(".chat-coluna button", "Abrir a task @6")
+        self.web.ver("Ajustar o relatório", "#painel-titulo")
+        self.web.ver("Relatório da loja", "#painel")
+
+    def test_conversa_rolada_nao_volta_ao_comeco_na_atualizacao(self):
+        self.ir("Conversas")
+        self.web.ver("Relatório ajustado.", ".chats-colunas")
+        caixa = "document.querySelector('.chat-mensagens')"
+        self.web.js("%s.scrollTop += 300" % caixa)
+        antes = self.web.js(caixa + ".scrollTop")
+        historico = self.base.casa / ".claude/projects/exemplo" / (CHATS["relatorio"] + ".jsonl")
+        with historico.open("a", encoding="utf-8") as saida:
+            saida.write('{"type":"system"}\n')
+        self.agente_grava()
+        self.assertEqual(self.web.js(caixa + ".scrollTop"), antes)
+
+    # Todas
+    def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):
+        for largura in (1440, 390):
+            self.web.tamanho(largura, 800)
+            for tela in self.web.js("Object.keys(VIEWS)"):
+                with self.subTest(tela=tela, largura=largura):
+                    self.web.js("location.hash = '%s'" % tela)
+                    self.web.esperar("app.view === '%s' && document.getElementById('conteudo').getAttribute('aria-busy') === 'false'" % tela, "a tela " + tela)
+                    self.assertNotIn("Não foi possível carregar", self.web.texto("#conteudo"))
+                    self.assertLessEqual(self.web.js("document.documentElement.scrollWidth"), largura)
+        self.web.tamanho(1440)
+        self.web.js("location.hash = 'historico'")
+        self.web.ver("Tela Conversas aberta", "#conteudo")
+
+
+if __name__ == "__main__":
+    unittest.main()

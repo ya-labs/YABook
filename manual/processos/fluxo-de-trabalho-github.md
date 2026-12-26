@@ -53,7 +53,7 @@ $yabook do branch
 `$yabook issue` transforma a demanda em uma proposta pronta para revisão.
 `$yabook do issue` cria o item aprovado no GitHub. A issue passa a ser a fonte
 principal da execução individual. Use texto ou bullets simples em issues e PRs,
-sem checklists de progresso, inclusive nos blocos para IA.
+sem checklists de progresso.
 
 Não exija que a pessoa chegue com uma issue já escrita. Ela pode descrever a
 necessidade em linguagem natural; a IA deve ajudar a convertê-la em trabalho
@@ -301,38 +301,9 @@ Título de PR de release:
 Publicar versão x.y.z
 ```
 
-Descrição recomendada:
-
-```md
-## Resumo rápido
-
-- Objetivo: publicar a versão x.y.z.
-- Entrega:
-- Issue:
-
-## O que mudou
-
-- Principais entregas.
-- Principais correções.
-- Ajustes de documentação ou processo.
-
-## Validações
-
-- Testes, build ou conferências realizadas.
-
-## Observações
-
-- Riscos aceitos ou limitações conhecidas.
-
-<details>
-<summary>Informações para IA</summary>
-
-- Contexto:
-- Validações:
-- Riscos:
-
-</details>
-```
+A descrição segue o mínimo de
+[Conteúdo de issue e PR](../../skills/yabook/references/artefatos/contratos.md#conteúdo-de-issue-e-pr),
+com as principais entregas, correções e riscos aceitos.
 
 A tag deve ser criada somente depois que a release estiver integrada na branch principal.
 

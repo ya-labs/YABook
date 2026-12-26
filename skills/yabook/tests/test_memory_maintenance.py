@@ -83,7 +83,7 @@ class MaintenanceTest(unittest.TestCase):
                 context = text["hookSpecificOutput"]["additionalContext"]
                 self.assertNotIn("Faxina", context)
                 self.assertNotIn("memory clean", context)
-                self.assertIn("\nMemória: {", context)  # o restante do contexto de memória continua
+                self.assertIn("\nMemória de Demo:\nAssuntos:\n- Fila: Fila de envio.\n", context)  # o restante do contexto de memória continua
         report = maintenance.check(self.vault, cfg)
         self.assertTrue(report["due"])
         self.assertEqual(report["reasons"], ["1 problema acumulado"])

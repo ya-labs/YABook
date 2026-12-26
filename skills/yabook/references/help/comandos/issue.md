@@ -1,7 +1,7 @@
 # `$yabook issue`
 
-Gera uma issue no Método YABook: título objetivo, corpo com resumo, escopo,
-critérios de aceite e informações para IA, labels oficiais sugeridas e `Size`
+Gera uma issue no Método YABook: título objetivo, corpo em texto livre
+com um mínimo de informação, labels oficiais sugeridas e `Size`
 de 1 a 5 para o Project.
 
 ## Quando usar
@@ -50,39 +50,9 @@ Título objetivo, sem prefixo de tipo. Labels só do catálogo oficial: tipo
 `Size` de 1 a 5 vai no campo do Project, nunca em label ou título. Sem
 checklists no corpo.
 
-Corpo:
-
-```md
-## Resumo rápido
-
-- Tarefa:
-- Entrega esperada:
-- Limite:
-
-## Escopo
-
--
-
-## Critérios de aceite
-
--
-
-```
-
-Toda issue termina com o bloco recolhido, só com fatos úteis para continuar o
-trabalho:
-
-```md
-<details>
-<summary>Informações para IA</summary>
-
-- **Contexto confirmado e objetivo:**
-- **Decisões, limites e premissas:**
-- **Abordagem e pontos relevantes para continuidade:**
-- **Validações executadas ou esperadas:**
-- **Riscos, dependências e pendências:**
-</details>
-```
+O corpo é livre, desde que diga o que se quer e por quê, o que fica fora, como saber
+que terminou e o que é fato ou suposição. Contrato completo em
+[Conteúdo de issue e PR](../../artefatos/contratos.md#conteúdo-de-issue-e-pr).
 
 `issue package` tem descrição estável e sem lista de demandas; veja
 `references/artefatos/issue-package.md`.

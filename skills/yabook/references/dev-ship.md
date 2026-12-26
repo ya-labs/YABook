@@ -25,6 +25,8 @@ entre issues ordena a fila, mas não combina seus escopos. Aplique
 `do dev ship` separadamente a cada item, com a mesma autorização concedida à
 fila. Operações remotas, revisão exigida e proteções continuam valendo.
 
+No GitHub, `scripts/yabook_entregar.py` faz do PR ao passo 5 e para no que falta autorizar.
+
 1. Identifique demanda, issue, branch e PR. Confirme que pertencem ao mesmo
    escopo e retome na primeira etapa pendente. Se o PR já foi integrado e falta
    sincronizar, reutilize o commit integrado.

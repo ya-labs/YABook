@@ -65,7 +65,7 @@ commits documentados e um PR; o merge encerra o pacote. Em dupla, compartilhe a
 branch trabalhando por turnos, conforme o [fluxo](../processos/fluxo-de-trabalho-github.md).
 
 Issues e PRs são registros documentais: use texto ou bullets simples, sem
-checklists ou caixas de progresso, inclusive nos blocos para IA.
+checklists ou caixas de progresso.
 
 Ajustes pontuais autorizados via `bypass` podem dispensar issue e branch própria.
 Em `mode: auto`, o agente escolhe esse caminho sem exigir `bypass` a cada ajuste.
@@ -74,42 +74,9 @@ Use labels oficiais para indicar tipo, domínio ou agrupamento especial.
 
 Use `Size` no GitHub Project para indicar tamanho. Não coloque tamanho no título.
 
-Estrutura base:
-
-```md
-## Resumo rápido
-
-- Tarefa:
-- Entrega esperada:
-- Limite:
-
-## Escopo
-
-- 
-
-## Critérios de aceite
-
--
-
-## Como medir
-
-Inclua quando um indicador automático orientar uma decisão e informe a fonte dos dados. Omita quando os critérios de aceite bastarem para validar a entrega e registre o motivo em `Informações para IA` (`Como medir — omitido: <motivo>`), para a omissão ficar visível na revisão. Filha de épico ou de planejamento com decisão pendente de uso costuma ter indicador.
-
-## Observações
-
-- 
-
-<details>
-<summary>Informações para IA</summary>
-
-- Contexto:
-- Validações:
-- Riscos:
-
-</details>
-```
-
-Use o bloco `Informações para IA` apenas quando houver contexto útil para revisão ou continuidade.
+O corpo tem um mínimo de informação e formato livre: o que se quer e por quê, o que
+fica fora, como saber que terminou e o que é fato ou suposição. O contrato completo está em
+[Conteúdo de issue e PR](../../skills/yabook/references/artefatos/contratos.md#conteúdo-de-issue-e-pr).
 
 No squash merge, use o número do PR no assunto do commit final e inclua no corpo o histórico dos commits da branch contra a branch alvo.
 
@@ -123,8 +90,6 @@ Histórico da branch contra main:
 - docs: adiciona padrões rápidos da ya labs (7b87415)
 ```
 
-
-Contexto extra para IA deve ficar em `<details>` apenas quando for necessário.
 
 Se a issue for criada com IA, ela deve sugerir labels e `Size`. Quando sugerir `Size 5`, deve indicar como dividir a tarefa.
 
@@ -214,36 +179,9 @@ No corpo, vincule a issue:
 Closes #numero
 ```
 
-Estrutura base:
-
-```md
-## Resumo rápido
-
-- Objetivo:
-- Entrega:
-- Issue:
-
-Closes #numero
-
-## O que mudou
-
-- 
-
-## Observações
-
-- 
-
-<details>
-<summary>Informações para IA</summary>
-
-- Contexto:
-- Validações:
-- Riscos:
-
-</details>
-```
-
-Use o bloco `Informações para IA` apenas quando houver contexto útil para revisão ou continuidade.
+O restante é livre, desde que diga o que mudou e por quê, como foi provado e o que não
+foi testado, e o que o próximo agente precisa saber. O contrato completo está em
+[Conteúdo de issue e PR](../../skills/yabook/references/artefatos/contratos.md#conteúdo-de-issue-e-pr).
 
 PR de issue pacote resume os assuntos e corpos dos commits contra a base,
 incluindo entregas de ambas as pessoas quando houver dupla. Confira o diff final

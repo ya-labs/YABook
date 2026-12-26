@@ -146,12 +146,10 @@ class IssueNewTest(unittest.TestCase):
                 code = yabook_tasks.main(["--config", str(config), "issue", *args, "--repo-dir", str(self.base)])
             return code, json.loads(out.getvalue())
         with patch.object(yabook_tasks, "register_issue_with_size_retry",
-                          side_effect=lambda args, store, cfg, flow, ref: self.register(store, cfg, ref)), \
-                patch("yabook_hook.record_stats") as stats:
+                          side_effect=lambda args, store, cfg, flow, ref: self.register(store, cfg, ref)):
             code, result = cli("criar", "--titulo", "Nova entrega", "--corpo", str(body), "--label", "bug,ui/ux", "--size", "2",
                                "--pai", "@1", "--repo", "org/app")
             self.assertEqual((code, result["concluido"], result["pai"]), (0, True, self.epic))
-            self.assertEqual(stats.call_args.kwargs, dict(result="ok", correcao=True, medir=False))
             self.assertIn("ui/ux", self.github.created)
             self.assertEqual(cli("--fase", "inicio", "--size", "2")[0], 1)
             self.assertEqual(cli("criar", "--fase", "inicio", "--size", "2")[0], 1)

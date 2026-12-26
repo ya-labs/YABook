@@ -24,6 +24,15 @@ class PlanRetroTest(unittest.TestCase):
         (self.folder / "2026-12-13-retro.json").write_text("{}", encoding="utf-8")
         self.assertEqual(retro.previous_marker(self.folder), (560, "2026-12-12"))
 
+    def test_origin_list_is_ready_to_mark_and_hides_cards_from_elsewhere(self):
+        found = [dict(numero=1, titulo="Regra da fila", issue=["ya-labs/YABook#9"], origem="prioridade", posicao=2),
+                 dict(numero=2, titulo="Assunto particular", issue=["outra/privada#3"], origem="pedido", posicao=None)]
+        text = "\n".join(retro._choice_lines("ya-labs/YABook", found))
+        self.assertIn("| Prioridade | 2 | [Regra da fila](https://github.com/ya-labs/YABook/issues/9) | |", text)
+        self.assertIn("Prioridade: 1; Pedido da pessoa: 1; Outra: 0", text)
+        self.assertNotIn("particular", text)
+        self.assertNotIn("privada", text)
+
     def test_generates_reviewable_draft_without_claiming_evaluation(self):
         (self.folder / "2026-12-12-retro.json").write_text(json.dumps({
             "cobertura": {"ate_pr": 560, "ate": "2026-12-12"}
@@ -61,6 +70,16 @@ class PlanRetroTest(unittest.TestCase):
         self.assertIn("sem dados` até revisão humana", text)
         self.assertIn("Tokens estimados no rascunho", text)
         self.assertNotIn("#681", text)
+
+    def test_coverage_uses_the_same_day_as_the_daily_records(self):
+        merged = "2026-12-14T01:30:00Z"  # 22h30 do dia 13 em São Paulo
+        responses = iter(['{"mergedAt": "2026-12-03T12:00:00Z"}',
+                          json.dumps([{"number": 700, "title": "T", "mergedAt": merged}]), "{}"])
+        text = retro.generate("ya-labs/YABook", self.folder, today=date(2026, 12, 14), save=False,
+                              runner=lambda args: next(responses))
+        self.assertEqual(retro.merge_day(dict(mergedAt=merged)), "2026-12-13")
+        self.assertIn("até PR #700 (2026-12-13)", text)
+        self.assertNotIn("2026-12-14)", text)
 
     def test_missing_metrics_are_reported_and_existing_draft_is_preserved(self):
         inputs = ['{"mergedAt": "2026-12-03T12:00:00Z"}', "[]", "not json"]

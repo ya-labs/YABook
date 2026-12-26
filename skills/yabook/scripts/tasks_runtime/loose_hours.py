@@ -43,7 +43,7 @@ def listing(store, cfg, now=None):
         if not detail or not detail["turnos"] or str(detail["entrada"] or "").startswith("sdk"):
             continue
         if agent == "claude":
-            from diff_runtime.capture import chat_titles
+            from chat_title import chat_titles
             titles = chat_titles(path)
             title = titles.get("custom") or titles.get("ai")
         else:

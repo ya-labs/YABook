@@ -46,7 +46,8 @@ calibração do Size).
   - adoção: o uso depois da entrega;
   - antes e depois: uma métrica numérica.
 
-  A issue declara `Como medir` em uma linha; correção dispensa.
+  O indicador vem de uma lista pronta, pelo assunto do card, e a retro o mede
+  sozinha 7 dias antes e depois do merge; correção não recebe indicador.
 - Memória: medir o aprendizado (propostas criadas, aplicadas e rejeitadas,
   automáticas ou pedidas), gravar máquina e host na proposta e melhorar a
   detecção de registro usado.

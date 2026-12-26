@@ -13,7 +13,7 @@ resumo), da base confidencial, das issues e das tarefas. Lote JSON no scratchpad
   [contrato da descrição](contratos.md#contrato-da-descrição))
   e `size` (inteiro de 1 a 5, da issue ou estimado). Inclua, quando
   couber, códigos, `issue`, `nivel`, `pai` (chave ou id), `pessoal` só quando a pessoa
-  disser, `estado` (papel ou coluna conforme a fase), `prazo`,
+  disser, `assunto`, `assuntos_secundarios` (lista), `tipo_trabalho`, `estado` (papel ou coluna conforme a fase), `prazo`,
   `proximo_passo`, `relatorio_conclusao` (entrega final em Markdown), `registro`
   (histórico do que já foi feito), `complemento` (detalhe
   confidencial, só onde há base) e `chave` local.
@@ -36,7 +36,7 @@ durante o trabalho entre as mensagens, e mencione o que foi registrado.
 
 ## Captura e histórico
 
-O `hooks/hooks.json` do plugin serve Claude Code e Codex; não registre a
+O plugin já registra os hooks do Claude Code e do Codex; não registre a
 captura também na configuração global do host, ou ela roda duas vezes.
 
 - `SessionStart` faz pull curto e entrega tarefa sugerida, perguntas, prazos e as
@@ -72,8 +72,10 @@ captura também na configuração global do host, ou ela roda duas vezes.
 - A CLI e o quadro agendam sincronização em segundo plano após salvar. O hook
   `Stop` também agenda o envio da atividade capturada. O quadro busca mudanças
   remotas ao abrir e indica se a alteração está salva neste PC, em envio ou
-  sincronizada. Falhas de rede são repetidas com intervalo crescente. Conflitos
-  preservam os commits locais e aparecem como revisão pendente. Para manter
+  sincronizada. Falhas de rede são repetidas com intervalo crescente. O card
+  alterado em duas máquinas é juntado sozinho; só o mesmo campo com valores
+  diferentes vira revisão pendente, com o nome do arquivo e os commits locais
+  preservados. Para manter
   apenas sincronização manual, use `tasks.sync_automatico: false`.
 - Com a fila ativa, só o processo separado grava no Git dos cards. A sincronização
   remove um `index.lock` com mais de 10 minutos se não houver Git rodando. Espera

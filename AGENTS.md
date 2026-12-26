@@ -54,7 +54,7 @@ Antes de orientar ou executar uma alteração relevante, verifique se existe uma
 `issue package` mantém descrição estável e genérica, sem listar demandas ou
 pendências. Novos pedidos orientam entregas registradas em commits documentados
 e no PR por merge commit. Em dupla, use a mesma branch por turnos. Issues e PRs
-não contêm checklists, inclusive nos blocos para IA. Ajustes via `bypass` dispensam
+não contêm checklists. Ajustes via `bypass` dispensam
 issue e
 branch própria; após implementar, sugira mensagem e descrição em blocos separados.
 Em `mode: auto` explicitamente ativo, escolha o caminho adequado e execute o
@@ -79,7 +79,7 @@ Se o usuário quiser prosseguir mesmo fora do fluxo documentado, peça confirma�
 Antes de criar issue, branch, commit, Pull Request, release ou documentação:
 
 - consulte este `AGENTS.md`;
-- consulte o documento aplicável em `docs/`;
+- consulte o documento aplicável em `manual/`;
 - use o padrão do YABook como fonte normativa;
 - não invente formato quando já houver padrão documentado;
 - aponte divergências antes de executar;
@@ -144,8 +144,8 @@ PR deste repositório que altera `skills/yabook/scripts/` inclui a seção
 reais, e o resultado observado. O CI recusa a seção ausente ou vazia.
 
 Antes do PR, rode só os testes da parte alterada, com
-`python .github/scripts/testes_da_mudanca.py`. Ele escolhe pelos arquivos da
-branch e termina com 3 quando não conhece o teste de algum. A suíte inteira roda
+`python .github/scripts/testar.py`. Ele escolhe pelos arquivos da branch, espera
+e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
 no CI, depois do merge.
 
 ## Documentação

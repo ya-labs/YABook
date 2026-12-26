@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,11 +10,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from memory_runtime.core import Vault, read_json, write_json
 from memory_runtime.map import map_data
-from memory_runtime.retrieval import retrieve
+from memory_runtime.retrieval import delivered_levels, retrieve
 from memory_runtime.search import search
 from memory_runtime.sources import sanitize, source_add
-from memory_runtime.views import session_context
+from memory_runtime.views import session_context, session_sections, start_text
 import yabook_hook as hook
+from yabook_memory import find
 
 
 class StructureTest(unittest.TestCase):
@@ -50,6 +52,59 @@ class StructureTest(unittest.TestCase):
         changes = [dict(collection=c, id=i, value=v) for i, (c, v) in items.items()]
         p = self.v.prepare(changes, self.assessment, "fixture")
         return self.v.apply(p["id"], p["approval_hash"])
+
+    def test_start_text_has_titles_only_and_says_what_was_delivered(self):
+        text, kept = start_text(session_sections(self.v, ["Org", "demo-app"]), 4000)
+        self.assertIn("- Preferência geral: Explique validações pendentes", text)
+        self.assertIn("\n- Sincronização do supervisor\n", text)
+        self.assertIn("Rota de outra funcionalidade (hypothesis)", text)
+        self.assertNotIn("revision", text)
+        self.assertEqual([e["id"] for e in kept["preferences"] + kept["profile"]], ["PR", "PF"])
+        small, kept = start_text(session_sections(self.v, ["Org", "demo-app"]), 130)
+        self.assertLessEqual(len(small), 130)
+        for field in ("topics", "conditional", "index"):
+            for entry in kept[field]: self.assertIn(entry["title"], small)
+
+    def test_start_text_drops_whole_lines_when_preferences_do_not_fit(self):
+        many = dict(scope=[], profile=[], topics=[], conditional=[], index=[],
+                    preferences=[dict(id="P%d" % n, title="Regra %d" % n, content="x" * 200) for n in range(9)])
+        text, kept = start_text(many, 400)
+        self.assertLessEqual(len(text), 400)
+        self.assertEqual(text.count("\n- "), len(kept["preferences"]))
+        self.assertTrue(0 < len(kept["preferences"]) < 9)
+
+    def test_clue_still_brings_what_the_start_cut(self):
+        ending = "Escreva o resultado primeiro. " * 7 + "Confira o romaneio amarelo."
+        self.save({"PL": ("records", dict(self.items["PR"][1], title="Entrega", content=ending))})
+        sections = session_sections(self.v, ["Org", "demo-app"])
+        clue = lambda kept: [e["id"] for e in retrieve(self.v, "confira o romaneio amarelo", [["Pessoa"]], excerpt=300,
+                             delivered={k: sorted(v) for k, v in delivered_levels(kept).items()})["knowledge"]]
+        whole, kept = start_text(sections, 4000)
+        self.assertIn("romaneio amarelo", whole)
+        self.assertNotIn("PL", clue(kept))
+        for budget in (300, 200):  # linhas mais curtas; depois, só as que cabem
+            cut, kept = start_text(sections, budget)
+            self.assertIn("- Entrega: Escreva", cut)
+            self.assertNotIn("romaneio", cut)
+            self.assertIn("PL", clue(kept))
+
+    def test_show_opens_title_from_external_source(self):
+        source_add(self.v, dict(id="marco", remote="https://github.com/demo/memory.git", includes=[["Org"]]))
+        write_json(self.v.local / "sources/marco/receipt.json", dict(vault_id="external", revision="abc", entries=[
+            dict(id="X1", collection="records", revision=1, title="Frete da filial", scope=["Org"], state="confirmed", content="Tabela B")]))
+        self.assertIn("Frete da filial (marco)", start_text(session_sections(self.v, ["Org"]), 4000)[0])
+        script = Path(hook.__file__).with_name("yabook_memory.py")
+        shown = subprocess.run([sys.executable, str(script), "--root", str(self.v.root), "show", "Frete da filial"],
+                               capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(json.loads(shown.stdout).get("id"), "X1", shown.stderr)
+
+    def test_show_opens_by_title(self):
+        entries = list(self.v.entries())
+        self.assertEqual(find(entries, "PR")["id"], "PR")
+        self.assertEqual(find(entries, "preferencia GERAL")["id"], "PR")
+        self.assertIsNone(find(entries, "não existe"))
+        with self.assertRaisesRegex(ValueError, "PR, X"):
+            find(entries + [dict(id="X", title="Preferência geral")], "Preferência geral")
 
     def test_bootstrap_context_includes_person_and_project_under_valid_json_budget(self):
         context = session_context(self.v, ["Org", "demo-app"], budget=4000)

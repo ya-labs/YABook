@@ -693,7 +693,7 @@ quick_validate.py skills/yabook
 ### Verificações automáticas
 
 O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR só as
-conferências rápidas: versão do pacote, prova real, orçamento de contexto e
+conferências rápidas: versão do pacote, prova real, avaliação do ranking da memória, orçamento de contexto e
 validação do plugin. A `main` exige os checks `ubuntu-latest · Python 3.x` e
 `Validação do plugin`, então eles aparecem em todo PR: em PR só de documentação
 fora de `skills/`, o job `Mudanças de código` detecta isso e as
@@ -705,19 +705,50 @@ integrado, com Python 3.10 e o atual (`.github/workflows/suite.yml`). O plugin s
 é publicado se eles passarem; veja a [release](../processos/release-do-plugin.md).
 A mesma suíte roda todo dia e sob demanda.
 
+Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório do GitHub:
+
+```bash
+python <skill>/scripts/yabook_entregar.py                    # confere e diz o que falta
+python <skill>/scripts/yabook_entregar.py --publicar --titulo "Título" --corpo pr.md
+python <skill>/scripts/yabook_entregar.py --integrar 12 --metodo squash --limpar --sincronizar
+```
+
+Cada opção autoriza uma etapa: enviar e abrir o PR, integrar aquele PR, apagar a pasta e
+as branches, atualizar o plugin (só no YABook). Sem a opção, o comando espera os checks,
+para antes da etapa e mostra o comando que falta. Rodar de novo continua de onde parou.
+Rode a limpeza de fora da pasta que vai sair. Termina com 0 sem nada pendente, com 1 em
+falha, com 3 se faltar uma decisão e com 4 se os checks ainda rodam. Para desligar, grave
+`"entregar": {"ligado": false}` no config do YABook.
+
 No PC, antes do PR, rode só os testes da parte alterada, a partir da raiz:
 
 ```bash
-python .github/scripts/testes_da_mudanca.py            # escolhe e roda
-python .github/scripts/testes_da_mudanca.py --listar   # só mostra a escolha
+python .github/scripts/testar.py            # escolhe, roda, espera e resume
+python .github/scripts/testar.py --listar   # só mostra a escolha
 ```
 
 O comando escolhe pelos arquivos alterados na branch, com ou sem commit: os testes
 que importam ou citam cada um, o orçamento de contexto para Markdown da skill e os
 testes da extensão para `apps/vscode/`. Num módulo usado por muitos testes, roda os
-que levam o nome dele e informa quantos ficaram para a suíte. Termina com 1 se algum
-teste falhar e com 3 se um arquivo não tiver teste conhecido; nesse caso, escolha o
-teste à mão ou diga no PR que não há.
+que levam o nome dele e informa quantos ficaram para a suíte (com `--listar`).
+
+A saída traz só o total, o que falhou e o trecho do erro; o registro completo fica na
+pasta temporária informada. O que falha é repetido uma vez, sozinho: se passar, aparece
+como **instável**, com o nome e o erro. Termina com 1 se algum teste falhar, com 4 se só
+houver instável e com 3 se um arquivo não tiver teste conhecido; nesse caso, escolha o
+teste à mão ou diga no PR que não há. Para desligar, grave `"testes": {"ligado": false}`
+no config do YABook.
+
+As telas do Tasks têm testes próprios, que usam o Chrome, o Edge ou o Chromium
+instalado com dados de exemplo. Ficam fora da suíte e levam de 1 a 2 minutos. O comando
+acima os roda quando eles mudam; se só a tela mudou, ele lembra de rodar à mão:
+
+```bash
+python -m unittest discover -s skills/yabook/tests/telas
+```
+
+Se um teste falhar, a saída informa onde ficou a imagem da tela. Sem navegador, os
+testes são pulados.
 
 A suíte cria repositórios Git temporários e precisa de `user.name` e
 `user.email` configurados. Os scripts usam só a biblioteca padrão; no Windows

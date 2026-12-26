@@ -74,7 +74,6 @@ Toda a parte de agentes fica no épico #692, ciclo a ciclo.
 ### Futuro (não aprovado)
 
 - Assistente no Tasks Web que registra pedidos por texto ou voz.
-- Chat coordenador que encaminha assuntos mistos à frente certa.
 - Registrar um pedido para a frente de outro projeto sem trocar de janela.
 
 ## Decisões em aberto

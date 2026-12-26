@@ -1,9 +1,9 @@
 name: Testes
 
 on:
-  # Todo PR roda os jobs, porque a main exige os checks; sem código, eles terminam em segundos (job `mudancas`).
+  # Todo PR roda os jobs, porque a main e a dev exigem os checks; sem código, eles terminam em segundos (job `mudancas`).
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     # `edited`: corrigir só o corpo do PR roda de novo a conferência da Prova real.
     types: [opened, synchronize, reopened, edited]
 
@@ -52,12 +52,17 @@ jobs:
   rapidas:
     name: ubuntu-latest · Python 3.x
     needs: mudancas
+    if: ${{ !cancelled() }}  # pulado contaria como aprovado no GitHub
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       CODIGO: ${{ needs.mudancas.outputs.codigo }}
       SCRIPTS: ${{ needs.mudancas.outputs.scripts }}
     steps:
+      - if: needs.mudancas.result != 'success'
+        name: A leitura dos arquivos do PR falhou
+        run: exit 1
+
       - if: env.CODIGO == 'true'
         uses: actions/checkout@v7
         with:
@@ -68,6 +73,11 @@ jobs:
       - if: env.SCRIPTS == 'true'
         name: Prova real no PR
         run: python3 .github/scripts/prova_real.py
+
+      # Ranking da memória alterado (#759): o PR traz a comparação do avaliador, só com números. O script decide se mudou.
+      - if: env.SCRIPTS == 'true'
+        name: Avaliação do ranking da memória
+        run: python3 .github/scripts/avaliacao_memoria.py
 
       # Pacote alterado sem versão nova não chega a quem já instalou (#760). Documentação e testes não contam.
       - if: env.CODIGO == 'true'

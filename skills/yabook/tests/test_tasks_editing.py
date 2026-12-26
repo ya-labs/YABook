@@ -247,6 +247,15 @@ class EditingTest(unittest.TestCase):
                 ]))
             self.assertEqual(self.store.get("tarefa-revisar-layout")["revision"], before["revision"])
 
+    def test_invalid_issue_in_the_second_task_refuses_everything(self):
+        a, b = "issue-agenda", "tarefa-revisar-layout"
+        before = self.rev(a), self.rev(b)
+        body = dict(tarefas=[dict(id=a, revision=before[0], campos=dict(titulo="Agenda nova")),
+                             dict(id=b, revision=before[1], campos=dict(issue="sem-numero"))])
+        with self.assertRaisesRegex(ValueError, "Issue inválida"):
+            editing.save(self.store, self.cfg, body)
+        self.assertEqual((self.rev(a), self.rev(b)), before)
+
     def test_http_save_flow(self):
         srv = server.make_server(self.store, self.cfg, port=0, poll_seconds=0.1, writer=editing.handle)
         server.start_background(srv)

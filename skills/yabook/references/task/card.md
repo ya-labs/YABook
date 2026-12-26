@@ -12,6 +12,8 @@ link ou memória vinculada) e ao orientar a edição pelo site.
 | `task editar-anexo <id> <chave>` | `editar-anexo <id> <chave> --revision ... --nome ...\|--arquivo ...\|--excluir` |
 | `task documento-geral <id> <chave\|doc-…>` | `documento-geral <id> <chave> [--classificacao interna\|confidencial\|restrita] [--resumo ...\|--arquivo ...] [--omitido ...] [--vincular <chave>\|--excluir] [--apply --approval-hash ...]` |
 | `task baixar-anexo <id> <chave>` | `baixar-anexo <id> <chave> --output <arquivo-novo>` |
+| Ligar card e página do Docs | `documento ligar @n <pagina.md[#secao]>`, `desligar` ou `ver <@n\|pagina.md>`; `yabook_docs.py conferir --corrigir` completa o lado que falta |
+| Passar anexos para o Docs | `documento transferir [@n ...] [--assunto <pasta>] [--confidenciais] [--conferi <chave>]`; após o push do Docs, `documento retirar [@n ...]`. Os dois mostram a lista à pessoa antes de `--apply --approval-hash` |
 | `task memorias` | `memorias tarefas ID_DA_MEMORIA`, `memorias vincular @N --memoria ID --revision REVISAO` e `memorias desvincular` com os mesmos argumentos |
 
 No site, `task forget` equivale a Arquivar no card em modo Editar: informe o
@@ -26,8 +28,8 @@ motivo e salve o rascunho.
 - Anotações têm número por tarefa, título e texto. O site aplica criar, editar e excluir no rascunho e grava em Salvar. Número excluído não é reutilizado.
 - Ao receber informação nova e confirmada, abra a tarefa por `task show` e use a revisão lida. Se enriquecer uma nota do mesmo assunto, edite-a por número preservando o conteúdo válido. Se for assunto novo, crie uma nota. Exclua apenas a pedido da pessoa.
 - Quando mudar o escopo, atualize a descrição e registre a mudança e a origem em `edit --append`. Atualize o próximo passo se a decisão afetar a execução. Se o inventário estiver pendente, aguarde a fonte confirmada.
-- Anexe o arquivo real quando recebido ou localizado e relevante. Use `--local` para material interno ou confidencial e um nome genérico no card. Use `--compartilhado` para arquivo aprovado para o repositório privado de tarefas. A cópia estática não inclui anexos. Cada documento tem até 1 MB. Arquivos pendentes no site ficam na aba até salvar, e as notas usam o rascunho persistente existente.
-- Abaixo de **Relacionamentos** no painel da tarefa ficam **Anexos**, **Links** e **Anotações**. Use **Editar → Links → Adicionar link** para incluir endereços HTTP ou HTTPS. O nome é opcional e pode ser adicionado ou alterado em **Editar nome**. As mudanças entram no rascunho e são gravadas ao usar **Salvar** no quadro. Os links ficam no repositório privado de tarefas e aparecem no painel ao vivo.
+- Anexe o arquivo real quando recebido ou localizado e relevante. Use `--local` para material interno ou confidencial e um nome genérico no card. Use `--compartilhado` para arquivo aprovado para o repositório privado de tarefas. A cópia estática não inclui anexos. Cada arquivo tem até 1 MB.
+- Abaixo de **Relacionamentos** no painel da tarefa ficam **Documentos**, **Links** e **Anotações**. Em Documentos, **Adicionar arquivo** guarda na pasta do assunto no Docs, faz o commit e o push; os anexos antigos seguem na mesma lista. Use **Editar → Links → Adicionar link** para incluir endereços HTTP ou HTTPS. O nome é opcional e pode ser adicionado ou alterado em **Editar nome**. As mudanças entram no rascunho e são gravadas ao usar **Salvar** no quadro. Os links ficam no repositório privado de tarefas e aparecem no painel ao vivo.
 - Na política automática, use esses comandos quando a tarefa e a evidência forem claras. Se houver conflito com decisão anterior ou dúvida sobre o destino/sigilo, resolva antes de gravar.
 
 A tela **Materiais** do site reúne anexos, links e anotações de todos os cards, com busca e filtros por
@@ -66,6 +68,11 @@ No card aberto no quadro, use **Vincular memória** para selecionar um registro
 da base local. A edição do vínculo é salva na hora e usa a revisão do card.
 O mapa mostra **Tarefas de origem** em cada memória vinculada. Na extensão,
 abra a memória pela **Tarefa ativa** e volte ao card pelo painel de leitura.
+
+O vínculo feito no quadro ou por `memorias vincular` leva a tarefa à pista da
+memória: o agente recebe `@n`, o título, as páginas do Docs citadas no card
+(`YABook-docs-…/assunto/pagina.md#secao`) e os nomes dos anexos. O vínculo que o
+hook faz pelo uso não entra na pista; no quadro, **Levar à pista** o promove.
 
 O vínculo persiste só no card, pelo ID canônico da memória própria. Uma memória
 ausente na máquina aparece como indisponível no quadro e pode ser desvinculada.

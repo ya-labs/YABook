@@ -1,0 +1,9 @@
+{
+  "name": "yabook-base",
+  "description": "Base do YABook: cards, fila e o número de cada agente.",
+  "skills": "./skills/",
+  "author": {
+    "name": "Nícolas Machado Cardoso"
+  },
+  "hooks": "./hooks/hooks.json"
+}

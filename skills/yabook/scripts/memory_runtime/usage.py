@@ -9,6 +9,15 @@ from pathlib import Path
 from .search import STOPWORDS, fold, identifiers
 
 FLOOR = 3  # nota mínima da melhor correspondência para o hook injetar registros
+LIMIT = 2  # registros com conteúdo por mensagem (#750); os demais vão só com o título
+
+
+def clue_options(cfg):
+    """Piso e limite das pistas do hook: `memory_floor` e `memory_limit` da configuração; valor inválido usa o padrão."""
+    def number(name, default):
+        value = cfg.get(name)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else default
+    return dict(floor=number("memory_floor", FLOOR), limit=number("memory_limit", LIMIT))
 SIGNALS = ("citado", "consulta", "acao")
 QUALITY_DAYS = 14  # janela para o aprendido voltar a ser usado, corrigido ou removido
 STALE_PROPOSAL_DAYS = 7
@@ -94,7 +103,7 @@ def report(stats_path, days=7):
             if entry.get("ids"):
                 with_memory += 1
                 records += len(entry["ids"])
-                tokens += entry.get("tokens", 0)
+            tokens += entry.get("tokens", 0)  # mensagem só com títulos não tem ids, mas gasta
         elif entry.get("event") == "MemoriaUso":
             useful += len(entry.get("usados", []))
     return dict(dias=days, prompts=prompts, prompts_com_memoria=with_memory, registros_injetados=records,
@@ -190,7 +199,7 @@ def quality(root, stats, day, machine=None, days=QUALITY_DAYS):
             item = change.get("id")
             if item not in created or str(receipt.get("created_at")) <= created[item]:
                 continue
-            if change.get("delete") or (change.get("after") or {}).get("status") in ("archived", "superseded"):
+            if change.get("delete") or (change.get("after") or {}).get("state") in ("archived", "superseded"):
                 removed.add(item)
             elif change.get("before") is not None:
                 changed.add(item)
@@ -267,7 +276,7 @@ def _summary(rows, k):
         proibidos_ok=f"{sum(not r['proibidos_recebidos'] for r in banned)}/{len(banned)}" if banned else None)
 
 
-def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None):
+def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None, limit=LIMIT):
     """Avalia a recuperação do hook sobre um conjunto de casos, com as mesmas opções do hook.
 
     Cada caso: prompt, esperados (ids; vazio = nada deve ser injetado), proibidos (ids superados
@@ -275,26 +284,28 @@ def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None):
     no 1º lugar e em k, posição média do primeiro acerto (MRR), latência e tokens entregues,
     no geral e por tipo de registro e por escopo. A saída identifica casos, base e código."""
     import hashlib
+    from .ranking import signature
     from .retrieval import retrieve
     snapshot = vault.snapshot(read_only=True)
     rows = []
     for case in cases:
         scopes = [["Pessoa"]] + ([case["escopo"].split("/")] if case.get("escopo") else [])
         started = time.perf_counter()
-        result = retrieve(vault, case["prompt"], scopes, budget=3500, excerpt=300, other=2, floor=floor,
+        result = retrieve(vault, case["prompt"], scopes, budget=3500, excerpt=300, other=2, floor=floor, limit=limit,
                           authority=authority, usage=usage)
         elapsed = (time.perf_counter() - started) * 1000
         got = [item["id"] for item in result["knowledge"]]
+        seen = set(got) | {item["id"] for item in result.get("others", [])}  # proibido não pode chegar nem por título
         wanted = list(dict.fromkeys(case.get("esperados", [])))
         banned = set(case.get("proibidos", []))
         position = next((index + 1 for index, item in enumerate(got) if item in wanted), None)
         kind = case.get("tipo") or (_kind(snapshot, wanted[0]) if wanted else "sem_injecao")
         injected = result["knowledge"] or result.get("topics")
         rows.append(dict(prompt=case["prompt"][:60], recebidos=got[:k], esperados=sorted(wanted), posicao=position,
-                         proibidos=sorted(banned), proibidos_recebidos=sorted(banned & set(got)),
+                         proibidos=sorted(banned), proibidos_recebidos=sorted(banned & seen),
                          tipo=kind, escopo=case.get("escopo") or "Pessoa", ms=round(elapsed, 1),
                          tokens=len(json.dumps(result, ensure_ascii=False)) // 4 if injected else 0))
-    report = dict(k=k, floor=floor, autoridade=authority, **_summary(rows, k))
+    report = dict(k=k, floor=floor, limite=limit, autoridade=authority, **_summary(rows, k))
     times = [r["ms"] for r in rows]
     tokens = [r["tokens"] for r in rows if r["tokens"]]
     report.update(
@@ -304,7 +315,8 @@ def evaluate(vault, cases, k=3, floor=FLOOR, authority=0.0, usage=None):
         por_escopo={name: _summary([r for r in rows if r["escopo"] == name], k) for name in sorted({r["escopo"] for r in rows})},
         identidade=dict(
             casos=hashlib.sha256(json.dumps(cases, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16],
-            base=result["revision"][:16] if cases else None, codigo=_commit()),
+            base=result["revision"][:16] if cases else None, codigo=_commit(),
+            ranking=signature() if (floor, limit) == (FLOOR, LIMIT) else None),  # outras opções não representam o hook
         detalhe=rows)
     return report
 
