@@ -1016,11 +1016,13 @@ def tasks_reconcile_merges(moves_only=False):
                 moves, cards = due("merge-check"), not moves_only and due("cards-check")
                 if not (moves or cards) or not sync_worker.receive(store, cfg):
                     return  # base atrasada refaria o que a outra máquina já registrou (#957)
-                if moves and issueflow.reconcile_merges(store, cfg):
+                github = not cfg.get("local_only")  # só neste PC: não há PR nem Project para consultar (#999)
+                if moves and github and issueflow.reconcile_merges(store, cfg):
                     sync_worker.schedule(cfg, config_path())
                 if not cards:
                     return
-                tasks_missing_cards(store, cfg)
+                if github:
+                    tasks_missing_cards(store, cfg)
                 try:  # o contador da próxima retro lê este retrato (#701)
                     from tasks_runtime import flow
                     flow.refresh(store)

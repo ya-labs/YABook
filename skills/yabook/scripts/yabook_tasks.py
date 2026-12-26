@@ -103,6 +103,7 @@ def build_parser():
     plan.add_argument("--machine", help="Nome desta máquina nos arquivos por máquina")
     plan.add_argument("--confidential", help="Pasta da base confidencial local")
     plan.add_argument("--terms", help="Arquivo local de termos proibidos")
+    plan.add_argument("--local", action="store_true", help="Quadro só neste PC, sem conta nem repositório no GitHub")
     plan.add_argument("--output", required=True)
     apply = sub.add_parser("init-apply", help="Aplica o plano aprovado (do task init)")
     apply.add_argument("--plan", required=True)
@@ -768,7 +769,7 @@ def run(args):
     if args.command == "model":
         return dict(issue=description_model(), pacote=description_model(package=True))
     if args.command == "init-plan":
-        result = task_init.init_plan(args.config, args.repository, args.root, args.machine, args.confidential, args.terms)
+        result = task_init.init_plan(args.config, args.repository, args.root, args.machine, args.confidential, args.terms, args.local)
         task_init.write_config(args.output, result)
         return dict(result, output=str(Path(args.output).expanduser().resolve()))
     if args.command == "init-apply":

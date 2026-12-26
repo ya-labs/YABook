@@ -981,6 +981,8 @@ def _sync(store, root, message, *, repository=None, confidential=None):
     if git("diff", "--cached", "--name-only").stdout.strip():
         git("commit", "-q", "-m", message)
         committed = git("rev-parse", "--short", "HEAD").stdout.strip()
+    if not git("remote").stdout.strip():
+        return dict(commit=committed, pulled=False, pushed=False, estado="só neste PC")
     branch = git("branch", "--show-current").stdout.strip()
     upstream = git("rev-parse", "--abbrev-ref", "@{upstream}", check=False)
     if upstream.returncode:

@@ -35,6 +35,10 @@ Leia ao tratar do tema:
   plano apresentado; plano, conta, remoto ou pasta alterados exigem novo plano.
 - Padrão: `YABook-task-<loginGitHub>`, o mesmo nas duas máquinas (a segunda
   conecta o existente); outra conta exige repositório privado existente.
+- Sem conta, `init-plan --local`: pasta, Git e commit só neste PC, sem consultar
+  o GitHub; `sync` responde "só neste PC". Ligar depois: repositório privado vazio,
+  `git remote add origin`, `git push -u origin main` e `repository` em `tasks`.
+- Se o plano avisar que o quadro padrão já existe, diga isso antes de aplicar.
 - A aplicação define `core.hooksPath` para `.githooks` e, com `--terms`, grava
   `yabook.terms` no Git local. Sem lista, o `pre-commit` apenas avisa.
 
