@@ -806,7 +806,7 @@ $yabook do sync remote
 ```
 
 O modo `local` usa o checkout YABook atual, `YABOOK_REPO_PATH` ou uma origem
-local conhecida. O modo `remote` usa a branch principal do repositório oficial.
+local conhecida. O modo `remote` usa a versão publicada, no branch `plugins`.
 
 A sincronização:
 

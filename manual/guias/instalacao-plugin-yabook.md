@@ -365,8 +365,8 @@ ou `$yabook do sync local` para aplicar a atualização automaticamente no Codex
 O pacote inclui manifestos, hooks, ícone, skill e o template do plugin Kilo. O
 serviço valida a instalação e recupera a versão anterior em caso de falha; memória
 e outros plugins são preservados. Abra uma nova sessão após o sucesso para carregar
-os novos hooks. Use `remote` quando a origem desejada for a branch principal oficial;
-ela precisa conter o plugin completo. Outros agentes podem usar o adaptador de
+os novos hooks. Use `remote` quando a origem desejada for a versão publicada, que fica
+no branch `plugins`. Outros agentes podem usar o adaptador de
 diretório gerenciado descrito abaixo.
 
 No Codex, cada versão tem sua própria pasta, e o host apaga a anterior. O sync deixa
