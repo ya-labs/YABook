@@ -467,7 +467,7 @@ mesma base. Init não é necessário a cada sessão.
 
 Imagine investigar “checklist não está chegando para o supervisor”. A busca
 deve recuperar conhecimento do app, da sincronização e da operação relacionada.
-Se uma memória aponta para `lnws-pv200c2`, isso direciona a leitura; não prova,
+Se uma memória aponta para `exemplo-tela01`, isso direciona a leitura; não prova,
 sozinho, a causa do incidente. Esse nome vem do exemplo de desenho da solução
 e não foi confirmado por este guia como responsável por um fluxo real.
 

@@ -33,13 +33,13 @@ def new_item(tipo, titulo, **fields):
 def conversation():
     return dict(
         itens=[
-            new_item("projeto", "Melhorias do aplicativo de vendas", chave="p", projeto="5723", estado="ativo",
+            new_item("projeto", "Melhorias do aplicativo de vendas", chave="p", projeto="2468", estado="ativo",
                      registro="Levantamento dos itens concluído"),
-            new_item("demanda", "Restrição de horário", chave="a", demanda="1001", projeto="5723",
+            new_item("demanda", "Restrição de horário", chave="a", demanda="1001", projeto="2468",
                      issue="org/app#10", estado="concluido", registro="Publicado e validado"),
-            new_item("demanda", "Boletos em PDF", chave="b", demanda="1002", projeto="5723",
+            new_item("demanda", "Boletos em PDF", chave="b", demanda="1002", projeto="2468",
                      estado="validacao", proximo_passo="Aguardar retorno do teste", complemento="Base de homologação X"),
-            new_item("issue", "Relatório de agenda", chave="c", projeto="5723", issue=["org/app#12"],
+            new_item("issue", "Relatório de agenda", chave="c", projeto="2468", issue=["org/app#12"],
                      estado="pronto", prazo="2026-11-27"),
         ],
         perguntas=[dict(texto="Qual layout usar no relatório de agenda?", sobre="c")],
@@ -72,10 +72,10 @@ class BatchTest(unittest.TestCase):
         self.assertEqual([o["acao"] for o in plan["operacoes"]], ["criar"] * 4)
         self.assertEqual(self.ids(), [])
         result = self.capture.apply(conversation(), plan["approval_hash"])
-        self.assertEqual(result["criadas"], ["projeto-5723", "demanda-1001", "demanda-1002", "issue-relatorio-de-agenda"])
+        self.assertEqual(result["criadas"], ["projeto-2468", "demanda-1001", "demanda-1002", "issue-relatorio-de-agenda"])
         self.assertEqual(len(result["perguntas"]), 1)
         cols = {t["data"]["id"]: t["data"]["coluna"] for t in self.store.list()}
-        self.assertEqual((cols["projeto-5723"], cols["demanda-1001"], cols["demanda-1002"], cols["issue-relatorio-de-agenda"]),
+        self.assertEqual((cols["projeto-2468"], cols["demanda-1001"], cols["demanda-1002"], cols["issue-relatorio-de-agenda"]),
                          ("andamento", "concluido", "testes", "pronto"))
         question = next(t for t in self.store.list() if t["data"]["tipo"] == "pergunta")
         self.assertEqual(question["data"]["sobre"], "issue-relatorio-de-agenda")
@@ -119,7 +119,7 @@ class BatchTest(unittest.TestCase):
         tasks.add("demanda", "Restrição", demanda="1001")
         tasks.add("tarefa", "Evoluir o painel")
         batch = dict(itens=[dict(tipo="issue", titulo="Relatório de agenda", issue="org/app#12", estado="ativo"),
-                            dict(tipo="demanda", titulo="Restrição de horário", demanda="1001", projeto="5723"),
+                            dict(tipo="demanda", titulo="Restrição de horário", demanda="1001", projeto="2468"),
                             dict(tipo="tarefa", titulo="evoluir  o PAINEL", registro="Primeira versão")])
         plan = self.capture.plan(batch)
         self.assertEqual([(o["acao"], o["id"]) for o in plan["operacoes"]],
@@ -277,10 +277,11 @@ class ReinforcementTest(unittest.TestCase):
 
     def test_session_start_carries_the_rules(self):
         text = capture.session_start(self.cfg, "s1")
-        self.assertIn("task edit --append", text)
+        # #984: o detalhe de cada comando saiu do início e fica em references/task.md e no --help.
         self.assertIn("task capture", text)
-        self.assertIn("contrato Markdown", text)
-        self.assertIn("add --help", text)
+        self.assertIn("sem pedir autorização", text)
+        self.assertIn("references/task.md e --help", text)
+        self.assertNotIn("task edit --append", text)
 
     def test_deadline_code_or_conclusion_in_message_asks_nothing(self):
         Tasks(self.store).add("tarefa", "A", coluna="pronto")
