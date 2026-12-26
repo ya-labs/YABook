@@ -4,6 +4,7 @@ A etapa não é copiada: o quadro e a continuação leem cada card. Início, PR 
 fluxo da issue; aqui só fica o que o card não sabe: código que ainda não saiu do computador, gravado ao fim de
 cada resposta em `frentes/paradas/<máquina>.json`. Um arquivo por máquina não disputa o mesmo registro no Git.
 """
+import datetime
 import json
 import re
 import secrets
@@ -90,6 +91,40 @@ def identities(store):
         if item := crew.get(ref) or cards.get(data.get("frente")):
             people[ref] = face(item, data["numero"], "coordenador" if item["agente"] == ref else "desenvolvedor")
     return people, {task: face(item) for task, item in cards.items()}
+
+
+def working(store, now=None, hours=24):
+    """{frente: {nome, cards}} com os cards em que um agente trabalhou nas últimas horas.
+
+    O card conta pela frente do plano em que está ou, sem plano, pelo assunto igual ao dela. Sem os dois, fica de fora:
+    não se atribui frente por suposição."""
+    now = now or datetime.datetime.now().astimezone()
+    items, groups, roles = listing(store), _plan_groups(store), _roles(store)
+    planned = {card["tarefa"]: item for item in items for plan in groups.get(item["id"], ())
+               if plan.get("situacao") != "descartado" for card in plan["cards"]}
+    index, known = tree.index_of(store.list()), {entry["id"] for entry in subjects.listing(store)}
+    by_subject = {}
+    for item in items:
+        if item["assunto"]:
+            by_subject.setdefault(item["assunto"], item)
+    found = {}
+    for data in agents.all_agents(store):
+        card = index.get(data.get("frente"))
+        if not card or data.get("estado") == "mesclado" or card.get("arquivada") or roles.get(card.get("coluna")) in CLOSED:
+            continue
+        stamps = [data.get("atualizado")] + [chat.get("ultimo") or chat.get("desde") for chat in data.get("chats", [])]
+        try:
+            last = max(datetime.datetime.fromisoformat(stamp).astimezone() for stamp in stamps if stamp)
+        except (TypeError, ValueError):
+            continue
+        if now - last > datetime.timedelta(hours=hours):
+            continue
+        front = planned.get(card["id"]) or by_subject.get(tree.subject(card, index, known)[0])
+        if not front:
+            continue
+        entry = found.setdefault(front["id"], dict(nome=front["nome"], cards={}))["cards"]
+        entry.setdefault(card["id"], dict(numero=card.get("numero"), titulo=card.get("titulo"), agentes=[]))["agentes"].append(agents.reference(data))
+    return {key: dict(value, cards=sorted(value["cards"].values(), key=lambda card: card["numero"] or 0)) for key, value in found.items()}
 
 
 def _plain(name):

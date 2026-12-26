@@ -1,4 +1,5 @@
 """Frentes e seus planos (#964): dados, ordem, continuação e ponto de parada."""
+import datetime
 import io
 import json
 import os
@@ -58,6 +59,24 @@ class FrontsTest(unittest.TestCase):
                 redirect_stdout(output):
             code = cli.main(["--config", str(config), *args])
         return code, json.loads(output.getvalue()), schedule.called
+
+    def test_work_of_the_last_day_counts_by_plan_or_subject_and_never_by_guess(self):
+        subjects.define(self.store, "Outro")
+        same = self.tasks.add("issue", "Do assunto", assunto="tasks", issue=["dono/repo#201"])["id"]
+        other = self.tasks.add("issue", "De outro", assunto="outro", issue=["dono/repo#202"])["id"]
+
+        def shown(task, now=None):
+            path = next((self.root / "agentes").glob("*.json"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data.update(frente=task, atualizado=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return [card["titulo"] for front in fronts.working(self.store, now).values() for card in front["cards"]]
+
+        self.assertEqual(shown(self.ids[0]), ["Item 1"])  # está no plano
+        self.assertEqual(shown(same), ["Do assunto"])  # fora do plano, assunto da frente
+        self.assertEqual(shown(other), [])
+        later = datetime.datetime.now().astimezone() + datetime.timedelta(hours=25)
+        self.assertEqual(shown(same, later), [])
 
     # Vários planos
     def test_plans_are_created_renamed_linked_and_discarded_without_touching_tasks(self):

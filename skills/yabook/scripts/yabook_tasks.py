@@ -394,9 +394,10 @@ def build_parser():
     for command in (ask, edit):
         command.add_argument("--destinatario", help="Você (padrão) ou nome de quem deve responder")
         command.add_argument("--enviada-em", help="Data em que a pessoa enviou a pergunta")
-    answer = sub.add_parser("answer")
-    answer.add_argument("id")
-    answer.add_argument("resposta")
+    answer = sub.add_parser("answer", help="Responde uma pergunta, ou marca como respondida a decisão que a pessoa respondeu em outra conversa; sem nada, lista as decisões abertas")
+    answer.add_argument("id", nargs="?", help="Card da pergunta ou chave da decisão")
+    answer.add_argument("resposta", nargs="?")
+    answer.add_argument("--desfazer", action="store_true", help="Traz de volta a decisão marcada")
     answer.add_argument("--revision", help="Revisão lida; recusa se a pergunta mudou")
     answer.add_argument("--proximo-passo", help="Atualiza a próxima ação confirmada da tarefa vinculada")
     log = sub.add_parser("log", help="Lança horas manuais")
@@ -1118,6 +1119,17 @@ def run(args):
         options = {"recipient": args.destinatario} if args.destinatario is not None else {}
         return tasks.ask(args.pergunta, args.sobre, sent=args.enviada_em, **options)
     if args.command == "answer":
+        if not args.id or re.fullmatch(r"[0-9a-f]{16}", args.id):
+            from tasks_runtime import agents, decisions
+            if not args.id:
+                return dict(decisoes=[{key: item.get(key) for key in ("chave", "resumo", "nome", "numero", "marca")}
+                                      for item in decisions.overview(store, cfg)["decisoes"] if item["origem"] in ("chat", "card")])
+            origin = agents.caller(store) or {}
+            current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
+            who = agents.reference(current) if current else origin.get("conversa") or "linha de comando"
+            return decisions.handle(store, dict(chave=args.id, marca=None if args.desfazer else "resolvida"), by=who)
+        if args.resposta is None:
+            raise ValueError("Informe a resposta da pergunta")
         return tasks.answer(args.id, args.resposta, next_step=args.proximo_passo, expected_revision=args.revision)
     if args.command == "log":
         return tasks.log(args.id, args.horas, args.observacao or args.obs, args.data, inicio=args.inicio, fim=args.fim)

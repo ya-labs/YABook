@@ -1,15 +1,18 @@
 """Caixa de decisões: o que sai do fim dos chats, dos cards e da fila, com histórico e aplicativo falsos."""
 import datetime
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import decisions
+import yabook_tasks as cli
+from tasks_runtime import agents as cli_agents, decisions
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -40,6 +43,11 @@ class DecisionTextTest(unittest.TestCase):
     def test_several_questions_stay_whole(self):
         text = "1) Troco a cor? Recomendo que sim. 2) Apago o antigo?"
         self.assertEqual(decisions.decision(text), dict(texto=text, recomendacao=""))
+
+
+    def test_both_fields_and_a_table_are_read(self):
+        table = "**Espera você:**\n\n| Item | Escolha |\n|---|---|\n| Cor | azul ou verde |\n\n**Próxima etapa:** fim."
+        self.assertEqual(decisions.decision(table)["texto"], "Cor: azul ou verde")
 
 
 class DecisionsTest(unittest.TestCase):
@@ -90,9 +98,13 @@ class DecisionsTest(unittest.TestCase):
         item, = self.found()
         self.assertEqual((item["origem"], item["texto"], item["nome"], item["link"]),
                          ("chat", "Posso publicar?", "Chat 1", "claude://code/continue?session=local_1"))
-        for turn in (("P: pode",), ("P: pode", "Publicado."), ("O: a pessoa liberou",), ("O: a pessoa liberou", "Publicado."), ("Terminei os testes.",)):
+        for turn in (("P: pode",), ("P: pode", "Publicado."), ("**Espera você:** nada.",)):
             self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", *turn)  # com o turno aberto, já não espera
             self.assertEqual(self.found(), [], turn)
+        # Recado de outra sessão, aviso automático e resposta sem campo não tiram a pergunta.
+        for turn in (("O: a pessoa liberou",), ("O: a pessoa liberou", "Anotado."), ("Terminei os testes.",)):
+            self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", *turn)
+            self.assertEqual([item["texto"] for item in self.found()], ["Posso publicar?"], turn)
         self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "O: mude a cor", "Mudei.\n\nPosso publicar agora?")
         self.assertEqual([item["texto"] for item in self.found()], ["Posso publicar agora?"])
 
@@ -196,6 +208,49 @@ class DecisionsTest(unittest.TestCase):
             self.assertEqual(shown, [])  # trabalho local não avisa
             found, = self.found()
             self.assertEqual((found["tarefa"], found["tarefa_titulo"], found["prazo"]), (task, "Vitrine nova", "2026-12-28"))
+
+    def test_answered_elsewhere_leaves_with_who_and_when_and_comes_back(self):
+        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?")
+        self.app(1)
+        item, = self.found()
+        decisions.handle(self.store, dict(chave=item["chave"], marca="resolvida"), by="$1@casa")
+        entry = decisions.state(self.store)[item["chave"]]
+        self.assertEqual((self.found()[0]["marca"], entry["por"]), ("resolvida", "$1@casa"))
+        self.assertIn("quando", entry)
+        decisions.handle(self.store, dict(chave=item["chave"], marca=None))
+        self.assertIsNone(self.found()[0]["marca"])
+        self.assertNotIn("por", decisions.state(self.store)[item["chave"]])
+
+    def test_answer_command_lists_marks_and_undoes(self):
+        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?")
+        self.app(1)
+        config = self.home / "config.json"
+        config.write_text(json.dumps(dict(tasks=dict(root=str(self.store.root), machine="casa", fila=self.cfg["fila"]))), encoding="utf-8")
+
+        def run(*args):
+            output = io.StringIO()
+            with patch("tasks_runtime.sync_worker.schedule"), patch.object(cli_agents, "caller", return_value={}), redirect_stdout(output):
+                self.assertEqual(cli.main(["--config", str(config), "answer", *args]), 0, output.getvalue())
+            return output.getvalue()
+
+        key = self.found()[0]["chave"]
+        self.assertIn(key, run())
+        run(key)
+        self.assertEqual(self.found()[0]["marca"], "resolvida")
+        run(key, "--desfazer")
+        self.assertIsNone(self.found()[0]["marca"])
+
+    def test_delivery_with_merged_pull_request_after_the_last_commit_leaves(self):
+        item = dict(repositorio="loja", nomes=["9-vitrine"], assunto="feat: vitrine", em=int(NOW.timestamp()) - 3600)
+        task = self.add("Vitrine")
+        path = self.store.root / "tarefas" / (task + ".md")
+        with patch.object(decisions.unpublished, "overview", return_value=[item]), patch.object(decisions.authors, "find", return_value=None):
+            text = path.read_text(encoding="utf-8")
+            for line, waiting in (("Branch 9-vitrine.\n- 2000-01-01 10:00 — Integrado no PR #9.", 1),  # PR antigo, de outro trabalho
+                                  ("- 2099-01-01 10:00 — Integrado no PR #10.", 1),  # o card não cita esta branch
+                                  ("Branch 9-vitrine.\n- 2099-01-01 10:00 — Integrado no PR #11.", 0)):
+                path.write_text(text + "\n" + line + "\n", encoding="utf-8")
+                self.assertEqual(len(self.found()), waiting, line)
 
     def test_author_is_the_chat_that_ran_the_commit(self):
         from tasks_runtime import authors

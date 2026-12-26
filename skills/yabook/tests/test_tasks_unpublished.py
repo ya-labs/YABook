@@ -35,22 +35,50 @@ class UnpublishedTest(unittest.TestCase):
 
     def branch(self, name, start="main", hours=2):
         self.git("switch", "-q", "-c", name, start)
+        (self.work / (name + ".txt")).write_text(name, encoding="utf-8")
+        self.git("add", name + ".txt")
         self.commit("feat: " + name, hours)
 
     def found(self):
         return sorted(name for item in unpublished.branches(str(self.work / ".git"), self.now) for name in item["nomes"])
 
-    def test_only_finished_work_that_no_remote_has(self):
+    def test_finished_work_missing_from_main_stays_even_when_pushed(self):
         self.branch("pronta")
         self.branch("agora", hours=0)
         self.branch("velha", hours=24 * 20)
         self.branch("publicada")
         self.git("push", "-q", "-u", "origin", "publicada")
         self.git("switch", "-q", "-c", "vazia", "main")
-        self.assertEqual(self.found(), ["pronta"])
+        self.assertEqual(self.found(), ["pronta", "publicada"])
         self.git("switch", "-q", "publicada")  # publicada um dia: o remoto apaga a branch depois do squash
         self.git("push", "-q", "origin", "--delete", "publicada")
         self.git("fetch", "-q", "--prune")
+        self.assertEqual(self.found(), ["pronta"])
+
+    def change(self, file, text, subject):
+        (self.work / file).write_text(text, encoding="utf-8")
+        self.git("add", file)
+        self.commit(subject)
+
+    def test_squash_on_main_takes_the_branch_out(self):
+        self.git("switch", "-q", "-c", "vitrine", "main")
+        self.change("vitrine.txt", "um\n", "feat: um")
+        self.change("vitrine.txt", "um\ndois\n", "feat: dois")
+        self.git("push", "-q", "-u", "origin", "vitrine")
+        self.assertEqual(self.found(), ["vitrine"])
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--squash", "vitrine")
+        self.commit("feat: vitrine (#1)")
+        self.change("vitrine.txt", "um\ndois\ntrês\n", "feat: depois, no mesmo arquivo")  # juntar de novo daria conflito
+        self.git("push", "-q", "origin", "main")
+        self.assertEqual(self.found(), [])
+
+    def test_main_branch_is_the_one_of_the_remote(self):
+        self.git("switch", "-q", "-c", "dev", "main")
+        self.commit("feat: base")
+        self.git("push", "-q", "-u", "origin", "dev")
+        self.git("remote", "set-head", "origin", "dev")
+        self.branch("pronta", "dev")
         self.assertEqual(self.found(), ["pronta"])
 
     def test_merged_branch_leaves_and_the_base_of_another_stays(self):
