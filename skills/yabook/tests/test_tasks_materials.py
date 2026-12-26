@@ -345,8 +345,8 @@ class TimezoneFallbackTest(unittest.TestCase):
             "zoneinfo.ZoneInfo = missing\n"
             "sys.path.insert(0, sys.argv[1])\n"
             "from tasks_runtime.materials import SAO_PAULO\n"
-            "from diff_runtime.store import ZONE\n"
-            "print(SAO_PAULO.utcoffset(None).total_seconds(), ZONE.utcoffset(None).total_seconds())\n"
+            "from diff_runtime.store import zone\n"
+            "print(SAO_PAULO.utcoffset(None).total_seconds(), zone().utcoffset(None).total_seconds())\n"
         )
         scripts = Path(__file__).resolve().parents[1] / "scripts"
         result = subprocess.run([sys.executable, "-c", code, str(scripts)], capture_output=True, text=True, encoding="utf-8")

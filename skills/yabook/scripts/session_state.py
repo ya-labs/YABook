@@ -91,7 +91,7 @@ class SessionState:
             current = self.adjust(found if found is not None else {})
             merged = merge(self.base, mine, current, ACCUMULATED)
             if merged != found:
-                write_json(self.path, merged)
+                write_json(self.path, merged, durable=False)  # várias por hook; estado cortado recomeça em `_read`
             return merged
         try:
             merged = self._locked(write, "gravacao")
