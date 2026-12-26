@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from notices import own_prompt
+from notices import CLOSED, SYSTEM
 
 from . import agents, capture, events, rounds, tree
 
@@ -25,7 +25,15 @@ TAILS = (512 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024)  # amplia só quando o t
 WORKING_MINUTES = 15  # sem gravar por mais tempo que isso, o turno sem fim foi interrompido
 ASKING = ("AskUserQuestion", "ExitPlanMode")
 SCOPES = ("trabalho", "pessoal", "tudo")
-INJECTED = re.compile(r"<(ide_opened_file|ide_selection|system-reminder|browser_instruction)\b[^>]*>.*?</\1>", re.S)
+INJECTED = r"<(?P<host>ide_opened_file|ide_selection|system-reminder|browser_instruction)\b[^>]*>.*?</(?P=host)>"
+PASTE = r"<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>"
+# Vale o trecho que abre primeiro: marca dentro de colagem, seleção, argumentos ou outro aviso não conta sozinha.
+# Bloco de código e colagem, mesmo sem fechamento, ficam como estão; o [SYSTEM NOTIFICATION não alcança o comando seguinte.
+KEEP = r"^```.*?^```|<pasted_content\b[^>]*>.*?(?:</pasted_content\b[^>]*>|\Z)|<command-args>.*?</command-args>"
+MESSAGE = re.compile(r"(?P<keep>%s)|(?P<notice>%s|%s(?:</system-reminder>|(?=^<command-name>)|\Z))|%s" % (
+    KEEP, CLOSED, SYSTEM, INJECTED), re.S | re.M)
+COMMAND_TEXT = re.compile(r"(?P<keep>%s)|(?P<notice>%s)|%s" % (PASTE, CLOSED, INJECTED), re.S | re.M)
+NOT_SPEECH = ("[Request interrupted", "<local-command", "<task-notification")
 PASTED = re.compile(r"</?pasted_content\b[^>]*>")
 COMMAND = re.compile(r"<command-name>(.*?)</command-name>", re.S)
 ARGUMENTS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
@@ -54,6 +62,11 @@ def _files():
     return found
 
 
+def _clean(pattern, text):
+    """Texto sem avisos nem contexto do host; colagem e argumentos de comando ficam como estão."""
+    return pattern.sub(lambda found: found["keep"] or "", text.strip()).strip()
+
+
 def _person(item):
     """Texto que a pessoa escreveu nesta linha, ou None. Contexto do host e recados de agentes não contam."""
     if item.get("type") == "attachment":  # mensagem enviada durante um turno
@@ -73,18 +86,24 @@ def _person(item):
         return None
     blocks = content if isinstance(content, list) else [dict(type="text", text=content or "")]
     blocks = [block for block in blocks if isinstance(block, dict)]
-    text = "\n".join(block.get("text") or "" for block in blocks if block.get("type") == "text")
-    text = own_prompt(text)
-    command = COMMAND.search(text)
+    texts = [str(block.get("text") or "").strip() for block in blocks if block.get("type") == "text"]
+    cleaned = [_clean(MESSAGE, text) for text in texts]  # um por um: aviso de um bloco não alcança o seguinte
+    text = "\n".join(cleaned)
+    command = COMMAND.search(re.sub(PASTE, "", text, flags=re.S))
     if command:
         if not isinstance(origin, dict):  # comando do próprio Claude, como /model
             return None
         arguments = ARGUMENTS.search(text)
-        text = (command.group(1) + " " + (arguments.group(1) if arguments else "")).strip()
-    text = PASTED.sub("", INJECTED.sub("", text)).strip()
-    if text.startswith(("[Request interrupted", "<local-command", "<task-notification")):
-        return None
-    return text or ("[imagem]" if any(block.get("type") == "image" for block in blocks) else None)
+        text = (command.group(1) + " " + (_clean(COMMAND_TEXT, arguments.group(1)) if arguments else "")).strip()
+    else:
+        text = "\n".join(part for part in cleaned if not part.startswith(NOT_SPEECH))
+    text = PASTED.sub("", text).strip()
+    if text:
+        return text
+    automatic = any(part.startswith(NOT_SPEECH) for part in cleaned) or any(
+        found["notice"] for part in texts for found in MESSAGE.finditer(part))
+    # Com origem humana, a imagem é da pessoa mesmo ao lado de um aviso.
+    return "[imagem]" if (isinstance(origin, dict) or not automatic) and any(block.get("type") == "image" for block in blocks) else None
 
 
 def _question(block):
