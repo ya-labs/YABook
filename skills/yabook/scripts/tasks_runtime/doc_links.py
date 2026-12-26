@@ -10,7 +10,6 @@ from posixpath import dirname, normpath, relpath
 from urllib.parse import unquote
 
 import yabook_docs
-from .store import atomic_write
 from yabook_docs import CARD, FENCE, INDEX, blank, headings, quoted
 
 FIELD = "documentos"
@@ -80,21 +79,6 @@ def _all_marks(docs):
     return [mark for page, text in docs.pages.items() if CARD in text for mark in _marks(page, text)]
 
 
-def _write(docs, page, text):
-    path = docs.root / page
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(path, text.encode("utf-8", "surrogateescape"))
-    docs.pages[page] = text
-    docs.files.add(page)
-
-
-def _fresh(docs, page):
-    """A página como está agora: outro chat pode ter escrito nela depois que o Docs foi lido."""
-    if (docs.root / page).is_file():
-        docs.pages[page] = docs.read(page)
-    return docs.pages.get(page)
-
-
 def _line_end(text, position):
     end = text.find("\n", position)
     end = len(text) if end < 0 else end
@@ -110,7 +94,7 @@ def _mark(docs, key, data):
     there = lambda page, text: any((mark["alvo"], mark["secao"], mark["card"]) == (*key, data["numero"]) for mark in _marks(page, text))
     if not target.lower().endswith(".md"):
         page = normpath(dirname(target) + "/" + INDEX) if dirname(target) else INDEX
-        text = _fresh(docs, page) or "# %s\n" % (Path(dirname(target)).name or "Arquivos").capitalize()
+        text = docs.fresh(page) or "# %s\n" % (Path(dirname(target)).name or "Arquivos").capitalize()
         if there(page, text):  # outro chat ligou antes
             return
         end = "\r\n" if "\r\n" in text else "\n"
@@ -124,8 +108,8 @@ def _mark(docs, key, data):
             text = text[:title.end()] + end * 2 + entry + text[title.end():]
         else:
             text = text.rstrip() + end * 2 + FILES + end * 2 + entry + end
-        return _write(docs, page, text)
-    text = _fresh(docs, target)
+        return docs.write(page, text)
+    text = docs.fresh(target)
     if there(target, text):
         return
     end = "\r\n" if "\r\n" in text else "\n"
@@ -142,12 +126,12 @@ def _mark(docs, key, data):
             cut = _line_end(text, following.end())
         rest = text[cut:]
         text = text[:cut] + end * 2 + "> " + label + (rest if re.match(r"\s*\Z|\r?\n[ \t]*\r?\n", rest) else end + rest)
-    _write(docs, target, text)
+    docs.write(target, text)
 
 
 def _unmark(docs, mark):
     text, (start, stop) = docs.pages[mark["pagina"]], mark["_onde"]
-    if _fresh(docs, mark["pagina"]) != text:
+    if docs.fresh(mark["pagina"]) != text:
         raise ValueError("%s mudou enquanto era lida; repita" % mark["pagina"])
     before, after = text[:start], text[stop:]
     if mark["alvo"] == mark["pagina"]:
@@ -155,17 +139,17 @@ def _unmark(docs, mark):
         after = after if before else after.lstrip("\r\n")
     else:
         after = re.sub(r"\A\r?\n", "", after)
-    _write(docs, mark["pagina"], before + after)
+    docs.write(mark["pagina"], before + after)
 
 
 def _relabel(docs, mark, data):
     """Número ou título novo do card, na mesma marca."""
-    fresh = next((item for item in _marks(mark["pagina"], _fresh(docs, mark["pagina"]) or "")
+    fresh = next((item for item in _marks(mark["pagina"], docs.fresh(mark["pagina"]) or "")
                   if all(item[key] == mark[key] for key in ("alvo", "secao", "card", "titulo"))), None)
     if fresh is None:
         raise ValueError("%s mudou enquanto era lida; repita" % mark["pagina"])
     text, (start, stop) = docs.pages[mark["pagina"]], fresh["_card"]
-    _write(docs, mark["pagina"], text[:start] + "@%s · %s" % (data["numero"], _title(data)) + text[stop:])
+    docs.write(mark["pagina"], text[:start] + "@%s · %s" % (data["numero"], _title(data)) + text[stop:])
 
 
 def _open(root):

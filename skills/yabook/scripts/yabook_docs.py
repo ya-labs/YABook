@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from functools import cached_property
 from pathlib import Path
 from posixpath import dirname, normpath, relpath
@@ -24,13 +25,16 @@ HISTORY = "registros"  # registro com data cita as outras páginas de propósito
 REPEATED = 100  # caracteres; abaixo disso, a coincidência é comum
 CARD = "Card @"  # começo da marca que liga a página ao card (tasks_runtime/doc_links.py)
 HOOK = "# YABook Docs: corrige links e índice"
-LINK = re.compile(r"(!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\()(<[^<>\n]*>|[^()\s<>]*(?:\([^()\s]*\)[^()\s<>]*)*)(?=(?:\s+\"[^\"\n]*\")?\))")
-OTHER = re.compile(r"^ {0,3}\[([^\]^][^\]\n]*)\]:[ \t]+(<[^<>\n]*>|[^\s<>]+)(?=[ \t]*(?:[ \t]\"[^\"\n]*\")?[ \t]*\r?$)"
+TITLE = r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?"
+LINK = re.compile(r"(!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\()(<[^<>\n]*>|[^()\s<>]*(?:\([^()\s]*\)[^()\s<>]*)*)(?=" + TITLE + r"\))")
+OTHER = re.compile(r"^ {0,3}\[([^\]^][^\]\n]*)\]:[ \t]+(<[^<>\n]*>|[^\s<>]+)(?=[ \t]*(?:[ \t](?:\"[^\"\n]*\"|'[^'\n]*'))?[ \t]*\r?$)"
                    r"|<(?:a|img)\s(?:[^<>]*?\s)?(?:href|src)=[\"']([^\"'\n]+)", re.M | re.I)  # `[ref]: endereço` e HTML
 BLOCK = r"^[ \t>]*(?P<f>```+(?![^\n]*`)|~~~+).*?(?:^[ \t>]*(?P=f)[^\n]*$|\Z)"  # também dentro de lista e de citação
 CODE = re.compile(BLOCK + r"|(?P<t>`+)(?!`)[^\n]*?(?<!`)(?P=t)(?!`)", re.M | re.S)
 FENCE = re.compile(BLOCK, re.M | re.S)
 HEADING = re.compile(r"^\ufeff?#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*\r?$", re.M)
+# Abaixo do padrão do Git, 50%: numa página curta, só os links corrigidos já mudam metade. Quem decide é `shape`.
+RAW = ("--raw", "-z", "--no-abbrev", "-M30%", "--diff-filter=ADMR")
 
 
 def git(root, *args, env=None, check=True):
@@ -48,11 +52,25 @@ def blank(match):
 def links(text):
     """Links fora de trecho de código: (início e fim do endereço, texto, endereço)."""
     text = CODE.sub(blank, text)
-    found = [(m.start(3), m.end(3), m.group(2), m.group(3).strip("<>")) for m in LINK.finditer(text)]
+    found, pieces = [], [(0, text)]
+    while pieces:
+        shift, piece = pieces.pop()
+        for m in LINK.finditer(piece):
+            found.append((shift + m.start(3), shift + m.end(3), re.sub(r"\]\([^)]*\)", "]", m.group(2)), m.group(3).strip("<>")))
+            if "](" in m.group(2):  # imagem dentro do link
+                pieces.append((shift + m.start(2), m.group(2)))
     for m in OTHER.finditer(text):
         group = 2 if m.group(2) else 3
         found.append((m.start(group), m.end(group), m.group(1) or "", m.group(group).strip("<>")))
     return sorted(found)
+
+
+def shape(text):
+    """O texto sem o que este programa muda: endereço de link e a lista posta no índice."""
+    text = text.replace("\r\n", "\n")
+    for start, end, _, _ in reversed(links(text)):
+        text = text[:start] + text[end:]
+    return re.sub(r"^%s\n+(?:- \[.*\n?)*" % EXTRA, "", text, flags=re.M).rstrip()
 
 
 def quoted(path):
@@ -105,33 +123,134 @@ class Docs:
         self.places = self.files | {"."} | {parent.as_posix() for name in self.files for parent in Path(name).parents}
         self.pages = {name: self.read(name) for name in sorted(self.files) if name.lower().endswith(".md")}
         self.committed = set(filter(None, git(self.root, "ls-tree", "-r", "-z", "--name-only", "HEAD", check=False).split("\0")))
-        self.pending = self._pending() if self.committed - self.files else {}  # só muda de lugar o que sumiu do antigo
+        self.versions = {}
+        self.pending = self._pending()
 
     @cached_property
-    def moved(self):
-        """{antigo: novo} de agora e do histórico. Só é lido quando há link quebrado."""
-        found = dict(self.pending)
-        if self.committed:
-            for old, new in self._renames(git(self.root, "log", "-M", "--diff-filter=R", "--name-status", "-z", "--format=")):
-                found.setdefault(old, new)
-        return found
+    def history(self):
+        """Mudanças de lugar, da mais nova para a mais antiga; a primeira é a que ainda não está em commit. Só é lido
+        quando há link quebrado."""
+        if not self.committed:
+            return [self.pending]
+        return [self.pending, *self._steps(git(self.root, "log", *RAW, "--format=%x01%H"))]
 
     def read(self, name):
         with open(self.root / name, encoding="utf-8", errors="surrogateescape", newline="") as stream:
             return stream.read()
 
-    @staticmethod
-    def _renames(output):
-        parts = [part.strip("\n") for part in output.split("\0")]
-        return [(parts[i + 1], parts[i + 2]) for i in range(len(parts) - 2) if re.fullmatch(r"R\d+", parts[i])]
+    def fresh(self, page):
+        """A página como está agora: outro chat pode ter escrito nela depois que o Docs foi lido."""
+        if (self.root / page).is_file():
+            self.pages[page] = self.read(page)
+        return self.pages.get(page)
+
+    def write(self, page, text, expected=None):
+        """Troca o arquivo inteiro de uma vez. Com `expected`, só se a página ainda tiver esse texto."""
+        path = (self.root / page).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".writing-")
+        try:
+            with open(handle, "w", encoding="utf-8", errors="surrogateescape", newline="") as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if path.exists():
+                shutil.copymode(path, temporary)
+            for wait in (0.02, 0.05, 0.1, 0.2, 0.3, 0.5, None):  # no Windows, a página aberta por outro programa é recusada
+                if expected is not None and self.read(page) != expected:
+                    return False
+                try:
+                    os.replace(temporary, path)
+                    break
+                except PermissionError:
+                    if wait is None:
+                        raise
+                    time.sleep(wait)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        self.pages[page] = text
+        self.files.add(page)
+        return True
+
+    def _steps(self, output, env=None):
+        """Por commit: `foi` {antigo: novo, ou None se foi apagada}, `veio` (criadas) e `parecida` {apagada: criada}.
+
+        Só é a mesma página quando o texto é o mesmo, fora o que este programa corrige. O Git também chama de mudança
+        de nome a página apagada e a outra, parecida, criada no lugar: essa só vira sugestão."""
+        steps, unsure, parts = [], [], iter(output.split("\0"))
+        for part in parts:
+            part = part.strip("\n")
+            if part.startswith("\1"):
+                commit, _, part = part[1:].partition("\n")
+                steps.append(dict(commit=commit, foi={}, veio=set(), parecida={}, _antes={}, _depois={}))
+                part = part.strip("\n")
+            if not part.startswith(":"):
+                continue
+            _, _, old_text, new_text, kind = part.split(" ")
+            step, old = steps[-1], next(parts)
+            new = next(parts) if kind[0] == "R" else old
+            if kind[0] != "A":
+                step["_antes"][old] = old_text
+            if kind[0] != "D":
+                step["_depois"][new] = new_text
+            if kind[0] == "A":
+                step["veio"].add(new)
+            elif kind[0] == "D":
+                step["foi"][old] = None
+            elif kind == "R100":
+                step["foi"][old] = new
+            elif kind[0] == "R":
+                unsure.append((step, old, new, int(kind[1:])))
+        texts = self._texts({text for step, old, new, _ in unsure if new.lower().endswith(".md")
+                             for text in (step["_antes"][old], step["_depois"][new])}, env)
+        for step, old, new, score in unsure:
+            before, after = (texts.get(text) for text in (step["_antes"][old], step["_depois"][new]))
+            marks = [re.findall(r"^> %s\d+ · .*" % CARD, text or "", re.M) for text in (before, after)]
+            # A marca do card também identifica a página que mudou de lugar e de texto ao mesmo tempo.
+            if before is not None and after is not None and (shape(before) == shape(after) or marks[0] and marks[0] == marks[1]):
+                step["foi"][old] = new
+            else:
+                step["foi"][old] = None
+                step["veio"].add(new)
+                if score >= 50:
+                    step["parecida"][old] = new
+        for step in steps:  # A vira B, e B vira C: para o Git, B só foi alterada
+            before = step.pop("_antes")
+            for old, text in before.items():
+                same = [new for new, other in step["_depois"].items() if other == text and new != old]
+                taken = old not in step["_depois"] or step["_depois"][old] in [other for name, other in before.items() if name != old]
+                if taken and step["foi"].get(old) is None and len(same) == 1:
+                    step["foi"][old] = same[0]
+                    step["veio"].discard(same[0])
+            del step["_depois"]
+        return steps
+
+    def _texts(self, names, env=None):
+        """{objeto do Git: texto}, numa chamada só."""
+        found, start, names = {}, 0, sorted(names)
+        output = subprocess.run(["git", "cat-file", "--batch"], input="\n".join(names).encode(), cwd=self.root, capture_output=True,
+                                env=env).stdout if names else b""
+        for name in names:
+            end = output.index(b"\n", start)
+            size = output[start:end].split()[2:]
+            if size:
+                found[name] = output[end + 1:end + 1 + int(size[0])].decode("utf-8", "replace")
+                end += int(size[0]) + 1
+            start = end + 1
+        return found
 
     def _pending(self):
-        """{antigo: novo} do que mudou de lugar desde o último commit, mesmo sem `git add`.
+        """O que mudou de lugar desde o último commit, mesmo sem `git add`.
 
         O índice e os objetos do cálculo ficam numa pasta temporária: conferir não escreve nada no repositório."""
-        command = ("diff", "--cached", "-M", "--diff-filter=R", "--name-status", "-z", "HEAD")
+        command = ("diff", "--cached", *RAW, "HEAD")
+        if not self.committed:
+            return self._steps("\1")[0]
         if self.staged:
-            return dict(self._renames(git(self.root, *command)))
+            return self._steps("\1\0" + git(self.root, *command))[0]
+        if not self.committed - self.files and git(self.root, "diff", "--name-only", "-z", "HEAD").count("\0") < 2:
+            return self._steps("\1")[0]  # nada sumiu, e uma página só não troca de nome com outra
         with tempfile.TemporaryDirectory() as folder:
             objects = (self.root / git(self.root, "rev-parse", "--git-path", "objects").strip()).resolve()
             (Path(folder) / "objects").mkdir()
@@ -139,40 +258,73 @@ class Docs:
                        GIT_ALTERNATE_OBJECT_DIRECTORIES=str(objects))
             git(self.root, "read-tree", "HEAD", env=env)
             git(self.root, "add", "-A", env=env)
-            return dict(self._renames(git(self.root, *command, env=env)))
+            return self._steps("\1\0" + git(self.root, *command, env=env), env)[0]
 
-    def follow(self, name):
-        seen = set()
-        while name not in self.places and name in self.moved and name not in seen:
-            seen.add(name)
-            name = self.moved[name]
+    def _gone(self, name):
+        """Posição da última mudança que tirou este nome do lugar."""
+        return next((number for number, step in enumerate(self.history) if name in step["foi"]), None)
+
+    def _walk(self, name, number):
+        """Onde está agora a página que tinha este nome antes da mudança `number`; None se foi apagada."""
+        for step in reversed(self.history[:number + 1]):
+            name = step["foi"].get(name, name)
         return name
 
+    def follow(self, name):
+        number = None if name in self.places else self._gone(name)
+        found = name if number is None else self._walk(name, number)
+        return found if found in self.places else name
+
     def former(self, page):
-        """Lugares onde a página já esteve."""
-        found, level = [], [page]
-        while level:
-            level = [old for old, new in self.moved.items() if new in level and old not in found and old != page]
-            found += level
+        """[(lugar, mudança que a tirou de lá)] onde a página já esteve, sem confundir com outra que teve o mesmo nome."""
+        found = []
+        for number, step in enumerate(self.history):
+            old = next((old for old, new in step["foi"].items() if new == page), None)
+            if old:
+                found.append((old, number))
+                page = old
+            elif page in step["veio"]:
+                break
         return found
 
+    def _links_at(self, ref, page):
+        """[(texto, endereço, destino)] de uma versão da página."""
+        if (ref, page) not in self.versions:
+            self.versions[ref, page] = [(label, href, resolve(page, address[0])) for _, _, label, href in
+                                        links(git(self.root, "show", "%s:%s" % (ref, page), check=False)) if (address := local(href))]
+        return self.versions[ref, page]
+
+    def _successors(self, page, path, label, former):
+        """(destinos provados, prováveis) de um link quebrado. Prova: antes da mudança, este link abria a página que mudou."""
+        sure, maybe = set(), set()
+        for place, moment in [(page, None), *former]:
+            name = resolve(place, path)
+            for number in {moment, self._gone(name)} - {None}:
+                right = self._walk(name, number)
+                at = next((old for old, step in reversed(former) if step <= number), page)
+                if right not in self.places:
+                    maybe |= {step["parecida"][name] for step in self.history if name in step["parecida"]} & self.places
+                elif not number or any((text, target) == (label, name) for text, _, target in self._links_at(self.history[number]["commit"] + "^", at)):
+                    sure.add(right)
+                else:
+                    maybe.add(right)
+        return sure, maybe
+
     def _before(self, page):
-        """{(texto, endereço): destino} da versão do último commit, se a página mudou de lugar depois dele."""
-        old = next((old for old, new in self.pending.items() if new == page), None)
+        """({(texto, endereço): destino}, se o texto é o mesmo) do último commit, quando a página mudou de lugar depois dele."""
+        old = next((old for old, new in self.pending["foi"].items() if new == page), None)
         if not old:
-            return {}
+            return {}, False
         tree = self.committed | {parent.as_posix() for name in self.committed for parent in Path(name).parents}
-        found = {}
-        for _, _, label, href in links(git(self.root, "show", "HEAD:" + old)):
-            if (address := local(href)) and address[0] and resolve(old, address[0]) in tree:
-                found[label, href] = resolve(old, address[0])
-        return found
+        found = {(label, href): target for label, href, target in self._links_at("HEAD", old) if local(href)[0] and target in tree}
+        clean = lambda text: text.replace("\r\n", "\n").encode("utf-8", "replace")
+        return found, clean(git(self.root, "show", "HEAD:" + old)) == clean(self.pages[page])
 
     def check_links(self):
         """(correções, problemas). A correção só existe quando o Git mostra para onde o arquivo foi."""
         fixes, problems, known = [], [], {}
         for page, text in self.pages.items():
-            before, former = self._before(page), None
+            (before, untouched), former = self._before(page), None
             for start, end, label, href in links(text):
                 address = local(href)
                 if not address:
@@ -180,26 +332,32 @@ class Docs:
                 path, anchor = address
                 target, item = resolve(page, path), dict(pagina=page, linha=line_of(text, start), link=href)
                 right = before.get((label, href))  # `../README.md` pode abrir outro README depois da mudança de pasta
-                right = self.follow(right) if right else None
+                right = self.pending["foi"].get(right, right)
                 if right in self.places and right != target:
-                    if target in self.places and len({old for name, old in before if name == label}) > 1:
+                    # Texto alterado depois da mudança: o link pode já ter sido escrito para a pasta nova.
+                    if target in self.places and (not untouched or len({old for name, old in before if name == label}) > 1):
                         problems.append(dict(item, tipo="link", detalhe="a página mudou de pasta, e o link pode ser para " + right))
                         continue
                 elif target in self.places:
                     right = None
+                    owner = self.pending["foi"].get(target)
+                    if owner and not before and (label, href) in [link[:2] for link in self._links_at("HEAD", page)]:
+                        problems.append(dict(item, tipo="link", detalhe="outra página ficou com este nome; a antiga está em " + owner))
+                        continue
                 else:
                     former = self.former(page) if former is None else former
-                    found = {self.follow(resolve(place, path)) for place in [page, *former]} & self.places
+                    found, maybe = self._successors(page, path, label, former)
                     if len(found) != 1:
                         same = [name for name in self.files if name.rpartition("/")[2] == target.rpartition("/")[2] != INDEX]
                         problems.append(dict(item, tipo="link", detalhe="o arquivo não existe" + (
+                            "; pode ser " + " ou ".join(sorted(found | maybe)) if found | maybe else
                             "; há um com o mesmo nome em " + same[0] if len(same) == 1 else "")))
                         continue
                     right = found.pop()
                 if right:
                     new = relpath(right, dirname(page) or ".") + ("/" if path.endswith("/") else "")
                     new = quoted(new) + href[len(href.partition("#")[0]):]
-                    fixes.append(dict(item, para=new, _onde=(start, end)))
+                    fixes.append(dict(item, para=new, _onde=(start, end), _texto=label))
                     target = right
                 if anchor and target in self.pages:
                     if target not in known:
@@ -254,9 +412,62 @@ class Docs:
                 groups.setdefault(tuple(where), []).append(dict(trecho=line, linhas=where))
         return [dict(paginas=list(pages), trechos=found) for pages, found in groups.items()]
 
+    @staticmethod
+    def _entry(text, item):
+        """O índice com a página; None quando a linha cairia num trecho de código sem fim, que a repetiria a cada vez."""
+        end = "\r\n" if "\r\n" in text else "\n"
+        path = quoted(relpath(item["pagina"], dirname(item["indice"]) or "."))
+        listed = lambda: path in [href for _, _, _, href in links(text)]
+        if listed():  # outro chat pôs antes
+            return text
+        entry = "- [%s](%s)" % (item["titulo"], path)
+        section = re.search(r"^%s[ \t]*\r?$" % EXTRA, FENCE.sub(blank, text), re.M)
+        if section:
+            following = re.search(r"^#{1,2} ", FENCE.sub(blank, text)[section.end():], re.M)
+            cut = section.end() + following.start() if following else len(text)
+            body, rest = text[:cut].rstrip(), text[cut:]
+            gap = end * 2 if body.endswith(EXTRA) else end
+            text = body + gap + entry + end + (end + rest if rest else "")
+        else:
+            text = text.rstrip() + end * 2 + EXTRA + end * 2 + entry + end
+        return text if listed() else None
+
+    @staticmethod
+    def _again(before, now, fixes, listed):
+        """As mesmas correções no texto que outro chat gravou no meio; None quando não cabem com segurança."""
+        wanted = {}
+        for item in fixes:
+            wanted.setdefault((item["_texto"], item["link"]), []).append(item["para"])
+        old, new = links(before), links(now)
+        for key, target in wanted.items():
+            if len(set(target)) > 1 or {sum(link[2:] == key for link in found) for found in (old, new)} != {len(target)}:
+                return None
+        for start, end, *key in reversed(new):
+            if tuple(key) in wanted:
+                now = now[:start] + wanted[tuple(key)][0] + now[end:]
+        for item in listed:
+            now = now and Docs._entry(now, item)
+        return now
+
+    def _save(self, page, change):
+        """Aplica `change` ao texto de agora. False: a mudança não coube, ou a página sumiu ou está em uso."""
+        try:
+            for _ in range(3):
+                now = self.read(page)
+                text = change(now)
+                if text is None:
+                    return False
+                if self.write(page, text, expected=now):
+                    return True
+        except OSError:
+            pass
+        return False
+
     def correct(self, skip=()):
-        """Corrige links e índice; devolve o que corrigiu. `skip`: páginas que não podem ser tocadas agora."""
-        changed = {}
+        """Corrige links e índice; devolve o que corrigiu. `skip`: páginas que não podem ser tocadas agora.
+
+        `adiados` são as páginas que mudaram no meio, ou estavam em uso, e ficaram como estavam."""
+        before, changed = dict(self.pages), {}
         fixes = [item for item in self.check_links()[0] if item["pagina"] not in skip]
         for item in sorted(fixes, key=lambda item: item["_onde"], reverse=True):
             start, end = item["_onde"]
@@ -265,29 +476,21 @@ class Docs:
         self.pages.update(changed)  # o índice é conferido já com os links certos
         listed = []
         for item in self.check_index()[0]:
-            if item["indice"] in skip:
-                continue
-            text = changed.get(item["indice"], self.pages[item["indice"]])
-            end = "\r\n" if "\r\n" in text else "\n"
-            path = quoted(relpath(item["pagina"], dirname(item["indice"]) or "."))
-            entry = "- [%s](%s)" % (item["titulo"], path)
-            section = re.search(r"^%s[ \t]*\r?$" % EXTRA, FENCE.sub(blank, text), re.M)
-            if section:
-                following = re.search(r"^#{1,2} ", FENCE.sub(blank, text)[section.end():], re.M)
-                cut = section.end() + following.start() if following else len(text)
-                body, rest = text[:cut].rstrip(), text[cut:]
-                gap = end * 2 if body.endswith(EXTRA) else end
-                text = body + gap + entry + end + (end + rest if rest else "")
-            else:
-                text = text.rstrip() + end * 2 + EXTRA + end * 2 + entry + end
-            if path not in [href for _, _, _, href in links(text)]:
-                continue  # caiu num trecho de código sem fim: gravar repetiria a linha a cada vez
-            changed[item["indice"]] = self.pages[item["indice"]] = text
-            listed.append(item)
-        for name, text in changed.items():
-            with open(self.root / name, "w", encoding="utf-8", errors="surrogateescape", newline="") as stream:
-                stream.write(text)
-        return dict(links=public(fixes), indice=listed, arquivos=sorted(changed))
+            text = None if item["indice"] in skip else self._entry(self.pages[item["indice"]], item)
+            if text is not None:
+                changed[item["indice"]] = self.pages[item["indice"]] = text
+                listed.append(item)
+        late = []
+        for name, text in sorted(changed.items()):
+            own = [item for item in fixes if item["pagina"] == name], [item for item in listed if item["indice"] == name]
+            # No commit, o que chegou no meio não pode entrar junto: a página fica para depois.
+            if not self._save(name, lambda now: text if now == before[name] else None if self.staged else self._again(before[name], now, *own)):
+                late.append(name)
+                self.pages[name] = before[name]
+                self.fresh(name)
+        return dict(links=public(item for item in fixes if item["pagina"] not in late),
+                    indice=[item for item in listed if item["indice"] not in late],
+                    arquivos=sorted(set(changed) - set(late)), adiados=late)
 
 
 def public(items):
@@ -300,19 +503,31 @@ def check(root, correct=False):
     done = docs.correct() if correct else None
     fixes, problems = docs.check_links()
     missing, no_index = docs.check_index()
+    problems += [dict(pagina=name, tipo="gravação", detalhe="a página mudou ou está em uso e não foi gravada; rode de novo")
+                 for name in (done or {}).get("adiados", ())]
     return dict(paginas=len(docs.pages), corrigido=done, a_corrigir=dict(links=public(fixes), indice=missing),
                 para_ver=problems + no_index, repetidos=docs.repeated())
 
 
 def before_commit(root):
     """Corrige e inclui no commit em andamento. Página com alteração fora do commit fica como está."""
+    lock = Path(root) / (git(root, "rev-parse", "--git-path", "index").strip() + ".lock")
+    for wait in (0.2, 0.5, 1):
+        if not lock.exists():
+            break
+        time.sleep(wait)
+    else:  # sem o índice, a correção ficaria na pasta e fora do commit
+        raise ValueError("o índice do Git está ocupado; nada foi corrigido neste commit. Rode yabook_docs.py conferir --corrigir")
     docs = Docs(root, staged=True)
     dirty = set(git(root, "diff", "--name-only", "-z").split("\0"))
     if Path(os.environ.get("GIT_INDEX_FILE", "")).name.startswith("next-index"):
         dirty = set(docs.pages)  # `git commit arquivo` usa um índice à parte: incluir outra página aqui o desencontra
     done = docs.correct(skip=dirty)
     if done["arquivos"]:
-        git(root, "add", "--", *done["arquivos"])
+        try:
+            git(root, "add", "--", *done["arquivos"])
+        except ValueError as error:
+            raise ValueError("páginas corrigidas na pasta, mas fora deste commit: %s. %s" % (", ".join(done["arquivos"]), error)) from None
     fixes, problems = docs.check_links()
     return done, public(fixes), problems
 
@@ -403,8 +618,10 @@ def main(argv=None):
             done, fixes, problems = before_commit(git(".", "rev-parse", "--show-toplevel").strip())
             for name in done["arquivos"]:
                 print("Docs: links e índice corrigidos em " + name, file=sys.stderr)
-            if fixes or problems:
-                print("Docs: %d link(s) para ver; rode yabook_docs.py conferir" % len(fixes + problems), file=sys.stderr)
+            if fixes:
+                print("Docs: %d link(s) para corrigir fora deste commit; rode yabook_docs.py conferir --corrigir" % len(fixes), file=sys.stderr)
+            if problems:
+                print("Docs: %d link(s) para ver; rode yabook_docs.py conferir" % len(problems), file=sys.stderr)
             return 0
         root = args.pasta or default_root()
         if args.acao == "ligar":
