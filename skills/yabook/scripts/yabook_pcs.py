@@ -26,7 +26,7 @@ from memory_runtime import publish_worker  # noqa: E402
 from memory_runtime.core import Vault  # noqa: E402
 from memory_runtime.file_lock import file_lock  # noqa: E402
 from memory_runtime.gitstore import VIEWS_MESSAGE, reconcile  # noqa: E402
-from memory_runtime.secrets_filter import LONG, Filter  # noqa: E402
+from memory_runtime.secrets_filter import ANY_KEY, LONG, Filter  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
 from tasks_runtime import commands, init as task_init, processes, remote, sync_worker  # noqa: E402
 from tasks_runtime.card_docs import _git, _reason, root_of  # noqa: E402
@@ -168,10 +168,15 @@ def _changes(diff):
 
 
 def _secret(text):
-    """Arquivo que não é texto, como imagem, só tem os formatos certos de chave conferidos."""
+    """Se o texto parece ter senha ou chave. No que não é texto, como imagem, só valem os formatos certos de chave."""
     plain = text.replace("\0", "")
     noise = sum(char == "\ufffd" or char < " " and char not in "\t\r\n" for char in plain)
-    return bool(KEYS.search(plain)) or not ("\0" in text and noise * 10 > len(plain)) and Filter().has_secret(plain)
+    if KEYS.search(plain) or "\0" in text and noise * 10 > len(plain):
+        return bool(KEYS.search(plain))
+    lines = plain.split("\n")
+    # Código longo também é nome de arquivo com data, branch e commit: só conta perto de palavra como "senha" ou "token".
+    return Filter().has_secret("\n".join(line if re.search(ANY_KEY, before + "\n" + line, re.I) else LONG.sub("", line)
+                                         for before, line in zip(["", *lines], lines)))
 
 
 def _leak(git, span, terms):
@@ -182,8 +187,7 @@ def _leak(git, span, terms):
     for about, diff in zip(shown[::2], shown[1::2]):
         commit, _, message = about.partition("\n")
         files = _changes(diff)
-        # Nome comprido com data parece chave solta; o resto do filtro vale para ele.
-        if _secret(message) or any(_secret(LONG.sub("", name)) or _secret(text) for name, text in files):
+        if _secret(message) or any(_secret(name) or _secret(text) for name, text in files):
             return "possível senha ou chave no commit " + commit[:10]
         if find_terms("\n".join([message, *(name + "\n" + text for name, text in files)]), terms):
             return "termo restrito no commit " + commit[:10]
@@ -224,7 +228,7 @@ def docs(cfg, root, found, say):
         moved = _forward(git, "@{upstream}")
         if moved.returncode:
             names = [line.strip() for line in moved.stderr.splitlines() if line.startswith("\t")]  # os que seriam trocados
-            ignored = git("check-ignore", "--", *names).stdout.splitlines() if names else []
+            ignored = git("ls-files", "-o", "-i", "--exclude-standard", "--", *names).stdout.splitlines() if names else []
             if ignored:
                 found["ignorado"] = 1
                 say("Docs: não baixou, porque trocaria arquivo ignorado deste PC: " + ", ".join(ignored))

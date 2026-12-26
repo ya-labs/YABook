@@ -326,6 +326,9 @@ class PcsTest(unittest.TestCase):
         self.assertEqual(leak(since=public), "")  # a linha vizinha já estava no remoto
         self.commit(folder, "a.md", "mudou\ntres\n")
         self.assertIn("possível senha ou chave", leak(since=public))  # linha retirada
+        start("codigo")
+        self.commit(folder, "a.md", "token\n%s\n" % ("0a1b2c3d" * 5))
+        self.assertIn("possível senha ou chave", leak())
         start("juncao")
         self.commit(folder, "b.md")
         start("lado")
@@ -343,7 +346,7 @@ class PcsTest(unittest.TestCase):
         self.assertEqual(leak(["outra"]), "")
         start("limpa")
         (folder / "tela.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 40)
-        self.commit(folder, "2026-12-26-plano-de-sincronizacao-entre-os-pcs.md", "Texto comum.\n")
+        self.commit(folder, "2026-12-26-plano-de-sincronizacao-entre-os-pcs.md", "Texto comum, do commit %s.\n" % ("0a1b2c3d" * 5))
         self.assertEqual(leak(), "")
 
     def test_docs_go_only_to_a_private_repository(self):
@@ -370,7 +373,7 @@ class PcsTest(unittest.TestCase):
 
             def killed(command, **options):
                 """O que o Git encerrado no prazo deixa: a trava do índice ou o rebase pela metade."""
-                if step in command:
+                if step in command and "--abort" not in command:
                     if step == "add":
                         (self.home / "tasks/.git/index.lock").touch()
                     else:
