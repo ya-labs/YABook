@@ -5679,6 +5679,12 @@ function listen() {
     status.textContent = label;
     status.title = label;
   });
+  source.addEventListener("pcs", (event) => {
+    const { linhas, alerta } = JSON.parse(event.data), text = document.getElementById("pcs-texto");
+    text.hidden = !linhas.length;
+    text.textContent = linhas.join("\n");
+    text.classList.toggle("alerta", alerta);
+  });
   source.addEventListener("conversas", () => { loadActivity(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
   source.addEventListener("fila", () => loadQueue());
   source.addEventListener("testes", () => { if (currentView() === "metricas" && pref("analises.aba", "metricas") === "testes") render(); });

@@ -29,7 +29,7 @@ PARTS = {
            *("tasks_runtime/%s.py" % name for name in (
                "__init__", "accounts", "agents", "batch", "calibration", "capture", "choice", "commands", "conversations",
                "dependencies", "description", "epic_context", "estimate", "events", "flow", "fmt", "general_docs",
-               "gitea", "indicators", "init", "materials", "merge_check", "metrics", "model_usage", "precommit_hook",
+               "gitea", "indicators", "init", "materials", "merge_check", "metrics", "model_usage", "pc_situation", "precommit_hook",
                "remote", "rounds", "sheet", "store", "subjects", "substeps", "sync_data", "sync_worker", "tokens",
                "tree", "work_queue", "working"))),
     "fluxo-git": ("diff_runtime/", "yabook_diff.py", "yabook_entregar.py", "yabook_worktree.py",

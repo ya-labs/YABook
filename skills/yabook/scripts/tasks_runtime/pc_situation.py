@@ -67,13 +67,14 @@ def _clock(when, now):
     return when.strftime("às %Hh%M") + day
 
 
-def lines(root, now=None):
-    """A linha da situação e, abaixo dela, os PCs sem notícia."""
-    now, parts, silent = now or datetime.now().astimezone(), [], []
+def _read(root, now):
+    """(um texto por PC, os PCs sem notícia, se algum tem aviso)."""
+    now, parts, silent, alert = now or datetime.now().astimezone(), [], [], False
     for path in sorted((Path(root) / "situacao").glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))["sincronizacao"]
             last, name = moment(data["em"]), path.stem.capitalize()
+            alert = alert or bool(data["avisos"])
             if data["avisos"]:
                 parts.append("%s: %s" % (name, "; ".join(describe(item, now) for item in data["avisos"])))
             else:
@@ -85,4 +86,16 @@ def lines(root, now=None):
             silent.append("%s sem notícia %s" % (name, duration(_minutes(last, now))))
         elif last - now > AHEAD:
             silent.append("%s com horário adiantado: confira o relógio dos PCs" % name)
+    return parts, silent, alert or bool(silent)
+
+
+def lines(root, now=None):
+    """A linha da situação e, abaixo dela, os PCs sem notícia."""
+    parts, silent, _ = _read(root, now)
     return [" · ".join(parts) or "Nenhum PC gravou a situação ainda", *silent]
+
+
+def panel(root, now=None):
+    """O mesmo texto para o rodapé do quadro; vazio enquanto nenhum PC tem a sincronização ligada."""
+    parts, silent, alert = _read(root, now)
+    return dict(linhas=[" · ".join(parts), *silent] if parts else [], alerta=alert)

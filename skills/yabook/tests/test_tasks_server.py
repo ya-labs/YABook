@@ -240,6 +240,31 @@ class ServerTest(unittest.TestCase):
         conn.close()
         self.assertIn(b"event: mudou", seen)
 
+    def test_stream_shows_the_situation_of_the_computers(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        conn.request("GET", "/api/stream")
+        response = conn.getresponse()
+
+        def heard():
+            while response.fp.readline() != b"event: pcs\n":
+                pass
+            return json.loads(response.fp.readline().removeprefix(b"data: "))
+
+        self.assertEqual(heard(), dict(linhas=[], alerta=False))  # sem a sincronização ligada, nada aparece
+        now = datetime.datetime.now().astimezone()
+        path = self.root / "situacao/casa.json"
+        path.parent.mkdir()
+        for notices, start in (([], "Casa em dia às "), ([dict(repositorio="docs", codigo="retido", desde=now.isoformat())],
+                                                        "Casa: Docs com commit sem enviar")):
+            partial = path.with_suffix(".parte")
+            partial.write_text(json.dumps(dict(sincronizacao=dict(em=now.isoformat(), em_dia=now.isoformat(), avisos=notices))),
+                               encoding="utf-8")
+            partial.replace(path)
+            shown = heard()
+            self.assertTrue(shown["linhas"][0].startswith(start), shown)
+            self.assertEqual(shown["alerta"], bool(notices))
+        conn.close()
+
     def test_activity_routes_group_chats_by_task_and_guard_resume(self):
         from tasks_runtime import rounds
         when = datetime.datetime.now().astimezone()
