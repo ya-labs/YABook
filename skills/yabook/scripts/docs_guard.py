@@ -33,6 +33,15 @@ ORDINARY = re.compile(r"\$\{.*|\$[A-Z_][A-Z0-9_]*|\$env:.*|%\w+%|\{\{.*|<.*|\*+|
 EXAMPLE = re.compile(r"\W*(?:senhas?|password|passwd|pass|pwd|token|secret|segredo|chave|key|usu[aá]rio|user(?:name)?|x+|\.*|\**)\W*", re.I)
 
 
+# Formatos em que os bytes não são texto. Termo curto "aparece" por acaso em qualquer imagem grande.
+MEDIA = {*doc_transfer.IMAGES, *".bmp .ico .tif .tiff .avif .heic .mp3 .mp4 .m4a .ogg .wav .webm .mov .woff .woff2 .ttf .otf".split()}
+READABLE = {*doc_transfer.OFFICE, ".pdf"}
+
+
+def _kind(name):
+    return Path(name.rstrip('"')).suffix.lower()
+
+
 def ask(git, *args):
     """Saída do Git; falha vira erro, e o repositório fica para a próxima rodada."""
     result = git(*args)
@@ -75,11 +84,17 @@ def _line_secret(line, after):
             or any(not EXAMPLE.fullmatch(found["value"] or found["other"]) for found in PAIRS[1].finditer(line)))
 
 
+def _binary(text):
+    """Conteúdo que não é texto. O UTF-16 também tem byte nulo, mas quase tudo nele se lê."""
+    plain = text.replace("\0", "")
+    return "\0" in text and sum(char == "\ufffd" or char < " " and char not in "\t\r\n" for char in plain) * 3 > len(plain)
+
+
 def _secret(text):
     """Se o texto parece ter senha ou chave. No que não é texto, como imagem, só valem os formatos certos de chave."""
     plain = text.replace("\0", "")
     known = any(pattern.search(plain) for pattern in KNOWN)
-    if known or "\0" in text and sum(char == "\ufffd" or char < " " and char not in "\t\r\n" for char in plain) * 10 > len(plain):
+    if known or _binary(text):
         return known
     if FORMATS[-1].search(plain):
         return True
@@ -108,22 +123,37 @@ def _term_patterns(terms):
     return patterns
 
 
-def _packages(git, commit, files):
-    """Texto dos Word, Excel, PowerPoint, ODT e PDF do commit; None quando um deles não abre. Imagem não é lida."""
-    kinds = (*doc_transfer.OFFICE, ".pdf")
-    if not any(name.lower().rstrip('"').endswith(kinds) for name, _ in files):
-        return ""
+def _blobs(git, commit, files):
+    """(caminho, bytes) dos arquivos do commit que só dá para conferir abrindo."""
+    if not any(_kind(name) in READABLE for name, _ in files):
+        return []
     names = ask(git, "diff-tree", "--root", "-r", "-c", "--no-commit-id", "--no-renames", "--name-only", "-z", commit).split("\0")
-    root, texts = ask(git, "rev-parse", "--show-toplevel").strip(), []
+    root, blobs = ask(git, "rev-parse", "--show-toplevel").strip(), []
     for name in names:
-        if name.lower().endswith(kinds):
+        if _kind(name) in READABLE:
             blob = subprocess.run(["git", "cat-file", "blob", commit + ":" + name], cwd=root, capture_output=True, timeout=60)
-            if blob.returncode:
-                continue  # arquivo apagado neste commit
-            if doc_transfer.broken(name, blob.stdout):
-                return None
-            texts.append(doc_transfer._text(name, blob.stdout)[0])
-    return "\n".join(texts)
+            if not blob.returncode:  # falha é arquivo apagado neste commit
+                blobs.append((name, blob.stdout))
+    return blobs
+
+
+def _reasons(message, author, files, blobs, patterns):
+    """Motivos para não enviar um commit. `files` traz as linhas mudadas e `blobs` os arquivos que é preciso abrir."""
+    restricted = lambda text: any(pattern.search(text.replace("\0", "")) for pattern in patterns)
+    texts = [message, *(name for name, _ in files)]
+    for name, raw in blobs:
+        if _kind(name) in READABLE:
+            if doc_transfer.broken(name, raw):
+                return ["arquivo que não deu para abrir"]
+            texts.append(doc_transfer._text(name, raw)[0])
+    opaque = []
+    for name, text in files:
+        (opaque if _kind(name) in MEDIA | READABLE or _binary(text) else texts).append(text)
+    if any(map(_secret, texts)) or any(pattern.search(text.replace("\0", "")) for pattern in KNOWN for text in opaque):
+        return ["possível senha ou chave"]
+    if restricted("\n".join(texts)):
+        return ["termo restrito"]
+    return ["termo restrito no autor"] if restricted(author) else []
 
 
 class Checked:
@@ -146,25 +176,12 @@ class Checked:
 def _check(git, commits, terms):
     """Motivo de cada commit para não ser enviado, ou vazio. O valor achado nunca aparece."""
     mark, reasons, patterns = uuid.uuid4().hex, {}, _term_patterns(terms)
-    restricted = lambda text: any(pattern.search(text.replace("\0", "")) for pattern in patterns)
     shown = ask(git, "log", "--no-walk=unsorted", "-p", "-c", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/", "--format=%s%%H%%n%%an %%ae %%cn %%ce%%n%%B%s" % (mark, mark), *commits).split(mark)[1:]
     for about, diff in zip(shown[::2], shown[1::2]):
         commit, author, message = about.split("\n", 2)
         files = _changes(diff)
-        inside = _packages(git, commit, files)
-        if inside is None:
-            reasons[commit] = "arquivo que não deu para abrir"
-            continue
-        files.append(("", inside))
-        if _secret(message) or any(_secret(name) or _secret(text) for name, text in files):
-            reasons[commit] = "possível senha ou chave"
-        elif restricted("\n".join([message, *(name + "\n" + text for name, text in files)])):
-            reasons[commit] = "termo restrito"
-        elif restricted(author):
-            reasons[commit] = "termo restrito no autor"
-        else:
-            reasons[commit] = ""
+        reasons[commit] = "; ".join(_reasons(message, author, files, _blobs(git, commit, files), patterns))
     return reasons
 
 
