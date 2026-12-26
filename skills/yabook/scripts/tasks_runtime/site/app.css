@@ -1378,7 +1378,7 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .prazos-visao.so-agenda { display: block; max-width: 760px; }
 .prazo-item.mesma-data .prazo-data { visibility: hidden; }
 /* Perguntas: largura de leitura e no máximo duas colunas. */
-.perguntas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: var(--esp-3); max-width: 1080px; }
+.perguntas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--esp-3); max-width: 1080px; }
 .indicador-respondida { margin-left: auto; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: rgb(var(--c-green)); background: color-mix(in srgb, rgb(var(--c-green)) 14%, var(--bg)); }
 .pergunta-card.respondida { background: var(--bg); }
 .pergunta-resposta > summary { display: flex; gap: 6px; align-items: baseline; cursor: pointer; color: var(--texto-2); }
@@ -2273,19 +2273,26 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .decisoes-secao h2 { margin: 0; font-size: 16px; }
 .decisoes-secao > header p { flex-basis: 100%; margin: 0; color: var(--texto-2); font-size: 13px; }
 .decisoes-outras { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
-/* Aba Testes (#915): usa as linhas da fila. */
-.teste-linha + .teste-linha { border-top: 1px solid var(--borda-suave); }
-.teste-linha > .fila-linha { border-top: 0; }
-.teste-linha > :is(details, .teste-defeito) { margin: 0; padding: 0 16px 12px; font-size: 12px; }
-.teste-linha summary { width: fit-content; color: var(--texto-2); cursor: pointer; }
-.teste-falha { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0 16px 12px; padding: 10px 12px; border-left: 3px solid rgb(var(--c-red)); background: var(--bg-subtle); font-size: 12.5px; }
-.teste-falha dt { color: var(--texto-2); }
-.teste-falha dd { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.testes .teste-historico { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0; padding: 0; list-style: none; }
-.teste-historico [data-resultado="falhou"] { font-weight: 700; text-decoration: underline; }
+/* Aba Testes: um cartão por duelo. */
+.duelos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; align-items: start; margin: 0; padding: 0; list-style: none; }
+.testes .duelo { margin: 0; }
+.duelo > header { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.duelo > header > .selo { flex: none; }
+.testes .duelo .tabela-rolagem { margin: 0; }
+.testes .duelo table { min-width: 0; }
+.duelo .corpo { display: grid; gap: 12px; }
+.duelo .corpo > p { margin: 0; line-height: 1.5; }
+.duelo .duelo-resultado { font-size: 14px; font-weight: 600; }
+.duelo-pares { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; }
+.duelo-pares progress { flex: 1 0 100%; height: 6px; accent-color: rgb(var(--c-green)); }
+.duelo-pares small { flex-basis: 100%; }
+.duelo small, .duelo summary, .duelo-pares span { color: var(--texto-2); font-size: 12px; }
+.testes .duelo summary { width: fit-content; padding: 0; border: 0; cursor: pointer; }
+.testes .duelo details > * + * { margin: 10px 0 0; }
+.duelo details > small { display: block; }
 .teste-tabela { overflow-x: auto; }
 .teste-tabela table { border-collapse: collapse; }
-.testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 12px; text-align: right; text-transform: none; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums; }
+.testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 10px; text-align: right; text-transform: none; white-space: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
+.testes .teste-tabela td { white-space: nowrap; }
 .testes .teste-tabela th:first-child { text-align: left; }
 .teste-tabela thead th { color: var(--texto-2); }
-.testes .aviso pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -3052,54 +3052,42 @@ async function renderReviews() {
     linkTaskMentions(h("article", { class: "metrica-cartao markdown revisao-documento" }, markdown(review.documento))));
 }
 
-// Aba Testes (#915): os fluxos do hook rodados neste computador, com a última rodada, o histórico e os números por versão.
-const TEST_NUMBERS = [["hook_ms_mediano", "Hook, mediana (ms)"], ["hook_ms_maior", "Hook, maior (ms)"], ["tokens_por_mensagem", "Tokens por mensagem"],
-  ["registros_entregues", "Registros entregues"], ["etapas_puladas", "Etapas puladas"]];
+// Aba Testes: os duelos deste computador, ao vivo. Só leitura; quem roda, julga e faz a conta é o programa dos duelos.
+const DUEL_STATES = { rodando: ["Rodando", "blue"], parado: ["Parado", "yellow"], interrompido: ["Parou no meio", "yellow"], pronto: ["Não começou", "gray"],
+  "inválido": ["Não vale", "red"], terminado: ["Terminado", "green"] };
+const dollars = (value) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function testCode(code) {
-  return `${code.versao && code.versao !== "0.0.0" ? code.versao + " · " : ""}${code.revisao || "sem revisão"}${code.alterado ? " com alterações" : ""}`;
+function duelSpend(duel) {
+  const left = duel.pares - duel.prontos;
+  if (!left) return `Gasto: ${dollars(duel.gasto)}${duel.concluido ? ` · ${when(duel.concluido)}` : ""}`;
+  return `Gasto até agora: ${dollars(duel.gasto)} · ${duel.falta_gastar == null ? "sem previsão para terminar ainda" : `faltam cerca de ${dollars(duel.falta_gastar)} para terminar`}`;
 }
 
-function testSummary(flows) {
-  const failed = flows.filter((flow) => flow.ultima?.resultado === "falhou").length, missing = flows.filter((flow) => !flow.ultima).length;
-  if (missing === flows.length) return "Nenhuma rodada ainda";
-  const state = failed ? `${failed} com falha` : missing ? `${flows.length - missing} passaram` : "Tudo passou na última rodada de cada fluxo";
-  return missing ? `${state} · ${missing} ainda não ${missing === 1 ? "rodou" : "rodaram"}` : state;
-}
-
-async function runTests(flows = []) {
-  try {
-    await chatRequest("/api/testes", { fluxos: flows });
-    announce("Testes iniciados. O quadro continua livre.");
-  } catch (error) {
-    announce("Os testes não começaram: " + error.message);
-  }
-  if (currentView() === "metricas") await render();
-}
-
-function testRow(flow, data) {
-  const last = flow.ultima, opened = app.testesAbertos = app.testesAbertos || new Set();
-  const waiting = data.rodando && data.fluxos_pedidos.includes(flow.id) && !data.prontos.includes(flow.id);
-  const failure = last?.falha;
-  return h("li", { class: "teste-linha" },
-    h("div", { class: "fila-linha" },
-      h("div", { class: "fila-nome" }, h("div", { class: "fila-titulo" }, h("span", {}, flow.nome)),
-        h("small", {}, last ? `${when(last.quando)} · ${last.duracao_s.toLocaleString("pt-BR")} s · código ${testCode(last.codigo)}` : "Ainda não rodou neste computador")),
-      flow.passou_a_falhar ? pill(`Passou a falhar em ${when(flow.falha_desde)}`, "orange", { icon: "alerta" }) : null,
-      waiting ? pill("Rodando", "blue") : last ? pill(last.resultado === "passou" ? "Passou" : "Falhou", last.resultado === "passou" ? "green" : "red") : null,
-      flow.rodavel ? h("button", { type: "button", class: "botao", disabled: data.rodando, "aria-label": `Rodar: ${flow.nome}`,
-        onclick: () => runTests([flow.id]) }, "Rodar") : null),
-    failure ? h("dl", { class: "teste-falha" }, [["Passo", failure.passo], ["Esperado", failure.esperado], ["Recebido", failure.recebido]]
-      .map(([name, value]) => [h("dt", {}, name), h("dd", {}, value)])) : null,
-    (last?.defeitos || []).map((text) => h("p", { class: "teste-defeito" }, "Defeito conhecido: " + text)),
-    last ? h("details", { open: opened.has(flow.id), ontoggle: (event) => { if (event.target.open) opened.add(flow.id); else opened.delete(flow.id); } },
-      h("summary", {}, "Histórico e números por versão"),
-      h("ol", { class: "teste-historico" }, flow.historico.slice().reverse().map((run) => h("li", {},
-        h("span", { "data-resultado": run.resultado }, run.resultado === "passou" ? "Passou" : "Falhou"), ` ${when(run.quando)} · ${testCode(run.codigo)}`))),
-      flow.versoes.length ? h("div", { class: "teste-tabela" }, h("table", {},
-        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Código"), TEST_NUMBERS.map(([, name]) => h("th", { scope: "col" }, name)))),
-        h("tbody", {}, flow.versoes.slice().reverse().map((item) => h("tr", {}, h("th", { scope: "row" }, testCode(item.codigo)),
-          TEST_NUMBERS.map(([key]) => h("td", {}, item.indicadores[key] == null ? "—" : item.indicadores[key].toLocaleString("pt-BR")))))))) : null) : null);
+function duelCard(duel) {
+  const [label, color] = DUEL_STATES[duel.situacao], left = duel.pares - duel.prontos, opened = app.duelosAbertos = app.duelosAbertos || new Set();
+  const row = (name, value) => h("tr", {}, h("th", { scope: "row" }, name), duel.lados.map((side) => h("td", {}, value(side))));
+  const measured = duel.lados.some((side) => side.custo != null), sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
+  return h("li", { class: "caixa duelo", "data-situacao": duel.situacao },
+    h("header", {}, h("h3", {}, duel.nome), pill(label, color)),
+    h("div", { class: "corpo" },
+      duel.resultado ? h("p", { class: "duelo-resultado" }, duel.resultado) : null,
+      duel.motivo ? h("p", {}, sentence(duel.motivo)) : null,
+      left || !duel.resultado ? h("div", { class: "duelo-pares" },
+        h("progress", { max: duel.pares || 1, value: duel.prontos, "aria-label": `Pares prontos: ${duel.prontos} de ${duel.pares}` }),
+        h("strong", {}, `${duel.prontos} de ${duel.pares} pares prontos`), left ? h("span", {}, left === 1 ? "falta 1" : `faltam ${left}`) : null,
+        duel.prontos ? h("small", {}, "Aprovadas: " + duel.lados.map((side) => `${side.nome} ${side.aprovadas} de ${side.julgadas}`).join(" · ")) : null) : null,
+      h("small", {}, duelSpend(duel)),
+      h("details", { open: opened.has(duel.id), ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
+        h("summary", {}, "Ver os números"),
+        h("p", {}, duel.pergunta),
+        h("div", { class: "teste-tabela" }, h("table", {},
+          h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
+          h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
+            measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
+            measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
+        [...duel.porque, duel.aviso].filter(Boolean).map((text) => h("p", {}, sentence(text))),
+        h("small", {}, [`${duel.pares} pares`, duel.concluido ? `terminou em ${when(duel.concluido)}` : null, duel.atual ? `agora: tarefa ${duel.atual.tarefa}, rodada ${duel.atual.rodada}` : null,
+          `nome no programa: ${duel.id}`].filter(Boolean).join(" · ")))));
 }
 
 async function renderTests() {
@@ -3110,17 +3098,14 @@ async function renderTests() {
   } catch (error) {
     return emptyState("Testes indisponíveis", error.message);
   }
-  if (!data.disponivel) return emptyState("Os testes não estão neste computador", "Eles vêm do repositório do YABook. Atualize o clone ou informe a pasta em `tasks.testes` na configuração.");
-  const failed = data.fluxos.filter((flow) => flow.ultima?.resultado === "falhou").length;
-  return h("section", { class: "fila testes", "aria-label": "Testes dos fluxos" },
-    h("div", { class: "fila-topo" },
-      h("div", { class: "fila-estado" },
-        h("strong", {}, data.rodando ? `Rodando: ${data.prontos.filter((id) => data.fluxos_pedidos.includes(id)).length} de ${data.fluxos_pedidos.length} prontos`
-          : failed ? [icon("alerta"), testSummary(data.fluxos)] : testSummary(data.fluxos)),
-        h("small", {}, "Roda com dados falsos, sem gastar tokens e sem tocar no seu quadro. Todos levam alguns minutos.")),
-      h("button", { type: "button", class: "botao primario", disabled: data.rodando, onclick: () => runTests() }, data.rodando ? "Rodando…" : "Rodar todos")),
-    data.erro ? h("div", { class: "aviso erro", role: "alert" }, "A última rodada parou antes do fim:", h("pre", {}, data.erro)) : null,
-    h("section", { class: "caixa" }, h("ul", {}, data.fluxos.map((flow) => testRow(flow, data)))));
+  if (!data.duelos.length && !data.ilegiveis?.length) return emptyState("Nenhum duelo neste computador", "Quando um duelo for preparado, ele aparece aqui.");
+  const running = data.duelos.find((duel) => duel.situacao === "rodando");
+  return h("section", { class: "fila testes", "aria-label": "Duelos" },
+    h("div", { class: "fila-topo" }, h("div", { class: "fila-estado" },
+      h("strong", {}, running ? `Rodando agora: ${running.nome}` : "Nenhum duelo rodando agora"),
+      h("small", {}, "Dois jeitos de trabalhar fazem as mesmas tarefas, e um juiz confere cada entrega."))),
+    data.ilegiveis.length ? h("p", { class: "aviso", role: "status" }, "Não foi possível ler: " + data.ilegiveis.join(", ")) : null,
+    h("ul", { class: "duelos" }, data.duelos.map(duelCard)));
 }
 
 // Caixa de decisões: o que espera pela pessoa em todos os chats, nos cards e na fila. "Já resolvi" vale neste navegador.
@@ -4345,7 +4330,7 @@ const VIEWS = {
   },
   metricas: {
     titulo: "Análises",
-    descricao: "Métricas dos resumos diários de cada máquina, as revisões do YABook (plan retro) e os testes dos fluxos.",
+    descricao: "Métricas dos resumos diários de cada máquina, as revisões do YABook (plan retro) e os duelos entre jeitos de trabalhar.",
     icone: "grafico",
     async render() {
       if (pref("analises.aba", "metricas") === "revisoes") return renderReviews();

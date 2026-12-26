@@ -1,0 +1,126 @@
+"""Aba Testes do Tasks: situação, pares, gasto e resultado dos duelos, com um programa falso; nada é gravado na pasta deles."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from tasks_runtime import duels
+
+# Devolve o placar guardado e conta as chamadas fora da pasta dos duelos.
+PROGRAM = '''import json, os, pathlib, sys
+assert os.environ["DUELO_MEDIR"] == "0" and sys.argv[1] == "placar" and sys.argv[3] == "--json"
+calls = pathlib.Path("..") / "chamadas"
+calls.write_text((calls.read_text() if calls.exists() else "") + "x")
+print(json.dumps({sys.argv[2]: [json.loads(pathlib.Path("placar.json").read_text(encoding="utf-8"))]}))
+'''
+
+
+def score(verdict, cost, why, base=(2, 2), other=(2, 2)):
+    side = lambda pair: dict(entregas=pair[1], julgadas=pair[1], aprovadas=pair[0])
+    return dict(base="A", des="B", veredito=verdict, porque=why, aviso=None, lados=dict(A=side(base), B=side(other)),
+                medidas=dict(equivalente_usd=dict(dif=cost, de=1.0, para=1.0 + cost), api_seg=dict(dif=0, de=50, para=40)))
+
+
+class DuelsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "duelo"
+        (self.root / "jeitos").mkdir(parents=True)
+        (self.root / "duelo.py").write_text(PROGRAM, encoding="utf-8")
+        self.write("jeitos/jeitos.json", dict(A=dict(nome="Atual"), B=dict(nome="Novo")))
+        self.write("placar.json", score("perdeu", 0.14, ["custo ou tempo do modelo maior, com a faixa inteira acima de zero"]))
+        self.cfg = dict(duelos=str(self.root))
+        duels._scores.clear()
+
+    def write(self, name, value):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value), encoding="utf-8")
+
+    def duel(self, name, pairs=2, done=(), **data):
+        """`done`: entregas prontas, como "1A"; "1A?" ainda sem juiz e "1A-" reprovada."""
+        groups = [dict(tarefa="p/%d" % n, rodada=1, ordem=["B", "A"]) for n in range(1, pairs + 1)]
+        self.write("duelos/%s/duelo.json" % name, dict(dict(nome=name, criado="2026-12-01T10:00:00-03:00", jeitos=["A", "B"], rodadas=1, grupos=groups,
+                   tarefas=[group["tarefa"] for group in groups], contrato={"juiz " + group["tarefa"]: "x" for group in groups}), **data))
+        for item in done:
+            result = dict(equivalente_usd=0.5) if item.endswith("?") else dict(equivalente_usd=0.5, julgado="x", passou=not item.endswith("-"))
+            self.write("duelos/%s/resultados/p_%s-%s-r1.json" % (name, item[0], item[1]), result)
+
+    def only(self):
+        found = duels.overview(self.cfg)
+        self.assertEqual(found["ilegiveis"], [])
+        self.assertEqual(len(found["duelos"]), 1)
+        return found["duelos"][0]
+
+    def test_finished_duel_says_the_result_in_one_sentence(self):
+        self.duel("um", done=("1A", "1B", "2A", "2B"), concluido="2026-12-02T10:00:00-03:00")
+        item = self.only()
+        self.assertEqual((item["situacao"], item["nome"], item["prontos"], item["pares"], item["gasto"], item["falta_gastar"]),
+                         ("terminado", "Novo contra Atual", 2, 2, 2.0, None))
+        self.assertEqual(item["resultado"], "Novo perdeu para Atual: custou 14% a mais e aprovou 2 de 2 entregas, contra 2 de 2.")
+        self.assertEqual(item["porque"], ["custou mais ou demorou mais, e a diferença não parece sorte"])
+        self.write("placar.json", score("inconclusivo", -0.15, ["o desafiante aprovou menos entregas"], (2, 2), (1, 2)))
+        duels._scores.clear()
+        item = self.only()
+        self.assertEqual(item["resultado"], "Ainda não dá para dizer qual é melhor: Novo custou 15% a menos e aprovou 1 de 2 entregas, contra 2 de 2.")
+        self.assertEqual(item["porque"], ["Novo aprovou menos entregas"])
+
+    @unittest.skipUnless(os.name == "nt", "a trava do programa dos duelos é do Windows")
+    def test_running_duel_follows_the_program(self):
+        import msvcrt
+        self.duel("velho", done=("1A", "1B", "2A", "2B"), concluido="2026-12-02T10:00:00-03:00")
+        self.duel("um", pairs=3, done=("1A", "1B-", "2B?"))
+        with open(self.root / "trava", "a+b") as lock:
+            lock.seek(0)
+            before = duels.signature(self.cfg)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            item = duels.overview(self.cfg)["duelos"][0]  # quem roda vem primeiro
+            started = duels.signature(self.cfg)
+            self.write("duelos/um/resultados/p_2-A-r1.json", dict(equivalente_usd=0.5))
+            grown = duels.signature(self.cfg)
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        self.assertEqual((item["id"], item["situacao"], item["prontos"], item["pares"], item["atual"]), ("um", "rodando", 1, 3, dict(tarefa="p/2", rodada=1)))
+        self.assertEqual((item["gasto"], item["falta_gastar"], item["resultado"]), (1.5, 1.5, None))
+        self.assertEqual([(side["nome"], side["aprovadas"], side["julgadas"]) for side in item["lados"]], [("Atual", 1, 1), ("Novo", 0, 1)])
+        self.assertNotEqual(before, started)
+        self.assertNotEqual(started, grown)
+
+    def test_stopped_interrupted_invalid_and_new_duels(self):
+        self.duel("um", done=("1A",))
+        self.assertEqual((self.only()["situacao"], self.only()["falta_gastar"]), ("interrompido", None))  # um lado ainda sem custo conhecido
+        (self.root / "registro.log").write_text("25/12 10:00:00 para aqui: limite da semana em 95% | para seguir: retomar um\n", encoding="utf-8")
+        self.assertEqual((self.only()["situacao"], self.only()["motivo"]), ("parado", "limite da semana em 95%, em 25/12 10:00"))
+        (self.root / "duelos/um/PARADO").write_text("", encoding="utf-8")
+        self.assertEqual(self.only()["motivo"], "parado a pedido")
+        self.duel("um", invalido="a tarefa mudou")
+        self.assertEqual((self.only()["situacao"], self.only()["motivo"], self.only()["resultado"]),
+                         ("inválido", "a tarefa mudou", "Este duelo não vale: algo mudou no meio."))
+        self.duel("dois")
+        self.assertEqual([item["situacao"] for item in duels.overview(self.cfg)["duelos"]], ["pronto", "inválido"])
+
+    def test_reading_writes_nothing_and_asks_the_score_once(self):
+        self.duel("um", done=("1A", "1B", "2A", "2B"), concluido="2026-12-02T10:00:00-03:00")
+        files = lambda: {path: (path.stat().st_mtime_ns, path.stat().st_size) for path in self.root.rglob("*") if path.is_file()}
+        before = files()
+        self.only()
+        self.only()
+        self.assertEqual(files(), before)
+        self.assertEqual((self.root.parent / "chamadas").read_text(), "x")
+
+    def test_missing_folder_and_unreadable_duel_do_not_break_the_screen(self):
+        self.assertEqual(duels.overview(dict(duelos=str(self.root / "nada"))), dict(disponivel=False, duelos=[]))
+        self.duel("um")
+        self.write("duelos/outro/duelo.json", dict(jeitos=["A", "B"], grupos=[dict(x=1)]))
+        found = duels.overview(self.cfg)
+        self.assertEqual(([item["id"] for item in found["duelos"]], found["ilegiveis"]), (["um"], ["outro"]))
+        self.write("duelos/um/duelo.json", dict(jeitos=["A", "B"], titulo="Nome próprio", pergunta="Vale a pena?"))
+        self.assertEqual((found := duels.overview(self.cfg)["duelos"][0])["nome"] + found["pergunta"], "Nome próprioVale a pena?")
+
+
+if __name__ == "__main__":
+    unittest.main()

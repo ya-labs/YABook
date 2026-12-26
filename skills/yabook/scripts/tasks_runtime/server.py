@@ -471,10 +471,10 @@ class Handler(BaseHTTPRequestHandler):
                 from . import decisions
                 return self._send(HTTPStatus.OK, decisions.overview(self.board.store, self.board.cfg))
             if url.path == "/api/testes":
-                if not self._valid_token():  # a falha pode citar pastas deste computador
+                if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                from . import flow_tests
-                return self._send(HTTPStatus.OK, flow_tests.overview(self.board.cfg))
+                from . import duels
+                return self._send(HTTPStatus.OK, duels.overview(self.board.cfg))
             if url.path.startswith("/api/retomar/"):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -574,14 +574,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        from . import flow_tests, work_queue, working
+        from . import duels, work_queue, working
         from .sync_worker import status
         last, last_ping = self.board.fingerprint(), time.monotonic()
         last_activity = rounds.signature(self.board.store)
         last_sync = None
         queue = work_queue.folder(self.board.cfg)
         last_queue = (work_queue.signature(queue), working.marks(self.board.cfg))
-        last_tests = flow_tests.signature(self.board.cfg)
+        last_tests = duels.signature(self.board.cfg)
         watch = getattr(self.server, "decisions", None)
         last_decisions = watch and watch.mark
         try:
@@ -599,7 +599,7 @@ class Handler(BaseHTTPRequestHandler):
                     last_queue = queue_state
                     self.wfile.write(b"event: fila\ndata: \n\n")
                     self.wfile.flush()
-                tests_state = flow_tests.signature(self.board.cfg)
+                tests_state = duels.signature(self.board.cfg)
                 if tests_state != last_tests:
                     last_tests = tests_state
                     self.wfile.write(b"event: testes\ndata: \n\n")
