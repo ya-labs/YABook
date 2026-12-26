@@ -88,7 +88,7 @@ class PriorityTest(unittest.TestCase):
         self.add("Aguardando", prioridade=1, aguardando="Infra")
         blocked = self.add("Bloqueada", prioridade=1)
         self.tasks.edit(blocked, dict(dependencias=[base]))
-        self.tasks.add("projeto", "Épico", projeto="5723", nivel="epico", prioridade=1)
+        self.tasks.add("projeto", "Épico", projeto="2468", nivel="epico", prioridade=1)
         self.add("Em andamento", prioridade=1, coluna="andamento")
         queue = self.tasks.queue(limit=4)
         self.assertEqual([t["titulo"] for t in queue["tarefas"]], ["Dois alterada", "Dois nova", "Dois com prazo", "Três"])
@@ -98,7 +98,7 @@ class PriorityTest(unittest.TestCase):
         self.assertEqual(self.cli("fila", "--limit", "1")[1]["tarefas"][0]["titulo"], "Bloqueada")
 
     def test_queue_splits_work_and_personal(self):
-        self.add("Da empresa", projeto="5723", pessoal=False)
+        self.add("Da empresa", projeto="2468", pessoal=False)
         self.add("Minha", pessoal=True)
         self.assertEqual([t["titulo"] for t in self.tasks.queue(recorte="pessoal")["tarefas"]], ["Minha"])
         self.assertEqual([t["titulo"] for t in self.tasks.queue(recorte="trabalho")["tarefas"]], ["Da empresa"])

@@ -1,5 +1,8 @@
 # Release do plugin YABook
 
+A branch principal do repositório é a `dev`: os PRs do dia a dia entram nela, e só a release vai para a `main`.
+As duas só recebem mudança por PR com as verificações verdes. Instalar e atualizar usam o branch `plugins`.
+
 Cada versão nova é publicada sozinha depois que o PR entra na `main` e a suíte completa passa. Vale só para este
 repositório; a extensão do VS Code tem versão própria e continua pelo
 `npm run vscode:release`.
@@ -12,7 +15,7 @@ repositório; a extensão do VS Code tem versão própria e continua pelo
    sem conflito de versão. O CI barra o PR que escreve outro número nesses manifestos.
    A extensão do VS Code continua como antes: o PR que altera o pacote dela sobe a versão em
    `apps/vscode/package.json`. Para conferir antes do push:
-   `python3 .github/scripts/versao_do_pacote.py --base origin/main`.
+   `python3 .github/scripts/versao_do_pacote.py --base origin/dev`.
 2. O merge dispara o workflow `Release do plugin`, que roda primeiro a suíte completa e os testes da
    extensão no commit integrado (`suite.yml`). Se algo falhar, nada é publicado, nenhum número é
    gasto e a versão anterior continua valendo. Cada merge tem a própria suíte; uma não cancela a outra.

@@ -81,12 +81,34 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(metrics.refresh(self.root, "casa", self.stats, today=DAY, force=True), [])
         self.assertEqual(path.read_text(encoding="utf-8"), before)
         self.assertEqual(len(before.splitlines()), 2)
-        self.write_stats(dict(ts="2026-12-11T12:00:00", event="UserPromptSubmit"))
+        self.write_stats(*[dict(ts="2026-12-11T12:00:00", event="UserPromptSubmit")] * 12)
         self.assertEqual(metrics.refresh(self.root, "casa", self.stats, today=DAY), [])  # dentro do intervalo
         self.assertEqual(metrics.refresh(self.root, "casa", self.stats, today=DAY, force=True), ["2026-12-11"])
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([row["dia"] for row in rows], ["2026-12-10", "2026-12-11"])
-        self.assertEqual(rows[1]["memoria"]["prompts"], 1)
+        self.assertEqual(rows[1]["memoria"]["prompts"], 12)
+
+    def test_day_that_left_the_hook_log_keeps_its_counts(self):
+        def day():
+            rows = metrics._lines(self.root / "metricas" / "2026-12-casa.jsonl")
+            return next(row for row in rows if row["dia"] == "2026-12-11")
+        metrics.refresh(self.root, "casa", self.stats, today=DAY, force=True)
+        full = day()
+        later = DAY + datetime.timedelta(days=1)
+        last = dict(ts="2026-12-11T10:01:00", event="UserPromptSubmit", sessao="s1")
+        for remaining in ([], [last]):  # o registro girou: o dia sumiu ou ficou pela metade
+            self.write_stats(*remaining, dict(ts="2026-12-12T08:00:00", event="SessionStart"))
+            (self.root / "horas").mkdir(exist_ok=True)
+            (self.root / "horas" / "2026-12-casa.jsonl").write_text(
+                json.dumps(dict(tipo="janela", data="2026-12-11", janela="09:00", minutos=30, tarefa="t1")) + "\n",
+                encoding="utf-8")
+            metrics.refresh(self.root, "casa", self.stats, today=later, force=True)
+            for group in ("hook", "contexto", "memoria"):
+                self.assertEqual(day()[group], full[group], (group, remaining))
+            self.assertEqual(day()["tarefas"]["minutos"], 30)  # o que não vem do registro continua atualizando
+        self.write_stats(*[last] * 20)
+        metrics.refresh(self.root, "casa", self.stats, today=later, force=True)
+        self.assertEqual(day()["hook"]["eventos"], {"UserPromptSubmit": 20})
 
     def test_read_joins_machines_and_filters_one(self):
         metrics.refresh(self.root, "casa", self.stats, today=DAY, force=True)

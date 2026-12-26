@@ -24,8 +24,9 @@ MARKETPLACE = "yabook-partes"
 BASE = "base"
 # Módulos por parte, relativos a CODE; pasta termina com barra. O resto do Tasks sem dono vai para a base, com aviso.
 PARTS = {
-    BASE: ("background.py", "chat_title.py", "repo_identity.py", "stdio_utf8.py", "yabook_estado.py", "yabook_tasks.py",
+    BASE: ("background.py", "chat_title.py", "notices.py", "repo_identity.py", "stdio_utf8.py", "yabook_estado.py", "yabook_tasks.py",
            "memory_runtime/__init__.py", "memory_runtime/file_lock.py", "memory_runtime/padroes.py",
+           "memory_runtime/secrets_filter.py",
            *("tasks_runtime/%s.py" % name for name in (
                "__init__", "accounts", "agents", "batch", "calibration", "capture", "choice", "commands", "conversations",
                "dependencies", "description", "epic_context", "estimate", "events", "flow", "fmt", "general_docs",

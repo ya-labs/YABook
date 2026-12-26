@@ -18,8 +18,7 @@ from pathlib import Path
 
 from background import launch
 from repo_identity import identity
-from . import agents, epic_context, events, rounds, tokens
-from .description import SESSION_RULE
+from . import agents, events, rounds, tokens
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, now
 try:
@@ -33,15 +32,12 @@ except ImportError:  # plugins separados: sem a parte do Tasks
 
 MAX_EVENTS = 3
 PENDING_DAYS = 7  # horas sem tarefa mais antigas deixam de ser oferecidas
+# #984: o detalhe de cada comando fica em references/task.md e no --help (SESSION_RULE e epic_context.GUIDANCE);
+# aqui só o que o agente precisa fazer sem ser perguntado.
 QUEUE_RULE = "O que começar: task fila. "  # sai do contexto com tarefa em andamento (#917)
-RULES = ("Use task start na tarefa escolhida; geral fica no épico. Pergunte só se ambíguo. "
-         "Retorno após conclusão: reabra em Em andamento; use Ajustes após confirmar retrabalho, conforme task.md. "
-         "Ao registrar decisão ou entrega com task edit --append, revise --proximo-passo. "
-         + QUEUE_RULE + "Use task ask com destinatário e task answer no retorno. Registre prazo, fase e --size da issue. "
-         "--aguardando só fora do papel validacao, até o retorno. "
-         "Conversa sem registro: task capture. Em automatic, grave sem pedir autorização. "
-         "Pendência que depende de arquivo, base ou ambiente de outra máquina vira task lembrete add --destino maquina:<nome> --origem agente. "
-         + SESSION_RULE + " " + epic_context.GUIDANCE)
+RULES = (QUEUE_RULE + "Manter o Tasks não pede do nem confirmação: em automatic, grave sem pedir autorização; "
+         "conversa sem registro vira task capture e pendência de outra máquina, task lembrete add --destino "
+         "maquina:<nome> --origem agente. Regras de cada comando: references/task.md e --help.")
 COMMIT_MESSAGE = "chore: registra atividade do YABook Tasks"
 _GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")
 
@@ -274,7 +270,7 @@ def _epic_to_return(store, state):
     roles = {column["id"]: column["papel"] for column in store.columns()}
     if roles.get(task["coluna"]) != "concluido":
         return None
-    index = tree.index_of(store.list())
+    index = tree.index_for(store, task["id"], state.get("epico_anterior"))
     previous = index.get(state.get("epico_anterior"))
     epics = [item for item in ([previous] if previous else []) + tree.chain(task, index)[1:]
              if item.get("nivel") == "epico" and roles.get(item.get("coluna")) not in ("concluido", "arquivado")]
@@ -312,7 +308,7 @@ def suggest(store, session):
     return None
 
 
-SESSION_LIMIT = 2500  # as regras fixas ocupam cerca de 1.100 caracteres
+SESSION_LIMIT = 1550  # regras fixas com cerca de 300 caracteres; o espaço dos itens é o mesmo de antes do #984
 MORE = " (+%d em task review)"
 MORE_RE = re.compile(r" \(\+(\d+) em task review\)$")
 CONTEXT_STATES = {"ausente": "ausente", "sem_data": "sem data", "desatualizado": "desatualizado",
@@ -403,7 +399,7 @@ def session_start(cfg, session, source="startup"):
     pulled = _start_sync(store, tasks_cfg)
     from .commands import DEFAULT_RECIPIENT, Tasks
     tasks = Tasks(store, tasks_cfg)
-    review = tasks.review()
+    review = tasks.review(duplicates=False)  # comparar os textos aos pares levava segundos, e o início não mostra o resultado
     lines = ["YABook Tasks:"]
     path = _session_file(store, session)
     with store.lock():
@@ -1081,6 +1077,8 @@ def stop(cfg, config_path=None, spawn=True):
     # Com fila, só o processo separado grava no Git: o host pode encerrar o hook no meio do
     # commit e deixar um `index.lock` órfão.
     queued = bool(spawn and tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False)
+    if queued:
+        return _queue_sync(store, cfg, config_path)
     with store.lock():
         if _git(store.root, "rev-parse", "--is-inside-work-tree").returncode:
             return dict(commit=None, push=False)
@@ -1091,24 +1089,45 @@ def stop(cfg, config_path=None, spawn=True):
                                 memory_root=cfg.get("memory_root"))
             except Exception:
                 pass
-        changed = bool(_git(store.root, "status", "--porcelain").stdout.strip())
-        if changed and not queued:
+        if _git(store.root, "status", "--porcelain").stdout.strip():
             _git(store.root, "add", "-A")
             if _git(store.root, "diff", "--cached", "--quiet").returncode:
                 result = _git(store.root, "commit", "-q", "-m", COMMIT_MESSAGE)
                 if not result.returncode:
                     commit = _git(store.root, "rev-parse", "--short", "HEAD").stdout.strip()
     ahead = _git(store.root, "rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
-    due = bool(commit or (queued and changed) or ahead not in ("", "0"))
+    due = bool(commit or ahead not in ("", "0"))
     if due and spawn:
         from .sync_worker import schedule
         due = schedule(cfg["tasks"], config_path)
-    mirrored = bool((commit or (queued and changed)) and spawn and (cfg.get("tasks") or {}).get("espelho", {}) is not False)
-    if mirrored:  # Status e Size no GitHub Project, sem o turno esperar a rede
-        script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"
-        command = [sys.executable, str(script)] + (["--config", str(config_path)] if config_path else []) + ["espelhar"]
-        launch(command, env=_GIT_ENV)
-    return dict(commit=commit, push=bool(due and spawn), espelho=mirrored)
+    return dict(commit=commit, push=bool(due and spawn), espelho=_mirror(cfg, config_path, commit and spawn))
+
+
+def _mirror(cfg, config_path, changed):
+    """Status e Size no GitHub Project, sem o turno esperar a rede."""
+    if not changed or (cfg.get("tasks") or {}).get("espelho", {}) is False:
+        return False
+    script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"
+    command = [sys.executable, str(script)] + (["--config", str(config_path)] if config_path else []) + ["espelhar"]
+    launch(command, env=_GIT_ENV)
+    return True
+
+
+def _queue_sync(store, cfg, config_path):
+    """Fim de resposta com fila: uma consulta ao Git, sem a trava dos cards. O resumo de métricas relê dias de
+    registro e fica com o processo da fila, que o envia no mesmo commit; no turno, ele parava todas as conversas."""
+    status = _git(store.root, "status", "--porcelain=v2", "--branch")
+    if status.returncode:
+        return dict(commit=None, push=False)
+    lines = status.stdout.splitlines()
+    changed = any(not line.startswith("# ") for line in lines)
+    ahead = any(line.startswith("# branch.ab +") and not line.startswith("# branch.ab +0 ") for line in lines)
+    from . import metrics
+    due = changed or ahead or bool(config_path and metrics.due(store.root))
+    if due:
+        from .sync_worker import schedule
+        due = schedule(cfg["tasks"], config_path)
+    return dict(commit=None, push=due, espelho=_mirror(cfg, config_path, changed))
 
 
 def sync_notice(cfg):

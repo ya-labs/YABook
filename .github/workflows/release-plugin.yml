@@ -11,6 +11,9 @@ permissions:
 jobs:
   suite:
     uses: ./.github/workflows/suite.yml
+    permissions:
+      contents: read
+      actions: read  # a suíte chamada não recebe mais do que o chamador dá
 
   # Só roda com a suíte verde neste mesmo commit; sem isso, a versão anterior continua publicada (#916).
   publicar:

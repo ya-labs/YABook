@@ -7,6 +7,7 @@ as métricas das outras. Só contagens: nunca texto de prompt, de resposta ou co
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -204,6 +205,25 @@ def _file(root, machine, day):
     return Path(root) / "metricas" / f"{day[:7]}-{events._machine(machine)}.jsonl"
 
 
+def _keep_counted(previous, summary):
+    """O registro do hook guarda cerca de um dia: refeito depois disso, um dia já contado volta menor ou zerado.
+
+    Vale o dia com mais eventos do hook, junto com tudo o que sai do mesmo registro. Limite: se o registro gira no meio
+    de um dia cheio, o que vier depois só entra quando passar do total já guardado."""
+    size = lambda item: sum((((item or {}).get("hook") or {}).get("eventos") or {}).values())
+    if size(previous) <= size(summary):
+        return
+    summary["hook"] = previous["hook"]
+    if "contexto" in previous:
+        summary["contexto"] = previous["contexto"]
+    counted = {key: value for key, value in (previous.get("memoria") or {}).items()
+               if key == "qualidade" or not isinstance(value, dict) and key != "propostas_antigas"}
+    summary["memoria"] = {**(summary.get("memoria") or {}), **counted}
+    share = (previous.get("tokens") or {}).get("contexto_injetado_pct")
+    if share is not None and summary.get("tokens"):
+        summary["tokens"]["contexto_injetado_pct"] = share
+
+
 def write(root, summary):
     """Substitui a linha do dia no arquivo do mês; gravar de novo o mesmo dia não duplica nada."""
     path = _file(root, summary["maquina"], summary["dia"])
@@ -211,6 +231,7 @@ def write(root, summary):
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     rows = {item["dia"]: item for item in _parse(text) if item.get("dia")}
     previous = rows.get(summary["dia"])
+    _keep_counted(previous, summary)
     if previous and summary.get("tarefas", {}).get("epicos_contexto") is None \
             and (previous.get("tarefas") or {}).get("epicos_contexto") is not None:
         summary["tarefas"]["epicos_contexto"] = previous["tarefas"]["epicos_contexto"]
@@ -229,28 +250,35 @@ def write(root, summary):
     return True
 
 
-def refresh(root, machine, stats_file, *, today=None, days=BACKFILL_DAYS, force=False, memory_root=None):
-    """Atualiza hoje e os dias recentes; no máximo uma vez a cada THROTTLE_SECONDS, salvo `force`."""
+def due(root):
+    """Passou o intervalo mínimo desde o último resumo."""
+    try:
+        marker = json.loads((Path(root) / "local" / "metricas.json").read_text(encoding="utf-8"))
+        return time.time() - marker.get("em", 0) >= THROTTLE_SECONDS
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def refresh(root, machine, stats_file, *, today=None, days=BACKFILL_DAYS, force=False, memory_root=None, lock=None):
+    """Atualiza hoje e os dias recentes; no máximo uma vez a cada THROTTLE_SECONDS, salvo `force`.
+
+    `lock` abre a trava dos dados só na gravação: a conta demora, e as conversas não podem esperar por ela."""
     root = Path(root)
     marker = root / "local" / "metricas.json"
     now = time.time()
-    if not force:
-        try:
-            if now - json.loads(marker.read_text(encoding="utf-8")).get("em", 0) < THROTTLE_SECONDS:
-                return []
-        except (OSError, ValueError, AttributeError):
-            pass
+    if not force and not due(root):
+        return []
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(marker, json.dumps(dict(em=now, dias=[])) + "\n")  # antes da conta: falha repetida também espera o intervalo
     today = today or date.today()
     stats_file = Path(stats_file)
     stats = list(_lines(stats_file.with_suffix(".jsonl.1"))) + list(_lines(stats_file))
-    written = []
-    for offset in range(days, -1, -1):
-        day = (today - timedelta(days=offset)).isoformat()
-        summary = summarize(root, machine, day, stats, memory_root)
-        if summary["hook"]["eventos"] or summary["tarefas"]["eventos"] or summary["tarefas"]["minutos"]:
-            if write(root, summary):
-                written.append(day)
-    marker.parent.mkdir(parents=True, exist_ok=True)
+    summaries = [summarize(root, machine, (today - timedelta(days=offset)).isoformat(), stats, memory_root)
+                 for offset in range(days, -1, -1)]
+    with lock() if lock else contextlib.nullcontext():  # a sincronização troca o arquivo do mês durante o rebase
+        written = [summary["dia"] for summary in summaries
+                   if (summary["hook"]["eventos"] or summary["tarefas"]["eventos"] or summary["tarefas"]["minutos"])
+                   and write(root, summary)]
     atomic_write(marker, json.dumps(dict(em=now, dias=written)) + "\n")
     return written
 

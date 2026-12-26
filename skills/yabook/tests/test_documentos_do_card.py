@@ -91,7 +91,9 @@ class CardDocsTest(unittest.TestCase):
         (self.docs / "docs/plano.md").write_text("# Plano\n\nOutro chat escrevendo.\n", encoding="utf-8")
         files = {"Laudo.pdf": pdf("ola"), "Ata.docx": docx("Texto comum"), "Tela.png": PNG}
         for name, raw in files.items():
-            result = self.add(name, raw)
+            if name.endswith(".pdf"):  # o programa não lê link nem nota de PDF: a pessoa abre antes
+                self.assertIn("não conferido, abra o arquivo", self.add(name, raw).get("confirmar", ""))
+            result = self.add(name, raw, conferido=name.endswith(".pdf"))
             self.assertEqual((result["enviado"], result.get("aviso")), (True, None), name)
         self.assertEqual(result["documento"], "docs/arquivos/1-tela.png")
         self.assertEqual(self.git(self.docs, "status", "--porcelain").split(), ["M", "docs/plano.md"])  # o do outro chat ficou aberto
@@ -134,7 +136,7 @@ class CardDocsTest(unittest.TestCase):
         self.assertEqual(self.git(self.docs, "status", "--porcelain"), "")
         self.assertIn("1-tela.png", self.git(self.docs, "show", "@{upstream}:docs/arquivos/README.md"))
         index.write_text(index.read_text(encoding="utf-8") + "\nOutro chat escrevendo.\n", encoding="utf-8")
-        self.assertTrue(self.add("Laudo.pdf", pdf("ola"))["enviado"])
+        self.assertTrue(self.add("Laudo.pdf", pdf("ola"), conferido=True)["enviado"])
         self.assertEqual(self.git(self.docs, "status", "--porcelain").split(), ["M", "docs/arquivos/README.md"])
 
     def test_branch_without_upstream_is_not_shown_as_sent(self):
@@ -178,6 +180,15 @@ class CardDocsTest(unittest.TestCase):
         self.assertEqual(self.shown()["documentos"], [])
         self.assertEqual(self.git(self.docs, "status", "--porcelain"), "")
         self.assertTrue(self.add("nota.txt", b"senha: abacaxi", conferido=True)["enviado"])
+        self.assertIn("termo confidencial", self.add("Ata.docx", docx("Trocar o ambiente-interno")).get("confirmar", ""))
+
+    def test_local_commit_is_not_shown_as_sent(self):
+        doc_links.connect(self.tasks, self.docs, self.card, "docs/plano.md")
+        self.assertTrue(self.shown()["documentos"][0]["enviado"])
+        self.git(self.docs, "commit", "-qam", "docs: só aqui")
+        self.assertFalse(self.shown()["documentos"][0]["enviado"])
+        self.git(self.docs, "push", "-q")
+        self.assertTrue(self.shown()["documentos"][0]["enviado"])
 
     def test_old_attachments_and_machines_without_docs_keep_working(self):
         upload = dict(nome="antigo.md", local=False, base64=base64.b64encode(b"# Antigo").decode())

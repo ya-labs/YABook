@@ -26,6 +26,11 @@ class Base(unittest.TestCase):
                          YABOOK_QUEUE=str(self.home / "queue"))
         env.start(); self.addCleanup(env.stop)
         scaffold(self.home / "tasks")
+        self.docs = self.home / "YABook-docs-exemplo"
+        for name in ("entregas/plano.md", *("a/p%d.md" % n for n in range(5))):
+            (self.docs / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.docs / name).write_text("# Página\n", encoding="utf-8")
+        self.plan = dict(docs=str(self.docs))
         self.store = TaskStore(self.home / "tasks")
         self.tasks = Tasks(self.store, dict(machine="casa"))
         entries = patch.object(memory_links, "entries", return_value={"kn-a": {}, "kn-b": {}})
@@ -37,9 +42,9 @@ class Base(unittest.TestCase):
     def link(self, task, memory="kn-a", action="vincular", **options):
         memory_links.update(self.store, "base", task, memory, action, self.store.get(task)["revision"], **options)
 
-    def tarefa(self, *memories, delivered=(), budget=3500):
+    def tarefa(self, *memories, delivered=(), budget=3500, cfg=None):
         result = dict(knowledge=[dict(id=item, title=item) for item in memories])
-        memory_clue.attach(result, self.store, delivered, budget)
+        memory_clue.attach(result, self.store, delivered, budget, cfg or dict(plano=self.plan))
         return [item.get("tarefa") for item in result["knowledge"]]
 
 
@@ -82,7 +87,27 @@ class ClueTest(Base):
                                (URL.replace("plano.md", "a%C3%A7%C3%A3o.md?plain=1"), ["YABook-docs-exemplo/entregas/ação.md#2-prazo"]),
                                (page + "x", [])):
             with self.subTest(text):
-                self.assertEqual(memory_clue.documents({}, text), expected)
+                self.assertEqual(["/".join(item) for item in memory_clue.pages({}, text)], expected)
+
+    def test_linked_documents_are_included_once(self):
+        linked = [dict(pagina="entregas/plano.md", secao="2-prazo"), dict(pagina="a/p1.md", secao="inicio")]
+        self.link(self.card(descricao="Segue %s." % URL, documentos=linked))
+        self.assertEqual(self.tarefa("kn-a"), ["@1 Entrega de exemplo · documentos: YABook-docs-exemplo/a/p1.md#inicio, " + PAGE])
+
+    def test_page_that_is_gone_is_not_delivered(self):
+        self.link(self.card(descricao=URL + " YABook-docs-exemplo/a/p0.md", documentos=[dict(pagina="a/p1.md")]))
+        self.tarefa("kn-a")
+        for name in ("entregas/plano.md", "a/p1.md"):  # some depois de o índice da pista estar pronto
+            (self.docs / name).unlink()
+        self.assertEqual(self.tarefa("kn-a"), ["@1 Entrega de exemplo · documentos: YABook-docs-exemplo/a/p0.md"])
+
+    def test_page_that_cannot_be_checked_is_not_affirmed(self):
+        self.link(self.card(descricao="YABook-docs-outro/a/p0.md", documentos=[dict(pagina="a/p1.md")]))
+        self.assertEqual(self.tarefa("kn-a"), ["@1 Entrega de exemplo · documentos: YABook-docs-exemplo/a/p1.md, "
+                                               "YABook-docs-outro/a/p0.md (não conferido)"])
+        away = dict(plano=dict(docs=str(self.home / "nada")))
+        self.assertEqual(self.tarefa("kn-a", cfg=away), ["@1 Entrega de exemplo · documentos: a/p1.md (não conferido), "
+                                                         "YABook-docs-outro/a/p0.md (não conferido)"])
 
     def test_extra_documents_become_a_count(self):
         text = " ".join("YABook-docs-exemplo/a/p%d.md" % n for n in range(5))
@@ -131,7 +156,7 @@ class HookTest(Base):
         self.link(self.task)
 
     def config(self, **extra):
-        hook.write_json(hook.config_path(), dict(memory_root=self.tmp.name, **extra))
+        hook.write_json(hook.config_path(), dict(memory_root=self.tmp.name, plano=self.plan, **extra))
 
     def prompt(self):
         found = dict(knowledge=[dict(id="kn-a", revision=1, title="Prazo da entrega", content="c")], topics=[],

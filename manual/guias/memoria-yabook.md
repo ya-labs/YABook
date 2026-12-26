@@ -467,7 +467,7 @@ mesma base. Init não é necessário a cada sessão.
 
 Imagine investigar “checklist não está chegando para o supervisor”. A busca
 deve recuperar conhecimento do app, da sincronização e da operação relacionada.
-Se uma memória aponta para `lnws-pv200c2`, isso direciona a leitura; não prova,
+Se uma memória aponta para `exemplo-tela01`, isso direciona a leitura; não prova,
 sozinho, a causa do incidente. Esse nome vem do exemplo de desenho da solução
 e não foi confirmado por este guia como responsável por um fluxo real.
 
@@ -1378,3 +1378,8 @@ do título, que pode errar).
   assuntos só aparecem quando nenhum registro casa. `memory_limit` e
   `memory_floor`, na configuração, mudam o limite e a nota mínima; `memory_limit`
   `0` entrega tudo o que couber. O `eval` usa o mesmo limite; `--limite` testa outro.
+- `memory_focus: true`, na configuração, ajuda a busca a achar o registro certo; vem
+  desligado. Ela ignora o texto fixo da chamada de voz e as palavras de ligação
+  ("cada", "tipo"), se sobrarem quatro termos ou mais. Não promete menos memória
+  à toa: no estudo, essa queda só apareceu numa conversa longa de coordenação, e
+  nas outras quase nada mudou. O `eval` não mede esta opção.

@@ -106,10 +106,7 @@ Com issue existente ou criada, `dev` aciona sem pedir `do branch` separado:
 Use branch `numero-descricao-curta`. Não misture issues na mesma branch.
 Em pacote, documente commits e use merge commit no PR. Em dupla, mesma branch
 por turnos; consulte `artefatos/issue-package.md` quando faltar coordenação.
-Ao criar a branch, aplique `github/branches.md`: use
-`createLinkedBranch`, confirme o nome em `issue.linkedBranches` e só então
-prepare o tracking local. Se o vínculo nativo não estiver disponível, informe o
-fallback manual sem apresentar a branch apenas publicada como vinculada.
+Crie a branch com `gh issue develop` ([branches](github/branches.md)).
 
 ## Limites
 

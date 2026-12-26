@@ -38,8 +38,8 @@ class EditingTest(unittest.TestCase):
         self.cfg = dict(machine="trabalho", confidential=str(self.confidential))
         self.store = TaskStore(self.root, str(self.terms))
         tasks = Tasks(self.store, self.cfg)
-        tasks.add("projeto", "Melhorias", projeto="5723", nivel="epico")
-        tasks.add("issue", "Agenda", issue=["org/app#12"], pai="projeto-5723")
+        tasks.add("projeto", "Melhorias", projeto="2468", nivel="epico")
+        tasks.add("issue", "Agenda", issue=["org/app#12"], pai="projeto-2468")
         tasks.add("tarefa", "Revisar layout")
 
     def tearDown(self):
@@ -124,7 +124,7 @@ class EditingTest(unittest.TestCase):
         self.assertEqual(set(result["eventos"]), set(pending))
         # Agenda em andamento leva o épico pai junto (#339): mais um mover e o registro no épico.
         self.assertEqual(sorted(pending.values()), ["editar", "editar", "editar", "mover", "mover", "reordenar"])
-        self.assertEqual(self.store.get("projeto-5723")["data"]["coluna"], "andamento")
+        self.assertEqual(self.store.get("projeto-2468")["data"]["coluna"], "andamento")
         self.assertIn("Backlog → Em andamento", result["resumo"])
         self.assertIn("task review", result["resumo"])
         # Desmarcar volta ao cálculo
@@ -189,7 +189,7 @@ class EditingTest(unittest.TestCase):
 
     def test_tree_violation_is_refused_before_writing(self):
         body = dict(tarefas=[dict(id="tarefa-revisar-layout", revision=self.rev("tarefa-revisar-layout"), campos=dict(coluna="testes")),
-                             dict(id="projeto-5723", revision=self.rev("projeto-5723"), campos=dict(nivel="historia"))])
+                             dict(id="projeto-2468", revision=self.rev("projeto-2468"), campos=dict(nivel="historia"))])
         with self.assertRaises(ValueError):
             editing.save(self.store, self.cfg, body)
         self.assertEqual(self.store.get("tarefa-revisar-layout")["data"]["coluna"], "backlog")

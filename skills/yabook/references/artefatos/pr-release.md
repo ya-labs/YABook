@@ -44,8 +44,8 @@ atualizar, validar ou integrar, carregue `github/pr-release.md`,
 Em `do pr`, valide título, corpo, vínculo com a issue e o mínimo do corpo antes de
 criar ou atualizar o Pull Request.
 
-No squash merge, defina o assunto do commit como `Título do PR (#PR)`.
-Inclua no corpo do commit o histórico da branch contra a base.
+No squash merge, rode `scripts/yabook_squash.py gh pr merge <n> --squash [--auto]`:
+ele põe `Título do PR (#PR)` no assunto e o histórico da branch no corpo.
 
 Merge pedido antes de o CI terminar ("PR e auto-merge", "merge quando passar")
 usa `gh pr merge <n> --auto` com o mesmo método, assunto e corpo, se o

@@ -13,12 +13,12 @@ class SearchTest(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.v=Vault(Path(self.tmp.name)/"vault");self.v.bootstrap("demo")
         a=dict(verdict="add",reason="Útil",utility="Investigar",application="Investigar",evidence_status="Hipótese")
-        records=[dict(id="R1",title="Checklist supervisor",scope=["Org","App"],content="lnws-pv200c2 recebe checklist",application="Investigar recebimento",state="hypothesis"),
+        records=[dict(id="R1",title="Checklist supervisor",scope=["Org","App"],content="exemplo-tela01 recebe checklist",application="Investigar recebimento",state="hypothesis"),
                  dict(id="R2",title="Checklist pessoal",scope=["Pessoa"],content="checklist pessoal",application="Organização pessoal",state="hypothesis")]
         p=self.v.prepare([dict(collection="records",id=r['id'],value=r) for r in records],a,"test");self.v.apply(p['id'],p['approval_hash'])
 
     def test_exact_name_and_scope(self):
-        result=search(self.v,"lnws-pv200c2",[["Org"]])
+        result=search(self.v,"exemplo-tela01",[["Org"]])
         self.assertEqual(result['results'][0]['id'],"R1")
         self.assertNotIn("R2",[e['id'] for e in result['results']])
 

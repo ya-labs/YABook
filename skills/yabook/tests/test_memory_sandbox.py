@@ -122,6 +122,41 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual([r["status"] for r in apply_queue(config)], ["memory_updated"])
         self.assertEqual(list((self.root / "queue").glob("*.json")), [])
 
+    def test_batch_survives_a_failure_of_the_moment(self):
+        from memory_runtime.queue import apply_queue, enqueue
+        vault, config, payload = self.read_only_setup()
+        enqueue(vault.root, payload, "test", config, self.root)
+        for error in (ValueError("Base mudou durante a curadoria; reavaliar aprendizado"), PermissionError("em uso")):
+            with patch("memory_runtime.learning.learn", side_effect=error):
+                self.assertEqual(apply_queue(config), [])
+            self.assertEqual(len(list((self.root / "queue").glob("*.json"))), 1)
+        self.assertEqual([r["status"] for r in apply_queue(config)], ["memory_updated"])
+
+    def test_batch_that_can_never_be_read_warns_once_and_does_not_hold_the_others(self):
+        from memory_runtime import queue
+        vault, config, payload = self.read_only_setup()
+        stuck = queue.enqueue(vault.root, payload, "test", config, self.root)
+        real = Path.read_text
+
+        def read(path, *args, **options):
+            if path == stuck:
+                raise PermissionError("em uso")
+            return real(path, *args, **options)
+        with patch.object(Path, "read_text", read):
+            other = queue.enqueue(vault.root, payload, "test", config, self.root)
+            self.assertGreater(other.name, stuck.name)
+            self.assertEqual([r["status"] for r in queue.apply_queue(config)], ["memory_updated"])
+            for _ in range(queue.TRIES + 2):
+                queue.apply_queue(config)
+        self.assertEqual(len(queue.pending_notices()), 1)
+        self.assertTrue(stuck.exists())
+
+    def test_base_changed_while_applying_leaves_no_proposal_behind(self):
+        vault, config, payload = self.read_only_setup()
+        with patch.object(type(vault), "apply", side_effect=ValueError("Base mudou; reavaliar proposta")), self.assertRaises(ValueError):
+            learn(vault, payload, "test", config, self.root)
+        self.assertEqual(list((vault.local / "proposals").glob("*.json")), [])
+
     def test_hook_never_sees_half_written_batch(self):
         from memory_runtime import queue
         vault, config, payload = self.read_only_setup()

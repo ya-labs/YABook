@@ -24,8 +24,8 @@ from pathlib import Path
 
 from memory_runtime.file_lock import file_lock
 
-from . import accounts, agents, delivery, front_queue, fronts, work_queue
-from .merge_check import checks as _checks
+from . import accounts, agents, delivery, front_queue, fronts, processes, work_queue
+from .merge_check import checks as _checks, latest
 from .precommit_hook import find_terms
 from .store import atomic_write, now, slug
 
@@ -36,8 +36,9 @@ TRIES = 3  # sessões seguidas sem devolver o card, ou com erro
 CHECKS_START, CHECKS_WAIT = 120, 2 * 3600  # os testes do GitHub demoram a aparecer no PR; depois disso, desiste
 GH = ["gh"]
 PAUSED, LATE = "a fila está pausada", "fora do horário"
-FORBIDDEN = ["Bash(%s%s:*)" % (prefix, command) for prefix in ("", "rtk ") for command in (
-    "git push", "gh pr create", "gh pr merge", "gh issue create", "gh issue edit", "gh issue close", "gh release",
+# No Windows, o agente também pode ter a ferramenta PowerShell.
+FORBIDDEN = ["%s(%s%s:*)" % (tool, prefix, command) for tool in ("Bash", "PowerShell") for prefix in ("", "rtk ") for command in (
+    "git push", "gh api", "gh pr create", "gh pr merge", "gh issue create", "gh issue edit", "gh issue close", "gh release",
     "git clean", "git worktree remove")]
 _KEEP = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
 _SPAN = re.compile(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)")
@@ -135,8 +136,8 @@ def _write(path, value):
 def _run(command, cwd, *, text=None, timeout=120):
     """Programa que fala com a rede: tem prazo e nunca para pedindo senha."""
     try:
-        result = subprocess.run(command, cwd=cwd, input=text or "", capture_output=True, encoding="utf-8", errors="replace",
-                                timeout=timeout, creationflags=_NO_WINDOW, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        result = processes.run(command, cwd=cwd, text=text, timeout=timeout, creationflags=_NO_WINDOW,
+                               env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ValueError("%s não respondeu: %s" % (Path(command[0]).name, type(error).__name__)) from None
     if result.returncode:
@@ -596,7 +597,7 @@ class Runner:
             return merged
         if view["state"] == "CLOSED":
             raise _GiveUp("o PR foi fechado sem merge")
-        verdict = _checks(view.get("statusCheckRollup") or [])
+        verdict = _checks(latest(view.get("statusCheckRollup")))
         age = time.time() - item["desde"]
         if verdict == "falhou":
             raise _GiveUp("um teste do GitHub falhou no PR")
@@ -646,7 +647,7 @@ def run(tasks, name, *, command, continuous=False, assume=None, changed=None):
         while True:
             try:
                 result = runner.turn()
-            except (OSError, ValueError) as error:  # Git, disco ou rede: a noite não acaba por uma falha que passa
+            except (OSError, ValueError, KeyError) as error:  # Git, disco, rede ou frente retirada em outro PC: a noite não acaba nisso
                 if not continuous:
                     raise
                 runner.say("erro: " + " ".join(str(error).split()))

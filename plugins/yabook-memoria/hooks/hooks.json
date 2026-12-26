@@ -1,6 +1,6 @@
 {
   "hooks": {
-    "SessionStart": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/memoria/scripts/memoria_hook.py\"", "timeout": 10}]}],
+    "SessionStart": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/memoria/scripts/memoria_hook.py\"", "timeout": 60}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/memoria/scripts/memoria_hook.py\"", "timeout": 10}]}],
     "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/memoria/scripts/memoria_hook.py\"", "timeout": 10}]}]
   }
