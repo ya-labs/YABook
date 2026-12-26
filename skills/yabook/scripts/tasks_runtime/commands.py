@@ -949,6 +949,11 @@ def _fix_numbers(store, git, confidential=None):
     return changed
 
 
+STOPPED = ("Há uma integração Git em andamento no Tasks, e nada foi desfeito. Primeiro, guarde uma cópia da pasta do Tasks em outro lugar. "
+           "Depois, termine com `git rebase --continue`; `git rebase --abort` também encerra, mas apaga o que foi gravado depois da parada. "
+           "Se for uma junção, os comandos são os de `git merge`")
+
+
 def _git_paths(root, git, *names):
     found = git("rev-parse", *(part for name in names for part in ("--git-path", name))).stdout.splitlines()
     return [Path(root) / path for path in found]
@@ -957,7 +962,7 @@ def _git_paths(root, git, *names):
 def _check_idle(root, git):
     if any(path.exists() for path in _git_paths(root, git, "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD",
                                                 "REVERT_HEAD")):
-        raise SyncConflict("Há uma integração Git em andamento no Tasks")
+        raise SyncConflict(STOPPED)
 
 
 def _own_rebase(root, git, mark):
@@ -979,14 +984,14 @@ def _undo_rebase(root, git, mark, merged):
     untouched = any(not found.returncode and not found.stdout.strip()
                     for found in (git("diff", "--name-only", tree, "--", check=False) for tree in trees if tree))
     if not untouched or commits("HEAD") - commits(before) or git("rebase", "--abort", check=False).returncode:
-        raise SyncConflict("A sincronização parou no meio de um rebase, e nada foi desfeito para não apagar o que mudou durante ela. "
-                           "Confira a pasta do Tasks e termine com `git rebase --continue` ou `--abort`")
+        raise SyncConflict(STOPPED)
 
 
 def _sync(store, root, message, *, repository=None, confidential=None):
     from . import precommit_hook, sync_data
     from .store import ensure_attributes
     git = lambda *a, check=True: remote.git(root, *a, check=check)
+    _check_idle(root, git)  # antes da branch: no meio de um rebase não há branch, e o aviso seria outro
     if repository:
         expected = remote.url(repository)
         fetch_url = git("remote", "get-url", "origin", check=False).stdout.strip()
@@ -1000,7 +1005,6 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         if (git("ls-files", "--", "local/").stdout.strip() or
                 git("check-ignore", "-q", "local/", check=False).returncode):
             raise SyncConflict("A pasta local do Tasks precisa estar excluída do Git")
-    _check_idle(root, git)
     ensure_attributes(root)
     terms = precommit_hook.load_terms(git("config", "--get", "yabook.terms", check=False).stdout.strip())
     held = sync_data.protect_rounds(root, git, confidential, terms)

@@ -79,12 +79,13 @@ def tasks(cfg, root, found, say):
     with data_lock(store.root, timeout=LOCK_WAIT):
         if _halted(git, root):
             found["interrompido"] = 1
+            say("Tasks: " + commands.STOPPED)
             return
         before, request = _ask(git, "rev-parse", "HEAD"), sync_worker._read(store.root / "local", sync_worker.REQUEST)
         try:
             result = commands.sync(store.root, repository=data["repository"], confidential=data.get("confidential"))
         except commands.SyncConflict as conflict:
-            found["conflito" if conflict.code == "conflito" else "revisao"] = 1
+            found["conflito" if conflict.code == "conflito" else "interrompido" if _halted(git, root) else "revisao"] = 1
             say("Tasks: %s" % conflict)
             return
         sync_worker.settle(store, request)

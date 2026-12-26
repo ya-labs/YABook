@@ -426,6 +426,47 @@ class TwoMachinesTest(unittest.TestCase):
         self.assertIn("nada foi desfeito", str(self.interfere("rebase", commit)))
         self.assertTrue((self.home / "nota.md").is_file())
 
+    def check_guidance_is_repeated(self, first, page, text):
+        """Da segunda chamada em diante a pessoa lê a mesma orientação, e o que foi gravado no meio continua lá."""
+        messages = [str(first)]
+        for _ in range(2):
+            with self.assertRaises(commands.SyncConflict) as raised:
+                self.sync(self.home)
+            messages.append(str(raised.exception))
+        for message in messages:
+            self.assertIn("integração Git em andamento", message)
+            self.assertLess(message.index("guarde uma cópia"), message.index("--abort"))
+        self.assertIn(text, page.read_text(encoding="utf-8"))
+
+    def test_guidance_is_repeated_after_an_edit_in_the_middle(self):
+        page = self.home / "quadro.yml"
+        first = self.interfere("rebase", lambda: page.write_text("editado no meio", encoding="utf-8"))
+        self.check_guidance_is_repeated(first, page, "editado no meio")
+
+    def test_guidance_is_repeated_with_the_lock_of_a_dead_git(self):
+        first = self.interfere("rebase", (self.home / ".git/index.lock").touch)  # o `--abort` não consegue rodar
+        self.check_guidance_is_repeated(first, self.home / ".git/rebase-merge/head-name", "refs/heads/main")
+
+    def test_guidance_is_repeated_after_a_hook_writes_without_conflict(self):
+        events.record(self.home, "casa", "agente", "antigo")
+        self.sync(self.home)
+        self.tasks(self.work).edit(self.CARD, append="Do trabalho.")
+        self.sync(self.work)
+        events.record(self.home, "casa", "agente", "daqui")
+        real = remote.git
+
+        def git(root, *args, **options):
+            if "rebase" not in args or "--abort" in args:
+                return real(root, *args, **options)
+            real(root, *args, "--exec", "false", **options)  # sem conflito: o rebase só não terminou
+            events.record(self.home, "casa", "agente", "do hook")
+            raise ValueError("Tempo esgotado em git")
+
+        with patch.object(remote, "git", git), self.assertRaises(commands.SyncConflict) as raised:
+            self.sync(self.home)
+        page, = (path for path in (self.home / "eventos").rglob("*.jsonl") if "do hook" in path.read_text(encoding="utf-8"))
+        self.check_guidance_is_repeated(raised.exception, page, "do hook")
+
     def test_event_recorded_before_the_rebase_does_not_ask_for_review(self):
         events.record(self.home, "casa", "agente", "antigo")
         self.sync(self.home)
