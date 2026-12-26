@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tasks_runtime import unpublished  # noqa: E402
@@ -72,6 +73,43 @@ class UnpublishedTest(unittest.TestCase):
         self.change("vitrine.txt", "um\ndois\ntrês\n", "feat: depois, no mesmo arquivo")  # juntar de novo daria conflito
         self.git("push", "-q", "origin", "main")
         self.assertEqual(self.found(), [])
+
+    def objects(self):
+        return sorted(path.name for path in (self.work / ".git/objects").rglob("*") if path.is_file())
+
+    def squash_after_conflict(self):
+        self.git("switch", "-q", "-c", "vitrine", "main")
+        self.change("vitrine.txt", "um\n", "feat: um")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--squash", "vitrine")
+        self.commit("feat: vitrine (#1)")
+        self.change("vitrine.txt", "um\ndois\n", "feat: depois")
+        self.git("push", "-q", "origin", "main")
+
+    def test_second_reading_does_not_read_the_history_again(self):
+        self.squash_after_conflict()
+        self.branch("pronta")
+        before = self.objects()
+        self.assertEqual(self.found(), ["pronta"])
+        self.assertEqual(self.objects(), before)  # nada novo no repositório
+        calls, run = [], unpublished._run
+        with patch.object(unpublished, "_run", lambda folder, *args, **extra: calls.append(args[0]) or run(folder, *args, **extra)):
+            self.assertEqual(self.found(), ["pronta"])
+        self.assertFalse({"log", "merge-tree", "patch-id", "diff"} & set(calls), calls)
+
+    def test_git_failure_keeps_the_last_result_and_never_invents_a_delivery(self):
+        self.squash_after_conflict()
+        self.branch("pronta")
+        run = unpublished._run
+        broken = lambda folder, *args, **extra: (None, "") if args[0] in ("merge-tree", "patch-id") else run(folder, *args, **extra)
+        with patch.object(unpublished, "_run", broken):
+            self.assertEqual(self.found(), [])  # nada sabido ainda
+        self.assertEqual(self.found(), ["pronta"])
+        self.git("switch", "-q", "main")
+        self.change("outro.txt", "x", "feat: a principal andou")
+        self.git("push", "-q", "origin", "main")
+        with patch.object(unpublished, "_run", broken):
+            self.assertEqual(self.found(), ["pronta"])
 
     def test_main_branch_is_the_one_of_the_remote(self):
         self.git("switch", "-q", "-c", "dev", "main")

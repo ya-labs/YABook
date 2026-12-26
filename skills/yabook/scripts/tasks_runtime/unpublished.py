@@ -1,11 +1,12 @@
 """Trabalho pronto que falta na branch principal, lido do Git: branch local, enviada ou não, com commits fora dela.
 
-Só lê, e não depende do que o agente escreveu. Fica de fora a branch já integrada, também por squash, a já juntada a outra,
+Só lê o repositório (o que o `merge-tree` grava vai para uma pasta temporária) e não depende do que o agente escreveu. Fica de fora a branch já integrada, também por squash, a já juntada a outra,
 a que o remoto apagou, o pedaço de um pacote, que o próprio pacote representa, a que tem arquivo sem commit e a que recebeu
 commit há pouco: nessas duas o trabalho segue.
 """
 import os
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -16,16 +17,36 @@ KEEP = 120
 FORMAT = "%(refname:short)%00%(objectname)%00%(committerdate:unix)%00%(upstream:track)%00%(worktreepath)%00%(contents:subject)"
 _folders = {}  # {pasta: pasta comum do Git ou None}
 _last = {}  # {pastas: (horário, resultado)}
+_verdicts = {}  # {(repositório, principal, ponta): integrada?}; só muda quando uma das duas muda
+_latest = {}  # {(repositório, ponta): último resultado conhecido}, para quando o Git falha
+_prints = {}  # {(repositório, commit): impressão da diferença dele, ou None}; um commit não muda
+
+
+class GitFailure(Exception):
+    """O Git não respondeu: não dá para afirmar nada sobre a branch."""
+
+
+def _run(folder, *args, feed=None, env=None):
+    """(código de saída, texto); código None quando o Git não rodou ou passou do tempo."""
+    try:
+        result = subprocess.run(["git", "--no-optional-locks", "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", input=feed, stdin=None if feed is not None else subprocess.DEVNULL, timeout=30,
+                                env={**os.environ, **env} if env else None, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    return result.returncode, result.stdout
 
 
 def _git(folder, *args):
-    try:
-        result = subprocess.run(["git", "--no-optional-locks", "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8",
-                                errors="replace", stdin=subprocess.DEVNULL, timeout=30,
-                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout if not result.returncode else None
+    code, output = _run(folder, *args)
+    return output if code == 0 else None
+
+
+def _must(folder, *args, feed=None):
+    code, output = _run(folder, *args, feed=feed)
+    if code != 0:
+        raise GitFailure(args[0])
+    return output
 
 
 def _common(folder):
@@ -67,27 +88,58 @@ def _main(common):
     return None
 
 
-def _patches(common, *args):
-    """Impressão do conteúdo de cada diferença (`git patch-id`), sem escrever no repositório."""
-    diff = _git(common, *args)
-    if not diff:
-        return set()
-    try:
-        result = subprocess.run(["git", "patch-id", "--stable"], input=diff, capture_output=True, text=True, encoding="utf-8",
-                                errors="replace", timeout=30, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    return {line.split()[0] for line in result.stdout.splitlines()}
+def _patch_ids(common, diff):
+    """{commit: impressão do conteúdo} de uma saída de `git log -p` ou de um diff (`git patch-id`)."""
+    if not diff.strip():
+        return {}
+    return {line.split()[1]: line.split()[0] for line in _must(common, "patch-id", "--stable", feed=diff).splitlines()}
 
 
-def _integrated(common, main, tip):
-    """O conteúdo da branch já está na principal: juntar não mudaria nada ou um commit de lá é a diferença inteira dela."""
-    tree = (_git(common, "rev-parse", main + "^{tree}") or "").strip()
-    if (_git(common, "merge-tree", "--write-tree", main, tip) or "").strip() == tree:
-        return True
-    base = (_git(common, "merge-base", main, tip) or "").strip()
-    mine = _patches(common, "diff", base, tip) if base else set()
-    return bool(mine and mine & _patches(common, "log", "-p", "--format=commit %H", base + ".." + main))
+def _same_merge(common, main, tip):
+    """Juntar a branch na principal não mudaria nada. Os objetos que o Git grava para isso vão para uma pasta temporária."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+        code, merged = _run(common, "merge-tree", "--write-tree", main, tip,
+                            env=dict(GIT_OBJECT_DIRECTORY=scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES=str(Path(common, "objects"))))
+    if code in (1, 128, 129):  # conflito, históricos sem relação ou Git sem `--write-tree`: decide a impressão
+        return False
+    if code != 0:
+        raise GitFailure("merge-tree")
+    return merged.strip() == _must(common, "rev-parse", main + "^{tree}").strip()
+
+
+def _squashed(common, main, tip):
+    """Um commit da principal é a diferença inteira da branch: integrada por squash."""
+    code, base = _run(common, "merge-base", main, tip)
+    if code == 1:
+        return False  # sem ancestral em comum
+    if code != 0:
+        raise GitFailure("merge-base")
+    base = base.strip()
+    mine = set(_patch_ids(common, _must(common, "diff", "--no-ext-diff", base, tip)).values())
+    if not mine:
+        return False
+    paths = [path for path in _must(common, "diff", "--name-only", "--no-renames", "-z", base, tip).split("\0") if path]
+    if sum(map(len, paths)) > 20000:  # não cabe na linha de comando: compara com todos os commits
+        paths = []
+    # Só os commits que tocam os arquivos da branch podem ser iguais a ela; a diferença de cada um é comparada inteira.
+    commits = _must(common, "rev-list", "--no-merges", "--full-history", base + ".." + main, "--", *paths).split()
+    new = [commit for commit in commits if (common, commit) not in _prints]
+    if new:
+        found = _patch_ids(common, _must(common, "log", "-p", "--no-ext-diff", "--no-walk=unsorted", "--format=commit %H", *new))
+        _prints.update({(common, commit): found.get(commit) for commit in new})
+    return any(_prints[common, commit] in mine for commit in commits)
+
+
+def _integrated(common, main, head, tip):
+    """O conteúdo da branch já está na principal. `head` é o commit dela; None quando o Git falha e nada se sabe."""
+    key = common, head, tip
+    if key not in _verdicts:
+        try:
+            _verdicts[key] = _same_merge(common, head, tip) or _squashed(common, head, tip)
+        except GitFailure:
+            return _latest.get((common, tip))
+        _latest[common, tip] = _verdicts[key]
+    return _verdicts[key]
 
 
 def branches(common, now=None):
@@ -96,6 +148,7 @@ def branches(common, now=None):
     main = _main(common)
     if not main:
         return []  # sem remoto, não há principal para comparar
+    top = (_git(common, "rev-parse", main) or "").strip()
     rows = [row.split("\0") for row in (_git(common, "for-each-ref", "--sort=-committerdate", "--format=" + FORMAT, "refs/heads") or "").splitlines()]
     # Uma consulta só: todos os commits que a principal não tem, com os pais de cada um.
     parents = {row.split()[0]: row.split()[1:] for row in (_git(common, "rev-list", "--parents", "--branches", "--not", main) or "").splitlines()}
@@ -115,8 +168,8 @@ def branches(common, now=None):
             continue
         if head["pasta"] and _git(head["pasta"], "status", "--porcelain") != "":
             continue
-        if _integrated(common, main, head["ponta"]):
-            continue
+        if _integrated(common, main, top, head["ponta"]) is not False:
+            continue  # integrada, ou o Git falhou e ainda não se sabe
         found.setdefault(head["ponta"], dict(nomes=[], assunto=head["assunto"], em=head["em"]))["nomes"].append(head["nome"])
     return list(found.values())
 
