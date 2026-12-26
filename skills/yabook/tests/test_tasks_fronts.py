@@ -299,6 +299,27 @@ class FrontsTest(unittest.TestCase):
 
     # Tela
     @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
+    def test_site_names_each_plan_only_when_the_front_has_several(self):
+        script = r'''
+const fs = require("node:fs"), vm = require("node:vm");
+const context = vm.createContext({ window: { addEventListener() {} }, document: { querySelector() { return null; }, addEventListener() {} } });
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+process.stdout.write(JSON.stringify(vm.runInContext(`
+  h = (tag, attrs, ...children) => ({ tag, attrs, children });
+  const text = (node) => [node].flat(9).map((n) => n && typeof n === "object" ? text(n.children) : n ?? "").join("");
+  const front = { nome: "+Loja", numero: 4, papel: "coordenador", cor: "verde" };
+  app.estado = { colunas: [], tarefas: [{ id: "a", papel: "entrada", titulo: "A" }], frentes: [
+    { ...front, id: "loja", cards: [{ id: "a" }] }, { ...front, id: "loja:x", rotulo: "Loja-2", titulo: "Vitrine", cards: [] }] };
+  const [one, two] = boardPlans(app.estado), title = (plan) => planControl(plan).children[0].attrs.title.split(".")[0];
+  ({ um: text(planTag(one)), dois: text(planTag(two)), titulos: [title(one), title(two)], vazio: text(planList(two)) })
+`, context)));
+'''
+        result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
+        found = json.loads(result.stdout)
+        self.assertEqual((found["um"], found["dois"], found["titulos"]), ("%4+Loja", "Loja-2", ["%4 · +Loja", "Loja-2: Vitrine"]))
+        self.assertIn("Nenhuma tarefa neste plano", found["vazio"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
     def test_site_counts_the_plan_from_the_cards(self):
         script = r'''
 const fs = require("node:fs"), vm = require("node:vm");

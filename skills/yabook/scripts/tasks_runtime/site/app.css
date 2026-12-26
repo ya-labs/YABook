@@ -2164,6 +2164,12 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .plano-progresso { position: absolute; right: 13px; bottom: 2px; left: 13px; height: 2px; overflow: hidden; border-radius: 2px; background: color-mix(in oklab, var(--texto) 18%, transparent); }
 .plano-progresso i { display: block; height: 100%; background: var(--frente, var(--tema-texto-2)); }
 .plano-conta { color: var(--texto-2); font-variant-numeric: tabular-nums; }
+.planos .plano-nome { max-width: 260px; overflow: hidden; color: var(--texto); text-overflow: ellipsis; white-space: nowrap; }
+.plano-lista header .plano-nome { color: var(--texto); }
+.plano-lista > .vazio { margin: 0 4px; }
+.plano-filtrar > * { flex: none; white-space: nowrap; }
+/* No celular a tela tem altura fixa: os planos empilhados cobriam a lista aberta, então rolam de lado numa linha. */
+@media (max-width: 760px) { .planos { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; } .plano { flex: none; } .planos .plano-nome { max-width: 150px; } }
 .plano-espera { color: rgb(var(--c-yellow)); font-weight: 700; }
 .plano-limpar { color: var(--texto-2); font-size: 15px; }
 .plano .plano-expandir { display: grid; place-items: center; width: 36px; min-height: 32px; border-left: 1px solid var(--borda-suave); }

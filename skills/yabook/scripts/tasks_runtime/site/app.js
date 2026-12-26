@@ -2923,7 +2923,18 @@ function readPlans(estado) {
       .map((entry, position) => ({ ...entry, posicao: position + 1, feito: entry.tarefa.papel === "concluido" }));
     return { ...front, itens, feitos: itens.filter((item) => item.feito).length,
       espera: itens.filter((item) => item.espera && !item.feito).length };
-  }).filter((plan) => plan.itens.length);
+  }).filter((plan) => plan.itens.length || plan.rotulo);  // frente com vários planos mostra também o vazio
+}
+
+// Frente com um plano só aparece pelo coordenador; com vários, cada um pelo identificador (#901).
+function planTag(plan) {
+  if (!plan.rotulo) return frontTag(plan);
+  return h("span", { class: "frente-tag", "data-papel": plan.papel, ...frontColor(plan) }, h("b", {}, plan.rotulo));
+}
+
+function planName(plan) {
+  const name = plan.rotulo || frontName(plan);
+  return plan.titulo ? `${name}: ${plan.titulo}` : name;
 }
 
 function selectedPlan(estado) {
@@ -2935,22 +2946,24 @@ function planBadges(task) {
   return boardPlans(effectiveState()).flatMap((plan) => {
     const item = plan.itens.find((entry) => entry.id === task.id);
     if (!item) return [];
-    const title = `Plano ${frontName(plan)}: ${item.posicao} de ${plan.itens.length}`;
+    const title = `Plano ${planName(plan)}, ${item.posicao} de ${plan.itens.length}`;
     return [h("span", { class: "card-plano", role: "img", title, "aria-label": title },
-      frontTag(plan), ` · ${item.posicao} de ${plan.itens.length}`)];
+      planTag(plan), ` · ${item.posicao} de ${plan.itens.length}`)];
   });
 }
 
 // O nome filtra o quadro; a seta abre e fecha a lista, com ou sem o filtro.
 function planControl(plan) {
   const active = pref("quadro.plano", "") === plan.id, open = pref("quadro.planoAberto", "") === plan.id;
-  const listTitle = `${open ? "Fechar" : "Abrir"} a lista do plano ${plan.nome}`;
+  const listTitle = `${open ? "Fechar" : "Abrir"} a lista do plano ${plan.rotulo || plan.nome}`;
   return h("span", { class: "plano" + (active ? " ativo" : ""), ...frontColor(plan) },
     h("button", { type: "button", class: "plano-filtrar", "aria-pressed": String(active), "data-focus": `plano:${plan.id}`,
-      title: active ? "Mostrar todos os cards" : `Mostrar só os cards do plano ${plan.nome}`,
+      title: `${planName(plan)}. ${active ? "Mostrar todos os cards" : "Mostrar só os cards deste plano"}`,
       onclick: () => applyBoardFilter("plano", active ? "" : plan.id) },
-      frontTag(plan),
-      h("span", { class: "plano-progresso", "aria-hidden": "true" }, h("i", { style: `width:${plan.feitos / plan.itens.length * 100}%` })),
+      planTag(plan),
+      // No toque não há passagem do mouse: o título aparece no plano escolhido.
+      active && plan.titulo ? h("span", { class: "plano-nome" }, plan.titulo) : null,
+      h("span", { class: "plano-progresso", "aria-hidden": "true" }, h("i", { style: `width:${plan.feitos / (plan.itens.length || 1) * 100}%` })),
       h("span", { class: "plano-conta" }, `${plan.feitos} de ${plan.itens.length}`),
       plan.espera ? h("span", { class: "plano-espera" }, `${plan.espera} espera${plan.espera > 1 ? "m" : ""} você`) : null,
       active ? h("span", { class: "plano-limpar", "aria-hidden": "true" }, "×") : null),
@@ -2972,12 +2985,14 @@ function planList(plan) {
       depois ? h("span", { class: "plano-depois" }, "entrou depois") : null,
       h("span", { class: "plano-etapa" }, waits ? "Espera seu ok" : columnName(tarefa.coluna))));
   };
-  return [h("header", {}, h("strong", {}, `Plano do ${plan.nome}`),
+  return [h("header", {}, h("strong", {}, plan.rotulo ? `Plano ${plan.rotulo}` : `Plano do ${plan.nome}`),
+    plan.titulo ? h("span", { class: "plano-nome" }, plan.titulo) : null,
     h("span", {}, `${plan.feitos} de ${plan.itens.length} pronto${plan.feitos === 1 ? "" : "s"}`),
     plan.feitos ? h("button", { type: "button", class: "link", "aria-expanded": String(all), "data-focus": "plano-concluidos",
       onclick: () => { app.planoConcluidos = !all; render(); } },
       all ? "Recolher concluídos" : `Mostrar ${plan.feitos} concluído${plan.feitos > 1 ? "s" : ""}`) : null),
-  shown.length ? h("ol", { style: `--linhas:${Math.ceil(shown.length / 2)}` }, shown.map(row)) : null];
+  shown.length ? h("ol", { style: `--linhas:${Math.ceil(shown.length / 2)}` }, shown.map(row))
+    : plan.itens.length ? null : h("p", { class: "vazio" }, "Nenhuma tarefa neste plano.")];
 }
 
 function fillPlans(estado, board) {
