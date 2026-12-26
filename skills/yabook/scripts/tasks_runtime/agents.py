@@ -259,8 +259,7 @@ def update(store, number, *, front=None, conclude=False, when=None):
     stamp = _now(when)
     if front:
         data["frente"] = front
-        if front not in data.setdefault("tarefas", []):
-            data["tarefas"].append(front)
+        data["tarefas"] = [item for item in data.get("tarefas", []) if item != front] + [front]  # a última é a atual
     if conclude:
         data["estado"] = "concluido"
     data["atualizado"] = stamp
@@ -370,7 +369,7 @@ OLD_TITLE = re.compile(r"^\$\d+(?:@[\w-]+)? (?:@\d+(?:\s|$)|·(?!\s+\+)(?:\s|$))
 
 def title(store, data, task_id=None):
     """Título automático do chat: `<código> <atividade>` da tarefa em andamento; sem ela, da frente."""
-    index = tree.index_of(store.list())
+    index = tree.index_for(store, task_id, data.get("frente"))
     task = index.get(task_id) or index.get(data.get("frente"), {})
     code = tree.nearest_code(task, index)
     label = " ".join((task.get("titulo") or "").split())

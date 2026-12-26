@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import contextlib
-import copy
 import errno
 import hashlib
 import json
 import os
+import pickle
 import re
 import tempfile
 import threading
@@ -22,6 +22,7 @@ RECORD_KINDS = ("profile", "preference", "procedure", "knowledge")
 STATES = ("hypothesis", "confirmed", "superseded", "archived")
 # Leituras da base por raiz, válidas enquanto a assinatura dos arquivos não mudar.
 _SNAPSHOTS = {}
+_VALIDATED = {}  # por raiz, a assinatura da última base inteira validada: uma consulta validava a mesma leitura várias vezes
 EVIDENCE_TYPES = ("code", "commit", "test", "build", "system", "document", "conversation", "session")
 # Níveis não são equivalentes: inspeção estática não comprova execução em APK/ERP.
 EVIDENCE_LEVELS = ("static", "automated", "runtime", "manual", "statement", "reported")
@@ -56,7 +57,8 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def write_json(path, value):
+def write_json(path, value, durable=True):
+    """`durable` espera o disco confirmar; sem ele, uma queda de energia pode perder só a última gravação."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".writing-")
@@ -64,8 +66,9 @@ def write_json(path, value):
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
@@ -407,12 +410,14 @@ class Vault:
             stamp = self._stamp()
         except OSError:
             stamp = None
+        if stamp is None:  # sem assinatura, a leitura não é a da cópia: `valid_snapshot` precisa conferir de novo
+            _SNAPSHOTS.pop(str(self.root), None)
         cached = _SNAPSHOTS.get(str(self.root))
         if stamp is not None and cached and cached[0] == stamp:
-            return copy.deepcopy(cached[1])
+            return pickle.loads(cached[1])  # cópia própria, bem mais rápida que `copy.deepcopy`
         data = self._read_snapshot()
         if stamp is not None:
-            _SNAPSHOTS[str(self.root)] = (stamp, copy.deepcopy(data))
+            _SNAPSHOTS[str(self.root)] = (stamp, pickle.dumps(data, pickle.HIGHEST_PROTOCOL))
         return data
 
     def _read_snapshot(self):
@@ -431,6 +436,19 @@ class Vault:
                     raise ValueError("ID e arquivo divergentes")
                 data[collection][path.stem] = entry
         return {"metadata": metadata, **data}
+
+    def valid_snapshot(self):
+        """Leitura validada; a partir da segunda leitura, a mesma base sem arquivo alterado não é conferida de novo."""
+        key = str(self.root)
+        before = _SNAPSHOTS.get(key)
+        data = self.snapshot()
+        current = _SNAPSHOTS.get(key)
+        # Só vale quando a leitura veio, sem troca no meio, da cópia que já foi conferida.
+        if current is None or current is not before or _VALIDATED.get(key) != current[0]:
+            self.validate(data)
+            if current is not None and current is before:
+                _VALIDATED[key] = current[0]
+        return data
 
     def validate(self, snapshot):
         for collection, identifier, problem in snapshot_problems(snapshot):

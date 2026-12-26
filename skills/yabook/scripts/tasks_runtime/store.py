@@ -24,7 +24,7 @@ TIPOS_TRABALHO = ("ideia", "feature", "correcao", "estudo")  # `tipo` já diz se
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -429,13 +429,14 @@ class TaskStore:
     def validate(self, data):
         materials.validate(data)
         substeps.validate_card(data)
-        if "documentos" in data:
+        if "documentos" in data or "documentos_desligados" in data:
             try:
                 from . import doc_links  # só o card ligado ao Docs paga este import; o hook grava a cada mensagem
             except ImportError:  # sem a parte Docs, a ligação fica como está
                 doc_links = None
             if doc_links:
-                doc_links.validate(data["documentos"])
+                doc_links.validate(data.get("documentos", []))
+                doc_links.validate(data.get("documentos_desligados", []))
         if "contexto_epico_decisao" in data and (data.get("nivel") != "epico"
                                                  or type(data["contexto_epico_decisao"]) is not bool):
             raise ValueError("A decisão de contexto deve ser um valor booleano em um épico")
@@ -573,9 +574,10 @@ class TaskStore:
             if not data.get("aguardando") or data.get("coluna") in self.column_ids("validacao"):
                 data.pop("aguardando", None)
                 data.pop("aguardando_desde", None)
+                data.pop("aguardando_em", None)
                 data.pop("aguardando_pergunta", None)
             elif data["aguardando"] != previous.get("aguardando") or not data.get("aguardando_desde"):
-                data["aguardando_desde"] = stamp[:10]
+                data["aguardando_desde"], data["aguardando_em"] = stamp[:10], stamp
                 if data.get("aguardando_pergunta") == previous.get("aguardando_pergunta"):
                     data.pop("aguardando_pergunta", None)
             promotion = None

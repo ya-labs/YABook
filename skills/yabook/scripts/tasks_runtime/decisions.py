@@ -482,7 +482,7 @@ def overview(store, cfg, now=None, wait=True):
     from chat_title import plain_title
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.list())
-    found, seen = [], set()
+    found, seen = [], {}
     since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
     people, cards = fronts.identities(store) if fronts else ({}, {})
     chats = list(_chats(store, index, since, app, owners))
@@ -490,18 +490,22 @@ def overview(store, cfg, now=None, wait=True):
     ready, known = list(_ready(app, since, index, store.root, pending, wait)), _marks(store)
     for item in [*chats, *_waiting(store, index, app, chats), *_cards(index, app), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
-        if item["tarefa"] and same in seen and not item.get("espera"):  # sem card, perguntas iguais de chats diferentes são duas
+        conversation = (item["chat"] or {}).get("conversa")
+        # Perguntas iguais de chats diferentes são duas; só repete quem é do mesmo chat ou não diz de qual é. Espera não some.
+        if item["tarefa"] and same in seen and not item.get("espera") and (not conversation or {conversation, None} & seen[same]):
             continue
-        seen.add(same)
+        seen.setdefault(same, set()).add(conversation)
         task = index.get(item["tarefa"]) or {}
         agent = owners.get((item["chat"]["agente"], item["chat"]["conversa"])) if item["chat"] else None
         # Sem agente, o título do chat ainda diz se é o Orquestrador; chat com agente não herda a frente do card.
         # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
         front = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
-        front = front or (None if agent and item["origem"] != "card" else cards.get(item["tarefa"]))  # sem autor, a frente do card
+        front = front or (None if agent else cards.get(item["tarefa"]))  # com autor sem frente, não empresta a do card
         item["nome"] = plain_title(item["nome"])
         entry = known.get(item["chave"]) or {}
-        if item["origem"] == "chat" and entry.get("marca") and _newer(item["em"], entry.get("quando")):
+        # Card: a espera recomeçou depois da marca. Os outros: resposta, commit ou trabalho mais novo que ela.
+        asked_at = task.get("aguardando_em") if item["origem"] == "card" else item["em"]
+        if entry.get("marca") and _newer(asked_at, entry.get("quando")):
             _forget(store, item["chave"])  # sem o registro, o aviso também a trata como nova
             entry = {}
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.

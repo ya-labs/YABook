@@ -1378,3 +1378,8 @@ do título, que pode errar).
   assuntos só aparecem quando nenhum registro casa. `memory_limit` e
   `memory_floor`, na configuração, mudam o limite e a nota mínima; `memory_limit`
   `0` entrega tudo o que couber. O `eval` usa o mesmo limite; `--limite` testa outro.
+- `memory_focus: true`, na configuração, ajuda a busca a achar o registro certo; vem
+  desligado. Ela ignora o texto fixo da chamada de voz e as palavras de ligação
+  ("cada", "tipo"), se sobrarem quatro termos ou mais. Não promete menos memória
+  à toa: no estudo, essa queda só apareceu numa conversa longa de coordenação, e
+  nas outras quase nada mudou. O `eval` não mede esta opção.

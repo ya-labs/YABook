@@ -52,8 +52,10 @@ def _must(folder, *args, feed=None):
 
 def _common(folder):
     if folder not in _folders:
-        found = _git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir") if os.path.isdir(folder) else None
-        _folders[folder] = found.strip() if found else None
+        code, found = _run(folder, "rev-parse", "--path-format=absolute", "--git-common-dir") if os.path.isdir(folder) else (None, "")
+        if code != 0:  # falha não fica guardada: senão o repositório some até reiniciar
+            return None
+        _folders[folder] = found.strip()
     return _folders[folder]
 
 
@@ -161,7 +163,8 @@ def branches(common, now=None):
         if head["sumiu"] or now - head["em"] > DAYS * 86400 or now - head["em"] < QUIET:
             continue
         # A branch antiga já integrada não é um pacote: a continuação dela é entrega nova.
-        if any(head["nome"].startswith(other["nome"] + "-") and not other["sumiu"]
+        born = _created(common, head["nome"])  # só o nome parecido não diz que uma saiu da outra
+        if any(head["nome"].startswith(other["nome"] + "-") and not other["sumiu"] and born in reach[other["ponta"]]
                and _integrated(common, main, top, other["ponta"]) is False for other in heads):
             continue  # nasceu de um pacote ainda não integrado e leva o nome dele
         # Outra branch com este commit só conta como entrega se não nasceu dele.

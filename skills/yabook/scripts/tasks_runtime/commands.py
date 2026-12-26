@@ -172,7 +172,7 @@ class Tasks:
     def brief(self, task, index=None):
         data = task["data"]
         keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
-                "aguardando", "aguardando_desde", "dependencias", "motivo_conclusao", "repassada_para")
+                "aguardando", "aguardando_desde", "aguardando_em", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
         if data.get("tipo") == "pergunta":
@@ -464,10 +464,13 @@ class Tasks:
         """Guarda quem fez a pergunta do card quando o agente cria uma ou muda a espera dele."""
         before = before or {}
         step = data.get("proximo_passo")
-        if self.origem != "agente" or not (
-                data.get("tipo") == "pergunta" and not before
+        if not (data.get("tipo") == "pergunta" and not before
                 or data.get("aguardando") and data.get("aguardando") != before.get("aguardando")
-                or step != before.get("proximo_passo") and "?" in str(step or "")):
+                or step != before.get("proximo_passo") and (data.get("aguardando") or "?" in str(step or ""))):
+            return
+        if self.origem != "agente":
+            if data.get("aguardando") and not before.get("aguardando"):
+                data.pop("perguntado_por", None)  # espera nova, escrita pela pessoa; só reescrever o texto mantém o chat
             return
         from . import agents
         try:

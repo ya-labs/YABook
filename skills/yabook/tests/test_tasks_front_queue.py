@@ -3,10 +3,11 @@ import datetime
 import json
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import agents, capture, front_queue, fronts
+from tasks_runtime import agents, capture, front_queue, fronts, routines
 import test_tasks_fronts as base
 
 
@@ -231,6 +232,49 @@ class FrontQueueTest(unittest.TestCase):
         self.assertIn(" e mais 1", self.start())
 
     # Subetapas
+    def test_front_with_one_agent_sees_what_the_routines_brought(self):
+        fronts.define(self.store, "+Tasks", developer="-")
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        self.ok("frente", "continuar", "+Tasks", caller=dict(sessao="s", provedor="claude", conversa="c"))
+        self.assertNotIn("Rotinas para", self.start("s"))
+        items = self.root.parent / "itens.json"
+        items.write_text(json.dumps([dict(tipo="achado", frente="tasks", texto="Tela sem título", prova="tasks/telas.md")]), encoding="utf-8")
+        for _ in range(2):
+            self.ok("rotina", "registrar", "Noite", "--resultado", "Um achado", "--itens", str(items), "--rodada", "r1")
+        self.assertIn("Rotinas para +Tasks (1", self.start("s"))
+        self.assertNotIn("Rotinas para", self.start("s", "compact"))
+        self.assertNotIn("Rotinas para", self.start("sem-agente"))
+        self.assertEqual(len(self.ok("frente", "mostrar", "+Tasks")["rotinas"]), 1)
+        found, = self.ok("rotina", "itens", "+Tasks")["itens"]
+        self.ok("rotina", "decidir", found["id"], "--resposta", "aceito", "--nota", "Virou card")
+        self.assertNotIn("Rotinas para", self.start("s"))
+        self.assertNotIn("rotinas", self.ok("frente", "mostrar", "+Tasks"))
+
+    def test_whole_notice_has_three_lines_and_keeps_the_risk(self):
+        fronts.define(self.store, "+Rotinas", agent="$%d" % agents.create(self.store, "claude", "casa", "chat-r", None)["numero"])
+        routines.define(self.store, "casa", "Noite", "todo-dia 23:30")
+        entry = lambda **extra: dict(dict(tipo="achado", frente="tasks", texto="Tela sem título", prova="x"), **extra)
+        routines.register(self.store, "casa", "Noite", "x", items=[entry()])
+        for position, state in enumerate(("conferir", "bloqueada", "plano")):
+            self.give_back(position, state)
+        self.assume("coordenador", "coord")
+        found = lambda text: [line for line in text.splitlines() if line.startswith(("Caixa da", "Rotinas para", "Aviso das", "E mais"))]
+        lines = found(self.start())
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[2], "E mais: volta pro plano (1), rotinas (1); veja em task frente caixa e task rotina itens")
+        self.assertEqual(self.ok("frente", "mostrar", "+Tasks")["caixa"], lines)
+        risk = ["Aviso das rotinas (1): perda"]
+        with unittest.mock.patch.object(routines, "lines", return_value=[(True, 1, risk[0]), (False, 2, "Rotinas para +Tasks (2): x")]):
+            lines = found(self.start())
+        self.assertEqual((len(lines), lines[0]), (3, risk[0]))
+        self.assertIn("E mais: bloqueadas (1), volta pro plano (1), rotinas (2)", lines[2])
+
+    def test_broken_routines_never_take_the_other_lines(self):
+        self.give_back(0, "conferir")
+        self.assume("coordenador", "coord")
+        with unittest.mock.patch.object(routines, "_state", side_effect=RuntimeError("x")):
+            self.assertIn("Caixa da", self.start())
+
     def test_substeps_keep_their_state_in_the_card(self):
         ref = "@%d" % self.numbers[0]
         self.ok("subetapa", ref, "incluir", "--titulo", "Dados: ler, gravar", "--titulo", "Tela")
