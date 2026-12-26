@@ -9,6 +9,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -384,6 +385,13 @@ class PcsTest(unittest.TestCase):
             names = git(self.base / "remoto/tasks.git", "log", "-p", "--format=", "main")
             self.assertIn("Daqui %d" % number, names)
 
+    def test_scheduled_call_makes_a_whole_round(self):
+        self.use("docs")
+        head = self.news("docs")
+        self.assertEqual(pcs.main(["--config", str(self.config(self.home)), "agendado"]), 0)
+        self.assertEqual(self.head(self.home, "docs"), head)
+        self.assertIn("Docs: baixou 1 commit(s)", (self.home / "config/pcs-iguais/registro.log").read_text(encoding="utf-8"))
+
     # Rodada
     def test_off_by_default_and_only_the_chosen_repositories(self):
         self.use("tasks", "docs")
@@ -532,6 +540,40 @@ class SchedulerTest(unittest.TestCase):
         kind.start()
         self.addCleanup(kind.stop)
 
+    def check_task(self, text):
+        """Lê o XML de volta: cada campo no lugar e com o valor que o Windows espera."""
+        root, space = ElementTree.fromstring(text.encode("utf-16")), "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
+        self.assertEqual([item.tag.removeprefix(space) for item in root], ["Triggers", "Principals", "Settings", "Actions"])
+        value = lambda path: root.findtext(path.replace("/", "/" + space).join((space, "")))
+        self.assertEqual({path: value(path) for path in (
+            "Triggers/TimeTrigger/Repetition/Interval", "Principals/Principal/LogonType", "Principals/Principal/RunLevel",
+            "Settings/MultipleInstancesPolicy", "Settings/DisallowStartIfOnBatteries", "Settings/StopIfGoingOnBatteries",
+            "Settings/StartWhenAvailable", "Settings/ExecutionTimeLimit")}, {
+            "Triggers/TimeTrigger/Repetition/Interval": "PT5M", "Principals/Principal/LogonType": "InteractiveToken",
+            "Principals/Principal/RunLevel": "LeastPrivilege", "Settings/MultipleInstancesPolicy": "IgnoreNew",
+            "Settings/DisallowStartIfOnBatteries": "false", "Settings/StopIfGoingOnBatteries": "false",
+            "Settings/StartWhenAvailable": "true", "Settings/ExecutionTimeLimit": "PT20M"})
+        datetime.fromisoformat(value("Triggers/TimeTrigger/StartBoundary"))
+        self.assertEqual(root.find(space + "Actions").get("Context"), root.find(".//%sPrincipal" % space).get("id"))
+        expected = [str(self.root / "pcs-iguais/iniciar.py"), "--config", str(self.config), "agendado"]
+        self.assertEqual(value("Actions/Exec/Arguments"), subprocess.list2cmdline(expected))
+        if os.name == "nt":
+            self.assertEqual(Path(value("Actions/Exec/Command")), Path(sys.executable).with_name("pythonw.exe"))
+            self.check_in_windows(text, value("Actions/Exec/Arguments"))
+
+    def check_in_windows(self, text, arguments):
+        """O próprio Agendador lê o XML, sem registrar a tarefa."""
+        path = self.root / "tarefa.xml"
+        path.write_text(text, encoding="utf-8")
+        script = ("$s = New-Object -ComObject Schedule.Service; $s.Connect(); $t = $s.NewTask(0); "
+                  "$t.XmlText = [IO.File]::ReadAllText($env:TAREFA); $a = $t.Actions.Item(1); "
+                  "[Console]::OutputEncoding = [Text.Encoding]::UTF8; ConvertTo-Json -Compress @("
+                  "$t.Triggers.Item(1).Repetition.Interval, $t.Settings.ExecutionTimeLimit, $t.Settings.MultipleInstances, $a.Arguments)")
+        shown = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
+                               encoding="utf-8", env=dict(os.environ, TAREFA=str(path)), timeout=120)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertEqual(json.loads(shown.stdout), ["PT5M", "PT20M", 2, arguments])  # 2: não abre outra por cima
+
     def test_a_worktree_is_refused(self):
         self.use("windows")
         script = self.root / "copia/skills/yabook/scripts/yabook_pcs.py"
@@ -547,10 +589,7 @@ class SchedulerTest(unittest.TestCase):
         pcs.turn_on(self.config, chosen=["memoria"])
         (args, _), = self.calls()
         self.assertEqual((args[:3], args[-2]), (["/Create", "/TN", scheduler.NAME], "/F"))
-        for part in ("<Interval>PT5M</Interval>", "iniciar.py", "agendado", "<DisallowStartIfOnBatteries>false<"):
-            self.assertIn(part, args[-1])
-        if os.name == "nt":
-            self.assertIn("pythonw.exe</Command>", args[-1])
+        self.check_task(args[-1])
         self.assertEqual(self.settings()["pcs_iguais"], dict(ligado=True, olhar=False, repositorios=["memoria"]))
         pcs.turn_off(self.config)
         self.assertEqual([args[0] for args, _ in self.calls()], ["/Query", "/Delete"])
