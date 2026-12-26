@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -15,9 +16,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_docs
 import yabook_tasks
-from tasks_runtime import doc_links, doc_transfer, subjects
+from tasks_runtime import card_docs, doc_links, doc_transfer, subjects
 from tasks_runtime.commands import Tasks
-from tasks_runtime.store import TaskStore, scaffold
+from tasks_runtime.store import TaskStore, data_lock, scaffold
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 20 + b"IEND\xaeB`\x82"
 FAKE_KEY = "ghp_" + "a1B2" * 9  # montada aqui para o repositório não ter nada com cara de chave
@@ -299,6 +300,34 @@ class CardDocumentTest(unittest.TestCase):
         self.git("branch", "outra")
         self.git("branch", "-u", "outra")  # acompanhar outra branch daqui não é ter enviado
         self.assertEqual(self.withdraw()["retirar"], [])
+
+    def test_withdraw_reaches_the_remote_without_holding_the_tasks_lock(self):
+        self.attach("nota.md", "# Nota\n")
+        self.copy()
+        self.publish()
+        original, free = card_docs._git, []
+
+        def git(root):
+            run = original(root)
+
+            def other():  # outra linha de execução: a trava pode ser pedida de novo por quem já a tem
+                try:
+                    with data_lock(self.tasks.store.root, timeout=0.2):
+                        free.append(True)
+                except BlockingIOError:
+                    free.append(False)
+
+            def call(*args):
+                if args[0] == "fetch":
+                    thread = threading.Thread(target=other)
+                    thread.start()
+                    thread.join()
+                return run(*args)
+            return call
+
+        with patch.object(card_docs, "_git", git):
+            self.assertEqual(len(self.withdraw()["retirar"]), 1)
+        self.assertEqual(free, [True])
 
     def test_withdraw_approval_is_only_for_the_copy_that_was_seen(self):
         self.attach("nota.md", "# Nota\n\nUma linha.\n")

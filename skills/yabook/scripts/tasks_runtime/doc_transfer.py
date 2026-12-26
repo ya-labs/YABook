@@ -305,9 +305,9 @@ def _same(name, original, copy):
 def withdraw(tasks, root, references=(), *, seen=(), apply=False, approval_hash=None):
     """Tira do card, com o ok da pessoa, o anexo cuja cópia publicada no Docs abre e confere."""
     store, cfg = tasks.store, tasks.cfg
+    published, unavailable = _published(root)  # vai à rede: fora da trava, para não prender o Tasks
     with store.lock():
         docs, used, ready, staying = doc_links._open(root), _subject_documents(store), [], []
-        published, unavailable = _published(docs.root)
         for data in _cards(store, references):
             linked = {link["anexo"]: link["pagina"] for link in data.get(doc_links.FIELD, []) if link.get("anexo")}
             covered = {document["anexo"] for document in data.get(general_docs.FIELD, [])}
