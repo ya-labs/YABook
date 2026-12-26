@@ -270,7 +270,7 @@ def _epic_to_return(store, state):
     roles = {column["id"]: column["papel"] for column in store.columns()}
     if roles.get(task["coluna"]) != "concluido":
         return None
-    index = tree.index_of(store.list())
+    index = tree.index_for(store, task["id"], state.get("epico_anterior"))
     previous = index.get(state.get("epico_anterior"))
     epics = [item for item in ([previous] if previous else []) + tree.chain(task, index)[1:]
              if item.get("nivel") == "epico" and roles.get(item.get("coluna")) not in ("concluido", "arquivado")]
@@ -399,7 +399,7 @@ def session_start(cfg, session, source="startup"):
     pulled = _start_sync(store, tasks_cfg)
     from .commands import DEFAULT_RECIPIENT, Tasks
     tasks = Tasks(store, tasks_cfg)
-    review = tasks.review()
+    review = tasks.review(duplicates=False)  # comparar os textos aos pares levava segundos, e o início não mostra o resultado
     lines = ["YABook Tasks:"]
     path = _session_file(store, session)
     with store.lock():
@@ -1077,6 +1077,8 @@ def stop(cfg, config_path=None, spawn=True):
     # Com fila, só o processo separado grava no Git: o host pode encerrar o hook no meio do
     # commit e deixar um `index.lock` órfão.
     queued = bool(spawn and tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False)
+    if queued:
+        return _queue_sync(store, cfg, config_path)
     with store.lock():
         if _git(store.root, "rev-parse", "--is-inside-work-tree").returncode:
             return dict(commit=None, push=False)
@@ -1087,24 +1089,45 @@ def stop(cfg, config_path=None, spawn=True):
                                 memory_root=cfg.get("memory_root"))
             except Exception:
                 pass
-        changed = bool(_git(store.root, "status", "--porcelain").stdout.strip())
-        if changed and not queued:
+        if _git(store.root, "status", "--porcelain").stdout.strip():
             _git(store.root, "add", "-A")
             if _git(store.root, "diff", "--cached", "--quiet").returncode:
                 result = _git(store.root, "commit", "-q", "-m", COMMIT_MESSAGE)
                 if not result.returncode:
                     commit = _git(store.root, "rev-parse", "--short", "HEAD").stdout.strip()
     ahead = _git(store.root, "rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
-    due = bool(commit or (queued and changed) or ahead not in ("", "0"))
+    due = bool(commit or ahead not in ("", "0"))
     if due and spawn:
         from .sync_worker import schedule
         due = schedule(cfg["tasks"], config_path)
-    mirrored = bool((commit or (queued and changed)) and spawn and (cfg.get("tasks") or {}).get("espelho", {}) is not False)
-    if mirrored:  # Status e Size no GitHub Project, sem o turno esperar a rede
-        script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"
-        command = [sys.executable, str(script)] + (["--config", str(config_path)] if config_path else []) + ["espelhar"]
-        launch(command, env=_GIT_ENV)
-    return dict(commit=commit, push=bool(due and spawn), espelho=mirrored)
+    return dict(commit=commit, push=bool(due and spawn), espelho=_mirror(cfg, config_path, commit and spawn))
+
+
+def _mirror(cfg, config_path, changed):
+    """Status e Size no GitHub Project, sem o turno esperar a rede."""
+    if not changed or (cfg.get("tasks") or {}).get("espelho", {}) is False:
+        return False
+    script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"
+    command = [sys.executable, str(script)] + (["--config", str(config_path)] if config_path else []) + ["espelhar"]
+    launch(command, env=_GIT_ENV)
+    return True
+
+
+def _queue_sync(store, cfg, config_path):
+    """Fim de resposta com fila: uma consulta ao Git, sem a trava dos cards. O resumo de métricas relê dias de
+    registro e fica com o processo da fila, que o envia no mesmo commit; no turno, ele parava todas as conversas."""
+    status = _git(store.root, "status", "--porcelain=v2", "--branch")
+    if status.returncode:
+        return dict(commit=None, push=False)
+    lines = status.stdout.splitlines()
+    changed = any(not line.startswith("# ") for line in lines)
+    ahead = any(line.startswith("# branch.ab +") and not line.startswith("# branch.ab +0 ") for line in lines)
+    from . import metrics
+    due = changed or ahead or bool(config_path and metrics.due(store.root))
+    if due:
+        from .sync_worker import schedule
+        due = schedule(cfg["tasks"], config_path)
+    return dict(commit=None, push=due, espelho=_mirror(cfg, config_path, changed))
 
 
 def sync_notice(cfg):

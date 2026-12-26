@@ -103,6 +103,27 @@ def _objects_env(folder, real):
                 GIT_ALTERNATE_OBJECT_DIRECTORIES=os.pathsep.join(filter(None, (str(real), others))))
 
 
+def _layout(root):
+    """(raiz, índice, objetos) lidos do disco no caso simples, sem abrir o Git; None deixa a resposta para ele."""
+    if any(os.environ.get(name) for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                                             "GIT_OBJECT_DIRECTORY")):
+        return None
+    top, mark = Path(root), Path(root) / ".git"
+    try:
+        if mark.is_dir():
+            folder = common = mark
+        else:  # worktree ligada; submódulo não tem `commondir` e fica para o Git
+            folder = top / mark.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+            common = folder / (folder / "commondir").read_text(encoding="utf-8").strip()
+        # `core.worktree` e a configuração por worktree podem levar a raiz para outra pasta.
+        simple = "worktree" not in (common / "config").read_text(encoding="utf-8", errors="replace").casefold()
+        if simple and (folder / "HEAD").is_file() and (common / "objects").is_dir():
+            return top.as_posix(), Path(os.path.abspath(folder / "index")), Path(os.path.abspath(common / "objects"))
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def git_snapshot(root, objects=None, known=None):
     """Árvore com o estado atual do worktree (rastreados e novos não ignorados); None fora do Git ou em falha.
 
@@ -112,6 +133,8 @@ def git_snapshot(root, objects=None, known=None):
     try:
         if known and known.get("indice"):
             top, index, real = known["top"], Path(known["indice"]), Path(known["reais"])
+        elif found := _layout(root):
+            top, index, real = found
         else:
             found = _git(root, "rev-parse", "--show-toplevel", "--git-path", "index", "--git-path", "objects")
             if found.returncode:

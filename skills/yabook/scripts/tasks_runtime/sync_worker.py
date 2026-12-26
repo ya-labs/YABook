@@ -95,7 +95,7 @@ def schedule(cfg, config_path=None):
     return True
 
 
-def _drain(store, local, repository, confidential=None):
+def _drain(store, local, repository, confidential=None, before=None):
     delay_index = 0
     while True:
         request = _read(local, REQUEST)
@@ -110,6 +110,11 @@ def _drain(store, local, repository, confidential=None):
             atomic_write(local / RESULT, json.dumps(dict(pedido=request, estado=state, **details)))
 
         report("sincronizando")
+        if before:  # o que entra no mesmo commit; falha aqui não impede o envio dos cards
+            try:
+                before()
+            except Exception:
+                pass
         try:
             sync(store.root, repository=repository, confidential=confidential)
         except SyncConflict as conflict:
@@ -124,13 +129,13 @@ def _drain(store, local, repository, confidential=None):
             delay_index = 0
 
 
-def work(store, repository, confidential=None):
+def work(store, repository, confidential=None, before=None):
     local = store.root / "local"
     while True:
         with (local / "sync-worker.lock").open("a+", encoding="utf-8") as stream:
             try:
                 with file_lock(stream, blocking=False):
-                    done = _drain(store, local, repository, confidential)
+                    done = _drain(store, local, repository, confidential, before)
             except BlockingIOError:
                 return
         # Cobre um pedido publicado enquanto o processo anterior soltava a trava.

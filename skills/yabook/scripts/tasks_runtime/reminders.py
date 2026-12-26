@@ -386,7 +386,7 @@ def chain_ids(store, identifier):
     from . import tree
     if not identifier or not store.exists(identifier):
         return []
-    index = tree.index_of(store.list())
+    index = tree.index_for(store, identifier)
     return [item["id"] for item in tree.chain(index[identifier], index)] if identifier in index else [identifier]
 
 
