@@ -64,6 +64,8 @@ class HookRapidoTest(unittest.TestCase):
         env = patch.dict(os.environ, dict(GIT_ENV, YABOOK_CONFIG=str(self.home / "config.json"),
                                           YABOOK_STATE=str(self.home / "sessions"), YABOOK_QUEUE=str(self.home / "queue")))
         env.start(); self.addCleanup(env.stop)
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES"):  # com elas, o hook deixa a resposta para o Git
+            os.environ.pop(name, None)
         self.repo = self.home / "repo"; self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
         (self.repo / "a.txt").write_text("um\n", encoding="utf-8")
