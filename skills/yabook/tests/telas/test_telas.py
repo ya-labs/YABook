@@ -373,7 +373,7 @@ class TelasTest(unittest.TestCase):
         (raiz / "duelo.py").write_text("print('{}')", encoding="utf-8")
         (duelo / "duelo.json").write_text(json.dumps(dict(titulo="Curto contra longo", criado="2026-12-01T10:00:00-03:00", jeitos=["A", "B"], rodadas=1,
             tarefas=["p/1", "p/2"], contrato={}, grupos=[dict(tarefa="p/%d" % n, rodada=1, ordem=["A", "B"]) for n in (1, 2)])), encoding="utf-8")
-        self.web.js("setPref('analises.aba', 'testes'); location.hash = '#metricas'")
+        self.web.js("location.hash = '#testes'")
         self.web.ver("0 de 2 pares prontos", ".duelo")
         for jeito in "AB":
             (duelo / ("resultados/p_1-%s-r1.json" % jeito)).write_text(json.dumps(dict(equivalente_usd=0.5, julgado="x", passou=True)), encoding="utf-8")

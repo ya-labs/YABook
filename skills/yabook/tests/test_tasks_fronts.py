@@ -132,6 +132,10 @@ class FrontsTest(unittest.TestCase):
             fronts.withdraw(self.tasks, "+Tasks", self.numbers[0])
 
     # Quadro
+    def test_board_plan_carries_the_colour_and_number_of_the_coordinator(self):
+        front = Board(self.store).state()["frentes"][0]
+        self.assertEqual((front["nome"], front["cor"], front["papel"]), ("+Tasks", fronts.listing(self.store)[0]["cor"], "coordenador"))
+
     def test_board_marks_who_waits_for_the_person(self):
         def waiting():
             return [card["id"] for card in Board(self.store).state()["frentes"][0]["cards"] if card["espera"]]

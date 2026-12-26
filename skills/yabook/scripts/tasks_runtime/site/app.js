@@ -2921,7 +2921,7 @@ function readPlans(estado) {
     const itens = front.cards.map((entry) => ({ ...entry, tarefa: index.get(entry.id) }))
       .filter((entry) => entry.tarefa && entry.tarefa.papel !== "arquivado")
       .map((entry, position) => ({ ...entry, posicao: position + 1, feito: entry.tarefa.papel === "concluido" }));
-    return { id: front.id, nome: front.nome, itens, feitos: itens.filter((item) => item.feito).length,
+    return { ...front, itens, feitos: itens.filter((item) => item.feito).length,
       espera: itens.filter((item) => item.espera && !item.feito).length };
   }).filter((plan) => plan.itens.length);
 }
@@ -2935,9 +2935,9 @@ function planBadges(task) {
   return boardPlans(effectiveState()).flatMap((plan) => {
     const item = plan.itens.find((entry) => entry.id === task.id);
     if (!item) return [];
-    const title = `Plano ${plan.nome}: ${item.posicao} de ${plan.itens.length}`;
+    const title = `Plano ${frontName(plan)}: ${item.posicao} de ${plan.itens.length}`;
     return [h("span", { class: "card-plano", role: "img", title, "aria-label": title },
-      h("strong", {}, plan.nome), ` · ${item.posicao} de ${plan.itens.length}`)];
+      frontTag(plan), ` · ${item.posicao} de ${plan.itens.length}`)];
   });
 }
 
@@ -2949,7 +2949,7 @@ function planControl(plan) {
     h("button", { type: "button", class: "plano-filtrar", "aria-pressed": String(active), "data-focus": `plano:${plan.id}`,
       title: active ? "Mostrar todos os cards" : `Mostrar só os cards do plano ${plan.nome}`,
       onclick: () => applyBoardFilter("plano", active ? "" : plan.id) },
-      h("strong", {}, plan.nome),
+      frontTag(plan),
       h("span", { class: "plano-progresso", "aria-hidden": "true" }, h("i", { style: `width:${plan.feitos / plan.itens.length * 100}%` })),
       h("span", { class: "plano-conta" }, `${plan.feitos} de ${plan.itens.length}`),
       plan.espera ? h("span", { class: "plano-espera" }, `${plan.espera} espera${plan.espera > 1 ? "m" : ""} você`) : null,
@@ -2991,10 +2991,10 @@ function fillPlans(estado, board) {
   fill(list, open ? planList(open) : []);
 }
 
-const ANALYSIS_TABS = [["metricas", "Métricas"], ["revisoes", "Revisões"], ["testes", "Testes"]];
+const ANALYSIS_TABS = [["metricas", "Métricas"], ["revisoes", "Revisões"]];
 
 function analysisTabsControl() {
-  const current = pref("analises.aba", "metricas");
+  const current = pref("analises.aba", "metricas") === "revisoes" ? "revisoes" : "metricas";
   return ANALYSIS_TABS.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao",
     "aria-pressed": String(key === current),
     onclick: () => { setPref("analises.aba", key); render(); } }, label));
@@ -3070,6 +3070,7 @@ function duelCard(duel) {
   return h("li", { class: "caixa duelo", "data-situacao": duel.situacao },
     h("header", {}, h("h3", {}, duel.nome), pill(label, color)),
     h("div", { class: "corpo" },
+      duel.frente ? frontTag(duel.frente) : null,
       duel.resultado ? h("p", { class: "duelo-resultado" }, duel.resultado) : null,
       duel.motivo ? h("p", {}, sentence(duel.motivo)) : null,
       left || !duel.resultado ? h("div", { class: "duelo-pares" },
@@ -3138,8 +3139,12 @@ function decisionsWaiting() {
 
 // Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
 function frontTag(front, text) {
-  return h("span", { class: "frente-tag", "data-cor": front.cor.replace("-quadrado", ""), "data-forma": front.cor.endsWith("-quadrado") ? "quadrado" : null },
-    h("i", { "aria-hidden": "true" }), text || (front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero + " · " : "") + front.nome);
+  return h("span", { class: "frente-tag", "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null },
+    h("i", { "aria-hidden": "true" }), text || frontName(front));
+}
+
+function frontName(front) {
+  return (front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero + " · " : "") + front.nome;
 }
 
 function decisionCard(item) {
@@ -3903,7 +3908,7 @@ const VIEWS = {
       return h("div", {}, usage, h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item" },
         h("div", { class: "agente-item-topo" },
           h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
-            onclick: () => openAgent(agent.chave, "lista") }, agent.referencia),
+            onclick: () => openAgent(agent.chave, "lista") }, agent.identidade ? frontTag(agent.identidade) : agent.referencia),
           h("span", {}, agent.provedores.map(agentName).join(" + ") || "—"),
           agent.estado && agent.estado !== "ativo" ? h("span", { class: "selo neutro" }, agent.estado) : null,
           agent.ultima_atividade ? h("span", { class: "vazio", title: when(agent.ultima_atividade) }, agentAgo(agent.ultima_atividade)) : null,
@@ -4328,13 +4333,18 @@ const VIEWS = {
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
   },
+  testes: {
+    titulo: "Testes",
+    descricao: "Duelos entre jeitos de trabalhar: quem entrega certo gastando menos.",
+    icone: "alvo",
+    render: () => renderTests(),
+  },
   metricas: {
     titulo: "Análises",
-    descricao: "Métricas dos resumos diários de cada máquina, as revisões do YABook (plan retro) e os duelos entre jeitos de trabalhar.",
+    descricao: "Métricas dos resumos diários de cada máquina e as revisões do YABook (plan retro).",
     icone: "grafico",
     async render() {
       if (pref("analises.aba", "metricas") === "revisoes") return renderReviews();
-      if (pref("analises.aba", "metricas") === "testes") return renderTests();
       const days = pref("metricas.dias", "7");
       const machine = pref("metricas.maquina", "");
       let data;
@@ -4839,7 +4849,7 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "materiais", "fila"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"];
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
@@ -5771,7 +5781,7 @@ function listen() {
   source.addEventListener("conversas", () => { loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
   source.addEventListener("decisoes", refreshDecisions);
   source.addEventListener("fila", () => loadQueue());
-  source.addEventListener("testes", () => { if (currentView() === "metricas" && pref("analises.aba", "metricas") === "testes") render(); });
+  source.addEventListener("testes", () => { if (currentView() === "testes") render(); });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }

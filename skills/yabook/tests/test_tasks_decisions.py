@@ -204,10 +204,10 @@ class DecisionsTest(unittest.TestCase):
             row = dict(type="assistant", timestamp="2026-12-25T10:%02d:00Z" % minute, message=dict(content=[dict(type="tool_use", input=dict(command=text))]))
             with (self.home / ".claude/projects/p" / (CHAT % number + ".jsonl")).open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
-        words = ('feat: trocar "a" vitrine', " commit")
-        self.assertEqual(authors.search(words, 0, skip=[CHAT % 4]), CHAT % 2)
-        self.assertIsNone(authors.search(words, 4e9))
-        self.assertIsNone(authors.search(("feat: outra coisa", " commit"), 0))
+        words, made = ('feat: trocar "a" vitrine', " commit"), decisions.rounds._moment("2026-12-25T10:04:00Z").timestamp()
+        self.assertEqual(authors.search(words, made, skip=[CHAT % 4]), CHAT % 2)  # o último antes do commit, não quem repetiu depois
+        self.assertIsNone(authors.search(words, made + 9000))
+        self.assertIsNone(authors.search(("feat: outra coisa", " commit"), made))
 
     def test_left_for_later_keeps_the_first_date_and_never_alerts(self):
         watch, shown = self.watch()

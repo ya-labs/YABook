@@ -90,6 +90,11 @@ def board_list(store, include_done=False):
     ancestrais (para o recorte por épico), provedores, última atividade, achados pendentes e
     lembretes do agente que já valem e não foram entregues. Ordem: última atividade primeiro."""
     from . import reminders, tree
+    try:
+        from . import fronts
+        people = fronts.identities(store)[0]
+    except ImportError:  # plugins separados
+        people = {}
     index = tree.index_of(store.list())
     waiting = {}
     for item in reminders.pending(root=store.root):
@@ -108,6 +113,7 @@ def board_list(store, include_done=False):
         result.append(dict(
             chave=data.get("_arquivo"), numero=data["numero"], maquina=data.get("maquina"), estado=data.get("estado"),
             referencia=reference(data) if numbers[data["numero"]] > 1 else "$%d" % data["numero"],
+            identidade=people.get(reference(data)),
             provedores=sorted({chat.get("provedor") for chat in chats if chat.get("provedor")}),
             ultima_atividade=last or None,
             frente=dict(id=front["id"], numero=front.get("numero"), titulo=front.get("titulo"),

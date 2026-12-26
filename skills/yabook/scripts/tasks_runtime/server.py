@@ -473,8 +473,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/testes":
                 if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                from . import duels
-                return self._send(HTTPStatus.OK, duels.overview(self.board.cfg))
+                from . import authors, duels
+                data = duels.overview(self.board.cfg)
+                authors.sign(self.board.store, data["duelos"])
+                return self._send(HTTPStatus.OK, data)
             if url.path.startswith("/api/retomar/"):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

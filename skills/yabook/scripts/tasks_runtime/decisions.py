@@ -1,7 +1,8 @@
 """Caixa de decisões: numa lista só, o que espera pela pessoa em todos os chats, nos cards e na fila.
 
-Lê o fim de cada chat desta máquina, os cards, as pastas da fila e, no Git, o trabalho pronto e não publicado. Nenhum texto de chat vai para o
-repositório de tarefas; nesta máquina ficam só o horário em que a decisão surgiu e o que a pessoa fez com ela. A decisão de um chat sai quando ele tem um turno novo depois da pergunta, e a de um card, quando ele é
+Lê o fim de cada chat desta máquina, os cards, as pastas da fila e, no Git, o trabalho pronto e não publicado. Nenhum
+texto de chat vai para o repositório de tarefas; nesta máquina ficam só o horário em que a decisão surgiu e o que a pessoa
+fez com ela. A decisão de um chat sai quando ele tem um turno novo depois da pergunta, e a de um card, quando ele é
 respondido ou concluído.
 """
 import datetime
@@ -13,7 +14,6 @@ import sys
 from pathlib import Path
 
 from . import authors, conversations, rounds, tree, unpublished, work_queue, working
-
 from .store import atomic_write
 
 try:

@@ -7,19 +7,20 @@ import json
 import threading
 import time
 
-from . import conversations
+from . import conversations, rounds
 
 RETRY = 600
-_known = {}  # {(palavras, desde): (horário da busca, conversa ou None)}
+BEFORE = 3600  # o comando que cria algo termina logo depois de começar
+_known = {}  # {(palavras, até): (horário da busca, conversa ou None)}
 _lock = threading.Lock()
 
 
-def search(words, since, skip=()):
-    """Primeira conversa, desde `since`, com um comando que tem todas as palavras. `skip`: forks, que repetem o original."""
+def search(words, until, skip=()):
+    """Conversa do último comando com todas as palavras, na hora que termina em `until`. `skip`: forks, que repetem o original."""
     needles, found = [json.dumps(word, ensure_ascii=False)[1:-1].encode() for word in words], []
     for conversation, path in conversations._files().items():
         try:
-            if conversation in skip or path.stat().st_mtime < since:
+            if conversation in skip or path.stat().st_mtime < until - BEFORE:
                 continue
             data = path.read_bytes()
         except OSError:
@@ -31,17 +32,18 @@ def search(words, since, skip=()):
             row = data[data.rfind(b"\n", 0, position) + 1:end]
             if b'"tool_use"' in row and all(needle in row for needle in needles):
                 try:
-                    found.append((json.loads(row)["timestamp"], conversation))
-                    break
-                except (ValueError, KeyError, TypeError):
+                    moment = rounds._moment(json.loads(row)["timestamp"]).timestamp()
+                    if until - BEFORE <= moment < until + 1:
+                        found.append((moment, conversation))
+                except (ValueError, KeyError, TypeError, AttributeError):
                     pass
             position = data.find(needles[0], end)
-    return min(found)[1] if found else None
+    return max(found)[1] if found else None
 
 
-def find(words, since, skip=()):
+def find(words, until, skip=()):
     """Como `search`, sem esperar: None até a busca terminar."""
-    key = tuple(words), int(since)
+    key = tuple(words), int(until)
     with _lock:
         known = _known.get(key)
         if known and (known[1] or time.monotonic() - known[0] < RETRY):
@@ -49,8 +51,28 @@ def find(words, since, skip=()):
         _known[key] = time.monotonic(), None
 
     def run():
-        found = search(words, since, skip)
+        found = search(words, until, skip)
         with _lock:
             _known[key] = time.monotonic(), found
     threading.Thread(target=run, daemon=True).start()
     return None
+
+
+def answered():
+    """Quantas buscas acharam o chat: a tela se atualiza quando muda."""
+    with _lock:
+        return sum(1 for _, found in _known.values() if found)
+
+
+def sign(store, duels):
+    """Põe em cada duelo a frente do chat que o começou; sem achar o chat, fica sem frente."""
+    from . import decisions
+    if not duels or not decisions.fronts:
+        return duels
+    forks = [key for key, record in decisions.app_chats().items() if record["fora"]]
+    people, owners = decisions.fronts.identities(store)[0], decisions._owners(store)
+    for duel in duels:
+        moment = rounds._moment(duel.get("criado"))
+        agent = owners.get(("claude", find((duel["id"], "duelo.py"), moment.timestamp(), forks))) if moment else None
+        duel["frente"] = people.get(conversations.agents.reference(agent)) if agent else None
+    return duels

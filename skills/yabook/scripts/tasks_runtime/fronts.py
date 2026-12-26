@@ -63,6 +63,12 @@ def _free_color(items):
     return next((color for color in COLORS if color not in used), COLORS[0])
 
 
+def face(item, number=None, role="coordenador"):
+    """Como uma frente aparece em toda tela: cor, número e nome. Sem `number`, o do coordenador."""
+    owner = re.match(r"\$(\d+)", item["agente"] or "")
+    return dict(nome=item["nome"], cor=item["cor"], numero=number or (int(owner.group(1)) if owner else None), papel=role)
+
+
 def identities(store):
     """Quem é cada agente e de que frente é cada card: (`agente -> {nome, cor, papel}`, `card -> {nome, cor, agente}`).
 
@@ -70,14 +76,12 @@ def identities(store):
     items = listing(store)
     cards = {card["tarefa"]: item for item in items for card in item["cards"]}
     crew = {ref: item for item in items for ref in _crew(item)}
-    show = lambda item, number, role: dict(nome=item["nome"], cor=item["cor"], numero=number, papel=role)
-    owner = lambda item: int(re.match(r"\$(\d+)", item["agente"]).group(1)) if item["agente"] else None
     people = {}
     for data in agents.all_agents(store):
         ref = agents.reference(data)
         if item := crew.get(ref) or cards.get(data.get("frente")):
-            people[ref] = show(item, data["numero"], "coordenador" if item["agente"] == ref else "desenvolvedor")
-    return people, {task: show(item, owner(item), "coordenador") for task, item in cards.items()}
+            people[ref] = face(item, data["numero"], "coordenador" if item["agente"] == ref else "desenvolvedor")
+    return people, {task: face(item) for task, item in cards.items()}
 
 
 def _plain(name):
@@ -312,7 +316,7 @@ def board(store, tasks=None):
             if data and role != "arquivado":
                 cards.append(dict(id=data["id"], depois=bool(card.get("entrou_depois")), espera=_waits(data, role, asked, stage)))
         if cards:
-            result.append(dict(id=item["id"], nome=item["nome"], cards=cards))
+            result.append(dict(face(item), id=item["id"], cards=cards))
     return result
 
 

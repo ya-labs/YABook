@@ -1,4 +1,4 @@
-"""Aba Testes da tela Análises: os duelos deste computador, ao vivo e só para leitura.
+"""Tela Testes: os duelos deste computador, ao vivo e só para leitura.
 
 Um duelo põe dois jeitos de trabalhar para fazer as mesmas tarefas. O programa `duelo.py` roda, julga e faz a conta; aqui só se
 lê o que ele grava em `duelos/<nome>/`. O placar vem do próprio programa, para a tela nunca ter outra conta.
@@ -13,6 +13,8 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+
+from . import authors
 
 PROGRAM = "duelo.py"
 TIMEOUT = 60
@@ -214,4 +216,4 @@ def overview(cfg=None):
 def signature(cfg=None):
     """Muda quando a aba precisa ser relida: entrega gravada ou julgada, começo, parada e fim."""
     root = folder(cfg)
-    return [(path.name, _mark(path), (path / "PARADO").exists()) for path in _duels(root)], _busy(root)
+    return [(path.name, _mark(path), (path / "PARADO").exists()) for path in _duels(root)], _busy(root), authors.answered()
