@@ -682,17 +682,29 @@ quick_validate.py skills/yabook
 ### Verificações automáticas
 
 O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR só as
-conferências rápidas: versão do pacote, prova real, avaliação do ranking da memória, orçamento de contexto e
-validação do plugin. A `main` exige os checks `ubuntu-latest · Python 3.x` e
-`Validação do plugin`, então eles aparecem em todo PR: em PR só de documentação
-fora de `skills/`, o job `Mudanças de código` detecta isso e as
-conferências terminam em segundos. Com os checks verdes, `gh pr merge --auto --squash` integra o
+conferências rápidas, num job só: versão do pacote, prova real, avaliação do ranking da memória, orçamento de
+contexto e validação do plugin. A `main` e a `dev` exigem os checks `ubuntu-latest · Python 3.x` e
+`Validação do plugin`; o job publica o segundo com o resultado da validação. Em PR só de documentação
+fora de `skills/`, as conferências terminam em segundos. Com os checks verdes, `gh pr merge --auto --squash` integra o
 PR sem acompanhamento.
 
-A suíte da skill e os testes da extensão rodam depois do merge, no commit
-integrado, com Python 3.10 e o atual (`.github/workflows/suite.yml`). O plugin só
-é publicado se eles passarem; veja a [release](../processos/release-do-plugin.md).
-A mesma suíte roda todo dia e sob demanda.
+A suíte da skill e os testes da extensão (`.github/workflows/suite.yml`) rodam na release, no commit
+integrado na `main`, com Python 3.10 e o atual. O plugin só é publicado se eles passarem; veja a
+[release](../processos/release-do-plugin.md). Na `dev`, a mesma suíte roda todo dia com Python 3.10, só quando
+houve commit desde a última suíte verde, e sob demanda em qualquer branch.
+
+Nos PRs para a `dev`, a suíte roda antes do merge (`.github/workflows/suite-do-pr.yml`), e a `dev`
+exige os checks `Suíte do PR / Suíte · Python 3.10` e `Suíte do PR / Suíte · Python 3.x`. A regra vale
+enquanto o repositório for público, porque os minutos do Actions são grátis. PR sem os dois checks, aberto antes
+da regra ou com a base trocada para a `dev`, fica barrado até um push, `gh pr update-branch` ou fechar e reabrir.
+
+Para voltar atrás, nesta ordem, e antes de tornar o repositório privado:
+
+1. Em Settings > Branches, na regra da `dev`, retire os dois checks da lista de exigidos.
+2. Por PR, remova `suite-do-pr.yml`, o teste `test_pull_request_to_dev_runs_the_whole_suite_under_the_required_names`,
+   estes parágrafos e a menção em `AGENTS.md`. Se o teste ficar, a suíte quebra e a release não publica.
+
+Na ordem inversa, os PRs esperariam checks que não existem mais.
 
 Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório do GitHub:
 
