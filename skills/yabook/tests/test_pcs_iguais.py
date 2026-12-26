@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -24,10 +23,7 @@ from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
 
-REPOS = ("tasks", "memoria", "docs", "codigo")
-PRIVATE = "org/copia"
-TOKEN = "glpat-" + "a1B2c3D4e5F6g7H8i9J0k1"  # montado aqui para o filtro não achar uma chave neste arquivo
-CHAT = "11111111-2222-3333-4444-555555555555"
+REPOS = ("tasks", "memoria", "docs")
 # Guarda cada chamada; `consulta` diz o que responder à leitura do que já existe.
 FAKE = """import json, pathlib, sys
 here = pathlib.Path(__file__).parent
@@ -70,7 +66,7 @@ class PcsTest(unittest.TestCase):
         scaffold(home / "tasks")
         Tasks(TaskStore(home / "tasks"), dict(machine="casa")).add("tarefa", "Agenda", size=1)
         Vault(home / "memoria").bootstrap("demo")
-        for name in ("docs/README.md", "docs/plano.md", "codigo/skills/yabook/SKILL.md"):
+        for name in ("docs/README.md", "docs/plano.md"):
             (home / name).parent.mkdir(parents=True, exist_ok=True)
             (home / name).write_text("original\n", encoding="utf-8", newline="\n")
         for name in REPOS:
@@ -81,7 +77,6 @@ class PcsTest(unittest.TestCase):
             git(home / name, "add", "-A")
             git(home / name, "commit", "-qm", "inicio")
             git(home / name, "push", "-q", "-u", "origin", "main")
-        git(cls.model / "remoto", "init", "-q", "--template=", "--bare", "-b", "main", "copia.git")
         shutil.copytree(home, cls.model / "trabalho")
 
     def setUp(self):
@@ -108,8 +103,6 @@ class PcsTest(unittest.TestCase):
             shutil.copytree(self.model / "remoto" / (name + ".git"), self.base / "remoto" / (name + ".git"))
         for machine in (self.home, self.work):
             self.configure(machine)
-            if "codigo" in names:
-                self.age(machine / "codigo")
 
     def config(self, machine):
         return machine / "config" / "config.json"
@@ -123,17 +116,9 @@ class PcsTest(unittest.TestCase):
             value["tasks"] = dict(root=str(machine / "tasks"), machine=machine.name, repository="org/tasks")
         if "memoria" in self.names:
             value["memory_root"] = str(machine / "memoria")
-        if "codigo" in self.names:
-            value["pcs_iguais"].setdefault("codigo", str(machine / "codigo"))
         if terms:
             value.setdefault("tasks", dict(machine=machine.name))["terms"] = str(terms)
         path.write_text(json.dumps(value), encoding="utf-8")
-
-    @staticmethod
-    def age(folder, seconds=3600):
-        stamp = time.time() - seconds
-        for path in folder.rglob("*"):
-            os.utime(path, (stamp, stamp))
 
     def round(self, machine, minutes=0, **options):
         return pcs.round_once(self.config(machine), now=self.now + timedelta(minutes=minutes), **options)
@@ -163,12 +148,6 @@ class PcsTest(unittest.TestCase):
                           learning=dict(execution="automatic"))
         proposal = vault.prepare([dict(collection="records", id=identifier, value=entry)], assessment, "teste")
         apply_and_publish(vault, proposal["id"], proposal["approval_hash"], automatic=True, publish_now=False)
-
-    def chat(self, folder, hours=0):
-        path = self.agents / ".claude/projects/p" / (CHAT + ".jsonl")
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps(dict(type="user", cwd=str(folder)), separators=(",", ":")) + "\n", encoding="utf-8")
-        os.utime(path, (time.time() - hours * 3600,) * 2)
 
     # Dados
     def test_news_of_one_machine_reach_the_other_in_the_three_repositories(self):
@@ -250,7 +229,7 @@ class PcsTest(unittest.TestCase):
         self.assertFalse([line for line in lines if "sem enviar" in line])
         self.assertEqual(self.situation(self.home), ["Casa ainda não completou uma rodada"])
         late = self.round(self.home, minutes=61)
-        for name in ("Tasks", "Memória", "Docs", "YABook"):
+        for name in ("Tasks", "Memória", "Docs"):
             self.assertIn(name + " sem enviar nem receber há 1 h 01", late)
         away.rename(self.base / "remoto")
         back = self.round(self.home, minutes=66)
@@ -265,178 +244,12 @@ class PcsTest(unittest.TestCase):
             (self.home / name / ".git/rebase-merge").mkdir()
         before = {name: self.head(self.home, name) for name in REPOS}
         lines = self.round(self.home)
-        for name in ("Tasks", "Memória", "Docs", "YABook"):
+        for name in ("Tasks", "Memória", "Docs"):
             self.assertIn(name + " com uma operação do Git pela metade", lines)
         self.assertEqual({name: self.head(self.home, name) for name in REPOS}, before)
         self.assertTrue((self.home / "docs/.git/rebase-merge").is_dir())
 
-    # Código
-    def test_free_code_folder_moves_forward(self):
-        self.use("codigo")
-        head = self.news("codigo")
-        self.assertIn("YABook: main atualizada", self.round(self.home))
-        self.assertEqual(self.head(self.home, "codigo"), head)
-
-    def test_code_folder_in_use_is_only_fetched(self):
-        self.use("codigo")
-        head, folder = self.news("codigo"), self.home / "codigo"
-        before = self.head(self.home, "codigo")
-
-        def waits(reason):
-            self.assertIn("YABook: main não foi atualizada: " + reason, self.round(self.home))
-            self.assertEqual(self.head(self.home, "codigo"), before)
-            self.assertEqual(git(folder, "rev-parse", "origin/main"), head)
-
-        (folder / "rascunho.txt").write_text("x", encoding="utf-8")
-        waits("alteração sem commit")
-        (folder / "rascunho.txt").unlink()
-        os.utime(folder / "skills/yabook/SKILL.md")
-        waits("arquivo mudado há pouco")
-        self.age(folder)
-        self.chat(folder / "skills")
-        waits("conversa aberta na pasta")
-        with patch.object(pcs.conversations, "_files", side_effect=OSError("sem acesso")):
-            waits("não deu para conferir (sem acesso)")
-        shutil.rmtree(self.agents)
-        self.chat(folder, hours=pcs.conversations.HOURS + 1)
-        self.assertIn("YABook: main atualizada", self.round(self.home))
-
-    def test_main_that_is_not_open_moves_and_a_diverged_one_does_not(self):
-        self.use("codigo")
-        folder = self.home / "codigo"
-        git(folder, "switch", "-q", "-c", "outra")
-        head = self.news("codigo")
-        self.round(self.home)
-        self.assertEqual((git(folder, "rev-parse", "main"), git(folder, "branch", "--show-current")), (head, "outra"))
-        git(folder, "switch", "-q", "main")
-        own = self.commit(folder, "local.md")
-        self.news("codigo", text="mais\n")
-        self.age(folder)
-        self.assertIn("falta guardar 1 branch", self.round(self.home))
-        self.assertEqual(self.head(self.home, "codigo"), own)
-
-    def test_forgotten_work_and_branches_only_here_are_warned(self):
-        self.use("codigo")
-        folder, other = self.home / "codigo", self.home / "outra-pasta"
-        git(folder, "worktree", "add", "-q", "-b", "sozinha", str(other))
-        self.commit(other, "a.md")
-        (other / "b.md").write_text("x", encoding="utf-8")
-        self.age(other, 25 * 3600)
-        lines = self.round(self.home)
-        self.assertEqual(lines[-2:], ["trabalho sem commit há mais de um dia em 1 pasta", "falta guardar 1 branch"])
-        self.assertEqual(git(self.base / "remoto/codigo.git", "branch", "--format=%(refname:short)"), "main")
-
-    # Cópia privada
-    def copies(self):
-        return dict(line.split() for line in git(self.base / "remoto/copia.git", "for-each-ref", "refs/heads",
-                                                 "--format=%(refname:lstrip=2) %(objectname)").splitlines())
-
-    def copy(self, **options):
-        self.use("codigo")
-        shutil.copytree(self.model / "remoto/copia.git", self.base / "remoto/copia.git")
-        self.configure(self.home, copia=PRIVATE, **options)
-        git(self.home / "codigo", "switch", "-q", "-c", "nova")
-        return self.home / "codigo"
-
-    def test_branch_only_here_is_kept_and_a_rewritten_one_gets_the_date(self):
-        folder = self.copy()
-        first = self.commit(folder, "a.md")
-        self.assertEqual(self.round(self.home), ["YABook: guardou 1 branch na cópia privada"])
-        self.assertEqual(self.copies(), {"local/nova": first})
-        self.assertEqual(self.round(self.home), [])  # já guardada
-        second = self.commit(folder, "b.md")
-        self.round(self.home)
-        self.assertEqual(self.copies(), {"local/nova": second})
-        git(folder, "commit", "-q", "--amend", "-m", "docs: reescrita")
-        third = git(folder, "rev-parse", "HEAD")
-        self.round(self.home)
-        dated = "local/nova-" + datetime.now().strftime("%Y-%m-%d")
-        self.assertEqual(self.copies(), {"local/nova": second, dated: third})
-        last = self.commit(folder, "c.md")
-        self.round(self.home)
-        self.assertEqual(self.copies(), {"local/nova": second, dated: last})
-        self.assertEqual(git(self.base / "remoto/codigo.git", "branch", "--format=%(refname:short)"), "main")
-
-    def test_secret_in_any_commit_holds_only_that_branch(self):
-        folder = self.copy()
-        self.commit(folder, "a.md", "chave %s\n" % TOKEN)
-        bad = git(folder, "rev-parse", "--short=10", "HEAD")
-        self.commit(folder, "a.md", "limpo\n")  # o resultado final não tem a chave, mas o histórico tem
-        git(folder, "switch", "-q", "-c", "boa", "main")
-        good = self.commit(folder, "b.md")
-        lines = self.round(self.home)
-        self.assertEqual(lines, ["YABook: nova não foi guardada: possível senha ou chave no commit " + bad,
-                                 "YABook: guardou 1 branch na cópia privada",
-                                 "1 branch sem guardar: possível senha ou termo restrito"])
-        self.assertNotIn(TOKEN, "\n".join(lines))
-        self.assertEqual(self.copies(), {"local/boa": good})
-        with patch.object(pcs, "_verdicts") as verdicts:
-            self.assertIn("1 branch sem guardar: possível senha ou termo restrito", self.round(self.home))
-        verdicts.assert_not_called()  # a retida só é lida de novo se mudar
-
-    def test_message_and_merge_are_checked_and_context_is_not(self):
-        folder = self.copy()
-        git(folder, "switch", "-q", "main")
-        self.commit(folder, "a.md", "linha\nchave %s\nfim\n" % TOKEN)
-        git(folder, "push", "-q")  # já é público: não segura quem só passa perto
-        git(folder, "switch", "-q", "nova")
-        git(folder, "merge", "-q", "main")
-        self.commit(folder, "a.md", "outra\nchave %s\nfim\n" % TOKEN)
-        tip = git(folder, "rev-parse", "HEAD")
-        self.round(self.home)
-        self.assertEqual(self.copies(), {"local/nova": tip})
-        git(folder, "commit", "-q", "--allow-empty", "-m", "chave " + TOKEN)
-        self.assertIn("1 branch sem guardar: possível senha ou termo restrito", self.round(self.home))
-        git(folder, "reset", "-q", "--hard", tip)
-        git(folder, "switch", "-q", "-c", "lado", "HEAD~1")
-        self.commit(folder, "b.md")
-        git(folder, "merge", "-q", "--no-commit", "nova")
-        (folder / "c.md").write_text(TOKEN, encoding="utf-8")  # a chave entra só na junção
-        git(folder, "add", "-A")
-        git(folder, "commit", "-qm", "junta")
-        self.round(self.home)
-        self.assertEqual(self.copies(), {"local/nova": tip})
-
-    def test_nothing_is_sent_when_the_destination_is_not_surely_private(self):
-        folder = self.copy()
-        self.commit(folder, "a.md")
-        for answer in (dict(private=False), None, {}):
-            self.answer = answer
-            self.assertEqual(self.round(self.home), [
-                "YABook: nada foi guardado: não deu para confirmar que o repositório é privado",
-                "cópia privada precisa de conferência", "falta guardar 1 branch"])
-        with patch("tasks_runtime.remote.info", side_effect=ValueError("sem rede")):
-            self.assertIn("cópia privada precisa de conferência", self.round(self.home))
-        self.assertEqual(self.copies(), {})
-
-    def test_restricted_terms_hold_the_code(self):
-        terms = self.base / "termos.txt"
-        folder = self.copy(exige_termos=True)
-        self.commit(folder, "a.md", "feito para a Empresa Fictícia\n")
-        self.assertIn("YABook: nada foi guardado: falta a lista de termos restritos neste PC", self.round(self.home))
-        self.configure(self.home, copia=PRIVATE, terms=terms)  # lista citada, mas o arquivo não existe
-        self.assertIn("YABook: nada foi guardado: falta a lista de termos restritos neste PC", self.round(self.home))
-        terms.write_text("empresa fictícia\n", encoding="utf-8")
-        self.assertIn("1 branch sem guardar: possível senha ou termo restrito", self.round(self.home))
-        self.assertEqual(self.copies(), {})
-        git(folder, "switch", "-q", "-c", "outra", "main")
-        head = self.commit(folder, "b.md")
-        self.round(self.home)
-        self.assertEqual(self.copies(), {"casa/outra": head})
-
-    def test_only_looking_does_not_keep_the_branches(self):
-        self.commit(self.copy(), "a.md")
-        before = tree(self.base)
-        self.assertEqual(self.round(self.home, only_look=True), [
-            "YABook: guardaria 1 branch na cópia privada", "falta guardar 1 branch"])
-        self.assertEqual(tree(self.base), before)
-
     # Rodada
-    def test_other_folder_is_refused_as_the_code(self):
-        self.use("docs", "codigo")
-        self.configure(self.home, codigo=str(self.home / "docs"))
-        self.assertIn("YABook: a pasta de `pcs_iguais.codigo` não é a do YABook", self.round(self.home))
-
     def test_off_by_default_and_only_the_chosen_repositories(self):
         self.use("tasks", "docs")
         head = self.commit(self.home / "docs")
@@ -467,13 +280,12 @@ class PcsTest(unittest.TestCase):
     def test_only_looking_changes_nothing(self):
         self.use(*REPOS)
         self.news("docs")
-        self.news("codigo")
         self.learn(self.home, "R1")
         Tasks(TaskStore(self.home / "tasks"), dict(machine="casa")).add("tarefa", "Nova", size=1)
         before = tree(self.base)
         self.assertEqual(self.round(self.home, only_look=True), [
             "Memória: enviaria a gravação pendente", "Docs: baixaria novidades",
-            "YABook: atualizaria main, se for avanço simples", "Tasks: gravaria e enviaria 2 arquivo(s) alterado(s)"])
+            "Tasks: gravaria e enviaria 2 arquivo(s) alterado(s)"])
         self.assertEqual(tree(self.base), before)
         self.configure(self.home, olhar=True)
         self.round(self.home)
@@ -509,8 +321,8 @@ class PcsTest(unittest.TestCase):
         write("trabalho", datetime(2026, 12, 25, 18, 2).astimezone())
         self.assertEqual(pcs.situation(self.home / "tasks", now), [
             "Casa em dia às 10h39 · Trabalho em dia às 18h02 de ontem", "Trabalho sem notícia há 16 h 37"])
-        write("casa", now, [dict(repositorio="codigo", codigo="so_aqui", desde=now.isoformat(), quantidade=3)])
-        self.assertTrue(pcs.situation(self.home / "tasks", now)[0].startswith("Casa: falta guardar 3 branches · "))
+        write("casa", now, [dict(repositorio="docs", codigo="divergiu", desde=now.isoformat(), quantidade=1)])
+        self.assertTrue(pcs.situation(self.home / "tasks", now)[0].startswith("Casa: Docs mudou nos dois PCs e falta juntar · "))
 
     def test_tasks_accepts_the_file_and_a_restricted_term_is_not_written(self):
         self.use("tasks")

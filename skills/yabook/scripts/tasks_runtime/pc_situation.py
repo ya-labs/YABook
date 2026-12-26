@@ -1,0 +1,78 @@
+"""Situação dos PCs (#925): cada um grava a sua em `situacao/<maquina>.json`, e o quadro e o comando mostram a de todos."""
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .events import _machine
+from .precommit_hook import find_terms
+from .store import atomic_write, data_lock
+from .working import duration
+
+NAMES = dict(tasks="Tasks", memoria="Memória", docs="Docs")
+EVERY, STALE = timedelta(minutes=30), timedelta(minutes=45)
+LOCK_WAIT = 60
+
+
+def moment(value):
+    return datetime.fromisoformat(value)
+
+
+def _minutes(since, now):
+    return max(0, int((now - since).total_seconds() // 60))
+
+
+def describe(item, now):
+    """Texto do aviso. O arquivo sincronizado leva só o código dele: nome de arquivo poderia ter termo restrito."""
+    name = NAMES.get(item["repositorio"], item["repositorio"])
+    since = duration(_minutes(moment(item["desde"]), now))
+    return dict(
+        conflito="%s com conflito para resolver" % name,
+        divergiu="%s mudou nos dois PCs e falta juntar" % name,
+        interrompido="%s com uma operação do Git pela metade" % name,
+        parado="%s sem enviar nem receber %s" % (name, since),
+        sem_commit="%s parado %s: alteração sem commit" % (name, since),
+    ).get(item["codigo"], "%s precisa de conferência" % name)
+
+
+def publish(store, machine, notices, complete, now):
+    """Grava a situação quando muda ou a cada 30 minutos. As outras chaves do arquivo são de outros programas."""
+    path = store.root / "situacao" / (_machine(machine) + ".json")
+    with data_lock(store.root, timeout=LOCK_WAIT):
+        try:
+            content = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            content = {}
+        old = content.get("sincronizacao") or {}
+        if old.get("avisos") == notices and now - moment(old["em"]) < EVERY:
+            return False
+        content["sincronizacao"] = dict(em=now.isoformat(timespec="seconds"), em_dia=complete, avisos=notices)
+        text = json.dumps(content, ensure_ascii=False, indent=2) + "\n"
+        if find_terms(path.name + "\n" + text, store.terms):
+            raise ValueError("a situação deste PC tem um termo restrito e não foi gravada")
+        atomic_write(path, text)
+    return True
+
+
+def _clock(when, now):
+    when = when.astimezone(now.tzinfo)
+    day = {0: "", 1: " de ontem"}.get((now.date() - when.date()).days, when.strftime(" de %d/%m"))
+    return when.strftime("às %Hh%M") + day
+
+
+def lines(root, now=None):
+    """A linha da situação e, abaixo dela, os PCs sem notícia."""
+    now, parts, silent = now or datetime.now().astimezone(), [], []
+    for path in sorted((Path(root) / "situacao").glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))["sincronizacao"]
+            last, name = moment(data["em"]), path.stem.capitalize()
+            if data["avisos"]:
+                parts.append("%s: %s" % (name, "; ".join(describe(item, now) for item in data["avisos"])))
+            else:
+                parts.append("%s em dia %s" % (name, _clock(moment(data["em_dia"]), now)) if data["em_dia"]
+                             else name + " ainda não completou uma rodada")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # arquivo de outro programa ou de outra versão
+        if now - last > STALE:
+            silent.append("%s sem notícia %s" % (name, duration(_minutes(last, now))))
+    return [" · ".join(parts) or "Nenhum PC gravou a situação ainda", *silent]

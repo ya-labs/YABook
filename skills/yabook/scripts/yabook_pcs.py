@@ -1,63 +1,44 @@
 #!/usr/bin/env python3
 """Mantém os PCs da pessoa iguais, sem modelo (#925): faz uma rodada e sai. O agendador chama a cada 5 minutos.
 
-Tasks e memória baixam e enviam pelos caminhos que já existem. O Docs só avança e envia commits prontos. No código,
-busca, avança a branch principal com a pasta livre, guarda numa cópia privada as branches que só existem neste PC e
-avisa. Nunca força envio, descarta ou esconde alteração, faz commit no Docs ou no código, apaga branch ou instala plugin.
+Tasks e memória baixam e enviam pelos caminhos que já existem. O Docs só avança e envia commits prontos.
+Nunca força envio, descarta ou esconde alteração, faz commit no Docs, apaga branch ou instala plugin.
 
 Desligado por padrão. Opções em `pcs_iguais`, no config do YABook:
   ligado        true faz a rodada agendada valer
   olhar         true só registra o que faria
-  repositorios  quais acompanhar: tasks, memoria, docs e codigo; sem a opção, os quatro
-  codigo        pasta do repositório do YABook
-  copia         repositório privado, dono/nome, que recebe as branches que só existem neste PC; sem ele, só avisa
-  exige_termos  true não envia código sem a lista de termos restritos (`tasks.terms`)
+  repositorios  quais acompanhar: tasks, memoria e docs; sem a opção, os três
 """
 import argparse
 import contextlib
-import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
-import time
-import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scheduler  # noqa: E402
-import yabook_worktree  # noqa: E402
 from memory_runtime import publish_worker  # noqa: E402
 from memory_runtime.core import Vault  # noqa: E402
 from memory_runtime.file_lock import file_lock  # noqa: E402
 from memory_runtime.gitstore import reconcile  # noqa: E402
-from memory_runtime.secrets_filter import FORMATS  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
-from tasks_runtime import commands, conversations, init as task_init, processes, remote, rounds, sync_worker  # noqa: E402
+from tasks_runtime import commands, init as task_init, processes, sync_worker  # noqa: E402
 from tasks_runtime.card_docs import _git, _reason, root_of  # noqa: E402
-from tasks_runtime.doc_transfer import KEYS  # noqa: E402
-from tasks_runtime.events import _machine  # noqa: E402
-from tasks_runtime.precommit_hook import find_terms, load_terms  # noqa: E402
+from tasks_runtime.pc_situation import NAMES, describe, lines as situation, moment, publish  # noqa: E402
 from tasks_runtime.store import TaskStore, atomic_write, data_lock  # noqa: E402
-from tasks_runtime.working import duration  # noqa: E402
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
-NAMES = dict(tasks="Tasks", memoria="Memória", docs="Docs", codigo="YABook")
 OPERATIONS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
 # Ninguém responde a uma pergunta de senha aqui, e olhar não pode regravar o índice do Git.
 QUIET_GIT = dict(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", GCM_INTERACTIVE="never", SSH_ASKPASS_REQUIRE="never",
                  GIT_OPTIONAL_LOCKS="0")
 LOCK_WAIT = 60
 ROUND_LIMIT = 15 * 60
-SLOW = 5 * 60  # segundos para enviar ou ler muitos commits
-IDLE = 10 * 60  # segundos sem mudança para a pasta de código contar como livre
-FORGOTTEN = 24 * 3600
 WAIT = dict(parado=timedelta(hours=1), sem_commit=timedelta(minutes=30))  # antes disso, só tenta de novo
-EVERY, STALE = timedelta(minutes=30), timedelta(minutes=45)
 LOG_LINES = 3000
-CWD = re.compile(rb'(?<!\\)"cwd":\s*("(?:[^"\\]|\\.)*")')
 
 
 # Git -------------------------------------------------------------------------
@@ -172,256 +153,20 @@ def docs(cfg, root, found, say):
         say("Docs: enviou %d commit(s)" % ahead)
 
 
-# Código ----------------------------------------------------------------------
-def _same(path):
-    return os.path.normcase(os.path.realpath(path))
-
-
-def _chatting(folder):
-    """Conversa recente do Claude ou do Codex que passou por esta pasta, pelo registro da própria conversa."""
-    target, since = _same(folder), time.time() - conversations.HOURS * 3600
-    recent = [path for path in (*conversations._files().values(), *rounds._codex_transcripts().values())
-              if path.stat().st_mtime >= since]
-    for path in recent:
-        with path.open("rb") as stream:
-            for line in stream:
-                for raw in CWD.findall(line):
-                    if (_same(json.loads(raw)) + os.sep).startswith(target + os.sep):
-                        return True
-    return False
-
-
-def _touched(git, folder):
-    limit = time.time() - IDLE
-    marks = _ask(git, "rev-parse", "--git-path", "index", "--git-path", "HEAD", "--git-path", "logs/HEAD").splitlines()
-    for name in [*marks, *filter(None, _ask(git, "ls-files", "-z").split("\0"))]:
-        with contextlib.suppress(FileNotFoundError):
-            if (Path(folder) / name).lstat().st_mtime > limit:
-                return True
-    return False
-
-
-def busy(folder):
-    """Motivo para não mexer nos arquivos desta pasta, ou vazio. O que não der para conferir também é motivo."""
-    git = _git(folder)
-    try:
-        if _halted(git, folder):
-            return "operação do Git pela metade"
-        if _ask(git, "status", "--porcelain").strip():
-            return "alteração sem commit"
-        if _touched(git, folder):
-            return "arquivo mudado há pouco"
-        if yabook_worktree.users(folder):
-            return "programa usando a pasta"
-        return "conversa aberta na pasta" if _chatting(folder) else ""
-    except (OSError, ValueError) as error:
-        return "não deu para conferir (%s)" % error
-
-
-def _principal(git):
-    return git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip().removeprefix("origin/") or "main"
-
-
-def _advance(git, places, say):
-    name = _principal(git)
-    local, remote = "refs/heads/" + name, "refs/remotes/origin/" + name
-    if git("merge-base", "--is-ancestor", local, remote).returncode or not _count(git, local + ".." + remote):
-        return
-    place = next((item["pasta"] for item in places if item["branch"] == name), None)
-    if place:
-        if reason := busy(place):
-            say("YABook: %s não foi atualizada: %s" % (name, reason))
-            return
-        moved = _forward(_git(place), remote)
-    elif any(not item["branch"] and _halted(_git(item["pasta"]), item["pasta"]) for item in places):
-        return  # uma pasta no meio de um rebase não diz de qual branch ele é
-    else:  # nenhuma pasta aberta nela: só a referência anda, e o `fetch` recusa o que não for avanço simples
-        moved = git("fetch", "-q", ".", remote + ":" + local)
-    if moved.returncode:
-        raise ValueError(_reason(moved))
-    say("YABook: %s atualizada" % name)
-
-
-def _forgotten(folder):
-    """Alguma alteração sem commit parada há mais de um dia."""
-    for entry in filter(None, _ask(_git(folder), "status", "--porcelain", "-z", "--no-renames").split("\0")):
-        with contextlib.suppress(OSError):  # arquivo apagado não tem data
-            if time.time() - (Path(folder) / entry[3:]).lstat().st_mtime > FORGOTTEN:
-                return True
-    return False
-
-
-def _slow(root, *args, text=None):
-    result = processes.run(["git", "-c", "core.quotepath=off", "-c", "log.showRoot=true", *args], cwd=root, timeout=SLOW, text=text)
-    if result.returncode:
-        raise ValueError(_reason(result))
-    return result.stdout
-
-
-# Cópia privada ---------------------------------------------------------------
-def unsaved(root, known=()):
-    """{branch: commit} das que têm commit fora de todos os remotos e dos commits de `known`, que já estão na cópia."""
-    alone = set(_slow(root, "rev-list", "--ignore-missing", "--stdin", "--branches", "--not", "--remotes",
-                      text="".join("^%s\n" % commit for commit in known)).split())
-    tips = (line.split(" ", 1) for line in
-            _slow(root, "for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/heads").splitlines())
-    return {name: tip for tip, name in tips if tip in alone}
-
-
-def _changed(diff):
-    """(linhas acrescentadas e retiradas, cabeçalhos) do diff. O contexto fica de fora: já existia e não é deste commit."""
-    lines, headers, parents = [], [], 0
-    for line in diff.split("\n"):
-        if line.startswith("@@"):
-            parents = len(line) - len(line.lstrip("@")) - 1  # a junção tem uma coluna por lado
-        elif line.startswith("diff --"):
-            parents = 0
-        if not parents:
-            headers.append(line)
-        elif set("+-") & set(line[:parents]) and not line.startswith("@@"):
-            lines.append(line[parents:])
-    return "\n".join(lines), "\n".join(headers)
-
-
-def _verdicts(root, tip, known, terms):
-    """{commit: motivo para não enviar, ou vazio} de cada commit novo até `tip`. O valor achado nunca aparece."""
-    mark = uuid.uuid4().hex
-    shown = _slow(root, "log", "-p", "-c", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-missing",
-                  "--format=%s%%H%%n%%B%s" % (mark, mark), "--stdin", tip, "--not", "--remotes",
-                  text="".join("^%s\n" % commit for commit in known)).replace("\0", "").split(mark)[1:]
-    found = {}
-    for about, diff in zip(shown[::2], shown[1::2]):
-        commit, _, message = about.partition("\n")
-        lines, headers = _changed(diff)
-        text = message + "\n" + lines
-        kind = "possível senha ou chave" if any(pattern.search(text) for pattern in (KEYS, *FORMATS)) else \
-            "termo restrito" if find_terms(headers + "\n" + text, terms) else ""
-        found[commit] = kind and "%s no commit %s" % (kind, commit[:10])
-    return found
-
-
-def _refusal(repository, listed, terms, required):
-    """Motivo para não enviar código nenhum, ou vazio. Só vale a resposta clara de que o destino é privado."""
-    if (listed or required) and not terms:
-        return "falta a lista de termos restritos neste PC"
-    try:
-        private = (remote.info(repository) or {}).get("private") is True
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        private = False
-    return "" if private else "não deu para confirmar que o repositório é privado"
-
-
-def _target(git, heads, name, tip, now):
-    """Nome na cópia: o que já existe e avança até `tip`, ou um novo. A branch reescrita ganha a data, e a antiga fica."""
-    dated = re.compile(re.escape(name) + r"(-\d{4}-\d{2}-\d{2}(-\d{6})?)?")
-    for head, commit in heads.items():
-        if dated.fullmatch(head) and not git("merge-base", "--is-ancestor", commit, tip).returncode:
-            return head
-    return next(item for item in (name, name + now.strftime("-%Y-%m-%d"), name + now.strftime("-%Y-%m-%d-%H%M%S"))
-                if item not in heads)
-
-
-def keep(cfg, root, found, say, send=True):
-    """Guarda na cópia privada as branches que só existem neste PC; sem cópia na configuração, só conta."""
-    git, mine, data = _git(root), cfg.get("pcs_iguais") or {}, cfg.get("tasks") or {}
-    repository, state = mine.get("copia"), cfg.get("_estado", {})
-    if not repository:
-        if alone := unsaved(root):
-            found["so_aqui"] = len(alone)
-        return
-    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository):
-        raise ValueError("pcs_iguais.copia precisa estar no formato dono/nome")
-    address = remote.url(repository)
-    heads = {ref[len("refs/heads/"):]: commit for commit, ref in
-             (line.split("\t") for line in _slow(root, "ls-remote", "--heads", address).splitlines())}
-    alone, old, state["retidas"] = unsaved(root, heads.values()), state.get("retidas", {}), {}
-    if not alone:
-        return
-    terms = load_terms(data.get("terms"))
-    if reason := _refusal(repository, data.get("terms"), terms, mine.get("exige_termos")):
-        found.update(copia=1, so_aqui=len(alone))
-        say("YABook: nada foi guardado: " + reason)
-        return
-    known, verdicts, kept, held = list(heads.values()), {}, 0, 0
-    # Uma branch retida só é lida de novo quando ela, os termos ou os filtros mudam.
-    rules = repr((terms, [pattern.pattern for pattern in (KEYS, *FORMATS)]))
-    for name, tip in alone.items():
-        key = hashlib.sha256((tip + rules).encode()).hexdigest()
-        reason = old[name][1] if old.get(name, [""])[0] == key else ""
-        if not reason and find_terms(name, terms):
-            reason = "termo restrito no nome"
-        if not reason:
-            verdicts.update(_verdicts(root, tip, [*known, *verdicts], terms))
-            commits = _slow(root, "rev-list", "--ignore-missing", "--stdin", tip, "--not", "--remotes",
-                            text="".join("^%s\n" % commit for commit in known)).split()
-            # Commit sem conferência não sai: a falta dele em `verdicts` também segura a branch.
-            reason = next(filter(None, (verdicts.get(commit, "commit sem conferência") for commit in reversed(commits))), "")
-        if reason:
-            held += 1
-            state["retidas"][name] = [key, reason]
-            say("YABook: %s não foi guardada: %s" % (name, reason))
-            continue
-        if send:
-            head = _target(git, heads, "%s/%s" % (_machine(data.get("machine")), name), tip, datetime.now())
-            try:
-                _slow(root, "push", "-q", "--no-follow-tags", address, "%s:refs/heads/%s" % (tip, head))
-            except ValueError as error:
-                say("YABook: %s não foi guardada: %s" % (name, error))
-                continue
-            heads[head] = tip
-        kept += 1
-    if kept:
-        say("YABook: %s %d %s na cópia privada" % ("guardou" if send else "guardaria", kept, "branch" if kept == 1 else "branches"))
-    found.update({code: number for code, number in dict(retida=held, so_aqui=len(alone) - held - (kept if send else 0)).items() if number})
-
-
-def _survey(git, root, found):
-    """Avisos do código, só com leitura. Devolve as pastas do repositório."""
-    if not (Path(root) / "skills/yabook/SKILL.md").is_file():
-        raise ValueError("a pasta de `pcs_iguais.codigo` não é a do YABook")
-    places = [item for item in yabook_worktree.worktrees(root) if Path(item["pasta"]).is_dir()]
-    found.update({code: number for code, number in dict(
-        interrompido=int(_halted(git, root)), esquecido=sum(_forgotten(item["pasta"]) for item in places)).items() if number})
-    return places
-
-
-def code(cfg, root, found, say):
-    git = _git(root)
-    fetched = git("fetch", "-q", "--no-prune", "origin")
-    places = _survey(git, root, found)  # sem rede, os avisos deste PC continuam valendo
-    if fetched.returncode:
-        raise ValueError(_reason(fetched))
-    try:
-        keep(cfg, root, found, say)
-    finally:  # a cópia parada não segura a atualização da principal
-        _advance(git, places, say)
-
-
 # Só olhar --------------------------------------------------------------------
 def look(cfg, name, root, found, say):
     """Diz o que a rodada faria. Pergunta ao remoto sem buscar: nem as referências do Git mudam."""
     git = _git(root)
-    if name == "codigo":
-        places, branch = _survey(git, root, found), _principal(git)
-        remote, target, local = "origin", "refs/heads/" + branch, "refs/heads/" + branch
-    elif _halted(git, root):
+    if _halted(git, root):
         found["interrompido"] = 1
         return
-    elif upstream := _upstream(git):
-        (remote, target), local = upstream, "HEAD"
-    else:
+    upstream = _upstream(git)
+    if not upstream:
         found["revisao"] = 1
         return
-    tip = _ask(git, "ls-remote", remote, target).split()[:1]
-    news = bool(tip) and git("merge-base", "--is-ancestor", tip[0], local).returncode != 0  # commit desconhecido é novidade
+    tip = _ask(git, "ls-remote", *upstream).split()[:1]
+    news = bool(tip) and git("merge-base", "--is-ancestor", tip[0], "HEAD").returncode != 0  # commit desconhecido é novidade
     title = NAMES[name]
-    if name == "codigo":
-        if news:
-            place = next((item["pasta"] for item in places if item["branch"] == branch), None)
-            reason = busy(place) if place else ""
-            say("%s: %s" % (title, "não atualizaria %s: %s" % (branch, reason) if reason else "atualizaria %s, se for avanço simples" % branch))
-        keep(cfg, root, found, say, send=False)
-        return
     ahead, dirty = _count(git, "@{upstream}..HEAD"), len(_ask(git, "status", "--porcelain").splitlines())
     if news and ahead and name == "docs":
         found["divergiu"] = 1
@@ -436,30 +181,8 @@ def look(cfg, name, root, found, say):
         say("%s: enviaria %d commit(s)" % (title, ahead))
 
 
-# Situação --------------------------------------------------------------------
-def _moment(value):
-    return datetime.fromisoformat(value)
-
-
-def _minutes(since, now):
-    return max(0, int((now - since).total_seconds() // 60))
-
-
-def describe(item, now):
-    """Texto do aviso. O arquivo sincronizado leva só o código dele: nome de branch ou de arquivo poderia ter termo restrito."""
-    name, number = NAMES.get(item["repositorio"], item["repositorio"]), item.get("quantidade", 1)
-    since = duration(_minutes(_moment(item["desde"]), now))
-    return dict(
-        conflito="%s com conflito para resolver" % name,
-        divergiu="%s mudou nos dois PCs e falta juntar" % name,
-        interrompido="%s com uma operação do Git pela metade" % name,
-        parado="%s sem enviar nem receber %s" % (name, since),
-        sem_commit="%s parado %s: alteração sem commit" % (name, since),
-        esquecido="trabalho sem commit há mais de um dia em %d %s" % (number, "pasta" if number == 1 else "pastas"),
-        so_aqui="falta guardar %d %s" % (number, "branch" if number == 1 else "branches"),
-        retida="%d %s sem guardar: possível senha ou termo restrito" % (number, "branch" if number == 1 else "branches"),
-        copia="cópia privada precisa de conferência",
-    ).get(item["codigo"], "%s precisa de conferência" % name)
+# Rodada ----------------------------------------------------------------------
+STEPS = dict(memoria=memory, docs=docs, tasks=tasks)
 
 
 def _notices(state, results, now):
@@ -469,57 +192,9 @@ def _notices(state, results, now):
         for problem, number in found.items():
             key = name + ":" + problem
             since = state["desde"][key] = old.get(key) or now.isoformat(timespec="seconds")
-            if now - _moment(since) >= WAIT.get(problem, timedelta()):
+            if now - moment(since) >= WAIT.get(problem, timedelta()):
                 notices.append(dict(repositorio=name, codigo=problem, desde=since, quantidade=number))
     return notices
-
-
-def publish(store, machine, notices, complete, now):
-    """Grava `situacao/<maquina>.json` quando muda ou a cada 30 minutos. As outras chaves do arquivo são de outros programas."""
-    path = store.root / "situacao" / (_machine(machine) + ".json")
-    with data_lock(store.root, timeout=LOCK_WAIT):
-        try:
-            content = json.loads(path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
-            content = {}
-        old = content.get("sincronizacao") or {}
-        if old.get("avisos") == notices and now - _moment(old["em"]) < EVERY:
-            return False
-        content["sincronizacao"] = dict(em=now.isoformat(timespec="seconds"), em_dia=complete, avisos=notices)
-        text = json.dumps(content, ensure_ascii=False, indent=2) + "\n"
-        if find_terms(path.name + "\n" + text, store.terms):
-            raise ValueError("a situação deste PC tem um termo restrito e não foi gravada")
-        atomic_write(path, text)
-    return True
-
-
-def _clock(moment, now):
-    moment = moment.astimezone(now.tzinfo)
-    day = {0: "", 1: " de ontem"}.get((now.date() - moment.date()).days, moment.strftime(" de %d/%m"))
-    return moment.strftime("às %Hh%M") + day
-
-
-def situation(root, now=None):
-    """A linha da situação e, abaixo dela, os PCs sem notícia."""
-    now, parts, silent = now or datetime.now().astimezone(), [], []
-    for path in sorted((Path(root) / "situacao").glob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))["sincronizacao"]
-            last, name = _moment(data["em"]), path.stem.capitalize()
-            if data["avisos"]:
-                parts.append("%s: %s" % (name, "; ".join(describe(item, now) for item in data["avisos"])))
-            else:
-                parts.append("%s em dia %s" % (name, _clock(_moment(data["em_dia"]), now)) if data["em_dia"]
-                             else name + " ainda não completou uma rodada")
-        except (OSError, ValueError, KeyError, TypeError):
-            continue  # arquivo de outro programa ou de outra versão
-        if now - last > STALE:
-            silent.append("%s sem notícia %s" % (name, duration(_minutes(last, now))))
-    return [" · ".join(parts) or "Nenhum PC gravou a situação ainda", *silent]
-
-
-# Rodada ----------------------------------------------------------------------
-STEPS = dict(memoria=memory, docs=docs, codigo=code, tasks=tasks)
 
 
 def folders(cfg):
@@ -529,7 +204,7 @@ def folders(cfg):
     if not isinstance(chosen, list) or set(chosen) - set(NAMES):
         raise ValueError("pcs_iguais.repositorios aceita: " + ", ".join(NAMES))
     known = dict(tasks=(cfg.get("tasks") or {}).get("root"), memoria=cfg.get("memory_root"),
-                 docs=root_of(dict(plano=cfg.get("plano") or {})), codigo=mine.get("codigo"))
+                 docs=root_of(dict(plano=cfg.get("plano") or {})))
     return {name: Path(known[name]).expanduser() for name in STEPS if name in chosen and known[name]}
 
 
@@ -574,10 +249,9 @@ def round_once(config, only_look=False, now=None):
             state = json.loads(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
             state = {}
-        cfg["_estado"] = state  # só nesta rodada: `keep` lembra o que já conferiu
         results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append)
         notices = _notices(state, results, now)
-        if not any(set(found) - {"esquecido", "so_aqui", "retida", "copia"} for found in results.values()):
+        if not any(results.values()):
             state["em_dia"] = now.isoformat(timespec="seconds")
         atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
         data = cfg.get("tasks") or {}
@@ -626,18 +300,12 @@ def scheduled(config):
         atomic_write(path, "\n".join([*old, *(stamp + line for line in text.splitlines())][-LOG_LINES:]) + "\n")
 
 
-def turn_on(config, only_look=False, chosen=None, code_folder=None, copy=None, terms=False):
+def turn_on(config, only_look=False, chosen=None):
     config = Path(config).expanduser().resolve()
     cfg = task_init.read_config(config)
     mine = dict(cfg.get("pcs_iguais") or {}, ligado=True, olhar=only_look)
     if chosen:
         mine["repositorios"] = chosen
-    if code_folder:
-        mine["codigo"] = str(Path(code_folder).expanduser().resolve())
-    if copy:
-        mine["copia"] = copy
-    if terms:
-        mine["exige_termos"] = True
     cfg["pcs_iguais"] = mine
     found = folders(cfg)
     if not found:
@@ -672,9 +340,6 @@ def main(argv=None):
     start = sub.add_parser("ligar", help="Agenda a rodada a cada 5 minutos neste PC")
     start.add_argument("--olhar", action="store_true", help="A rodada agendada só registra o que faria")
     start.add_argument("--so", nargs="+", choices=list(NAMES), help="Acompanha só estes repositórios")
-    start.add_argument("--codigo", help="Pasta do repositório do YABook")
-    start.add_argument("--copia", help="Repositório privado, dono/nome, para as branches que só existem neste PC")
-    start.add_argument("--exigir-termos", action="store_true", help="Sem a lista de termos restritos, não envia código")
     sub.add_parser("desligar", help="Tira do agendador")
     sub.add_parser("agendado", help="Usado pelo agendador")
     args = parser.parse_args(argv)
@@ -689,8 +354,7 @@ def main(argv=None):
         elif args.acao == "agendado":
             lines = scheduled(args.config) or []
         else:
-            lines = [turn_on(args.config, args.olhar, args.so, args.codigo, args.copia, args.exigir_termos)
-                     if args.acao == "ligar" else turn_off(args.config)]
+            lines = [turn_on(args.config, args.olhar, args.so) if args.acao == "ligar" else turn_off(args.config)]
     except (OSError, ValueError) as error:
         print("PCs iguais: %s" % error, file=sys.stderr)
         return 1
