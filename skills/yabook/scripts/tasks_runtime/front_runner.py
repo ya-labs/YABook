@@ -174,7 +174,7 @@ def _born(pid):
 def _environment(repository):
     """Ambiente da sessão: sem marcas de outra conversa do Claude e com o push deste repositório desviado."""
     env = {key: value for key, value in os.environ.items()
-           if key in _KEEP or not key.startswith(("CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_AGENT"))}
+           if key in _KEEP or not key.startswith(("CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_AGENT", "CODEX_THREAD_ID"))}
     count = int(env.get("GIT_CONFIG_COUNT") or 0)
     for key, rule in (("url", "pushInsteadOf"), ("pushurl", "insteadOf")):  # o Git ignora pushInsteadOf quando há pushurl
         with contextlib.suppress(ValueError):  # não configurado

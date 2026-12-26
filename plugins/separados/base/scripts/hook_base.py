@@ -53,12 +53,13 @@ def antes(event, cfg):
     """Diz à CLI qual conversa chamou, para a autoria e o `$n`."""
     if CLI.search(_shell(event)):
         from tasks_runtime import capture
-        capture.mark_call(cfg, event["sessao"], "claude", event.get("session_id") or "")
+        capture.mark_call(cfg, event["sessao"], "claude", event.get("session_id") or "", bool(event.get("agent_id")))
 
 
 def depois(event, cfg):
     """Liga a conversa ao card que o `start` acabou de assumir."""
-    if not (CLI.search(_shell(event)) and re.search(r"\bstart\b", _shell(event))):
+    # O `start` de um subagente não muda o card da conversa principal (#978).
+    if event.get("agent_id") or not (CLI.search(_shell(event)) and re.search(r"\bstart\b", _shell(event))):
         return ""
     response = event.get("tool_response")
     output = response.get("stdout", "") if isinstance(response, dict) else response
