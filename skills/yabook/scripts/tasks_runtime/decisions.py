@@ -100,9 +100,8 @@ def decision(message):
     juntos, o texto é só a pergunta e o campo serve para a recomendação; `antes` guarda o texto dos dois colados, de
     onde sai a chave, para não reabrir o que a pessoa já marcou.
     """
-    field = FIELD.search(message or "")
-    asked = ""
-    if field:
+    filled = []
+    for field in FIELD.finditer(message or ""):  # "Você decide: nada" não apaga o "Espera você" preenchido (#995)
         rest = message[field.end():]
         end = NEXT_FIELD.search(rest)
         asked = rest[:end.start() if end else len(rest)].strip()
@@ -110,8 +109,9 @@ def decision(message):
         if rows:  # cada linha da tabela vira uma frase; cabeçalho e traços ficam de fora
             asked = "\n".join([line for line in asked.splitlines() if not line.strip().startswith("|")]
                               + [": ".join(row[:2]) for row in rows[1:] if not set("".join(row)) <= set("-: ")]).strip()
-        if NOTHING.match(_clean(asked)):
-            asked = ""
+        if asked and not NOTHING.match(_clean(asked)):
+            filled.append(asked)
+    asked = "\n".join(dict.fromkeys(filled))
     parts = re.split(r"\n\s*\n", (message or "").strip())
     last = parts[-1].strip()
     closing = last if last.endswith("?") and not FIELD.search(last) else ""
@@ -132,6 +132,15 @@ def _typed(item):
     return isinstance(origin, dict) and origin.get("kind") == "human"
 
 
+INTERRUPTED = "[Request interrupted by user"  # também a variante "for tool use" (#995)
+
+
+def _interrupted(message):
+    content = message.get("content")
+    blocks = content if isinstance(content, list) else [dict(type="text", text=content or "")]
+    return any(isinstance(block, dict) and str(block.get("text") or "").startswith(INTERRUPTED) for block in blocks)
+
+
 def _chat(path):
     """Decisão que o chat deixou e a pessoa ainda não respondeu."""
     try:
@@ -142,7 +151,7 @@ def _chat(path):
     known = _found.get(path)
     if known and known[0] == mark:
         return known[1]
-    found, asking = None, None
+    found, asking, stopped = None, None, None
     rows = list(rounds._lines(path, TAIL))
     marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
     for row in rows:
@@ -156,6 +165,8 @@ def _chat(path):
             continue
         message = item.get("message") if isinstance(item.get("message"), dict) else {}
         blocks = [block for block in message.get("content") or [] if isinstance(block, dict)]
+        if item.get("type") in ("user", "assistant") and not item.get("isMeta"):  # só vale se for a última mensagem
+            stopped = item.get("timestamp") if item["type"] == "user" and _interrupted(message) else None
         if item.get("type") == "assistant":
             question = next((block for block in blocks if block.get("type") == "tool_use" and block.get("name") in conversations.ASKING), None)
             if question:
@@ -168,6 +179,9 @@ def _chat(path):
                     found = dict(left, ts=item.get("timestamp")) if left else None if FIELD.search(text) else found
         elif conversations._person(item) and (not marked or _typed(item)) or any(asking and block.get("tool_use_id") == asking for block in blocks):
             found = asking = None
+    if stopped:
+        from . import waiting
+        found = dict(texto=waiting.KINDS["interrompido"], recomendacao="", ts=stopped, espera="interrompido")
     _found[path] = mark, found
     return found
 
@@ -253,7 +267,8 @@ def _chats(store, index, since, app, owners):
             continue
         task = conversations._task(store, index, conversation, owners) or {}
         titles = chat_titles(path)
-        yield dict(chave=_key("chat", conversation, left.get("antes") or left["texto"]), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
+        extra = dict(espera=left["espera"], espera_desde=left["ts"]) if left.get("espera") else {}
+        yield dict(**extra, chave=_key("chat", conversation, left.get("antes") or left["texto"]), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
                    em=moment.astimezone().isoformat(timespec="seconds"), chat=dict(agente="claude", conversa=conversation),
                    nome=titles.get("custom") or record.get("titulo") or titles.get("ai") or "Conversa sem nome",
                    link=_link(record), tarefa=task.get("id"))
@@ -448,6 +463,21 @@ def _ready(app, since, index, root, pending, wait):
                    chat=dict(agente="claude", conversa=chat) if chat else None, link=_link(record))
 
 
+def _waiting(store, index, app, chats):
+    """Chats que os eventos dizem estar parados (#995). Pergunta que a leitura do chat já achou não entra de novo."""
+    from . import waiting
+    seen = {item["chat"]["conversa"] for item in chats if item["chat"]}
+    for conversation, item, kind, found in waiting.pending(store):
+        if kind == "pergunta" and conversation in seen:
+            continue
+        record = app.get(conversation) or {}
+        task = item.get("tarefa") if item.get("tarefa") in index else None
+        yield dict(chave=_key("espera", conversation, kind, found["desde"]), origem="chat", espera=kind, espera_desde=found["desde"],
+                   texto=waiting.text(kind, found), recomendacao=found.get("recomendacao", ""), tarefa=task, em=found["desde"],
+                   nome=record.get("titulo") or "Chat sem título", coordenador=item.get("coordenador"),
+                   chat=dict(agente=item.get("provedor"), conversa=conversation), link=_link(record))
+
+
 def overview(store, cfg, now=None, wait=True):
     from chat_title import plain_title
     now = now or datetime.datetime.now().astimezone()
@@ -458,9 +488,9 @@ def overview(store, cfg, now=None, wait=True):
     chats = list(_chats(store, index, since, app, owners))
     pending = []
     ready, known = list(_ready(app, since, index, store.root, pending, wait)), _marks(store)
-    for item in [*chats, *_cards(index, app), *ready, *_queue(cfg, index)]:
+    for item in [*chats, *_waiting(store, index, app, chats), *_cards(index, app), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
-        if item["tarefa"] and same in seen:  # sem card, perguntas iguais de chats diferentes são duas
+        if item["tarefa"] and same in seen and not item.get("espera"):  # sem card, perguntas iguais de chats diferentes são duas
             continue
         seen.add(same)
         task = index.get(item["tarefa"]) or {}

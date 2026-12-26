@@ -6,7 +6,7 @@ desliga o aviso e mantém o número.
 """
 import time
 
-from . import accounts, decisions
+from . import accounts, decisions, waiting
 
 SECONDS = 30
 
@@ -24,7 +24,8 @@ class Watch:
             known = decisions.state(self.store)
             first = known is None or decisions.EARLY in known
             quiet = first or self.cfg.get("avisar_decisoes") is False
-            new = [item for item in items if item["chave"] not in (known or {})]
+            # Espera de chat só avisa depois de 10 minutos parado (#995); até lá não conta como vista.
+            new = [item for item in items if item["chave"] not in (known or {}) and not waiting.young(item.get("espera_desde"))]
             asked = [item for item in new if item["origem"] != "entrega"]  # trabalho local tem seção própria e não avisa
             ready = any(item["chave"] in self.waiting for item in asked)
             self.waiting = {item["chave"] for item in asked}
