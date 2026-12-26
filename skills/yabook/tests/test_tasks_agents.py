@@ -45,7 +45,7 @@ class AgentsTest(unittest.TestCase):
             code = yabook_tasks.main(["--config", str(self.config), *argv])
         return code, json.loads("".join(call.args[0] for call in out.write.call_args_list))
 
-    def test_metrics_count_agent_deliveries_and_findings_without_text(self):
+    def test_metrics_count_agent_deliveries_and_sheet_openings_without_text(self):
         from tasks_runtime import metrics, panel, reminders
         today = datetime.date.today().isoformat()
         agents.create(self.store, "claude", "casa", "chat-1", self.epic)
@@ -56,23 +56,14 @@ class AgentsTest(unittest.TestCase):
             reminders.create(self.root, "casa", "esquecido", "agente:$1", store=self.store)
         counts = reminders.counts(self.root, "casa", today)["agente"]
         self.assertEqual((counts["entregues"], counts["sem_entrega_7_dias"]), (1, 1))
-        agents.update(self.store, 1, finding="achado secreto")
-        agents.update(self.store, 1, finding="outro")
-        agents.triage(self.store, 1, 1, "descartado", "já resolvido")
-        found = agents.finding_counts(self.root, "casa", today)
-        self.assertEqual((found["registrados"], found["triados"]), (2, dict(descartado=1)))
-        self.assertIsNone(agents.finding_counts(self.root, "trabalho", today))
-        from tasks_runtime import events  # #738: ficha aberta e triagem pelo quadro
+        from tasks_runtime import events  # #738: ficha aberta
         events.record(self.root, "casa", "quadro", "agente_ficha", analisado=True, alvo=1)
-        events.record(self.root, "casa", "quadro", "agente_triar_quadro", analisado=True, alvo=1)
         day = metrics._tasks(self.root, "casa", today)
         summary = panel.build([dict(dia=today, maquina="casa", tarefas=day)])
-        self.assertEqual((summary["tarefas"]["achados"]["fichas_abertas"], summary["tarefas"]["achados"]["triados_pelo_quadro"]), (1, 1))
+        self.assertEqual(summary["tarefas"]["agentes"]["fichas_abertas"], 1)
         self.assertEqual(summary["tarefas"]["lembretes"]["agente"]["entregues"], 1)
-        self.assertEqual(summary["tarefas"]["achados"]["triados"], dict(descartado=1))
         text = json.dumps(day, ensure_ascii=False) + panel.render(summary)
-        self.assertIn("1 descartados", text)
-        self.assertIn("ficha do agente aberta 1 vezes, 1 triados pelo quadro", text)
+        self.assertIn("ficha do agente aberta 1 vezes", text)
         self.assertNotIn("secret", text)
         self.assertEqual(item["destino"]["valor"], "$1@casa")
 
@@ -137,47 +128,26 @@ class AgentsTest(unittest.TestCase):
         self.tasks.edit(self.fix, dict(proximo_passo="validar"))
         self.assertNotIn("agente_id", events.read_all(self.root)[-1])
 
-    def test_findings_front_and_conclusion(self):
+    def test_front_change_and_conclusion(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
-        self.cli("agente", "achado", "$1", "--texto", "hook lento ao iniciar", "--tarefa", "@2")
         self.cli("agente", "frente", "$1", "--tarefa", "@2")
-        data = agents.get(self.store, 1)
-        self.assertEqual((data["frente"], data["achados"][0]["texto"]), (self.fix, "hook lento ao iniciar"))
+        self.assertEqual(agents.get(self.store, 1)["frente"], self.fix)
         self.cli("agente", "concluir", "$1")
         self.assertEqual(self.cli("agente", "lista")[1]["agentes"], [])
         code, error = self.cli("agente", "vincular", "$1")
         self.assertEqual(code, 1)
         self.assertIn("Conversa não identificada", error["error"])
 
-    def test_findings_carry_origin_impact_and_target_until_the_person_triages_them(self):
-        capture.set_active(self.store, "outro-s", self.fix)
+    def test_agent_with_old_findings_still_opens_everywhere_without_showing_them(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)
-        capture.record_round(self.cfg, "outro-s", "claude", "chat-outro", "", "Outra frente.", WHEN)
         legacy = agents.get(self.store, 1)
         legacy["achados"] = [dict(ts="2026-12-10T10:00:00-03:00", texto="achado antigo", tarefa=None)]
         agents.save(self.store, legacy)
-        capture.mark_call(self.cfg, "outro-s", "claude", "chat-outro")
-        code, data = self.cli("agente", "achado", "$1", "--texto", "janela de 15 s curta", "--impacto", "autoria vazia",
-                              "--destino", "nova")
-        self.assertEqual(code, 0)
-        finding = data["achados"][-1]
-        self.assertEqual((finding["id"], finding["impacto"], finding["destino"], finding["por"], finding["estado"]),
-                         (2, "autoria vazia", "nova", 2, "pendente"))
-        pending = self.cli("agente", "achados")[1]["pendentes"]
-        self.assertEqual([(item["agente"], item["texto"]) for item in pending],
-                         [(1, "achado antigo"), (1, "janela de 15 s curta")])
-        code, error = self.cli("agente", "triar", "$1", "--achado", "2", "--resultado", "tarefa", "--motivo", "vale")
-        self.assertEqual(code, 1)
-        self.assertIn("--tarefa", error["error"])
-        self.cli("agente", "triar", "$1", "--achado", "2", "--resultado", "tarefa", "--motivo", "vale a issue",
-                 "--tarefa", "@2")
-        self.cli("agente", "triar", "$1", "--achado", "1", "--resultado", "descartado", "--motivo", "já resolvido")
-        self.assertEqual(self.cli("agente", "achados", "$1")[1]["pendentes"], [])
-        triaged = agents.get(self.store, 1)["achados"][1]["triagem"]
-        self.assertEqual((triaged["resultado"], triaged["tarefa"]), ("tarefa", self.fix))
-        self.assertEqual(agents.resume(self.store, 1)["achados"], [])
-        code, error = self.cli("agente", "triar", "$1", "--achado", "1", "--resultado", "descartado", "--motivo", "x")
-        self.assertIn("já triado", error["error"])
+        for argv in (("lista",), ("mostrar", "$1"), ("retomar", "$1")):
+            self.assertEqual(self.cli("agente", *argv)[0], 0, argv)
+        self.assertNotIn("achado antigo", json.dumps(agents.resume(self.store, 1), ensure_ascii=False))
+        self.assertNotIn("achados_pendentes", agents.board_list(self.store)[0])
+        self.assertEqual(agents.get(self.store, 1)["achados"][0]["texto"], "achado antigo")  # o dado fica
 
     def test_chat_title_is_applied_once_and_respects_a_name_given_by_the_person(self):
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude", "", ANSWER, WHEN)

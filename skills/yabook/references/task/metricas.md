@@ -41,10 +41,8 @@ memória:
   (agente ou pedido), exibidos no destino, concluídos, mediana de horas até a
   conclusão e concluídos em até 2 dias da primeira exibição; em `agente`, os
   `agente:$n` entregues no chat, mediana de horas até a entrega e os sem entrega
-  há mais de 7 dias. `achados`: registrados, triados por resultado e mediana de
-  horas até a triagem, pela máquina do agente; só contagens. O painel soma as
-  aberturas da ficha do agente e as triagens feitas pelo quadro (`agente_ficha`,
-  `agente_triar_quadro`), para comparar com as feitas pela CLI. `visao_agentes`:
+  há mais de 7 dias. O painel conta as aberturas
+  da ficha do agente (`agente_ficha`). `visao_agentes`:
   aberturas da visão Agentes por recorte (`agente_lista`). O painel também conta
   o uso da tela Conversas: aberturas, respostas lidas e usos do botão Abrir
   (`conversas_tela`, `conversas_lida`, `conversas_abrir`), sem texto nem id.

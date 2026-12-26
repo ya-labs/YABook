@@ -87,7 +87,7 @@ def sheet(store, key, now=None):
 
 def board_list(store, include_done=False):
     """Agentes para a visão Agentes do quadro (#739): frente resolvida com `pessoal` e a cadeia de
-    ancestrais (para o recorte por épico), provedores, última atividade, achados pendentes e
+    ancestrais (para o recorte por épico), provedores, última atividade e
     lembretes do agente que já valem e não foram entregues. Ordem: última atividade primeiro."""
     from . import reminders, tree
     try:
@@ -119,7 +119,6 @@ def board_list(store, include_done=False):
             frente=dict(id=front["id"], numero=front.get("numero"), titulo=front.get("titulo"),
                         pessoal=tree.personal(front, index),
                         cadeia=[item["id"] for item in tree.chain(front, index)]) if front else None,
-            achados_pendentes=sum(1 for item in _numbered(data.get("achados", [])) if item["estado"] == "pendente"),
             lembretes_aguardando=waiting.get("$%d" % data["numero"], 0) + waiting.get(reference(data), 0)))
     return sorted(result, key=lambda item: item["ultima_atividade"] or "", reverse=True)
 
@@ -165,7 +164,7 @@ def create(store, provider, machine, conversation, front, when=None):
     number = max((item["numero"] for item in all_agents(store)), default=0) + 1
     stamp = _now(when)
     data = dict(numero=number, estado="ativo", frente=front, maquina=machine or "", criado=stamp, atualizado=stamp,
-                tarefas=[front] if front else [], achados=[],
+                tarefas=[front] if front else [],
                 chats=[dict(provedor=provider or "desconhecido", maquina=machine or "", conversa=conversation,
                             desde=stamp, ultimo=stamp)])
     return save(store, data)
@@ -237,91 +236,19 @@ def _recent(value, when, seconds):
     return (reference - moment).total_seconds() <= seconds
 
 
-TRIAGE = ("tarefa", "anexado", "descartado")
 
 
-def update(store, number, *, front=None, finding=None, task=None, conclude=False, when=None,
-           impact=None, target=None, author=None):
+def update(store, number, *, front=None, conclude=False, when=None):
     data = get(store, number)
     stamp = _now(when)
     if front:
         data["frente"] = front
         if front not in data.setdefault("tarefas", []):
             data["tarefas"].append(front)
-    if finding:
-        found = data.setdefault("achados", [])
-        entry = dict(id=max([item.get("id", 0) for item in found] + [len(found)]) + 1, ts=stamp, texto=finding,
-                     tarefa=task or data.get("frente"), estado="pendente")
-        for key, value in (("impacto", impact), ("destino", target), ("por", author)):
-            if value:
-                entry[key] = value
-        found.append(entry)
     if conclude:
         data["estado"] = "concluido"
     data["atualizado"] = stamp
     return save(store, data)
-
-
-def _numbered(findings):
-    """Achados antigos, sem id, recebem o número da posição; sem estado, estão pendentes."""
-    for position, item in enumerate(findings, 1):
-        item.setdefault("id", position)
-        item.setdefault("estado", "pendente")
-    return findings
-
-
-def triage(store, number, finding, result, reason, task=None, when=None):
-    """Registra a decisão da pessoa sobre um achado: virou tarefa, foi anexado a um item ou descartado (#729)."""
-    if result not in TRIAGE:
-        raise ValueError("Resultado inválido; use " + ", ".join(TRIAGE))
-    if not (reason or "").strip():
-        raise ValueError("Informe --motivo da triagem")
-    if result in ("tarefa", "anexado") and not task:
-        raise ValueError("Informe --tarefa com o item que recebeu o achado")
-    data = get(store, number)
-    item = next((entry for entry in _numbered(data.get("achados", [])) if str(entry["id"]) == str(finding)), None)
-    if item is None:
-        raise ValueError("Achado inexistente em $%s: %s" % (data["numero"], finding))
-    if item["estado"] != "pendente":
-        raise ValueError("Achado já triado em %s" % item["triagem"]["ts"])
-    item["estado"] = "triado"
-    item["triagem"] = dict(ts=_now(when), resultado=result, motivo=" ".join(reason.split()))
-    if task:
-        item["triagem"]["tarefa"] = task
-    data["atualizado"] = item["triagem"]["ts"]
-    return save(store, data)
-
-
-def pending_findings(store, number=None):
-    """Achados à espera de triagem, de um agente ou de todos os ativos, do mais antigo."""
-    agents = [get(store, number)] if number else [a for a in all_agents(store) if a.get("estado") == "ativo"]
-    found = [dict(item, agente=data["numero"]) for data in agents
-             for item in _numbered(data.get("achados", [])) if item["estado"] == "pendente"]
-    return sorted(found, key=lambda item: item.get("ts", ""))
-
-
-def finding_counts(root, machine, day):
-    """Contagens do dia dos achados dos agentes desta máquina (#733): registrados, triados por resultado e
-    horas até a triagem. Só números; o texto dos achados não entra nas métricas."""
-    own, registered, results, hours = _machine(machine), 0, {}, []
-    for data in all_agents(type("Raiz", (), {"root": root})):
-        if _machine(data.get("maquina")) != own:
-            continue
-        for item in _numbered(data.get("achados", [])):
-            if str(item.get("ts", ""))[:10] == day:
-                registered += 1
-            triaged = item.get("triagem") or {}
-            if str(triaged.get("ts", ""))[:10] == day:
-                results[triaged["resultado"]] = results.get(triaged["resultado"], 0) + 1
-                try:
-                    delta = datetime.datetime.fromisoformat(triaged["ts"]) - datetime.datetime.fromisoformat(item["ts"])
-                    hours.append(round(max(delta.total_seconds(), 0) / 3600, 1))
-                except (KeyError, ValueError):
-                    pass
-    if not (registered or results):
-        return None
-    return dict(registrados=registered, triados=results,
-                horas_ate_triagem=sorted(hours)[len(hours) // 2] if hours else None)
 
 
 def listing(store, include_all=False):
@@ -427,7 +354,6 @@ def resume(store, number, rounds_per_task=3):
         return info
 
     recent = [task for task in reversed(data.get("tarefas", [])) if task != data.get("frente")][:5]
-    return dict(agente={key: value for key, value in data.items() if key != "_arquivo"},
+    return dict(agente={key: value for key, value in data.items() if key not in ("_arquivo", "achados")},
                 frente=card(data["frente"]) if data.get("frente") else None,
-                tarefas_recentes=[item for item in map(card, recent) if item],
-                achados=[item for item in _numbered(data.get("achados", [])) if item["estado"] == "pendente"][-10:])
+                tarefas_recentes=[item for item in map(card, recent) if item])

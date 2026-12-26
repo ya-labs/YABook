@@ -35,10 +35,9 @@ class TermsFound(ValueError):
 
 
 def agent_action(board, body):
-    """Ficha do agente (#738): `abrir` conta a abertura; `triar` registra a decisão da pessoa sobre um achado,
-    com a mesma regra de `task agente triar`. Os eventos entram analisados: são ações da própria pessoa."""
+    """Ficha do agente (#738): conta a abertura. Os eventos entram analisados: são ações da própria pessoa."""
     from . import agents, events
-    if not isinstance(body, dict) or body.get("acao") not in ("abrir", "triar", "lista"):
+    if not isinstance(body, dict) or body.get("acao") not in ("abrir", "lista"):
         raise ValueError("Ação de agente inválida")
     if body["acao"] == "lista":  # #739: abertura da visão Agentes e o recorte usado
         recorte = body.get("recorte") if body.get("recorte") in ("trabalho", "pessoal", "tudo", "epicos") else "tudo"
@@ -46,16 +45,9 @@ def agent_action(board, body):
         return dict(registrado=True)
     data = agents.by_key(board.store, body.get("agente"))
     machine = board.cfg.get("machine")
-    if body["acao"] == "abrir":
-        events.record(board.store.root, machine, "quadro", "agente_ficha", analisado=True,
-                      alvo=data["numero"], origem_abertura=body.get("origem") or None)
-        return dict(registrado=True)
-    task = board.store.resolve(body["tarefa"]) if body.get("tarefa") else None
-    with board.store.lock():
-        result = agents.triage(board.store, agents.reference(data), str(body.get("achado") or ""),
-                               body.get("resultado"), body.get("motivo"), task)
-    events.record(board.store.root, machine, "quadro", "agente_triar_quadro", analisado=True, alvo=data["numero"])
-    return result
+    events.record(board.store.root, machine, "quadro", "agente_ficha", analisado=True,
+                  alvo=data["numero"], origem_abertura=body.get("origem") or None)
+    return dict(registrado=True)
 
 
 def handle(board, path, body):

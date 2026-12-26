@@ -133,8 +133,6 @@ def _tasks(root, machine, day):
     result = dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas, epicos_contexto=epics)
     if reminders and (lembretes := reminders.counts(root, machine, day)):
         result["lembretes"] = lembretes
-    if achados := agents.finding_counts(root, machine, day):
-        result["achados"] = achados
     if recortes:
         result["visao_agentes"] = dict(recortes)
     return result

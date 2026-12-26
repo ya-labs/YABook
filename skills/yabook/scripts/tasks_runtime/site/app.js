@@ -2110,7 +2110,7 @@ function openReminders(fromBell) {
   if (fromBell) focusPanel();
 }
 
-// Ficha do agente (#738): frente, tarefas recentes, chats, achados pendentes com triagem e lembretes.
+// Ficha do agente (#738): frente, tarefas recentes, chats e lembretes.
 async function openAgent(key, origin = "") {
   app.painelLembretes = false;
   app.painelTarefa = null;
@@ -2146,9 +2146,6 @@ async function openAgent(key, origin = "") {
         (data.chats || []).length ? h("ul", {}, data.chats.map((chat) => h("li", {}, h("strong", {}, agentName(chat.provedor)),
           ` · ${chat.maquina || "?"}`, chat.ultimo || chat.desde ? h("span", { class: "vazio", title: when(chat.ultimo || chat.desde) }, " · " + agentAgo(chat.ultimo || chat.desde)) : null)))
           : h("p", { class: "vazio" }, "Nenhum chat vinculado.")),
-      h("section", { class: "caixa" }, h("header", {}, icon("alerta"), h("h3", {}, `Achados pendentes (${(data.achados || []).length})`)),
-        (data.achados || []).length ? h("ul", { class: "agente-achados" }, data.achados.map((item) => findingEntry(data.chave || key, item)))
-          : h("p", { class: "vazio" }, "Nenhum achado esperando triagem.")),
       h("section", { class: "caixa" }, h("header", {}, icon("sino"), h("h3", {}, `Lembretes (${reminders.length})`)),
         reminders.length ? h("ul", { class: "lembretes-lista" }, reminders.map((item) => reminderEntry(item, { compact: true })))
           : h("p", { class: "vazio" }, "Nenhum lembrete para este agente."))));
@@ -2160,31 +2157,6 @@ async function postAgent(body) {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || response.statusText);
   return data;
-}
-
-// Achado com a triagem da pessoa: resultado e motivo; tarefa e anexado pedem o item (@n).
-function findingEntry(key, item) {
-  const meta = [item.impacto ? "impacto: " + item.impacto : null, item.destino ? "destino: " + item.destino : null,
-    item.por ? `por $${item.por}` : null, item.ts ? when(item.ts) : null].filter(Boolean).join(" · ");
-  const result = h("select", { "aria-label": "Resultado da triagem" },
-    h("option", { value: "tarefa" }, "virou tarefa"), h("option", { value: "anexado" }, "anexado a um item"), h("option", { value: "descartado" }, "descartado"));
-  const target = h("input", { type: "text", placeholder: "@n", "aria-label": "Item que recebeu o achado", size: "6" });
-  const reason = h("input", { type: "text", placeholder: "Motivo", "aria-label": "Motivo da triagem" });
-  const triage = async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      await postAgent({ acao: "triar", agente: key, achado: item.id, resultado: result.value, motivo: reason.value, tarefa: target.value || null });
-      announce("Achado triado");
-      openAgent(key);
-    } catch (error) {
-      button.disabled = false;
-      announce("Falha na triagem: " + error.message);
-    }
-  };
-  return h("li", { class: "agente-achado" }, h("p", {}, `#${item.id} `, item.texto), meta ? h("p", { class: "vazio" }, meta) : null,
-    SNAPSHOT || !TOKEN ? null : h("div", { class: "agente-triagem" }, result, target, reason,
-      h("button", { class: "botao pequeno", type: "button", onclick: triage }, "Triar")));
 }
 
 // Tela Conversas (#859): só leitura. Barra com as conversas recentes, colunas com as últimas mensagens
@@ -3904,7 +3876,7 @@ const VIEWS = {
   },
   agentes: {
     titulo: "Agentes",
-    descricao: "Agentes $n com frente, provedores, achados e lembretes, pelo recorte escolhido.",
+    descricao: "Agentes $n com frente, provedores e lembretes, pelo recorte escolhido.",
     icone: "usuario",
     opcoes() {
       const recorte = agentScope();
@@ -3945,7 +3917,7 @@ const VIEWS = {
           agent.frente?.pessoal ? h("span", { class: "selo cor-pink" }, "pessoal") : null),
         h("p", {}, agent.frente ? h("button", { class: "link", type: "button", onclick: () => openTask(agent.frente.id) },
           (agent.frente.numero ? `@${agent.frente.numero} ` : "") + (agent.frente.titulo || agent.frente.id)) : h("span", { class: "vazio" }, "Sem frente")),
-        h("p", { class: "vazio" }, `${agent.achados_pendentes} achado(s) pendente(s) · ${agent.lembretes_aguardando} lembrete(s) aguardando entrega`)))));
+        h("p", { class: "vazio" }, `${agent.lembretes_aguardando} lembrete(s) aguardando entrega`)))));
     },
   },
   conversas: {
@@ -4316,7 +4288,7 @@ const VIEWS = {
         "renomear-coluna": ["quadro", "Coluna renomeada"], "corrigir-janelas": ["ficha", "Janelas corrigidas"],
         conversas_tela: ["conversa", "Tela Conversas aberta"], conversas_lida: ["check", "Resposta marcada como lida"],
         conversas_abrir: ["conversa", "Conversa aberta"], agente_lista: ["usuario", "Tela Agentes aberta"],
-        agente_ficha: ["usuario", "Ficha do agente aberta"], agente_triar_quadro: ["check", "Achado triado"],
+        agente_ficha: ["usuario", "Ficha do agente aberta"],
       };
       app.contagem = rows.length;
       return h("section", {},
@@ -4423,13 +4395,10 @@ const VIEWS = {
             card("Tarefas", "tarefa",
               h("div", { class: "metrica-numeros" }, stat("horas capturadas", fmtNum(tarefas.horas)), stat("rodadas", num(tarefas.rodadas))),
               bars("Ações no quadro", tarefas.acoes),
-              tarefas.lembretes?.agente && tarefas.achados ? h("div", { class: "metrica-numeros" },
+              tarefas.lembretes?.agente ? h("div", { class: "metrica-numeros" },
                 stat("lembretes entregues ao $n", num(tarefas.lembretes.agente.entregues),
                   tarefas.lembretes.agente.horas_ate_entrega == null ? "" : `mediana de ${fmtNum(tarefas.lembretes.agente.horas_ate_entrega)} h até a entrega`),
-                stat("sem entrega há 7 dias", num(tarefas.lembretes.agente.sem_entrega_7_dias)),
-                stat("achados registrados", num(tarefas.achados.registrados)),
-                stat("achados triados", num(Object.values(tarefas.achados.triados || {}).reduce((a, b) => a + b, 0)),
-                  `${tarefas.achados.triados?.tarefa || 0} viraram tarefa · ${tarefas.achados.triados?.anexado || 0} anexados · ${tarefas.achados.triados?.descartado || 0} descartados`)) : null,
+                stat("sem entrega há 7 dias", num(tarefas.lembretes.agente.sem_entrega_7_dias))) : null,
               h("div", { class: "metrica-lista" }, h("h3", {}, "Pedidas × espontâneas"), origins.length
                 ? h("ul", {}, origins.map(([kind, values]) => h("li", {}, h("span", { class: "metrica-nome" }, kind),
                   h("span", { class: "metrica-valor" }, `${values.pedida || 0} pedidas · ${values.espontanea || 0} espontâneas`))))
