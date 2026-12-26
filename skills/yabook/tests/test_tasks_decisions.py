@@ -252,6 +252,18 @@ class DecisionsTest(unittest.TestCase):
                 path.write_text(text + "\n" + line + "\n", encoding="utf-8")
                 self.assertEqual(len(self.found()), waiting, line)
 
+    def test_branch_number_points_to_the_issue_and_then_to_the_open_card(self):
+        by_card, by_issue = self.add("Pelo número"), self.add("Pela issue")
+        index = {task: self.store.get(task)["data"] for task in (by_card, by_issue)}
+        number = index[by_card]["numero"]
+        branch = "claude/%d-cores" % number
+        self.assertEqual(decisions._task_of(branch, index)["id"], by_card)
+        index[by_issue]["issue"] = ["dono/repo#%d" % number]
+        self.assertEqual(decisions._task_of(branch, index)["id"], by_issue)
+        index[by_issue].pop("issue")
+        index[by_card]["coluna"] = "concluido"
+        self.assertEqual(decisions._task_of(branch, index), {})
+
     def test_author_is_the_chat_that_ran_the_commit(self):
         from tasks_runtime import authors
         command = 'git commit -m "feat: trocar \\"a\\" vitrine"'.replace('\\"', '"')

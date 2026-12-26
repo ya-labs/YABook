@@ -323,12 +323,13 @@ def handle(store, body, by="tela"):
 
 
 def _task_of(branch, index):
-    """Card da branch: pela issue no começo do nome ou pelo nome escrito no próximo passo ou na descrição."""
+    """Card da branch: pela issue ou pelo card do número no começo do nome, depois da `/`, ou pelo nome escrito no próximo passo ou na descrição."""
     tasks = [task for task in index.values() if task.get("coluna") != "concluido" and not task.get("arquivada")]
-    number = re.match(r"(\d+)-", branch)
+    number = re.match(r"(\d+)-", branch.rsplit("/", 1)[-1])
     whole = re.compile(r"(?<![\w/-])%s(?![\w-])" % re.escape(branch))
     issues = lambda task: [str(ref) for ref in (task.get("issue") if isinstance(task.get("issue"), list) else [task.get("issue")]) if ref]
-    checks = [lambda task: number and any(ref.endswith("#" + number.group(1)) for ref in issues(task))]
+    checks = [lambda task: number and any(ref.endswith("#" + number.group(1)) for ref in issues(task)),
+              lambda task: number and str(task.get("numero")) == number.group(1)]
     if re.search(r"[-/]", branch):  # nome de uma palavra só apareceria em qualquer texto
         checks += [lambda task: whole.search(str(task.get("proximo_passo") or "")), lambda task: whole.search(str(task.get("descricao") or ""))]
     for check in checks:
