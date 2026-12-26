@@ -281,6 +281,10 @@ class CardDocumentTest(unittest.TestCase):
         self.assertIn("Texto de outro chat.", self.read("docs/arquivos/README.md"))
         self.assertIn("tela.png", self.read("docs/arquivos/README.md"))
         self.assertIn("Outra linha.", self.read("docs/plano.md"))
+        stale = doc_links._open(self.docs)
+        stale.pages["docs/plano.md"] = PLAN  # outro chat ligou depois da leitura: a marca não se repete
+        doc_links._mark(stale, ("docs/plano.md", ""), self.store.get(self.card)["data"])
+        self.assertEqual(self.read("docs/plano.md").count("Ligar as páginas"), 1)
 
     def test_damaged_copy_keeps_the_attachment(self):
         key = self.attach("nota.md", "# Nota\n\nUma linha.\n")

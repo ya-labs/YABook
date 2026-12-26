@@ -64,9 +64,10 @@ def commit_owners(repo, prs):
 
 def removed_ranges(diff):
     """Arquivo antigo -> [(início, quantidade)] das linhas que o diff apagou ou trocou."""
-    ranges, path = defaultdict(list), None
+    ranges, path, header = defaultdict(list), None, True
     for line in diff.splitlines():
-        if line.startswith("--- "):
+        header = line.startswith("diff --git ") or header and not line.startswith("@@")
+        if header and line.startswith("--- "):  # depois do cabeçalho, é uma linha apagada que começa com "-- "
             path = line[6:].rstrip("\t") if line.startswith("--- a/") else None
         elif line.startswith("@@") and path and not GENERIC.search(path):
             match = re.match(r"@@ -(\d+)(?:,(\d+))? ", line)
@@ -83,10 +84,10 @@ def rework(repo, prs, window=WINDOW_HOURS):
     found = defaultdict(list)
     for later in prs:
         oid = later["mergeCommit"]["oid"]
-        if not parents.get(oid):
+        if not parents.get(oid) or later["headRefName"] in MAIN_BRANCHES:  # a release só repete o que já entrou
             continue
         base = parents[oid][0]
-        diff = run(["git", "-c", "core.quotepath=false", "diff", "-U0", "--no-renames", base, oid], repo)
+        diff = run(["git", "-c", "core.quotepath=false", "diff", "-U0", "-M", base, oid], repo)
         lines = Counter()
         for path, ranges in removed_ranges(diff).items():
             args = ["git", "blame", "--porcelain"]

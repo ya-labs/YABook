@@ -408,6 +408,13 @@ class FrontRunnerTest(unittest.TestCase):
             with self.subTest(rollup=rollup):
                 self.assertEqual(front_runner._checks(rollup), expected)
 
+    def test_replaced_check_does_not_count_but_a_twin_job_does(self):
+        row = lambda run, result, start: dict(workflowName="Testes", name="unidade", status="COMPLETED", conclusion=result,
+                                              startedAt=start, detailsUrl="https://github.com/o/r/actions/runs/%d/job/1" % run)
+        old, new = row(1, "CANCELLED", "2026-01-01T00:00:00Z"), row(2, "SUCCESS", "2026-01-01T00:01:00Z")
+        self.assertEqual(front_runner._checks(front_runner.latest([new, old])), "verde")
+        self.assertEqual(front_runner._checks(front_runner.latest([row(2, "FAILURE", "2026-01-01T00:00:30Z"), new])), "falhou")
+
     def test_card_the_coordinator_already_moved_is_left_alone(self):
         self.own["entregar"] = True
         with patch.object(front_queue._Reading, "state", return_value="plano"):

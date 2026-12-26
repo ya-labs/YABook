@@ -156,6 +156,8 @@ class DocsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pasta comum"):
             yabook_docs.connect(self.root)
         self.assertFalse(shared.exists())
+        self.git("config", "core.hooksPath", ".ganchos")
+        self.assertTrue(Path(yabook_docs.connect(self.root)["ligado"]).is_relative_to(self.root))
 
     def test_link_sem_conserto_nao_impede_o_commit_e_hook_da_pessoa_fica(self):
         yabook_docs.connect(self.root)

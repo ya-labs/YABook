@@ -82,6 +82,19 @@ class ReworkTest(Temp):
         self.assertEqual(dict(found), {1: [dict(por=2, horas=24.0, linhas=0, provavel=True),
                                        dict(por=3, horas=48.0, linhas=3, provavel=True)]})
 
+    def test_move_and_release_are_not_rework_and_dashes_are_not_a_header(self):
+        self.git("init", "-q")
+        first = self.commit("app.sql", "base\n-- um\n-- dois\n-- tres\nmeio\nquatro\ncinco\nseis\n")
+        self.git("mv", "app.sql", "novo.sql")
+        self.git("commit", "-qm", "c")
+        moved = self.git("rev-parse", "HEAD")
+        fix = self.commit("novo.sql", "base\nmeio\nQUATRO\nCINCO\nSEIS\n")
+        again = self.commit("novo.sql", "outra coisa\n")
+        prs = [pr(1, "feat/a", 1, "Criar", first), pr(2, "feat/b", 2, "Ajustar pasta", moved), pr(3, "fix/c", 3, "Corrigir", fix),
+               pr(4, "dev", 4, "Publicar versão", again)]
+        found = entregas.rework(self.root, prs)
+        self.assertEqual(dict(found), {1: [dict(por=3, horas=48.0, linhas=6, provavel=True)]})
+
 
 if __name__ == "__main__":
     unittest.main()

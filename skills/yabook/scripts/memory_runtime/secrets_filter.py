@@ -30,15 +30,21 @@ FORMATS = (
 # Código longo pode ser chave, mas também id de conversa, commit ou nome de branch: sai ele, e a fala fica.
 # Usuário e senha juntos, sem a palavra senha: "entra com admin/tigre", "mysql -uroot -ptigre", cabeçalho de API.
 PAIRS = (
-    re.compile(r"\b(?:entr|log|acess|conect|autentic)\w*\s+(?:\w+\s+){0,3}?(?:com|como|with|as)\s+(?:(?:o|a|usu[aá]rio|user)\s+){0,2}"
-               r"(?P<value>[\w.@-]+\s?/\s?[^\s/]{4,})(?=[\s,;.!?)]|$)", re.I),
-    re.compile(r"\b(?:mysql|mariadb)\w*\b[^\n]*?\s-p(?P<value>[^\s-]\S{2,})|\bsshpass\s+-p\s*(?P<other>\S{3,})"),
-    re.compile(r"\bx-(?:api|auth)[\w-]*[\s:=]+(?P<value>(?!\[acesso\])\S{4,})", re.I),
+    re.compile(r"\b(?:(?:entr|log|acess|conect|autentic)(?:a|ar|e|ei|ou|o|ando|ue|uei)|login)\s+(?:\w+\s+){0,3}?(?:com|como|with|as)\s+"
+               r"(?:(?:o|a|usu[aá]rio|user)\s+){0,2}(?P<value>(?:(?:adm\w*|root|user\w*|usu[aá]rio\w*|sa|sys\w*|postgres|oracle|mysql|guest"
+               r"|suporte|master|operador|\w+[.@]\w[\w.@-]*|\w*\d\w*)\s?/\s?[^\s/]{4,}|[\w.@-]+\s?/\s?(?=\S*\d)(?=\S*[^\W\d_])[^\s/]{4,}))"
+               r"(?=[\s,;.!?)]|$)", re.I),
+    re.compile(r"\b(?:mysql|mariadb)\w*\b[^\n]{0,200}?\s-p(?P<value>[^\s-]\S{2,})|\bsshpass\s+-p\s*(?P<other>\S{3,})"),
+    re.compile(r"\bx-(?:api|auth)[\w-]{0,30}[\s:=]{1,5}(?P<value>(?!\[acesso\])\S{4,})", re.I),
 )
 # "Senha" numa linha e o valor sozinho na seguinte, como na cópia de um painel ou gerenciador.
-BELOW = re.compile(r"^[^\S\n]*(?:[^\s:]+[^\S\n]+){0,3}?" + KEY + r"(?:[^\S\n]+[^\s:]+){0,2}[^\S\n]*[:*_`]*[^\S\n]*\n\s*"
+BELOW = re.compile(r"^[^\S\n]*(?:[^\s:]+[^\S\n]+){0,3}?" + KEY + r"(?:[^\S\n]+[^\s:]+){0,2}[^\S\n]{0,5}[:*_`]{0,5}[^\S\n]{0,5}\n\s{0,20}"
                    r"(?P<value>(?!\[acesso\])[^\s,;]{4,80})[^\S\n]*(?=\n|\Z)", re.I | re.M)
-DIGITS = re.compile(r"(?<![\w.-])\d(?:[ .-]?\d){10,18}(?![\w-])")
+# Só os formatos em que se escreve CPF e cartão: o número seguinte (validade, telefone) não entra na conta.
+DOCUMENTS = (
+    re.compile(r"(?<![\w.-])\d{3}([ .]?)\d{3}\1\d{3}[ -]?\d{2}(?!\w)"),
+    re.compile(r"(?<![\w.-])(?:\d{4}([ .-])\d{4}\1\d{4}\1\d{1,7}|\d{4}([ .-])\d{6}\2\d{4,5}|\d{13,19})(?!\w)"),
+)
 LONG = re.compile(r"(?<![\w+/=-])(?=[\w+=-]*\d)(?=[\w+=-]*[A-Za-z])[\w+=-]{32,}")
 # "a senha do banco é X", "DB_PASSWORD=X", "troque a senha para X": tudo até o fim da frase.
 ASSIGNED = re.compile(KEY + r"""[^\n:=]{0,60}?(?:[:=]+>?|-+>|→|(?<!\w)(?:é|eh|is|será|foi|era|virou|ficou|fica|para|pra|to)(?!\w))"""
@@ -98,7 +104,8 @@ class Filter:
     def mask(self, text):
         for pattern in (*FORMATS, LONG):
             text = pattern.sub(MARK, text)
-        text = DIGITS.sub(_document, text)
+        for pattern in DOCUMENTS:
+            text = pattern.sub(_document, text)
         for pattern in (*PAIRS, BELOW, ASSIGNED, QUOTED, REVERSED, LOGIN):
             text = pattern.sub(self._value, text)
         return self._near(text)

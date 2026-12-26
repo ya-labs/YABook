@@ -327,7 +327,12 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
     current, _ = policy(config_path, vault.root)
     if current != cfg:
         return dict(status="pending_review", proposal=proposal["id"], reasons=["Política/configuração mudou durante a curadoria"])
-    result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"], automatic=True, publish_now=publish)
+    try:
+        result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"], automatic=True, publish_now=publish)
+    except ValueError as error:
+        if str(error).startswith(("Base mudou", "Publicação pendente")):  # nada foi gravado: a proposta ficaria sem dono em revisão
+            vault.discard(proposal["id"])
+        raise
     # Resumos invalidados pedem atualização do grupo em novo lote, sem bloquear este.
     return dict(status="memory_updated", proposal=result["proposal"], paths=result["paths"],
                 publication=result["publication"], stale_summaries=result["stale_summaries"], **extra)
