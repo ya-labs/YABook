@@ -1269,6 +1269,39 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
         for change in sent:
             self.assertIn(change, [["r1", "Original e a minha linha"], ["r2", "Texto do agente e a minha linha"]])
 
+    def test_card_changed_while_the_panel_was_open_is_read_again_or_conflicts(self):
+        """O quadro se atualiza sozinho, e o painel aberto não: a lista antiga não pode sair com a revisão nova."""
+        reread, during = self.draft_page(r"""
+const card = {id: "t1", tipo: "tarefa", titulo: "Card", coluna: "andamento", papel: "ativo"};
+const version = (revision, links) => ({revision, body: "", resumo: {...card, revision}, data: {...card, links}});
+const state = revision => ({hoje: "2026-12-23", rotulos: {}, colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}], tarefas: [{...card, revision}]});
+const old = ["https://exemplo.com/a"], fresh = [...old, "https://exemplo.com/agente"];
+const addLink = async () => {
+  const form = flatten(panel).filter(n => n.tag === "form").find(n => n.textContent.includes("Endereço do link") && n.textContent.includes("Adicionar ao rascunho"));
+  inputs(form, "input")[0].value = "https://exemplo.com/pessoa";
+  submit(form);
+  const [change] = await vm.runInContext("draftChanges(app.rascunho, {})", ctx);
+  return [change.revision, change.campos.links.length];
+};
+(async () => {
+  ctx.state = state; ctx.served = version("r1", old);
+  vm.runInContext("app.rascunho = emptyDraft(); app.editando = false; api = async () => structuredClone(served); app.estado = state('r1'); startEditing = () => { app.editando = true; };", Object.assign(ctx, {structuredClone}));
+  await vm.runInContext("openTask('t1')", ctx);
+  ctx.served = version("r2", fresh);
+  vm.runInContext("app.estado = state('r2')", ctx);
+  flatten(panel).find(n => n.tag === "button" && n.textContent.trim() === "Editar").events.click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const reread = await addLink();
+  ctx.served = version("r2", fresh);
+  vm.runInContext("app.rascunho = emptyDraft()", ctx);
+  await vm.runInContext("openTask('t1')", ctx);
+  vm.runInContext("app.estado = state('r3')", ctx);
+  process.stdout.write(JSON.stringify([reread, await addLink()]));
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual(reread, ["r2", 3])
+        self.assertEqual(during[0], "r2")
+
     def test_renaming_or_replacing_a_crlf_attachment_does_not_rewrite_its_text(self):
         renamed, error, replaced = self.draft_page(r"""
 ctx.saved = new Blob(["\ufeffnome;valor\r\nação;1\r\n"]);

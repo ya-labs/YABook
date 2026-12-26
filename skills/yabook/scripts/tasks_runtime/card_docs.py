@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import yabook_docs
-from . import doc_links, doc_transfer, materials, subjects, tree
+from . import doc_links, doc_transfer, materials, processes, subjects, tree
 from .commands import Tasks
 from .front_plan import _folders, docs_root
 
@@ -35,8 +35,7 @@ def _git(root):
 
     def run(*args):
         try:
-            return subprocess.run(["git", "-c", "core.quotepath=off", "--literal-pathspecs", *args], cwd=root, env=env, text=True,
-                                  capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)
+            return processes.run(["git", "-c", "core.quotepath=off", "--literal-pathspecs", *args], cwd=root, env=env, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(args, 1, "", "o Git não respondeu em %d segundos" % TIMEOUT)
     return run

@@ -122,6 +122,16 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual([r["status"] for r in apply_queue(config)], ["memory_updated"])
         self.assertEqual(list((self.root / "queue").glob("*.json")), [])
 
+    def test_batch_survives_a_failure_of_the_moment(self):
+        from memory_runtime.queue import apply_queue, enqueue
+        vault, config, payload = self.read_only_setup()
+        enqueue(vault.root, payload, "test", config, self.root)
+        for error in (ValueError("Base mudou durante a curadoria; reavaliar aprendizado"), PermissionError("em uso")):
+            with patch("memory_runtime.learning.learn", side_effect=error):
+                self.assertEqual(apply_queue(config), [])
+            self.assertEqual(len(list((self.root / "queue").glob("*.json"))), 1)
+        self.assertEqual([r["status"] for r in apply_queue(config)], ["memory_updated"])
+
     def test_hook_never_sees_half_written_batch(self):
         from memory_runtime import queue
         vault, config, payload = self.read_only_setup()
