@@ -1,7 +1,7 @@
 name: Testes
 
 on:
-  # Todo PR roda os jobs, porque a main e a dev exigem os checks; sem código, eles terminam em segundos (job `mudancas`).
+  # Todo PR roda, porque a main e a dev exigem os checks; sem código, só o filtro roda e os checks passam em segundos.
   pull_request:
     branches: [main, dev]
     # `edited`: corrigir só o corpo do PR roda de novo a conferência da Prova real.
@@ -10,27 +10,30 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  checks: write  # o check `Validação do plugin` sai do job exigido, sem job próprio (#992)
 
 concurrency:
   group: testes-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # PR só de documentação não tem o que conferir; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
-  mudancas:
-    name: Mudanças de código
+  # Conferências rápidas (#916). A suíte e os testes da extensão rodam depois, em `suite.yml`, e a publicação do
+  # plugin espera por eles. O nome do job é o check exigido pela main e pela dev; trocá-lo prende os PRs abertos.
+  # Um job só: o GitHub cobra cada job arredondado para cima ao minuto, e os três jobs de antes rodavam em segundos
+  # cada um (#992). O filtro de arquivos e a validação do plugin ficam aqui.
+  rapidas:
+    name: ubuntu-latest · Python 3.x
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      codigo: ${{ steps.filtro.outputs.codigo }}
-      scripts: ${{ steps.filtro.outputs.scripts }}
+    timeout-minutes: 10
     steps:
+      # PR só de documentação não tem o que conferir; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
       - id: filtro
+        name: Mudanças de código
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' > arquivos.txt
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' > "$RUNNER_TEMP/arquivos.txt"
           codigo=false
           scripts=false
           while IFS= read -r arquivo; do
@@ -42,26 +45,10 @@ jobs:
               manual/*|produto/*|*.md) ;;
               *) codigo=true ;;
             esac
-          done < arquivos.txt
-          echo "codigo=$codigo" >> "$GITHUB_OUTPUT"
-          echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
-          echo "Mudança de código: $codigo ($(wc -l < arquivos.txt) arquivo(s))" >> "$GITHUB_STEP_SUMMARY"
-
-  # Conferências rápidas (#916). A suíte e os testes da extensão rodam depois do merge, em `suite.yml`, e a
-  # publicação do plugin espera por eles. O nome do job é o check exigido pela main; trocá-lo prende os PRs abertos.
-  rapidas:
-    name: ubuntu-latest · Python 3.x
-    needs: mudancas
-    if: ${{ !cancelled() }}  # pulado contaria como aprovado no GitHub
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      CODIGO: ${{ needs.mudancas.outputs.codigo }}
-      SCRIPTS: ${{ needs.mudancas.outputs.scripts }}
-    steps:
-      - if: needs.mudancas.result != 'success'
-        name: A leitura dos arquivos do PR falhou
-        run: exit 1
+          done < "$RUNNER_TEMP/arquivos.txt"
+          echo "CODIGO=$codigo" >> "$GITHUB_ENV"
+          echo "SCRIPTS=$scripts" >> "$GITHUB_ENV"
+          echo "Mudança de código: $codigo ($(wc -l < "$RUNNER_TEMP/arquivos.txt") arquivo(s))" >> "$GITHUB_STEP_SUMMARY"
 
       - if: env.CODIGO == 'true'
         uses: actions/checkout@v7
@@ -89,25 +76,38 @@ jobs:
         working-directory: skills/yabook
         run: python3 tests/check_context_budget.py --verbose
 
-      - name: Sem mudança de código
-        if: env.CODIGO != 'true'
-        run: echo "PR só de documentação; não há o que conferir." >> "$GITHUB_STEP_SUMMARY"
-
-  plugin:
-    name: Validação do plugin
-    needs: mudancas
-    if: needs.mudancas.outputs.codigo == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Barra o PR com o pacote inválido (#959): é check obrigatório da main.
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
+      # Barra o PR com o pacote inválido (#959). Roda mesmo com outra conferência reprovada, para as falhas
+      # aparecerem no mesmo push.
+      - id: validar
+        if: ${{ !cancelled() && env.CODIGO == 'true' }}
+        uses: actions/setup-node@v7
         with:
           node-version: 20
 
-      - name: claude plugin validate
+      - id: plugin
+        if: ${{ !cancelled() && steps.validar.outcome == 'success' }}
+        name: claude plugin validate
         run: |
           npm install --global @anthropic-ai/claude-code
           claude plugin validate . --strict
+
+      # `Validação do plugin` é check exigido pela main e pela dev. O resultado vai para o commit do PR com o nome
+      # do check; se o filtro falhar ou o job morrer antes daqui, o check fica faltando e o PR continua barrado.
+      - name: Validação do plugin
+        if: ${{ !cancelled() && steps.filtro.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RESULTADO: ${{ steps.plugin.outcome }}
+          EXECUCAO: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$CODIGO:$RESULTADO" in
+            true:success) conclusao=success; texto="claude plugin validate . --strict passou." ;;
+            true:*) conclusao=failure; texto="A validação do plugin não passou ($RESULTADO). Veja $EXECUCAO" ;;
+            *) conclusao=success; texto="PR só de documentação; não há plugin a validar." ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Validação do plugin" -f head_sha="$SHA" \
+            -f status=completed -f conclusion="$conclusao" -f details_url="$EXECUCAO" \
+            -f "output[title]=$texto" -f "output[summary]=$texto" > /dev/null
+          echo "Validação do plugin: $conclusao. $texto" >> "$GITHUB_STEP_SUMMARY"
+          [ "$conclusao" = success ]

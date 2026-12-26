@@ -146,7 +146,7 @@ reais, e o resultado observado. O CI recusa a seção ausente ou vazia.
 Antes do PR, rode só os testes da parte alterada, com
 `python .github/scripts/testar.py`. Ele escolhe pelos arquivos da branch, espera
 e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
-no CI, depois do merge.
+no CI todo dia na `dev` e na release; não a dispare em branch de PR.
 
 ## Documentação
 
