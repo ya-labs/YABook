@@ -1378,3 +1378,8 @@ do título, que pode errar).
   assuntos só aparecem quando nenhum registro casa. `memory_limit` e
   `memory_floor`, na configuração, mudam o limite e a nota mínima; `memory_limit`
   `0` entrega tudo o que couber. O `eval` usa o mesmo limite; `--limite` testa outro.
+- `memory_quiet: true`, na configuração, entrega menos memória à toa; vem desligado.
+  A busca ignora o texto fixo da chamada de voz e as palavras de ligação ("cada",
+  "tipo"), se sobrarem quatro termos ou mais. Acima de 15 termos, a nota mínima
+  cresce com o tamanho da mensagem, e o log do hook marca `calada` quando ela não
+  é atingida. O `eval` não mede esta opção.
