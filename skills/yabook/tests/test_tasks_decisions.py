@@ -106,6 +106,51 @@ class DecisionsTest(unittest.TestCase):
     def found(self):
         return decisions.overview(self.store, self.cfg)["decisoes"]
 
+    def test_the_same_question_asked_again_is_open_and_warns_again(self):
+        self.app(1)
+        watch, shown = self.watch()
+        watch.tick()
+        self.chat(1, "P: oi", "Pronto.\n\nPosso publicar?")
+        watch.tick(), watch.tick()
+        key = self.found()[0]["chave"]
+        decisions.handle(self.store, dict(chave=key, marca="resolvida"))
+        saved = decisions.state(self.store)
+        saved[key]["quando"] = (NOW - datetime.timedelta(days=1)).isoformat()  # marcada antes da pergunta nova
+        decisions.save_state(self.store, saved)
+        item, = self.found()
+        self.assertEqual((item["chave"], item["marca"]), (key, None))
+        watch.tick(), watch.tick()
+        self.assertEqual(len(shown), 2)
+
+    def test_two_chats_without_card_keep_the_same_question_apart(self):
+        for number in (1, 2):
+            self.chat(number, "P: oi", "Pronto.\n\nPosso publicar?")
+            self.app(number)
+        with patch.object(decisions.authors, "find", return_value=None):
+            self.assertEqual(sorted(item["nome"] for item in self.found()), ["Chat 1", "Chat 2"])
+
+    def test_failing_to_read_the_marks_does_not_erase_them(self):
+        self.ask("Antiga", "Qual cor usar?")
+        watch, shown = self.watch()
+        watch.tick()
+        key = self.found()[0]["chave"]
+        decisions.handle(self.store, dict(chave=key, marca="depois"))
+        file, real = self.store.root / decisions.STATE, Path.read_text
+        before = real(file, encoding="utf-8")
+
+        def locked(path, *args, **kwargs):
+            if path == file:
+                raise PermissionError("em uso")
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", locked):
+            self.assertEqual(len(self.found()), 1)
+            with self.assertRaises(OSError):
+                watch.tick()
+            with self.assertRaises(OSError):
+                decisions.handle(self.store, dict(chave=key, marca=None))
+        self.assertEqual(real(file, encoding="utf-8"), before)
+
     def test_chat_waits_until_it_has_a_new_turn(self):
         self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?")
         self.app(1)

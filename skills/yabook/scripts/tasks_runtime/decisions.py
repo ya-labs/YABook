@@ -312,12 +312,16 @@ def _queue(cfg, index):
 
 
 def state(store):
-    """{decisão: {visto, marca}} desta máquina; None quando ainda não há registro."""
+    """{decisão: {visto, marca}} desta máquina; None quando ainda não há registro.
+
+    Arquivo que existe e não pôde ser lido levanta o erro: gravar por cima apagaria todas as marcas."""
     try:
         data = json.loads((store.root / STATE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise ValueError("Registro das decisões ilegível: " + str(store.root / STATE))
+    return data
 
 
 def save_state(store, data):
@@ -339,6 +343,30 @@ def handle(store, body, by="tela"):
         data[key] = dict(entry, marca=mark, por=by, quando=datetime.datetime.now().astimezone().isoformat(timespec="seconds")) if mark else entry
         save_state(store, data)
     return dict(chave=key, marca=mark)
+
+
+def _marks(store):
+    """Para mostrar: sem leitura, a tela segue sem as marcas e nada é gravado."""
+    try:
+        return state(store) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _forget(store, key):
+    with store.lock():
+        try:
+            data = state(store) or {}
+        except (OSError, ValueError):
+            return
+        if data.pop(key, None) is not None:
+            save_state(store, data)
+
+
+def _newer(asked, marked):
+    """A mesma pergunta voltou depois da marca: é uma decisão nova."""
+    asked, marked = rounds._moment(asked), rounds._moment(marked)
+    return bool(asked and marked and asked > marked)
 
 
 def _task_of(branch, index):
@@ -406,10 +434,10 @@ def overview(store, cfg, now=None, wait=True):
     people, cards = fronts.identities(store) if fronts else ({}, {})
     chats = list(_chats(store, index, since, app, owners))
     pending = []
-    ready, known = list(_ready(app, since, index, store.root, pending, wait)), state(store) or {}
+    ready, known = list(_ready(app, since, index, store.root, pending, wait)), _marks(store)
     for item in [*chats, *_cards(index), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
-        if same in seen:
+        if item["tarefa"] and same in seen:  # sem card, perguntas iguais de chats diferentes são duas
             continue
         seen.add(same)
         task = index.get(item["tarefa"]) or {}
@@ -420,6 +448,9 @@ def overview(store, cfg, now=None, wait=True):
         front = front or (None if agent else cards.get(item["tarefa"]))
         item["nome"] = plain_title(item["nome"])
         entry = known.get(item["chave"]) or {}
+        if item["origem"] == "chat" and entry.get("marca") and _newer(item["em"], entry.get("quando")):
+            _forget(store, item["chave"])  # sem o registro, o aviso também a trata como nova
+            entry = {}
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
         found.append(dict(item, prazo=task.get("prazo"), marca=entry.get("marca"), frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
