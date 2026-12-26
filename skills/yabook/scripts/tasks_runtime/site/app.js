@@ -82,6 +82,7 @@ const ICONS = {
   check: '<path d="m3 8 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   alerta: '<path d="m8 1.8 6.4 11.4H1.6zM8 6v3M8 11v.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   grafico: '<path d="M2 14h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4.25 11.5V8M8 11.5V4M11.75 11.5V6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  pausa: '<path d="M5.5 3.5v9M10.5 3.5v9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   alvo: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.8" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   laptop: '<rect x="3" y="2.5" width="10" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1 13h14M5 10.5 4 13m7-2.5 1 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   livro: '<path d="M8 3.2C5 1.5 2 2.5 2 2.5v11s3-1 6 .7c3-1.7 6-.7 6-.7v-11s-3-1-6 .7zm0 0v11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
@@ -3763,6 +3764,145 @@ function materialList(tab, items) {
   });
 }
 
+// Protótipo da tela Agentes (@903): coordenadores, conversas entre agentes e mensagens com colegas, com os dados
+// inventados de `agentes-exemplo.js`. Os controles aparecem, mas não gravam nem chamam o servidor.
+const AGENT_SITUATIONS = { esperando: ["Esperando você", "alerta"], trabalhando: ["Trabalhando", "seta"], parado: ["Parado", "pausa"], desligado: ["Desligado", "arquivado"] };
+const TALK_ENDS = { andamento: ["Em andamento", "seta"], resolvida: ["Resolvida", "check"], decisao: ["Virou decisão para você", "alerta"] };
+const COLLEAGUE_STATES = { conferir: ["Pronta para você conferir", "olho"], aguardando: ["Aguardando o colega", "pausa"] };
+
+function notYet() {
+  announce("Ainda não funciona: isto é um protótipo.");
+}
+
+function prototypeButton(text, focus, extra = "") {
+  return h("button", { type: "button", class: "botao pequeno" + extra, "data-focus": focus, onclick: notYet }, text);
+}
+
+function agentStatus([text, symbol], kind) {
+  return h("span", { class: "agc-situacao", "data-situacao": kind }, icon(symbol), text);
+}
+
+// Quem é o número numa conversa: o coordenador ou o desenvolvedor dele.
+function agentFace(number) {
+  const owner = AGENTES_EXEMPLO.coordenadores.find((item) => item.numero === number || item.desenvolvedor === number);
+  return { nome: owner.nome, cor: owner.cor, numero: number, papel: owner.numero === number ? "coordenador" : "desenvolvedor" };
+}
+
+// Cartão curto que abre no clique: o botão é o cartão fechado; o que só vale aberto vem depois dele.
+function agentBox(key, attrs, summary, detail) {
+  const opened = app.agentesAbertos = app.agentesAbertos || new Set(), open = opened.has(key);
+  return h("li", { ...attrs, class: "caixa agc" + (open ? " aberta" : "") },
+    h("button", { type: "button", class: "agc-corpo", "aria-expanded": String(open), "data-focus": "agc:" + key,
+      onclick: () => { if (open) opened.delete(key); else opened.add(key); render(); } }, summary),
+    open ? h("div", { class: "agc-detalhe" }, detail()) : null);
+}
+
+function coordinatorCard(item, real) {
+  const face = { ...item, papel: "coordenador" }, off = item.situacao === "desligado", id = "coord" + item.numero;
+  const waiting = item.decisoes ? `${item.decisoes} ${item.decisoes > 1 ? "decisões esperam" : "decisão espera"}` : "Nenhuma decisão esperando";
+  return agentBox(id, { ...frontCard(face), "data-situacao": item.situacao }, [
+    frontTag(face),
+    agentStatus(AGENT_SITUATIONS[item.situacao], item.situacao),
+    h("span", { class: "agc-texto" }, item.agora),
+    item.desenvolvedor ? frontTag({ ...face, numero: item.desenvolvedor, papel: "desenvolvedor" }, "Desenvolvedor") : h("small", {}, "Sem desenvolvedor"),
+    h("small", {}, `Hoje: ${item.uso}% de ${item.teto}% do teto`),
+    h("small", { class: item.decisoes ? "agc-espera" : null }, waiting),
+  ], () => [
+    h("div", { class: "fila-botoes" },
+      switchInput("Ligado", !off, (event) => { event.target.checked = !off; notYet(); }),
+      prototypeButton("Pausar", id + "pausar"),
+      real ? h("button", { type: "button", class: "botao pequeno", "data-focus": id + "ficha", onclick: () => openAgent(real.chave, "lista") }, "Abrir a ficha") : null),
+    h("label", { class: "agc-campo" }, h("span", {}, "Mandar recado"),
+      h("textarea", { rows: "2", "data-focus": id + "recado", placeholder: "Escreva o recado" })),
+    h("div", { class: "fila-botoes" }, prototypeButton("Enviar recado", id + "enviar"),
+      h("label", { class: "agc-teto" }, h("span", {}, "Teto do dia (%)"),
+        h("input", { type: "number", min: "0", max: "100", value: String(item.teto), "data-focus": id + "teto",
+          onchange: (event) => { event.target.value = String(item.teto); notYet(); } }))),
+  ]);
+}
+
+function talkCard(talk) {
+  const who = [agentFace(talk.de), agentFace(talk.para)];
+  return agentBox(talk.id, { "data-fim": talk.fim }, [
+    h("span", { class: "agc-par" }, frontTag(who[0]), h("span", { class: "agc-com" }, "com"), frontTag(who[1])),
+    h("strong", {}, talk.tarefa),
+    h("small", {}, `${talk.trocas} de ${AGENTES_EXEMPLO.limiteTrocas} trocas`),
+    agentStatus(TALK_ENDS[talk.fim], talk.fim),
+  ], () => h("ol", { class: "agc-mensagens" }, talk.mensagens.map((message) => h("li", {},
+    h("span", { class: "agc-par" }, frontTag(agentFace(message.quem)), h("small", {}, message.hora)),
+    h("p", {}, message.texto)))));
+}
+
+function colleagueCard(item) {
+  return agentBox(item.id, { "data-fim": item.situacao }, [
+    h("strong", {}, item.colega),
+    h("span", { class: "agc-texto" }, item.assunto),
+    agentStatus(COLLEAGUE_STATES[item.situacao], item.situacao),
+    h("small", {}, item.hora),
+  ], () => [h("p", {}, item.texto),
+    item.situacao === "conferir" ? h("div", { class: "fila-botoes" }, prototypeButton("Enviar", item.id + "enviar", " primario"), prototypeButton("Editar", item.id + "editar")) : null]);
+}
+
+// Uso das contas em uma linha cada; o detalhe da leitura fica ao passar o mouse.
+function compactAccount(account) {
+  const known = account.estado !== "sem_dados", share = (value) => Math.round(value) + "%";
+  return h("li", { class: "agc-conta", title: known && account.lido ? `Lido ${agentAgo(account.lido)}` : null },
+    h("span", {}, account.nome),
+    h("strong", {}, known ? `${share(account.usado)} da semana` : "Sem dados"),
+    known ? h("span", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, account.usado)}%` })) : null,
+    account.meta ? h("small", {}, `Hoje: ${share(account.meta.usado_hoje)} de ${share(account.meta.pontos)} da meta`) : null);
+}
+
+function agentsSummary(usage) {
+  const sample = AGENTES_EXEMPLO, { hoje, teto } = sample.uso;
+  const card = (title, ...children) => h("div", { class: "caixa agc-resumo-item" }, h("small", {}, title), children);
+  return h("section", { class: "agc-resumo", "aria-label": "Resumo dos agentes" },
+    card("Controle geral", switchInput(sample.ligados ? "Agentes ligados" : "Agentes desligados", sample.ligados,
+      (event) => { event.target.checked = sample.ligados; notYet(); })),
+    card("Uso de hoje", h("strong", {}, `${hoje}% de ${teto}% do teto`),
+      h("span", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, hoje / teto * 100)}%` }))),
+    card("Trocas por assunto", h("strong", {}, `No máximo ${sample.limiteTrocas}`), prototypeButton("Mudar", "agc-limite")),
+    usage?.contas?.length ? card("Contas", h("ul", { class: "agc-contas" }, usage.contas.map(compactAccount))) : null);
+}
+
+function agentsSection(title, note, cards) {
+  return h("section", { class: "agc-secao", "aria-label": title }, h("h2", {}, title), note ? h("p", { class: "vazio" }, note) : null,
+    h("ul", { class: "agc-grade" }, cards));
+}
+
+// A lista que a tela já mostrava, para quem não é coordenador; a ficha continua abrindo no clique.
+function otherAgents(rows) {
+  return h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item", ...frontCard(agent.identidade) },
+    h("div", { class: "agente-item-topo" },
+      h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
+        onclick: () => openAgent(agent.chave, "lista") }, agent.identidade ? frontTag(agent.identidade) : agent.referencia),
+      h("span", {}, agent.provedores.map(agentName).join(" + ") || "—"),
+      agent.estado && agent.estado !== "ativo" ? h("span", { class: "selo neutro" }, agent.estado) : null,
+      agent.ultima_atividade ? h("span", { class: "vazio", title: when(agent.ultima_atividade) }, agentAgo(agent.ultima_atividade)) : null,
+      agent.frente?.pessoal ? h("span", { class: "selo cor-pink" }, "pessoal") : null),
+    h("p", {}, agent.frente ? h("button", { class: "link", type: "button", onclick: () => openTask(agent.frente.id) },
+      (agent.frente.numero ? `@${agent.frente.numero} ` : "") + (agent.frente.titulo || agent.frente.id)) : h("span", { class: "vazio" }, "Sem frente")),
+    h("p", { class: "vazio" }, `${agent.achados_pendentes} achado(s) pendente(s) · ${agent.lembretes_aguardando} lembrete(s) aguardando entrega`))));
+}
+
+function agentsPage(rows, usage, failure) {
+  const sample = AGENTES_EXEMPLO, order = Object.keys(AGENT_SITUATIONS);
+  const numberOf = (agent) => Number(/\d+/.exec(agent.referencia || "")?.[0]);
+  const real = new Map(rows.map((agent) => [numberOf(agent), agent]));
+  const others = rows.filter((agent) => !sample.coordenadores.some((item) => item.numero === numberOf(agent)));
+  // Quem espera por você vem primeiro.
+  const coordinators = [...sample.coordenadores].sort((a, b) => order.indexOf(a.situacao) - order.indexOf(b.situacao));
+  return h("div", { class: "agc-tela" },
+    h("p", { class: "agc-aviso" }, icon("ajuda"), "Protótipo com dados inventados. Os controles ainda não funcionam."),
+    agentsSummary(usage),
+    agentsSection("Coordenadores", null, coordinators.map((item) => coordinatorCard(item, real.get(item.numero)))),
+    agentsSection("Conversas entre agentes", "Cada assunto tem um pedido, uma resposta e uma réplica.", sample.conversas.map(talkCard)),
+    agentsSection("Mensagens com colegas", "Nada é enviado sem o seu clique.", sample.colegas.map(colleagueCard)),
+    h("details", { class: "caixa agc-outros", open: app.agentesOutros, ontoggle: (event) => { app.agentesOutros = event.currentTarget.open; } },
+      h("summary", { "data-focus": "outros-agentes" }, `Outros agentes (${others.length})`),
+      failure ? h("p", { class: "vazio" }, failure) : others.length ? otherAgents(others) : h("p", { class: "vazio" }, "Nenhum outro agente neste recorte.")));
+}
+
 const VIEWS = {
   quadro: {
     titulo: "Quadro de tarefas",
@@ -3900,7 +4040,7 @@ const VIEWS = {
   },
   agentes: {
     titulo: "Agentes",
-    descricao: "Agentes $n com frente, provedores, achados e lembretes, pelo recorte escolhido.",
+    descricao: "Coordenadores, conversas entre agentes e mensagens com colegas.",
     icone: "usuario",
     opcoes() {
       const recorte = agentScope();
@@ -3916,32 +4056,20 @@ const VIEWS = {
     },
     async render() {
       const recorte = agentScope();
-      let data;
+      let data = {}, failure = "";
       try {
         data = await api("/api/agentes" + (pref("agentes.concluidos", "0") === "1" ? "?concluidos=1" : ""));
       } catch (error) {
-        return emptyState("Agentes indisponíveis", error.message === "Indisponível na cópia estática"
-          ? "A lista de agentes aparece só no painel local do Tasks." : error.message);
+        failure = error.message === "Indisponível na cópia estática" ? "A lista de agentes aparece só no painel local do Tasks." : error.message;
       }
-      if (app.agentesRecorteRegistrado !== recorte) {  // uma contagem por abertura ou troca de recorte
+      if (!failure && app.agentesRecorteRegistrado !== recorte) {  // uma contagem por abertura ou troca de recorte
         app.agentesRecorteRegistrado = recorte;
         postAgent({ acao: "lista", recorte }).catch(() => {});
       }
-      const usage = await api("/api/uso").then(usagePanel, () => null);  // sem a leitura, a lista continua
+      const usage = await api("/api/uso").catch(() => null);  // sem a leitura, a tela continua
       const rows = filterAgents(data.agentes || [], recorte, agentScopeEpics());
       app.contagem = rows.length;
-      if (!rows.length) return h("div", {}, usage, emptyState("Nenhum agente neste recorte", "Os agentes aparecem aqui quando um chat trabalha numa tarefa."));
-      return h("div", {}, usage, h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item", ...frontCard(agent.identidade) },
-        h("div", { class: "agente-item-topo" },
-          h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
-            onclick: () => openAgent(agent.chave, "lista") }, agent.identidade ? frontTag(agent.identidade) : agent.referencia),
-          h("span", {}, agent.provedores.map(agentName).join(" + ") || "—"),
-          agent.estado && agent.estado !== "ativo" ? h("span", { class: "selo neutro" }, agent.estado) : null,
-          agent.ultima_atividade ? h("span", { class: "vazio", title: when(agent.ultima_atividade) }, agentAgo(agent.ultima_atividade)) : null,
-          agent.frente?.pessoal ? h("span", { class: "selo cor-pink" }, "pessoal") : null),
-        h("p", {}, agent.frente ? h("button", { class: "link", type: "button", onclick: () => openTask(agent.frente.id) },
-          (agent.frente.numero ? `@${agent.frente.numero} ` : "") + (agent.frente.titulo || agent.frente.id)) : h("span", { class: "vazio" }, "Sem frente")),
-        h("p", { class: "vazio" }, `${agent.achados_pendentes} achado(s) pendente(s) · ${agent.lembretes_aguardando} lembrete(s) aguardando entrega`)))));
+      return agentsPage(rows, usage, failure);
     },
   },
   conversas: {
@@ -5834,7 +5962,7 @@ function shortcutIconLegend() {
   ];
   const states = [
     ["aberto", "Aberta", "estado-aberto"], ["fechado", "Concluída", "titulo-concluido"],
-    ["arquivado", "Arquivada", "estado-arquivado"], ["alerta", "Prazo em atraso"],
+    ["arquivado", "Arquivada", "estado-arquivado"], ["alerta", "Prazo em atraso"], ["pausa", "Agente parado"],
     [h("span", { class: "status papel-ativo" }), "Etapa no quadro"],
     [h("span", { class: "ponto vivo" }), "Conexão ativa"],
     [h("span", { class: "ponto offline" }), "Reconectando"],

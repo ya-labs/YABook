@@ -36,7 +36,7 @@ WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
-SHELL = ("index.html", "app.css", "app.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
+SHELL = ("index.html", "app.css", "app.js", "agentes-exemplo.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
 class Board:
@@ -332,6 +332,7 @@ class Board:
         html = (SITE / "index.html").read_text(encoding="utf-8")
         css = (SITE / "app.css").read_text(encoding="utf-8")
         js = (SITE / "app.js").read_text(encoding="utf-8")
+        sample = (SITE / "agentes-exemplo.js").read_text(encoding="utf-8")
         state = self.state()
         completed = {item["id"] for item in state["tarefas"] if item["papel"] == "concluido"}
         reports = {data["id"]: data["relatorio_conclusao"] for task in self.store.list()
@@ -340,6 +341,7 @@ class Board:
                         horas_por_tarefa=sheet.recorded_hours_by_task(self.store.root), relatorios_conclusao=reports)
         payload = json.dumps(snapshot, ensure_ascii=False).replace("</", "<\\/")
         html = html.replace('<link rel="stylesheet" href="app.css">', "<style>\n%s\n</style>" % css)
+        html = html.replace('<script src="agentes-exemplo.js" defer></script>', "<script>\n%s\n</script>" % sample)
         html = html.replace('<script src="app.js" defer></script>',
                             "<script>window.YABOOK_SNAPSHOT = %s;</script>\n<script>\n%s\n</script>" % (payload, js))
         html = html.replace("{{TOKEN}}", "")

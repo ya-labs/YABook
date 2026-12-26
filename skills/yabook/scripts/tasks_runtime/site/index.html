@@ -14,6 +14,7 @@
   try { const p = localStorage.getItem("yabook.paleta"); if (["indigo", "azul", "verde", "violeta", "rosa", "vermelho", "ambar", "turquesa", "preto", "neutro", "ya-labs"].includes(p)) document.documentElement.dataset.palette = p; } catch (e) {}
   try { document.documentElement.dataset.nav = localStorage.getItem("yabook.navegacao") || (matchMedia("(max-width: 1190px)").matches ? "compacta" : "expandida"); } catch (e) {}
 </script>
+<script src="agentes-exemplo.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
