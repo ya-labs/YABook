@@ -132,7 +132,7 @@ def normalize_event(event, protocol="native"):
 def event_response(output, protocol="native"):
     if protocol == "native":
         return output
-    # Só o PreToolUse de subagente recusa (#978); nenhum evento pede continuação nos adaptadores existentes.
+    # Nenhum evento recusa ação nem pede continuação; os campos ficam para os adaptadores existentes.
     return dict(context=output.get("hookSpecificOutput", {}).get("additionalContext", ""),
                 decision="observe", reason="")
 
@@ -1060,14 +1060,6 @@ def waiting_event(event):
     tasks_capture("waiting", "halted", state_path(event).stem, host(event), event.get("session_id", ""), "permissao", tool)
 
 
-def subagent_refusal(event):
-    try:
-        from tasks_runtime import agents
-        return agents.subagent_refusal(shell_command(event))
-    except Exception:
-        return None
-
-
 CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
 
 
@@ -1601,9 +1593,6 @@ def account_usage(event, limited=False):
 
 def run(event):
     event_name = event["hook_event_name"]
-    if event_name == "PreToolUse" and by_subagent(event) and (refusal := subagent_refusal(event)):
-        return {"hookSpecificOutput": {"hookEventName": event_name, "permissionDecision": "deny",
-                                       "permissionDecisionReason": refusal}}
     if event_name == "StopFailure":  # resposta recusada pelo limite não passa pelo Stop
         return account_usage(event, limited=True)
     if event_name == "PostToolUseFailure":

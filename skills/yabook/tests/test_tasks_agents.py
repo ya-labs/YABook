@@ -448,21 +448,6 @@ class AgentsTest(unittest.TestCase):
             with patch.object(front_runner.delivery, "_git", side_effect=ValueError):
                 self.assertNotIn("CODEX_THREAD_ID", front_runner._environment(str(self.base)))
 
-    def test_d3_the_hook_refuses_identity_commands_of_a_subagent(self):
-        call = 'python "C:/y/yabook_tasks.py" --config c.json '
-        refused = ("agente vincular 2", "agente retomar", "agente concluir", "agente frente --tarefa @1", "retomar '$2'",
-                   "frente continuar +Casa", "frente incluir +Casa @1", "fila", "start @1")
-        for command in refused:
-            for extra, denied in ((dict(agent_id="a1"), True), ({}, False)):
-                event = dict(extra, session_id="s", cwd=str(self.base), hook_event_name="PreToolUse", tool_name="Bash",
-                             tool_input=dict(command=call + command))
-                with patch.object(hook, "config", return_value=self.cfg):
-                    result = hook.run(event)
-                decision = result.get("hookSpecificOutput", {}).get("permissionDecision")
-                self.assertEqual(decision == "deny", denied, (command, extra))
-        for command in ("agente lista", "frente list", "frente mostrar +Casa", "show @1", "log @1 --minutos 5", "edit @1 --titulo start"):
-            self.assertIsNone(agents.subagent_refusal(call + command), command)
-
     def test_d9_after_binding_the_events_carry_the_new_number(self):
         self.three()
         agents.mark_call(self.store, "s1", "claude", "chat-1", 1)

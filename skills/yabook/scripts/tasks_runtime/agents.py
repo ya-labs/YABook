@@ -308,22 +308,6 @@ def _marked(store):
     return found
 
 
-# Comandos que mudam quem o chat é ou o que ele faz: o subagente chega como o chat principal e não os roda (#978).
-_CLI = re.compile(r"""yabook_tasks\.py["']?(?:\s+--(?:config|root)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+))*"""
-                  r"""[ \t]+([a-z][a-z-]*)(?:[ \t]+([a-z][a-z-]*))?""")
-_AGENT_IDENTITY = {"vincular", "retomar", "concluir", "frente"}
-_FRONT_READ = {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa"}
-
-
-def subagent_refusal(command):
-    """Motivo para recusar o comando de um subagente; None quando ele pode rodar."""
-    for action, sub in _CLI.findall(command or ""):
-        if (action in ("start", "fila", "retomar") or action == "agente" and sub in _AGENT_IDENTITY
-                or action == "frente" and sub and sub not in _FRONT_READ):
-            return "Subagente não roda `%s` pelo chat principal; peça ao chat principal" % " ".join(filter(None, (action, sub)))
-    return None
-
-
 def recent_callers(store, when=None, window=CALL_WINDOW):
     """Conversas que chamaram a CLI na janela, por sessão."""
     return {item.get("sessao"): item for item in _marked(store) if _recent(item.get("ts"), when, window)}
@@ -336,7 +320,6 @@ def caller(store, when=None, window=CALL_WINDOW):
     """Conversa que chamou a CLI: a do ambiente; sem ela, só quando uma única conversa chamou na janela.
 
     Com as duas variáveis (um agente aberto dentro do outro), vale a conversa que o hook marcou por último.
-
     `sub`: a última chamada marcada pelo hook nesta conversa veio de um subagente, que traz o id do chat principal."""
     present = [(os.environ[variable], provider) for variable, provider in OWN_CONVERSATION if os.environ.get(variable)]
     if present:
