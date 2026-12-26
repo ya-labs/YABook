@@ -148,7 +148,7 @@ class TestarTest(unittest.TestCase):
         code, output = self.run_it("--limite", "1.5", name)
         self.assertEqual(code, testar.FAILED)
         self.assertIn("Passou do limite de 1.5 s", output)
-        self.assertIn("test (test_preso.A.test) ... ", output)  # diz qual teste prendeu
+        self.assertRegex(output, r"test \(test_preso\.A(?:\.test)?\) \.\.\. ")  # diz qual teste prendeu; o Python 3.10 não repete o nome
         time.sleep(max(0, 7 - (time.monotonic() - started)))
         self.assertFalse((self.root / T / "sobrou").exists())
 

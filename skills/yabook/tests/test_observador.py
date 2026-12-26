@@ -210,6 +210,27 @@ class RoundTest(unittest.TestCase):
         self.assertIn("3 ocorrência(s) em 1 conversa(s), 3 com comando do YABook", pieces["erro_ferramenta"]["real"])
         self.assertIn("Feito.", pieces["correcao"]["real"])
 
+    def test_automatic_notice_is_not_a_repeated_request(self):
+        # #982: avisos iguais do aplicativo ocupavam as vagas dos pedidos que a pessoa repetiu.
+        for tag in ("side-sessions-event", "ci-monitor-event", "agent-message", "cross-session-message"):
+            notice = "<%s>\nsessão fictícia terminou, conferir relatório inventado antes da entrega\n</%s>" % (tag, tag)
+            for origin in (dict(kind="human"), None):
+                with self.subTest(tag=tag, origin=origin):
+                    rows = [self.person(notice, minutes) for minutes in (60, 50)]
+                    for row in rows:
+                        row["origin"] = origin
+                        if origin is None:
+                            del row["origin"]
+                    self.write(CHAT, rows[0], self.reply("Certo.", 59), rows[1], self.reply("Certo.", 49))
+                    result = self.separate()
+                    self.assertEqual((result["trechos"], result["contagem"]["turnos"]), ([], 2))
+
+    def test_request_repeated_by_the_person_is_still_separated(self):
+        request = "conferir relatório inventado antes da entrega fictícia"
+        self.write(CHAT, self.person(request, 60), self.reply("Certo.", 59), self.person(request, 50), self.reply("Certo.", 49))
+        piece, = self.separate()["trechos"]
+        self.assertEqual((piece["tipo"], piece["dito"]), ("pedido_repetido", request))
+
     def test_delivered_memory_about_removed_code(self):
         record = dict(title="Registro fictício", scope=["YABook"], content="Use `funcao_retirada` e `funcao_atual`.",
                       evidence=[dict(type="code", ref="pasta/retirado.py")])

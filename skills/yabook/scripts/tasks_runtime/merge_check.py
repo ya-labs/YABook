@@ -81,3 +81,15 @@ def checks(rollup):
     if any(state in ("PENDING", "EXPECTED") for state in states):
         return "rodando"
     return "verde" if "SUCCESS" in states else None
+
+
+def latest(rollup):
+    """A execução mais recente de cada check: a cancelada por outra mais nova não conta."""
+    found = {}
+    run = lambda item: (re.search(r"/actions/runs/(\d+)", item.get("detailsUrl") or "") or [None, None])[1]
+    # A que está na fila ainda não tem hora de início, e é a mais nova.
+    for entry in sorted(rollup or [], key=lambda item: (checks([item]) == "rodando", item.get("startedAt") or "")):
+        key = entry.get("workflowName"), entry.get("name") or entry.get("context")
+        same = run(entry) and found.get(key) and run(found[key][0]) == run(entry)  # dois jobs de mesmo nome na mesma execução
+        found[key] = [*found[key], entry] if same else [entry]
+    return [entry for entries in found.values() for entry in entries]

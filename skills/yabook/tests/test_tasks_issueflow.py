@@ -422,6 +422,9 @@ class IssueFlowTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "13-outra", str(folder)],
                        check=True, capture_output=True)
         session = self.run_hook("git status")
+        path = capture._session_file(self.store, session)
+        capture._write_session(path, dict(capture._read(path, {}),
+                                          turno_trabalho=datetime.datetime.now().astimezone().isoformat()))
         with patch.object(hook, "tasks_capture") as capture_call:
             for where, expected in ((folder, [("work", session, None, other)]), (self.repo, [])):  # main não diz o card
                 for tool, given in (("Edit", dict(file_path=str(where / "a.txt"))), ("Bash", dict(command="python -m unittest"))):
@@ -432,6 +435,28 @@ class IssueFlowTest(unittest.TestCase):
             capture_call.reset_mock()
             hook.tasks_work(dict(cwd=str(self.repo), tool_name="Edit", tool_input={}), session, "")
             self.assertEqual([call.args for call in capture_call.call_args_list], [("work", session)])
+
+    def test_subagent_card_is_looked_up_only_to_record_once_per_branch_and_offline(self):
+        other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
+        folder = self.base / "app-13"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "13-outra", str(folder)],
+                       check=True, capture_output=True)
+        session = self.run_hook("git status")
+        path = capture._session_file(self.store, session)
+        event = dict(agent_id="a1", cwd=str(folder), tool_name="Edit", tool_input=dict(file_path=str(folder / "a.txt")))
+        state = capture._read(path, {})
+        state.pop("turno_trabalho", None)
+        capture._write_session(path, state)
+        with patch.object(issueflow, "_gh_json") as network, patch.object(TaskStore, "list", autospec=True,
+                                                                         side_effect=TaskStore.list) as listing:
+            hook.tasks_work(event, session, "")
+            self.assertEqual(listing.call_count, 0)  # sem turno aberto não há o que gravar
+            capture._write_session(path, dict(capture._read(path, {}),
+                                              turno_trabalho=datetime.datetime.now().astimezone().isoformat()))
+            for _ in range(3):
+                self.assertEqual(hook.subagent_card(event, "", session), other)
+            self.assertEqual(listing.call_count, 1)
+        network.assert_not_called()
 
     def test_subagent_issue_is_not_given_to_the_active_card_of_the_chat(self):
         session = self.run_hook("git status")

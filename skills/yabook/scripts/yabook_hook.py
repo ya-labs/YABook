@@ -18,6 +18,7 @@ import friction
 from diff_runtime import capture as diff_capture
 from background import launch
 from memory_runtime.core import Vault, project_scope, read_json, write_json
+from notices import own_prompt
 from session_state import SessionState
 
 METHOD = """YABook ativo. Aplique o Método YABook no projeto conforme AGENTS.md local.
@@ -133,7 +134,7 @@ def normalize_event(event, protocol="native"):
 def event_response(output, protocol="native"):
     if protocol == "native":
         return output
-    # Nenhum evento recusa ação nem pede continuação; os campos ficam para os adaptadores existentes.
+    # Só o PreToolUse de subagente recusa (#978); nenhum evento pede continuação nos adaptadores existentes.
     return dict(context=output.get("hookSpecificOutput", {}).get("additionalContext", ""),
                 decision="observe", reason="")
 
@@ -238,7 +239,7 @@ def task_clue(result, state, budget):
         store, _ = capture.open_store(cfg)
         if store is None:
             return
-        added = memory_clue.attach(result, store, state.get("tarefas_entregues", []), budget)
+        added = memory_clue.attach(result, store, state.get("tarefas_entregues", []), budget, cfg)
         if added:
             state["tarefas_entregues"] = state.get("tarefas_entregues", []) + [card["id"] for card in added]
             state["turno_tarefas"] = [{key: card[key] for key in ("id", "numero", "documentos")} for card in added]
@@ -309,7 +310,7 @@ def needs_memory(prompt):
     prompt = own_prompt(prompt)  # aviso automático não é pedido da pessoa
     terms = {t.casefold() for t in re.findall(r"[\w-]+", prompt)} - STOPWORDS - CONTINUATION
     terms = {t for t in terms if not trivial(t)}
-    # Um nome técnico sozinho (ex.: lnws_gvintegra.p) já é assunto suficiente para buscar.
+    # Um nome técnico sozinho (ex.: meta_integrado.p) já é assunto suficiente para buscar.
     return len(terms) >= 2 or bool(identifiers(prompt))
 
 
@@ -319,27 +320,6 @@ TASK_ASKS = dict(anexo=r"\banex", anotacao=r"\banota", link=r"\b(link|url|refere
                  reestimativa=r"\b(size|reestim|estimativa|tamanho)")
 TASK_ACTIONS = dict(anexo=r"\banexar\b", anotacao=r"\banotacao\s+\S+\s+criar\b", link=r"\bedit\b.*\s--ref\b",
                     memoria=r"\bmemorias\s+vincular\b", reestimativa=r"\bedit\b.*\s--size\b")
-HOST_NOTICE = r"\s*<system-reminder>.*?</system-reminder>"
-# Avisos de tarefa em segundo plano, de subagente e de outra sessão, em qualquer linha da mensagem (#841).
-# Começam no início da linha; sem fechamento, vão até o fim. A linha que o host põe depois do relatório também sai.
-AUTOMATIC = re.compile(
-    r"^(?:Another Claude session sent a message:\s*)?"
-    r"<(task-notification|side-sessions-event|ci-monitor-event|agent-message|cross-session-message)\b[^>]*>"
-    r".*?(?:</\1>|\Z)(?:\s*\n(?:That \"other Claude session\"|This came from another Claude session)[^\n]*)?"
-    r"|^(?:<system-reminder>\s*)?\[SYSTEM NOTIFICATION\b.*?(?:</system-reminder>|\Z)", re.S | re.M)
-
-
-# Texto que o editor (arquivo aberto, seleção) e o navegador (instruções) põem na mensagem: em 27% das pistas do estudo
-# de 18/12/2026 a busca partiu dele, e não do pedido (#750). Só bloco fechado no começo da linha; citação no meio
-# da linha continua sendo da pessoa. As mesmas marcas o Tasks já separa ao ler conversas.
-HOST_CONTEXT = re.compile(r"^[ \t]*<(ide_opened_file|ide_selection|browser_instruction)\b[^>]*>.*?</\1>[ \t]*", re.S | re.M)
-
-
-def own_prompt(prompt):
-    """Só o que a pessoa escreveu: sem os avisos que o app põe antes (#779), avisos automáticos (#841) nem o
-    texto do editor e do navegador (#750). Mensagem só de avisos fica vazia."""
-    own = re.sub(r"^(?:" + HOST_NOTICE + r")+\s*", "", prompt or "", flags=re.S)
-    return HOST_CONTEXT.sub("", AUTOMATIC.sub("", own)).strip()
 
 
 def task_asks(prompt):
@@ -1068,23 +1048,48 @@ def tasks_work(event, session, command):
         if not by_subagent(event):
             tasks_capture("work", session)
             return
-        card = subagent_card(event, command)  # as horas do subagente não vão para o card do chat (#978)
+        card = subagent_card(event, command, session)  # as horas do subagente não vão para o card do chat (#978)
         if card:
             tasks_capture("work", session, None, card)
 
 
-def subagent_card(event, command):
-    """Card da branch da pasta em que o subagente trabalhou; None quando não dá para saber."""
+def subagent_refusal(event):
+    try:
+        from tasks_runtime import agents
+        return agents.subagent_refusal(shell_command(event))
+    except Exception:
+        return None
+
+
+CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
+
+
+def subagent_card(event, command, session):
+    """Card da branch da pasta em que o subagente trabalhou; None quando não dá para saber ou não há o que gravar.
+
+    Roda a cada edição: não usa rede e só varre os cards uma vez por branch a cada intervalo."""
     try:
         from tasks_runtime import capture, issueflow
         origin = event.get("cwd") or os.getcwd()
         given = event.get("tool_input")
         target = given.get("file_path") if isinstance(given, dict) else None
         folder = str(Path(origin, target).parent) if target else command_dir(command, origin) if command else origin
+        store, tasks_cfg = capture.open_store(config())
+        if not store or tasks_cfg.get("capturar_horas") is False \
+                or not capture._read(capture._session_file(store, session), {}).get("turno_trabalho"):
+            return None
         ref = folder and issueflow.ref_from_branch(folder)
-        store = capture.open_store(config())[0] if ref else None
-        task = issueflow.find(store, ref) if store else None
-        return task["data"]["id"] if task else None
+        if not ref:
+            return None
+        path = store.root / "local" / "cards_da_branch.json"
+        kept, now = capture._read(path, {}), time.time()
+        if ref in kept and now - kept[ref][1] < CARD_KEPT:
+            return kept[ref][0]
+        task = issueflow.find(store, ref, offline=True)
+        found = task["data"]["id"] if task else None
+        kept = {key: value for key, value in kept.items() if now - value[1] < CARD_KEPT}
+        capture._write_session(path, dict(kept, **{ref: [found, now]}))
+        return found
     except Exception:
         return None
 
@@ -1589,6 +1594,9 @@ def account_usage(event, limited=False):
 
 def run(event):
     event_name = event["hook_event_name"]
+    if event_name == "PreToolUse" and by_subagent(event) and (refusal := subagent_refusal(event)):
+        return {"hookSpecificOutput": {"hookEventName": event_name, "permissionDecision": "deny",
+                                       "permissionDecisionReason": refusal}}
     if event_name == "StopFailure":  # resposta recusada pelo limite não passa pelo Stop
         return account_usage(event, limited=True)
     if event_name == "PostToolUseFailure":

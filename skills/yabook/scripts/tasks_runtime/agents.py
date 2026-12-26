@@ -26,7 +26,8 @@ _SAFE = re.compile(r"[^a-z0-9-]+")
 # Sinal do papel: `$n` desenvolvedor, `%n` coordenador e `>n` Orquestrador; o número é o mesmo agente. Na frente pode
 # vir o símbolo colorido do nome do chat.
 SIGNS = "$%>"
-_SYMBOL = r"[^\w$%>@]*"  # uma classe só: repetição aninhada trava num nome cheio de traços
+# Inclui ℹ️ e 1️⃣, feitos de letra ou dígito. As alternativas não se sobrepõem: repetição ambígua trava o nome longo.
+_SYMBOL = r"(?:[^\w$%>@]|\u2139|\d\uFE0F?\u20E3)*"
 # Símbolo na frente só vale junto do sinal: "#12", "+2" e "-2" não são agente.
 _NUMBER = re.compile(r"^(?:%s[$%%>])?(\d+)$" % _SYMBOL)
 _TAG = re.compile(r"^(?P<symbol>%s)(?P<sign>[$%%>])(?P<number>\d+)(?:@[\w-]+)?(?=$|[\s:·,.;)\-—])" % _SYMBOL)
@@ -308,6 +309,22 @@ def _marked(store):
     return found
 
 
+# Comandos que mudam quem o chat é ou o que ele faz: o subagente chega como o chat principal e não os roda (#978).
+_CLI = re.compile(r"""yabook_tasks\.py["']?(?:\s+--(?:config|root)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+))*"""
+                  r"""[ \t]+([a-z][a-z-]*)(?:[ \t]+([a-z][a-z-]*))?""")
+_AGENT_IDENTITY = {"vincular", "retomar", "concluir", "frente"}
+_FRONT_READ = {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa"}
+
+
+def subagent_refusal(command):
+    """Motivo para recusar o comando de um subagente; None quando ele pode rodar."""
+    for action, sub in _CLI.findall(command or ""):
+        if (action in ("start", "fila", "retomar") or action == "agente" and sub in _AGENT_IDENTITY
+                or action == "frente" and sub and sub not in _FRONT_READ):
+            return "Subagente não roda `%s` pelo chat principal; peça ao chat principal" % " ".join(filter(None, (action, sub)))
+    return None
+
+
 def recent_callers(store, when=None, window=CALL_WINDOW):
     """Conversas que chamaram a CLI na janela, por sessão."""
     return {item.get("sessao"): item for item in _marked(store) if _recent(item.get("ts"), when, window)}
@@ -319,17 +336,17 @@ OWN_CONVERSATION = (("CODEX_THREAD_ID", "codex"), ("CLAUDE_CODE_SESSION_ID", "cl
 def caller(store, when=None, window=CALL_WINDOW):
     """Conversa que chamou a CLI: a do ambiente; sem ela, só quando uma única conversa chamou na janela.
 
+    Com as duas variáveis (um agente aberto dentro do outro), vale a conversa que o hook marcou por último.
+
     `sub`: a última chamada marcada pelo hook nesta conversa veio de um subagente, que traz o id do chat principal."""
-    for variable, provider in OWN_CONVERSATION:
-        conversation = os.environ.get(variable)
-        if not conversation:
-            continue
-        mine = [item for item in _marked(store) if item.get("conversa") == conversation]
-        latest = mine[-1] if mine else {}
-        number = latest.get("agente_id")
-        if number is None:
-            found = find_chat(store, provider, conversation)
-            number = found["numero"] if found else None
+    present = [(os.environ[variable], provider) for variable, provider in OWN_CONVERSATION if os.environ.get(variable)]
+    if present:
+        marked = _marked(store)
+        last = {item.get("conversa"): position for position, item in enumerate(marked)}
+        conversation, provider = max(present, key=lambda found: last.get(found[0], -1))  # empate: a primeira da lista
+        latest = marked[last[conversation]] if conversation in last else {}
+        found = find_chat(store, provider, conversation)  # o vínculo de agora vale mais que o número da marca
+        number = found["numero"] if found else latest.get("agente_id")
         session = latest.get("sessao") or hashlib.sha256(conversation.encode()).hexdigest()  # o nome que o hook dá
         sub = bool(latest.get("sub")) and _recent(latest.get("ts"), when, window)
         return dict(sessao=session, provedor=provider, conversa=conversation, agente_id=number, **(dict(sub=True) if sub else {}))
@@ -378,10 +395,13 @@ def numbered(store, data, name):
 
     found = tag(name)
     while found and found.group("sign") == "$" and not found.group("symbol"):
-        inner = tag(name[found.end():].lstrip())
-        if not inner or int(found.group("number")) not in (own, int(inner.group("number"))):
+        rest = name[found.end():].lstrip()
+        inner = tag(rest)
+        # Depois de um prefixo, "$5 de desconto" é texto; número de agente é o próprio, o com símbolo ou o seguido de " · ".
+        if not inner or not (int(inner.group("number")) == own or inner.group("symbol")
+                             or _ROLE_FOLLOWS.match(rest, inner.end("number"))):
             break
-        name, found = name[found.end():].lstrip(), inner
+        name, found = rest, inner
     # `$n` sem símbolo é o prefixo que o próprio YABook põe; nos demais, o que segue o número diz se é nome.
     ours = found and found.group("sign") == "$" and not found.group("symbol")
     if found and not ours and int(found.group("number")) != own and not _ROLE_FOLLOWS.match(name, found.end("number")):
