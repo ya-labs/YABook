@@ -582,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
         queue = work_queue.folder(self.board.cfg)
         last_queue = (work_queue.signature(queue), working.marks(self.board.cfg))
         last_tests = flow_tests.signature(self.board.cfg)
+        watch = getattr(self.server, "decisions", None)
+        last_decisions = watch and watch.mark
         try:
             self.wfile.write(("event: pronto\ndata: %s\n\n" % last).encode())
             self.wfile.flush()
@@ -601,6 +603,10 @@ class Handler(BaseHTTPRequestHandler):
                 if tests_state != last_tests:
                     last_tests = tests_state
                     self.wfile.write(b"event: testes\ndata: \n\n")
+                    self.wfile.flush()
+                if watch and watch.mark != last_decisions:
+                    last_decisions = watch.mark
+                    self.wfile.write(b"event: decisoes\ndata: \n\n")
                     self.wfile.flush()
                 current = self.board.fingerprint()
                 if current != last:
@@ -640,6 +646,9 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
                          writer=writer, schedule_sync=schedule_sync)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print(json.dumps(dict(url=url, pid=os.getpid()), ensure_ascii=False), flush=True)
+    from . import decision_alert
+    server.decisions = decision_alert.Watch(store, cfg, url)
+    threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

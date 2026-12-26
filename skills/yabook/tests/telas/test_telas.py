@@ -339,6 +339,12 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(espera % 2, "a pergunta do card e a do chat")
         lados = "new Set([...document.querySelectorAll('.decisao')].map((node) => node.getBoundingClientRect().top)).size"
         self.assertEqual(self.web.js(lados), 1)  # cartões lado a lado
+        self.web.esperar("document.title.startsWith('(2) ')", "o número no título da aba")
+        self.web.js("location.hash = 'quadro'")
+        self.web.esperar("document.querySelector('[data-view=perguntas] .contador').offsetParent && "
+                         "document.querySelector('[data-view=perguntas] .contador').textContent === '2'", "o número no menu, fora da tela")
+        self.web.js("location.hash = 'perguntas'")
+        self.web.esperar(espera % 2, "a volta para as decisões")
         self.web.clicar(".decisao button", "Abrir o card")
         self.web.ver("Relacionamentos", "#painel")
         self.web.tecla("Escape")
@@ -346,6 +352,7 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".decisao-corpo", "Qual cor usar na vitrine?")
         self.web.clicar(".decisao.aberta button", "Já resolvi")
         self.web.esperar(espera % 1, "a decisão sair")
+        self.web.esperar("document.title.startsWith('(1) ')", "o número baixar")
         self.web.clicar(".decisoes-outras button", "Já resolvi: 1")
         self.web.clicar(".decisao.resolvida button", "Voltar")
         self.web.esperar(espera % 2, "a decisão voltar")

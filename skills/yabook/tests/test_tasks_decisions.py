@@ -127,6 +127,68 @@ class DecisionsTest(unittest.TestCase):
         (folder / "situacao.json").write_text(json.dumps(dict(trabalhos=[])), encoding="utf-8")
         self.assertEqual(self.found(), [])
 
+    def watch(self):
+        from tasks_runtime import accounts, decision_alert
+        shown = []
+        overview = decisions.overview
+        for item in (patch.object(accounts, "notify", lambda text, title, link: shown.append((title, text, link)) or True),
+                     patch.object(decisions, "overview", lambda store, cfg: overview(store, cfg, NOW))):
+            item.start()
+            self.addCleanup(item.stop)
+        return decision_alert.Watch(self.store, self.cfg, "http://127.0.0.1:1/"), shown
+
+    def ask(self, title, question):
+        task = self.add(title)
+        self.tasks.edit(task, dict(aguardando="Você", proximo_passo=question))
+        return task
+
+    def test_alert_only_for_new_decisions_and_never_twice(self):
+        self.ask("Antiga", "Qual cor usar?")
+        watch, shown = self.watch()
+        watch.tick(), watch.tick()
+        self.assertEqual(shown, [])  # já existia quando o aviso foi ligado
+        self.app(1)
+        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?")
+        before = watch.mark
+        watch.tick()
+        self.assertNotEqual(watch.mark, before)  # o número do menu muda já
+        self.assertEqual(shown, [])
+        watch.tick()
+        key = next(item["chave"] for item in decisions.overview(self.store, self.cfg)["decisoes"] if item["origem"] == "chat")
+        self.assertEqual(shown, [("Decisão: Chat 1", "Posso publicar?", "http://127.0.0.1:1/?decisao=%s#perguntas" % key)])
+        watch.tick()
+        again = type(watch)(self.store, self.cfg, watch.url)  # quadro reiniciado
+        again.tick(), again.tick()
+        self.assertEqual(len(shown), 1)
+
+    def test_alert_joins_decisions_and_skips_the_answered_one(self):
+        watch, shown = self.watch()
+        watch.tick()
+        first = self.ask("Vitrine", "Qual cor usar?")
+        watch.tick()
+        self.ask("Loja", "Qual dia abrir?")
+        watch.tick()
+        self.assertEqual([(title, sorted(text.split("\n"))) for title, text, _ in shown], [("2 decisões esperam por você", ["Loja", "Vitrine"])])
+        third = self.ask("Rápida", "Posso seguir?")
+        watch.tick()
+        self.tasks.edit(third, dict(aguardando=None))  # respondida antes do aviso
+        watch.tick(), watch.tick()
+        self.assertEqual(len(shown), 1)
+        self.cfg["avisar_decisoes"] = False
+        self.tasks.edit(first, dict(proximo_passo="Outra pergunta?"))
+        watch.tick(), watch.tick()
+        self.assertEqual(len(shown), 1)
+
+    def test_finished_work_not_published_becomes_a_card(self):
+        self.app(1, originCwd="C:/loja", workedBranches=["vitrine"], lastActivityAt=10 ** 13)
+        item = dict(repositorio="loja", nomes=["vitrine"], assunto="feat(site): trocar a vitrine", em=int(NOW.timestamp()))
+        with patch.object(decisions.unpublished, "overview", return_value=[item]):
+            found, = self.found()
+            self.assertEqual((found["origem"], found["resumo"], found["nome"]), ("entrega", "Pronto e não publicado: Trocar a vitrine", "Chat 1"))
+            self.assertTrue(found["link"].endswith("local_1"), found["link"])
+            self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?")  # o chat já pergunta: um cartão só
+            self.assertEqual([item["origem"] for item in self.found()], ["chat"])
+
     def add(self, title):
         return self.tasks.add("tarefa", title)["id"]
 

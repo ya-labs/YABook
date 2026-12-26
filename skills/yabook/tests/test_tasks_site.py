@@ -416,7 +416,8 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
         fill = (node, ...children) => { node.children = children.flat(); };
         icon = () => null;
         document.getElementById = () => ({});
-        Object.assign(app.estado, { perguntas: [1, 2], prazos: [1, 2, 3], eventos_pendentes: 4 });
+        Object.assign(app.estado, { prazos: [1, 2, 3], eventos_pendentes: 4 });
+        app.decisoes = { itens: [{ chave: "a", origem: "chat" }, { chave: "b", origem: "card" }, { chave: "c", origem: "fila" }] };
         const menuShown = () => { renderTabs(); return Object.keys(app.menu.buttons).filter(n => !app.menu.buttons[n].hidden); };
     """
 
@@ -429,14 +430,14 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             [first, current, [menuShown().length, app.menu.sum.hidden]]
         """, [])
         pinned = ["quadro", "semana", "conversas", "ficha"]
-        self.assertEqual(result, [[pinned, 9, "false"], [[*pinned, "prazos"], 6, "page"], [12, True]])
+        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [12, True]])
 
     def test_menu_arrows_only_visit_visible_views(self):
         self.assertEqual(self.evaluate(self.MENU + """
             menuShown();
             const press = (name, key) => { app.menu.buttons[name].onkeydown({ key, preventDefault() {} }); return location.hash; };
             [press("ficha", "ArrowDown"), press("quadro", "ArrowUp"), press("quadro", "End"), press("ficha", "Home")]
-        """, []), ["quadro", "ficha", "ficha", "quadro"])
+        """, []), ["perguntas", "perguntas", "perguntas", "quadro"])
 
     def test_organizer_hands_focus_to_the_menu_button_before_opening(self):
         self.assertEqual(self.evaluate(self.MENU + """

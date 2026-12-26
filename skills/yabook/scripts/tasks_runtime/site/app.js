@@ -3147,7 +3147,7 @@ async function loadDecisions() {
 
 function decisionsWaiting() {
   const done = decisionsDone();
-  return app.decisoes ? app.decisoes.itens.filter((item) => item.origem !== "fila" && !done.has(item.chave)).length : app.estado.perguntas.length;
+  return app.decisoes ? app.decisoes.itens.filter((item) => item.origem !== "fila" && !done.has(item.chave)).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
 function decisionCard(item, done) {
@@ -3166,8 +3166,25 @@ function decisionCard(item, done) {
       open && item.em ? h("small", {}, when(item.em)) : null));
 }
 
+// Clique no aviso do sistema: a decisão chega pelo endereço e abre uma vez só.
+function openLinkedDecision() {
+  const url = new URL(location.href), key = url.searchParams.get("decisao");
+  if (key === null) return;
+  url.searchParams.delete("decisao");
+  history.replaceState(null, "", url);
+  if (!key) return;
+  if (!app.decisoes.itens.some((item) => item.chave === key)) { announce("Essa decisão já não espera por você."); return; }
+  (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
+  setTimeout(() => {
+    const card = document.querySelector(`[data-focus="decisao${key}"]`);
+    card?.scrollIntoView({ block: "center" });
+    card?.focus({ preventScroll: true });
+  }, 100);
+}
+
 async function renderDecisions() {
   if (!app.decisoes) await loadDecisions();
+  openLinkedDecision();
   const { itens, erro } = app.decisoes, done = decisionsDone(), text = (app.busca || "").trim().toLowerCase();
   const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
   const open = items.filter((item) => !done.has(item.chave)), now = open.filter((item) => item.origem !== "fila");
@@ -5322,11 +5339,20 @@ function currentView() {
   return VIEWS[name] ? name : ORDER[0];
 }
 
+function decisionsLabel(count) {
+  return count === 1 ? "1 decisão espera por você" : count ? `${count} decisões esperam por você` : "";
+}
+
+function renderTitle() {
+  const count = decisionsWaiting();
+  document.title = (count ? `(${count}) ` : "") + VIEWS[currentView()].titulo + " · YABook Tasks";
+}
+
 function renderViewHeader(name) {
   if (app.headerView !== name) {
     document.getElementById("visao-titulo").textContent = VIEWS[name].titulo;
     fill(document.getElementById("visao-icone"), icon(VIEWS[name].icone));
-    document.title = VIEWS[name].titulo + " · YABook Tasks";
+    renderTitle();
     app.headerView = name;
   }
   const date = document.getElementById("hoje-data");
@@ -5395,9 +5421,13 @@ function renderTabs() {
     count.textContent = counts[name] || "";
     count.hidden = !counts[name];
     // Com o grupo fechado, a tela recolhida que está aberta continua à vista, com o próprio aviso.
-    button.hidden = !open && index >= pinned.length && name !== current;
+    // Decisões com algo pendente nunca se recolhe: o número aparece em qualquer tela.
+    button.hidden = !open && index >= pinned.length && name !== current && !(name === "perguntas" && counts.perguntas);
     if (button.hidden) hidden += counts[name] || 0;
   });
+  renderTitle();
+  const waiting = document.getElementById("menu-decisoes");
+  if (waiting) { waiting.textContent = counts.perguntas || ""; waiting.title = decisionsLabel(counts.perguntas); }
   sum.textContent = hidden || "";
   sum.hidden = !hidden;
   sum.title = hidden ? "Avisos das telas recolhidas" : "";
@@ -5622,7 +5652,7 @@ function setMenuOpen(open, restoreFocus = false) {
   document.querySelector(".navegacao").classList.toggle("menu-aberto", open);
   button.setAttribute("aria-expanded", String(open));
   button.setAttribute("aria-label", open ? "Fechar menu de navegação" : "Abrir menu de navegação");
-  fill(button, icon(open ? "fechar" : "painel"), h("span", {}, "Menu"));
+  fill(button, icon(open ? "fechar" : "painel"), h("span", {}, "Menu"), h("span", { class: "contador", id: "menu-decisoes" }, (app.estado && decisionsWaiting()) || ""));
   if (open) document.querySelector('#abas [aria-current="page"]')?.focus({ preventScroll: true });
   if (restoreFocus) button.focus();
 }
@@ -5739,6 +5769,7 @@ function listen() {
     status.title = label;
   });
   source.addEventListener("conversas", () => { loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
+  source.addEventListener("decisoes", refreshDecisions);
   source.addEventListener("fila", () => loadQueue());
   source.addEventListener("testes", () => { if (currentView() === "metricas" && pref("analises.aba", "metricas") === "testes") render(); });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });

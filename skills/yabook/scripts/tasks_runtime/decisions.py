@@ -1,6 +1,6 @@
 """Caixa de decisões: numa lista só, o que espera pela pessoa em todos os chats, nos cards e na fila.
 
-Só lê: o fim de cada chat desta máquina, os cards e as pastas da fila. Nada é gravado e nenhum texto de chat vai para o
+Só lê: o fim de cada chat desta máquina, os cards, as pastas da fila e, no Git, o trabalho pronto e não publicado. Nada é gravado e nenhum texto de chat vai para o
 repositório de tarefas. A decisão de um chat sai quando ele tem um turno novo depois da pergunta, e a de um card, quando ele é
 respondido ou concluído.
 """
@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import conversations, rounds, tree, work_queue, working
+from . import conversations, rounds, tree, unpublished, work_queue, working
 
 DAYS = 14
 TEXT = 1200
@@ -172,7 +172,8 @@ def app_chats():
             except (OSError, ValueError):
                 continue
             if isinstance(data, dict) and data.get("cliSessionId"):
-                found[str(data["cliSessionId"]).lower()] = dict(id=path.stem, titulo=data.get("title"),
+                found[str(data["cliSessionId"]).lower()] = dict(id=path.stem, titulo=data.get("title"), ativo=data.get("lastActivityAt") or 0,
+                                                                pasta=data.get("originCwd") or data.get("cwd"), branches=data.get("workedBranches") or (),
                                                                 fora=bool(data.get("isArchived") or data.get("forkedFromSessionId")))
                 for old in data.get("priorCliSessionIds") or ():
                     if isinstance(old, str):
@@ -185,9 +186,13 @@ def _key(*parts):
     return hashlib.sha256("\0".join(str(part) for part in parts).encode()).hexdigest()[:16]
 
 
-def _chats(store, index, since):
+def _link(record):
+    return "claude://code/continue?session=" + record["id"] if record.get("id") else None
+
+
+def _chats(store, index, since, app):
     from chat_title import chat_titles
-    app, owners = app_chats(), {}
+    owners = {}
     for agent in conversations.agents.all_agents(store):
         if agent.get("estado") != "mesclado":
             owners.update({(chat.get("provedor"), chat.get("conversa")): agent for chat in agent.get("chats", [])})
@@ -210,7 +215,7 @@ def _chats(store, index, since):
         yield dict(chave=_key("chat", conversation, left["texto"]), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
                    em=moment.astimezone().isoformat(timespec="seconds"), chat=dict(agente="claude", conversa=conversation),
                    nome=titles.get("custom") or record.get("titulo") or titles.get("ai") or "Conversa sem nome",
-                   link="claude://code/continue?session=" + record["id"] if record.get("id") else None, tarefa=task.get("id"))
+                   link=_link(record), tarefa=task.get("id"))
 
 
 def _cards(index):
@@ -267,15 +272,35 @@ def _queue(cfg, index):
                    nome=str(title or identifier), em=end, chat=None, link=None, tarefa=task.get("id"))
 
 
+def _ready(app, since, asked):
+    """Trabalho pronto e não publicado. O chat que já pergunta algo não ganha um segundo cartão."""
+    records = {key: record for key, record in app.items() if record.get("pasta") and record["ativo"] / 1000 >= since.timestamp()}
+    for item in unpublished.overview(record["pasta"] for record in records.values()):
+        name = min(item["nomes"], key=len)
+        mine = [(record["ativo"], key) for key, record in records.items() if name in record["branches"] and not record["fora"]]
+        chat = max(mine)[1] if mine else None
+        if chat in asked:
+            continue
+        record = records.get(chat) or {}
+        subject = re.sub(r"^\w+(?:\([^)]*\))?!?:\s*", "", item["assunto"])
+        yield dict(chave=_key("entrega", item["repositorio"], name), origem="entrega", recomendacao="", tarefa=None,
+                   resumo="Pronto e não publicado: " + _short(subject), texto="%s\nEstá só neste PC, na branch %s do repositório %s." % (item["assunto"], name, item["repositorio"]),
+                   em=datetime.datetime.fromtimestamp(item["em"]).astimezone().isoformat(timespec="seconds"), nome=record.get("titulo") or item["repositorio"],
+                   chat=dict(agente="claude", conversa=chat) if chat else None, link=_link(record))
+
+
 def overview(store, cfg, now=None):
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.list())
     found, seen = [], set()
-    for item in [*_chats(store, index, now - datetime.timedelta(days=DAYS)), *_cards(index), *_queue(cfg, index)]:
+    since, app = now - datetime.timedelta(days=DAYS), app_chats()
+    chats = list(_chats(store, index, since, app))
+    ready = _ready(app, since, {item["chat"]["conversa"] for item in chats})
+    for item in [*chats, *_cards(index), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
         if same in seen:
             continue
         seen.add(same)
         task = index.get(item["tarefa"]) or {}
-        found.append(dict(item, resumo=_short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
+        found.append(dict(item, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
     return dict(decisoes=sorted(found, key=lambda item: str(item["em"] or ""), reverse=True))
