@@ -44,15 +44,21 @@ _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _FIELD = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])[ \t]+(?:\*\*([^*]+)\*\*|([^:—–]+?)\s*[:—–])[ \t]*(.*)$")
 
 
+SECTION_EXAMPLES = {
+    SCOPE: "Mudanças incluídas nesta tarefa.",
+    ACCEPTANCE: "Condições verificáveis para considerar a entrega concluída.",
+    NOTES: "Contexto estável do pacote.",
+}
+
+
 def description_model(*, package=False):
     """Modelo legível no CLI, com os mesmos nomes usados pelo validador."""
     summary = SUMMARY_FIELDS if package else SUMMARY_FIELDS + (LIMIT,)
     sections = [(SUMMARY, summary)]
     if package:
-        sections.append((NOTES, "- Contexto estável do pacote."))
+        sections.append((NOTES, "- " + SECTION_EXAMPLES[NOTES]))
     else:
-        sections += [(SCOPE, "- Mudanças incluídas nesta tarefa."),
-                     (ACCEPTANCE, "- Condições verificáveis para considerar a entrega concluída.")]
+        sections += [(title, "- " + SECTION_EXAMPLES[title]) for title in (SCOPE, ACCEPTANCE)]
     sections.append((AI_INFO, AI_FIELDS))
     return "\n\n".join(
         f"## {title}\n\n" + (body if isinstance(body, str) else
@@ -107,22 +113,71 @@ def _missing_fields(body, required):
     return [label for label, _ in required if label.casefold() not in present]
 
 
-def description_issues(text):
-    """Retorna seções ou campos ausentes, com a variante do pacote já prevista."""
-    sections = _sections(text)
+def _required(sections):
+    """(seção, campos) obrigatórios, na variante que o texto indica."""
     package = NOTES.casefold() in sections and not ({SCOPE.casefold(), ACCEPTANCE.casefold()} & sections.keys())
     summary_fields = SUMMARY_FIELDS if package else SUMMARY_FIELDS + (LIMIT,)
     required = [(SUMMARY, summary_fields)]
     required.extend((title, ()) for title in ((NOTES,) if package else (SCOPE, ACCEPTANCE)))
     required.append((AI_INFO, AI_FIELDS))
+    return required
+
+
+def description_issues(text):
+    """Retorna seções ou campos ausentes, com a variante do pacote já prevista."""
+    sections = _sections(text)
     issues = []
-    for title, fields in required:
+    for title, fields in _required(sections):
         body = sections.get(title.casefold(), [])
         if not any(_has_text(line) and not line.lstrip().startswith("#") for line in body):
-            issues.append(f"preencha a seção ## {title}")
+            names = ", ".join(label for label, _ in fields)  # os campos vêm já na primeira recusa
+            issues.append(f"preencha a seção ## {title}" + (": " + names if names else ""))
         elif fields and (missing := _missing_fields(body, fields)):
             issues.append(f"preencha em ## {title}: " + ", ".join(missing))
     return issues
+
+
+def _blocks(text):
+    """(texto antes da primeira seção, {título em minúsculas: (título, corpo)}), sem perder código nem comentário."""
+    lead, found, body, fence = [], {}, None, ""
+    for line in text.splitlines():
+        marker = _FENCE.match(line)
+        if marker:
+            token, rest = marker.groups()
+            if not fence:
+                fence = token
+            elif token[0] == fence[0] and len(token) >= len(fence) and not rest.strip():
+                fence = ""
+        heading = None if fence or marker else _HEADING.match(line)
+        if heading and heading[1] == "##":
+            title = heading[2].rstrip(" #\t")
+            body = found.setdefault(title.casefold(), (title, []))[1]
+        else:
+            (lead if body is None else body).append(line)
+    return "\n".join(lead).strip(), {key: (title, "\n".join(lines).strip()) for key, (title, lines) in found.items()}
+
+
+def description_template(text):
+    """O modelo com o que a pessoa escreveu no lugar; o que falta vem em comentário, que não conta como preenchido."""
+    lead, written = _blocks(text)
+    required = _required(_sections(text))
+    rest = NOTES if (NOTES, ()) in required else SCOPE  # onde cai o texto solto
+    result = []
+    for title, fields in required:
+        body = written.pop(title.casefold(), (title, ""))[1]
+        if title == rest and lead:
+            body = "\n\n".join(filter(None, (lead, body)))
+        if fields:
+            missing = _missing_fields(body.splitlines(), fields)
+            kept = [line for line in body.splitlines()
+                    if not ((item := _FIELD.match(line)) and (item[1] or item[2]).strip(" :\t") in missing)]
+            added = [f"- **{name}** — <!-- {example} -->" for name, example in fields if name in missing]
+            body = "\n".join(filter(str.strip, kept + added))
+        elif not any(_has_text(line) for line in _sections("## x\n" + body).get("x", [])):
+            body = f"- <!-- {SECTION_EXAMPLES[title]} -->"
+        result.append(f"## {title}\n\n{body}")
+    result += [f"## {title}\n\n{body}" for title, body in written.values()]
+    return "\n\n".join(result)
 
 
 _NOT_PROSE = re.compile(r"^\s*(?:#|>|\||<|[-*+]\s|\d+[.)]\s|(?:-{3,}|\*{3,})\s*$)")

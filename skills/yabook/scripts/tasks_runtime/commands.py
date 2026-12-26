@@ -16,7 +16,7 @@ from pathlib import Path
 from repo_identity import identity
 
 from . import dependencies, epic_context, events, remote, subjects, tree
-from .description import MODEL_COMMANDS, description_issues
+from .description import description_issues, description_template
 from .materials import SAO_PAULO
 from .precommit_hook import find_terms
 from .store import Conflict, ORDER, TIPOS, atomic_write, now
@@ -32,22 +32,25 @@ DEFAULT_RECIPIENT = "Você"
 
 def validate_task_details(fields, *, required=False, location=""):
     prefix = location + "." if location else ""
-    errors = []
+    errors, template = [], None
     if required or "descricao" in fields:
         description = fields.get("descricao")
         if not isinstance(description, str) or not description.strip():
             errors.append(prefix + "descricao: informe o objetivo e o escopo da tarefa"
-                          + (" no contrato Markdown. " + MODEL_COMMANDS if required else ""))
+                          + (" no contrato Markdown" if required else ""))
+            template = description_template("") if required else None
         elif required and (missing := description_issues(description)):
-            errors.append(prefix + "descricao: fora do contrato. " + ". ".join(missing) + ". " + MODEL_COMMANDS)
+            errors.append(prefix + "descricao: fora do contrato. " + ". ".join(missing))
+            template = description_template(description)
     if required or "size" in fields:
         size = fields.get("size")
         if type(size) is not int or not 1 <= size <= 5:
             errors.append(prefix + "size: informe um inteiro de 1 a 5")
     if "prioridade" in fields and (type(fields["prioridade"]) is not int or not 1 <= fields["prioridade"] <= 5):
         errors.append(prefix + "prioridade: informe um inteiro de 1 (mais urgente) a 5")
-    if errors:
-        raise ValueError(". ".join(errors))
+    if errors:  # uma recusa só, com tudo o que falta e o modelo para completar e repetir
+        tail = "\n\nModelo para completar (troque cada comentário pelo texto):\n\n" + template if template else ""
+        raise ValueError(". ".join(errors) + tail)
 
 
 def pick_fields(shown, names):
