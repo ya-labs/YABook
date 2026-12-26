@@ -27,6 +27,20 @@ class DecisionTextTest(unittest.TestCase):
         self.assertEqual(decisions.decision("Terminei.\n\nRecomendo publicar.\n\nPosso **publicar** a versão?"),
                          dict(texto="Posso publicar a versão?", recomendacao="Recomendo publicar."))
 
+    def test_the_closing_question_is_shown_alone_and_the_key_does_not_change(self):
+        card = ("Terminei a revisão.\n\n- **Andando:** a medição de outro assunto.\n- **Espera você:** a pergunta abaixo. "
+                "Recomendo que sim.\n\nPosso publicar o guia novo?")
+        found = decisions.decision(card)
+        self.assertEqual((found["texto"], found["recomendacao"]), ("Posso publicar o guia novo?", "Recomendo que sim."))
+        self.assertIn("A pergunta abaixo.", found["antes"])
+        twice = "**Você decide:** se troco a cor do botão.\n\nTroco a cor do botão?"
+        self.assertEqual(decisions.decision(twice)["texto"], "Troco a cor do botão?")
+
+    def test_without_a_question_paragraph_the_field_stays_as_it_is(self):
+        card = "**Você decide:** se escrevo o roteiro na segunda e se abro a sala.\n\n**Próxima etapa:** fim."
+        self.assertEqual(decisions.decision(card),
+                         dict(texto="Se escrevo o roteiro na segunda e se abro a sala.", recomendacao=""))
+
     def test_nothing_to_decide(self):
         for text in ("Pronto. Quer ver?\n\nEstá tudo salvo.", "**Você decide:** nada por agora.\n\n**Próxima etapa:** fim.", "", None):
             self.assertIsNone(decisions.decision(text), text)

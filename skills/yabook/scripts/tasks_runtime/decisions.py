@@ -81,10 +81,22 @@ def _split(text, near=""):
     return text, ""
 
 
+def _advice(text):
+    """A primeira frase que recomenda algo, para quando a pergunta está noutro trecho."""
+    found = (part.strip("• ").strip() for part in SENTENCE.split(_clean(text or "")))
+    return next((part for part in found if ADVICE.search(part) and not part.endswith("?")), "")
+
+
+def _text(text):
+    return _clip(text[:1].upper() + text[1:])
+
+
 def decision(message):
     """{texto, recomendacao} do que a resposta deixou para a pessoa, ou None.
 
-    Vale o campo "Você decide" do cartão e a pergunta que fecha a resposta em parágrafo próprio.
+    Vale o campo "Você decide" do cartão e a pergunta que fecha a resposta em parágrafo próprio. Quando os dois vêm
+    juntos, o texto é só a pergunta e o campo serve para a recomendação; `antes` guarda o texto dos dois colados, de
+    onde sai a chave, para não reabrir o que a pessoa já marcou.
     """
     field = FIELD.search(message or "")
     asked = ""
@@ -104,7 +116,12 @@ def decision(message):
     if not asked and not closing:
         return None
     text, advice = _split("\n".join(part for part in (asked, closing) if part), parts[-2] if closing and not asked and len(parts) > 1 else "")
-    return dict(texto=_clip(text[:1].upper() + text[1:]), recomendacao=_clip(advice))
+    if not (asked and closing) or NEXT_FIELD.search(closing):
+        return dict(texto=_text(text), recomendacao=_clip(advice))
+    own, tip = _split(closing)
+    body = asked.replace(closing, "").strip()  # o campo pode ir até o fim e levar a pergunta junto
+    tip = (_advice(body) if body.count("?") <= 1 else "") or tip
+    return dict(texto=_text(own), recomendacao=_clip(tip), antes=_text(text))
 
 
 def _typed(item):
@@ -234,7 +251,7 @@ def _chats(store, index, since, app, owners):
             continue
         task = conversations._task(store, index, conversation, owners) or {}
         titles = chat_titles(path)
-        yield dict(chave=_key("chat", conversation, left["texto"]), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
+        yield dict(chave=_key("chat", conversation, left.get("antes") or left["texto"]), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
                    em=moment.astimezone().isoformat(timespec="seconds"), chat=dict(agente="claude", conversa=conversation),
                    nome=titles.get("custom") or record.get("titulo") or titles.get("ai") or "Conversa sem nome",
                    link=_link(record), tarefa=task.get("id"))
