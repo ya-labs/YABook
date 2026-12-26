@@ -30,7 +30,7 @@ from memory_runtime.gitstore import VIEWS_MESSAGE, reconcile  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
 from tasks_runtime import commands, init as task_init, processes, remote, sync_worker  # noqa: E402
 from tasks_runtime.card_docs import DocsBusy, _git, _reason, docs_lock, root_of  # noqa: E402
-from tasks_runtime.pc_situation import NAMES, describe, lines as situation, moment, publish  # noqa: E402
+from tasks_runtime.pc_situation import NAMES, SEM_TERMOS, describe, lines as situation, moment, publish  # noqa: E402
 from tasks_runtime.precommit_hook import load_terms  # noqa: E402
 from tasks_runtime.store import TaskStore, atomic_write, data_lock  # noqa: E402
 
@@ -188,7 +188,13 @@ def _in_use(git, root):
     return False
 
 
+def _without_terms(cfg):
+    return not (cfg.get("tasks") or {}).get("terms")
+
+
 def docs(cfg, root, found, say):
+    if _without_terms(cfg):
+        found["sem_termos"] = 1  # envia, mas a pessoa precisa saber que ninguém confere nome de empresa ou cliente
     root = Path(_ask(_git(root), "rev-parse", "--show-toplevel").strip())  # a configuração pode apontar uma pasta dentro do Docs
     git = _git(root)
     if _halted(git, root):
@@ -250,6 +256,8 @@ def look(cfg, name, root, found, say):
     news = bool(tip) and git("merge-base", "--is-ancestor", tip[0], "HEAD").returncode != 0  # commit desconhecido é novidade
     title = NAMES[name]
     ahead, dirty = _count(git, "@{upstream}..HEAD"), len(_ask(git, "status", "--porcelain").splitlines())
+    if name == "docs" and _without_terms(cfg):
+        found["sem_termos"] = 1
     if news and ahead and name == "docs":
         found["divergiu"] = 1
         return
@@ -342,7 +350,7 @@ def round_once(config, only_look=False, now=None):
             state = {}
         results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append)
         notices = _notices(state, results, now)
-        if not any(results.values()):
+        if not any(set(found) - {"sem_termos"} for found in results.values()):
             state["em_dia"] = now.isoformat(timespec="seconds")
         elif state.get("em_dia") and moment(state["em_dia"]) > now:
             state["em_dia"] = None
@@ -418,8 +426,9 @@ def turn_on(config, only_look=False, chosen=None):
     atomic_write(launcher, LAUNCHER % str(SCRIPT))
     system = scheduler.on([python, launcher, "--config", config, "agendado"])
     task_init.write_config(config, cfg)
-    return "Ligado no %s, a cada %d minutos%s: %s" % (system, scheduler.MINUTES, ", só olhando" if only_look else "",
+    said = "Ligado no %s, a cada %d minutos%s: %s" % (system, scheduler.MINUTES, ", só olhando" if only_look else "",
                                                      ", ".join(NAMES[name] for name in found))
+    return said + (". " + SEM_TERMOS % "Docs" if "docs" in found and _without_terms(cfg) else "")
 
 
 def turn_off(config):

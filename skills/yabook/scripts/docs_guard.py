@@ -5,13 +5,15 @@ Docs inteiro; por isso, fora os formatos certos de chave, só conta um valor com
 import hashlib
 import json
 import re
+import subprocess
+import unicodedata
 import uuid
 from pathlib import Path
 
 from memory_runtime import secrets_filter
 from memory_runtime.secrets_filter import ANY_KEY, BELOW, FORMATS, KNOWN, LONG, PAIRS, REVERSED, _strong
+from tasks_runtime import doc_transfer
 from tasks_runtime.card_docs import _reason
-from tasks_runtime.precommit_hook import find_terms
 from tasks_runtime.store import atomic_write
 
 # Só a linha com um destes, e a seguinte, passa pelas buscas mais lentas.
@@ -85,12 +87,51 @@ def _secret(text):
     return any(HINT.search(line) and _line_secret(line, after) for line, after in zip(lines, [*lines[1:], ""]))
 
 
+# A letra vale com e sem acento, e com o sinal que sobra no lugar dela quando o arquivo é cp1252.
+LETTERS = {letter: "[%s%s\ufffd]" % (letter, forms) for letter, forms in dict(
+    a="àáâãä", e="èéêë", i="ìíîï", o="òóôõö", u="ùúûü", c="ç", n="ñ").items()}
+
+
+def _term_patterns(terms):
+    """Buscas dos termos colados em outra palavra: `termo_x`, `TermoCliente`, `cliente@termo.com`.
+
+    Termo curto pede limite de palavra ou troca de maiúscula, para não aparecer dentro de palavra comum."""
+    patterns = []
+    for term in terms or ():
+        plain = "".join(char for char in unicodedata.normalize("NFD", term.casefold()) if not unicodedata.combining(char))
+        words = [word for word in re.split(r"[\W_]+", plain) if word]
+        body = r"[\W_]{0,3}".join("".join(LETTERS.get(char, re.escape(char)) + "[\u0300-\u036f]*" for char in word) for word in words)
+        body = "(?i:%s)" % (body or re.escape(term))
+        if len("".join(words)) < 6:
+            body = r"(?:(?<![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-Z]))%s(?:(?![^\W\d_])|(?<=[a-zà-ÿ])(?=[A-Z])|(?=[A-Z][a-z]))" % body
+        patterns.append(re.compile(body))
+    return patterns
+
+
+def _packages(git, commit, files):
+    """Texto dos Word, Excel, PowerPoint, ODT e PDF do commit; None quando um deles não abre. Imagem não é lida."""
+    kinds = (*doc_transfer.OFFICE, ".pdf")
+    if not any(name.lower().rstrip('"').endswith(kinds) for name, _ in files):
+        return ""
+    names = ask(git, "diff-tree", "--root", "-r", "-c", "--no-commit-id", "--no-renames", "--name-only", "-z", commit).split("\0")
+    root, texts = ask(git, "rev-parse", "--show-toplevel").strip(), []
+    for name in names:
+        if name.lower().endswith(kinds):
+            blob = subprocess.run(["git", "cat-file", "blob", commit + ":" + name], cwd=root, capture_output=True, timeout=60)
+            if blob.returncode:
+                continue  # arquivo apagado neste commit
+            if doc_transfer.broken(name, blob.stdout):
+                return None
+            texts.append(doc_transfer._text(name, blob.stdout)[0])
+    return "\n".join(texts)
+
+
 class Checked:
     """Resultado de cada commit já conferido e os que a pessoa liberou, na pasta `.git` do Docs: nada disso é enviado."""
 
     def __init__(self, git, root, terms):
         self.path = Path(root) / ask(git, "rev-parse", "--git-path", "yabook-conferidos.json").strip()
-        rules = b"".join(Path(name).read_bytes() for name in (__file__, secrets_filter.__file__)) + "\n".join(terms or ()).encode()
+        rules = b"".join(Path(name).read_bytes() for name in (__file__, secrets_filter.__file__, doc_transfer.__file__)) + "\n".join(terms or ()).encode()
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
@@ -104,16 +145,24 @@ class Checked:
 
 def _check(git, commits, terms):
     """Motivo de cada commit para não ser enviado, ou vazio. O valor achado nunca aparece."""
-    mark, reasons = uuid.uuid4().hex, {}
+    mark, reasons, patterns = uuid.uuid4().hex, {}, _term_patterns(terms)
+    restricted = lambda text: any(pattern.search(text.replace("\0", "")) for pattern in patterns)
     shown = ask(git, "log", "--no-walk=unsorted", "-p", "-c", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
-                "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/", "--format=%s%%H%%n%%B%s" % (mark, mark), *commits).split(mark)[1:]
+                "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/", "--format=%s%%H%%n%%an %%ae %%cn %%ce%%n%%B%s" % (mark, mark), *commits).split(mark)[1:]
     for about, diff in zip(shown[::2], shown[1::2]):
-        commit, _, message = about.partition("\n")
+        commit, author, message = about.split("\n", 2)
         files = _changes(diff)
+        inside = _packages(git, commit, files)
+        if inside is None:
+            reasons[commit] = "arquivo que não deu para abrir"
+            continue
+        files.append(("", inside))
         if _secret(message) or any(_secret(name) or _secret(text) for name, text in files):
             reasons[commit] = "possível senha ou chave"
-        elif find_terms("\n".join([message, *(name + "\n" + text for name, text in files)]), terms):
+        elif restricted("\n".join([message, *(name + "\n" + text for name, text in files)])):
             reasons[commit] = "termo restrito"
+        elif restricted(author):
+            reasons[commit] = "termo restrito no autor"
         else:
             reasons[commit] = ""
     return reasons

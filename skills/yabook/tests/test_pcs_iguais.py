@@ -1,4 +1,5 @@
 """PCs iguais (#925): dois computadores fictícios e um remoto local para cada repositório, sem rede e sem agendador real."""
+import io
 import json
 import os
 import shutil
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -102,6 +104,8 @@ class PcsTest(unittest.TestCase):
     def use(self, *names):
         """Copia só os repositórios do teste e aponta a configuração dos dois PCs para eles."""
         self.names = names
+        self.base.mkdir()
+        (self.base / "lista.txt").write_text("empresa-ficticia\n", encoding="utf-8")
         for name in names:
             for machine in (self.home, self.work):
                 shutil.copytree(self.model / machine.name / name, machine / name)
@@ -115,14 +119,13 @@ class PcsTest(unittest.TestCase):
     def configure(self, machine, **options):
         path = self.config(machine)
         path.parent.mkdir(exist_ok=True)
-        terms = options.pop("terms", None)
+        terms = options.pop("terms", self.base / "lista.txt")
         value = dict(pcs_iguais=dict(dict(ligado=True), **options), plano=dict(docs=str(machine / "docs")))
         if "tasks" in self.names:
             value["tasks"] = dict(root=str(machine / "tasks"), machine=machine.name, repository="org/tasks")
         if "memoria" in self.names:
             value["memory_root"] = str(machine / "memoria")
-        if terms:
-            value.setdefault("tasks", dict(machine=machine.name))["terms"] = str(terms)
+        value.setdefault("tasks", dict(machine=machine.name))["terms"] = str(terms)
         path.write_text(json.dumps(value), encoding="utf-8")
 
     def round(self, machine, minutes=0, **options):
@@ -418,6 +421,42 @@ class PcsTest(unittest.TestCase):
         self.assertIn("no commit " + other, self.round(self.home)[0])
         pcs.release(self.config(self.home), other)
         self.assertEqual(self.round(self.home), ["Docs: enviou 2 commit(s)"])
+
+    def test_restricted_terms_are_found_in_every_form(self):
+        self.use("docs")
+        folder, terms = self.home / "docs", ["fictex", "Aço União", "nor"]
+
+        def check(raw, name="a.md"):
+            git(folder, "switch", "-q", "-C", "prova", "main")
+            (folder / name).write_bytes(raw if isinstance(raw, bytes) else raw.encode("utf-8"))
+            git(folder, "add", "-A")
+            git(folder, "commit", "-qm", "docs: prova")
+            return pcs._leak(pcs._git(folder), "main..HEAD", terms)
+
+        package = io.BytesIO()
+        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as stream:
+            stream.writestr("word/document.xml", "<w:document><w:p><w:t>Feito para a Fic</w:t><w:t>tex</w:t></w:p></w:document>")
+        for raw, name in (("fictex_faturamento", "a.md"), ("class FictexClient:", "a.md"), ("meuFictex", "a.md"), ("FICTEX2", "a.md"),
+                          ("fulano@fictexsa.example", "a.md"), ("texto", "relatorio_fictex.md"), ("AÇO UNIÃO", "a.md"), ("aco-uniao", "a.md"),
+                          ("acoUniao", "a.md"), ("nota do Aço União".encode("cp1252"), "a.md"), ("nota do Aço União".encode("utf-16"), "a.md"),
+                          ("projeto_nor", "a.md"), ("NorClient", "a.md"), (package.getvalue(), "nota.docx")):
+            with self.subTest(raw=raw[:30], name=name):
+                self.assertIn("termo restrito", check(raw, name))
+        for text in ("normal e norte", "menor", "uma nota de ficção"):
+            with self.subTest(text):
+                self.assertEqual(check(text), "")
+        self.assertIn("não deu para abrir", check(b"PK\x03\x04 pela metade", "nota.docx"))
+        with patch.dict(os.environ, GIT_AUTHOR_EMAIL="pessoa@fictex.example"):
+            self.assertIn("termo restrito no autor", check("texto"))
+
+    def test_docs_without_a_list_of_terms_warn(self):
+        self.use("docs")
+        cfg = json.loads(self.config(self.home).read_text(encoding="utf-8"))
+        del cfg["tasks"]
+        self.config(self.home).write_text(json.dumps(cfg), encoding="utf-8")
+        self.commit(self.home / "docs")
+        self.assertEqual(self.round(self.home), ["Docs: enviou 1 commit(s)", "Docs sem lista de termos restritos neste PC: nome de "
+                                                 "empresa ou cliente não é conferido"])
 
     def test_docs_go_only_to_a_private_repository(self):
         self.use("docs")

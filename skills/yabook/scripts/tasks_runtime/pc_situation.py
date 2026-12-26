@@ -12,6 +12,7 @@ NAMES = dict(tasks="Tasks", memoria="Memória", docs="Docs")
 EVERY, STALE = timedelta(minutes=30), timedelta(minutes=45)
 AHEAD = timedelta(minutes=5)  # diferença comum entre os relógios de dois PCs
 LOCK_WAIT = 60
+SEM_TERMOS = "%s sem lista de termos restritos neste PC: nome de empresa ou cliente não é conferido"
 
 
 def moment(value):
@@ -32,6 +33,7 @@ def describe(item, now):
         interrompido="%s com uma operação do Git pela metade" % name,
         parado="%s sem enviar nem receber %s" % (name, since),
         sem_commit="%s parado %s: alteração sem commit" % (name, since),
+        sem_termos=SEM_TERMOS % name,
         ocupado="%s sem baixar %s: a pasta está em uso" % (name, since),
         retido="%s com commit sem enviar: possível senha, chave ou termo restrito" % name,
         destino="%s com commit sem enviar: falta confirmar que o destino é privado" % name,
