@@ -67,7 +67,7 @@ O CI recusa a seção ausente ou vazia.
 Antes do PR, rode só os testes da parte alterada, com
 `python .github/scripts/testar.py`. Ele escolhe pelos arquivos da branch, espera
 e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
-no CI: antes do merge nos PRs para a `dev` e depois do merge na `main`.
+no CI em todo PR para a `dev`, antes do merge, todo dia na `dev` e na release.
 
 Ao alterar arquivos, termine com uma sugestão de commit no padrão do YABook.
 
