@@ -20,28 +20,12 @@ Em ajuste pontual autorizado sem issue, omita `Closes` e registre a exceção.
 
 ## Squash merge
 
-Assunto:
-
-```text
-tipo: descrição curta (#numero-do-pr)
+```sh
+python3 <skill>/scripts/yabook_squash.py gh pr merge <n> --squash [--auto] [--simular]
 ```
 
-Corpo:
-
-```text
-Histórico da branch contra branch-alvo:
-- commit original 1 (hash)
-- commit original 2 (hash)
-```
-
-Gere o histórico com:
-
-```bash
-git log --reverse --format='- %s (%h)' branch-alvo..branch-do-pr
-```
-
-Ao usar `gh pr merge --squash`, passe `Título do PR (#PR)` em `--subject`, sem prefixo de tipo,
-e prefira `--body-file` para o corpo.
+O script põe `Título do PR (#PR)` no assunto e, no corpo, o histórico da branch
+contra a base (`- assunto (hash)`). Outras opções seguem para o `gh`.
 
 ## Branches de integração
 
