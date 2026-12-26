@@ -695,10 +695,16 @@ houve commit desde a última suíte verde, e sob demanda em qualquer branch.
 
 Nos PRs para a `dev`, a suíte roda antes do merge (`.github/workflows/suite-do-pr.yml`), e a `dev`
 exige os checks `Suíte do PR / Suíte · Python 3.10` e `Suíte do PR / Suíte · Python 3.x`. A regra vale
-enquanto o repositório for público, porque os minutos do Actions são grátis. Para voltar atrás, nesta ordem:
+enquanto o repositório for público, porque os minutos do Actions são grátis. PR sem os dois checks, aberto antes
+da regra ou com a base trocada para a `dev`, fica barrado até um push, `gh pr update-branch` ou fechar e reabrir.
+
+Para voltar atrás, nesta ordem, e antes de tornar o repositório privado:
 
 1. Em Settings > Branches, na regra da `dev`, retire os dois checks da lista de exigidos.
-2. Remova `suite-do-pr.yml` por PR. Na ordem inversa, os PRs esperariam um check que não existe mais.
+2. Por PR, remova `suite-do-pr.yml`, o teste `test_pull_request_to_dev_runs_the_whole_suite_under_the_required_names`,
+   estes parágrafos e a menção em `AGENTS.md`. Se o teste ficar, a suíte quebra e a release não publica.
+
+Na ordem inversa, os PRs esperariam checks que não existem mais.
 
 Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório do GitHub:
 
