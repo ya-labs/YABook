@@ -26,7 +26,7 @@ KINDS = ("maquina", "tarefa", "epico", "agente", "conversa")
 ANY_MACHINE = "qualquer"
 ORIGINS = ("agente", "pedido")
 MAX_TEXT = 500
-_AGENT_ID = re.compile(r"^\$?(\d+)(?:@([\w-]+))?$")
+_AGENT_ID = re.compile(r"^[$%>]?(\d+)(?:@([\w-]+))?$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PROVIDERS = ("claude", "codex", "kilo")
 
@@ -386,7 +386,7 @@ def chain_ids(store, identifier):
     from . import tree
     if not identifier or not store.exists(identifier):
         return []
-    index = tree.index_of(store.list())
+    index = tree.index_for(store, identifier)
     return [item["id"] for item in tree.chain(index[identifier], index)] if identifier in index else [identifier]
 
 

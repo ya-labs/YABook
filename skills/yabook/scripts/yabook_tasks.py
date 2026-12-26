@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from tasks_runtime import epic_context, init as task_init
-from tasks_runtime.description import TITLE_RULE, description_help, description_model
+from tasks_runtime.description import SESSION_RULE, TITLE_RULE, description_help, description_model
 from tasks_runtime.indicators import CATALOG, NONE as NO_INDICATOR
 from tasks_runtime.store import TIPOS_TRABALHO, TaskStore, atomic_write, now
 
@@ -147,8 +147,8 @@ def build_parser():
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
     routine = sub.add_parser("rotina", help="Rotinas: o que se repete, com a próxima e a última vez; não agenda nem dispara")
-    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir"])
-    routine.add_argument("nome", nargs="?", help="Nome da rotina; em decidir, o id da vez")
+    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir", "itens"])
+    routine.add_argument("nome", nargs="?", help="Nome da rotina; em decidir, o id da vez ou do item; em itens, a frente ou pessoa")
     routine.add_argument("--quando", help='"todo-dia 07:00", "qua 16:00", "seg,ter 22:30-06:30", "sab", "entregas", "sem-dia" ou "" com horário a definir')
     routine.add_argument("--quem", choices=["pessoa", "pedido", "agente"], help="pedido: o agente, quando a pessoa pede")
     routine.add_argument("--onde", help="Onde acontece, como casa ou trabalho")
@@ -165,7 +165,9 @@ def build_parser():
     routine.add_argument("--documento", help="Endereço http(s) do documento; com --confidencial, o arquivo deste computador")
     routine.add_argument("--confidencial", action="store_true", help="Guarda o arquivo só na base confidencial desta máquina")
     routine.add_argument("--data", help="Quando aconteceu: AAAA-MM-DD ou AAAA-MM-DD HH:MM; padrão agora")
-    routine.add_argument("--resposta", help="O que a pessoa decidiu")
+    routine.add_argument("--resposta", help="O que a pessoa decidiu; em item: aceito, descartado ou depois")
+    routine.add_argument("--itens", help="Arquivo JSON com a lista do que a vez trouxe")
+    routine.add_argument("--rodada", help="Identificador da rodada; repetir a mesma não grava de novo")
     plan = sub.add_parser("plano", help="Tela Semana: metas de uso por dia, próximo card de cada plano, contas e limites")
     plan.add_argument("acao", nargs="?", default="mostrar",
                       choices=["mostrar", "uso", "limites", "adicionar-conta", "remover-conta"])
@@ -260,7 +262,7 @@ def build_parser():
     review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
     review.add_argument("--sobre", help="Mostra as perguntas abertas ligadas à tarefa e à sua hierarquia")
     add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
-                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + epic_context.GUIDANCE)
+                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + SESSION_RULE + "\n\n" + epic_context.GUIDANCE)
     add.add_argument("--tipo", required=True)
     add.add_argument("--titulo", required=True, help=TITLE_RULE)
     edit = sub.add_parser("edit", epilog=epic_context.GUIDANCE)
@@ -415,7 +417,8 @@ def build_parser():
     analyze.add_argument("--id", action="append", required=True)
     analyze.add_argument("--resultado", required=True)
     capture = sub.add_parser("capture", help="Cria ou atualiza em lote as tarefas levantadas de uma conversa",
-                             formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help())
+                             formatter_class=argparse.RawDescriptionHelpFormatter,
+                             epilog=description_help() + "\n\n" + SESSION_RULE)
     capture.add_argument("--input", required=True, help="JSON com itens, perguntas, ativa e horas")
     capture.add_argument("--apply", action="store_true", help="Grava; na política manual exige --approval-hash")
     capture.add_argument("--approval-hash", help="Hash da prévia apresentada")
@@ -549,6 +552,8 @@ def resume_agent(data, store, cfg):
 def assume_agent(number, origin, store, cfg, tasks):
     """Liga a conversa que chamou ao agente `$n`; o card atual do plano, ou a frente dele, vira a tarefa ativa."""
     from tasks_runtime import agents
+    if origin.get("sub"):
+        raise ValueError("Subagente não troca o agente do chat; rode pelo chat principal")
     with store.lock():
         data, warning = agents.bind(store, number, origin["provedor"], cfg.get("machine"), origin["conversa"])
         resumed = resume_agent(data, store, cfg)
@@ -674,7 +679,7 @@ def front_command(args, store, cfg, tasks):
         if args.papel and not front["desenvolvedor"]:
             raise ValueError("A frente %s tem um agente só; ligue o outro com task frente definir --desenvolvedor" % front["nome"])
         owner = front["agente"]
-        if front["desenvolvedor"] and (args.papel == "desenvolvedor" or not args.papel and args.nome.startswith("$")
+        if front["desenvolvedor"] and (args.papel == "desenvolvedor" or not args.papel and agents.is_ref(args.nome)
                                        and agents.reference(agents.get(store, args.nome)) == front["desenvolvedor"]):
             owner = front["desenvolvedor"]
         origin = agents.caller(store)
@@ -790,10 +795,14 @@ def run(args):
     if args.command == "sync-background":
         from tasks_runtime.sync_worker import work
         if cfg.get("repository") and cfg.get("sync_automatico") is not False:
-            work(store, cfg["repository"], cfg.get("confidential"))
+            from tasks_runtime import metrics
+            work(store, cfg["repository"], cfg.get("confidential"),
+                 lambda: metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config),
+                                         memory_root=cfg.get("memory_root"), lock=store.lock))
         return {}
     tasks = Tasks(store, cfg)
-    if args.command == "retomar" and str(args.id).startswith("$"):
+    from tasks_runtime import agents
+    if args.command == "retomar" and agents.is_ref(args.id):
         args.command, args.acao, args.numero, args.tarefa, args.texto, args.todos = "agente", "retomar", args.id, None, None, False
     if args.command == "agente":
         return agent_command(args, store, cfg, tasks)
@@ -887,9 +896,12 @@ def run(args):
                                    parse_date(args.inicio) if args.inicio else args.inicio, args.marcada)
         if args.acao == "registrar":
             return routines.register(store, machine, args.nome, args.resultado, args.pendente, args.data, args.falhou,
-                                     args.tarefas, args.decisao, args.documento, args.confidencial, cfg)
+                                     args.tarefas, args.decisao, args.documento, args.confidencial, cfg,
+                                     json.loads(Path(args.itens).read_text(encoding="utf-8")) if args.itens else None, args.rodada)
         if args.acao == "decidir":
-            return routines.decide(store, machine, args.nome, args.resposta)
+            return routines.decide(store, machine, args.nome, args.resposta, args.nota)
+        if args.acao == "itens":
+            return dict(itens=routines.items(store, args.nome))
         return routines.listing(store, cfg)
     if args.command == "plano":
         from tasks_runtime import plan
@@ -1216,7 +1228,7 @@ def main(argv=None):
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
     links_write = links_write or (args.command == "entrega" and args.acao != "conferir")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
-    links_write = links_write or (args.command == "rotina" and args.acao != "lista")
+    links_write = links_write or (args.command == "rotina" and args.acao not in ("lista", "itens"))
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})

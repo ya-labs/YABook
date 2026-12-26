@@ -5,6 +5,21 @@ def index_of(tasks):
     return {t["data"]["id"]: t["data"] for t in tasks}
 
 
+def index_for(store, *identifiers):
+    """Índice só com estas tarefas e os ancestrais delas: o hook roda a cada mensagem e não pode ler o quadro inteiro."""
+    index, seen = {}, set()  # `seen` guarda a referência pedida: `pai` editado à mão pode ser `@n`, diferente do id do card
+    for current in identifiers:
+        while current and current not in seen:
+            seen.add(current)
+            try:
+                data = store.get(current)["data"]
+            except (KeyError, ValueError):  # card excluído ou `pai` inválido: a cadeia termina aqui, como em `chain`
+                break
+            index[data["id"]] = data
+            current = data.get("pai")
+    return index
+
+
 def chain(data, index):
     """A própria tarefa seguida dos ancestrais, do pai ao épico."""
     result, seen, current = [], set(), data
