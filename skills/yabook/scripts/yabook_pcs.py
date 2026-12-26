@@ -17,22 +17,21 @@ import re
 import subprocess
 import sys
 import time
-import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scheduler  # noqa: E402
+from docs_guard import Checked, _secret, ask as _ask, leak as _leak  # noqa: E402,F401
 from memory_runtime import publish_worker  # noqa: E402
 from memory_runtime.core import Vault  # noqa: E402
 from memory_runtime.file_lock import file_lock  # noqa: E402
 from memory_runtime.gitstore import VIEWS_MESSAGE, reconcile  # noqa: E402
-from memory_runtime.secrets_filter import ANY_KEY, KNOWN, LONG, Filter  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
 from tasks_runtime import commands, init as task_init, processes, remote, sync_worker  # noqa: E402
 from tasks_runtime.card_docs import DocsBusy, _git, _reason, docs_lock, root_of  # noqa: E402
 from tasks_runtime.pc_situation import NAMES, describe, lines as situation, moment, publish  # noqa: E402
-from tasks_runtime.precommit_hook import find_terms, load_terms  # noqa: E402
+from tasks_runtime.precommit_hook import load_terms  # noqa: E402
 from tasks_runtime.store import TaskStore, atomic_write, data_lock  # noqa: E402
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
@@ -49,14 +48,6 @@ QUIET = 3 * 60  # o Docs só avança com a pasta parada por este tempo
 
 
 # Git -------------------------------------------------------------------------
-def _ask(git, *args):
-    """Saída do Git; falha vira erro, e o repositório fica para a próxima rodada."""
-    result = git(*args)
-    if result.returncode:
-        raise ValueError(_reason(result))
-    return result.stdout
-
-
 def _halted(git, root):
     """Operação do Git pela metade, como a que fica quando o PC desliga no meio."""
     paths = _ask(git, "rev-parse", *(part for name in OPERATIONS for part in ("--git-path", name))).splitlines()
@@ -154,49 +145,7 @@ def _slug(address):
     return found[1] if found else ""
 
 
-def _changes(diff):
-    """(arquivo, linhas acrescentadas e retiradas) do diff de um commit. O contexto fica de fora: não é deste commit."""
-    files, parents = [], 0
-    for line in diff.split("\n"):
-        if line.startswith("@@"):
-            parents = len(line) - len(line.lstrip("@")) - 1  # a junção tem uma coluna por lado
-        elif line.startswith("diff --"):
-            name, parents = line.split(" ", 2)[2], 0
-            files.append((name[:len(name) // 2] if line.startswith("diff --git") else name, []))
-        elif parents and set("+-") & set(line[:parents]):
-            files[-1][1].append(line[parents:])
-    return [(name, "\n".join(lines)) for name, lines in files]
-
-
-def _secret(text):
-    """Se o texto parece ter senha ou chave. No que não é texto, como imagem, só valem os formatos certos de chave."""
-    plain = text.replace("\0", "")
-    noise = sum(char == "\ufffd" or char < " " and char not in "\t\r\n" for char in plain)
-    known = any(pattern.search(plain) for pattern in KNOWN)
-    if known or "\0" in text and noise * 10 > len(plain):
-        return known
-    lines = plain.split("\n")
-    # Código longo também é nome de arquivo com data, branch e commit: só conta perto de palavra como "senha" ou "token".
-    return Filter().has_secret("\n".join(line if re.search(ANY_KEY, before + "\n" + line, re.I) else LONG.sub("", line)
-                                         for before, line in zip(["", *lines], lines)))
-
-
-def _leak(git, span, terms):
-    """Motivo para não enviar estes commits, ou vazio. O valor achado nunca aparece."""
-    mark = uuid.uuid4().hex
-    shown = _ask(git, "log", "--reverse", "-p", "-c", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
-                 "--no-show-signature", "--src-prefix=a/", "--dst-prefix=b/", "--format=%s%%H%%n%%B%s" % (mark, mark), span).split(mark)[1:]
-    for about, diff in zip(shown[::2], shown[1::2]):
-        commit, _, message = about.partition("\n")
-        files = _changes(diff)
-        if _secret(message) or any(_secret(name) or _secret(text) for name, text in files):
-            return "possível senha ou chave no commit " + commit[:10]
-        if find_terms("\n".join([message, *(name + "\n" + text for name, text in files)]), terms):
-            return "termo restrito no commit " + commit[:10]
-    return "" if len(shown) == 2 * _count(git, span) else "não deu para conferir todos os commits"
-
-
-def _refusal(cfg, git, name, span):
+def _refusal(cfg, git, root, name, span, save=True):
     """(código, motivo) para não enviar o Docs, ou None. Só vale a resposta clara de que o destino é privado."""
     listed = (cfg.get("tasks") or {}).get("terms")
     terms = load_terms(listed)
@@ -206,8 +155,27 @@ def _refusal(cfg, git, name, span):
         slug = _slug(address)
         if not slug or (remote.info(slug) or {}).get("private") is not True:
             return "destino", "não deu para confirmar que o destino é privado"
-    reason = _leak(git, span, terms)
+    checked = Checked(git, root, terms)
+    reason = _leak(git, span, terms, checked)
+    if save:
+        checked.save()
     return ("retido", reason) if reason else None
+
+
+def release(config, commit):
+    """Libera o envio de um commit retido por engano, a pedido da pessoa. Vale só para ele, neste PC."""
+    cfg = task_init.read_config(config)
+    root = folders(cfg).get("docs")
+    if not root:
+        raise ValueError("O Docs não está na configuração deste PC")
+    git = _git(root)
+    checked = Checked(git, root, load_terms((cfg.get("tasks") or {}).get("terms")))
+    commit = _ask(git, "rev-parse", "--verify", "--end-of-options", commit + "^{commit}").strip()
+    if not checked.found.get(commit):
+        raise ValueError("O commit %s não está retido" % commit[:10])
+    checked.released.append(commit)
+    checked.save()
+    return "Liberado o commit %s (%s); vai na próxima rodada" % (commit[:10], checked.found[commit])
 
 
 def _in_use(git, root):
@@ -259,7 +227,7 @@ def docs(cfg, root, found, say):
             return
         say("Docs: baixou %d commit(s)" % behind)
     if ahead:
-        if refused := _refusal(cfg, git, source, "@{upstream}.." + tip):
+        if refused := _refusal(cfg, git, root, source, "@{upstream}.." + tip):
             found[refused[0]] = 1
             say("Docs: não enviou: " + refused[1])
             return
@@ -294,7 +262,7 @@ def look(cfg, name, root, found, say):
         say("Memória: enviaria a gravação pendente")
     if news:
         say("%s: baixaria novidades%s" % (title, ", se as %d alterações sem commit deixarem" % dirty if dirty and name == "docs" else ""))
-    if ahead and name == "docs" and (refused := _refusal(cfg, git, upstream[0], "@{upstream}..HEAD")):
+    if ahead and name == "docs" and (refused := _refusal(cfg, git, root, upstream[0], "@{upstream}..HEAD", save=False)):
         found[refused[0]] = 1
         say("Docs: não enviaria: " + refused[1])
     elif ahead:
@@ -472,6 +440,7 @@ def main(argv=None):
     start = sub.add_parser("ligar", help="Agenda a rodada a cada 5 minutos neste PC")
     start.add_argument("--olhar", action="store_true", help="A rodada agendada só registra o que faria")
     start.add_argument("--so", nargs="+", choices=list(NAMES), help="Acompanha só estes repositórios")
+    sub.add_parser("liberar", help="Libera o envio de um commit do Docs retido por engano").add_argument("commit")
     sub.add_parser("desligar", help="Tira do agendador")
     sub.add_parser("agendado", help="Usado pelo agendador")
     args = parser.parse_args(argv)
@@ -483,6 +452,8 @@ def main(argv=None):
             if not (cfg.get("tasks") or {}).get("root"):
                 raise ValueError("O Tasks não está configurado neste PC")
             lines = situation(Path(cfg["tasks"]["root"]).expanduser())
+        elif args.acao == "liberar":
+            lines = [release(args.config, args.commit)]
         elif args.acao == "agendado":
             lines = scheduled(args.config) or []
         else:
