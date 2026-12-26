@@ -54,10 +54,11 @@ class WorkflowTest(unittest.TestCase):
         required = job(text, "rapidas")
         self.assertIn("claude plugin validate . --strict", required)
         self.assertNotIn("continue-on-error", required)
-        self.assertIn("checks: write", text)
+        self.assertIn("statuses: write", text)
 
     @unittest.skipUnless(shutil.which("bash"), "precisa de bash")
-    def test_plugin_check_reports_the_validation_on_the_pull_request_commit(self):
+    def test_plugin_status_reports_the_validation_on_the_pull_request_commit(self):
+        # Status, e não check run: um segundo run no mesmo commit não deixa o PR barrado (#992).
         block = workflow("testes.yml").split("- name: Validação do plugin")[1].split("run: |\n")[1]
         script = "\n".join(line[10:] for line in block.splitlines())
         fake = 'gh() { printf "%s\\n" "$@" > "$SAIDA"; }\n'
@@ -73,8 +74,7 @@ class WorkflowTest(unittest.TestCase):
                                         env=env)
                 self.assertEqual(result.returncode, code, result.stderr)
                 sent = out.read_text(encoding="utf-8").splitlines()
-                for item in ("repos/o/r/check-runs", "name=Validação do plugin", "head_sha=abc123",
-                             "status=completed", "conclusion=" + conclusion):
+                for item in ("repos/o/r/statuses/abc123", "context=Validação do plugin", "state=" + conclusion):
                     self.assertIn(item, sent)
 
     def test_publication_reads_the_feature_label(self):

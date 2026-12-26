@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  checks: write  # o check `Validação do plugin` sai do job exigido, sem job próprio (#992)
+  statuses: write  # o check `Validação do plugin` sai do job exigido, sem job próprio (#992)
 
 concurrency:
   group: testes-${{ github.ref }}
@@ -91,8 +91,10 @@ jobs:
           npm install --global @anthropic-ai/claude-code
           claude plugin validate . --strict
 
-      # `Validação do plugin` é check exigido pela main e pela dev. O resultado vai para o commit do PR com o nome
-      # do check; se o filtro falhar ou o job morrer antes daqui, o check fica faltando e o PR continua barrado.
+      # `Validação do plugin` é check exigido pela main e pela dev. O resultado vai para o commit do PR como status
+      # com o nome do check; se o filtro falhar ou o job morrer antes daqui, ele fica faltando e o PR continua barrado.
+      # Status, e não check run: o check run entra na primeira execução do commit, e uma segunda execução no mesmo
+      # commit (corpo editado) deixava o PR barrado com tudo verde.
       - name: Validação do plugin
         if: ${{ !cancelled() && steps.filtro.outcome == 'success' }}
         env:
@@ -103,11 +105,10 @@ jobs:
         run: |
           case "$CODIGO:$RESULTADO" in
             true:success) conclusao=success; texto="claude plugin validate . --strict passou." ;;
-            true:*) conclusao=failure; texto="A validação do plugin não passou ($RESULTADO). Veja $EXECUCAO" ;;
+            true:*) conclusao=failure; texto="A validação do plugin não passou ($RESULTADO)." ;;
             *) conclusao=success; texto="PR só de documentação; não há plugin a validar." ;;
           esac
-          gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Validação do plugin" -f head_sha="$SHA" \
-            -f status=completed -f conclusion="$conclusao" -f details_url="$EXECUCAO" \
-            -f "output[title]=$texto" -f "output[summary]=$texto" > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context="Validação do plugin" -f state="$conclusao" \
+            -f target_url="$EXECUCAO" -f description="${texto:0:140}" > /dev/null
           echo "Validação do plugin: $conclusao. $texto" >> "$GITHUB_STEP_SUMMARY"
           [ "$conclusao" = success ]
