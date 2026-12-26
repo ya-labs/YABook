@@ -26,11 +26,10 @@ from memory_runtime import publish_worker  # noqa: E402
 from memory_runtime.core import Vault  # noqa: E402
 from memory_runtime.file_lock import file_lock  # noqa: E402
 from memory_runtime.gitstore import VIEWS_MESSAGE, reconcile  # noqa: E402
-from memory_runtime.secrets_filter import ANY_KEY, LONG, Filter  # noqa: E402
+from memory_runtime.secrets_filter import ANY_KEY, KNOWN, LONG, Filter  # noqa: E402
 from stdio_utf8 import utf8_stdio  # noqa: E402
 from tasks_runtime import commands, init as task_init, processes, remote, sync_worker  # noqa: E402
 from tasks_runtime.card_docs import _git, _reason, root_of  # noqa: E402
-from tasks_runtime.doc_transfer import KEYS  # noqa: E402
 from tasks_runtime.pc_situation import NAMES, describe, lines as situation, moment, publish  # noqa: E402
 from tasks_runtime.precommit_hook import find_terms, load_terms  # noqa: E402
 from tasks_runtime.store import TaskStore, atomic_write, data_lock  # noqa: E402
@@ -171,8 +170,9 @@ def _secret(text):
     """Se o texto parece ter senha ou chave. No que não é texto, como imagem, só valem os formatos certos de chave."""
     plain = text.replace("\0", "")
     noise = sum(char == "\ufffd" or char < " " and char not in "\t\r\n" for char in plain)
-    if KEYS.search(plain) or "\0" in text and noise * 10 > len(plain):
-        return bool(KEYS.search(plain))
+    known = any(pattern.search(plain) for pattern in KNOWN)
+    if known or "\0" in text and noise * 10 > len(plain):
+        return known
     lines = plain.split("\n")
     # Código longo também é nome de arquivo com data, branch e commit: só conta perto de palavra como "senha" ou "token".
     return Filter().has_secret("\n".join(line if re.search(ANY_KEY, before + "\n" + line, re.I) else LONG.sub("", line)
