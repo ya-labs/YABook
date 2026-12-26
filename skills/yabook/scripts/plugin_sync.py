@@ -4,6 +4,8 @@ import re
 import shutil
 from pathlib import Path
 
+from python_direto import portable
+
 # Manifesto legado do Codex: o formato Agent Plugins (plugin.json na raiz com $schema)
 # faz o carregador atual ignorar hooks de plugin (openai/codex#47925).
 MANIFEST = ".codex-plugin/plugin.json"
@@ -38,7 +40,8 @@ def package_files(root):
             if path.is_symlink():
                 raise ValueError(f"Link simbólico não permitido no pacote: {relative}")
             if path.is_file():
-                files[relative.as_posix()] = comparable(path.read_bytes())
+                data = comparable(path.read_bytes())
+                files[relative.as_posix()] = portable(data) if relative.parts[0] == "hooks" else data
     return files
 
 

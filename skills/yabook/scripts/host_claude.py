@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import python_direto
 from memory_runtime.core import read_json, write_json
 from plugin_sync import compare, validate_package
 
@@ -131,6 +132,10 @@ def sync_claude(source, installed, home, apply=False, runner=run_claude):
     if report["status"] == "blocked":
         report["restart_required"] = False
         return report
+    try:  # a cada sincronização, também com o pacote em dia: o Python pode ter mudado de lugar
+        report["python"] = python_direto.apply(installed)
+    except OSError as error:
+        report["python"] = "erro: " + str(error)[-200:]
     try:
         report["estilos"] = install_styles(installed, home)
     except OSError as error:
