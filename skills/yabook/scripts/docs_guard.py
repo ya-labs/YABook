@@ -35,7 +35,11 @@ EXAMPLE = re.compile(r"\W*(?:senhas?|password|passwd|pass|pwd|token|secret|segre
 
 # Formatos em que os bytes não são texto. Termo curto "aparece" por acaso em qualquer imagem grande.
 MEDIA = {*doc_transfer.IMAGES, *".bmp .ico .tif .tiff .avif .heic .mp3 .mp4 .m4a .ogg .wav .webm .mov .woff .woff2 .ttf .otf".split()}
-READABLE = {*doc_transfer.OFFICE, ".pdf"}
+# Abrem como o formato comum: com macro, modelo ou apresentação.
+ALIKE = {".docm": ".docx", ".dotx": ".docx", ".dotm": ".docx", ".xlsm": ".xlsx", ".xltx": ".xlsx", ".xltm": ".xlsx",
+         ".pptm": ".pptx", ".potx": ".pptx", ".potm": ".pptx", ".ppsx": ".pptx", ".ott": ".odt", ".odp": ".odt"}
+READABLE = {*doc_transfer.OFFICE, ".pdf", *ALIKE}
+CLOSED = set(".zip .7z .rar .gz .tgz .tar .bz2 .xz .doc .xls .ppt .xlsb .msg .rtf".split())
 
 
 def _kind(name):
@@ -123,16 +127,35 @@ def _term_patterns(terms):
     return patterns
 
 
+def _opens(name, text):
+    """Se é preciso abrir o arquivo, porque as linhas mudadas não dizem o que há nele."""
+    return _kind(name) in READABLE | CLOSED or _kind(name) not in MEDIA and _binary(text)
+
+
+def _inside(name, raw):
+    """(texto do arquivo, motivo quando ele não pôde ser conferido)."""
+    kind = _kind(name)
+    if kind not in READABLE:
+        return "", "arquivo não conferido"
+    name = "arquivo" + ALIKE.get(kind, kind)
+    if doc_transfer.broken(name, raw):
+        return "", "arquivo que não deu para abrir"
+    text = doc_transfer._text(name, raw)[0]
+    return text, "PDF não conferido" if kind == ".pdf" and not text.strip() else ""  # falta o pdftotext, ou é só imagem
+
+
 def _blobs(git, commit, files):
     """(caminho, bytes) dos arquivos do commit que só dá para conferir abrindo."""
-    if not any(_kind(name) in READABLE for name, _ in files):
+    if not any(_opens(name, text) for name, text in files):
         return []
     names = ask(git, "diff-tree", "--root", "-r", "-c", "--no-commit-id", "--no-renames", "--name-only", "-z", commit).split("\0")
     root, blobs = ask(git, "rev-parse", "--show-toplevel").strip(), []
-    for name in names:
-        if _kind(name) in READABLE:
+    names = [name for name in names if name]
+    texts = [text for _, text in files] if len(files) == len(names) else [None] * len(names)  # None: só o arquivo inteiro diz
+    for name, text in zip(names, texts):
+        if text is None or _opens(name, text):
             blob = subprocess.run(["git", "cat-file", "blob", commit + ":" + name], cwd=root, capture_output=True, timeout=60)
-            if not blob.returncode:  # falha é arquivo apagado neste commit
+            if not blob.returncode and _opens(name, text or blob.stdout.decode("utf-8", "replace")):  # falha é arquivo apagado neste commit
                 blobs.append((name, blob.stdout))
     return blobs
 
@@ -142,13 +165,13 @@ def _reasons(message, author, files, blobs, patterns):
     restricted = lambda text: any(pattern.search(text.replace("\0", "")) for pattern in patterns)
     texts = [message, *(name for name, _ in files)]
     for name, raw in blobs:
-        if _kind(name) in READABLE:
-            if doc_transfer.broken(name, raw):
-                return ["arquivo que não deu para abrir"]
-            texts.append(doc_transfer._text(name, raw)[0])
+        text, closed = _inside(name, raw)
+        if closed:
+            return [closed]
+        texts.append(text)
     opaque = []
     for name, text in files:
-        (opaque if _kind(name) in MEDIA | READABLE or _binary(text) else texts).append(text)
+        (opaque if _kind(name) in MEDIA | READABLE | CLOSED or _binary(text) else texts).append(text)
     if any(map(_secret, texts)) or any(pattern.search(text.replace("\0", "")) for pattern in KNOWN for text in opaque):
         return ["possível senha ou chave"]
     if restricted("\n".join(texts)):
