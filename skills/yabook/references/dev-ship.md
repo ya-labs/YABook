@@ -33,8 +33,8 @@ No GitHub, `scripts/yabook_entregar.py` faz do PR ao passo 5 e para no que falta
 2. Se falta desenvolvimento, siga [dev](dev.md) até a validação. Prepare os
    commits, publique a branch e abra ou atualize o PR conforme o
    [contrato](artefatos/contratos.md). Reuse o PR existente.
-3. Acompanhe os checks da revisão a integrar, sem espera inicial e consultando a
-   cada 10 segundos. PR sem checks disparados, como o só de documentação, segue
+3. Acompanhe os checks com `gh pr checks <n> --watch --fail-fast`, sem espera
+   inicial. PR sem checks disparados, como o só de documentação, segue
    para a integração. Corrija e revalide falhas da mudança. Depois de atualizar
    a branch com a base sem conflito, revalide só as áreas tocadas pelos dois
    lados. No PC, antes do PR e depois dele, rode só os testes da parte alterada,
