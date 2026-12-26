@@ -40,14 +40,14 @@ class TreeTest(unittest.TestCase):
                                              tarefa=task)) + "\n")
 
     def test_levels_are_inferred_and_validated(self):
-        self.tasks.add("projeto", "Melhorias do aplicativo", projeto="5723", nivel="epico")
-        self.tasks.add("issue", "Relatório de agenda", issue=["org/app#12"], pai="projeto-5723")
+        self.tasks.add("projeto", "Melhorias do aplicativo", projeto="2468", nivel="epico")
+        self.tasks.add("issue", "Relatório de agenda", issue=["org/app#12"], pai="projeto-2468")
         self.assertEqual(self.data("issue-relatorio-de-agenda")["nivel"], "historia")
         self.tasks.add("tarefa", "Ajustar filtro", pai="issue-relatorio-de-agenda")
         self.assertEqual(self.data("tarefa-ajustar-filtro")["nivel"], "tarefa")
         cases = [
             dict(tipo="tarefa", titulo="Órfã", pai="inexistente"),
-            dict(tipo="tarefa", titulo="Nível errado", nivel="tarefa", pai="projeto-5723"),
+            dict(tipo="tarefa", titulo="Nível errado", nivel="tarefa", pai="projeto-2468"),
             dict(tipo="tarefa", titulo="Quarto nível", pai="tarefa-ajustar-filtro"),
             dict(tipo="tarefa", titulo="Nível inválido", nivel="subtarefa"),
             dict(tipo="tarefa", titulo="Pessoal texto", pessoal="sim"),
@@ -55,17 +55,17 @@ class TreeTest(unittest.TestCase):
         for case in cases:
             with self.subTest(case=case), self.assertRaises(ValueError):
                 self.tasks.add(case.pop("tipo"), case.pop("titulo"), **case)
-        question = self.tasks.ask("Qual layout?", about="projeto-5723")["id"]
+        question = self.tasks.ask("Qual layout?", about="projeto-2468")["id"]
         with self.assertRaises(ValueError):
-            self.tasks.edit(question, dict(pai="projeto-5723"))
+            self.tasks.edit(question, dict(pai="projeto-2468"))
         with self.assertRaises(ValueError):  # rebaixar o épico invalida as histórias
-            self.tasks.edit("projeto-5723", dict(nivel="historia"))
+            self.tasks.edit("projeto-2468", dict(nivel="historia"))
         with self.assertRaises(ValueError):
             self.tasks.edit("issue-relatorio-de-agenda", dict(pai="issue-relatorio-de-agenda"))
 
     def test_story_inherits_code_and_personal_is_manual_over_computed(self):
-        self.tasks.add("projeto", "Melhorias do aplicativo", projeto="5723", nivel="epico")
-        self.tasks.add("issue", "Relatório de agenda", issue=["org/app#12"], pai="projeto-5723")
+        self.tasks.add("projeto", "Melhorias do aplicativo", projeto="2468", nivel="epico")
+        self.tasks.add("issue", "Relatório de agenda", issue=["org/app#12"], pai="projeto-2468")
         self.tasks.add("issue", "Implementar a V1 do YABook Tasks", issue=["org/yabook#156"], nivel="epico")
         self.tasks.add("issue", "Captura da conversa", issue=["org/yabook#167"], pai="issue-implementar-a-v1-do-yabook-tasks")
         self.tasks.add("tarefa", "Revisar layout recebido do trabalho")
@@ -76,7 +76,7 @@ class TreeTest(unittest.TestCase):
         self.windows("demanda-1001", 4, start=12)
         result = sheet.day_sheet(self.store, DAY)
         keys = {(r["tipo"], r["codigo"]) for r in result["linhas"]}
-        self.assertEqual(keys, {("projeto", "5723"), ("demanda", "1001")})
+        self.assertEqual(keys, {("projeto", "2468"), ("demanda", "1001")})
         self.assertEqual(sorted(e["tarefa"] for e in result["extras"]),
                          ["issue-captura-da-conversa", "tarefa-revisar-layout-recebido-do-trabalho"])
         self.tasks.edit("tarefa-revisar-layout-recebido-do-trabalho", dict(pessoal=False))
@@ -105,26 +105,26 @@ class TreeTest(unittest.TestCase):
         self.tasks.add("issue", "Implementar a V1 do YABook Tasks", issue=["org/yabook#156"], nivel="epico", coluna="andamento")
         self.tasks.add("issue", "Comandos", issue=["org/yabook#158"], pai="issue-implementar-a-v1-do-yabook-tasks", coluna="concluido")
         self.tasks.add("issue", "Site", issue=["org/yabook#170"], pai="issue-implementar-a-v1-do-yabook-tasks")
-        self.tasks.add("projeto", "Melhorias do aplicativo", projeto="5723", nivel="epico")
-        self.tasks.add("issue", "Agenda", issue=["org/app#12"], pai="projeto-5723")
+        self.tasks.add("projeto", "Melhorias do aplicativo", projeto="2468", nivel="epico")
+        self.tasks.add("issue", "Agenda", issue=["org/app#12"], pai="projeto-2468")
         epics = {e["id"]: e for e in self.tasks.summary()["epicos"]}
         personal = epics["issue-implementar-a-v1-do-yabook-tasks"]
         self.assertEqual((personal["historias"], personal["concluidas"]), (2, 1))
         self.assertEqual((personal["codigo"], personal["pessoal"]), ("org/yabook#156", True))
-        self.assertNotIn("pessoal", epics["projeto-5723"])
-        found = self.tasks.search("", projeto="5723")["tarefas"]
-        self.assertEqual(sorted(t["id"] for t in found), ["issue-agenda", "projeto-5723"])
-        self.assertEqual(next(t for t in found if t["id"] == "issue-agenda")["codigo"], "5723")
-        self.assertEqual(self.tasks.search("", pai="projeto-5723")["total"], 1)
+        self.assertNotIn("pessoal", epics["projeto-2468"])
+        found = self.tasks.search("", projeto="2468")["tarefas"]
+        self.assertEqual(sorted(t["id"] for t in found), ["issue-agenda", "projeto-2468"])
+        self.assertEqual(next(t for t in found if t["id"] == "issue-agenda")["codigo"], "2468")
+        self.assertEqual(self.tasks.search("", pai="projeto-2468")["total"], 1)
 
     def test_capture_builds_and_reorganizes_the_tree(self):
-        self.tasks.add("projeto", "Melhorias do aplicativo", projeto="5723", coluna="andamento")
-        self.tasks.add("issue", "Agenda", issue=["org/app#12"], projeto="5723")
+        self.tasks.add("projeto", "Melhorias do aplicativo", projeto="2468", coluna="andamento")
+        self.tasks.add("issue", "Agenda", issue=["org/app#12"], projeto="2468")
         capture = Capture(self.store, dict(machine="trabalho"))
         batch = dict(itens=[
             dict(tipo="tarefa", titulo="Ajustar filtro", descricao=description_model(), size=1, pai="agenda", chave="filtro"),
             dict(tipo="issue", titulo="Agenda", issue="org/app#12", pai="p", chave="agenda"),
-            dict(tipo="projeto", titulo="Melhorias do aplicativo", projeto="5723", nivel="epico", chave="p"),
+            dict(tipo="projeto", titulo="Melhorias do aplicativo", projeto="2468", nivel="epico", chave="p"),
             dict(tipo="issue", titulo="Implementar a V1", descricao=description_model(), size=3,
                  issue="org/yabook#156", nivel="epico", chave="v1"),
             dict(tipo="issue", titulo="Captura", descricao=description_model(), size=2,
@@ -132,13 +132,13 @@ class TreeTest(unittest.TestCase):
         ])
         plan = capture.plan(batch)
         order = [o["id"] for o in plan["operacoes"]]
-        self.assertLess(order.index("projeto-5723"), order.index("issue-agenda"))
+        self.assertLess(order.index("projeto-2468"), order.index("issue-agenda"))
         self.assertLess(order.index("issue-agenda"), order.index("tarefa-ajustar-filtro"))
         actions = {o["id"]: (o["acao"], o["campos"]) for o in plan["operacoes"]}
-        self.assertEqual(actions["projeto-5723"], ("atualizar", ["nivel"]))
+        self.assertEqual(actions["projeto-2468"], ("atualizar", ["nivel"]))
         self.assertEqual(actions["issue-agenda"], ("atualizar", ["nivel", "pai"]))
         capture.apply(batch)
-        self.assertEqual((self.data("issue-agenda")["pai"], self.data("issue-agenda")["nivel"]), ("projeto-5723", "historia"))
+        self.assertEqual((self.data("issue-agenda")["pai"], self.data("issue-agenda")["nivel"]), ("projeto-2468", "historia"))
         self.assertEqual(self.data("tarefa-ajustar-filtro")["nivel"], "tarefa")
         self.assertEqual({o["acao"] for o in capture.plan(batch)["operacoes"]}, {"sem-alteracao"})
         bad = dict(itens=[dict(tipo="tarefa", titulo="Quarto nível", descricao=description_model(), size=1,

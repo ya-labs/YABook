@@ -31,7 +31,7 @@ IDENTIFIER = re.compile(r"(?=[\w./-]*[A-Za-z])(?:[\w-]+[._/][\w./-]+|(?=[\w-]*\d
 
 def identifiers(text_value):
     """Nomes técnicos (fonte, tabela, serviço): com ponto, sublinhado ou barra, ou letras com
-    números (ex.: meta_integrado.p, abc024c1). Palavra comum sozinha não conta."""
+    números (ex.: meta_integrado.p, abc123d4). Palavra comum sozinha não conta."""
     return [m.group(0).strip("./-") for m in IDENTIFIER.finditer(text_value) if len(m.group(0)) >= 4]
 
 
@@ -105,7 +105,7 @@ def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=N
         # Um termo solto (ex.: "app") não torna o registro relevante: exige dois termos casados.
         wanted = {fold(t) for t in terms}
         needed = min(2, len(wanted))
-        # Nome técnico exato vale por si: "explique abc024c1" não pode perder o registro do abc024c1.
+        # Nome técnico exato vale por si: "explique abc123d4" não pode perder o registro do abc123d4.
         names = [fold(n) for n in identifiers(query)]
         def relevant(identifier):
             body = fold(text(by_id[identifier]))

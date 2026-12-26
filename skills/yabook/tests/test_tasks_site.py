@@ -499,7 +499,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
             self.task("pai", pai="avo", demanda="100200"),
             self.task("filho", pai="pai", demanda="100300"),
             self.task("herdada", pai="pai"),
-            self.task("apenas-projeto", projeto="5723"),
+            self.task("apenas-projeto", projeto="2468"),
             self.task("ciclo", pai="ciclo"),
         ]
         self.assertEqual(self.evaluate("tasks.map(task => cardCode(task, tasks, \"demanda\"))", tasks),
@@ -540,12 +540,12 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
 
     def test_project_badge_displays_only_codes_not_already_visible(self):
         tasks = [
-            self.task("epico", projeto="5723", codigo="5723", issue=["org/Sales-Mobile#255"]),
-            self.task("sem-issue", projeto="5723", codigo="5723"),
+            self.task("epico", projeto="2468", codigo="2468", issue=["org/Sales-Mobile#255"]),
+            self.task("sem-issue", projeto="2468", codigo="2468"),
             self.task("sem-codigo", issue=["org/Sales-Mobile#256"]),
             self.task("pai", pai="epico", demanda="100100", codigo="100100"),
             self.task("herdada", pai="pai", codigo="100100", issue=["org/Sales-Mobile#257"]),
-            self.task("repetido", pai="epico", codigo="5723", issue=["org/Sales-Mobile#258"]),
+            self.task("repetido", pai="epico", codigo="2468", issue=["org/Sales-Mobile#258"]),
         ]
         result = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
@@ -556,8 +556,8 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
               return badges.filter(n => n.attrs.class === "card-projeto").map(n => [n.tag, n.attrs.title]);
             })
         """, tasks)
-        self.assertEqual(result, [[["span", "Projeto 5723"]], [], [], [],
-                                  [["button", "Projeto 5723 · Abrir epico"]], []])
+        self.assertEqual(result, [[["span", "Projeto 2468"]], [], [], [],
+                                  [["button", "Projeto 2468 · Abrir epico"]], []])
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),
@@ -682,7 +682,7 @@ for (const task of tasks) {
 process.stdout.write(JSON.stringify(result));
 '''
         tasks = [
-            dict(id="projeto", titulo="Projeto", tipo="projeto", papel="ativo", coluna="andamento", projeto="5723", codigo="5723", nivel="epico", numero=3),
+            dict(id="projeto", titulo="Projeto", tipo="projeto", papel="ativo", coluna="andamento", projeto="2468", codigo="2468", nivel="epico", numero=3),
             dict(id="chamado", titulo="Chamado", tipo="demanda", papel="ativo", coluna="andamento",
                  pai="projeto", demanda="111666", codigo="111666", nivel="historia", numero=5),
             dict(id="issue", titulo="Issue", tipo="issue", papel="ativo", coluna="andamento", pai="chamado", issue=["dono/repo#7"]),
@@ -693,13 +693,13 @@ process.stdout.write(JSON.stringify(result));
         result = subprocess.run(["node", "-e", script, str(SITE), json.dumps(tasks)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
-        self.assertEqual(actual["chamado"], dict(projeto=[], demanda=[["span", "111666", "Chamado 111666"]], pai=["@3 · 5723"], chave="@5"))
-        self.assertEqual(actual["issue"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "111666", "Chamado 111666 · Abrir Chamado"]], pai=["@5"], chave="dono/repo#7"))
+        self.assertEqual(actual["chamado"], dict(projeto=[], demanda=[["span", "111666", "Chamado 111666"]], pai=["@3 · 2468"], chave="@5"))
+        self.assertEqual(actual["issue"], dict(projeto=[["button", "2468", "Projeto 2468 · Abrir Projeto"]], demanda=[["button", "111666", "Chamado 111666 · Abrir Chamado"]], pai=["@5"], chave="dono/repo#7"))
         self.assertEqual(actual["propria"]["demanda"], [["span", "1001", "Chamado 1001"]])
         self.assertEqual(actual["solta"]["demanda"], [["button", "111666", "Chamado 111666 · Abrir Chamado"]])
-        self.assertEqual(actual["neta"], dict(projeto=[["button", "5723", "Projeto 5723 · Abrir Projeto"]], demanda=[["button", "111666", "Chamado 111666 · Abrir Chamado"]], pai=["@5"], chave="@4"))
+        self.assertEqual(actual["neta"], dict(projeto=[["button", "2468", "Projeto 2468 · Abrir Projeto"]], demanda=[["button", "111666", "Chamado 111666 · Abrir Chamado"]], pai=["@5"], chave="@4"))
         self.assertEqual(actual["projeto"]["demanda"], [])
-        self.assertEqual(actual["projeto"]["projeto"], [["span", "5723", "Projeto 5723"]])
+        self.assertEqual(actual["projeto"]["projeto"], [["span", "2468", "Projeto 2468"]])
         self.assertEqual(actual["projeto"]["chave"], "@3")
 
     def test_card_references_abbreviate_github_owners_in_badge_and_footer(self):

@@ -13,7 +13,7 @@ from tasks_runtime import metrics, panel
 ITEMS = [dict(id="proc-edita", title="Âncora com espaços no fim da linha",
               terms=usage._distinctive("Use edita.py com --dry-run antes de aplicar no fonte wpadco.p")),
          dict(id="kn-sync", title="Sincronização do Tasks espera o pull", terms=[]),
-         dict(id="kn-outro", title="Assunto sem relação", terms=["relatorio.p", "abc024c1"])]
+         dict(id="kn-outro", title="Assunto sem relação", terms=["relatorio.p", "abc123d4"])]
 
 
 class UsageSignalsTest(unittest.TestCase):

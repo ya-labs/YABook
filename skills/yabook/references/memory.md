@@ -279,7 +279,7 @@ nota de ao menos 50% da melhor), um
 vizinho por relação explícita; entidade vale pelos registros que a citam. Até
 dois registros de outros projetos disputam a mesma ordem, com `project` marcando
 a origem, quando contêm 75% dos termos ou o mesmo nome técnico. Um nome técnico
-sozinho (`meta_integrado.p`, `abc024c1`) basta para o hook buscar; confirmação
+sozinho (`meta_integrado.p`, `abc123d4`) basta para o hook buscar; confirmação
 curta (`1 - pode`) e aviso automático não buscam. Gatilho bom é
 a frase que a pessoa usaria, não uma palavra solta.
 Não considere hipóteses diagnósticos nem preferências inferidas regras obrigatórias.

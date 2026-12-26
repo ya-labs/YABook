@@ -144,19 +144,19 @@ class RelevanceTest(unittest.TestCase):
 
     def test_technical_name_alone_finds_record_even_in_other_project(self):
         import yabook_hook
-        for prompt in ("meta_integrado.p", "abc024c1", "src/app.js"):
+        for prompt in ("meta_integrado.p", "abc123d4", "src/app.js"):
             self.assertTrue(yabook_hook.needs_memory(prompt), prompt)
         for prompt in ("beleza", "prossiga", "2026-10-21", "procolpre"):
             self.assertFalse(yabook_hook.needs_memory(prompt), prompt)
         changes = [dict(collection="records", id="BOLETO", value=dict(
             scope=["Org", "Fontes"], kind="knowledge", state="confirmed", evidence=EVIDENCE, application="Abrir PDF",
-            title="Boletos em PDF no abc024c1", content="abc024c1 gera o PDF do boleto.", triggers=["boleto em pdf"]))]
+            title="Boletos em PDF no abc123d4", content="abc123d4 gera o PDF do boleto.", triggers=["boleto em pdf"]))]
         assessment = dict(verdict="add", reason="t", utility="t", application="t", evidence_status="t")
         p = self.v.prepare(changes, assessment, "test"); self.v.apply(p["id"], p["approval_hash"])
-        for query in ("abc024c1", "explique abc024c1", "quero entender abc024c1"):
+        for query in ("abc123d4", "explique abc123d4", "quero entender abc123d4"):
             found = retrieve(self.v, query, [["Org", "App"]], other=2)["knowledge"]
             self.assertEqual([(k["id"], k["project"]) for k in found], [("BOLETO", "Org / Fontes")], query)
-        self.assertEqual([k["id"] for k in retrieve(self.v, "explique abc024c1", [["Org", "Fontes"]])["knowledge"]], ["BOLETO"])
+        self.assertEqual([k["id"] for k in retrieve(self.v, "explique abc123d4", [["Org", "Fontes"]])["knowledge"]], ["BOLETO"])
         self.assertEqual(retrieve(self.v, "xyz999q.p", [["Org", "App"]], other=2)["knowledge"], [])
 
     def test_symptom_match_ranks_first_and_weak_matches_are_cut(self):
