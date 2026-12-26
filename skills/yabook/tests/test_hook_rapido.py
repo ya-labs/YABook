@@ -43,6 +43,12 @@ class RegistroTest(unittest.TestCase):
                     path = re.search(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w/.]+)", text)[1]
                     self.assertTrue((ROOT / path).is_file(), path)
 
+    def test_opening_has_time_to_deliver_the_rules_on_a_busy_machine(self):
+        # O host cancela o hook que passa do limite e descarta o texto: a conversa inteira ficaria sem as regras.
+        for name in ("hooks.json", "claude.json", "codex.json"):
+            for group in registered(name).get("SessionStart", []):
+                self.assertGreaterEqual(group["hooks"][0]["timeout"], 60, name)
+
     def test_filter_keeps_every_tool_the_hook_acts_on(self):
         shell, edits = {"Bash", "PowerShell", "Monitor"}, {"Edit", "Write", "MultiEdit", "apply_patch"}
         events = registered("hooks.json")
