@@ -335,7 +335,7 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".nav-mais")
         self.ir("Decisões")
         self.web.ver("Qual cor usar na vitrine?", ".decisoes")
-        espera = "document.querySelectorAll('section > .decisoes .decisao').length === %d"
+        espera = "document.querySelectorAll('section[aria-label=Decisões] > .decisoes .decisao').length === %d"
         self.web.esperar(espera % 2, "a pergunta do card e a do chat")
         lados = "new Set([...document.querySelectorAll('.decisao')].map((node) => node.getBoundingClientRect().top)).size"
         self.assertEqual(self.web.js(lados), 1)  # cartões lado a lado
@@ -354,8 +354,15 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(espera % 1, "a decisão sair")
         self.web.esperar("document.title.startsWith('(1) ')", "o número baixar")
         self.web.clicar(".decisoes-outras button", "Já resolvi: 1")
-        self.web.clicar(".decisao.resolvida button", "Voltar")
+        self.web.clicar(".decisao.marcada button", "Trazer de volta")
         self.web.esperar(espera % 2, "a decisão voltar")
+        self.web.clicar(".decisao button", "Deixar para depois")
+        self.web.esperar(espera % 1, "a decisão ir para depois")
+        self.web.js("app.decisoes = null; render()")  # vale também em outro navegador
+        self.web.ver("Deixadas para depois", ".decisoes-secao")
+        self.web.esperar("document.title.startsWith('(1) ')", "o número contar só as que esperam")
+        self.web.clicar(".decisoes-secao button", "Trazer de volta")
+        self.web.esperar(espera % 2, "a decisão voltar de depois")
 
     # Todas
     def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):

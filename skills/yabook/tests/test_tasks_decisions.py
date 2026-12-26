@@ -182,12 +182,54 @@ class DecisionsTest(unittest.TestCase):
     def test_finished_work_not_published_becomes_a_card(self):
         self.app(1, originCwd="C:/loja", workedBranches=["vitrine"], lastActivityAt=10 ** 13)
         item = dict(repositorio="loja", nomes=["vitrine"], assunto="feat(site): trocar a vitrine", em=int(NOW.timestamp()))
-        with patch.object(decisions.unpublished, "overview", return_value=[item]):
+        with patch.object(decisions.unpublished, "overview", return_value=[item]), patch.object(decisions.authors, "find", return_value=None):
             found, = self.found()
-            self.assertEqual((found["origem"], found["resumo"], found["nome"]), ("entrega", "Pronto e não publicado: Trocar a vitrine", "Chat 1"))
+            self.assertEqual((found["origem"], found["resumo"], found["nome"]), ("entrega", "Trocar a vitrine", "Chat 1"))
             self.assertTrue(found["link"].endswith("local_1"), found["link"])
-            self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?")  # o chat já pergunta: um cartão só
-            self.assertEqual([item["origem"] for item in self.found()], ["chat"])
+            watch, shown = self.watch()
+            watch.tick()
+            item["nomes"] = ["nova-vitrine"]
+            task = self.add("Vitrine nova")
+            self.tasks.edit(task, dict(proximo_passo="Conferir a branch nova-vitrine.", prazo="2026-12-28"))
+            watch.tick(), watch.tick()
+            self.assertEqual(shown, [])  # trabalho local não avisa
+            found, = self.found()
+            self.assertEqual((found["tarefa"], found["tarefa_titulo"], found["prazo"]), (task, "Vitrine nova", "2026-12-28"))
+
+    def test_author_is_the_chat_that_ran_the_commit(self):
+        from tasks_runtime import authors
+        command = 'git commit -m "feat: trocar \\"a\\" vitrine"'.replace('\\"', '"')
+        for number, minute, text in ((1, 5, "git log"), (2, 3, command), (3, 9, command), (4, 1, command)):
+            self.chat(number, "P: faça")
+            row = dict(type="assistant", timestamp="2026-12-25T10:%02d:00Z" % minute, message=dict(content=[dict(type="tool_use", input=dict(command=text))]))
+            with (self.home / ".claude/projects/p" / (CHAT % number + ".jsonl")).open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
+        words = ('feat: trocar "a" vitrine', " commit")
+        self.assertEqual(authors.search(words, 0, skip=[CHAT % 4]), CHAT % 2)
+        self.assertIsNone(authors.search(words, 4e9))
+        self.assertIsNone(authors.search(("feat: outra coisa", " commit"), 0))
+
+    def test_left_for_later_keeps_the_first_date_and_never_alerts(self):
+        watch, shown = self.watch()
+        watch.tick()
+        task = self.ask("Vitrine", "Qual cor usar?")
+        first, = self.found()
+        decisions.handle(self.store, dict(chave=first["chave"], marca="depois"))
+        watch.tick(), watch.tick()
+        self.assertEqual(shown, [])
+        self.assertEqual(self.found()[0]["marca"], "depois")
+        data = decisions.state(self.store)
+        data[first["chave"]]["visto"] = "2026-12-01T10:00:00-03:00"
+        decisions.save_state(self.store, data)
+        self.tasks.edit(task, dict(prazo="2026-12-28"))  # editar o card não muda a data da decisão
+        self.assertEqual((self.found()[0]["em"], self.found()[0]["prazo"]), ("2026-12-01T10:00:00-03:00", "2026-12-28"))
+        decisions.handle(self.store, dict(chave=first["chave"], marca=None))
+        self.assertEqual((self.found()[0]["marca"], self.found()[0]["em"]), (None, "2026-12-01T10:00:00-03:00"))
+        self.tasks.edit(task, dict(proximo_passo="Qual tamanho usar?"))  # pergunta nova volta a esperar
+        self.assertIsNone(self.found()[0]["marca"])
+        for body in (None, {}, dict(chave="../x", marca="depois"), dict(chave=first["chave"], marca="apagar")):
+            with self.assertRaises(ValueError):
+                decisions.handle(self.store, body)
 
     def add(self, title):
         return self.tasks.add("tarefa", title)["id"]

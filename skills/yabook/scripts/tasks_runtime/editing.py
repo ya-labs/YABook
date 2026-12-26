@@ -93,6 +93,9 @@ def handle(board, path, body):
     if path == "/api/conversas":
         from . import conversations
         return HTTPStatus.OK, conversations.action(board, body)
+    if path == "/api/decisoes":
+        from . import decisions
+        return HTTPStatus.OK, decisions.handle(board.store, body)
     if path == "/api/fila":
         from . import work_queue
         return HTTPStatus.OK, work_queue.request(work_queue.folder(board.cfg), body)

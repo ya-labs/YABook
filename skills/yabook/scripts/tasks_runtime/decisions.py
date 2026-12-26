@@ -1,7 +1,7 @@
 """Caixa de decisões: numa lista só, o que espera pela pessoa em todos os chats, nos cards e na fila.
 
-Só lê: o fim de cada chat desta máquina, os cards, as pastas da fila e, no Git, o trabalho pronto e não publicado. Nada é gravado e nenhum texto de chat vai para o
-repositório de tarefas. A decisão de um chat sai quando ele tem um turno novo depois da pergunta, e a de um card, quando ele é
+Lê o fim de cada chat desta máquina, os cards, as pastas da fila e, no Git, o trabalho pronto e não publicado. Nenhum texto de chat vai para o
+repositório de tarefas; nesta máquina ficam só o horário em que a decisão surgiu e o que a pessoa fez com ela. A decisão de um chat sai quando ele tem um turno novo depois da pergunta, e a de um card, quando ele é
 respondido ou concluído.
 """
 import datetime
@@ -12,7 +12,9 @@ import re
 import sys
 from pathlib import Path
 
-from . import conversations, rounds, tree, unpublished, work_queue, working
+from . import authors, conversations, rounds, tree, unpublished, work_queue, working
+
+from .store import atomic_write
 
 try:
     from . import fronts
@@ -22,6 +24,9 @@ except ImportError:  # plugins separados: sem a parte de Agentes
 DAYS = 14
 TEXT = 1200
 SHORT = 170
+STATE = Path("local", "decisoes.json")
+KEPT = 2000
+MARKS = ("depois", "resolvida")
 TAIL = 4 * 1024 * 1024
 FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*Você decide\s*:?\s*\*\*\s*:?\s*", re.M | re.I)
 NEXT_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}:\s*\*\*|^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}\*\*\s*:|^#{1,4} ", re.M)
@@ -282,19 +287,64 @@ def _queue(cfg, index):
                    nome=str(title or identifier), em=end, chat=None, link=None, tarefa=task.get("id"))
 
 
-def _ready(app, since, asked):
-    """Trabalho pronto e não publicado. O chat que já pergunta algo não ganha um segundo cartão."""
+def state(store):
+    """{decisão: {visto, marca}} desta máquina; None quando ainda não há registro."""
+    try:
+        data = json.loads((store.root / STATE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_state(store, data):
+    path = store.root / STATE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json.dumps(dict(list(data.items())[-KEPT:]), ensure_ascii=False))
+
+
+def handle(store, body):
+    """A pessoa deixa para depois, resolve ou traz de volta. Vale nesta máquina, em qualquer navegador."""
+    key, mark = body.get("chave") if isinstance(body, dict) else None, (body or {}).get("marca")
+    if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{16}", key) or mark not in (None, *MARKS):
+        raise ValueError("Ação de decisão inválida")
+    with store.lock():
+        data = state(store) or {}
+        entry = data.pop(key, None) or dict(visto=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
+        entry.pop("marca", None)
+        data[key] = dict(entry, marca=mark) if mark else entry
+        save_state(store, data)
+    return dict(chave=key, marca=mark)
+
+
+def _task_of(branch, index):
+    """Card da branch: pela issue no começo do nome ou pelo nome escrito no próximo passo ou na descrição."""
+    tasks = [task for task in index.values() if task.get("coluna") != "concluido" and not task.get("arquivada")]
+    number = re.match(r"(\d+)-", branch)
+    whole = re.compile(r"(?<![\w/-])%s(?![\w-])" % re.escape(branch))
+    issues = lambda task: [str(ref) for ref in (task.get("issue") if isinstance(task.get("issue"), list) else [task.get("issue")]) if ref]
+    checks = [lambda task: number and any(ref.endswith("#" + number.group(1)) for ref in issues(task))]
+    if re.search(r"[-/]", branch):  # nome de uma palavra só apareceria em qualquer texto
+        checks += [lambda task: whole.search(str(task.get("proximo_passo") or "")), lambda task: whole.search(str(task.get("descricao") or ""))]
+    for check in checks:
+        found = [task for task in tasks if check(task)]
+        if len(found) == 1:
+            return found[0]
+    return {}
+
+
+def _ready(app, since, index):
+    """Trabalho que um agente terminou e está só nesta máquina."""
     records = {key: record for key, record in app.items() if record.get("pasta") and record["ativo"] / 1000 >= since.timestamp()}
     for item in unpublished.overview(record["pasta"] for record in records.values()):
         name = min(item["nomes"], key=len)
         mine = [(record["ativo"], key) for key, record in records.items() if name in record["branches"] and not record["fora"]]
-        chat = max(mine)[1] if mine else None
-        if chat in asked:
-            continue
-        record = records.get(chat) or {}
+        # Quem gravou o commit; sem achar, o último chat que o aplicativo ligou à branch.
+        chat = authors.find((item["assunto"], " commit"), item["em"], [key for key, record in app.items() if record["fora"]]) or (max(mine)[1] if mine else None)
+        record = app.get(chat) or {}
         subject = re.sub(r"^\w+(?:\([^)]*\))?!?:\s*", "", item["assunto"])
-        yield dict(chave=_key("entrega", item["repositorio"], name), origem="entrega", recomendacao="", tarefa=None,
-                   resumo="Pronto e não publicado: " + _short(subject), texto="%s\nEstá só neste PC, na branch %s do repositório %s." % (item["assunto"], name, item["repositorio"]),
+        task = _task_of(name, index)
+        yield dict(chave=_key("entrega", item["repositorio"], name), origem="entrega", recomendacao="", tarefa=task.get("id"),
+                   resumo=_short(subject), texto="%s\nBranch %s." % (_short(subject), name),
                    em=datetime.datetime.fromtimestamp(item["em"]).astimezone().isoformat(timespec="seconds"), nome=record.get("titulo") or item["repositorio"],
                    chat=dict(agente="claude", conversa=chat) if chat else None, link=_link(record))
 
@@ -306,7 +356,7 @@ def overview(store, cfg, now=None):
     since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
     people, cards = fronts.identities(store) if fronts else ({}, {})
     chats = list(_chats(store, index, since, app, owners))
-    ready = _ready(app, since, {item["chat"]["conversa"] for item in chats})
+    ready, known = _ready(app, since, index), state(store) or {}
     for item in [*chats, *_cards(index), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], re.sub(r"\W+", " ", item["texto"]).lower()
         if same in seen:
@@ -316,5 +366,8 @@ def overview(store, cfg, now=None):
         agent = owners.get(("claude", item["chat"]["conversa"])) if item["chat"] else None
         front = people.get(conversations.agents.reference(agent)) if agent else cards.get(item["tarefa"])
         item["nome"] = BALL.sub("", item["nome"]) or item["nome"]
-        found.append(dict(item, frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
+        entry = known.get(item["chave"]) or {}
+        # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
+        item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
+        found.append(dict(item, prazo=task.get("prazo"), marca=entry.get("marca"), frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
     return dict(decisoes=sorted(found, key=lambda item: str(item["em"] or ""), reverse=True))

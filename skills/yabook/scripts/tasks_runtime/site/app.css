@@ -2256,7 +2256,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .decisoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 0 0 20px; padding: 0; list-style: none; }
 .decisao { display: flex; flex-direction: column; margin: 0; }
 .decisao.aberta { grid-column: 1 / -1; }
-.decisao.resolvida { opacity: .65; }
+.decisao.marcada .decisao-corpo { opacity: .7; }
 .decisao-corpo { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 10px; border: 0; background: transparent; color: var(--texto); font: inherit; text-align: left; cursor: pointer; }
 .decisao-corpo:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .decisao-corpo strong { font-size: 14px; font-weight: 600; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
@@ -2266,6 +2266,12 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .decisao.aberta .decisao-corpo > * { max-width: 80ch; }
 .decisao-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 16px 14px; }
 .decisao-acoes a { text-decoration: none; }
+.decisao-datas { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 0 16px 10px; }
+.decisao-datas .atrasado { color: rgb(var(--c-red)); font-weight: 600; }
+.decisoes-secao { margin-top: 28px; }
+.decisoes-secao > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 12px; }
+.decisoes-secao h2 { margin: 0; font-size: 16px; }
+.decisoes-secao > header p { flex-basis: 100%; margin: 0; color: var(--texto-2); font-size: 13px; }
 .decisoes-outras { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
 /* Aba Testes (#915): usa as linhas da fila. */
 .teste-linha + .teste-linha { border-top: 1px solid var(--borda-suave); }

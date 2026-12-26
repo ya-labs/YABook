@@ -4,55 +4,35 @@ Roda dentro do quadro, sem depender de aba aberta nem de permissão do navegador
 quadro reiniciado; as que já existiam quando o aviso foi ligado e as antigas da fila não avisam. `tasks.avisar_decisoes: false`
 desliga o aviso e mantém o número.
 """
-import json
-import os
 import time
 
 from . import accounts, decisions
 
 SECONDS = 30
-KEEP = 1000
 
 
 class Watch:
     def __init__(self, store, cfg, url):
         self.store, self.cfg, self.url = store, cfg or {}, url
-        self.path = store.root / "local" / "decisoes-avisadas.json"
         self.mark, self.waiting = None, set()
-
-    def _sent(self):
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else None
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError):
-            return []
-
-    def _save(self, keys):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(keys[-KEEP:]), encoding="utf-8")
-        os.replace(temporary, self.path)
 
     def tick(self):
         """Uma volta: devolve os itens avisados agora. A decisão espera uma volta para que as que chegam juntas virem um aviso só."""
         items = [item for item in decisions.overview(self.store, self.cfg)["decisoes"] if item["origem"] != "fila"]
-        self.mark = " ".join(sorted(item["chave"] for item in items))
-        if self.cfg.get("avisar_decisoes") is False:
-            return []
+        self.mark = " ".join(sorted(item["chave"] + (item["marca"] or "") + str(item["chat"] and item["chat"]["conversa"]) for item in items))
         with self.store.lock():
-            sent = self._sent()
-            if sent is None:
-                self._save([item["chave"] for item in items])
-                return []
-            new = [item for item in items if item["chave"] not in sent]
-            ready = any(item["chave"] in self.waiting for item in new)
-            self.waiting = {item["chave"] for item in new}
-            if not ready:
-                return []
-            # Gravado antes de avisar: na dúvida, um aviso a menos em vez de um repetido.
-            self._save(sent + [item["chave"] for item in new])
+            known = decisions.state(self.store)
+            quiet = known is None or self.cfg.get("avisar_decisoes") is False
+            new = [item for item in items if item["chave"] not in (known or {})]
+            asked = [item for item in new if item["origem"] != "entrega"]  # trabalho local tem seção própria e não avisa
+            ready = any(item["chave"] in self.waiting for item in asked)
+            self.waiting = {item["chave"] for item in asked}
+            saved = new if quiet or ready else [item for item in new if item["origem"] == "entrega"]
+            if saved or known is None:  # gravado antes de avisar: na dúvida, um aviso a menos em vez de um repetido
+                decisions.save_state(self.store, {**(known or {}), **{item["chave"]: dict(visto=item["em"]) for item in saved}})
+        if quiet or not ready:
+            return []
+        new = asked
         self.waiting = set()
         if len(new) == 1:
             title, text = "Decisão: " + new[0]["nome"], new[0]["resumo"]

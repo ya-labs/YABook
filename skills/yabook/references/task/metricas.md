@@ -77,8 +77,9 @@ Trecho de fase pulada fica fora da amostra.
 
 A tela Decisões reúne o "Você decide" e a pergunta final dos chats desta máquina, os
 cards com `aguardando` Você e as perguntas da fila. A recomendação é lida da frase
-`Recomendo …` junto da pergunta. Entra também o trabalho pronto e não publicado, lido
-do Git. Com o quadro ligado, cada decisão nova dá um aviso do sistema, uma vez só;
+`Recomendo …` junto da pergunta. Dá para deixar uma decisão para depois; a
+escolha vale nesta máquina. Trabalhos locais, em seção própria, são as branches prontas
+que nenhum remoto tem. Com o quadro ligado, cada decisão nova dá um aviso do sistema, uma vez só;
 `tasks.avisar_decisoes: false` desliga o aviso e mantém o número no menu.
 
 A tela Análises tem as abas Métricas, Revisões e Testes. Revisões mostra a última

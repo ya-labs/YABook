@@ -3124,17 +3124,19 @@ async function renderTests() {
 }
 
 // Caixa de decisões: o que espera pela pessoa em todos os chats, nos cards e na fila. "Já resolvi" vale neste navegador.
-function decisionsDone() {
-  try { return new Set(JSON.parse(pref("decisoes.resolvidas", "[]"))); } catch (error) { return new Set(); }
-}
-
-function markDecision(key, done) {
-  const keys = decisionsDone();
-  if (done) keys.add(key);
-  else keys.delete(key);
-  setPref("decisoes.resolvidas", JSON.stringify([...keys].slice(-500)));
-  announce(done ? "Decisão marcada como resolvida." : "A decisão voltou para a lista.");
+// `marca`: "depois", "resolvida" ou null, que traz de volta. Fica no Tasks desta máquina e vale em qualquer navegador.
+async function markDecision(item, marca) {
+  const before = item.marca, texts = { depois: "Deixada para depois.", resolvida: "Marcada como resolvida." };
+  item.marca = marca;
   render();
+  try {
+    await chatRequest("/api/decisoes", { chave: item.chave, marca });
+    announce(texts[marca] || "Trazida de volta.");
+  } catch (error) {
+    item.marca = before;
+    render();
+    announce("Não foi possível gravar: " + error.message);
+  }
 }
 
 async function loadDecisions() {
@@ -3146,8 +3148,7 @@ async function loadDecisions() {
 }
 
 function decisionsWaiting() {
-  const done = decisionsDone();
-  return app.decisoes ? app.decisoes.itens.filter((item) => item.origem !== "fila" && !done.has(item.chave)).length : SNAPSHOT ? app.estado.perguntas.length : 0;
+  return app.decisoes ? app.decisoes.itens.filter((item) => ["chat", "card"].includes(item.origem) && !item.marca).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
 // Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
@@ -3156,20 +3157,24 @@ function frontTag(front, text) {
     h("i", { "aria-hidden": "true" }), text || (front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero + " · " : "") + front.nome);
 }
 
-function decisionCard(item, done) {
+function decisionCard(item) {
   const opened = app.decisoesTexto = app.decisoesTexto || new Set(), open = opened.has(item.chave), name = item.nome;
   const toggle = () => { if (open) opened.delete(item.chave); else opened.add(item.chave); render(); };
-  return h("li", { class: "caixa decisao" + (done ? " resolvida" : "") + (open ? " aberta" : "") },
+  const late = item.prazo && item.prazo < app.estado.hoje, action = (label, marca) => h("button", { class: "botao pequeno", type: "button", onclick: () => markDecision(item, marca) }, label);
+  const local = item.origem === "entrega", card = local && item.tarefa_titulo ? `@${item.numero} ${item.tarefa_titulo}` : name;
+  return h("li", { class: "caixa decisao" + (item.marca ? " marcada" : "") + (open ? " aberta" : "") },
     h("button", { class: "decisao-corpo", type: "button", "aria-expanded": String(open), "data-focus": "decisao" + item.chave,
       title: open ? "Recolher" : "Ver o texto inteiro", onclick: toggle },
-      item.frente ? frontTag(item.frente, item.chat ? name : null) : null, item.frente && item.chat ? null : h("small", {}, name), h("strong", {}, open ? item.texto : item.resumo),
+      item.frente ? frontTag(item.frente, item.chat && !local ? name : null) : null, item.frente && item.chat && !local ? null : h("small", {}, card), h("strong", {}, open ? item.texto : item.resumo),
       item.recomendacao ? h("span", {}, item.recomendacao) : null),
+    h("div", { class: "decisao-datas" }, item.em ? h("small", {}, (local ? "Terminado em " : "Criada em ") + when(item.em)) : null,
+      item.prazo ? h("small", { class: late ? "atrasado" : null }, `Prazo ${fmtDate(item.prazo)}${late ? " · atrasado" : ""}`) : null),
     h("div", { class: "decisao-acoes" },
       item.link ? h("a", { class: "botao pequeno", href: item.link, "aria-label": "Abrir o chat " + name }, "Abrir o chat")
         : item.chat ? h("button", { class: "botao pequeno", type: "button", "aria-label": "Abrir o chat " + name, onclick: (event) => openChat(item.chat, event.currentTarget) }, "Abrir o chat")
           : item.tarefa ? h("button", { class: "botao pequeno", type: "button", title: item.tarefa_titulo, onclick: () => openTask(item.tarefa) }, "Abrir o card") : null,
-      open || done ? h("button", { class: "botao pequeno", type: "button", onclick: () => markDecision(item.chave, !done) }, done ? "Voltar" : "Já resolvi") : null,
-      open && item.em ? h("small", {}, when(item.em)) : null));
+      item.marca ? action("Trazer de volta", null) : action("Deixar para depois", "depois"),
+      open && !item.marca ? action("Já resolvi", "resolvida") : null));
 }
 
 // Clique no aviso do sistema: a decisão chega pelo endereço e abre uma vez só.
@@ -3191,19 +3196,23 @@ function openLinkedDecision() {
 async function renderDecisions() {
   if (!app.decisoes) await loadDecisions();
   openLinkedDecision();
-  const { itens, erro } = app.decisoes, done = decisionsDone(), text = (app.busca || "").trim().toLowerCase();
-  const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
-  const open = items.filter((item) => !done.has(item.chave)), now = open.filter((item) => item.origem !== "fila");
-  const groups = [["fila", "da fila", open.filter((item) => item.origem === "fila"), false], ["resolvidas", "já resolvi", items.filter((item) => done.has(item.chave)), true]]
-    .filter(([, , list]) => list.length);
-  const cards = (list, finished) => h("ul", { class: "decisoes" }, list.map((item) => decisionCard(item, finished)));
+  const { itens, erro } = app.decisoes, text = (app.busca || "").trim().toLowerCase();
+  const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
+  const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
+  const now = open.filter((item) => ["chat", "card"].includes(item.origem)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
+  const groups = [["fila", "Da fila", from("fila")], ["resolvidas", "Já resolvi", items.filter((item) => item.marca === "resolvida")]].filter(([, , list]) => list.length);
+  const cards = (list) => h("ul", { class: "decisoes" }, list.map(decisionCard));
+  const section = (title, note, list) => list.length ? h("section", { class: "decisoes-secao", "aria-label": title },
+    h("header", {}, h("h2", {}, title), h("span", { class: "contador" }, list.length), note ? h("p", {}, note) : null), cards(list)) : null;
   app.contagem = now.length;
   return h("section", { "aria-label": "Decisões" },
     erro ? h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar: " + erro) : null,
-    now.length ? cards(now, false) : emptyState(text ? "Nenhuma decisão com esse filtro" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
+    now.length ? cards(now) : emptyState(text ? "Nenhuma decisão com esse filtro" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
+    section("Deixadas para depois", null, later),
+    section("Trabalhos locais", "Código que um agente terminou e que está salvo só neste PC, sem cópia no GitHub.", local),
     groups.length ? h("div", { class: "decisoes-outras" }, groups.map(([key, label, list]) => h("button", { class: "botao pequeno", type: "button", "aria-expanded": String(app.decisoesGrupo === key),
-      "data-focus": "grupo" + key, onclick: () => { app.decisoesGrupo = app.decisoesGrupo === key ? null : key; render(); } }, `${label[0].toUpperCase() + label.slice(1)}: ${list.length}`))) : null,
-    groups.filter(([key]) => key === app.decisoesGrupo).map(([, , list, finished]) => cards(list, finished)));
+      "data-focus": "grupo" + key, onclick: () => { app.decisoesGrupo = app.decisoesGrupo === key ? null : key; render(); } }, `${label}: ${list.length}`))) : null,
+    groups.filter(([key]) => key === app.decisoesGrupo).map(([, , list]) => cards(list)));
 }
 
 // Menções `@N` a tarefas existentes viram botões que abrem o card; o resto do texto fica igual.
