@@ -243,13 +243,23 @@ _LOCKS, _LOCKS_GUARD = {}, threading.Lock()
 def data_lock(root, timeout=None):
     """Trava dos dados, uma por pasta: vale entre processos e pode ser pedida de novo por quem já a tem.
 
-    Com `timeout`, esgotar a espera levanta BlockingIOError."""
+    Com `timeout`, esgotar a espera levanta BlockingIOError. No hook, `locking.default_wait` é o que resta para esperar
+    travas na execução inteira: cada espera sai dele, e nenhum `timeout` passa dele."""
     root = Path(root).expanduser().resolve()
     with _LOCKS_GUARD:
         state = _LOCKS.setdefault(os.path.normcase(str(root)), dict(mutex=threading.RLock(), depth=0))
-    timeout = locking.default_wait if timeout is None else timeout
-    deadline = None if timeout is None else time.monotonic() + timeout
+    budget = locking.default_wait
+    if budget is not None:
+        timeout = budget if timeout is None else min(timeout, budget)
+    started = time.monotonic()
+    deadline = None if timeout is None else started + timeout
+
+    def spent():
+        if locking.default_wait is not None:
+            locking.default_wait = max(0, locking.default_wait - (time.monotonic() - started))
+
     if not state["mutex"].acquire(timeout=-1 if timeout is None else timeout):
+        spent()
         raise BlockingIOError("Dados do Tasks em uso")
     try:
         if state["depth"]:
@@ -263,7 +273,11 @@ def data_lock(root, timeout=None):
         local.mkdir(parents=True, exist_ok=True)
         with (local / "lock").open("a+", encoding="utf-8") as stream:
             # Sem `timeout`, espera sem limite: o LK_LOCK do Windows desiste em 10 s.
-            with file_lock(stream, timeout=None if deadline is None else deadline - time.monotonic()):
+            with contextlib.ExitStack() as held:
+                try:
+                    held.enter_context(file_lock(stream, timeout=None if deadline is None else deadline - time.monotonic()))
+                finally:
+                    spent()
                 state["depth"] = 1
                 try:
                     yield

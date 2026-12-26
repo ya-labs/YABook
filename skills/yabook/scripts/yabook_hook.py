@@ -833,7 +833,9 @@ def tasks_capture(name, *args):
                      ms=round((time.monotonic() - started) * 1000, 1))
         return result
     except Exception as error:
-        record_stats("tasks." + name, 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        # `trava_ocupada`: o que deixou de ser gravado é o próprio nome do registro (#979).
+        record_stats("tasks." + name, 0, result="trava_ocupada" if isinstance(error, BlockingIOError) else "erro",
+                     error=type(error).__name__ + ": " + str(error)[:160])
         return ""
 
 
@@ -1924,12 +1926,12 @@ def options(argv):
     return parser.parse_args(argv)
 
 
-LOCK_WAIT = 5  # segundos que o hook espera a trava dos dados; depois segue sem gravar (#979)
+LOCK_WAIT = 5  # segundos que o hook inteiro espera a trava dos dados; depois segue sem gravar (#979)
 
 
 def main(argv=None, stream=None):
     argv = sys.argv[1:] if argv is None else argv
-    protocol = "native"
+    protocol, event = "native", None
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # leitura do Git no hook não cria index.lock; o host pode encerrá-lo
     try:
         if argv:  # o evento do host vem sem opção nenhuma
@@ -1957,6 +1959,8 @@ def main(argv=None, stream=None):
         print(json.dumps(event_response(output, protocol), ensure_ascii=False))
         return 0
     except Exception as exc:
+        if isinstance(exc, BlockingIOError):  # o evento inteiro deixou de ser gravado
+            record_stats("TravaOcupada", 0, result="trava_ocupada", evento=(event or {}).get("hook_event_name"))
         print("YABook hook: " + type(exc).__name__ + ": " + str(exc)[:160], file=sys.stderr)
         return 0  # falha do hook nunca recusa a ferramenta nem descarta o pedido
 
