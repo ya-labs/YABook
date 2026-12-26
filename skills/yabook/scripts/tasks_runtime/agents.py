@@ -128,10 +128,11 @@ def reference(data):
     return "$%d@%s" % (data["numero"], _machine(data.get("maquina")))
 
 
-def get(store, number):
+def get(store, number, loaded=None):
+    """`loaded`: a lista de `all_agents` já lida, para quem procura vários de uma vez."""
     value, _, machine = str(number).strip().partition("@")
     number = parse(value)
-    matches = [item for item in all_agents(store) if item["numero"] == number
+    matches = [item for item in (all_agents(store) if loaded is None else loaded) if item["numero"] == number
                and (not machine or _machine(item.get("maquina")) == machine)]
     if not matches:
         raise KeyError("Agente inexistente: $%d" % number)

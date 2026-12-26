@@ -277,11 +277,13 @@ class Board:
         label = lambda ident: dict(id=ident, numero=index[ident].get("numero"), titulo=index[ident].get("titulo")) \
             if ident in index else None
 
-        repeated = agents.listing(self.store)["numeros_repetidos"]
+        everyone = agents.all_agents(self.store)  # uma leitura só, seja qual for o número de lembretes de agente
+        numbers = [data["numero"] for data in everyone]
+        repeated = {number for number in numbers if numbers.count(number) > 1}
 
         def agent(value):
             try:
-                data = agents.get(self.store, value)
+                data = agents.get(self.store, value, everyone)
             except (KeyError, ValueError):
                 return None
             return dict(numero=data["numero"], chave=data.get("_arquivo"),

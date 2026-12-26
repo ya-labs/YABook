@@ -85,6 +85,19 @@ class BoardRemindersTest(unittest.TestCase):
         legacy = next(e for e in self.request("GET", "/api/lembretes")[1]["lembretes"] if e["id"] == plain["id"])
         self.assertNotIn("entrega", legacy)
 
+    def test_agents_are_read_once_whatever_the_number_of_agent_reminders(self):
+        from unittest import mock
+
+        from tasks_runtime import agents
+        for chat in ("chat-1", "chat-2", "chat-3"):
+            agents.create(self.store, "claude", "casa", chat, "demanda-1002")
+        for number in (1, 2, 3):
+            reminders.create(self.root, "casa", "Rever %d" % number, "agente:$%d" % number, store=self.store)
+        with mock.patch.object(agents, "all_agents", wraps=agents.all_agents) as reads:
+            listed = self.request("GET", "/api/lembretes")[1]["lembretes"]
+        self.assertEqual([item["agente"]["numero"] for item in listed], [1, 2, 3])
+        self.assertEqual(reads.call_count, 1)
+
     def test_agent_of_another_machine_is_listed_without_warning_here(self):
         # #858: lembrete para `$1@casa` apitava no quadro do trabalho.
         from tasks_runtime import agents
