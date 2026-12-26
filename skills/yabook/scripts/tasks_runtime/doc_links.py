@@ -107,9 +107,12 @@ def _mark(docs, key, data):
         raise ValueError("O card %s ainda não tem número; rode task numerar" % data["id"])
     target, section = key
     label = "%s%s · %s" % (CARD, data["numero"], _title(data))
+    there = lambda page, text: any((mark["alvo"], mark["secao"], mark["card"]) == (*key, data["numero"]) for mark in _marks(page, text))
     if not target.lower().endswith(".md"):
         page = normpath(dirname(target) + "/" + INDEX) if dirname(target) else INDEX
         text = _fresh(docs, page) or "# %s\n" % (Path(dirname(target)).name or "Arquivos").capitalize()
+        if there(page, text):  # outro chat ligou antes
+            return
         end = "\r\n" if "\r\n" in text else "\n"
         entry = "- [%s](%s) · %s" % (re.sub(r"[\[\]]", "", Path(target).name), quoted(relpath(target, dirname(page) or ".")), label)
         clean = FENCE.sub(blank, text)
@@ -123,6 +126,8 @@ def _mark(docs, key, data):
             text = text.rstrip() + end * 2 + FILES + end * 2 + entry + end
         return _write(docs, page, text)
     text = _fresh(docs, target)
+    if there(target, text):
+        return
     end = "\r\n" if "\r\n" in text else "\n"
     whole, sections = _sections(text)
     start = next((position for position, anchor in sections if anchor == section), None) if section else whole
@@ -155,8 +160,10 @@ def _unmark(docs, mark):
 
 def _relabel(docs, mark, data):
     """Número ou título novo do card, na mesma marca."""
-    fresh = next(item for item in _marks(mark["pagina"], _fresh(docs, mark["pagina"]))
-                 if all(item[key] == mark[key] for key in ("alvo", "secao", "card", "titulo")))
+    fresh = next((item for item in _marks(mark["pagina"], _fresh(docs, mark["pagina"]) or "")
+                  if all(item[key] == mark[key] for key in ("alvo", "secao", "card", "titulo"))), None)
+    if fresh is None:
+        raise ValueError("%s mudou enquanto era lida; repita" % mark["pagina"])
     text, (start, stop) = docs.pages[mark["pagina"]], fresh["_card"]
     _write(docs, mark["pagina"], text[:start] + "@%s · %s" % (data["numero"], _title(data)) + text[stop:])
 

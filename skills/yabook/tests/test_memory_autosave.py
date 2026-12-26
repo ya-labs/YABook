@@ -192,12 +192,16 @@ class AutosaveTest(unittest.TestCase):
     def test_pasted_and_joined_formats_are_also_hidden(self):
         for text in ("Senha\nvioleta", "Senha do painel:\n\nvioleta", "entra com admin/violeta", "mysql -uroot -pvioleta banco",
                      "sshpass -p violeta ssh servidor", "a palavra-passe é violeta", "x-api-key violeta", "o CPF dele é 52998224725",
-                     "CPF 529.982.247-25", "cartão 4111 1111 1111 1111", "cartão 4111111111111111"):
+                     "CPF 529.982.247-25", "cartão 4111 1111 1111 1111", "cartão 4111111111111111",
+                     "4111 1111 1111 1111 12/28 123", "4111 1111 1111 1111 123", "CPF 529.982.247-25 11 98765-4321",
+                     "conecta com fulano/violeta22"):
             with self.subTest(text):
                 self.assertNotEqual(Filter().clean(text), text)
                 self.assertTrue(Filter().has_secret(text))
         for text in ("Abrir skills/yabook/tests antes", "Nunca grave a senha\nObrigado pela ajuda de hoje", "O pedido 12345678901 atrasou",
-                     "Rodar mysql -P 3306 no servidor", "Entre na pasta docs/planos e leia"):
+                     "Rodar mysql -P 3306 no servidor", "Entre na pasta docs/planos e leia",
+                     "Entregar com testes/documentação", "Fazer login com Google/Facebook", "O log sai com stdout/stderr",
+                     "Medido em 2026-12-26 14.30.55 no PC"):
             with self.subTest(text):
                 self.assertEqual(Filter().clean(text), text)
 
@@ -232,6 +236,12 @@ class AutosaveTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(Filter().clean(text), text)
         self.assertEqual(Filter().clean("Veja a conversa 1a2b3c4d-2222-4333-8444-5e6f7a8b9c0d, por favor"), "Veja a conversa [acesso], por favor")
+
+    def test_long_repeated_text_does_not_slow_the_filter(self):
+        begun = time.perf_counter()
+        for text in ("mysql " * 8000, "x-api-" * 8000, "senha" + " " * 8000 + "fim"):
+            Filter().clean(text)
+        self.assertLess(time.perf_counter() - begun, 5)
 
     def test_long_pasted_text_does_not_hang_the_filter(self):
         started = time.perf_counter()

@@ -1878,7 +1878,7 @@ async function openTask(id, detail = null) {
           detail.confidencial === "bloqueado" && !Object.keys(detail.referencias || {}).length
             ? h("p", { class: "vazio" }, "Complemento confidencial só na máquina que possui a base.") : null,
           editing ? h("div", { class: "comentario" },
-            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao, detail.base), archiveAction(data))) : null),
+            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao, detail.base), archiveAction(data, detail.base))) : null),
         h("aside", { class: "painel-lateral" },
           sideSection("Campos",
             field("Status", h("span", { class: "selo neutro forte" }, h("span", { class: `status papel-${roleOf(data.coluna)}` }), columnName(data.coluna))),
@@ -6013,7 +6013,7 @@ function renameColumn(column) {
   input.select();
 }
 
-function archiveAction(task) {
+function archiveAction(task, base) {
   const reason = app.rascunho.tarefas[task.id]?.arquivar;
   if (reason) return h("p", { class: "aviso" }, "Arquivamento no rascunho. Use Salvar para gravar.");
   if (roleOf(task.coluna) === "arquivado" || !effectiveState().colunas.some(c => c.papel === "arquivado")) return null;
@@ -6027,7 +6027,7 @@ function archiveAction(task) {
       e.preventDefault();
       const reason = input.value.trim();
       if (!reason || !app.editando || app.salvando) return;
-      draftTask(task.id, {}, { arquivar: reason });
+      draftTask(task.id, {}, { arquivar: reason }, base);
       closePanel();
       render();
       announce("Arquivamento no rascunho. Use Salvar para gravar.");
