@@ -40,6 +40,7 @@ OPERATIONS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", 
 # Ninguém responde a uma pergunta de senha aqui, e olhar não pode regravar o índice do Git.
 QUIET_GIT = dict(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", GCM_INTERACTIVE="never", SSH_ASKPASS_REQUIRE="never",
                  GIT_OPTIONAL_LOCKS="0")
+SCRIPT = Path(__file__).resolve()
 LOCK_WAIT = 60
 ROUND_LIMIT = 15 * 60
 WAIT = dict(parado=timedelta(hours=1), sem_commit=timedelta(minutes=30))  # antes disso, só tenta de novo
@@ -400,7 +401,14 @@ def scheduled(config):
         atomic_write(path, "\n".join([*old, *(stamp + line for line in text.splitlines())][-LOG_LINES:]) + "\n")
 
 
+def _in_worktree():
+    """Numa worktree ligada, `.git` é um arquivo. A pasta dela some na limpeza, e o agendador ficaria chamando o vazio."""
+    return next((mark.is_file() for mark in (parent / ".git" for parent in SCRIPT.parents) if mark.exists()), False)
+
+
 def turn_on(config, only_look=False, chosen=None):
+    if _in_worktree():
+        raise ValueError("Este YABook está numa worktree, que pode ser apagada; ligue pela instalação do plugin")
     config = Path(config).expanduser().resolve()
     cfg = task_init.read_config(config)
     mine = dict(cfg.get("pcs_iguais") or {}, ligado=True, olhar=only_look)
@@ -415,7 +423,7 @@ def turn_on(config, only_look=False, chosen=None):
         python = python.with_name("pythonw.exe")
         if not python.is_file():
             raise ValueError("Falta o pythonw.exe ao lado do Python; sem ele, uma janela piscaria a cada rodada")
-    atomic_write(launcher, LAUNCHER % str(Path(__file__).resolve()))
+    atomic_write(launcher, LAUNCHER % str(SCRIPT))
     system = scheduler.on([python, launcher, "--config", config, "agendado"])
     task_init.write_config(config, cfg)
     return "Ligado no %s, a cada %d minutos%s: %s" % (system, scheduler.MINUTES, ", só olhando" if only_look else "",

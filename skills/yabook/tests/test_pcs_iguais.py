@@ -509,7 +509,8 @@ class SchedulerTest(unittest.TestCase):
         fake = [sys.executable, str(self.root / "falso.py")]
         self.config = self.root / "config.json"
         self.config.write_text(json.dumps(dict(memory_root=str(self.root), outro=1)), encoding="utf-8")
-        for item in (patch.multiple(scheduler, SCHTASKS=fake, SYSTEMCTL=fake, CRONTAB=fake),
+        installed = self.root / "plugin/1.0.0/skills/yabook/scripts/yabook_pcs.py"  # os testes rodam numa worktree
+        for item in (patch.object(pcs, "SCRIPT", installed), patch.multiple(scheduler, SCHTASKS=fake, SYSTEMCTL=fake, CRONTAB=fake),
                      patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root / "xdg"), YABOOK_CONFIG=str(self.config))):
             item.start()
             self.addCleanup(item.stop)
@@ -530,6 +531,16 @@ class SchedulerTest(unittest.TestCase):
         kind = patch.object(scheduler, "kind", return_value=system)
         kind.start()
         self.addCleanup(kind.stop)
+
+    def test_a_worktree_is_refused(self):
+        self.use("windows")
+        script = self.root / "copia/skills/yabook/scripts/yabook_pcs.py"
+        (self.root / "copia").mkdir()
+        (self.root / "copia/.git").write_text("gitdir: fora", encoding="utf-8")
+        with patch.object(pcs, "SCRIPT", script), self.assertRaisesRegex(ValueError, "worktree"):
+            pcs.turn_on(self.config, chosen=["memoria"])
+        self.assertEqual((self.calls(), "pcs_iguais" in self.settings()), ([], False))
+        self.assertFalse((self.root / "pcs-iguais").exists())
 
     def test_windows(self):
         self.use("windows")
