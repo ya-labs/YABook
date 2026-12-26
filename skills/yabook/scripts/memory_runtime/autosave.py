@@ -535,14 +535,18 @@ def schedule(cfg, config_path, current=None):
     return True
 
 
-def take_notice(cfg):
-    """Uma linha com o que foi gravado ou o motivo da parada, mostrada uma vez."""
-    if not cfg.get("memory_root") or not settings(cfg)["ligada"]:
-        return None
-    vault = Vault(cfg["memory_root"])
-    if not _state(vault)["aviso"]:
-        return None
-    notice = _update(vault, lambda state: (state["aviso"], state.update(aviso=None))[0]) or {}
+def discard_notice(cfg, shown):
+    """O aviso foi entregue; um mais novo, gravado nesse meio-tempo, fica."""
+    _update(Vault(cfg["memory_root"]), lambda state: state["aviso"] == shown and state.update(aviso=None))
+
+
+def read_notice(cfg):
+    """(linha com o que foi gravado ou o motivo da parada, aviso a descartar depois da entrega)."""
+    notice = _state(Vault(cfg["memory_root"]))["aviso"] if cfg.get("memory_root") and settings(cfg)["ligada"] else None
+    return _notice_line(notice or {}), notice
+
+
+def _notice_line(notice):
     parts = []
     if notice.get("novas"):
         parts.append("%d %s de conversas anteriores" % (notice["novas"], "lição nova" if notice["novas"] == 1 else "lições novas"))

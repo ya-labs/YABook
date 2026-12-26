@@ -8,6 +8,7 @@ import re
 import time
 from urllib.parse import unquote
 
+from background import read_many
 from . import fmt
 from .store import FRESH_NS, atomic_write
 
@@ -83,22 +84,25 @@ def cards(store):
     except (OSError, ValueError, KeyError, TypeError):
         known = {}
     current, found = {}, []
+
+    def read(item):
+        name, stamp = item
+        try:
+            return [*stamp, _card((store.root / "tarefas" / name).read_bytes())]
+        except (OSError, ValueError, KeyError, TypeError):  # um card ilegível não esconde os outros
+            return None
     with os.scandir(store.root / "tarefas") as files:
-        for file in files:
-            if not file.name.endswith(".md"):
-                continue
-            stat = file.stat()
-            entry = known.get(file.name)
-            if not entry or entry[:2] != [stat.st_mtime_ns, stat.st_size]:
-                try:
-                    with open(file.path, "rb") as stream:
-                        entry = [stat.st_mtime_ns, stat.st_size, _card(stream.read())]
-                except (OSError, ValueError, KeyError, TypeError):  # um card ilegível não esconde os outros
-                    continue
-            if time.time_ns() - stat.st_mtime_ns > FRESH_NS:  # recém-gravado pode mudar sem mudar a data
-                current[file.name] = entry
-            if entry[2]:
-                found.append(entry[2])
+        stamps = {file.name: [file.stat().st_mtime_ns, file.stat().st_size] for file in files if file.name.endswith(".md")}
+    changed = [item for item in stamps.items() if (known.get(item[0]) or [])[:2] != item[1]]
+    fresh = dict(zip((name for name, _ in changed), read_many(changed, read)))
+    for name, stamp in stamps.items():
+        entry = fresh[name] if name in fresh else known[name]
+        if not entry:
+            continue
+        if time.time_ns() - stamp[0] > FRESH_NS:  # recém-gravado pode mudar sem mudar a data
+            current[name] = entry
+        if entry[2]:
+            found.append(entry[2])
     if current != known:
         try:
             atomic_write(path, json.dumps(dict(versao=VERSION, cards=current), ensure_ascii=False))

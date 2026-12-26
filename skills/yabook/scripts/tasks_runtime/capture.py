@@ -530,12 +530,13 @@ def prompt_focus(store, text):
     return identifier, False
 
 
-def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript="", own=None):
+def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript="", own=None, wait=None):
+    """`wait`: como em `session_start`; nada é gravado quando a espera acaba."""
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
     when = when or datetime.datetime.now().astimezone()
-    with store.lock():
+    with store.lock(wait):
         reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, text if own is None else own)
         if notice := _subject_notice(store, session, text if own is None else own):
             reply = "\n".join(filter(None, (reply, notice)))

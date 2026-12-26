@@ -620,17 +620,18 @@ def once(state, name):
 
 
 def autosave(cfg, event):
-    """Gravação automática (#968), se a pessoa ligou: inicia a passada em segundo plano e devolve o aviso da anterior."""
+    """Gravação automática (#968), se a pessoa ligou: inicia a passada em segundo plano e devolve a linha sobre a anterior
+    e o aviso a descartar depois da entrega."""
     options = cfg.get("gravacao")
     if not isinstance(options, dict) or options.get("ligada") is not True or event.get("source") == "compact":
-        return None
+        return None, None
     try:
-        from memory_runtime.autosave import schedule, take_notice
-        notice = take_notice(cfg)
+        from memory_runtime.autosave import read_notice, schedule
+        found = read_notice(cfg)
         schedule(cfg, config_path(), event.get("session_id"))
-        return notice
+        return found
     except Exception:  # a gravação nunca impede a conversa
-        return None
+        return None, None
 
 
 def apply_learning_queue(apart=False):
@@ -1560,11 +1561,15 @@ def session_of(event, path, root):
                         urgent=name in ("SessionStart", "UserPromptSubmit"))
 
 
-# Abertura com prazo (#998): o aplicativo cancela o hook que passa do limite e descarta o texto, regras incluídas.
-# A parte lenta roda numa thread; no prazo, sai o que estiver pronto e o próximo pedido entrega o resto.
+# Abertura e pedido com prazo (#998): o aplicativo cancela o hook que passa do limite e descarta o texto, regras incluídas.
+# O trabalho roda numa thread que põe cada parte pronta em `ready`; no prazo, sai o que houver e o próximo pedido
+# entrega o resto. Quem espera marca `fim` antes de tirar o retrato, e a thread só consome um aviso ou dá uma pista
+# por entregue depois de pôr o texto em `ready` e sem `fim`: nada consta como entregue sem ter saído.
 OPENING_LIMIT = 9.0  # segundos desde o início do processo; o plugin já instalado é cancelado em 15 s
-TASKS_WAIT = 3.0  # espera da abertura pela trava dos cards
+PROMPT_TIME = 11.0  # o mesmo para o pedido, também cancelado em 15 s
+TASKS_WAIT = 3.0  # espera pela trava dos cards
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
+LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
 OPENING_PARTS = ("regras", "direto", "inicio", "tarefas", "avisos", "memoria")
 OPENING_THREAD = "yabook-abertura"
 
@@ -1579,6 +1584,15 @@ def forget_delivered(state):
         state.pop(name, None)
 
 
+def discard(module, function, *args):
+    """Consome um aviso já posto em `ready`. Falha: ele aparece de novo na próxima abertura."""
+    try:
+        import importlib
+        getattr(importlib.import_module(module), function)(*args)
+    except Exception:
+        pass
+
+
 def opening(event, state, session, root, ready, done=(), apart=False):
     """Preenche em `ready` cada parte da abertura assim que fica pronta, menos as de `done`, já entregues.
 
@@ -1587,10 +1601,13 @@ def opening(event, state, session, root, ready, done=(), apart=False):
     ready.setdefault("regras", opening_rules(cfg))
     if "inicio" not in done:
         sync_notice = tasks_capture("sync_notice")
-        if saved := autosave(cfg, event):
+        saved, notice = autosave(cfg, event)
+        if saved:
             sync_notice = "\n".join(filter(None, (sync_notice, saved)))
         ready["pessoa"] = sync_notice
         ready["inicio"] = "\n" + sync_notice if sync_notice else ""
+        if notice and "fim" not in ready:
+            discard("memory_runtime.autosave", "discard_notice", cfg, notice)
     if "tarefas" not in done:
         tasks_text = tasks_capture("session_start", session.path.stem, source, TASKS_WAIT)
         if tasks_text is not None:
@@ -1604,9 +1621,9 @@ def opening(event, state, session, root, ready, done=(), apart=False):
     if "avisos" not in done:
         apply_learning_queue(apart)
         published, warning = publish_automatic(cfg), sandbox_warning(cfg)
-        try:  # por último: a leitura consome os avisos, que não podem se perder se o prazo acabar
+        try:
             from memory_runtime.queue import pending_notices
-            notices = pending_notices(root) if cfg.get("memory_root") else []
+            notices = pending_notices(root, consume=False) if cfg.get("memory_root") else []
         except Exception:
             notices = []
         text = ""
@@ -1619,6 +1636,8 @@ def opening(event, state, session, root, ready, done=(), apart=False):
         if published in ("pending_push", "pending_commit", "failed", "conflict"):
             text += "\nPublicação automática de memória pendente (" + published + "); a memória local está atualizada."
         ready["avisos"] = text
+        if cfg.get("memory_root") and "fim" not in ready:
+            discard("memory_runtime.queue", "discard_notices", notices)
     if "memoria" in done:
         return
     if cfg.get("memory_root"):
@@ -1678,8 +1697,9 @@ def opening_output(ready, cfg):
     return dict(output, systemMessage=ready["pessoa"]) if ready.get("pessoa") else output
 
 
-def within(deadline, work):
-    """Roda `work` até o prazo e devolve se terminou. A thread que sobra morre com o processo (`leave`)."""
+def within(deadline, work, ready, least=0.0):
+    """Roda `work` até o prazo, com ao menos `least` segundos, e devolve o retrato do que ficou pronto.
+    A thread que sobra morre com o processo (`leave`)."""
     failure = []
 
     def guarded():
@@ -1687,17 +1707,15 @@ def within(deadline, work):
             work()
         except Exception as error:
             failure.append(error)
-    left = deadline - time.monotonic()
-    if left <= 0:
-        return False
-    thread = threading.Thread(target=guarded, name=OPENING_THREAD, daemon=True)
-    thread.start()
-    thread.join(left)
-    if thread.is_alive():
-        return False
+    left = max(least, deadline - time.monotonic())
+    if left > 0:
+        thread = threading.Thread(target=guarded, name=OPENING_THREAD, daemon=True)
+        thread.start()
+        thread.join(left)
+    ready["fim"] = True
     if failure:
         raise failure[0]
-    return True
+    return dict(ready)
 
 
 def leave():
@@ -1730,14 +1748,14 @@ def opening_mark(event):
     return state_path(event).with_suffix(".abertura")
 
 
-def write_mark(path, source, delivered):
-    """`delivered` com todas as partes conclui a abertura."""
+def write_mark(path, source, delivered, clean=False):
+    """`delivered` com todas as partes conclui a abertura; `clean`: falta limpar do estado o que a compactação descartou."""
     try:
         if set(OPENING_PARTS) <= set(delivered):
             path.unlink(missing_ok=True)
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(dict(fonte=source, entregue=list(delivered))), encoding="utf-8")
+            path.write_text(json.dumps(dict(fonte=source, entregue=list(delivered), limpar=clean)), encoding="utf-8")
     except OSError:
         pass
 
@@ -1750,50 +1768,89 @@ def pending_opening(event):
     path = opening_mark(event)
     try:
         found = json.loads(path.read_text(encoding="utf-8"))
-        return dict(fonte=str(found["fonte"]), entregue=[name for name in found["entregue"] if name in OPENING_PARTS])
+        return dict(fonte=str(found["fonte"]), entregue=[name for name in found["entregue"] if name in OPENING_PARTS],
+                    limpar=bool(found.get("limpar")))
     except FileNotFoundError:
-        return None if state_path(event).exists() else dict(fonte="startup", entregue=[])
+        return None if state_path(event).exists() else dict(fonte="startup", entregue=[], limpar=False)
     except (OSError, ValueError, KeyError, TypeError):  # marca cortada: nada consta como entregue
-        return dict(fonte="startup", entregue=[])
+        return dict(fonte="startup", entregue=[], limpar=True)
 
 
 def open_conversation(event, deadline):
-    """SessionStart com prazo: devolve a saída e as partes entregues."""
-    source, path, cfg = event.get("source", "startup"), opening_mark(event), config()
-    if not by_subagent(event):
-        if path.exists():
-            event = dict(event, abertura_entregue=pending_opening(event)["entregue"])
-        write_mark(path, source, ())
-    ready, outputs = dict(regras=opening_rules(cfg)), []
-    if within(deadline, lambda: outputs.append(run(event, ready))):
-        return outputs[0], [name for name in OPENING_PARTS if name in ready]
-    found = dict(ready)  # a thread pode seguir preenchendo `ready`: vale o retrato de agora
+    """SessionStart com prazo: devolve a saída e o que fazer depois de entregá-la."""
+    source, path, cfg, own = event.get("source", "startup"), opening_mark(event), config(), not by_subagent(event)
+    before = pending_opening(event) if own and path.exists() else None
+    clean = source == "compact" or bool(before and before["limpar"])
+    event = dict(event, limpar=clean, **(dict(abertura_entregue=before["entregue"]) if before else {}))
+    if own:
+        write_mark(path, source, (), clean)
+    ready = dict(regras=opening_rules(cfg))
+    found = within(deadline, lambda: ready.update(resposta=run(event, ready)), ready)
     SESSION["id"] = session_key(path)
-    return opening_output(found, cfg), [name for name in OPENING_PARTS if name in found]
+    output = found["resposta"] if "resposta" in found else opening_output(found, cfg)
+    delivered = [name for name in OPENING_PARTS if name in found]
+    return output, [lambda: write_mark(path, source, delivered, clean and not found.get("limpo"))] if own else []
 
 
-def complete_opening(event, pending, output, deadline):
-    """Junta à resposta do pedido o que faltou da abertura; devolve a saída e as partes já entregues."""
-    source, done, cfg = pending["fonte"], pending["entregue"], config()
-    ready, details = dict(regras=opening_rules(cfg)), {}
+def answer_prompt(event, deadline):
+    """UserPromptSubmit com prazo, com o que faltou da abertura; devolve a saída e o que fazer depois de entregá-la.
+
+    A abertura vem depois do pedido, na mesma thread. As regras não dependem dela: saem mesmo que tudo trave."""
+    path, cfg, details = opening_mark(event), config(), {}
+    pending = None if by_subagent(event) else pending_opening(event)
+    ready, clean = dict(regras=opening_rules(cfg)) if pending else {}, bool(pending and pending["limpar"])
+    SESSION["id"] = session_key(path)
 
     def work():
-        root = project(event.get("cwd", os.getcwd()))
-        session = session_of(event, state_path(event), root)
-        state = session.load()
-        state["startup_seen"] = True
-        if "direto" not in done:  # com a escolha já gravada, só faltam as regras dela
-            chosen = "compact" if source in ("startup", "clear") and "direto" in state else source
-            ready["direto"] = direto("session_start", state, chosen, event.get("cwd", os.getcwd()))
-        session.save(state)
-        opening(dict(event, source=source), state, session, root, ready, done, apart=True)
+        ready["resposta"] = run(dict(event, limpar=clean), ready)
+        if pending:
+            finish_opening(event, pending, ready)
     try:
-        within(deadline, work)
-    except Exception as error:  # o pedido segue com o que ficou pronto
-        details["error"] = type(error).__name__ + ": " + str(error)[:160]
-    found = {name: text for name, text in dict(ready).items() if name not in done}
+        found = within(deadline, work, ready, least=1.0)
+    except Exception as error:
+        if not pending:
+            raise
+        found, details = dict(ready), dict(error=type(error).__name__ + ": " + str(error)[:160])
+    output = found.get("resposta")
+    if output is None:
+        output = context("UserPromptSubmit", "\n".join(filter(None, (found.get("pedido"), LATE_PROMPT))), result="prazo")
+    after, extra = [], late_file(path).read_text(encoding="utf-8") if late_file(path).exists() else ""
+    if extra:
+        output = with_text(output, extra)
+        after.append(lambda: late_file(path).unlink(missing_ok=True))
+    if pending:
+        output, delivered = add_opening(output, pending, found, cfg, details)
+        after.append(lambda: write_mark(path, pending["fonte"], delivered, clean and not found.get("limpo")))
+    if cfg.get("tasks") and not found.get("registrado"):
+        after.append(lambda: register_later(event, found.get("registro")))
+    return output, after
+
+
+def with_text(output, text):
+    """A saída do pedido com `text` antes do que ela já traz."""
     hook_output = dict(output.get("hookSpecificOutput") or {"hookEventName": "UserPromptSubmit"})
-    base = hook_output.get("additionalContext", "")
+    hook_output["additionalContext"] = "\n".join(filter(None, (text, hook_output.get("additionalContext"))))
+    return dict(output, hookSpecificOutput=hook_output)
+
+
+def finish_opening(event, pending, ready):
+    source, done, cwd = pending["fonte"], pending["entregue"], event.get("cwd", os.getcwd())
+    root = project(cwd)
+    session = session_of(event, state_path(event), root)
+    state = session.load()
+    state["startup_seen"] = True
+    if "direto" not in done:  # com a escolha já gravada, só faltam as regras dela
+        chosen = "compact" if source in ("startup", "clear") and "direto" in state else source
+        ready["direto"] = direto("session_start", state, chosen, cwd)
+    session.save(state)
+    opening(dict(event, source=source, abertura_entregue=done), state, session, root, ready, done, apart=True)
+
+
+def add_opening(output, pending, found, cfg, details):
+    """Junta à saída do pedido as partes prontas que ainda não foram entregues e as devolve com as anteriores."""
+    done = pending["entregue"]
+    found = {name: text for name, text in found.items() if name not in done}
+    base = (output.get("hookSpecificOutput") or {}).get("additionalContext", "")
     for name in ("memoria", "tarefas"):  # o que não couber junto deste pedido fica para o seguinte
         if len(opening_text(found)) + len(base) > PROMPT_LIMIT:
             found.pop(name, None)
@@ -1803,42 +1860,56 @@ def complete_opening(event, pending, output, deadline):
         found["falta"] = missing_notice(missing, cfg)
     text = opening_text(found).strip("\n")
     record_stats("Abertura", len(text), result="incompleta" if missing else "completada", faltou=missing,
-                 causa="prazo" if "regras" in done else "cancelada", origem=source, sessao=SESSION["id"],
+                 causa="prazo" if "regras" in done else "cancelada", origem=pending["fonte"], sessao=SESSION["id"],
                  tokens_total=tokens_of(len(text)), **details)
     if text:
-        hook_output["additionalContext"] = "\n".join(filter(None, (text, base)))
-        output = dict(output, hookSpecificOutput=hook_output)
+        output = with_text(output, text)
     if found.get("pessoa") and "inicio" not in done:
         output = dict(output, systemMessage=found["pessoa"])
     return output, delivered
 
 
-def forget_before_prompt(event):
-    """Compactação cancelada antes de limpar o estado: a busca deste pedido não pode contar com o que saiu do contexto."""
-    session = session_of(event, state_path(event), project(event.get("cwd", os.getcwd())))
-    state = session.load()
-    forget_delivered(state)
-    session.save(state)
+def tasks_record(event, prompt):
+    """O que o Tasks registra de um pedido; `prompt` já tem o `go` trocado pela etapa."""
+    return [event.get("prompt", ""), host(event), event.get("session_id", ""), event.get("transcript_path", ""),
+            friction.own_text(own_prompt(prompt))]
+
+
+def late_file(mark):
+    return mark.with_suffix(".atrasado")
+
+
+def register_later(event, record):
+    """Cards em uso ou prazo esgotado: o registro do pedido no Tasks vai para um processo que espera a trava."""
+    prompt = own_prompt(event.get("prompt"))
+    if not record and not prompt:  # aviso automático não abre turno
+        return
+    path = state_path(event).with_suffix(".%d.pedido" % os.getpid())
+    write_json(path, dict(quando=time.time(), registro=record or tasks_record(dict(event, prompt=prompt), prompt)))
+    run_apart([sys.executable, Path(__file__).resolve(), "--tasks-prompt", path], 0)
+
+
+def tasks_prompt(path):
+    """Faz o registro de `register_later`; o texto que sairia no pedido vai no próximo."""
+    import datetime
+    data, path = read_json(path), Path(path)
+    session = path.name.split(".")[0]
+    text = tasks_capture("prompt", session, datetime.datetime.fromtimestamp(data["quando"]).astimezone(), *data["registro"])
+    if text:
+        with late_file(path.with_name(session + ".json")).open("a", encoding="utf-8") as stream:
+            stream.write(text + "\n")
+    path.unlink(missing_ok=True)
 
 
 def respond(event, age):
-    """Saída do evento e, na abertura ou no pedido que a completa, (marca, origem, partes entregues) a gravar."""
+    """Saída do evento e o que fazer depois de entregá-la."""
     name = event.get("hook_event_name")
     if name not in ("SessionStart", "UserPromptSubmit"):
-        return run(event), None
-    deadline = time.monotonic() + OPENING_LIMIT - (age() if age else 0)
+        return run(event), []
+    left = -age() if age else 0
     if name == "SessionStart":
-        output, delivered = open_conversation(event, deadline)
-        return output, None if by_subagent(event) else (opening_mark(event), event.get("source", "startup"), delivered)
-    pending = None if by_subagent(event) else pending_opening(event)
-    if not pending:
-        return run(event), None
-    SESSION["id"] = session_key(state_path(event))
-    if pending["fonte"] == "compact" and "regras" not in pending["entregue"]:
-        forget_before_prompt(event)
-    # O pedido vem primeiro e sozinho: depois do prazo, nada mais pode depender da thread que sobrou.
-    output, delivered = complete_opening(event, pending, run(event), deadline)
-    return output, (opening_mark(event), pending["fonte"], delivered)
+        return open_conversation(event, time.monotonic() + OPENING_LIMIT + left)
+    return answer_prompt(event, time.monotonic() + PROMPT_TIME + left)
 
 
 def session_key(path):
@@ -1846,7 +1917,8 @@ def session_key(path):
 
 
 def run(event, ready=None):
-    """ready: partes da abertura que quem chamou acompanha, porque pode sair antes do fim."""
+    """ready: partes prontas que quem chamou acompanha, porque pode sair antes do fim."""
+    apart, ready = ready is not None, {} if ready is None else ready
     event_name = event["hook_event_name"]
     if event_name == "StopFailure":  # resposta recusada pelo limite não passa pelo Stop
         return account_usage(event, limited=True)
@@ -1857,6 +1929,7 @@ def run(event, ready=None):
         if not prompt and (event.get("prompt") or "").strip():
             # Aviso automático não abre turno: sem busca, título, atrito nem rodada do diff (#841).
             record_stats(event_name, 0, result="aviso_automatico")
+            ready["registrado"] = True
             return {}
         event = dict(event, prompt=prompt)
     cwd = event.get("cwd", os.getcwd())
@@ -1865,15 +1938,14 @@ def run(event, ready=None):
     SESSION["id"] = session_key(path)
     session = session_of(event, path, root)
     state = session.load()
+    if event.get("limpar", event_name == "SessionStart" and event.get("source") == "compact"):
+        forget_delivered(state)
     if event_name == "SessionStart":
         if event.get("source") in ("startup", "clear"):
             state = {"project": root}
-        if event.get("source") == "compact":
-            forget_delivered(state)
         state["startup_seen"] = True
-        apart, ready = ready is not None, {} if ready is None else ready
         ready["direto"] = direto("session_start", state, event.get("source", "startup"), cwd)
-        session.save(state)
+        ready["limpo"] = session.save(state)
         opening(event, state, session, root, ready, apart=apart)
         return opening_output(ready, config())
     if event_name == "UserPromptSubmit":
@@ -1901,12 +1973,22 @@ def run(event, ready=None):
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
-        lines = [] if session.save(state) else ["Estado da sessão YABook inacessível: o registro deste pedido não foi gravado."]
+        ready["pedido"] = go_notice  # antes de gravar: a etapa sai do estado junto com o aviso
+        ready["limpo"] = session.save(state)
+        lines = [] if ready["limpo"] else ["Estado da sessão YABook inacessível: o registro deste pedido não foi gravado."]
         if go_notice:
             lines.append(go_notice)
         cfg = config()
         details = dict(result="sem_busca")
         rules_len = len("\n".join(lines))
+        # O Tasks vem antes da busca, que é a parte lenta: o registro do pedido não depende dela.
+        ready["registro"] = tasks_record(event, prompt)
+        tasks_text = tasks_capture("prompt", path.stem, None, *ready["registro"], TASKS_WAIT)
+        ready["registrado"] = tasks_text is not None
+
+        def so_far():
+            return "\n".join(lines + [tasks_text] if tasks_text else lines)
+        ready["pedido"] = so_far()
         if cfg.get("memory_root") and search_memory:
             try:
                 from memory_runtime.retrieval import CLUE_MIN, delivered_levels, retrieve
@@ -1953,20 +2035,18 @@ def run(event, ready=None):
                     # Busca textual não entende sinônimos; o agente reformula e ensina a frase à memória.
                     lines.append("Pistas fracas: antes de investigar do zero, tente retrieve com termos técnicos e sinônimos"
                                  " (tabelas, telas, fontes). Se achar o registro certo, use learn-triggers com a frase da pessoa.")
-                session.save(state)
+                ready["pedido"] = so_far()
+                if "fim" not in ready:
+                    session.save(state)
             except Exception as error:  # Leitura de memória degrada sem bloquear o prompt.
                 # O tipo e a mensagem do erro ficam no log local para diagnóstico.
                 details = dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
                 lines.append("Busca de memória indisponível; use fontes atuais do projeto.")
         memory_len = len("\n".join(lines)) - rules_len
-        tasks_text = tasks_capture("prompt", path.stem, None, event.get("prompt", ""),
-                                   host(event), event.get("session_id", ""), event.get("transcript_path", ""),
-                                   friction.own_text(own_prompt(prompt)))
-        if tasks_text:
-            lines.append(tasks_text)
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
-        result = context(event_name, "\n".join(lines), parts=parts, **details)
-        apply_chat_title(event, path.stem, result)
+        result = context(event_name, so_far(), parts=parts, **details)
+        if ready["registrado"]:  # sem a trava dos cards o título também esperaria
+            apply_chat_title(event, path.stem, result)
         return result
     if event_name == "PreToolUse":
         state["pretool_seen"] = True
@@ -2074,6 +2154,7 @@ def options(argv):
     parser.add_argument("--tasks-reconcile-merges", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tasks-moves-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tasks-pr-opened", help=argparse.SUPPRESS)
+    parser.add_argument("--tasks-prompt", help=argparse.SUPPRESS)
     parser.add_argument("--apply-learning-queue", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
@@ -2090,6 +2171,9 @@ def main(argv=None, stream=None, age=None):
             if args.apply_learning_queue:
                 apply_learning_queue()
                 return 0
+            if args.tasks_prompt:
+                tasks_prompt(args.tasks_prompt)
+                return 0
             if args.tasks_pr_opened:
                 tasks_pr_opened(args.tasks_pr_opened)
                 return 0
@@ -2102,12 +2186,12 @@ def main(argv=None, stream=None, age=None):
                 return 0
         event = normalize_event(json.load(stream or sys.stdin), protocol)
         started = time.monotonic()
-        output, mark = respond(event, age)
+        output, after = respond(event, age)
         record_stats("Latencia", 0, evento=event.get("hook_event_name"),
                      ms=round((time.monotonic() - started) * 1000, 1))
         print(json.dumps(event_response(output, protocol), ensure_ascii=False), flush=True)
-        if mark:  # só depois de entregar: cancelado antes disto, o próximo pedido repete
-            write_mark(*mark)
+        for action in after:  # só depois de entregar: cancelado antes disto, o próximo pedido repete
+            action()
         leave()
         return 0
     except Exception as exc:

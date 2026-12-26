@@ -12,6 +12,7 @@ import json
 import re
 from pathlib import Path
 
+from background import read_many
 from . import tree
 from .store import atomic_write
 
@@ -45,12 +46,13 @@ def _files(store):
 
 
 def all_agents(store):
-    found = []
-    for path in _files(store):
+    def read(path):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            continue
+            return None
+    found, paths = [], list(_files(store))
+    for path, data in zip(paths, read_many(paths, read)):
         if isinstance(data, dict) and isinstance(data.get("numero"), int):
             data["_arquivo"] = path.name
             found.append(data)

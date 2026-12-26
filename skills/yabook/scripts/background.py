@@ -1,4 +1,4 @@
-"""Processo em segundo plano que sobrevive ao encerramento do hook que o iniciou."""
+"""Trabalho fora da linha principal do hook: processo que sobrevive a ele e leitura de muitos arquivos."""
 import os
 import subprocess
 import sys
@@ -7,6 +7,15 @@ import sys
 # processo pai: um intermediário que já terminou tira o trabalho dela, o que flags sozinhas não fazem.
 _RELAY = ("import subprocess,sys;n=subprocess.DEVNULL;"
           "subprocess.Popen(sys.argv[1:],stdin=n,stdout=n,stderr=n,creationflags=%d)")
+
+
+def read_many(paths, read):
+    """`read` de cada arquivo, na ordem. Muitos são lidos juntos: a primeira abertura de cada um espera o antivírus."""
+    if len(paths) < 32:
+        return map(read, paths)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:
+        return iter(list(pool.map(read, paths)))
 
 
 def run_apart(command, timeout=None):

@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import yabook_hook as hook
-from background import run_apart
+from background import read_many, run_apart
 from memory_runtime.core import Vault
 from tasks_runtime import capture
 from tasks_runtime.store import TaskStore, scaffold
@@ -49,7 +50,8 @@ class AberturaTest(unittest.TestCase):
         hook.write_json(hook.config_path(), dict(memory_root=str(self.home / "memoria"),
                                                  tasks=dict(root=str(self.store.root), machine="casa")))
         background = patch.object(hook, "spawn_background"); background.start(); self.addCleanup(background.stop)
-        limit = patch.object(hook, "OPENING_LIMIT", 60.0); limit.start(); self.addCleanup(limit.stop)
+        for name in ("OPENING_LIMIT", "PROMPT_TIME"):
+            limit = patch.object(hook, name, 60.0); limit.start(); self.addCleanup(limit.stop)
 
     def event(self, name, session="s1", **fields):
         return dict(session_id=session, cwd=str(self.repo), hook_event_name=name, **fields)
@@ -108,14 +110,133 @@ class AberturaTest(unittest.TestCase):
         with patch.object(hook, "run", side_effect=AssertionError("começou sem tempo")):
             text = self.text(self.start(), age=lambda: 100)
         self.assert_parts(text, RULES)
-        self.assert_parts(self.text(self.prompt(), age=lambda: 100))  # ainda sem tempo: não repete as regras
-        self.assertEqual(self.stats("Abertura")[0]["result"], "incompleta")
         self.assert_parts(self.text(self.prompt()), TASKS, MEMORY)
         age = subprocess.run([sys.executable, "-c", "import time, yabook_hook as h; time.sleep(.2); print(h.process_age())"],
                              cwd=str(SCRIPTS), capture_output=True, text=True, check=True).stdout
         if os.name == "nt" or Path("/proc/self/stat").exists():
             self.assertGreater(float(age), 0.1)
         self.assertLess(float(age), 60)
+
+    def cards_in_use(self):
+        """Outro processo segura a trava dos cards até o fim do bloco."""
+        @contextlib.contextmanager
+        def held():
+            code = ("import sys; from tasks_runtime.store import data_lock\n"
+                    "with data_lock(sys.argv[1]): print('pronto', flush=True); sys.stdin.read()")
+            holder = subprocess.Popen([sys.executable, "-c", code, str(self.store.root)], cwd=str(SCRIPTS),
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "pronto")
+                yield
+            finally:
+                holder.communicate("")
+        return held()
+
+    def wait_for(self, condition):
+        limit = time.monotonic() + 20
+        while not condition() and time.monotonic() < limit:
+            time.sleep(0.05)
+        self.assertTrue(condition())
+
+    def test_prompt_that_hangs_still_delivers_the_rules_and_leaves(self):
+        code = STUCK.replace("capture.session_start = stuck\nhook.OPENING_LIMIT", "capture.prompt = stuck\nhook.PROMPT_TIME")
+        for session, expected in (("s1", [RULES]), ("s2", [])):
+            if not expected:  # abertura já completa: o prazo vale do mesmo jeito
+                hook.write_json(hook.state_path(self.event("Stop", session)), dict(project="outro"))
+            result = subprocess.run([sys.executable, "-c", code], input=json.dumps(self.prompt(session=session)),
+                                    cwd=str(SCRIPTS), capture_output=True, text=True, encoding="utf-8", timeout=45)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            text = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assert_parts(text, *expected)
+            self.assertIn(hook.LATE_PROMPT, text)
+        # O registro no Tasks foi feito fora do hook, assim que a trava soltou.
+        self.wait_for(lambda: len(list((self.store.root / "local").rglob(
+            hook.state_path(self.event("Stop")).stem + "*"))) > 0 and not list((self.home / "sessions").glob("*.pedido")))
+
+    def test_prompt_with_the_cards_in_use_is_registered_later_and_its_text_comes_next(self):
+        self.main(self.start())
+        with patch.object(hook, "TASKS_WAIT", 0.2), patch.object(hook, "run_apart") as apart, self.cards_in_use():
+            self.main(self.prompt())
+        (command, wait), _ = apart.call_args
+        self.assertEqual((command[-2], wait), ("--tasks-prompt", 0))
+        stem = hook.state_path(self.event("Stop")).stem
+        turn = capture._turn_file(self.store, stem)
+        self.assertFalse(turn.exists())
+        with patch.object(capture, "_subject_notice", return_value="AVISO ATRASADO"):
+            hook.main(["--tasks-prompt", str(command[-1])])
+        self.assertTrue(turn.exists())
+        self.assertFalse(command[-1].exists())
+        self.assertIn("AVISO ATRASADO", self.text(self.prompt()))
+        self.assertNotIn("AVISO ATRASADO", self.text(self.prompt()))
+
+    def test_late_compaction_cleans_the_state_once_before_the_search(self):
+        self.main(self.start())
+        path = hook.state_path(self.event("Stop"))
+        hook.write_json(path, dict(hook.read_json(path), delivered={"kn-velho": ["knowledge"]}, avisos_dados=["titulos"]))
+        self.main(self.start("compact"), age=lambda: 100)
+        self.assertIn("kn-velho", hook.read_json(path)["delivered"])  # o prazo acabou antes da limpeza
+        seen = []
+        real = hook.tasks_capture
+
+        def look(name, *args):
+            if name == "prompt":
+                seen.append(sorted(hook.read_json(path).get("delivered", {})) + hook.read_json(path).get("avisos_dados", []))
+            return None if name == "session_start" else real(name, *args)
+        with patch.object(hook, "tasks_capture", side_effect=look):
+            self.main(self.prompt())
+            hook.write_json(path, dict(hook.read_json(path), delivered={"kn-novo": ["knowledge"]}))
+            self.main(self.prompt())  # ainda pendente: o que já foi limpo não é limpo de novo
+        self.assertEqual(seen, [[], ["kn-novo"]])
+
+    def test_memory_that_did_not_fit_after_a_resume_is_not_taken_as_delivered(self):
+        full = self.text(self.start())
+        transcript = self.home / "conversa.jsonl"
+        transcript.write_text(json.dumps(dict(attachment=dict(
+            type="hook_additional_context", hookEvent="SessionStart", content=[full])), ensure_ascii=False) + "\n", encoding="utf-8")
+        self.main(self.start("resume", transcript_path=str(transcript)), age=lambda: 100)
+        path = hook.state_path(self.event("Stop"))
+        state = hook.read_json(path)
+        hook.write_json(path, dict(state, abertura=dict(state["abertura"], memoria="de antes")))  # a memória mudou
+        with patch.object(hook, "run", return_value=dict(hookSpecificOutput=dict(additionalContext="p" * 9700))):
+            self.assert_parts(self.text(self.prompt(transcript_path=str(transcript))))
+        self.assert_parts(self.text(self.prompt(transcript_path=str(transcript))), TASKS, MEMORY)
+
+    def test_notice_is_not_consumed_after_the_time_is_up(self):
+        queue = self.home / "queue"; queue.mkdir(mode=0o700)
+        log = queue / "results.jsonl"
+        state = self.home / "memoria/.yabook-local/gravacao.json"
+        cfg = dict(hook.config(), gravacao=dict(ligada=True))
+        hook.write_json(hook.config_path(), cfg)
+        for ended in (True, False):
+            log.write_text(json.dumps(dict(status="failed", workspace=None, topic="AVISO-X", error="e")) + "\n", encoding="utf-8")
+            hook.write_json(state, dict(aviso=dict(motivo="AVISO-Y")))
+            ready = dict(fim=True) if ended else {}
+            with patch("memory_runtime.autosave.schedule"):
+                hook.run(self.start(), ready)
+            self.assertIn("AVISO-X", ready["avisos"])
+            self.assertIn("AVISO-Y", ready["inicio"])
+            self.assertEqual((log.exists(), hook.read_json(state)["aviso"] is not None), (ended, ended))
+
+    def test_clue_is_not_marked_as_delivered_after_the_time_is_up(self):
+        self.main(self.start())
+        found = dict(knowledge=[dict(id="kn-x", content="x")], topics=[], already_delivered=0, strength=9)
+        for ended in (True, False):
+            with patch("memory_runtime.retrieval.retrieve", side_effect=lambda *a, **k: dict(found)), \
+                    patch("memory_runtime.retrieval.delivered_levels", return_value={"kn-x": ["knowledge"]}), \
+                    patch("memory_runtime.views.clue_text", return_value="pista"), patch.object(hook, "task_clue"):
+                hook.run(self.event("UserPromptSubmit", prompt="ajustar relatório de comissão"), dict(fim=True) if ended else {})
+            delivered = hook.read_json(hook.state_path(self.event("Stop"))).get("delivered", {})
+            self.assertEqual("kn-x" in delivered, not ended)
+
+    def test_many_files_are_read_together_in_the_same_order(self):
+        threads = set()
+
+        def read(value):
+            threads.add(threading.get_ident())
+            time.sleep(0.002)
+            return value * 2
+        self.assertEqual(list(read_many(range(100), read)), [value * 2 for value in range(100)])
+        self.assertGreater(len(threads), 1)
 
     def test_canceled_opening_is_completed_with_or_without_the_mark(self):
         self.assert_parts(self.text(self.prompt()), RULES, TASKS, MEMORY)  # cancelada antes de gravar qualquer coisa
@@ -141,7 +262,7 @@ class AberturaTest(unittest.TestCase):
         self.main(self.start())
         path = hook.state_path(self.event("Stop"))
         hook.write_json(path, dict(hook.read_json(path), delivered={"kn-velho": ["knowledge"]}))
-        hook.write_mark(self.mark(), "compact", ())
+        hook.write_mark(self.mark(), "compact", (), True)
         self.assert_parts(self.text(self.prompt()), RULES, TASKS, MEMORY)
         self.assertNotIn("kn-velho", hook.read_json(path).get("delivered", {}))
         self.assertEqual(self.stats("Abertura")[0]["origem"], "compact")
@@ -169,17 +290,10 @@ class AberturaTest(unittest.TestCase):
     def test_busy_cards_do_not_hold_the_opening(self):
         cfg = hook.config()
         with patch.object(hook, "TASKS_WAIT", 0.2):
-            holder = subprocess.Popen([sys.executable, "-c", "import sys; from tasks_runtime.store import data_lock\n"
-                                       "with data_lock(sys.argv[1]): print('pronto', flush=True); sys.stdin.read()",
-                                       str(self.store.root)], cwd=str(SCRIPTS), stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, text=True)
-            try:
-                self.assertEqual(holder.stdout.readline().strip(), "pronto")
+            with self.cards_in_use():
                 with self.assertRaises(BlockingIOError):
                     capture.session_start(cfg, "s1", wait=0.1)
                 text = self.text(self.start())
-            finally:
-                holder.communicate("")
         self.assert_parts(text, RULES, MEMORY)
         self.assertIn("Tasks vem no próximo pedido", text)
         self.assert_parts(self.text(self.prompt()), TASKS)
