@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_docs
@@ -168,6 +169,160 @@ class DocsTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(yabook_docs.main(["ligar", "--pasta", str(self.root)]), 1)
         self.assertEqual(hook.read_text(encoding="utf-8"), "#!/bin/sh\nexit 0\n")
+
+    # Na dúvida, o link fica como está e aparece para a pessoa
+    def details(self, result):
+        return [(item["pagina"], item["link"], item["detalhe"]) for item in result["para_ver"]]
+
+    def correct_after(self, *edits, staged=False):
+        """Corrige com outro chat gravando depois da leitura e antes da gravação."""
+        docs = yabook_docs.Docs(self.root, staged)
+        docs.check_links()
+        original = docs.check_index
+
+        def other_chat():
+            for name, text in edits:
+                self.write(name, text)
+            return original()
+        with patch.object(docs, "check_index", side_effect=other_chat):
+            return docs.correct()
+
+    def test_o_que_outro_chat_escreveu_no_meio_continua_na_pagina(self):
+        self.move("docs/plano.md", "docs/novo.md")
+        self.write("docs/solta.md", "# Solta\n")
+        done = self.correct_after(("tasks/README.md", "# Tasks\n\nFrase nova.\n\nVer o [plano](../docs/plano.md).\n"),
+                                  ("docs/README.md", PAGES["docs/README.md"] + "\nOutra frase.\n"))
+        self.assertEqual(self.read("tasks/README.md"), "# Tasks\n\nFrase nova.\n\nVer o [plano](../docs/novo.md).\n")
+        self.assertEqual(self.read("docs/README.md"), "# Docs\n\n- [Plano](novo.md#a-ordem)\n\nOutra frase.\n\n"
+                                                      "## Outras páginas\n\n- [Solta](solta.md)\n")
+        self.assertEqual((len(done["links"]), len(done["indice"]), done["adiados"]), (2, 1, []))
+
+    def test_troca_que_nao_cabe_no_texto_novo_nao_e_gravada(self):
+        self.move("docs/plano.md", "docs/novo.md")
+        changed = "# Tasks\n\nVer o [plano](../docs/plano.md) e, de novo, o [plano](../docs/plano.md).\n"
+        done = self.correct_after(("tasks/README.md", changed))
+        self.assertEqual(self.read("tasks/README.md"), changed)
+        self.assertEqual((done["adiados"], done["arquivos"]), (["tasks/README.md"], ["docs/README.md"]))
+        self.assertNotIn("tasks/README.md", [item["pagina"] for item in done["links"]])
+
+    def test_no_commit_o_que_outro_chat_escreveu_no_meio_fica_fora(self):
+        self.git("mv", "docs/plano.md", "docs/novo.md")
+        text = PAGES["tasks/README.md"] + "\nFrase nova.\n"
+        done = self.correct_after(("tasks/README.md", text), staged=True)
+        self.assertEqual(self.read("tasks/README.md"), text)
+        self.assertEqual((done["adiados"], done["arquivos"]), (["tasks/README.md"], ["docs/README.md"]))
+
+    def test_falha_na_gravacao_deixa_a_pagina_inteira(self):
+        self.move("docs/plano.md", "docs/novo.md")
+        with patch.object(yabook_docs.os, "replace", side_effect=PermissionError("em uso")), patch.object(yabook_docs.time, "sleep"):
+            result = yabook_docs.check(self.root, correct=True)
+        self.assertEqual(self.read("docs/README.md"), PAGES["docs/README.md"])
+        self.assertIn(("docs/README.md", "a página mudou ou está em uso e não foi gravada; rode de novo"),
+                      [(item["pagina"], item["detalhe"]) for item in result["para_ver"]])
+        self.assertEqual([path.name for path in self.root.rglob(".writing-*")], [])
+
+    def test_link_certo_para_pagina_de_mesmo_nome_da_pasta_antiga_fica(self):
+        self.write("docs/nota.md", "# Nota\n"); self.write("tasks/nota.md", "# Outra nota\n")
+        self.write("docs/guia.md", "# Guia\n\nVer a [nota](nota.md).\n"); self.commit()
+        self.move("docs/guia.md", "tasks/guia.md")
+        text = "# Guia\n\nTexto refeito na pasta nova.\n\nVer a [nota](nota.md).\n"
+        self.write("tasks/guia.md", text)
+        yabook_docs.check(self.root, correct=True)
+        self.assertEqual(self.read("tasks/guia.md"), text)
+
+    def test_pagina_so_movida_continua_abrindo_a_nota_da_pasta_antiga(self):
+        self.write("docs/nota.md", "# Nota\n"); self.write("tasks/nota.md", "# Outra nota\n")
+        self.write("docs/guia.md", "# Guia\n\nVer a [nota](nota.md).\n"); self.commit()
+        self.move("docs/guia.md", "tasks/guia.md")
+        yabook_docs.check(self.root, correct=True)
+        self.assertIn("[nota](../docs/nota.md)", self.read("tasks/guia.md"))
+
+    def test_pagina_apagada_nao_vira_outra_parecida(self):
+        lines = "".join("- Passo %d da visita fictícia.\n" % number for number in range(20))
+        self.write("tasks/visita-um.md", "# Visita um\n\n" + lines)
+        self.write("tasks/README.md", PAGES["tasks/README.md"] + "\n[visita](visita-um.md)\n"); self.commit()
+        (self.root / "tasks/visita-um.md").unlink()
+        self.write("tasks/visita-dois.md", "# Visita dois\n\n" + lines)
+        for committed in (False, True):
+            if committed:
+                self.commit()
+            result = yabook_docs.check(self.root, correct=True)
+            self.assertIn("[visita](visita-um.md)", self.read("tasks/README.md"))
+            self.assertEqual(self.details(result), [("tasks/README.md", "visita-um.md", "o arquivo não existe; pode ser tasks/visita-dois.md")])
+
+    def test_pagina_movida_e_ja_corrigida_ainda_vale_como_a_mesma(self):
+        self.move("docs/plano.md", "docs/planos/plano.md")
+        page = PAGES["docs/plano.md"].replace("../README.md", "../../README.md").replace("(README.md)", "(../README.md)")
+        self.write("docs/planos/plano.md", page); self.commit()
+        self.assert_clean(yabook_docs.check(self.root, correct=True))
+        self.assertIn("(../docs/planos/plano.md)", self.read("tasks/README.md"))
+
+    def test_nome_reaproveitado_nao_leva_a_pagina_antiga(self):
+        self.move("docs/plano.md", "docs/antigo.md")
+        self.write("docs/README.md", "# Docs\n\n[antigo](antigo.md)\n"); self.write("tasks/README.md", "# Tasks\n"); self.commit()
+        self.write("docs/plano.md", "# Assunto novo\n")
+        self.write("tasks/README.md", "# Tasks\n\n[novo](../docs/plano.md)\n"); self.commit()
+        (self.root / "docs/plano.md").unlink()
+        for committed in (False, True):
+            if committed:
+                self.commit()
+            result = yabook_docs.check(self.root, correct=True)
+            self.assertIn("[novo](../docs/plano.md)", self.read("tasks/README.md"))
+            self.assertEqual([item["link"] for item in result["para_ver"]], ["../docs/plano.md"])
+
+    def test_nome_reaproveitado_sem_commit_nao_leva_a_pagina_antiga(self):
+        self.move("docs/plano.md", "docs/antigo.md")
+        self.write("docs/README.md", "# Docs\n\n[antigo](antigo.md)\n"); self.write("tasks/README.md", "# Tasks\n"); self.commit()
+        self.write("tasks/README.md", "# Tasks\n\n[novo](../docs/plano.md)\n")  # a página nova existiu e sumiu sem commit
+        result = yabook_docs.check(self.root, correct=True)
+        self.assertIn("[novo](../docs/plano.md)", self.read("tasks/README.md"))
+        self.assertEqual(self.details(result), [("tasks/README.md", "../docs/plano.md", "o arquivo não existe; pode ser docs/antigo.md")])
+
+    def test_troca_de_nomes_em_cadeia_aparece_para_a_pessoa(self):
+        self.write("docs/dois.md", "# Dois\n\nTexto da segunda página, bem diferente da primeira.\n")
+        self.write("tasks/README.md", PAGES["tasks/README.md"] + "\n[dois](../docs/dois.md)\n"); self.commit()
+        self.move("docs/dois.md", "docs/tres.md"); self.move("docs/plano.md", "docs/dois.md")
+        for _ in range(2):
+            result = yabook_docs.check(self.root, correct=True)
+            self.assertIn("[plano](../docs/dois.md)", self.read("tasks/README.md"))
+            self.assertIn("[dois](../docs/dois.md)", self.read("tasks/README.md"))
+            self.assertEqual(self.details(result), [("tasks/README.md", "../docs/dois.md", "outra página ficou com este nome; a antiga está em docs/tres.md")])
+
+    def test_link_com_aspas_simples_e_imagem_dentro_de_link(self):
+        text = "# Tasks\n\n[a](%s 'Plano') [![capa](%s)](%s)\n"
+        self.write("docs/capa.png", "imagem inventada\n")
+        self.write("tasks/README.md", text % ("../docs/plano.md", "../docs/capa.png", "../docs/plano.md")); self.commit()
+        self.move("docs/plano.md", "docs/novo.md"); self.move("docs/capa.png", "docs/figuras/capa.png")
+        yabook_docs.check(self.root, correct=True)
+        self.assertEqual(self.read("tasks/README.md"), text % ("../docs/novo.md", "../docs/figuras/capa.png", "../docs/novo.md"))
+
+    def test_indice_do_git_ocupado_nao_altera_pagina_no_commit(self):
+        self.git("mv", "docs/plano.md", "docs/novo.md")
+        (self.root / ".git/index.lock").write_text("", encoding="utf-8")
+        with patch.object(yabook_docs.time, "sleep"), self.assertRaisesRegex(ValueError, "índice do Git está ocupado"):
+            yabook_docs.before_commit(self.root)
+        self.assertEqual(self.read("docs/README.md"), PAGES["docs/README.md"])
+
+    def test_commit_comum_nao_le_o_historico_por_link_ja_quebrado_em_outra_pagina(self):
+        self.move("docs/plano.md", "docs/novo.md"); self.commit()
+        self.write("solta.md", "# Solta\n"); self.git("add", "solta.md")
+        with patch.object(yabook_docs, "git", side_effect=yabook_docs.git) as called:
+            yabook_docs.before_commit(self.root)
+        self.assertNotIn("log", [call.args[1] for call in called.call_args_list])
+        self.assertIn("(plano.md#a-ordem)", self.read("docs/README.md"))
+        self.write("docs/README.md", PAGES["docs/README.md"] + "\nMais.\n"); self.git("add", "docs/README.md")
+        yabook_docs.before_commit(self.root)  # a página está no commit: aqui o histórico corrige
+        self.assertIn("(novo.md#a-ordem)", self.read("docs/README.md"))
+
+    def test_commit_de_um_arquivo_diz_o_que_ficou_sem_corrigir(self):
+        yabook_docs.connect(self.root)
+        self.git("mv", "docs/plano.md", "docs/novo.md")
+        result = subprocess.run(["git", "commit", "-q", "-m", "docs: renomeia", "--", "docs/plano.md", "docs/novo.md"], cwd=self.root,
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 link(s) para corrigir", result.stderr)
+        self.assertEqual(self.git("status", "--short"), "")
+        self.assert_clean(yabook_docs.check(self.root, correct=True))
 
 
 if __name__ == "__main__":
