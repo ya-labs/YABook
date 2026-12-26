@@ -9,9 +9,11 @@ Fica fora da suíte comum, que não entra nesta pasta. Precisa do Chrome, do Edg
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
@@ -103,6 +105,22 @@ class TelasTest(unittest.TestCase):
         self.web.ver("Histórias (2)", "#painel")
         self.web.tecla("Escape")
         self.web.esperar(FECHADO, "o card fechar")
+
+    def test_quadro_aparece_sem_esperar_as_conversas(self):
+        from tasks_runtime import rounds
+        liberar = threading.Event()
+
+        def demorada(*args, **kwargs):
+            liberar.wait(60)
+            return {}
+
+        with patch.object(rounds, "by_task", demorada):
+            self.addCleanup(liberar.set)
+            self.web.abrir("about:blank")
+            self.web.abrir(self.base.url)
+            inicio = time.time()
+            self.web.ver("Trocar a vitrine")
+            self.assertLess(time.time() - inicio, 10)
 
     def test_teclado_abre_o_card_e_devolve_o_foco(self):
         foco = "document.activeElement.dataset.id"

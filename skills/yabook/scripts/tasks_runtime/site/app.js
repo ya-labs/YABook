@@ -5639,7 +5639,7 @@ function refresh() {
 async function readState() {
   const request = app.refreshRequest = (app.refreshRequest || 0) + 1;
   try {
-    const [state] = await Promise.all([api("/api/estado"), loadActivity(false), loadQueue(false)]);
+    const state = await api("/api/estado");
     if (request !== app.refreshRequest) return app.refreshing;
     app.estado = state;
     app.cache = {};
@@ -5648,6 +5648,9 @@ async function readState() {
     document.getElementById("resumo").textContent = `${open} aberta${open === 1 ? "" : "s"} · ${app.estado.epicos.length} épico${app.estado.epicos.length === 1 ? "" : "s"}`;
     document.getElementById("resumo").title = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
     await render(true);
+    // As conversas levam muito mais que as tarefas: chegam depois e redesenham só o que mudou (#968).
+    loadActivity();
+    loadQueue();
     loadReminders();
     importLocalBoardFilters();
   } catch (error) {
