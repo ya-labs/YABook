@@ -1733,6 +1733,8 @@ def run(event):
                     options.update(authority=float(cfg["memory_authority"]),
                                    usage=importance.values(vault, config_path().parent / "hook-stats.jsonl"))
                 # Só a mensagem: somar a anterior trazia registro sem relação e nenhum certo a mais.
+                if cfg.get("memory_focus") is True:  # #750: busca sem as palavras de ligação, desligado por padrão
+                    from memory_runtime.focus import focus as retrieve
                 result = retrieve(vault, prompt, scopes, **options)
                 weak = result.pop("strength", 0) < CLUE_MIN  # a força decide; não vai ao agente
                 remember_delivery(state, delivered_levels(result))
