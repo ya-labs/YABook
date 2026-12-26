@@ -7,8 +7,7 @@ on:
   # Todo dia (06:00 em Brasília), na dev, e sob demanda.
   schedule:
     - cron: "0 9 * * *"
-  # Só na dev e na main. Em branch de PR, a conferência é a parte alterada no PC (`testes_da_mudanca.py`): cada
-  # disparo custa de 6 a 7 minutos da cota quando o repositório é privado (#992).
+  # Em qualquer branch: em branch de PR, é o teste de código antes do merge na dev.
   workflow_dispatch:
 
 permissions:
@@ -18,7 +17,6 @@ permissions:
 jobs:
   suite:
     name: Suíte · Python ${{ matrix.python }}
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

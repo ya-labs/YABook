@@ -691,8 +691,7 @@ PR sem acompanhamento.
 A suíte da skill e os testes da extensão (`.github/workflows/suite.yml`) rodam na release, no commit
 integrado na `main`, com Python 3.10 e o atual. O plugin só é publicado se eles passarem; veja a
 [release](../processos/release-do-plugin.md). Na `dev`, a mesma suíte roda todo dia com Python 3.10, só quando
-houve commit desde a última suíte verde, e sob demanda na `dev` e na `main`. Cada job é cobrado arredondado
-ao minuto quando o repositório é privado, por isso a suíte não roda em branch de PR.
+houve commit desde a última suíte verde, e sob demanda em qualquer branch.
 
 Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório do GitHub:
 

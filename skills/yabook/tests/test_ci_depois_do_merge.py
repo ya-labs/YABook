@@ -89,12 +89,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", text)
         self.assertNotRegex(text, r"(?m)^\s*concurrency:")  # um merge não cancela a suíte do anterior
 
-    def test_schedule_runs_one_python_and_dispatch_only_on_the_main_branches(self):
+    def test_schedule_runs_one_python_and_skips_an_unchanged_dev(self):
         text = workflow("suite.yml")
         suite = job(text, "suite")
         self.assertIn("""github.event_name == 'schedule' && '["3.10"]' || '["3.10", "3.x"]'""", suite)
-        self.assertIn("github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/dev' || "
-                      "github.ref == 'refs/heads/main'", suite)
         self.assertIn("event=schedule&status=success", suite)
         self.assertIn("actions: read", job(workflow("release-plugin.yml"), "suite"))  # a chamada não recebe mais
 
