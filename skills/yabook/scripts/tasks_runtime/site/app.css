@@ -2156,8 +2156,8 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .plano button:focus-visible { outline: 2px solid var(--link); outline-offset: -3px; }
 .plano-filtrar { display: inline-flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 13px; font-size: 12.5px; }
 .plano.ativo .plano-filtrar { background: var(--acento-suave); }
-.plano-progresso { width: 64px; height: 6px; overflow: hidden; border-radius: 9px; background: color-mix(in oklab, var(--texto) 18%, transparent); }
-.plano-progresso i { display: block; height: 100%; background: rgb(var(--c-green)); }
+.plano-progresso { position: absolute; right: 13px; bottom: 2px; left: 13px; height: 2px; overflow: hidden; border-radius: 2px; background: color-mix(in oklab, var(--texto) 18%, transparent); }
+.plano-progresso i { display: block; height: 100%; background: var(--frente, var(--tema-texto-2)); }
 .plano-conta { color: var(--texto-2); font-variant-numeric: tabular-nums; }
 .plano-espera { color: rgb(var(--c-yellow)); font-weight: 700; }
 .plano-limpar { color: var(--texto-2); font-size: 15px; }
@@ -2236,33 +2236,29 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .menu-organizar li > span:nth-child(2) { flex: 1 1 130px; }
 @media (min-width: 761px) { :root[data-nav="compacta"] .nav-mais i { display: none; } }
 @media (max-width: 760px) { .nav-mais, .nav-organizar { grid-column: 1 / -1; } }
-/* Cor da frente: o número numa plaquinha com a cor do coordenador e o nome ao lado. Preto e branco se veem pelo contorno. */
-.frente-tag { --frente: var(--tema-texto-3); --sobre: #fff; --linha: var(--frente); display: inline-flex; align-items: stretch; align-self: flex-start; justify-self: start; max-width: 100%; overflow: hidden;
-  border: 1px solid var(--linha); border-radius: 6px; background: color-mix(in oklab, var(--frente) 22%, transparent); color: var(--texto); font-size: 13px; font-weight: 700; line-height: 1.5; }
-.frente-tag > b { flex: none; padding: 1px 7px; background: var(--frente); color: var(--sobre); font-weight: 800; font-variant-numeric: tabular-nums; }
-.frente-tag > span { min-width: 0; padding: 1px 9px 1px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.frente-tag[data-forma="quadrado"] { border-style: dashed; border-radius: 0; }
-.frente-tag[data-cor="azul"] { --frente: light-dark(#1f78d1, #45a3f7); --sobre: light-dark(#fff, #0b0e14); }
-.frente-tag[data-cor="verde"] { --frente: light-dark(#1b7f4e, #45b87c); --sobre: light-dark(#fff, #0b0e14); }
-.frente-tag[data-cor="laranja"] { --frente: light-dark(#dd7318, #ef8f3a); --sobre: #0b0e14; }
-.frente-tag[data-cor="roxo"] { --frente: light-dark(#9333c7, #bd7af0); --sobre: light-dark(#fff, #0b0e14); }
-.frente-tag[data-cor="marrom"] { --frente: light-dark(#7a4a2b, #8d5d3e); }
-.frente-tag[data-cor="amarelo"] { --frente: light-dark(#d9b21c, #ecd25c); --sobre: #0b0e14; }
-.frente-tag[data-cor="vermelho"] { --frente: light-dark(#c8374a, #e25563); --sobre: light-dark(#fff, #0b0e14); }
-.frente-tag[data-cor="preto"] { --frente: light-dark(#17191e, #08090b); --linha: light-dark(#17191e, #8b93a1); }
-.frente-tag[data-cor="branco"] { --frente: light-dark(#fff, #f2f4f7); --sobre: #0b0e14; --linha: light-dark(#7b8392, #f2f4f7); }
-.frente-tag:is([data-cor="preto"], [data-cor="branco"]) > b { box-shadow: 1px 0 0 var(--linha); }
-/* O desenvolvedor leva a cor do coordenador só no contorno da plaquinha; o Orquestrador, sem cor, usa a do texto. */
-.frente-tag[data-papel="desenvolvedor"] { border-color: transparent; background: none; color: var(--texto-2); font-size: 12px; font-weight: 500; }
-.frente-tag[data-papel="desenvolvedor"] > b { padding: 0 5px; border: 1px solid var(--linha); border-radius: 5px; background: none; box-shadow: none; color: var(--texto); font-weight: 600; }
-.frente-tag[data-papel="orquestrador"] { --frente: var(--texto-2); --sobre: var(--bg); }
-
-/* Dentro de um rótulo ou botão, só a plaquinha e o nome: o fundo já é o de fora. */
-:is(.card-plano, .plano-filtrar) > .frente-tag.frente-tag { align-self: center; margin: -1px 0; border-color: transparent; background: none; font-size: inherit; line-height: 1.4; }
-:is(.card-plano, .plano-filtrar) > .frente-tag > b { padding: 0 5px; border-radius: 4px; }
-:is(.card-plano, .plano-filtrar) > .frente-tag[data-cor="preto"] > b { box-shadow: inset 0 0 0 1px var(--linha); }
-:is(.card-plano, .plano-filtrar) > .frente-tag > span { padding: 0 0 0 6px; }
-.card-selos > .card-plano { padding-left: 2px; }
+/* Cor da frente: só o número e uma linha. O papel se lê sem a cor: o coordenador tem a linha no topo do card e o nome em
+   texto normal; o desenvolvedor, texto cinza e nenhuma linha; o Orquestrador, neutro. No claro, o mesmo matiz mais escuro. */
+.frente-tag { --frente: var(--tema-texto-2); display: inline-flex; align-items: baseline; gap: 6px; align-self: flex-start; justify-self: start; max-width: 100%;
+  color: var(--texto); font-size: 13px; font-weight: 500; line-height: 1.5; }
+.frente-tag > b { flex: none; color: var(--frente); font-weight: 700; font-variant-numeric: tabular-nums; }
+.frente-tag > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frente-tag[data-forma="quadrado"] > b { text-decoration: underline dotted; text-underline-offset: 3px; }
+[data-cor="azul"] { --frente: light-dark(oklch(.50 .09 250), oklch(.76 .09 250)); }
+[data-cor="verde"] { --frente: light-dark(oklch(.50 .1 160), oklch(.78 .1 160)); }
+[data-cor="laranja"] { --frente: light-dark(oklch(.50 .09 345), oklch(.76 .09 345)); }
+[data-cor="roxo"] { --frente: light-dark(oklch(.48 .1 305), oklch(.74 .1 305)); }
+[data-cor="marrom"] { --frente: light-dark(oklch(.45 .07 325), oklch(.66 .07 325)); }
+[data-cor="amarelo"] { --frente: light-dark(oklch(.50 .07 215), oklch(.82 .07 215)); }
+[data-cor="vermelho"] { --frente: light-dark(oklch(.48 .13 20), oklch(.68 .13 20)); }
+[data-cor="preto"] { --frente: light-dark(oklch(.50 .025 290), oklch(.76 .025 290)); }
+[data-cor="branco"] { --frente: light-dark(oklch(.38 .03 285), oklch(.92 .03 285)); }
+[data-frente-linha] { border-top: 2px solid var(--frente, var(--tema-texto-2)); }
+[data-frente-linha][data-forma="quadrado"] { border-top-style: dashed; }
+.frente-tag[data-papel="desenvolvedor"] { color: var(--texto-2); font-weight: 400; }
+.frente-tag[data-papel="orquestrador"] { --frente: var(--tema-texto-2); }
+/* No rótulo do card e no filtro do plano, acompanha o texto em volta. */
+:is(.card-plano, .plano-filtrar) > .frente-tag { align-self: center; font-size: inherit; line-height: inherit; }
+.plano-filtrar { position: relative; }
 
 /* Caixa de decisões: cartões curtos lado a lado; o texto inteiro abre no clique. */
 .decisoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 0 0 20px; padding: 0; list-style: none; }

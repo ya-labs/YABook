@@ -7,8 +7,10 @@ from pathlib import Path
 TITLE_TAIL = 256 * 1024  # o título automático se repete no histórico; o fim do arquivo basta
 
 
-# As bolinhas e a bússola identificam o chat no Claude Code e no VS Code; no Tasks, quem identifica é a plaquinha da frente.
-MARKS = re.compile(r"^[\U0001F534\U0001F535\U0001F7E0-\U0001F7EB\u26AA\u26AB\u2B1B\u2B1C\uFE0F\U0001F9ED\s]+")
+# Corações, bolinhas e a bússola identificam o chat no Claude Code e no VS Code. No Tasks, quem identifica a frente é o
+# número, nunca a marca: duas frentes podem usar o mesmo coração.
+MARKS = re.compile(r"^[\U0001F534\U0001F535\U0001F7E0-\U0001F7EB\u26AA\u26AB\u2B1B\u2B1C"
+                   r"\U0001F499\U0001F49A\U0001F49C\U0001F90D\U0001F90E\U0001FA75-\U0001FA77\u2764\uFE0F\U0001F9ED\s]+")
 
 
 def plain_title(title):

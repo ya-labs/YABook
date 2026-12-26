@@ -2945,7 +2945,7 @@ function planBadges(task) {
 function planControl(plan) {
   const active = pref("quadro.plano", "") === plan.id, open = pref("quadro.planoAberto", "") === plan.id;
   const listTitle = `${open ? "Fechar" : "Abrir"} a lista do plano ${plan.nome}`;
-  return h("span", { class: "plano" + (active ? " ativo" : "") },
+  return h("span", { class: "plano" + (active ? " ativo" : ""), ...frontColor(plan) },
     h("button", { type: "button", class: "plano-filtrar", "aria-pressed": String(active), "data-focus": `plano:${plan.id}`,
       title: active ? "Mostrar todos os cards" : `Mostrar só os cards do plano ${plan.nome}`,
       onclick: () => applyBoardFilter("plano", active ? "" : plan.id) },
@@ -3067,7 +3067,7 @@ function duelCard(duel) {
   const [label, color] = DUEL_STATES[duel.situacao], left = duel.pares - duel.prontos, opened = app.duelosAbertos = app.duelosAbertos || new Set();
   const row = (name, value) => h("tr", {}, h("th", { scope: "row" }, name), duel.lados.map((side) => h("td", {}, value(side))));
   const measured = duel.lados.some((side) => side.custo != null), sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
-  return h("li", { class: "caixa duelo", "data-situacao": duel.situacao },
+  return h("li", { class: "caixa duelo", "data-situacao": duel.situacao, ...frontCard(duel.frente) },
     h("header", {}, h("h3", {}, duel.nome), pill(label, color)),
     h("div", { class: "corpo" },
       duel.frente ? frontTag(duel.frente) : null,
@@ -3137,9 +3137,19 @@ function decisionsWaiting() {
   return app.decisoes ? app.decisoes.itens.filter((item) => ["chat", "card"].includes(item.origem) && !item.marca).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
+// A cor é da frente; o CSS a lê pelo nome. `-quadrado`: da décima frente em diante, com traço interrompido.
+function frontColor(front) {
+  return { "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null };
+}
+
+// Card de um coordenador: linha da cor no topo.
+function frontCard(front) {
+  return front?.papel === "coordenador" ? { "data-frente-linha": "", ...frontColor(front) } : {};
+}
+
 // Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
 function frontTag(front, text) {
-  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? "Desenvolvedor do " + front.nome : null, "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null },
+  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? "Desenvolvedor do " + front.nome : null, ...frontColor(front) },
     h("b", {}, front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero : front.nome.replace(/^\+/, "")[0]),
     h("span", {}, text?.replace(/^[$%]\d+[\s·]*/, "") || front.nome));
 }
@@ -3153,7 +3163,7 @@ function decisionCard(item) {
   const toggle = () => { if (open) opened.delete(item.chave); else opened.add(item.chave); render(); };
   const late = item.prazo && item.prazo < app.estado.hoje, action = (label, marca) => h("button", { class: "botao pequeno", type: "button", onclick: () => markDecision(item, marca) }, label);
   const local = item.origem === "entrega", card = local && item.tarefa_titulo ? `@${item.numero} ${item.tarefa_titulo}` : name;
-  return h("li", { class: "caixa decisao" + (item.marca ? " marcada" : "") + (open ? " aberta" : "") },
+  return h("li", { class: "caixa decisao" + (item.marca ? " marcada" : "") + (open ? " aberta" : ""), ...frontCard(item.frente) },
     h("button", { class: "decisao-corpo", type: "button", "aria-expanded": String(open), "data-focus": "decisao" + item.chave,
       title: open ? "Recolher" : "Ver o texto inteiro", onclick: toggle },
       item.frente ? frontTag(item.frente, item.chat && !local ? name : null) : null, item.frente && item.chat && !(local && item.tarefa_titulo) ? null : h("small", {}, card), h("strong", {}, open ? item.texto : item.resumo),
@@ -3906,7 +3916,7 @@ const VIEWS = {
       const rows = filterAgents(data.agentes || [], recorte, agentScopeEpics());
       app.contagem = rows.length;
       if (!rows.length) return h("div", {}, usage, emptyState("Nenhum agente neste recorte", "Os agentes aparecem aqui quando um chat trabalha numa tarefa."));
-      return h("div", {}, usage, h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item" },
+      return h("div", {}, usage, h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item", ...frontCard(agent.identidade) },
         h("div", { class: "agente-item-topo" },
           h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
             onclick: () => openAgent(agent.chave, "lista") }, agent.identidade ? frontTag(agent.identidade) : agent.referencia),

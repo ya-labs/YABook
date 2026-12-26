@@ -78,7 +78,8 @@ class DecisionsTest(unittest.TestCase):
     def app(self, number, **extra):
         path = self.home / ("app/claude-code-sessions/a/b/local_%d.json" % number)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(dict(cliSessionId=CHAT % number, title="Chat %d" % number, **extra)), encoding="utf-8")
+        record = dict(dict(cliSessionId=CHAT % number, title="Chat %d" % number), **extra)
+        path.write_text(json.dumps(record), encoding="utf-8")
 
     def found(self):
         return decisions.overview(self.store, self.cfg)["decisoes"]
@@ -219,6 +220,26 @@ class DecisionsTest(unittest.TestCase):
             found = authors.identity({}, agent, app["novo"])
             self.assertEqual((found["papel"], found["numero"]), ("orquestrador", 6))
         self.assertIsNone(authors.identity({}, None, app["copia"]))
+
+    def test_decision_of_a_chat_without_agent_carries_the_orchestrator_label(self):
+        self.chat(1, "P: planeje", "Posso publicar?")
+        self.app(1, title="\U0001F9ED $6 Orquestrador")
+        item, = self.found()
+        self.assertEqual((item["frente"]["papel"], item["frente"]["numero"], item["nome"]), ("orquestrador", 6, "$6 Orquestrador"))
+
+        self.chat(2, "P: planeje", "Posso apagar?", entry="cli")  # terminal ou VS Code: o título só está no histórico
+        with (self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")).open("a", encoding="utf-8") as history:
+            history.write('{"type":"custom-title","customTitle":"\\ud83e\\udded $7 Orquestrador"}\n')
+        labels = {item["nome"]: item["frente"]["papel"] for item in self.found()}
+        self.assertEqual(labels, {"$6 Orquestrador": "orquestrador", "$7 Orquestrador": "orquestrador"})
+
+    def test_heart_ball_and_compass_marks_leave_the_chat_name(self):
+        from chat_title import plain_title
+        marks = "\U0001F499 \U0001F49A \U0001FA77 \U0001F49C \U0001FA75 \u2764 \U0001FA76 \U0001F90D \U0001F90E \U0001F534 \U0001F9ED".split()
+        for mark in marks:
+            for variant in (mark, mark + "\uFE0F"):
+                self.assertEqual(plain_title(variant + " $58 Tasks"), "$58 Tasks", ascii(variant))
+        self.assertEqual(plain_title("\U0001F49C"), "\U0001F49C")
 
     def test_left_for_later_keeps_the_first_date_and_never_alerts(self):
         watch, shown = self.watch()

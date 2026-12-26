@@ -365,7 +365,10 @@ def overview(store, cfg, now=None):
         seen.add(same)
         task = index.get(item["tarefa"]) or {}
         agent = owners.get(("claude", item["chat"]["conversa"])) if item["chat"] else None
-        front = authors.identity(people, agent, app.get(item["chat"]["conversa"])) if item["chat"] and agent else cards.get(item["tarefa"])
+        # Sem agente, o título do chat ainda diz se é o Orquestrador; chat com agente não herda a frente do card.
+        # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
+        front = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
+        front = front or (None if agent else cards.get(item["tarefa"]))
         item["nome"] = plain_title(item["nome"])
         entry = known.get(item["chave"]) or {}
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.

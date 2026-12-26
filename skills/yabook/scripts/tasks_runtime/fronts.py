@@ -19,7 +19,7 @@ STOPS = "paradas"
 MAX_NAME = 40
 MAX_CARDS = 200
 CLOSED = ("concluido", "arquivado")
-# Cor da frente, na ordem em que o programa entrega. A décima frente em diante usa as mesmas em um quadrado.
+# Cor da frente, na ordem em que o programa entrega; o tom de cada nome está em `site/app.css`. A décima frente em diante usa as mesmas em um quadrado.
 COLORS = ("azul", "verde", "laranja", "roxo", "marrom", "amarelo", "vermelho", "preto", "branco")
 COLORS += tuple(color + "-quadrado" for color in COLORS)
 POSITIONS = ("agora", "seguida", "fim")
