@@ -16,7 +16,7 @@ import unicodedata
 import sys
 from pathlib import Path
 
-from background import launch
+from background import launch, run_apart
 from repo_identity import identity
 from . import agents, events, rounds, tokens
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
@@ -392,17 +392,18 @@ def _pending_notice(store, state, repeat=False):
             "apenas os eventos analisados. Se forem de outro assunto, analise após o pedido atual.")
 
 
-def session_start(cfg, session, source="startup"):
+def session_start(cfg, session, source="startup", wait=None):
+    """`wait`: segundos de espera pela trava dos cards; esgotados, levanta BlockingIOError e o início segue sem o Tasks."""
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
-    pulled = _start_sync(store, tasks_cfg)
+    pulled = _start_sync(store, tasks_cfg, wait)
     from .commands import DEFAULT_RECIPIENT, Tasks
     tasks = Tasks(store, tasks_cfg)
     review = tasks.review(duplicates=False)  # comparar os textos aos pares levava segundos, e o início não mostra o resultado
     lines = ["YABook Tasks:"]
     path = _session_file(store, session)
-    with store.lock():
+    with store.lock(wait):
         state = _read(path, {})
         if notice := _pending_notice(store, state, repeat=True):
             lines.append(notice)
@@ -1139,14 +1140,31 @@ def sync_notice(cfg):
     return overdue(store)
 
 
-def _start_sync(store, tasks_cfg):
+def _start_sync(store, tasks_cfg, wait=None):
     """Com repositório configurado, o pull vai para a fila em segundo plano: o início da sessão
     não espera a rede e usa os dados locais. Sem ele, mantém o pull curto."""
     if tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False:
         from .sync_worker import schedule
         if schedule(dict(tasks_cfg, root=str(store.root))):
             return True
-    return _pull(store)
+    return _pull(store) if wait is None else _pull_apart(store)
+
+
+PULL_WAIT = 6  # segundos que o início espera o pull; ele termina sozinho depois disso
+_PULL = ("import sys; sys.path.insert(0, sys.argv[1]); from tasks_runtime import capture; "
+         "from tasks_runtime.store import TaskStore; sys.exit(not capture._pull(TaskStore(sys.argv[2])))")
+
+
+def _pull_apart(store):
+    """O mesmo pull em processo próprio: o hook que sai no prazo não deixa um rebase pela metade."""
+    try:
+        if _git(store.root, "symbolic-ref", "-q", "HEAD", timeout=3).returncode == 1:
+            return False
+        if _git(store.root, "rev-parse", "--abbrev-ref", "@{upstream}", timeout=3).returncode:
+            return True
+        return run_apart([sys.executable, "-c", _PULL, Path(__file__).resolve().parents[1], store.root], PULL_WAIT) == 0
+    except (subprocess.TimeoutExpired, OSError):
+        return False
 
 
 def _pull(store):

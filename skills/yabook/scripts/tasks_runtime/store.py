@@ -303,8 +303,8 @@ class TaskStore:
         return [c["id"] for c in self.columns() if papel is None or c["papel"] == papel]
 
     # Concorrência ------------------------------------------------------
-    def lock(self):
-        return data_lock(self.root)
+    def lock(self, timeout=None):
+        return data_lock(self.root, timeout)
 
     # Tarefas -----------------------------------------------------------
     def resolve(self, identifier):
