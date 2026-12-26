@@ -1,4 +1,4 @@
-"""Situação dos PCs (#925): cada um grava a sua em `situacao/<maquina>.json`, e o quadro e o comando mostram a de todos."""
+"""Situação dos PCs (#1012): cada um grava a sua em `situacao/<maquina>.json`, e o quadro e o comando mostram a de todos."""
 import json
 from datetime import datetime, timedelta
 from pathlib import Path

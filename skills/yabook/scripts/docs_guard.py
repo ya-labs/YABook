@@ -1,4 +1,4 @@
-"""Conferência dos commits do Docs antes do envio pelos PCs iguais (#925): senha, chave e termo restrito.
+"""Conferência dos commits do Docs antes do envio pelos PCs iguais (#1012): senha, chave e termo restrito.
 
 O filtro da memória tira tudo o que parece suspeito, porque lá a dúvida custa só uma frase. Aqui a dúvida para o
 Docs inteiro; por isso, fora os formatos certos de chave, só conta um valor com cara de senha."""

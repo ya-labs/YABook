@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mantém os PCs da pessoa iguais, sem modelo (#925): faz uma rodada e sai. O agendador chama a cada 5 minutos.
+"""Mantém os PCs da pessoa iguais, sem modelo (#1012): faz uma rodada e sai. O agendador chama a cada 5 minutos.
 
 Tasks e memória baixam e enviam pelos caminhos que já existem. O Docs só avança e envia commits prontos.
 Nunca força envio, descarta ou esconde alteração, faz commit no Docs, apaga branch ou instala plugin.

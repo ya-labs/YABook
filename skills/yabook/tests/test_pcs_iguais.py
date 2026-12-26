@@ -1,4 +1,4 @@
-"""PCs iguais (#925): dois computadores fictícios e um remoto local para cada repositório, sem rede e sem agendador real."""
+"""PCs iguais (#1012): dois computadores fictícios e um remoto local para cada repositório, sem rede e sem agendador real."""
 import io
 import json
 import os
