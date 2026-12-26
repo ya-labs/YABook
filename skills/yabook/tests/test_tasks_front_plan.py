@@ -61,7 +61,7 @@ class FrontPlanTest(unittest.TestCase):
 
     def answer(self, **extra):
         closed = dict(fala=4, trecho="Fechado", resposta_a=1)
-        item = dict(tipo="decisao", assunto="docs", entrega=1, permanente=False, fala=3, trecho="uma pasta só", resposta_a=2)
+        item = dict(tipo="decisao", assunto="docs", entrega=1, permanente=False, fala=3, trecho="Quero arquivo em uma pasta só", resposta_a=2)
         return dict(dict(objetivo="Achar os documentos.", fechamento=closed,
                          entregas=[dict(titulo="Pastas", card=self.number, **closed), dict(titulo="Criar a tela", card=None, **closed)],
                          itens=[dict(item, texto="Arquivo fica em uma pasta."),
@@ -240,12 +240,24 @@ class FrontPlanTest(unittest.TestCase):
                      "n quero criar a tela.", "ñ criar a tela", "Aprovo criar a tela. Pensando bem, não aprovo.", "Evita criar a tela.",
                      "Para de criar a tela.", "Deixa pra la criar a tela.", "Tira criar a tela do plano.", "Criar a tela fica para depois.",
                      "Ainda preciso pensar em criar a tela.", "Criar a tela é má ideia.", "Pode deixar pra lá criar a tela.",
-                     "Vamos esperar para criar a tela.", "Pode tirar criar a tela do plano.", "Certo. Foge de criar a tela.", "Criar a tela custa caro."):
+                     "Vamos esperar para criar a tela.", "Pode tirar criar a tela do plano.", "Certo. Foge de criar a tela.", "Criar a tela custa caro.",
+                     "Quero entender por que criar a tela.", "Quero saber quanto custa criar a tela.", "Vamos conversar sobre criar a tela.",
+                     "Pode ser que eu queira criar a tela.", "Pode remover criar a tela.", "Pode ignorar criar a tela.",
+                     "Concordo que criar a tela seria ruim.", "Aprovo criar a tela. Retiro o que disse."):
             with self.subTest(text=text):
                 self.assertFalse(self.decided(text, "criar a tela"))
-        for text in ("Aprovo criar a tela.", "Pode criar a tela. O resto fica para conversar amanhã.", "Bom dia! Vamos criar a tela", "Sim, pode criar a tela.", "Eu autorizo criar a tela."):
+        for text in ("Aprovo criar a tela.", "Pode criar a tela. O resto fica para conversar amanhã.", "Bom dia! Vamos criar a tela", "Sim, pode criar a tela.", "Eu autorizo criar a tela.", "Fechado, vamos criar a tela", "Certo, aprovo criar a tela", "Quero criar a tela logo"):
             with self.subTest(text=text):
                 self.assertTrue(self.decided(text, "criar a tela"))
+
+    def test_the_whole_sentence_quoted_still_refuses_talk(self):
+        for text, approves in (("Quero entender por que criar a tela.", False), ("Quero saber quanto custa criar a tela.", False),
+                               ("Vamos conversar sobre criar a tela.", False), ("Pode ser que eu queira criar a tela.", False),
+                               ("Concordo que criar a tela seria ruim.", False), ("Quero que você explique a tela.", False),
+                               ("Quero a tela com três colunas.", True), ("Pode remover a aba antiga.", True), ("Certo. Aprovo a tela.", True)):
+            with self.subTest(text=text):
+                self.say(text)
+                self.assertEqual(bool(front_plan._approval(dict(fala=2, trecho=text, resposta_a=1), front_plan.read(self.chat))), approves)
 
     def test_a_nod_alone_only_counts_as_an_answer(self):
         self.say("Certo.")

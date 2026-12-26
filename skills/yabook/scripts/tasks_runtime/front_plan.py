@@ -44,15 +44,18 @@ DOUBT = re.compile(r"\b(?:na+o+|n|nem|nunca|jamais|nada|nenhum\w*|tampouco|negat
 TAKEN_BACK = re.compile(r"(?:mas|porem|so|desde|espera|alias|quer dizer|na verdade|mentira|melhor|se|caso|quando|depois)\b"
                         r"|(?:na+o+|nem|negativo)\b(?:\W+\w+){0,2}\W*$|na+o+\b.*\b(?:aprov\w+|quero|isso)\b")
 # Retratação em qualquer frase seguinte da mesma fala.
-RECANT = re.compile(r"\b(?:pensando (?:bem|melhor)|mudei de ideia|deixa (?:pra|para) la|melhor nao|(?:na+o+|n) (?:aprov|quer|autoriz|faz|fac|cri|pode)\w*"
+RECANT = re.compile(r"\b(?:retir(?:o|ei)|volt(?:o|ei) atras|pensando (?:bem|melhor)|mudei de ideia|deixa (?:pra|para) la|melhor nao|(?:na+o+|n) (?:aprov|quer|autoriz|faz|fac|cri|pode)\w*"
                     r"|(?:cancel|esquec|desist|desaprov|reprov)\w+)\b")
 # A frase só aprova se começa com um destes sinais; o resto vai para "A confirmar". Lista de recusas sempre deixa alguma de fora.
 NOD = r"(?:sim|certo|ok|okay|beleza|perfeito|combinado|isso|claro|entao|eu|tudo bem|tudo certo|ta bom)"
-YES = re.compile(r"(?:%s\W+)*(?:aprov(?:o|ad[oa]s?)|autorizo|podem?|quero|vamos|concordo|fechad[oa]|sim|(?:o )?plano aprovado|tudo aprovado)\b" % NOD)
-ONLY_NOD = re.compile(r"(?:%s\W*)+" % NOD)  # sozinho, vale como resposta a uma proposta
+YES = re.compile(r"(?:%s\W+)*(?:aprov(?:o|ad[oa]s?)|autorizo|podem?(?! ser\b)|quero|vamos|concordo|fechad[oa]|sim|(?:o )?plano aprovado|tudo aprovado)\b" % NOD)
+# O que pode ficar entre o sinal e o que ele aprova. Mais longe que isso, o sinal é de outra coisa: "pode remover criar a tela".
+LINK = re.compile(r"(?:\W+(?:%s|as?|os?|uma?|aprovo|autorizo|pode|quero|vamos|fechado)\b)*\W*" % NOD)
+TALK = re.compile(r"(?:(?:que|me|te|voce|vc|a gente)\W+)*(?:entend|sab(?:er|ia)|ver\b|vej|convers|discut|expli[cq]|ser\b|fal(?:ar|e)|pens|pergunt|avali)")
+ONLY_NOD = re.compile(r"(?:(?:%s|pode ser)\b\W*)+" % NOD)  # sozinho, vale como resposta a uma proposta
 # Com o sinal na frente, ainda adia, para ou tira do plano.
 HELD = re.compile(r"\b(?:evit\w+|para de|parar|deix\w+ (?:pra|para|de)|adi(?:a|ar|o|amos)|suspend\w+|esper\w+|aguard\w+|pens\w+|depois|ainda|falta\w*"
-                  r"|ma ideia|pular?|(?:tir|remov|exclu)\w+\b.*\bd[oa] (?:plano|lista|fila))\b")
+                  r"|ma ideia|ruim|seria|pular?|(?:tir|remov|exclu)\w+\b.*\bd[oa] (?:plano|lista|fila))\b")
 CLOSED_PLAN = re.compile(r"(?:%s\W+)*(?:(?:ta |esta )?fechado|(?:plano|tudo) fechado|pode fechar(?: o plano| tudo)?|(?:o )?plano (?:ta |esta )?aprovado|tudo aprovado"
                          r"|(?:aprovo|aprovado) (?:tudo|o plano)(?: todo| inteiro)?)\W*" % NOD)
 SECRET = next(pattern for kind, _, pattern in CRITICAL if kind == "senha ou token")
@@ -315,6 +318,14 @@ def _sentences(text):
     return [" ".join(item.split()) for item in found if re.search(r"\w", item)]
 
 
+def _sign(sentence):
+    """Quantas palavras vão até o fim do sinal que abre a frase; 0 sem sinal ou quando ele só puxa conversa ("quero entender")."""
+    if not (found := YES.match(sentence)):
+        return 0
+    end = LINK.match(sentence, found.end()).end()
+    return 0 if TALK.match(sentence, end) else len(re.findall(r"\w+", sentence[:end]))
+
+
 def _approval(entry, lines):
     """Como `_proof`, mas vale a frase inteira que a pessoa digitou, e só com sinal claro no começo ("aprovo", "pode", "quero").
 
@@ -332,8 +343,12 @@ def _approval(entry, lines):
         whole = " ".join(sentences[first:last + 1])
         listed = re.match(r"(?:[-*•]|\d+[.)])\s", whole)
         said = [re.sub(r"^\W+", "", _simple(item)) for item in sentences[first:last + 1]]
-        if (not any(map(YES.match, said)) or not all(YES.match(item) or ONLY_NOD.fullmatch(item) for item in said)) and not (
-                isinstance(entry.get("resposta_a"), int) and all(map(ONLY_NOD.fullmatch, said))):
+        signs = [_sign(item) for item in said]
+        skipped = sum(number == first for _, number in words[:start])  # palavras da frase antes do trecho
+        if all(map(ONLY_NOD.fullmatch, said)):
+            if not isinstance(entry.get("resposta_a"), int):
+                return None
+        elif not all(sign or ONLY_NOD.fullmatch(item) for sign, item in zip(signs, said)) or signs[0] and skipped > signs[0]:
             return None
         if ("?" in whole or any(DOUBT.search(item) or HELD.search(item) for item in said)
                 or any(TAKEN_BACK.match(item) for item in after[:1]) or any(map(RECANT.search, after))
