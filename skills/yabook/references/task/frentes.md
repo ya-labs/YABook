@@ -9,6 +9,7 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | "continue a +Tasks" | `frente continuar +Tasks`: assume o número da frente neste chat e devolve o necessário |
 | Ver o plano | `frente mostrar +Tasks`, sem assumir |
 | Criar ou mudar | `frente definir +Tasks [--agente '$n'] [--assunto <nome>] [--documento <página>]` |
+| Escolher a cor | `frente definir +Tasks --cor <nome>`: `azul`, `verde` (verde-água), `laranja` (rosa), `roxo`, `marrom` (roxo acinzentado), `amarelo` (azul-claro), `vermelho`, `preto` (cinza), `branco` (lilás-claro) ou o mesmo com `-quadrado` (linha tracejada); duas frentes não usam a mesma |
 | "Fechado": escrever o plano no Docs | `frente escrever +Tasks [--desde "21/12 21:53"]`, em segundo plano (leva minutos); confira as páginas e `avisos` e crie os cards que faltam |
 | Conferir o Docs | `yabook_docs.py conferir [--corrigir]`: links, índice e repetidos; `ligar` corrige a cada commit |
 | Gravar o plano fechado | `frente definir +Tasks --plano <arquivo.json>`; substitui os cards do anterior e leva os prontos para a coluna Pronto; `ficaram_no_backlog` traz o motivo dos outros |
