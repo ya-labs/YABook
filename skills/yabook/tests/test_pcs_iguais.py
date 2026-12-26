@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 import zipfile
 from datetime import datetime, timedelta
@@ -382,28 +381,6 @@ class PcsTest(unittest.TestCase):
         (folder / "tela.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 40)
         self.commit(folder, "2026-12-26-plano-de-sincronizacao-entre-os-pcs.md", "Texto comum, do commit %s.\n" % ("0a1b2c3d" * 5))
         self.assertEqual(leak(), "")
-
-    def test_common_sentences_about_passwords_are_sent(self):
-        for text in ("A senha é pedida sempre que a pessoa entra", "O token expira em 30min, e a chave de API fica no cofre",
-                     "Senha: nunca gravar no Docs", "Trocar a senha para outra mais forte até 2026-12-26", "Cada resposta usou 12000 tokens",
-                     "Token: ver docs/guia-2.md e o card @925", "password = os.environ['SENHA2']", "senha: ${SENHA_BANCO}",
-                     "Token: projetos/2026/guia2/pagina", "Chave de API: https://exemplo.net/v1/guia-2",
-                     "O usuário informa a senha quando entra com usuário/senha", "A credencial usa SHA-256 e OAuth2, na v1.6.32",
-                     "| Senha | Quem troca |\n| --- | --- |\n| banco | equipe |", "## Senha\n\nCombinada com cada equipe."):
-            with self.subTest(text):
-                self.assertFalse(pcs._secret(text))
-        for text in ("senha do banco: tigre2026", "A senha para o painel é: Tigre#Azul", "DB_PASSWORD=abc123xyz", "| senha | tigre2026 |",
-                     "tigre2026 é a senha do painel", "Senha\n\ntigre2026\n", "banco://root:tigre@servidor", "senha (tigre2026)",
-                     "curl -H 'Authorization: Bearer abcdef0123456789'", "entra com admin/tigre", "https://exemplo.net/v1/guia?token=abc123xyz", "PIN: 4821", "chave " + TOKEN):
-            with self.subTest(text):
-                self.assertTrue(pcs._secret(text))
-
-    def test_large_text_is_checked_quickly(self):
-        line = "A senha é pedida sempre que a pessoa entra, com o token do dia, e usa_nomes_longos_de_variavel no meio. "
-        for text in ((line + "\n") * 10000, line * 10000, "a1" * 500000):
-            started = time.perf_counter()
-            self.assertFalse(pcs._secret(text + "\nfim"))
-            self.assertLess(time.perf_counter() - started, 8)
 
     def test_checked_commits_are_remembered_and_one_can_be_released(self):
         self.use("docs")

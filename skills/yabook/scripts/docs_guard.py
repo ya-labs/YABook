@@ -11,7 +11,8 @@ import uuid
 from pathlib import Path
 
 from memory_runtime import secrets_filter
-from memory_runtime.secrets_filter import ANY_KEY, BELOW, FORMATS, KNOWN, LONG, PAIRS, REVERSED, _strong
+from memory_runtime.secrets_filter import (ANY_KEY, BELOW, COMMON, DOCUMENTS, FORMATS, KNOWN, LONG, MARK, PAIRS, REVERSED,
+                                           _document, _strong)
 from tasks_runtime import doc_transfer
 from tasks_runtime.card_docs import _reason
 from tasks_runtime.store import atomic_write
@@ -33,6 +34,13 @@ ORDINARY = re.compile(r"\$\{.*|\$[A-Z_][A-Z0-9_]*|\$env:.*|%\w+%|\{\{.*|<.*|\*+|
 EXAMPLE = re.compile(r"\W*(?:senhas?|password|passwd|pass|pwd|token|secret|segredo|chave|key|usu[aá]rio|user(?:name)?|x+|\.*|\**)\W*", re.I)
 
 
+# "senha: tigre", "DB_PASSWORD=tigre", "senha do banco: tigre": logo depois do sinal, vale também a palavra só com letras.
+PLAIN = re.compile(r"""(?:senhas?|password|passwd|passphrase|pwd)(?:\s+(?:d[aeo]s?|n[ao])\s+[\w-]+)?["'`*_]*\s*[:=]+[\s"'`*_(]*"""
+                   r"""(?P<value>[^\W\d_][\w@#$%&!*^+.-]{3,})(?![\w(\[/\\.-])""", re.I)
+# Começo de frase ou de código no lugar da senha.
+TALK = COMMON | set("""cada campo valor texto pedir pedida pedido definida exigida alterada trocada quem onde como deve pode precisa será veja
+                    usar confira conferir manter ficar fica está mínimo minimo máximo string bool boolean true false none null undefined
+                    varchar self this process input""".split())
 # Formatos em que os bytes não são texto. Termo curto "aparece" por acaso em qualquer imagem grande.
 MEDIA = {*doc_transfer.IMAGES, *".bmp .ico .tif .tiff .avif .heic .mp3 .mp4 .m4a .ogg .wav .webm .mov .woff .woff2 .ttf .otf".split()}
 # Abrem como o formato comum: com macro, modelo ou apresentação.
@@ -73,9 +81,16 @@ def _password(word, digits=True):
     return not ORDINARY.fullmatch(word) and not EXAMPLE.fullmatch(word) and _strong(word, digits)
 
 
+def _plain_password(word):
+    """Fora as frases, o nome de outra variável (`args.senha`, `nova_senha`) também não é senha."""
+    return not (word.casefold() in TALK or ORDINARY.fullmatch(word) or KEYWORD.search(word) or re.fullmatch(r"\w+(?:\.\w+)+", word))
+
+
 def _line_secret(line, after):
     if any(_password(found["value"], not key.group().lower().endswith(("token", "tokens")))
            for key in KEYWORD.finditer(line) for found in VALUE.finditer(line[key.end():key.end() + NEAR])):
+        return True
+    if any(_plain_password(found["value"].strip(".*_!-")) for found in PLAIN.finditer(line)):
         return True
     if KEYWORD.search(line) and any(re.fullmatch(r"[\w+=]+", found.group()) for found in LONG.finditer(line)):
         return True
@@ -100,7 +115,7 @@ def _secret(text):
     known = any(pattern.search(plain) for pattern in KNOWN)
     if known or _binary(text):
         return known
-    if FORMATS[-1].search(plain):
+    if FORMATS[-1].search(plain) or any(_document(found) == MARK for pattern in DOCUMENTS for found in pattern.finditer(plain)):
         return True
     lines = [line for line in plain.split("\n") if line.strip()]
     return any(HINT.search(line) and _line_secret(line, after) for line, after in zip(lines, [*lines[1:], ""]))

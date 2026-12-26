@@ -2,6 +2,7 @@
 import random
 import subprocess
 import sys
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -70,6 +71,46 @@ class DocsGuardTest(unittest.TestCase):
         notice = pcs.describe(dict(repositorio="docs", codigo=code, desde="2026-12-26T10:00:00-03:00"),
                               datetime.fromisoformat("2026-12-26T10:00:00-03:00"))
         self.assertEqual(notice, "Docs com commit sem enviar: falta a lista de termos restritos neste PC")
+
+    def test_common_sentences_about_passwords_are_sent(self):
+        for text in ("A senha é pedida sempre que a pessoa entra", "O token expira em 30min, e a chave de API fica no cofre",
+                     "Senha: nunca gravar no Docs", "Trocar a senha para outra mais forte até 2026-12-26", "Cada resposta usou 12000 tokens",
+                     "Token: ver docs/guia-2.md e o card @925", "password = os.environ['SENHA2']", "senha: ${SENHA_BANCO}",
+                     "Token: projetos/2026/guia2/pagina", "Chave de API: https://exemplo.net/v1/guia-2",
+                     "O usuário informa a senha quando entra com usuário/senha", "A credencial usa SHA-256 e OAuth2, na v1.6.32",
+                     "| Senha | Quem troca |\n| --- | --- |\n| banco | equipe |", "## Senha\n\nCombinada com cada equipe."):
+            with self.subTest(text):
+                self.assertFalse(docs_guard._secret(text))
+        for text in ("senha do banco: tigre2026", "A senha para o painel é: Tigre#Azul", "DB_PASSWORD=abc123xyz", "| senha | tigre2026 |",
+                     "tigre2026 é a senha do painel", "Senha\n\ntigre2026\n", "banco://root:tigre@servidor", "senha (tigre2026)",
+                     "curl -H 'Authorization: Bearer abcdef0123456789'", "entra com admin/tigre", "https://exemplo.net/v1/guia?token=abc123xyz", "PIN: 4821", "chave glpat-" + "a1B2c3D4e5F6g7H8i9J0k1"):
+            with self.subTest(text):
+                self.assertTrue(docs_guard._secret(text))
+
+    def test_large_text_is_checked_quickly(self):
+        line = "A senha é pedida sempre que a pessoa entra, com o token do dia, e usa_nomes_longos_de_variavel no meio. "
+        for text in ((line + "\n") * 10000, line * 10000, "a1" * 500000):
+            started = time.perf_counter()
+            self.assertFalse(docs_guard._secret(text + "\nfim"))
+            self.assertLess(time.perf_counter() - started, 8)
+
+    def test_plain_password_right_after_the_word_is_held(self):
+        for text in ("senha: tigre", "password=correcthorsebattery", "**Senha:** tigre", "DB_PASSWORD=tigre", "- senha do banco: tigre.",
+                     "Senha = `tigre`, usuário joao", "senha:tigre no painel"):
+            with self.subTest(text):
+                self.assertTrue(docs_guard._secret(text))
+        for text in ("password: string", "password=None", "senha = args.senha", "password=ler_senha(campo)", "senha: {valor}", "Senha: obrigatória",
+                     "Senha: cada equipe guarda a sua", "senha: senha", "Senhas: veja o cofre", "password = form[campo]"):
+            with self.subTest(text):
+                self.assertFalse(docs_guard._secret(text))
+
+    def test_valid_document_and_card_numbers_are_held(self):
+        for text in ("CPF 529.982.247-25", "52998224725", "Cartão 4111 1111 1111 1111", "4111111111111111"):
+            with self.subTest(text):
+                self.assertTrue(docs_guard._secret(text))
+        for text in ("CPF 529.982.247-26", "Cartão 4111 1111 1111 1112", "111.111.111-11", "Execução 52020323836", "1766764800000"):
+            with self.subTest(text):
+                self.assertFalse(docs_guard._secret(text))
 
 
 if __name__ == "__main__":
