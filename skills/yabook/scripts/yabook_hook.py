@@ -239,7 +239,7 @@ def task_clue(result, state, budget):
         store, _ = capture.open_store(cfg)
         if store is None:
             return
-        added = memory_clue.attach(result, store, state.get("tarefas_entregues", []), budget)
+        added = memory_clue.attach(result, store, state.get("tarefas_entregues", []), budget, cfg)
         if added:
             state["tarefas_entregues"] = state.get("tarefas_entregues", []) + [card["id"] for card in added]
             state["turno_tarefas"] = [{key: card[key] for key in ("id", "numero", "documentos")} for card in added]
