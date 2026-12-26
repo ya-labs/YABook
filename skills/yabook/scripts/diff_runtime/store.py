@@ -19,12 +19,16 @@ from pathlib import Path
 
 from memory_runtime.file_lock import file_lock
 
-try:
-    from zoneinfo import ZoneInfo
-    ZONE = ZoneInfo("America/Sao_Paulo")
-except Exception:
-    # Windows sem o pacote tzdata não tem base de fusos; o Brasil não tem horário de verão desde 2019.
-    ZONE = timezone(timedelta(hours=-3), "America/Sao_Paulo")
+
+def zone():
+    """Fuso dos registros, carregado só por quem grava: o hook importa este módulo a cada ferramenta."""
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("America/Sao_Paulo")
+    except Exception:
+        # Windows sem o pacote tzdata não tem base de fusos; o Brasil não tem horário de verão desde 2019.
+        return timezone(timedelta(hours=-3), "America/Sao_Paulo")
+
 
 VERSION = 1
 RETENTION_DAYS = 14
@@ -33,7 +37,7 @@ OUTSIDE = "_externos"
 
 
 def now_iso(stamp=None):
-    moment = datetime.fromtimestamp(stamp if stamp is not None else time.time(), ZONE)
+    moment = datetime.fromtimestamp(stamp if stamp is not None else time.time(), zone())
     return moment.isoformat(timespec="seconds")
 
 

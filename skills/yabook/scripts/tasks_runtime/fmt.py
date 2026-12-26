@@ -34,6 +34,8 @@ def _unquoted(text):
 
 
 def _strip_comment(line):
+    if "#" not in line:
+        return line.rstrip()
     for index, char in _unquoted(line):
         if char == "#" and (index == 0 or line[index - 1] in " \t"):
             return line[:index].rstrip()
