@@ -428,6 +428,72 @@ class AgentsTest(unittest.TestCase):
             with self.assertRaises(KeyError, msg=ref):
                 front_plan.write(self.store, ref, {})
 
+    def many(self, last=73):
+        for number in range(1, last + 1):
+            agents.create(self.store, "claude", "casa", "chat-%d" % number, self.epic)
+        return agents.get(self.store, last)
+
+    def once(self, data, name):
+        one = agents.numbered(self.store, data, name)
+        self.assertEqual(agents.numbered(self.store, data, one), one, name)
+        return one
+
+    def test_d1_one_pass_removes_every_prefix_before_another_marked_number(self):
+        data, heart = self.many(), "\U0001FA75"
+        for other in (73, 40):
+            self.assertEqual(self.once(data, "$12 %s %%%d · X" % (heart, other)), heart + " %73 · X")
+        self.assertEqual(self.once(data, "$12 $73 %s %%40 · X" % heart), heart + " %73 · X")
+
+    def test_d7_an_amount_after_the_number_is_kept(self):
+        data = self.many()
+        self.assertEqual(self.once(data, "$73 $5 de desconto"), "$73 $5 de desconto")
+        self.assertEqual(self.once(data, "$73 $5 mil de verba"), "$73 $5 mil de verba")
+        self.assertEqual(self.once(data, "$12 Meu nome"), "$73 Meu nome")  # prefixo que o próprio YABook pôs
+
+    def test_d8_symbols_made_of_letters_or_digits_do_not_repeat_the_number(self):
+        data = self.many()
+        for symbol in ("\u2139\ufe0f", "1\ufe0f\u20e3", "\u24c2\ufe0f", "\u2764\ufe0f"):
+            for sign in "$%>":
+                name = "%s %s73 · +Rotinas" % (symbol, sign)
+                self.assertEqual(self.once(data, name), name)
+        started = datetime.datetime.now()
+        agents.numbered(self.store, data, "\u2764\ufe0f" * 60 + " nota")
+        self.assertLess((datetime.datetime.now() - started).total_seconds(), 1)
+
+    def test_d2_two_conversations_in_the_environment_use_the_one_marked_last(self):
+        from tasks_runtime import front_runner
+        self.three()
+        both = dict(CODEX_THREAD_ID="chat-3", CLAUDE_CODE_SESSION_ID="chat-1")
+        agents.mark_call(self.store, "s1", "claude", "chat-1", 1)
+        with patch.dict(os.environ, both):
+            self.assertEqual(agents.caller(self.store)["conversa"], "chat-1")
+            agents.mark_call(self.store, "s3", "codex", "chat-3", 3)
+            self.assertEqual(agents.caller(self.store)["conversa"], "chat-3")
+            with patch.object(front_runner.delivery, "_git", side_effect=ValueError):
+                self.assertNotIn("CODEX_THREAD_ID", front_runner._environment(str(self.base)))
+
+    def test_d3_the_hook_refuses_identity_commands_of_a_subagent(self):
+        call = 'python "C:/y/yabook_tasks.py" --config c.json '
+        refused = ("agente vincular 2", "agente retomar", "agente concluir", "agente frente --tarefa @1", "retomar '$2'",
+                   "frente continuar +Casa", "frente incluir +Casa @1", "fila", "start @1")
+        for command in refused:
+            for extra, denied in ((dict(agent_id="a1"), True), ({}, False)):
+                event = dict(extra, session_id="s", cwd=str(self.base), hook_event_name="PreToolUse", tool_name="Bash",
+                             tool_input=dict(command=call + command))
+                with patch.object(hook, "config", return_value=self.cfg):
+                    result = hook.run(event)
+                decision = result.get("hookSpecificOutput", {}).get("permissionDecision")
+                self.assertEqual(decision == "deny", denied, (command, extra))
+        for command in ("agente lista", "frente list", "frente mostrar +Casa", "show @1", "log @1 --minutos 5", "edit @1 --titulo start"):
+            self.assertIsNone(agents.subagent_refusal(call + command), command)
+
+    def test_d9_after_binding_the_events_carry_the_new_number(self):
+        self.three()
+        agents.mark_call(self.store, "s1", "claude", "chat-1", 1)
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="chat-1"):
+            self.assertEqual(self.cli("agente", "vincular", "2")[0], 0)
+            self.assertEqual(agents.event_fields(self.store)["agente_id"], 2)
+
     def test_app_number_is_asked_once_when_the_task_starts_in_the_middle_of_the_answer(self):
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
         capture.set_active(self.store, "nova", self.fix)
