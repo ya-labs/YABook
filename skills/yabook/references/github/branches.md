@@ -10,16 +10,13 @@ Use:
 numero-descricao-curta
 ```
 
-Prefira o vínculo nativo:
+Crie, vincule e rastreie num comando:
 
-1. obtenha os Node IDs da issue e do repositório e o OID da base;
-2. execute `createLinkedBranch` com `issueId`, `name`, `oid` e `repositoryId`;
-3. consulte `issue.linkedBranches`;
-4. confirme o nome retornado;
-5. prepare a branch local rastreando a remota.
+```sh
+gh issue develop <numero> --name <nome> --base <base> --checkout
+```
 
-Criar ou publicar apenas com Git não comprova o vínculo.
-
-Sem suporte a `createLinkedBranch`, use Git somente quando autorizado, informe
-que o vínculo nativo ficou pendente e oriente a associação manual pela seção
-Development.
+O `gh` cria a branch pela API de vínculo da issue, e o hook avança a tarefa.
+`gh issue develop <numero> --list` mostra o vínculo. Criar ou publicar apenas
+com Git não vincula: se o `gh` falhar, informe e oriente a associação manual
+pela seção Development.
