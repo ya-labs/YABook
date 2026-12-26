@@ -748,7 +748,7 @@ def chat_title(cfg, session, agent="", conversation="", current="", app=False, t
         return desired
 
 
-def mark_call(cfg, session, agent="", conversation="", subagent=False, actions=()):
+def mark_call(cfg, session, agent="", conversation="", subagent=False):
     """Antes de um comando do Tasks: registra a conversa que chamou, para a autoria dos eventos (#693)."""
     store, _ = open_store(cfg)
     if store is None or not conversation:
@@ -758,7 +758,7 @@ def mark_call(cfg, session, agent="", conversation="", subagent=False, actions=(
         if number is None:
             found = agents.find_chat(store, agent, conversation)
             number = found["numero"] if found else None
-        agents.mark_call(store, session, agent, conversation, number, subagent=subagent, actions=actions)
+        agents.mark_call(store, session, agent, conversation, number, subagent=subagent)
     return ""
 
 

@@ -347,25 +347,17 @@ def _calls(store):
     return Path(store.root).joinpath(*CALLS)
 
 
-def mark_call(store, session, provider, conversation, number, when=None, subagent=False, actions=()):
-    """O hook registra a conversa logo antes de um comando do Tasks.
-
-    `acoes`: as que o subagente não pode rodar, com `sub` dizendo quem rodou. A última de cada ação, por conversa, fica por
-    um dia mesmo depois do corte do arquivo: o comando pode demorar."""
+def mark_call(store, session, provider, conversation, number, when=None, subagent=False):
+    """O hook registra a conversa logo antes de um comando do Tasks."""
     path = _calls(store)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [json.dumps(item, ensure_ascii=False) for item in _marked(store)]
-    old, lines = lines[:-CALLS_KEPT], lines[-CALLS_KEPT:]
-    held = {}
-    for line in old:
-        item = json.loads(line)
-        if _recent(item.get("ts"), when, 86400):
-            held.update({(item.get("conversa"), action): line for action in item.get("acoes", ())})
-    lines = list(dict.fromkeys(held.values())) + lines
-    row = dict(ts=_now(when), sessao=session, provedor=provider, conversa=conversation, agente_id=number)
-    if actions or subagent:
-        row.update(sub=bool(subagent), acoes=list(actions))
-    atomic_write(path, "\n".join(lines + [json.dumps(row, ensure_ascii=False)]) + "\n")
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()[-CALLS_KEPT:]
+    except OSError:
+        lines = []
+    lines.append(json.dumps(dict(ts=_now(when), sessao=session, provedor=provider, conversa=conversation,
+                                 agente_id=number, **(dict(sub=True) if subagent else {})), ensure_ascii=False))
+    atomic_write(path, "\n".join(lines) + "\n")
 
 
 def _marked(store):
@@ -375,47 +367,12 @@ def _marked(store):
     except OSError:
         return []
     found = []
-    for line in lines:
+    for line in lines[-CALLS_KEPT:]:
         try:
             found.append(json.loads(line))
         except ValueError:
             continue
     return found
-
-
-# Comandos que mudam quem o chat é ou o que ele faz: o subagente chega como o chat principal e não os roda (#978).
-_CLI = re.compile(r"""yabook_tasks\.py["']?(?:\s+--(?:config|root)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+))*"""
-                  r"""[ \t]+([a-z][a-z-]*)(?:[ \t]+([a-z][a-z-]*))?""")
-_AGENT_IDENTITY = {"vincular", "retomar", "concluir", "frente"}
-_FRONT_READ = {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa"}
-
-
-def restricted(action, sub=None):
-    """Nome da ação que o subagente não roda; None quando ela é livre."""
-    if (action in ("start", "fila", "retomar") or action == "agente" and sub in _AGENT_IDENTITY):
-        return "agente " + sub if action == "agente" else action
-    if action == "frente" and sub and sub not in _FRONT_READ:
-        return "frente " + sub
-    return None
-
-
-def restricted_actions(command):
-    return list(filter(None, (restricted(action, sub) for action, sub in _CLI.findall(command or ""))))
-
-
-def refuse_subagent(store, action, sub=None):
-    """A CLI recusa quando a última marca desta conversa para a mesma ação é de subagente.
-
-    Sem janela de tempo, porque o comando pode demorar. Limite: principal e subagente na mesma ação ao mesmo tempo."""
-    label = restricted(action, sub)
-    conversation = caller(store).get("conversa") if label else None
-    if not conversation:
-        return
-    for item in reversed(_marked(store)):
-        if item.get("conversa") == conversation and label in item.get("acoes", ()):
-            if item.get("sub"):
-                raise ValueError("Subagente não roda `%s` pelo chat principal; peça ao chat principal" % label)
-            return
 
 
 def recent_callers(store, when=None, window=CALL_WINDOW):
@@ -429,7 +386,8 @@ OWN_CONVERSATION = (("CODEX_THREAD_ID", "codex"), ("CLAUDE_CODE_SESSION_ID", "cl
 def caller(store, when=None, window=CALL_WINDOW):
     """Conversa que chamou a CLI: a do ambiente; sem ela, só quando uma única conversa chamou na janela.
 
-    Com as duas variáveis (um agente aberto dentro do outro), vale a conversa que o hook marcou por último."""
+    Com as duas variáveis (um agente aberto dentro do outro), vale a conversa que o hook marcou por último.
+    `sub`: a última chamada marcada pelo hook nesta conversa veio de um subagente, que traz o id do chat principal."""
     present = [(os.environ[variable], provider) for variable, provider in OWN_CONVERSATION if os.environ.get(variable)]
     if present:
         marked = _marked(store)
@@ -439,12 +397,13 @@ def caller(store, when=None, window=CALL_WINDOW):
         found = find_chat(store, provider, conversation)  # o vínculo de agora vale mais que o número da marca
         number = found["numero"] if found else latest.get("agente_id")
         session = latest.get("sessao") or hashlib.sha256(conversation.encode()).hexdigest()  # o nome que o hook dá
-        return dict(sessao=session, provedor=provider, conversa=conversation, agente_id=number)
+        sub = bool(latest.get("sub")) and _recent(latest.get("ts"), when, window)
+        return dict(sessao=session, provedor=provider, conversa=conversation, agente_id=number, **(dict(sub=True) if sub else {}))
     found = recent_callers(store, when, window)
     if len(found) != 1:
         return {}
     item = next(iter(found.values()))
-    return {key: item[key] for key in ("sessao", "provedor", "conversa", "agente_id") if key in item}
+    return {key: item[key] for key in ("sessao", "provedor", "conversa", "agente_id", "sub") if key in item}
 
 
 def event_fields(store):

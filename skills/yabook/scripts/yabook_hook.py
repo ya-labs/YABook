@@ -1051,15 +1051,6 @@ def tasks_work(event, session, command):
             tasks_capture("work", session, None, card)
 
 
-def restricted_actions(command):
-    """Ações do comando que o subagente não pode rodar; a marca as leva e a CLI é quem recusa (#978)."""
-    try:
-        from tasks_runtime import agents
-        return agents.restricted_actions(command)
-    except Exception:
-        return []
-
-
 CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
 
 
@@ -1792,8 +1783,7 @@ def run(event):
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
-                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event),
-                              restricted_actions(shell_command(event)))
+                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event))
             track_turn_command(shell_command(event), state)
         session.save(state)
         return {}  # só registra: o agente não recebe texto antes da ferramenta (#841)

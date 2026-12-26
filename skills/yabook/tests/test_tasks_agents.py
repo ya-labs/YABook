@@ -404,47 +404,15 @@ class AgentsTest(unittest.TestCase):
         with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="chat-1", CODEX_THREAD_ID="chat-3"):
             self.assertEqual(agents.caller(self.store)["conversa"], "chat-3")
 
-    def as_subagent(self, command, subagent=True, ago=0):
-        when = datetime.datetime.now().astimezone() - datetime.timedelta(seconds=ago)
-        agents.mark_call(self.store, "s1", "claude", "chat-1", 1, when=when, subagent=subagent,
-                         actions=agents.restricted_actions("python yabook_tasks.py " + command))
-
-    def refused(self, *command):
+    def test_subagent_cannot_take_another_agent_for_the_main_chat(self):
+        self.three()
+        agents.mark_call(self.store, "s1", "claude", "chat-1", 1, subagent=True)
         with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="chat-1"):
-            code, result = self.cli(*command)
-        return code != 0 and "Subagente" in json.dumps(result, ensure_ascii=False)
-
-    def test_d3_a_slow_subagent_command_is_still_refused(self):
-        self.three()
-        self.as_subagent("agente vincular 3", ago=120)
-        self.assertTrue(self.refused("agente", "vincular", "3"))
-        self.as_subagent("agente vincular 3", subagent=False)  # o chat principal continua podendo
-        self.assertFalse(self.refused("agente", "vincular", "3"))
-
-    def test_d3_parallel_calls_of_other_actions_neither_pass_nor_refuse(self):
-        self.three()
-        self.as_subagent("agente vincular 3")
-        self.as_subagent("agente lista", subagent=False)
-        self.assertTrue(self.refused("agente", "vincular", "3"))
-        self.as_subagent("agente vincular 2", subagent=False)
-        self.as_subagent("agente lista")
-        self.assertFalse(self.refused("agente", "vincular", "2"))
-
-    def test_d4_a_subagent_neither_concludes_nor_moves_the_front(self):
-        self.three()
-        for command in (("agente", "concluir"), ("agente", "frente", "--tarefa", self.fix)):
-            self.as_subagent(" ".join(command[:2]))
-            before = agents.get(self.store, 1)
-            self.assertTrue(self.refused(*command), command)
-            self.assertEqual(agents.get(self.store, 1), before)
-
-    def test_d4_the_mark_survives_the_cut_of_the_file(self):
-        self.three()
-        self.as_subagent("agente concluir", ago=60)
-        with patch.object(agents, "CALLS_KEPT", 5):
-            for number in range(20):
-                agents.mark_call(self.store, "s2", "claude", "chat-2", 2)
-        self.assertTrue(self.refused("agente", "concluir"))
+            code, result = self.cli("agente", "vincular", "3")
+            self.assertNotEqual(code, 0)
+            self.assertIn("Subagente", json.dumps(result, ensure_ascii=False))
+            agents.mark_call(self.store, "s1", "claude", "chat-1", 1)  # o chat principal continua podendo
+            self.assertEqual(self.cli("agente", "vincular", "3")[0], 0)
 
     def test_the_three_signs_work_on_resume_and_front_commands(self):
         from tasks_runtime import fronts, front_plan
@@ -503,21 +471,6 @@ class AgentsTest(unittest.TestCase):
             self.assertEqual(agents.caller(self.store)["conversa"], "chat-3")
             with patch.object(front_runner.delivery, "_git", side_effect=ValueError):
                 self.assertNotIn("CODEX_THREAD_ID", front_runner._environment(str(self.base)))
-
-    def test_d3_the_hook_only_marks_and_refuses_nothing(self):
-        call = 'python "C:/y/yabook_tasks.py" --config c.json '
-        for command, label in (("agente vincular 2", "agente vincular"), ("agente retomar", "agente retomar"),
-                               ("frente incluir +Casa @1", "frente incluir"), ("start @1", "start"), ("fila", "fila")):
-            self.assertEqual(agents.restricted_actions(call + command), [label])
-        for command in ("agente lista", "frente list", "frente mostrar +Casa", "show @1", "edit @1 --titulo start"):
-            self.assertEqual(agents.restricted_actions(call + command), [], command)
-        for extra in (dict(agent_id="a1"), {}):
-            event = dict(extra, session_id="chat-1", cwd=str(self.base), hook_event_name="PreToolUse", tool_name="Bash",
-                         tool_input=dict(command=call + "agente concluir"))
-            with patch.object(hook, "config", return_value=self.cfg):
-                self.assertEqual(hook.run(event), {})
-            mark = agents._marked(self.store)[-1]
-            self.assertEqual((mark["sub"], mark["acoes"]), (bool(extra), ["agente concluir"]))
 
     def test_d9_after_binding_the_events_carry_the_new_number(self):
         self.three()
