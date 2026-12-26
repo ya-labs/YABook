@@ -1,3 +1,6 @@
+import contextlib
+import io
+import threading
 import datetime
 import json
 import os
@@ -480,6 +483,29 @@ class IssueFlowTest(unittest.TestCase):
             reply = self.tasks.start("issue-agenda", self.root / "local" / "ativa.json")
             hook.run(dict(event, hook_event_name="PostToolUse", tool_response=dict(stdout=json.dumps(reply, ensure_ascii=False))))
             self.assertEqual(capture.active(self.store, session) or capture.chosen(self.store, session, include_epic=True), expected)
+
+    def test_hook_does_not_wait_forever_for_the_data_lock(self):
+        self.run_hook("git status")
+        held, release = threading.Event(), threading.Event()
+
+        def busy():
+            with self.store.lock():
+                held.set()
+                release.wait(60)
+
+        worker = threading.Thread(target=busy)
+        worker.start()
+        held.wait(10)
+        event = dict(hook_event_name="Stop", session_id="sessao", cwd=str(self.repo), last_assistant_message="Pronto.")
+        with patch.object(hook, "LOCK_WAIT", 0.5), patch.object(hook, "spawn_background"), contextlib.redirect_stdout(io.StringIO()):
+            done = threading.Thread(target=hook.main, args=([], io.StringIO(json.dumps(event))), daemon=True)
+            done.start()
+            done.join(30)
+        stuck = done.is_alive()
+        release.set()  # antes do tearDown, que apaga a pasta
+        worker.join()
+        done.join()
+        self.assertFalse(stuck)
 
     def test_only_a_real_change_of_the_conversation_folder_swaps_the_active_card(self):
         other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]

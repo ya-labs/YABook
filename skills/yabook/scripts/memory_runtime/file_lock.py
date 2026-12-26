@@ -3,6 +3,9 @@ import contextlib
 import os
 import time
 
+# Espera máxima pela trava dos dados de quem não pede um prazo; None: sem limite. O hook define, para não prender a conversa.
+default_wait = None
+
 
 @contextlib.contextmanager
 def file_lock(stream, shared=False, *, blocking=True, timeout=None):

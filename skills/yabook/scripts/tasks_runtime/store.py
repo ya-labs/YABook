@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 
+from memory_runtime import file_lock as locking
 from memory_runtime.file_lock import file_lock
 from . import fmt, materials, substeps
 from .precommit_hook import find_terms, load_terms
@@ -246,6 +247,7 @@ def data_lock(root, timeout=None):
     root = Path(root).expanduser().resolve()
     with _LOCKS_GUARD:
         state = _LOCKS.setdefault(os.path.normcase(str(root)), dict(mutex=threading.RLock(), depth=0))
+    timeout = locking.default_wait if timeout is None else timeout
     deadline = None if timeout is None else time.monotonic() + timeout
     if not state["mutex"].acquire(timeout=-1 if timeout is None else timeout):
         raise BlockingIOError("Dados do Tasks em uso")

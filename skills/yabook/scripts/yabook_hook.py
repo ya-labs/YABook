@@ -17,6 +17,7 @@ from pathlib import Path
 import friction
 from diff_runtime import capture as diff_capture
 from background import launch
+from memory_runtime import file_lock as locking
 from memory_runtime.core import Vault, project_scope, read_json, write_json
 from notices import own_prompt
 from session_state import SessionState
@@ -1921,6 +1922,9 @@ def options(argv):
     return parser.parse_args(argv)
 
 
+LOCK_WAIT = 5  # segundos que o hook espera a trava dos dados; depois segue sem gravar (#979)
+
+
 def main(argv=None, stream=None):
     argv = sys.argv[1:] if argv is None else argv
     protocol = "native"
@@ -1941,7 +1945,11 @@ def main(argv=None, stream=None):
                 return 0
         event = normalize_event(json.load(stream or sys.stdin), protocol)
         started = time.monotonic()
-        output = run(event)
+        waiting, locking.default_wait = locking.default_wait, LOCK_WAIT
+        try:
+            output = run(event)
+        finally:
+            locking.default_wait = waiting
         record_stats("Latencia", 0, evento=event.get("hook_event_name"),
                      ms=round((time.monotonic() - started) * 1000, 1))
         print(json.dumps(event_response(output, protocol), ensure_ascii=False))

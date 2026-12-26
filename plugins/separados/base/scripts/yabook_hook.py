@@ -68,6 +68,8 @@ def main():
         from stdio_utf8 import utf8_stdio
         utf8_stdio()
         event = json.loads(sys.stdin.read() or "{}")
+        from memory_runtime import file_lock as locking
+        locking.default_wait = 5  # segundos pela trava dos dados; depois o hook segue sem gravar (#979)
         if text := run(event):
             print(json.dumps(dict(hookSpecificOutput=dict(hookEventName=event["hook_event_name"], additionalContext=text)),
                              ensure_ascii=False))
