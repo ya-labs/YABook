@@ -269,6 +269,23 @@ class CardDocumentTest(unittest.TestCase):
         self.git("push", "-q", "-u", "origin", "main")
         self.assertEqual(len(self.withdraw()["retirar"]), 1)
 
+    def test_text_written_by_another_chat_during_the_copy_stays(self):
+        docs = doc_links._open(self.docs)
+        self.write("docs/arquivos/README.md", "# Arquivos\n")
+        self.write("docs/arquivos/tela.png", "x")
+        docs = doc_links._open(self.docs)
+        self.write("docs/arquivos/README.md", "# Arquivos\n\nTexto de outro chat.\n")
+        self.write("docs/plano.md", PLAN + "\nOutra linha.\n")
+        for address in ("docs/arquivos/tela.png", "docs/plano.md"):
+            doc_links.connect(self.tasks, self.docs, self.card, address, None, docs)
+        self.assertIn("Texto de outro chat.", self.read("docs/arquivos/README.md"))
+        self.assertIn("tela.png", self.read("docs/arquivos/README.md"))
+        self.assertIn("Outra linha.", self.read("docs/plano.md"))
+        stale = doc_links._open(self.docs)
+        stale.pages["docs/plano.md"] = PLAN  # outro chat ligou depois da leitura: a marca não se repete
+        doc_links._mark(stale, ("docs/plano.md", ""), self.store.get(self.card)["data"])
+        self.assertEqual(self.read("docs/plano.md").count("Ligar as páginas"), 1)
+
     def test_damaged_copy_keeps_the_attachment(self):
         key = self.attach("nota.md", "# Nota\n\nUma linha.\n")
         self.attach("Carta.docx", docx("Bom dia"))

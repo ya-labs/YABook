@@ -150,6 +150,16 @@ def _merge_body(base, ours, theirs):
     return "\n\n".join(part for part in (text, log and "## Registro\n\n" + "\n".join(log)) if part)
 
 
+def _merge_conversations(ours, theirs):
+    """Lista escrita sozinha a cada entrega: vale a referência mais nova de cada conversa, na ordem do tempo."""
+    from .delivery import MAX_CONVERSATIONS
+    when, found = lambda item: datetime.fromisoformat(item["em"]), {}
+    for item in sorted([*(ours or []), *(theirs or [])], key=when):
+        found.pop((item["provedor"], item["conversa"]), None)
+        found[item["provedor"], item["conversa"]] = item
+    return list(found.values())[-MAX_CONVERSATIONS:]
+
+
 def _merge_card(store, base, ours, theirs):
     """Junta o card campo a campo. O mesmo campo com valores diferentes nos dois lados fica para a pessoa."""
     (old, old_body), (our, our_body), (their, their_body) = (
@@ -162,6 +172,8 @@ def _merge_card(store, base, ours, theirs):
         # A posição é calculada ao mudar de coluna: cada máquina chega a um número para o mesmo movimento.
         if key == "atualizada" or (key == "ordem" and same_move):
             data[key] = newer.get(key)
+        elif key == "conversas":
+            data[key] = _merge_conversations(our.get(key), their.get(key))
         else:
             data[key] = _pick(old.get(key), our.get(key), their.get(key))
     data = store.normalize(data)

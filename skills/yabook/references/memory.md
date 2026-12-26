@@ -208,7 +208,7 @@ frequência e `incorporate`. Proponha `incorporate: true` para compartilhar
 aprendizados úteis no escopo escolhido; a pessoa aprova a política uma vez, não
 cada registro. `false` ou ausência mantém somente consulta. Includes/excludes
 são listas de caminhos por componentes, por exemplo
-`[["Agrosys", "Apps comerciais"]]`. Sem include explícito, não cadastrar.
+`[["Exemplo", "Apps comerciais"]]`. Sem include explícito, não cadastrar.
 Colaboradores GitHub podem ler a base inteira; filtros controlam uso, não acesso.
 Perfil e preferências externos são excluídos, inclusive da incorporação.
 
@@ -279,7 +279,7 @@ nota de ao menos 50% da melhor), um
 vizinho por relação explícita; entidade vale pelos registros que a citam. Até
 dois registros de outros projetos disputam a mesma ordem, com `project` marcando
 a origem, quando contêm 75% dos termos ou o mesmo nome técnico. Um nome técnico
-sozinho (`lnws_gvintegra.p`, `wgv024c1`) basta para o hook buscar; confirmação
+sozinho (`meta_integrado.p`, `abc123d4`) basta para o hook buscar; confirmação
 curta (`1 - pode`) e aviso automático não buscam. Gatilho bom é
 a frase que a pessoa usaria, não uma palavra solta.
 Não considere hipóteses diagnósticos nem preferências inferidas regras obrigatórias.

@@ -2,10 +2,12 @@
 import json
 import subprocess
 
+from . import processes
+
 
 def run(*args, check=True, timeout=60, cwd=None):
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd, encoding="utf-8", errors="replace")
+        result = processes.run(args, timeout=timeout, cwd=cwd)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Tempo esgotado em " + args[0] + "; verificar rede e repetir") from exc
     if check and result.returncode:

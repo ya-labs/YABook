@@ -18,6 +18,7 @@ import friction
 from diff_runtime import capture as diff_capture
 from background import launch
 from memory_runtime.core import Vault, project_scope, read_json, write_json
+from notices import own_prompt
 from session_state import SessionState
 
 METHOD = """YABook ativo. Aplique o Método YABook no projeto conforme AGENTS.md local.
@@ -309,7 +310,7 @@ def needs_memory(prompt):
     prompt = own_prompt(prompt)  # aviso automático não é pedido da pessoa
     terms = {t.casefold() for t in re.findall(r"[\w-]+", prompt)} - STOPWORDS - CONTINUATION
     terms = {t for t in terms if not trivial(t)}
-    # Um nome técnico sozinho (ex.: lnws_gvintegra.p) já é assunto suficiente para buscar.
+    # Um nome técnico sozinho (ex.: meta_integrado.p) já é assunto suficiente para buscar.
     return len(terms) >= 2 or bool(identifiers(prompt))
 
 
@@ -319,27 +320,6 @@ TASK_ASKS = dict(anexo=r"\banex", anotacao=r"\banota", link=r"\b(link|url|refere
                  reestimativa=r"\b(size|reestim|estimativa|tamanho)")
 TASK_ACTIONS = dict(anexo=r"\banexar\b", anotacao=r"\banotacao\s+\S+\s+criar\b", link=r"\bedit\b.*\s--ref\b",
                     memoria=r"\bmemorias\s+vincular\b", reestimativa=r"\bedit\b.*\s--size\b")
-HOST_NOTICE = r"\s*<system-reminder>.*?</system-reminder>"
-# Avisos de tarefa em segundo plano, de subagente e de outra sessão, em qualquer linha da mensagem (#841).
-# Começam no início da linha; sem fechamento, vão até o fim. A linha que o host põe depois do relatório também sai.
-AUTOMATIC = re.compile(
-    r"^(?:Another Claude session sent a message:\s*)?"
-    r"<(task-notification|side-sessions-event|ci-monitor-event|agent-message|cross-session-message)\b[^>]*>"
-    r".*?(?:</\1>|\Z)(?:\s*\n(?:That \"other Claude session\"|This came from another Claude session)[^\n]*)?"
-    r"|^(?:<system-reminder>\s*)?\[SYSTEM NOTIFICATION\b.*?(?:</system-reminder>|\Z)", re.S | re.M)
-
-
-# Texto que o editor (arquivo aberto, seleção) e o navegador (instruções) põem na mensagem: em 27% das pistas do estudo
-# de 18/12/2026 a busca partiu dele, e não do pedido (#750). Só bloco fechado no começo da linha; citação no meio
-# da linha continua sendo da pessoa. As mesmas marcas o Tasks já separa ao ler conversas.
-HOST_CONTEXT = re.compile(r"^[ \t]*<(ide_opened_file|ide_selection|browser_instruction)\b[^>]*>.*?</\1>[ \t]*", re.S | re.M)
-
-
-def own_prompt(prompt):
-    """Só o que a pessoa escreveu: sem os avisos que o app põe antes (#779), avisos automáticos (#841) nem o
-    texto do editor e do navegador (#750). Mensagem só de avisos fica vazia."""
-    own = re.sub(r"^(?:" + HOST_NOTICE + r")+\s*", "", prompt or "", flags=re.S)
-    return HOST_CONTEXT.sub("", AUTOMATIC.sub("", own)).strip()
 
 
 def task_asks(prompt):

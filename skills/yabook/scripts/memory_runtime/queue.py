@@ -72,6 +72,27 @@ def _blocked(vault):
     return None
 
 
+TRIES = 5
+
+
+def _tries(path):
+    """Quantas vezes seguidas o lote não pôde ser lido ou gravado. Na última, a pessoa é avisada; o lote fica."""
+    counter = path.with_suffix(".espera")
+    with contextlib.suppress(OSError):
+        count = int(counter.read_text(encoding="utf-8")) + 1 if counter.is_file() else 1
+        counter.write_text(str(count), encoding="utf-8")
+        return count
+    return 0
+
+
+def _waits(vault, error):
+    """A falha é do momento, e não do lote: outro processo gravava, enviava ou segurava um arquivo."""
+    from .gitstore import pending_automatic
+    if isinstance(error, OSError) or str(error).startswith("Base mudou"):
+        return True
+    return bool((vault.local / "publication.json").exists() and not pending_automatic(vault) or _blocked(vault))
+
+
 def _log(directory, outcome):
     with open(directory / "results.jsonl", "a", encoding="utf-8") as log:
         log.write(json.dumps(outcome, ensure_ascii=False) + "\n")
@@ -120,11 +141,18 @@ def apply_queue(config_path):
                 outcome.update(learn(vault, item["payload"], item["actor"], config_path,
                                      item["workspace"], queue=False, publish=False))
             except Exception as error:  # Falha fica registrada e é avisada no início da sessão.
+                if _waits(vault, error):  # o lote continua na fila para a próxima vez
+                    if not isinstance(error, OSError):
+                        break
+                    if _tries(path) == TRIES:
+                        _log(directory, dict(outcome, status="failed", error=("O lote continua na fila, mas não consigo usá-lo: %s" % error)[:300]))
+                    continue  # um arquivo preso não segura os seguintes
                 outcome.update(status="failed", error=str(error)[:300])
             if outcome.get("status") == "sandbox_read_only":
                 break  # este processo também não grava na base: o lote espera um que grave
             _log(directory, outcome)
             path.unlink(missing_ok=True)
+            path.with_suffix(".espera").unlink(missing_ok=True)
             results.append(outcome)
     return results
 
