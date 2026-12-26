@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 import yabook_tasks
 from tasks_runtime.description import description_issues, description_model
-from tasks_runtime import capture, issueflow
+from tasks_runtime import agents, capture, issueflow
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -286,8 +286,8 @@ class IssueFlowTest(unittest.TestCase):
         self.assertEqual(issueflow.ref_from_branch(self.repo), "org/app#12")
         self.assertIsNone(issueflow.ref_from_branch(self.repo, "main"))
 
-    def run_hook(self, command, stdout=""):
-        event = dict(session_id="sessao", cwd=str(self.repo), hook_event_name="PostToolUse", tool_name="Bash",
+    def run_hook(self, command, stdout="", **extra):
+        event = dict(extra, session_id="sessao", cwd=str(self.repo), hook_event_name="PostToolUse", tool_name="Bash",
                      tool_input=dict(command=command), tool_response=dict(stdout=stdout))
         hook.run(event)
         return hook.state_path(event).stem
@@ -383,6 +383,84 @@ class IssueFlowTest(unittest.TestCase):
                 self.assertEqual(self.store.get(other)["data"]["coluna"], "backlog")
         self.assertEqual(hook.command_dir(f"cd {self.base}; cd app-12 && git status", "/"), str(self.base / "app-12"))
         self.assertEqual(hook.command_dir("git status", str(self.repo)), str(self.repo))
+
+    def test_subagent_moves_the_card_without_changing_the_conversation(self):
+        """#978: o subagente usa a sessão da conversa principal, que segue com a tarefa e o nome dela."""
+        epic = self.tasks.add("issue", "Coordenação", nivel="epico")["id"]
+        session = self.run_hook("git status")
+        capture.set_active(self.store, session, epic, self.cfg)
+        path = capture._session_file(self.store, session)
+        marker = self.root / "local" / "ativa.json"
+        before = path.read_text(encoding="utf-8"), marker.is_file() and marker.read_text(encoding="utf-8")
+        agents.ensure(self.store, "claude", self.cfg["machine"], "conversa-1", epic)
+        title = agents.title(self.store, agents.get(self.store, 1), capture.chosen(self.store, session, include_epic=True))
+        self.assertTrue(title)
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
+        worker = dict(agent_id="a1", agent_type="general-purpose")
+        with patch.object(hook, "spawn_background"), patch.object(hook, "claude_app", return_value=True), \
+             patch.object(hook, "tasks_capture", wraps=hook.tasks_capture) as calls:
+            self.run_hook("git switch -c 12-agenda", **worker)
+            self.assertNotIn("app_number", [call.args[0] for call in calls.call_args_list])  # não pede para trocar o nome
+        self.assertEqual(self.data()["data"]["coluna"], "andamento")
+        self.assertIn("Desenvolvimento iniciado na branch 12-agenda.", self.data()["body"])
+        state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((state.get("epico"), state.get("ativa")), (epic, None))
+        self.assertEqual((capture.chosen(self.store, session, include_epic=True),
+                          marker.is_file() and marker.read_text(encoding="utf-8")), (epic, before[1]))
+        data = agents.get(self.store, 1)
+        self.assertEqual((data["frente"], agents.title(self.store, data, capture.chosen(self.store, session, include_epic=True))),
+                         (epic, title))
+        # PR aberto pelo subagente segue a mesma regra.
+        with patch.object(hook, "spawn_background"):
+            self.run_hook("gh pr create --title X", "https://github.com/org/app/pull/31\n", **worker)
+        self.assertEqual(self.data()["data"]["coluna"], "testes")
+        self.assertEqual(capture.chosen(self.store, session, include_epic=True), epic)
+
+    def test_subagent_hours_go_to_the_card_of_its_branch_or_nowhere(self):
+        other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
+        folder = self.base / "app-13"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "13-outra", str(folder)],
+                       check=True, capture_output=True)
+        session = self.run_hook("git status")
+        with patch.object(hook, "tasks_capture") as capture_call:
+            for where, expected in ((folder, [("work", session, None, other)]), (self.repo, [])):  # main não diz o card
+                for tool, given in (("Edit", dict(file_path=str(where / "a.txt"))), ("Bash", dict(command="python -m unittest"))):
+                    capture_call.reset_mock()
+                    event = dict(agent_id="a1", cwd=str(where), tool_name=tool, tool_input=given)
+                    hook.tasks_work(event, session, given.get("command", ""))
+                    self.assertEqual([call.args for call in capture_call.call_args_list], expected, (tool, where))
+            capture_call.reset_mock()
+            hook.tasks_work(dict(cwd=str(self.repo), tool_name="Edit", tool_input={}), session, "")
+            self.assertEqual([call.args for call in capture_call.call_args_list], [("work", session)])
+
+    def test_subagent_issue_is_not_given_to_the_active_card_of_the_chat(self):
+        session = self.run_hook("git status")
+        capture.set_active(self.store, session, "issue-agenda", self.cfg)
+        command = 'gh issue create --title "Outra coisa" --body x'
+        for extra, expected in ((dict(agent_id="a1"), None), ({}, "issue-agenda")):
+            event = dict(extra, session_id="sessao", cwd=str(self.repo), tool_name="Bash", tool_input=dict(command=command),
+                         hook_event_name="PostToolUse", tool_response=dict(stdout="https://github.com/exemplo/loja/issues/99\n"))
+            with patch.object(issueflow, "create_from_issue", side_effect=ValueError("parou aqui")) as create:
+                hook.run(event)
+            self.assertEqual(create.call_args.kwargs["active"], expected, extra)
+
+    def test_subagent_start_command_does_not_change_the_conversation(self):
+        epic = self.tasks.add("issue", "Coordenação", nivel="epico")["id"]
+        session = self.run_hook("git status")
+        capture.set_active(self.store, session, epic, self.cfg)
+        command = "python yabook_tasks.py start issue-agenda"
+        for extra, expected in ((dict(agent_id="a1"), epic), ({}, "issue-agenda")):  # a própria conversa continua assumindo
+            event = dict(extra, session_id="sessao", cwd=str(self.repo), tool_name="Bash", tool_input=dict(command=command))
+            hook.run(dict(event, hook_event_name="PreToolUse"))
+            reply = self.tasks.start("issue-agenda", self.root / "local" / "ativa.json")
+            hook.run(dict(event, hook_event_name="PostToolUse", tool_response=dict(stdout=json.dumps(reply, ensure_ascii=False))))
+            self.assertEqual(capture.active(self.store, session) or capture.chosen(self.store, session, include_epic=True), expected)
+
+    def test_own_branch_still_takes_the_task(self):
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
+        with patch.object(hook, "spawn_background"):
+            session = self.run_hook("git switch -c 12-agenda", agent_type="revisor")  # `--agent` não é subagente
+        self.assertEqual(capture.active(self.store, session), "issue-agenda")
 
     def test_worktree_target_and_shell_path(self):
         base = str(self.base)

@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import events, materials, notes, rounds, saved_filters, sheet, subjects, tree
+from . import agents, events, materials, notes, rounds, saved_filters, sheet, subjects, tree
 from .commands import Tasks, today
 try:
     from . import fronts
@@ -646,6 +646,9 @@ def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=No
 
 
 def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
+    # O quadro aberto por um chat herdaria o id dele, e o que a pessoa faz na tela sairia como do agente.
+    for variable, _ in agents.OWN_CONVERSATION:
+        os.environ.pop(variable, None)
     server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT,
                          writer=writer, schedule_sync=schedule_sync)
     url = "http://127.0.0.1:%d/" % server.server_address[1]

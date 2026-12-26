@@ -26,7 +26,7 @@ KINDS = ("maquina", "tarefa", "epico", "agente", "conversa")
 ANY_MACHINE = "qualquer"
 ORIGINS = ("agente", "pedido")
 MAX_TEXT = 500
-_AGENT_ID = re.compile(r"^\$?(\d+)(?:@([\w-]+))?$")
+_AGENT_ID = re.compile(r"^[$%>]?(\d+)(?:@([\w-]+))?$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PROVIDERS = ("claude", "codex", "kilo")
 

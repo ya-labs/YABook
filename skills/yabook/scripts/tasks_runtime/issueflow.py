@@ -133,15 +133,18 @@ def find(store, ref, *, cache=None):
 
 
 def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=None, relatorio=None, *, factors=None,
-            reason=None, coverage=None, automatic=False):
-    """Aplica a fase à tarefa da issue; devolve None quando não há tarefa para a referência."""
+            reason=None, coverage=None, automatic=False, activate=True):
+    """Aplica a fase à tarefa da issue; devolve None quando não há tarefa para a referência.
+
+    Sem `activate`, o início só move o card: a tarefa ativa da conversa e a da máquina ficam como estão.
+    """
     if fase not in PHASES:
         raise ValueError("Fase inválida: %s; use %s" % (fase, ", ".join(PHASES)))
     task = find(store, ref)
     if task is None:
         return None
     return _advance_task(store, cfg, task, fase, registro, pr, branch, session, relatorio,
-                         factors=factors, reason=reason, coverage=coverage, automatic=automatic)
+                         factors=factors, reason=reason, coverage=coverage, automatic=automatic, activate=activate)
 
 
 def _pass_stages(tasks, task, role, target):

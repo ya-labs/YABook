@@ -32,6 +32,8 @@ usam o mesmo `$n`; o provedor é só rótulo de cada chat.
 
 - `task agente lista [--todos]`: agentes ativos, do mais recente; mostra números repetidos.
 - `task agente atual`: o agente desta conversa.
+- O número é um só: `$n` (desenvolvedor), `%n` (coordenador) e `>n` (Orquestrador) levam ao mesmo agente. No
+  terminal, use `>n` sempre entre aspas; sem elas o resultado vai para um arquivo.
 - `task agente vincular $n`: este chat assume `$n`, com a frente como tarefa
   ativa; o agente criado sozinho para o chat é mesclado. Avisa quando outro chat
   usou `$n` nas últimas 2 horas.

@@ -132,9 +132,9 @@ def _plain(name):
 
 
 def find(store, name):
-    """Frente pelo nome (com ou sem `+`) ou pelo `$n` de um agente dela."""
+    """Frente pelo nome (com ou sem `+`) ou pelo número de um agente dela (`$n`, `%n` ou `>n`)."""
     items, name = listing(store), str(name or "").strip()
-    if name.startswith("$"):
+    if agents.is_ref(name):
         owner = agents.reference(agents.get(store, name))
         found = [item for item in items if owner in _crew(item)]
     else:
