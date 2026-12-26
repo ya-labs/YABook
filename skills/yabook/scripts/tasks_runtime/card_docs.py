@@ -96,11 +96,14 @@ def _send(root, pages, card):
 
 
 def _sent(root):
-    """Páginas que já estão no repositório remoto; None quando o Docs não tem um."""
+    """Páginas que estão no repositório remoto sem commit só desta máquina; None quando o Docs não tem um."""
     git = _git(root)
     for version in ("@{upstream}", "origin/HEAD"):  # a branch pode ainda não acompanhar o remoto
-        if not (listed := git("ls-tree", "-r", "-z", "--name-only", version)).returncode:
-            return set(listed.stdout.split("\0"))
+        if not git("rev-parse", "--symbolic-full-name", version).stdout.startswith("refs/remotes/"):
+            continue  # a branch pode acompanhar outra desta máquina
+        listed, ours = git("ls-tree", "-r", "-z", "--name-only", version), git("diff", "--name-only", "--no-renames", "-z", version + "...HEAD")
+        if not listed.returncode and not ours.returncode:
+            return set(listed.stdout.split("\0")) - set(ours.stdout.split("\0"))
     return set() if git("remote").stdout.strip() else None
 
 
@@ -170,11 +173,12 @@ def add(store, cfg, card, name, content, folder=None, confirmed=False):
     raw = materials._content(store, name, False, content)
     if reason := doc_transfer.broken(name, raw):
         raise ValueError("O arquivo não abre: " + reason)
-    doubt, sure = doc_transfer.secret(name, raw)
+    doubt, sure = doc_transfer.secret(name, raw, store.terms)
     if sure:
         raise ValueError("O arquivo %s, e o histórico do Docs guardaria isso. Retire e escolha de novo" % doubt)
-    if doubt and doubt != doc_transfer.UNREAD and not confirmed:
-        return dict(confirmar="O arquivo %s. O histórico do Docs guarda o que for enviado." % doubt)
+    picture = Path(name).suffix.lower() in doc_transfer.IMAGES  # a pessoa vê a imagem que escolheu
+    if doubt and not confirmed and not (picture and doubt == doc_transfer.UNREAD):
+        return dict(confirmar="%s: %s. O histórico do Docs guarda o que for enviado." % (name, doubt))
     root = Path(yabook_docs.git(root, "rev-parse", "--show-toplevel").strip())
     late = _receive(_git(root))  # antes de gravar, para não mexer numa página antiga; sem rede, segue
     with store.lock():

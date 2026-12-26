@@ -3,7 +3,7 @@
 Na dúvida, tira: uma frase comum mascarada custa uma lição; uma senha gravada custa muito mais."""
 import re
 
-from .core import SECRET
+from .padroes import SECRET
 
 MARK = "[acesso]"
 MARKS = (MARK, "[senha]")
@@ -14,12 +14,16 @@ _CORE = (r"\w{0,40}(?:senha|password|passwd|passphrase|secret|credencia[li]s?|cr
          r"|c[oó]digo (?:de |do )?(?:acesso|verifica[cç][aã]o|seguran[cç]a|confirma[cç][aã]o|autentica[cç][aã]o)")
 KEY = r"(?<![^\W_])(?:%s)(?![^\W_])" % _CORE
 ANY_KEY = r"(?<![^\W_])(?:%s|tokens)(?![^\W_])" % _CORE
-# Formatos que valem como segredo em qualquer lugar.
-FORMATS = (
+# Formato que só existe em chave de verdade; a passagem de anexos para o Docs nunca copia (doc_transfer).
+KNOWN = (
     re.compile(r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?(?:-----END [^-\n]*PRIVATE KEY-----|\Z)", re.S),
     SECRET,
     re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bxox[abeoprs]-[\w-]{10,}|\bglpat-[\w-]{16,}|\bnpm_\w{20,}"
                r"|\bhf_\w{20,}|\b[spr]k_(?:live|test)_\w{10,}|\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?"),
+)
+# Formatos que valem como segredo em qualquer lugar.
+FORMATS = (
+    *KNOWN,
     # Usuário e senha na mesma frase, sem dois-pontos: "entra com user root / senha tigre".
     re.compile(r"\b(?:login|usu[aá]rio|user(?:name)?)\b[^\n]{0,60}\b(?:senha|password)\s+\S{4,}", re.I),
     re.compile(r"(?<=://)[^\s/@:]*:[^\s/@]+(?=@)"),
