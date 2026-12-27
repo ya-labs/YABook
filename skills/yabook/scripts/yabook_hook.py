@@ -15,7 +15,6 @@ import unicodedata
 from pathlib import Path
 
 import friction
-import modelo_sombra
 from diff_runtime import capture as diff_capture
 from background import launch
 from memory_runtime.core import Vault, project_scope, read_json, write_json
@@ -1781,7 +1780,6 @@ def run(event):
         if event.get("tool_name") != "Read":  # a leitura só é registrada depois (hooks.json)
             track_tool(event, state)
         capture_diff(event, state, root, "before")
-        modelo_sombra.gravar(event.get("tool_name") or "", event.get("tool_input"), event.get("session_id", ""))
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
