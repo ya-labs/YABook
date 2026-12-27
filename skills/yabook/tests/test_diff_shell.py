@@ -453,7 +453,7 @@ class RetratoLentoTest(ProjetoTest):
         found, original = [], process.run
 
         def spy(args, **options):
-            found.append(next(item for item in args if item in ("add", "write-tree", "diff-index", "cat-file", "rev-parse")))
+            found.append(next(item for item in args if item in ("add", "ls-files", "cat-file", "rev-parse")))
             return original(args, **options)
         run = patch.object(process, "run", spy)
         run.start(); self.addCleanup(run.stop)
@@ -466,6 +466,13 @@ class RetratoLentoTest(ProjetoTest):
         self.assertEqual(found, ["add"])
         self.tool("PostToolUse")
         self.assertEqual((found, self.sessions(), self.marks()), (["add", "add"], [], []))
+
+    def test_command_that_changes_files_reads_each_side_once(self):
+        found = self.opened()
+        self.tool("PreToolUse"); self.write("dois\n"); self.write("novo\n", "novo.txt"); (self.repo / "b.txt").unlink()
+        self.tool("PostToolUse")
+        self.assertEqual(sorted(found), ["add", "add", "cat-file", "ls-files", "ls-files"])
+        self.assertEqual(self.copies(), {"a.txt": "um\n", "b.txt": "apagar\n", "novo.txt": None})
 
     def test_failed_command_that_changed_nothing_costs_nothing_to_the_next(self):
         self.write("ja alterado\n"); found = self.opened()
@@ -529,21 +536,22 @@ class RetratoLentoTest(ProjetoTest):
         self.assertEqual((self.tool("PostToolUse"), self.copies(), self.marks()), ("", {"a.txt": "um\n"}, []))
 
     def test_record_stopped_in_the_middle_is_done_by_the_next_command(self):
-        """O Git encerrado pelo prazo deixa a trava do índice que estava usando."""
-        self.tool("PreToolUse"); self.write("dois\n")
+        """O Git encerrado pelo prazo pode deixar a trava do índice que estava usando."""
         original = process.run
+        for step in ("ls-files", "cat-file"):
+            self.write("um\n"); self.prompt(step); self.tool("PreToolUse"); self.write("dois\n")
 
-        def stopped(args, **options):
-            if "write-tree" in args:
-                Path(options["env"]["GIT_INDEX_FILE"] + ".lock").touch()
-                raise subprocess.TimeoutExpired("git", 1)
-            return original(args, **options)
-        with patch.object(process, "run", stopped), self.after_pause():
-            self.assertEqual(self.tool("PostToolUse"), capture.Postponed.notice)
-        self.tool("PreToolUse", "git checkout .")
-        self.assertEqual((self.copies(), self.marks()), ({"a.txt": "um\n"}, []))
+            def stopped(args, **options):
+                if step in args:
+                    Path(options["env"].get("GIT_INDEX_FILE", str(self.temporary / "x")) + ".lock").touch()
+                    raise subprocess.TimeoutExpired("git", 1)
+                return original(args, **options)
+            with patch.object(process, "run", stopped), self.after_pause():
+                self.assertEqual(self.tool("PostToolUse"), capture.Postponed.notice)
+            self.tool("PreToolUse", "git checkout .")
+            self.assertEqual((self.copies("rodadas")[-1], self.marks()), ({"a.txt": "um\n"}, []))
 
-    def test_tree_that_git_refuses_ends_with_a_warning(self):
+    def test_missing_previous_version_ends_with_a_warning(self):
         self.write("fora do commit\n"); self.tool("PreToolUse")
         [folder] = self.temporary.glob(capture.OBJECTS + "*")
         for path in [path for path in folder.rglob("*") if len(path.parent.name) == 2]:  # o objeto do arquivo sumiu
