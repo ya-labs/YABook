@@ -63,28 +63,13 @@ class CardNumberContrastTest(unittest.TestCase):
                     self.assertGreater(contrast("--tema-texto", "--tema-card", theme, palette), number)
 
 
-def linear(light, chroma, hue):
-    """Luminância relativa (WCAG) de um oklch."""
-    a, b = chroma * math.cos(math.radians(hue)), chroma * math.sin(math.radians(hue))
-    l = (light + .3963377774 * a + .2158037573 * b) ** 3
-    m = (light - .1055613458 * a - .0638541728 * b) ** 3
-    s = (light - .0894841775 * a - 1.291485548 * b) ** 3
-    channels = (4.0767416621 * l - 3.3077115913 * m + .2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s,
-                -.0041960863 * l - .7034186147 * m + 1.707614701 * s)
-    return sum(weight * min(max(value, 0), 1) for weight, value in zip((.2126, .7152, .0722), channels))
-
-
-class FrontColourContrastTest(unittest.TestCase):
-    def test_front_number_is_readable_on_the_card_in_both_themes(self):
-        colours = re.findall(r'^\[data-cor="(\w+)"\] \{ --frente: light-dark\(oklch\(([\d. ]+)\), oklch\(([\d. ]+)\)\); \}', CSS, re.M)
-        self.assertEqual([name for name, _, _ in colours], list(fronts.COLORS[:len(colours)]))
-        self.assertEqual(len(colours) * 2, len(fronts.COLORS))
-        for name, *sides in colours:
-            for theme, side in zip(("light", "dark"), sides):
-                for palette_name, palette in palettes().items():
-                    with self.subTest(cor=name, tema=theme, paleta=palette_name):
-                        low, high = sorted((linear(*map(float, side.split())), luminance("--tema-card", theme, palette)))
-                        self.assertGreaterEqual((high + .05) / (low + .05), 4.5)
+class FrontColourTest(unittest.TestCase):
+    def test_every_front_color_has_a_tone_and_never_paints_text(self):
+        """A cor da frente é marca e linha; o texto fica no tom do tema, então nenhum tom precisa de contraste de letra."""
+        tones = re.findall(r'^\[data-cor="(\w+)"\] \{ --frente: light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\); \}', CSS, re.M)
+        self.assertEqual(tones, list(fronts.COLORS[:len(tones)]))
+        self.assertEqual(len(tones) * 2, len(fronts.COLORS))
+        self.assertEqual(re.findall(r"[^-\w]color:\s*var\(--frente", CSS), [])
 
 
 if __name__ == "__main__":

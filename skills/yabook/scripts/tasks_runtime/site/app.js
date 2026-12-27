@@ -62,6 +62,7 @@ function snapshotTask(id) {
 
 // Componentes compartilhados --------------------------------------------------
 const ICONS = {
+  pausa: '<path d="M5.5 3.5v9M10.5 3.5v9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   conversa: '<path d="M2 3h12v8H7l-3 2.5V11H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   lista: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   fila: '<path d="M2 3.5h7M2 8h4.5M2 12.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="m9.5 7 4.5 3-4.5 3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
@@ -2249,6 +2250,10 @@ async function chatRequest(path, body) {
   const response = await fetch(path, { method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
     headers: { Accept: "application/json", "X-YABook-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) } });
   const data = await response.json();
+  if (response.status === 403 && /Token da página/.test(data.error || "") && !sessionStorage.getItem("yabook.recarregou")) {
+    sessionStorage.setItem("yabook.recarregou", "1");
+    location.reload();
+  } else if (response.ok) sessionStorage.removeItem("yabook.recarregou");
   if (!response.ok) throw new Error(data.error || response.statusText);
   return data;
 }
@@ -2476,37 +2481,6 @@ function usagePanel(data) {
   return h("section", { "aria-label": "Uso das contas do Claude" },
     h("ul", { class: "uso-contas" }, (data.contas || []).map((account) => usageCard(account, account.conta === data.conectada))),
     unnamed ? h("p", { class: "vazio" }, `${unnamed} conta(s) sem nome nesta leitura: peça ao agente para nomear com task uso conta.`) : null);
-}
-
-// Recorte da visão Agentes (#739), pela frente do agente: Trabalho, Pessoal, Tudo ou épicos escolhidos.
-const AGENT_SCOPES = [["trabalho", "Trabalho"], ["pessoal", "Pessoal"], ["tudo", "Tudo"], ["epicos", "Épicos"]];
-
-function agentScope() {
-  const value = pref("agentes.recorte", "tudo");
-  return AGENT_SCOPES.some(([key]) => key === value) ? value : "tudo";
-}
-
-function agentScopeEpics() {
-  try {
-    const value = JSON.parse(pref("agentes.epicos", "[]"));
-    return Array.isArray(value) ? value.filter((id) => typeof id === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function agentScopeControl() {
-  const current = agentScope();
-  return AGENT_SCOPES.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao",
-    "aria-pressed": String(key === current),
-    onclick: () => { setPref("agentes.recorte", key); render(); } }, label));
-}
-
-function filterAgents(items, scope, epics = []) {
-  if (scope === "trabalho") return items.filter((agent) => agent.frente && !agent.frente.pessoal);
-  if (scope === "pessoal") return items.filter((agent) => !agent.frente || agent.frente.pessoal);
-  if (scope === "epicos") return items.filter((agent) => agent.frente && agent.frente.cadeia.some((id) => epics.includes(id)));
-  return items;
 }
 
 function panelHeader(title, action = null) {
@@ -3236,6 +3210,344 @@ async function loadDecisions() {
   if (app.estado) renderTabs();
 }
 
+// Tela Agentes (@903): só lê. Os cartões saem primeiro; o que espera a pessoa e o uso das contas chegam depois.
+const TEAM_RECENT = 86400000;  // desenvolvedor parado há mais tempo que isso só entra na conta
+
+function loadTeam() {
+  if (app.equipe && (app.equipe.andando || Date.now() - app.equipe.em < 15000)) return app.equipe;
+  // Enquanto a fila de pedidos não termina, ela não recomeça: senão o que ainda ia chegar se perde.
+  const reading = app.equipe = { ...app.equipe, andando: true };
+  // Os grupos só se separam com as perguntas e o uso na mão: antes disso, quem espera a pessoa sairia em "Parados".
+  const whole = () => reading.dados && reading.esperas !== undefined && reading.uso !== undefined;
+  const draw = () => { if (whole() && app.equipe === reading && currentView() === "agentes") render(); };
+  const arrive = (field) => (value) => { reading[field] = value; draw(); };
+  const failed = (part) => (bad, at) => {
+    const before = reading.falhas?.[part];
+    reading.falhas = { ...reading.falhas, [part]: bad };
+    if (at) reading.lidos = { ...reading.lidos, [part]: at };
+    if (bad && !before) draw();
+  };
+  reading.primeira = Promise.all([
+    screenRead("/api/tela-agentes", (data) => { reading.erro = ""; arrive("dados")(data); }, failed("dados")).catch((error) => arrive("erro")(error.message)),
+    screenRead("/api/tela-agentes/esperas", (data) => { reading.comCoordenadores = data.com_coordenadores; arrive("esperas")(data.esperas); }, failed("esperas"))
+      .catch(() => arrive("esperas")(reading.esperas || [])),
+    api("/api/uso").then(arrive("uso"), () => arrive("uso")(reading.uso || null)),
+  ]);
+  // O resto depois, um de cada vez: juntos, os pedidos pesados se atrasam no mesmo processo.
+  reading.tudo = [
+    () => screenRead("/api/tela-agentes/conversas", (data) => arrive("conversas")(data.conversas)),
+    () => screenRead("/api/tela-agentes/entregas", (data) => arrive("entregas")(data.entregas)),
+  ].reduce((before, next) => before.then(next).catch(() => {}), reading.primeira)
+    .finally(() => { reading.andando = false; reading.em = Date.now(); });
+  return reading;
+}
+
+// Tela com leitura guardada: desenha o que veio e, se o servidor ainda relê ou falhou, busca de novo com espera crescente.
+async function screenRead(path, arrive, failed = () => {}) {
+  const again = () => { if (currentView() === "agentes") screenRead(path, arrive, failed).catch(() => {}); };
+  let data;
+  try {
+    data = await chatRequest(path);
+  } catch (error) {
+    failed(true);
+    retryLater(path, true, again);
+    throw error;
+  }
+  failed(Boolean(data.falhou), data.lido_em);
+  arrive(data);
+  retryLater(path, data.atualizando || data.falhou, again);
+}
+
+// Releitura que falhou com dado na tela: avisa e diz a hora do que está sendo mostrado.
+function teamNote(reading) {
+  if (!Object.values(reading.falhas || {}).some(Boolean)) return null;
+  const shown = Object.values(reading.lidos || {}).sort()[0];
+  return h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar" + (shown ? `. Na tela, o que foi lido ${when(shown)}` : ""));
+}
+
+// A releitura periódica e a volta para a aba: com a aba escondida nada é pedido; ao voltar, relê e rearma.
+function teamAgain() {
+  if (currentView() !== "agentes" || document.hidden) return;
+  loadQueue(false).finally(render);  // "na fila" e "PC livre" não podem ficar da primeira abertura
+}
+
+function teamBack() {
+  if (currentView() !== "agentes" || document.hidden) return;
+  if (app.equipe) app.equipe.em = 0;
+  teamAgain();
+}
+
+const teamCard = (card) => (card ? (card.numero ? `@${card.numero} ` : "") + card.titulo : "");
+
+// A situação e há quanto tempo; quem trabalha vale antes da pergunta aberta, que aparece logo abaixo.
+function teamSituation(person, waits) {
+  const [text, symbol, kind] = person?.turno ? ["Trabalhando" + (person.desde ? " " + agentAgo(person.desde) : ""), "seta", "trabalhando"]
+    : waits.length ? ["Espera você " + agentAgo(waits[0].em), "pergunta", "esperando"]
+      : [person?.ultimo ? (person.fora ? "Visto " : "Parado ") + agentAgo(person.ultimo) : "Sem chat neste PC", "pausa", "parado"];
+  return h("span", { class: "agc-situacao", "data-situacao": kind }, icon(symbol), text);
+}
+
+// Três ordens: espera a pessoa, trabalhando, parado.
+const teamRank = (person, waits) => (waits.length ? 0 : person?.turno ? 1 : 2);
+
+// Três formas, uma por situação: quem precisa da pessoa, quem trabalha e quem está parado.
+const shortFront = (name) => name.replace(/^\+/, "");
+
+function teamMark(front) {
+  return h("i", { class: "agc-marca", "aria-hidden": "true", ...frontColor(front) });
+}
+
+function teamName_(name, number, face) {
+  return h("span", { class: "agc-nome" }, teamMark(face), h("b", {}, shortFront(name)), number ? h("small", {}, "%" + number) : null);
+}
+
+function coordinatorCard({ item, face, developers, waits, group }) {
+  const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
+  const main = (item.agente?.turno ? item.agente : team.find((person) => person.turno) || item.agente) || null;
+  const hands = item.desenvolvedores.filter((person) => person.turno).length;
+  const asked = group === "precisa" ? waits[0] : null;
+  const since = asked ? asked.em : group === "trabalhando" ? main?.desde : main?.ultimo;
+  // o que faz: o card em andamento; sem ele, o nome dado ao ajudante ou desenvolvedor que roda. Mensagem nunca.
+  const doing = teamCard(item.agente?.card) || teamCard(item.fila.find((card) => card.fazendo))
+    || team.filter((person) => person.turno).flatMap((person) => person.abertos || []).find(Boolean)
+    || item.desenvolvedores.find((person) => person.turno && person.titulo)?.titulo.replace(/^[$%]\d+[\s·:-]*/, "");
+  const open = () => openTeamPanel(face, item.agente, waits, developers, item.fila);
+  return h("li", { class: "caixa agc agc-" + group, ...frontCard(face) },
+    h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:coord" + item.numero, onclick: open },
+      teamName_(item.frente, item.numero, face),
+      group === "parado" ? h("small", {}, since ? agentAgo(since) : "sem chat neste PC") : null,
+      asked ? h("strong", { class: "agc-pergunta" }, asked.pergunta || asked.texto) : null,
+      asked?.mais ? h("small", {}, `+${asked.mais} ${asked.mais > 1 ? "pedidos" : "pedido"}`) : null,
+      group === "trabalhando" ? h("span", { class: "agc-faz" + (doing ? "" : " agc-sem") }, doing || "Sem descrição do trabalho") : null,
+      group === "trabalhando" ? h("small", { class: "agc-rodape" }, since ? agentAgo(since) : "",
+        hands ? h("span", {}, `${hands} ${hands > 1 ? "desenvolvedores" : "desenvolvedor"}`) : null) : null),
+    asked ? h("p", { class: "agc-acao" }, asked.link ? h("a", { class: "botao pequeno primario", href: asked.link }, "Abrir o chat") : null,
+      h("small", {}, asked.em ? agentAgo(asked.em) : "")) : null);
+}
+
+function orchestratorCard(person, waits) {
+  const face = { nome: person.nome, numero: person.numero, papel: "orquestrador", cor: "" };
+  return h("button", { type: "button", class: "agc-bloco-topo", "data-focus": "agc:orq" + person.nome, onclick: () => openTeamPanel(face, person, waits) },
+    h("strong", {}, person.nome.replace("Orquestrador de casa", "Orquestrador · Casa").replace("Orquestrador do trabalho", "Orquestrador · Trabalho")),
+    teamSituation(person, waits));
+}
+
+// O que roda agora, só com o que já é lido: o que faltar não aparece.
+function teamNow(data) {
+  const made = data.coordenadores.flatMap((item) => item.desenvolvedores).filter((person) => person.turno && person.card?.numero);
+  const queue = app.fila?.data?.programa === "ligado" ? app.fila.data.trabalhos : null;
+  const waiting = queue?.filter((job) => ["agendado", "segurado"].includes(job.situacao)).length;
+  if (!queue && !data.versao) return null;  // sem fila, PC nem versão, o bloco some e os outros ocupam o espaço
+  const parts = [made.map((person) => `$${person.numero} em @${person.card.numero}`).join(", "),
+    waiting ? `${waiting} na fila` : "", queue ? (queue.some((job) => job.situacao === "rodando") ? "PC ocupado" : "PC livre") : "",
+    data.versao ? "versão " + data.versao : ""].filter(Boolean);
+  return h("div", { class: "agc-bloco-topo" }, h("strong", {}, "Agora"), h("span", { class: "agc-uma", title: parts.join(" · ") }, parts.join(" · ")));
+}
+
+// Uso das contas em uma linha: o gasto da semana e quando renova. Sem leitura, o bloco não aparece.
+function teamUsage(usage) {
+  const accounts = (usage?.contas || []).filter((account) => account.estado !== "sem_dados");
+  if (!accounts.length) return null;
+  return h("div", { class: "agc-bloco-topo agc-uso" }, h("strong", {}, "Uso"), h("div", { class: "agc-contas" }, accounts.map((account) =>
+    h("div", { class: "agc-conta" },
+      h("span", {}, `${account.nome} · ${Math.round(account.usado)}%${account.estado === "real" ? "" : " estimado"}`),
+      h("div", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, account.usado)}%` })),
+      h("small", {}, [account.renova ? "renova " + new Date(account.renova).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" }) + (account.renova_aproximada ? " (aproximado)" : "") : null,
+        account.leitura?.antiga ? "leitura antiga, de " + when(account.lido) : null,
+        account.sem_calibragem ? "gasto novo sem calibração" : null].filter(Boolean).join(" · "))))));
+}
+
+function teamDevelopers(face, developers) {
+  if (!developers.length) return null;
+  const old = developers.filter(({ person, waits }) => !person.turno && !waits.length && Date.now() - Date.parse(person.ultimo) > 86400000);
+  const list = (items) => h("ul", { class: "eq-devs" }, items.map(({ person, waits }) => h("li", {},
+    h("button", { type: "button", class: "eq-dev", "data-focus": "eqd:" + person.referencia,
+      onclick: () => openTeamPanel({ ...face, numero: person.numero, papel: "desenvolvedor" }, person, waits) },
+      h("b", {}, "$" + person.numero), h("span", {}, teamCard(person.card) || (person.turno ? person.passo : person.frase) || ""),
+      h("small", { class: waits.length && !person.turno ? "agc-espera" : "" }, person.turno ? "trabalhando" : waits.length ? "espera você" : agentAgo(person.ultimo))))));
+  return [list(developers.filter((item) => !old.includes(item))),
+    old.length ? h("details", { class: "eq-parados" }, h("summary", {}, `${old.length} ${old.length > 1 ? "parados" : "parado"}`), list(old)) : null];
+}
+
+// Seção que abre e fecha; o navegador lembra a escolha. A busca abre sem mudar o que está guardado.
+function teamSection(key, title, content, { closed = false, forced = false, count = null, beside = null, note = "", extra = null } = {}) {
+  const stored = localStorage.getItem("yabook.agentes." + key);
+  const open = forced || (stored ? stored === "aberta" : !closed);
+  return h("details", { class: "recolhivel agc-secao", "aria-label": title, open,
+    ontoggle: (event) => { if (!forced) localStorage.setItem("yabook.agentes." + key, event.currentTarget.open ? "aberta" : "fechada"); } },
+    h("summary", { "data-focus": "agc-secao:" + key }, h("h2", {}, title, count === null ? null : h("span", { class: "agc-contagem" }, ` (${count})`)), beside),
+    note ? h("p", { class: "vazio" }, note) : null, content, extra);
+}
+
+const teamGrid = (cards, empty, kind) => (cards.length ? h("ul", { class: "agc-grade", "data-grade": kind }, cards) : h("p", { class: "vazio" }, empty));
+
+function openTeamPanel(face, person, waits, developers = [], queue = []) {
+  app.painelLembretes = false;
+  app.painelTarefa = null;
+  const panel = document.getElementById("painel"), request = beginPanel();
+  const part = (heading, ...content) => h("section", { class: "eq-parte" }, h("h3", {}, heading), content);
+  const wait = (item) => h("div", { class: "eq-pergunta" },
+    h("small", { class: "eq-tempo" }, agentAgo(item.em)),
+    h("p", { class: "eq-texto" }, item.texto),
+    item.recomendacao ? h("p", { class: "eq-recomenda" }, "Recomendação: " + item.recomendacao.replace(/^recomendo[\s:,]*/i, "").replace(/\.$/, "")) : null,
+    h("p", { class: "eq-linha" }, item.link ? h("a", { class: "botao pequeno primario", href: item.link }, "Abrir o chat") : null,
+      h("button", { type: "button", class: "botao pequeno", onclick: () => { (app.decisoesTexto = app.decisoesTexto || new Set()).add(item.chave); closePanel(false); location.hash = "perguntas"; } }, "Ver em Decisões")));
+  const job = (card) => h("button", { type: "button", class: "eq-card", onclick: () => openTask(card.id) },
+    card.numero ? [h("b", {}, "@" + card.numero), " " + card.titulo] : card.titulo);
+  const arrived = (app.equipe?.entregas || []).filter((item) => item.frente?.numero === face.numero);
+  const said = h("div", { class: "eq-lido" }, person && !person.mensagem && person.referencia ? loadingState() : null);
+  const show = (data) => {
+    const fields = (data.campos || []).filter(([label]) => ["Resultado", "Mudou", "Próxima etapa"].includes(label));
+    fill(said, data.mensagem ? part(["Última mensagem", h("small", {}, when(data.mensagem.em))],
+      fields.map(([label, value]) => h("p", {}, h("b", {}, label + ": "), value)),
+      h("details", { class: "eq-inteira", open: !fields.length }, h("summary", {}, "Ler a mensagem inteira"), h("div", { class: "ler" }, markdown(data.mensagem.texto))),
+      data.coordenador ? h("p", { class: "eq-linha" }, h("small", {}, "Responde: " + data.coordenador)) : null) : null);
+  };
+  // no painel do coordenador o nome vem antes do número
+  const tag = face.papel === "coordenador" ? h("span", { class: "frente-tag", "data-papel": face.papel, ...frontColor(face) },
+    h("span", {}, shortFront(face.nome)), face.numero ? h("small", {}, "%" + face.numero) : null) : frontTag(face);
+  const lined = [...queue].sort((a, b) => Boolean(b.fazendo) - Boolean(a.fazendo));
+  const queued = (card) => h("li", {}, job(card), h("span", { class: "selo " + (card.fazendo ? "cor-green" : "neutro") }, card.fazendo ? "fazendo" : card.etapa));
+  const title = [h("i", { class: "eq-faixa", "aria-hidden": "true", ...frontColor(face) }), tag, person ? h("span", { class: "eq-titulo-situacao" }, teamSituation(person, waits)) : null];
+  fill(panel, panelHeader(title), h("div", { class: "painel-corpo eq-painel" },
+    waits.length ? part("Espera você", waits.map(wait)) : null,
+    person?.card ? part("Tarefa", job(person.card)) : null,
+    person?.abertos?.length ? part("Agentes abertos por esta conversa", person.abertos.map((name) => h("p", {}, name || "agente"))) : null,
+    queue.length ? part("Na fila", h("ol", { class: "eq-fila" }, lined.slice(0, 5).map(queued)),
+      lined.length > 5 ? h("button", { type: "button", class: "botao pequeno", onclick: (event) => {
+        event.target.previousSibling.append(...lined.slice(5).map(queued)); event.target.remove();
+      } }, `Ver todas (${lined.length})`) : null) : null,
+    face.papel === "coordenador" && arrived.length ? part("Pronto, chega na próxima sincronização", arrived.map((item) =>
+      item.card ? h("button", { type: "button", class: "eq-card", onclick: () => openTask(item.card.id) }, item.titulo) : h("p", {}, item.titulo))) : null,
+    said,
+    developers.length ? part("Desenvolvedores", teamDevelopers(face, developers)) : null,
+    person ? h("div", { class: "eq-linha" }, person.link ? h("a", { class: "botao pequeno", href: person.link }, "Abrir o chat") : null,
+      person.chave ? h("button", { type: "button", class: "botao pequeno", onclick: () => openAgent(person.chave, "lista") }, "Abrir a ficha") : null) : null));
+  focusPanel();
+  if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
+  else if (person?.referencia) chatRequest("/api/tela-agentes/" + encodeURIComponent(person.referencia)).then(
+    (data) => { if (request === app.painelRequest) show(data); },
+    () => { if (request === app.painelRequest) fill(said, h("p", { class: "vazio" }, "Não consegui ler a última mensagem.")); });
+}
+
+const teamName = (face) => (face.numero ? (face.papel === "desenvolvedor" ? "$" : face.papel === "coordenador" ? "%" : "$") + face.numero + " " : "") + face.nome;
+
+// Cada ponta: o número do coordenador ou do desenvolvedor e a frente, ou o nome do chat.
+function teamSide(face) {
+  return face.numero ? frontTag(face, shortFront(face.nome)) : h("span", { class: "agc-uma", title: face.nome }, face.nome.replace("Recados dos coordenadores", "Recados"));
+}
+
+// Uma entrada por par, sem caixa e sem trecho: quem, sobre o quê e quando. A troca inteira abre no painel.
+function teamTalk(talk) {
+  return h("li", { class: "agc-conversa" },
+    h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:conversa" + talk.chave, onclick: () => openTalk(talk) },
+      h("span", { class: "agc-ligacao" }, teamSide(talk.entre[0]), h("span", { "aria-label": "com" }, "↔"), teamSide(talk.entre[1])),
+      h("span", { class: "agc-uma agc-assunto" }, talk.assunto),
+      h("small", {}, agentAgo(talk.em))));
+}
+
+// Recado longo mostra as primeiras linhas; o resto abre no próprio lugar.
+function talkText(text) {
+  const long = text.length > 420 || text.split("\n").length > 6;
+  const body = h("div", { class: "ler" + (long ? " eq-curto" : "") }, markdown(text));
+  return long ? [body, h("button", { type: "button", class: "link", onclick: (event) => { body.classList.remove("eq-curto"); event.currentTarget.remove(); } }, "Ler inteiro")] : body;
+}
+
+function openTalk(talk) {
+  app.painelLembretes = false;
+  app.painelTarefa = null;
+  const panel = document.getElementById("painel"), request = beginPanel(), said = h("div", { class: "eq-lido" }, loadingState());
+  fill(panel, panelHeader(talk.entre.map((face) => (face.numero ? teamName(face) : face.nome)).join(" e ")), h("div", { class: "painel-corpo eq-painel" }, said));
+  focusPanel();
+  chatRequest("/api/tela-agentes/conversa/" + talk.chave).then((data) => {
+    if (request !== app.painelRequest) return;
+    const all = data.assuntos.flatMap((subject) => subject.mensagens.map((message) => ({ ...message, card: subject.card })))
+      .sort((a, b) => Date.parse(b.em) - Date.parse(a.em));
+    const draw = (many) => {
+      const blocks = []; // recados seguidos do mesmo card ficam sob um título só
+      for (const message of all.slice(0, many)) {
+        const last = blocks[blocks.length - 1];
+        if (last && last.card?.id === message.card?.id) last.messages.push(message);
+        else blocks.push({ card: message.card, messages: [message] });
+      }
+      fill(said, blocks.map((block) => h("section", { class: "eq-parte" },
+        block.card ? h("h3", {}, h("button", { type: "button", class: "link", onclick: () => openTask(block.card.id) }, teamCard(block.card))) : null,
+        h("ol", { class: "eq-recados" }, block.messages.map((message) => h("li", {},
+          h("p", { class: "eq-linha" }, frontTag(message.quem), h("small", {}, when(message.em))), talkText(message.texto)))))),
+        all.length > many ? h("button", { type: "button", class: "botao pequeno", "data-focus": "eq-anteriores", onclick: () => draw(many + TEAM_MESSAGES) },
+          `Ver anteriores (${all.length - many})`) : null);
+    };
+    draw(TEAM_MESSAGES);
+  }, () => { if (request === app.painelRequest) fill(said, h("p", { class: "vazio" }, "Não consegui ler a conversa.")); });
+}
+
+const TEAM_TALKS = 6;
+const TEAM_MESSAGES = 10;
+
+function teamPage(data, found, usage, reading) {
+  // Só pergunta clara (termina em "?") ou pedido de permissão põe alguém em "Precisam de você", coordenador também.
+  // Chat que a pessoa parou não é pergunta. O que sobra segue na lista, parado.
+  const clear = (item) => !item.parou && (item.permissao || (item.pergunta || item.texto).includes("?"));
+  const waits = found.filter(clear), halted = found.filter((item) => !clear(item));
+  const of = (test) => waits.filter(test);
+  const text = (app.busca || "").trim().toLowerCase();
+  const matches = (...values) => !text || values.join(" ").toLowerCase().includes(text);
+  const bosses = data.orquestradores.map((person) => orchestratorCard(person, person.fora ? [] : of((item) => item.frente === "Orquestrador")));
+  const coordinators = data.coordenadores.map((item) => {
+    const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" };
+    const developers = item.desenvolvedores.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia) }));
+    const its = of((wait) => wait.frente === item.frente);
+    const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
+    return { item, face, developers, waits: its, rank: teamRank({ turno: team.some((person) => person.turno) }, its) };
+  }).filter(({ item }) => matches("%" + item.numero, item.frente, teamCard(item.agente?.card), item.fila.map(teamCard).join(" ")))
+    .map((card) => ({ ...card, group: card.waits.length ? "precisa" : card.rank === 1 ? "trabalhando" : "parado" }))
+    .sort((a, b) => a.item.numero - b.item.numero);
+  // Agente sem frente com pergunta aberta precisa de você; os demais só aparecem trabalhando ou parados no meio.
+  const loose = data.outros.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia),
+    halted: halted.some((wait) => wait.agente === person.referencia) }))
+    .filter(({ person, waits, halted }) => (text ? matches(person.referencia, teamCard(person.card), person.frase, person.titulo) : person.turno || waits.length || halted));
+  const face = (person) => ({ nome: "Sem frente", numero: person.numero, papel: "desenvolvedor", cor: "" });
+  // o nome do chat antes do número
+  const looseName = (person) => {
+    const title = (person.titulo || "").replace(/^[$%]\d+[\s·:-]*/, "");
+    return h("span", { class: "agc-nome" }, title ? h("b", { class: "agc-uma" }, title) : null, h(title ? "small" : "b", {}, person.referencia.split("@")[0]));
+  };
+  const asking = loose.filter(({ waits }) => waits.length).map(({ person, waits }) => h("li", { class: "caixa agc agc-precisa" },
+    h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:outro" + person.referencia, onclick: () => openTeamPanel(face(person), person, waits) },
+      looseName(person),
+      h("strong", { class: "agc-pergunta" }, waits[0].pergunta || waits[0].texto)),
+    h("p", { class: "agc-acao" }, waits[0].link ? h("a", { class: "botao pequeno primario", href: waits[0].link }, "Abrir o chat") : null,
+      h("small", {}, waits[0].em ? agentAgo(waits[0].em) : ""))));
+  const others = loose.filter(({ waits }) => !waits.length).map(({ person }) => {
+    const since = person.turno ? person.desde : person.ultimo;
+    return h("li", { class: "caixa agc agc-parado" }, h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:outro" + person.referencia,
+      title: teamCard(person.card) || person.titulo || "", onclick: () => openTeamPanel(face(person), person, []) },
+      looseName(person),
+      h("small", {}, `${person.turno ? "trabalhando" : "parado"}${since ? " " + agentAgo(since) : ""}`)));
+  });
+  const talks = (reading.conversas || []).filter((talk) => matches(talk.entre.map((face) => face.nome + " " + (face.numero || "")).join(" "), talk.assunto, talk.ultimo));
+  const usual = talks.filter((talk) => !talk.entre.some((face) => face.nome.startsWith("Recados")));
+  const shown = app.equipeConversas || text ? talks : usual.slice(0, TEAM_TALKS);
+  const group = (key, title, grid, extra = []) => {
+    const cards = [...coordinators.filter((card) => card.group === grid).map(coordinatorCard), ...extra];
+    return cards.length ? teamSection(key, title, teamGrid(cards, "", grid === "precisa" && cards.length >= 4 ? "precisa-muitos" : grid), { forced: !!text, count: cards.length }) : null;
+  };
+  clearTimeout(app.equipeTimer);  // a pergunta respondida some em até um minuto
+  app.equipeTimer = setTimeout(teamAgain, 45000);
+  return h("div", { class: "agc-tela" },
+    teamNote(reading),
+    h("div", { class: "agc-faixa-topo" }, bosses, teamUsage(usage), teamNow(data)),
+    group("precisa", "Precisam de você", "precisa", asking),
+    group("trabalhando", "Trabalhando", "trabalhando"),
+    group("parados", "Parados", "parado"),
+    coordinators.length ? null : h("p", { class: "vazio" }, "Nenhum coordenador com esse filtro."),
+    teamSection("conversas", "Conversas entre agentes",
+      teamGrid(shown.map(teamTalk), reading.conversas ? "Nenhum recado nas últimas 24 horas." : "Lendo as conversas…", "conversas"),
+      { extra: !text && talks.length > shown.length || app.equipeConversas ? h("button", { type: "button", class: "botao pequeno", "data-focus": "agc-todas",
+        onclick: () => { app.equipeConversas = !app.equipeConversas; render(); } }, app.equipeConversas ? `Mostrar só ${TEAM_TALKS}` : `Ver todas (${talks.length})`) : null }),
+    others.length ? teamSection("outros", "Outros agentes", teamGrid(others, "", "parado"), { closed: !text, forced: !!text, count: others.length }) : null);
+}
+
 function decisionsWaiting() {
   return app.decisoes ? app.decisoes.itens.filter((item) => ["chat", "card"].includes(item.origem) && !item.marca).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
@@ -3264,7 +3576,7 @@ function frontName(front) {
 function decisionCard(item) {
   const opened = app.decisoesTexto = app.decisoesTexto || new Set(), open = opened.has(item.chave), name = item.nome;
   const toggle = () => { if (open) opened.delete(item.chave); else opened.add(item.chave); render(); };
-  const late = item.prazo && item.prazo < app.estado.hoje, action = (label, marca) => h("button", { class: "botao pequeno", type: "button", onclick: () => markDecision(item, marca) }, label);
+  const late = item.prazo && item.prazo < app.estado?.hoje, action = (label, marca) => h("button", { class: "botao pequeno", type: "button", onclick: () => markDecision(item, marca) }, label);
   const local = item.origem === "entrega", card = local && item.tarefa_titulo ? `@${item.numero} ${item.tarefa_titulo}` : name;
   return h("li", { class: "caixa decisao" + (item.marca ? " marcada" : "") + (open ? " aberta" : ""), ...frontCard(item.frente) },
     h("button", { class: "decisao-corpo", type: "button", "aria-expanded": String(open), "data-focus": "decisao" + item.chave,
@@ -4033,48 +4345,20 @@ const VIEWS = {
   },
   agentes: {
     titulo: "Agentes",
-    descricao: "Agentes $n com frente, provedores e lembretes, pelo recorte escolhido.",
+    descricao: "Orquestrador, coordenadores e quem está trabalhando.",
     icone: "usuario",
-    opcoes() {
-      const recorte = agentScope();
-      const epics = effectiveState().tarefas.filter((t) => t.nivel === "epico" && !CLOSED.includes(t.papel));
-      const chosen = agentScopeEpics();
-      return [
-        recorte === "epicos" ? h("select", { "aria-label": "Épicos do recorte", multiple: true, size: String(Math.min(4, Math.max(2, epics.length))),
-          onchange: (e) => { setPref("agentes.epicos", JSON.stringify([...e.target.selectedOptions].map((o) => o.value))); render(); } },
-          epics.map((epic) => h("option", { value: epic.id, selected: chosen.includes(epic.id) }, (epic.numero ? `@${epic.numero} ` : "") + epic.titulo))) : null,
-        switchInput("Incluir concluídos", pref("agentes.concluidos", "0") === "1",
-          (e) => { setPref("agentes.concluidos", e.target.checked ? "1" : "0"); render(); }),
-      ];
-    },
+    semEstado: true,
     async render() {
-      const recorte = agentScope();
-      let data;
-      try {
-        data = await api("/api/agentes" + (pref("agentes.concluidos", "0") === "1" ? "?concluidos=1" : ""));
-      } catch (error) {
-        return emptyState("Agentes indisponíveis", error.message === "Indisponível na cópia estática"
-          ? "A lista de agentes aparece só no painel local do Tasks." : error.message);
+      if (SNAPSHOT) return emptyState("Agentes indisponíveis", "A lista de agentes aparece só no painel local do Tasks.");
+      const reading = loadTeam();
+      if ((!reading.dados && !reading.erro) || reading.esperas === undefined || reading.uso === undefined) await reading.primeira;
+      if (!reading.dados) return emptyState("Agentes indisponíveis", reading.erro);
+      if (!app.equipeContada) {  // uma contagem por abertura
+        app.equipeContada = true;
+        postAgent({ acao: "lista", recorte: "tudo" }).catch(() => {});
       }
-      if (app.agentesRecorteRegistrado !== recorte) {  // uma contagem por abertura ou troca de recorte
-        app.agentesRecorteRegistrado = recorte;
-        postAgent({ acao: "lista", recorte }).catch(() => {});
-      }
-      const usage = await api("/api/uso").then(usagePanel, () => null);  // sem a leitura, a lista continua
-      const rows = filterAgents(data.agentes || [], recorte, agentScopeEpics());
-      app.contagem = rows.length;
-      if (!rows.length) return h("div", {}, usage, emptyState("Nenhum agente neste recorte", "Os agentes aparecem aqui quando um chat trabalha numa tarefa."));
-      return h("div", {}, usage, h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item", ...frontCard(agent.identidade) },
-        h("div", { class: "agente-item-topo" },
-          h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
-            onclick: () => openAgent(agent.chave, "lista") }, agent.identidade ? frontTag(agent.identidade) : agent.referencia),
-          h("span", {}, agent.provedores.map(agentName).join(" + ") || "—"),
-          agent.estado && agent.estado !== "ativo" ? h("span", { class: "selo neutro" }, agent.estado) : null,
-          agent.ultima_atividade ? h("span", { class: "vazio", title: when(agent.ultima_atividade) }, agentAgo(agent.ultima_atividade)) : null,
-          agent.frente?.pessoal ? h("span", { class: "selo cor-pink" }, "pessoal") : null),
-        h("p", {}, agent.frente ? h("button", { class: "link", type: "button", onclick: () => openTask(agent.frente.id) },
-          (agent.frente.numero ? `@${agent.frente.numero} ` : "") + (agent.frente.titulo || agent.frente.id)) : h("span", { class: "vazio" }, "Sem frente")),
-        h("p", { class: "vazio" }, `${agent.lembretes_aguardando} lembrete(s) aguardando entrega`)))));
+      app.contagem = reading.dados.coordenadores.length;
+      return teamPage(reading.dados, reading.esperas || [], reading.uso, reading);
     },
   },
   conversas: {
@@ -4166,6 +4450,7 @@ const VIEWS = {
     titulo: "Decisões",
     descricao: "O que espera por você em todos os chats, nos cards e na fila.",
     icone: "pergunta",
+    semEstado: true,
     render(estado) {
       if (!SNAPSHOT) return renderDecisions();
       const questions = filtered(estado.tarefas.filter((t) => t.tipo === "pergunta"));
@@ -4496,6 +4781,7 @@ const VIEWS = {
     titulo: "Testes",
     descricao: "Duelos entre jeitos de trabalhar: quem entrega certo gastando menos.",
     icone: "alvo",
+    semEstado: true,
     render: () => renderTests(),
   },
   metricas: {
@@ -5480,6 +5766,8 @@ function dayNav(view, current, step, title) {
 
 function when(ts) {
   if (!ts) return "";
+  // Horário com fuso (UTC ou outro) é mostrado no de São Paulo; sem fuso já é o local.
+  if (/T.*(Z|[+-]\d{2}:?\d{2})$/.test(ts)) ts = new Date(ts).toLocaleString("sv-SE", { timeZone: "America/Sao_Paulo" }).replace(" ", "T");
   const [date, time] = ts.split("T");
   return `${fmtDate(date)} ${time.slice(0, 5)}`;
 }
@@ -5530,7 +5818,7 @@ function renderViewHeader(name) {
     app.headerView = name;
   }
   const date = document.getElementById("hoje-data");
-  if (date.dateTime !== app.estado.hoje) {
+  if (app.estado && date.dateTime !== app.estado.hoje) {
     date.dateTime = app.estado.hoje;
     fill(date, icon("calendario"), new Date(app.estado.hoje + "T12:00:00").toLocaleDateString("pt-BR", { day: "numeric", month: "short", timeZone: "America/Sao_Paulo" }));
   }
@@ -5570,7 +5858,7 @@ function buildMenu(nav) {
 function renderTabs() {
   const nav = document.getElementById("abas");
   const current = currentView();
-  const counts = { perguntas: decisionsWaiting(), prazos: app.estado.prazos.length, historico: app.estado.eventos_pendentes };
+  const counts = { perguntas: decisionsWaiting(), prazos: app.estado?.prazos.length, historico: app.estado?.eventos_pendentes };
   if (!app.menu) buildMenu(nav);
   const { buttons, toggle, organize, sum } = app.menu;
   const pinned = pinnedViews(), order = menuOrder(), open = !!app.maisTelas;
@@ -5704,7 +5992,8 @@ function detailKey(node) {
 
 // `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.
 async function render(updating) {
-  if (!app.estado) return;
+  // Tela com dados próprios desenha sem esperar o estado do quadro; o que depende dele entra depois.
+  if (!app.estado && !(VIEWS[currentView()].semEstado && !SNAPSHOT)) return;
   const request = app.renderRequest = (app.renderRequest || 0) + 1;
   const savedFocus = rememberControl();
   renderTabs();
@@ -5718,7 +6007,7 @@ async function render(updating) {
     // Coluna vazia recolhida não tem área de itens: guarda só as que rolam.
     columns: [...oldBoard.querySelectorAll(".coluna")].map((n) => [n.dataset.coluna, n.querySelector(".itens")?.scrollTop || 0]) } : null;
   const opened = new Set(changedView ? [] : [...main.querySelectorAll("details[open]")].map(detailKey));
-  const quiet = updating === true && app.viewPronta === name;
+  const quiet = !changedView && app.viewPronta === name;  // o que já está desenhado não volta para "Carregando"
   app.view = name;
   document.documentElement.dataset.visao = name;
   if (changedView) renderNavigation();
@@ -5728,7 +6017,7 @@ async function render(updating) {
   filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
-  const estado = effectiveState();
+  const estado = app.estado ? effectiveState() : null;
   const options = VIEWS[name].opcoes ? VIEWS[name].opcoes(estado) : [];
   fill(document.getElementById("opcoes"), options);
   // A busca continua visível com os filtros e a ordenação recolhidos.
@@ -5749,9 +6038,8 @@ async function render(updating) {
   }
   const context = document.getElementById("contexto"), saved = document.getElementById("filtros-salvos");
   if (context) {
-    context.hidden = !["quadro", "agentes", "metricas", "materiais"].includes(name) || (name === "materiais" && !!SNAPSHOT);
-    fill(context, name === "quadro" ? boardContextControl() : name === "agentes" ? agentScopeControl()
-      : name === "metricas" ? analysisTabsControl() : name === "materiais" && !SNAPSHOT ? materialTabsControl(estado) : []);
+    context.hidden = !["quadro", "metricas", "materiais"].includes(name) || (name === "materiais" && !!SNAPSHOT);
+    fill(context, name === "quadro" ? boardContextControl() : name === "metricas" ? analysisTabsControl() : name === "materiais" && !SNAPSHOT ? materialTabsControl(estado) : []);
   }
   const activeRow = document.getElementById("filtros-ativos");
   if (activeRow) {
@@ -5783,7 +6071,7 @@ async function render(updating) {
     boardShortcutObserver = null;
     document.getElementById("menu-codigo-tarefa")?.remove();
     if (main.childNodes.length !== 1 || main.firstChild !== node) {  // mesmo nó: preserva foco e seleção
-      if (opened.size) for (const details of node.querySelectorAll("details")) if (opened.has(detailKey(details))) details.open = true;
+      if (opened.size) for (const details of node.querySelectorAll("details:not(.agc-secao)")) if (opened.has(detailKey(details))) details.open = true;
       fill(main, node);
     }
     app.viewPronta = name;
@@ -5899,8 +6187,13 @@ function refresh() {
 
 async function readState() {
   const request = app.refreshRequest = (app.refreshRequest || 0) + 1;
+  const team = !SNAPSHOT && currentView() === "agentes" ? loadTeam() : null;
   try {
-    const [state] = await Promise.all([api("/api/estado"), loadActivity(false), loadQueue(false)]);
+    const reading = api("/api/estado");
+    reading.catch(() => {});  // o erro é tratado abaixo, depois do primeiro desenho
+    const early = !app.estado && !SNAPSHOT && VIEWS[currentView()].semEstado ? currentView() : null;
+    if (early) await render();
+    const state = await reading;
     if (request !== app.refreshRequest) return app.refreshing;
     app.estado = state;
     app.cache = {};
@@ -5908,7 +6201,10 @@ async function readState() {
     const open = app.estado.tarefas.filter((t) => t.tipo !== "pergunta" && !["concluido", "arquivado"].includes(t.papel)).length;
     document.getElementById("resumo").textContent = `${open} aberta${open === 1 ? "" : "s"} · ${app.estado.epicos.length} épico${app.estado.epicos.length === 1 ? "" : "s"}`;
     document.getElementById("resumo").title = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
-    await render(true);
+    if (early === "testes" && currentView() === early) renderTabs();  // o conteúdo não depende do estado: não pede de novo
+    else await render(true);
+    // Só depois da tela desenhada: atividade e fila não são dela e disputariam o servidor.
+    Promise.resolve(team?.tudo).then(() => { loadActivity(); loadQueue(); });
     loadReminders();
     importLocalBoardFilters();
   } catch (error) {
@@ -5932,7 +6228,7 @@ function listen() {
   if (!window.EventSource) { connection("offline", "Atualização automática indisponível neste navegador"); return; }
   const source = new EventSource("/api/stream");
   const refreshDecisions = () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); });
-  refreshDecisions();
+  Promise.resolve(app.refreshing).then(() => currentView() === "agentes" && app.equipe?.tudo).then(refreshDecisions);
   source.addEventListener("pronto", () => { connection("vivo", "Atualização automática ativa"); });
   source.addEventListener("sync", (event) => {
     const labels = { local: "Salvo neste PC", sincronizando: "Sincronizando",
@@ -5950,7 +6246,7 @@ function listen() {
   });
   source.addEventListener("conversas", () => { loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
   source.addEventListener("decisoes", refreshDecisions);
-  source.addEventListener("fila", () => loadQueue());
+  source.addEventListener("fila", () => { if (currentView() !== "agentes") loadQueue(); });
   source.addEventListener("testes", () => { if (currentView() === "testes") render(); });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
@@ -5979,7 +6275,7 @@ function shortcutIconLegend() {
   ];
   const states = [
     ["aberto", "Aberta", "estado-aberto"], ["fechado", "Concluída", "titulo-concluido"],
-    ["arquivado", "Arquivada", "estado-arquivado"], ["alerta", "Prazo em atraso"],
+    ["arquivado", "Arquivada", "estado-arquivado"], ["alerta", "Prazo em atraso"], ["pausa", "Agente parado"],
     [h("span", { class: "status papel-ativo" }), "Etapa no quadro"],
     [h("span", { class: "ponto vivo" }), "Conexão ativa"],
     [h("span", { class: "ponto offline" }), "Reconectando"],
@@ -6100,6 +6396,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(refreshChangeTimes, 60000);
   setInterval(() => { if (!document.hidden) loadActivity(); }, 60000);  // "trabalhando" expira sem gravar nada
   document.addEventListener("visibilitychange", refreshChangeTimes);
+  document.addEventListener("visibilitychange", teamBack);
   refresh().then(openFromLink);
   listen();
   // Sem PWA: remove o service worker e o cache deixados pelas versões antigas.
@@ -6493,7 +6790,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : currentView() === "anotacoes" ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   bar.replaceChildren(...items.filter(Boolean));
 }
 
