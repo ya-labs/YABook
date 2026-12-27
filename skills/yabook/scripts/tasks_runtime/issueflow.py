@@ -611,28 +611,37 @@ def _branch_first(refs, branch_ref):
 
 
 _CARD_LINE = re.compile(r"(?:- )?Conclui o card [@#]?(\d+)\.?", re.I)
-_HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<pre\b.*?(?:</pre>|\Z)", re.S | re.I)
-_FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)")
+_HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<(pre|code)\b.*?(?:</\1>|\Z)", re.S | re.I)
+_FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})")
+_BLOCK = re.compile(r"\s{0,3}#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s")  # título ou item de lista
 _STABLE = ("main", "master", "dev")
 
 
 def _declared(body):
-    """Números das linhas inteiras `Conclui o card N`, fora de código, citação e comentário."""
-    found, fence, quoted = set(), None, False
+    """Números das linhas inteiras `Conclui o card N`, fora de código e comentário.
+
+    Antes da linha: início, linha vazia, título, item de lista ou outra declaração; senão é o resto de uma frase."""
+    found, fence, opened = set(), None, True
     for line in _HIDDEN.sub("§", (body or "").replace("\r\n", "\n")).split("\n"):
-        mark = _FENCE.match(line)
         if fence:
-            if mark and mark[1].startswith(fence) and not mark[2].strip():
+            if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
                 fence = None
-        elif mark:
-            fence, quoted = mark[1], False
-        elif line.lstrip().startswith(">"):
-            quoted = True
-        elif not line.strip() or line.startswith("- "):
-            quoted = False
-        if not fence and not mark and not quoted and (said := _CARD_LINE.fullmatch(line.rstrip())):
+        elif mark := _FENCE.match(line):
+            fence, opened = mark[1], False
+        elif opened and (said := _CARD_LINE.fullmatch(line.rstrip())):
             found.add(int(said[1]))
+        else:
+            opened = not line.strip() or bool(_BLOCK.match(line))
     return found
+
+
+def _own(info):
+    """O PR é da própria pessoa? None sem resposta; a consulta é feita uma vez por PR."""
+    if "mine" not in info:
+        author = (info.get("author") or {}).get("login")
+        me = author and (_gh_json(["api", "user"]) or {}).get("login")
+        info["mine"] = me.casefold() == author.casefold() if me else None
+    return info["mine"]
 
 
 def _project_of(store, task, entries):
@@ -647,6 +656,7 @@ def _project_of(store, task, entries):
 def _cards_of_pr(store, cwd, info, refs):
     """(cards do PR, issues sem card), pela primeira ligação que servir; (None, []) sem resposta do GitHub (#992).
 
+    Número de card é do quadro de quem escreveu: linha e branch `card<N>-` não valem no PR de outra pessoa.
     Ordem: card com este PR registrado; card da linha `Conclui o card N`; branch `card<N>-`; issue citada, confirmada."""
     entries = [entry for entry in store.list() if entry["data"].get("tipo") != "pergunta"]
     marked = [entry for entry in entries if "PR aberto: %s." % info["url"] in entry["body"]]
@@ -662,10 +672,11 @@ def _cards_of_pr(store, cwd, info, refs):
         project = _project_of(store, named[0], entries)
         return named if (not project and declared) or (repo and identity(repo) in project) else []
 
-    if said := [entry for number in sorted(_declared(info.get("body"))) for entry in numbered(number, True)]:
+    said = [entry for number in sorted(_declared(info.get("body"))) for entry in numbered(number, True)]
+    if said and _own(info) is not False:
         return said, []
     if match := _CARD_BRANCH.match(info.get("headRefName") or ""):
-        if named := numbered(int(match[1]), False):
+        if (named := numbered(int(match[1]), False)) and _own(info) is not False:
             return named, []
     found, alone, cache = [], [], {}
     for ref in refs:
@@ -736,7 +747,8 @@ def _apply_pr(store, cfg, task, info, pr, registro, coverage, main):
     if reason:
         return dict(kept, motivo=reason)
     closes = set(map(identity, data.get("issue", []))) & set(map(identity, info["closed"]))
-    if info["stable"] and (closes or data.get("numero") in _declared(info.get("body"))):
+    said = data.get("numero") in _declared(info.get("body")) and _own(info) is True
+    if info["stable"] and (closes or said):
         return _advance_task(store, cfg, task, "integrado", registro, pr, relatorio=info["report"], coverage=coverage,
                              automatic=True)
     note = "Entrega parcial: PR %s integrado sem concluir o card." % pr
@@ -750,12 +762,12 @@ def _apply_pr(store, cfg, task, info, pr, registro, coverage, main):
 def _card_from_pr(store, cfg, cwd, info, pr):
     """Card já concluído para o PR que não tem nenhum, numa gravação só; na dúvida, não cria."""
     none = dict(id=None, motivo="PR sem card")
-    repo, author = repo_of(cwd), (info.get("author") or {}).get("login")
-    if not repo or not author or info.get("baseRefName") not in _STABLE or info.get("headRefName") in _STABLE:
+    repo = repo_of(cwd)
+    if not repo or info.get("baseRefName") not in _STABLE or info.get("headRefName") in _STABLE:
         return none
     if not any(identity(repo) == _repository(ref) for entry in store.list() for ref in entry["data"].get("issue", [])):
         return none
-    if (_gh_json(["api", "user"]) or {}).get("login") != author:
+    if _own(info) is not True:
         return none
     try:
         from memory_runtime.secrets_filter import Filter

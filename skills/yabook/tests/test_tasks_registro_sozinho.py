@@ -108,13 +108,17 @@ class RegistroSozinhoTest(unittest.TestCase):
 
     def test_only_the_whole_line_concludes(self):
         accepted = ("Conclui o card 2", "- Conclui o card 2.", "Conclui o card @2", "- Conclui o card #2.",
-                    "## Resumo\r\n\r\nConclui o card 2\r\n", "> citação\n\nConclui o card 2",
-                    "```\ncódigo\n```\nConclui o card 2", "<!-- nota -->\nConclui o card 2")
+                    "## Resumo\r\n\r\nConclui o card 2\r\n", "> citação\n\nConclui o card 2", "## Card\nConclui o card 2",
+                    "- outra entrega\n- Conclui o card 2", "1. outra\nConclui o card 2",
+                    "```\ncódigo\n```\n\nConclui o card 2", "<!-- nota -->\n\nConclui o card 2")
         refused = ("Este PR não conclui o card 2", "Conclui o card 2 só em parte", "> Conclui o card 2",
                    "> citação\nConclui o card 2", "`Conclui o card 2`", "    Conclui o card 2",
                    "```\nConclui o card 2\n```", "~~~text\nConclui o card 2\n~~~", "````\n```\nConclui o card 2\n````",
                    "```\nConclui o card 2", "<!--\nConclui o card 2\n-->", "Conclui o card 2 <!-- não -->",
-                   "<pre>\nConclui o card 2\n</pre>", 'A frase "Conclui o card 2" encerra.')
+                   "<pre>\nConclui o card 2\n</pre>", 'A frase "Conclui o card 2" encerra.',
+                   "Falta a tela, mas ainda não\nconclui o card 2.", "texto\n- Conclui o card 9 só em parte\n",
+                   "- ```\nConclui o card 2\n```", "1. ~~~\n\nConclui o card 2", "<code>\n\nConclui o card 2\n</code>",
+                   "```\n- ```\n\nConclui o card 2")
         for text in accepted:
             self.assertEqual(issueflow._declared(text), {2}, text)
         for text in refused:
@@ -126,6 +130,17 @@ class RegistroSozinhoTest(unittest.TestCase):
         self.merge("docs/a", body="Conclui o card %s" % number)
         self.assertEqual(self.role(card), "concluido")
         self.assertEqual(self.made(), [])
+
+    def test_a_card_number_in_another_persons_pr_is_not_mine(self):
+        card = self.tasks.add("tarefa", "Meu")["id"]
+        number = self.data(card)["numero"]
+        before = self.body(card)
+        for head, body in (("docs/a", "Conclui o card %s" % number), ("card%s-x" % number, "Faz.")):
+            self.merge(head, body=body, me="outra-pessoa")
+        self.assertEqual(self.body(card), before)
+        self.merge("docs/a", body="Conclui o card %s" % number, me=None)  # sem resposta sobre o autor
+        self.assertIn("Entrega parcial", self.body(card))
+        self.assertNotEqual(self.role(card), "concluido")
 
     def test_the_line_does_not_reach_a_card_of_another_project(self):
         card = self.tasks.add("issue", "De outro", issue=["outra/casa#1"])["id"]
