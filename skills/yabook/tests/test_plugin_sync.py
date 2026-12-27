@@ -1,3 +1,4 @@
+import json
 import shutil
 import sys
 import tempfile
@@ -8,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import host_codex
 from memory_runtime.core import read_json, write_json
-from plugin_sync import compare, package_files, sync_codex, validate_package
+from plugin_sync import ROOTS, compare, package_files, sync_codex, validate_package
 from yabook_plugin import build, fingerprint, register_codex
 from yabook_remote_update import package_digest
 
@@ -261,12 +262,20 @@ class PackageRootsTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
 
-    def test_plugin_agents_go_into_the_built_package(self):
-        self.assertIn("agents/pesquisador.md", set(package_files(build(self.home / "pacote"))))
+    def test_agents_arrive_through_the_old_folder_list(self):
+        # As fichas ficam em skills/yabook, que toda versão já copia: o Sincronizar de programa antigo as entrega.
+        self.assertEqual(ROOTS, (".codex-plugin", "assets", "hooks", ".claude-plugin", "output-styles",
+                                 "skills/yabook", "kilo"))
+        files = package_files(build(self.home / "pacote"))
+        agents = json.loads(files[".claude-plugin/plugin.json"])["agents"]
+        self.assertEqual(len(agents), 6)
+        for path in agents:
+            self.assertIn(path.removeprefix("./"), set(files))
+        self.assertIn("skills/yabook/agents/pesquisador.md", set(files))
 
     def test_build_skips_a_root_missing_from_an_older_source(self):
         older = build(self.home / "antigo")
-        shutil.rmtree(older / "agents")
+        shutil.rmtree(older / "kilo")
         built = build(self.home / "novo", older)
-        self.assertFalse((built / "agents").exists())
-        self.assertIn("skills/yabook/SKILL.md", set(package_files(built)))
+        self.assertFalse((built / "kilo").exists())
+        self.assertIn("skills/yabook/agents/pesquisador.md", set(package_files(built)))

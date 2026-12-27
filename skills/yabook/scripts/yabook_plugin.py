@@ -38,7 +38,7 @@ def build(destination, source=None):
     destination.mkdir(parents=True)
     from plugin_sync import ROOTS
     for directory in ROOTS:
-        if not (root / directory).exists():  # pacote anterior a uma pasta nova de ROOTS, como agents
+        if not (root / directory).exists():  # origem anterior a uma pasta nova de ROOTS
             continue
         shutil.copytree(root / directory, destination / directory,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "tests"))
