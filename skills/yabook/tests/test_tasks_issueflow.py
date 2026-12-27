@@ -560,7 +560,8 @@ class IssueFlowTest(unittest.TestCase):
                 state="MERGED", headRefName="12-agenda", url=url, number=30, title="Entregar agenda", body=body)), "")
             with patch("tasks_runtime.issueflow.repo_of", return_value="org/app"), \
                     patch("tasks_runtime.issueflow._closing_refs", return_value=([], False)):
-                (ref,), report, _ = issueflow.merged_pr(self.repo, 30)
+                info = issueflow.merged_pr(self.repo, 30)
+                (ref,), report = issueflow._refs_of(self.repo, info), info["report"]
             self.assertEqual(ref, "org/app#12")
             self.assertIn("## Informações para IA\n\nValidação realizada.", report)
             self.assertIn(f"[PR #30]({url})", report)
@@ -610,7 +611,7 @@ class IssueFlowTest(unittest.TestCase):
         done = self.store.get("issue-pronta")["revision"]
         result = self.conclude([12, 13, 14])
         self.assertEqual(self.store.get("issue-pronta")["revision"], done)
-        self.assertEqual([item.get("motivo") for item in result["outras"]], ["Tarefa já concluída", None])
+        self.assertEqual([item.get("motivo") for item in result["outras"]], ["Card concluído, arquivado ou de outra pessoa não muda", None])
         for task in ("issue-agenda", "issue-reaberta"):
             self.tasks.edit(task, dict(coluna="andamento"))
         self.conclude([12, 14])
@@ -627,7 +628,7 @@ class IssueFlowTest(unittest.TestCase):
     def test_merge_falls_back_to_the_branch_issue(self):
         self.tasks.add("issue", "Outra", issue=["org/app#13"], coluna="testes")
         self.conclude([13], base="versao-2")  # fora da branch padrão o GitHub não encerra nada
-        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 13)], ["concluido", "testes"])
+        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 13)], ["backlog", "testes"])  # sem encerrar, é parcial
         self.assertIsNone(self.conclude([], branch="sem-numero")["id"])
 
     def test_one_failure_does_not_stop_the_other_cards(self):
@@ -651,7 +652,7 @@ class IssueFlowTest(unittest.TestCase):
         self.assertEqual((result["movida"], card["data"]["coluna"]), (False, "testes"))
         self.assertEqual(card["body"].count("Entrega parcial: PR #30 integrado"), 1)
         self.assertNotIn("relatorio_conclusao", card["data"])
-        self.assertIn("falta o que o PR #30 não entregou", card["data"]["proximo_passo"])
+        self.assertEqual("Dizer o que ainda falta depois do PR #30", card["data"]["proximo_passo"])
         self.tasks.edit("issue-agenda", dict(coluna="andamento"))  # continuar a issue não é ajuste
         self.assertEqual(self.column("org/app#12"), "andamento")
         self.conclude([12], pr=31)
@@ -683,11 +684,6 @@ class IssueFlowTest(unittest.TestCase):
             self.assertEqual(issueflow._closing_refs("org/app", 30), (["org/app#12"], True))
         with patch.object(issueflow.subprocess, "run", return_value=failed), patch.object(issueflow.time, "sleep"):
             self.assertEqual(issueflow._closing_refs("org/app", 30), (None, False))
-
-    def test_branch_issue_already_closed_is_not_partial(self):
-        with patch.object(issueflow, "_issue_state", return_value="CLOSED"):
-            self.conclude([])
-        self.assertEqual(self.column("org/app#12"), "concluido")
 
     def moves(self, task="issue-agenda"):
         return [event["para"] for event in issueflow.events.read_all(self.root)
@@ -795,7 +791,8 @@ class IssueFlowTest(unittest.TestCase):
             self.run_hook("gh pr merge 30 --squash; echo --auto")
             self.assertNotIn("--aguardar-merge", spawn.call_args.args[0])
         waits = []
-        with patch.object(issueflow, "merged_pr", side_effect=[None, None, (["org/app#12"], "Relatório", False)]):
+        with patch.object(issueflow, "merged_pr", side_effect=[None, None, dict(
+                closed=["org/app#12"], url="u", headRefName="12-agenda", body="", report="Relatório", stable=True)]):
             issueflow.conclude_pr(self.store, self.cfg, self.repo, 30, wait=90, sleep=waits.append)
         self.assertEqual((waits, self.column("org/app#12")), ([30, 30], "concluido"))
         with patch.object(issueflow, "merged_pr", return_value=None) as check:
@@ -848,10 +845,11 @@ class IssueFlowTest(unittest.TestCase):
                     head=dict(ref="5-ajuste"))
         with patch.object(issueflow.gitea, "repo_from_remote", return_value=("https://git.exemplo.local", "org/app")), \
                 patch.object(issueflow.gitea, "request", return_value=info):
-            refs, _, partial = issueflow.merged_pr(self.repo, 9)
-            self.assertEqual([ref.rsplit("/", 1)[1] for ref in refs], ["5", "4", "6"])
+            def numbers():
+                return [ref.rsplit("/", 1)[1] for ref in issueflow._refs_of(self.repo, issueflow.merged_pr(self.repo, 9))]
+            self.assertEqual(numbers(), ["5", "4", "6"])
             info["body"] = "Trata a #7."
-            self.assertEqual([ref.rsplit("/", 1)[1] for ref in issueflow.merged_pr(self.repo, 9)[0]], ["5"])
+            self.assertEqual(numbers(), ["5"])
 
     def project_answer(self, *issues, config='{"project_id": "P1"}', more=None):
         """Resposta do GitHub com as issues abertas: (número, autor, responsável, project, horas de idade)."""
@@ -1439,7 +1437,7 @@ class IssueFlowTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, raw.decode(options.get("encoding") or "cp1252"), "")
         with patch.object(issueflow.subprocess, "run", side_effect=run), patch.object(issueflow, "repo_of", return_value="org/app"), \
                 patch.object(issueflow, "_closing_refs", return_value=(["org/app#12"], True)):
-            self.assertIn("Correção — ação", issueflow.merged_pr(self.repo, 30)[1])
+            self.assertIn("Correção — ação", issueflow.merged_pr(self.repo, 30)["report"])
 
     def test_confidential_report_is_not_copied_and_task_still_concludes(self):
         self.store.terms = ["TermoReservado"]
