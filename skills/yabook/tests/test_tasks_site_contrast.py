@@ -48,6 +48,14 @@ def contrast(first, second, theme, palette):
 
 
 class CardNumberContrastTest(unittest.TestCase):
+    def test_docs_text_is_easy_to_read(self):
+        self.assertIn("var(--tema-leitura)", declarations("doc-texto", "color"))
+        for name, palette in palettes().items():
+            for theme in CHROMA:
+                with self.subTest(paleta=name, tema=theme):
+                    self.assertGreaterEqual(contrast("--tema-leitura", "--tema-pagina", theme, palette), 7)
+                    self.assertGreater(contrast("--tema-texto", "--tema-pagina", theme, palette), contrast("--tema-leitura", "--tema-pagina", theme, palette))
+
     def test_number_is_readable_and_stays_below_the_title(self):
         self.assertEqual(declarations("card-numero", "opacity"), [])
         color = declarations("card-numero", "color")[-1]

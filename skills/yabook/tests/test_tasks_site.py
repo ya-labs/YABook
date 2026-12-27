@@ -657,28 +657,89 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         app.estado = { colunas: [{ id: "andamento", nome: "Em andamento", papel: "ativo" }], tarefas: [{ id: "t1", numero: 12, titulo: "Trocar", papel: "ativo", coluna: "andamento" }] };
     """
 
-    def test_docs_home_shows_use_changes_and_open_points_only_when_there_are_any(self):
+    def test_docs_home_shows_use_and_open_points_only_when_there_are_any(self):
         result = self.evaluate("(() => {" + self.DOCS + """
             const titles = () => all(docHome(pages), node => node.tag === "h2").map(words);
-            const first = titles();
-            app.docs.lista.pendentes = [{ caminho: "loja/plano-da-vitrine.md", secao: "2. Em aberto", texto: "Qual cor? Ver @12 e @99" }];
+            const first = titles(), path = "loja/plano-da-vitrine.md";
+            app.docs.lista.pendentes = ["Qual cor? Ver @12 e @99", "Dois", "Três", "Quatro", "Cinco"].map((texto, n) => ({ caminho: path, secao: n < 3 ? "2. Em aberto" : "Falta decidir", texto }));
+            app.docs.lista.pendentes.push({ caminho: "README.md", secao: "Em aberto", texto: "Um só" });
             for (const path of ["loja/README.md", "loja/README.md", "README.md", "sumiu.md"]) docOpened(path);
-            docVisit(now - 3 * DAY); docVisit(now);
-            const second = titles(), home = docHome(pages), area = all(home, node => node.attrs.class === "doc-area")[0];
-            const point = all(home, node => node.attrs.class === "doc-pendente")[0];
-            docVisit(now + 60000);
-            const kept = docUse().visita.antes === now - 3 * DAY;
-            docVisit(now + 3 * DAY); const quiet = titles();
-            return { first, second, quiet, kept, area: [words(area), area.attrs["data-cor"], area.attrs["data-forma"]], point: words(point),
-              links: all(point, node => node.tag === "a").map(node => node.attrs.href), uso: Object.values(docUse().abertas).flat().every(Number.isInteger) };
+            const home = docHome(pages), area = all(home, node => node.attrs.class === "doc-area")[0], points = all(home, node => node.attrs.class === "doc-pendente");
+            return { first, second: titles(), area: [words(area), area.attrs["data-cor"], area.attrs["data-forma"]], points: points.map(words),
+              links: all(points, node => node.tag === "a").map(node => node.attrs.href), uso: Object.values(docUse().abertas).flat().every(Number.isInteger) };
         })()""", [])
-        self.assertEqual(result["first"], ["Áreas", "Mudou (2)"])
-        self.assertEqual(result["second"], ["Abro mais", "Abertos há pouco", "Áreas", "Falta decidir (1)", "Mudou (2)"])
-        self.assertEqual(result["quiet"], ["Abro mais", "Abertos há pouco", "Áreas", "Falta decidir (1)"])
+        self.assertEqual(result["first"], ["Áreas"])
+        self.assertEqual(result["second"], ["Abro mais", "Abertos há pouco", "Áreas", "Falta decidir"])
         self.assertEqual(result["area"], ["%7Loja4 pág.", "verde", "quadrado"])
-        self.assertEqual(result["point"], "LojaPlano da vitrineQual cor? Ver @12Em andamento e @99")
-        self.assertEqual(result["links"], ["#documentos/pagina/loja%2Fplano-da-vitrine.md/2-em-aberto"])
-        self.assertTrue(result["kept"] and result["uso"])
+        self.assertEqual(result["points"], ["Loja5 pontosPlano da vitrineQual cor? Ver @12Em andamento e @99DoisTrêsver os outros 2", "Mapa geral1 pontoMapaUm só"])
+        self.assertEqual(result["links"], ["#documentos/pagina/loja%2Fplano-da-vitrine.md/2-em-aberto", "#documentos/pagina/loja%2Fplano-da-vitrine.md/falta-decidir",
+                                           "#documentos/pagina/README.md/em-aberto"])
+        self.assertTrue(result["uso"])
+
+    def test_docs_changed_lists_only_what_was_opened_and_changed_after(self):
+        result = self.evaluate("(async () => {" + self.DOCS + """
+            const list = app.docs.lista, plan = pages[2], href = "#documentos/pagina/loja%2Fplano-da-vitrine.md";
+            app.docs = null;
+            let clock = now;
+            const RealDate = Date, plain = h; h = (...args) => Object.assign(plain(...args), { querySelectorAll: () => [] });
+            Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [clock])); } static now() { return clock; } };
+            globalThis.URLSearchParams = class { toString() { return ""; } };
+            const field = { value: "" };
+            document.getElementById = () => field;
+            setTimeout = () => 0; clearTimeout = () => {};
+            docBody = () => ({ children: [] });
+            let broken = false;
+            chatRequest = async path => {
+              if (path.includes("pagina")) { if (broken) throw new Error("caiu"); return { ...plan, texto: "" }; }
+              return path.includes("busca") ? { palavras: ["x"], titulo: { total: 0, itens: [] }, texto: { total: 0, itens: [] } } : { ...list, paginas: pages.map(page => ({ ...page })) }; };
+            const show = async hash => { location.hash = hash; return renderDocs(); };
+            const changed = node => { const block = all(node, item => item.tag === "section").find(item => words(item).startsWith("Mudou desde"));
+              return block ? all(block, item => item.tag === "strong").map(words) : null; };
+            const out = {};
+            const first = await show("#documentos");
+            out.never = changed(first);
+            await show(href);
+            out.opened = changed(await show("#documentos"));
+            plan.alterada += 60; pages[1].alterada += 60;
+            clock += 60000;
+            const home = await renderDocs();
+            out.later = changed(home);
+            clock += 31000;
+            broken = true; await show(href).catch(() => {});
+            broken = false; out.failed = changed(await show("#documentos"));
+            await show(href); out.seen = changed(await show("#documentos"));
+            const before = await renderDocs();
+            out.same = await renderDocs() === before;
+            clock += DAY; out.day = await renderDocs() !== before;
+            app.busca = field.value = "x";
+            await renderDocs(); out.search = app.busca;
+            await show(href); out.moved = app.busca;
+            app.busca = "x"; await renderDocs(); await show("#documentos"); out.home = app.busca;
+            Object.assign(app.docs, { rota: null, endereco: null, aberta: null });
+            app.busca = "x"; await show("#documentos"); out.brought = app.busca;
+            Date = RealDate;
+            return out;
+        })()""", [])
+        self.assertEqual(result, dict(never=None, opened=None, later=["Plano da vitrine"], failed=["Plano da vitrine"], seen=None, same=True, day=True,
+                                      search="x", moved="", home="", brought="x"))
+
+    def test_docs_area_has_a_start_limited_groups_and_a_filter(self):
+        result = self.evaluate("(() => {" + self.DOCS + """
+            for (let n = 1; n <= 14; n++) pages.push({ caminho: `loja/nota-${n}.md`, titulo: "Nota " + n, alterada: at(20 - n), resumo: n === 3 ? "Fala de Açúcar" : "" });
+            pages.push({ caminho: "loja/papel-da-loja.md", titulo: "Papel", alterada: at(5) }, { caminho: "loja/x.md", titulo: "X", alterada: at(5), grupo: "Especial", nome: "Nome escolhido" });
+            pages[2].caminho = "loja/plano-da-loja.md";
+            app.docs.lista.grupos = { loja: ["Especial"], outra: ["Outros", "Estudos"] };
+            const own = docAreaPages(pages, "loja"), lists = filter => docAreaLists(own, "loja", filter);
+            const rows = node => all(node, item => item.attrs.class === "doc-linha").map(item => words(all(item, part => part.tag === "strong")));
+            const whole = lists(""), last = whole.filter(node => node.tag === "section").at(-1), more = all(last, node => node.tag === "details")[0];
+            return { named: rows(whole[1]), heads: all(whole, node => node.tag === "h2").map(words), start: rows(whole[0]), open: rows(last).length - rows(more).length, first: rows(last)[0],
+              more: [words(all(more, node => node.tag === "summary")), rows(more)], filter: rows(lists("acucar fala")), none: words(lists("zzz")) };
+        })()""", [])
+        self.assertEqual(result["heads"], ["Comece por aqui", "Especial1", "Estudos1", "Outros14"])
+        self.assertEqual(result["named"], ["Nome escolhido"])
+        self.assertEqual(result["start"], ["Início de Loja", "Plano da vitrine", "Papel"])
+        self.assertEqual((result["open"], result["first"], result["more"]), (12, "Nota 14", ["Ver as outras 2", ["Nota 2", "Nota 1"]]))
+        self.assertEqual((result["filter"], result["none"]), (["Nota 3"], "Nenhuma página com essas palavras nesta área."))
 
     def test_docs_text_opens_inner_links_and_cards_and_never_runs_html(self):
         result = self.evaluate("(() => {" + self.DOCS + """
@@ -694,7 +755,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         })()""", [])
         self.assertEqual(result["links"], ["#documentos/pagina/loja%2Festudo-de-cores.md/tons-frios", "#documentos/pagina/README.md", "#documentos/pagina/loja%2FREADME.md",
                                            "#documentos/pagina/loja%2Fplano-da-vitrine.md/ordem", "Fica fora do Docs", "Fica fora do Docs", "Fica fora do Docs",
-                                           "Esta página não existe mais", "Este tipo de arquivo não abre nesta tela", "https://exemplo.com", "Endereço inválido", "#documentos/pagina/loja%2FREADME.md"])
+                                           "Página não encontrada", "Este tipo de arquivo não abre nesta tela", "https://exemplo.com", "Endereço inválido", "#documentos/pagina/loja%2FREADME.md"])
         self.assertEqual(result["text"], "Card @12Em andamento e @12, a@12, @34<script>alert(1)</script><img src=x onerror=alert(1)><!-- fica -->ver @12")
         self.assertEqual((result["tags"], result["cards"]), (["a", "button", "code", "p", "pre", "span", "strong"], 1))
         self.assertEqual(result["outside"], ["@12 [a](README.md)", 0])  # fora do Docs nada muda
@@ -705,7 +766,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             const route = hash => { location.hash = hash; return docRoute(); };
             return [groups, route("#documentos/pagina/loja%2FREADME.md"), route("#documentos/pagina/%"), route("#documentos/outra/x")];
         })()""", [])
-        self.assertEqual(result[0], [["Como funciona", ["Início de Loja"]], ["Planos", ["Plano da vitrine (20/12/2026)"]], ["Estudos", ["Cores"]]])
+        self.assertEqual(result[0], [["Planos", ["Plano da vitrine (20/12/2026)"]], ["Estudos", ["Cores"]], ["Outros", ["Início de Loja"]]])
         self.assertEqual(result[1:], [dict(type="pagina", target="loja/README.md"), {}, {}])
 
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):

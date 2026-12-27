@@ -36,7 +36,7 @@ A tela **Materiais** do site reúne anexos, links e anotações de todos os card
 máquina e confidencialidade. É só consulta: para alterar, abra o card pela linha. Os textos livres continuam na tela **Anotações**.
 
 A tela **Documentos** lê as páginas do Docs desta máquina por área, com busca por título e texto, pontos em aberto dos planos
-e o que mudou desde a última visita. É só leitura: para alterar uma página, a pessoa pede ao agente.
+e o que mudou depois que a pessoa abriu. `docs/indice-da-tela.json`, opcional no Docs, escolhe grupo, resumo e título de cada página. É só leitura: para alterar uma página, a pessoa pede ao agente.
 
 ## Issue sem card
 

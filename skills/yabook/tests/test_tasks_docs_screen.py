@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -98,19 +99,131 @@ class DocsScreenTest(unittest.TestCase):
         pages = {page.pop("caminho"): page for page in result["paginas"]}
         self.assertEqual(sorted(pages), ["README.md", "loja/README.md", "loja/cores.md", "loja/nova.md", "loja/plano-da-vitrine.md", "loja/rascunho.md",
                                          "loja/registros/plano-antigo.md"])
-        self.assertEqual(pages["loja/cores.md"], dict(titulo="Cores", criada=1796119200, alterada=1797760800))
+        self.assertEqual(pages["loja/cores.md"], dict(titulo="Cores", nome="", alterada=1797760800, resumo="A vitrine usa cores de verão.", grupo=""))
         self.assertEqual(pages["loja/plano-da-vitrine.md"]["alterada"], 1796119200)
         self.assertEqual(pages["loja/rascunho.md"]["titulo"], "Loja: rascunho")
         self.assertEqual(pages["loja/nova.md"]["titulo"], "Nova")  # sem commit: vale a data do arquivo
         self.assertEqual(pages["loja/nova.md"]["alterada"], int((self.docs / "loja/nova.md").stat().st_mtime))
         self.assertEqual((result["frentes"]["loja"]["cor"], result["frentes"]["loja"]["nome"]), ("verde", "Loja"))
-        self.assertNotIn("novidades", json.dumps(result, ensure_ascii=False))
+        self.assertNotIn("Mais tons", json.dumps(result, ensure_ascii=False))  # só a primeira frase vai na lista
 
     def test_open_points_come_from_plans_and_drafts(self):
         found = [(item["caminho"], item["secao"], item["texto"]) for item in self.ask()["pendentes"]]
         plan = "loja/plano-da-vitrine.md"
         self.assertEqual(found, [(plan, "Em aberto", "Cor: falta escolher entre azul e verde."), (plan, "Em aberto", "Ver o card @12"),
                                  (plan, "Em aberto", "Antes ou depois da festa?"), ("loja/rascunho.md", "3. Falta decidir", "Horário da mudança")])
+
+    def test_settled_points_are_left_out(self):
+        text = """# Plano
+
+## Em aberto
+- Decidido: azul
+- **Resolvida** ontem
+- ✅ Pintar
+- Nenhum
+- Nada por enquanto.
+- Cor da porta — **decidido:** verde
+- [ ] Resolvido na festa
+- Nadar no lago?
+- Quem fica decidido a ajudar?
+
+### Decidido
+- Abrir às nove
+
+#### Horário
+- Fechar às seis
+
+### Ainda não decidido
+- Qual lona?
+
+## Em aberto (decidido em 20/12)
+- Mesa
+
+## Falta decidir
+- Cadeira
+"""
+        self.assertEqual([item["texto"] for item in docs_screen.open_items("plano.md", "Plano", text)],
+                         ["Nadar no lago?", "Quem fica decidido a ajudar?", "Qual lona?", "Cadeira"])
+
+    def test_edited_page_without_commit_uses_the_file_date(self):
+        self.ask()
+        self.write("loja/cores.md", "# Cores novas\n")
+        os.utime(self.docs / "loja/cores.md", (1798000000, 1798000000))
+        os.utime(self.docs / "README.md", (1798000000, 1798000000))  # só a data mudou, o texto é o do commit
+        pages = {page["caminho"]: page["alterada"] for page in self.ask()["paginas"]}
+        self.assertEqual((pages["loja/cores.md"], pages["README.md"]), (1798000000, 1796119200))
+        self.commit("2026-12-20T10:00:00+00:00")
+        pages = {page["caminho"]: page["alterada"] for page in self.ask()["paginas"]}
+        self.assertEqual(pages["loja/cores.md"], 1797760800)
+
+    def test_commit_of_a_text_already_read_does_not_make_it_new(self):
+        self.write("loja/cores.md", "# Cores novas\n")
+        os.utime(self.docs / "loja/cores.md", (1797760000, 1797760000))
+        before = next(page["alterada"] for page in self.ask()["paginas"] if page["caminho"] == "loja/cores.md")
+        self.commit("2026-12-20T10:00:00+00:00")
+        after = next(page["alterada"] for page in self.ask()["paginas"] if page["caminho"] == "loja/cores.md")
+        self.assertEqual((before, after), (1797760000, 1797760000))
+
+    def test_summary_is_the_first_sentence_without_markdown(self):
+        for text, expected in (("---\na: b\n---\n# T\n\n> citação\n\n| a | b |\n|---|---|\n\nUma **frase** com [link](x.md). Outra.", "Uma frase com link."),
+                               ("# T\n\n```\ncódigo\n```\n\n- Item um\n- Item dois\n", "Item um"), ("# T\n", ""), ("# T\n\nVersão 1.2 do plano.\n", "Versão 1.2 do plano."),
+                               ("# T\n\n- Item\n\nTexto.\n", "Texto."), ("<b>Olá</b> <!-- x --> gente\nboa", "Olá gente boa")):
+            with self.subTest(text=text):
+                self.assertEqual(docs_screen.summary(text), expected)
+        long = docs_screen.summary("palavra " * 40)
+        self.assertTrue(long.endswith("palavra…") and len(long) <= 151)
+
+    def test_optional_index_gives_group_and_summary(self):
+        entries = [dict(caminho="loja/cores.md", grupo="Aparência", resumo="As **cores** da loja", titulo="Tinta e parede"), dict(caminho="loja/README.md", grupo="Básico"),
+                   dict(caminho="outra/a.md", grupo="Básico"), dict(caminho="outra/b.md", grupo="Aparência"), dict(caminho="sumiu.md", grupo="Nada"), dict(caminho="README.md", grupo=7), "x", dict(grupo="y"), dict(caminho=["z"])]
+        self.write("outra/a.md", "# A\n")
+        self.write("outra/b.md", "# B\n")
+        self.write(docs_screen.INDEX, json.dumps(dict(paginas=entries)))
+        result = self.ask()
+        pages = {page["caminho"]: (page["grupo"], page["resumo"]) for page in result["paginas"]}
+        self.assertEqual((pages["loja/cores.md"], pages["loja/README.md"], pages["README.md"]), (("Aparência", "As cores da loja"), ("Básico", "Veja a vitrine."), ("", "")))
+        self.assertEqual(result["grupos"], dict(loja=["Aparência", "Básico"], outra=["Básico", "Aparência"]))
+        self.assertEqual(self.ask("/api/docs/pagina", caminho="loja/cores.md")["nome"], "Tinta e parede")
+        self.assertEqual([item["caminho"] for item in self.ask("/api/docs/busca", q="tinta")["titulo"]["itens"]], ["loja/cores.md"])
+        self.cfg["documentos_ocultos"] = ["Tinta"]
+        self.assertNotIn("loja/cores.md", self.names())
+        self.cfg["documentos_ocultos"] = ["Aparência"]
+        self.assertEqual(self.ask()["grupos"], dict(loja=["Básico"], outra=["Básico"]))
+        for broken in ("{", "[]", "{}", '{"paginas": 3}', '{"paginas": null}', "\ufeff"):
+            with self.subTest(broken=broken):
+                self.write(docs_screen.INDEX, broken)
+                self.assertEqual(self.ask()["grupos"], {})
+
+    def test_current_commit_is_read_without_a_process(self):
+        expected = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.docs, capture_output=True, text=True).stdout.strip()
+        never = unittest.mock.Mock(side_effect=AssertionError("abriu o Git"))
+        self.assertEqual(docs_screen._head(self.docs, never), expected)
+        self.git("pack-refs", "--all")
+        self.assertEqual(docs_screen._head(self.docs, never), expected)
+        self.git("checkout", "-q", "--detach")
+        self.assertEqual(docs_screen._head(self.docs, never), expected)
+        self.assertEqual(docs_screen._head(self.docs / "loja", docs_screen._git(self.docs / "loja")), expected)
+
+    def test_failed_history_is_read_again(self):
+        real, fail = docs_screen.card_docs._git, True
+
+        def git(root):
+            return lambda *args: subprocess.CompletedProcess(args, 1, "", "erro") if fail and args[0] == "log" else real(root)(*args)
+        with patch.object(docs_screen.card_docs, "_git", git):
+            self.assertNotEqual(self.ask()["paginas"][0]["alterada"], 1796119200)
+            fail = False
+            self.assertEqual(self.ask()["paginas"][0]["alterada"], 1796119200)
+
+    def test_computer_without_git_uses_the_file_date(self):
+        with patch.object(docs_screen.card_docs.processes, "run", side_effect=FileNotFoundError("git")):
+            page = self.ask()["paginas"][0]
+        self.assertEqual(page["alterada"], int((self.docs / page["caminho"]).stat().st_mtime))
+
+    def test_large_page_is_listed_and_says_so(self):
+        with patch.object(docs_screen, "MAX_BYTES", 100):
+            self.assertIn("loja/plano-da-vitrine.md", self.names())
+            page = self.ask("/api/docs/pagina", caminho="loja/plano-da-vitrine.md")
+        self.assertEqual((page["grande"], page["texto"]), (True, ""))
 
     def test_page_opens_only_what_the_list_has(self):
         self.assertEqual(self.ask("/api/docs/pagina", caminho="loja/README.md")["texto"], PAGES["loja/README.md"])
@@ -164,7 +277,42 @@ class DocsScreenTest(unittest.TestCase):
             git.side_effect = lambda root: lambda *args: calls.append(args[0]) or real(root)(*args)
             titles = {page["caminho"]: page["titulo"] for page in self.ask()["paginas"]}
         self.assertEqual(titles["loja/cores.md"], "Tons")
-        self.assertEqual((opened, calls), (["cores.md"], ["rev-parse"]))
+        self.assertEqual(([name for name in opened if name.endswith(".md")], calls), (["cores.md"], ["--no-optional-locks"]))
+
+    def test_hidden_terms_stay_off_the_screen(self):
+        fronts.define(self.store, "Loja Alfa", color="verde")
+        for name, text in {"loja-alfa/README.md": "# Entrada\n\nvitrine\n", "loja-alfa/plano.md": "# Plano\n\n## Em aberto\n\n- Vitrine nova\n",
+                           "loja/visita.md": "# Visita à LOJA ALFA\n\nVitrine boa.\n", "loja/loja-alfa-precos.md": "# Preços\n",
+                           "loja/alfaiate.md": "# Loja Alfaiate\n",
+                           "loja/notas.md": "# Notas\n\nVitrine da Loja Alfa. Ver [visita](visita.md) e [plano](../loja-alfa/plano.md).\n",
+                           "loja/plano-geral.md": "# Plano geral\n\n## Em aberto\n\n- Ligar para a Loja Alfa\n- Pintar\n"}.items():
+            self.write(name, text)
+        everything = self.names()
+        self.cfg["documentos_ocultos"] = ["Loja Alfa"]
+        hidden = {"loja-alfa/README.md", "loja-alfa/plano.md", "loja/visita.md", "loja/loja-alfa-precos.md"}
+        result = self.ask()
+        self.assertEqual(set(everything) - {page["caminho"] for page in result["paginas"]}, hidden)
+        self.assertIn("Pintar", [item["texto"] for item in result["pendentes"]])
+        found = self.ask("/api/docs/busca", q="vitrine")
+        shown = {item["caminho"]: item["trecho"] for part in ("titulo", "texto") for item in found[part]["itens"]}
+        self.assertFalse(hidden & set(shown))
+        self.assertIsNone(shown["loja/notas.md"])  # a página fica; o trecho com o termo, não
+        self.assertNotRegex(json.dumps([result, found], ensure_ascii=False).lower(), r"loja[- ]alfa\b")
+        for name in ("loja-alfa/plano.md", "loja-alfa/sumiu.md"):
+            with self.assertRaisesRegex(KeyError, "Página não encontrada"):
+                self.ask("/api/docs/pagina", caminho=name)
+        notes = self.ask("/api/docs/pagina", caminho="loja/notas.md")
+        self.assertIn("Loja Alfa", notes["texto"])
+        self.assertEqual(notes["fora_da_lista"], ["loja/visita.md"])
+        self.assertIn("Vitrine boa", self.ask("/api/docs/pagina", caminho="loja/visita.md")["texto"])
+        for broken in (None, [], "Loja Alfa", {"a": 1}, 7, [None, 3, "", " - ", ["Loja Alfa"]]):
+            with self.subTest(broken=broken):
+                self.cfg["documentos_ocultos"] = broken
+                self.assertEqual(self.names(), everything)
+        del self.cfg["documentos_ocultos"]
+        self.store.terms = ["Loja Alfa"]  # a lista que barra gravação não esconde nada
+        self.assertEqual(self.names(), everything)
+        self.assertEqual(self.ask("/api/docs/pagina", caminho="loja-alfa/plano.md")["titulo"], "Plano")
 
     def test_computer_without_docs_answers_without_error(self):
         for cfg in (dict(), dict(plano=dict(docs=str(self.outside / "sumiu")))):
