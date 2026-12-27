@@ -559,7 +559,8 @@ class IssueFlowTest(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, json.dumps(dict(
                 state="MERGED", headRefName="12-agenda", url=url, number=30, title="Entregar agenda", body=body)), "")
             with patch("tasks_runtime.issueflow.repo_of", return_value="org/app"), \
-                    patch("tasks_runtime.issueflow._closing_refs", return_value=([], False)):
+                    patch("tasks_runtime.issueflow._closing_refs", return_value=([], False)), \
+                    patch("tasks_runtime.issueflow._issue_state", return_value="OPEN"):
                 (ref,), report, _, _ = issueflow.merged_pr(self.repo, 30)
             self.assertEqual(ref, "org/app#12")
             self.assertIn("## Informações para IA\n\nValidação realizada.", report)
