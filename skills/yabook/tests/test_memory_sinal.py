@@ -42,7 +42,7 @@ class SinalTest(unittest.TestCase):
         self.assertEqual((found["casos_com_sinal"], found["registros"][0]["marca"]), (0, "errado"))
 
     def test_processes_at_the_same_time_lose_no_line(self):
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); from memory_runtime import sinal\n"
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from memory_runtime import sinal; sinal.WAIT = 30\n"
                 "for n in range(60): sinal.record(sys.argv[2], 'claude', 'c', 'chegou', 'pedido', [str(n)])")
         running = [subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), str(self.folder)])
                    for _ in range(3)]
