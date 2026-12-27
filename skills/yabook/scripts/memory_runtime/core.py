@@ -13,6 +13,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from background import read_many
 from .file_lock import file_lock
 from .padroes import ID, SECRET
 
@@ -428,10 +429,10 @@ class Vault:
         for collection in COLLECTIONS:
             if (self.root / collection).is_symlink():
                 raise ValueError("Symlink em coleção canônica")
-            for path in sorted((self.root / collection).glob("*.json")):
-                if path.is_symlink():
-                    raise ValueError("Symlink em armazenamento canônico")
-                entry = read_json(path)
+            paths = sorted((self.root / collection).glob("*.json"))
+            if any(path.is_symlink() for path in paths):
+                raise ValueError("Symlink em armazenamento canônico")
+            for path, entry in zip(paths, read_many(paths, read_json)):
                 if entry.get("id") != path.stem:
                     raise ValueError("ID e arquivo divergentes")
                 data[collection][path.stem] = entry

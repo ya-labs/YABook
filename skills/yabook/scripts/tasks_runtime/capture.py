@@ -6,17 +6,19 @@
 
 Nada aqui pode bloquear o prompt: o despachante captura qualquer erro.
 """
+import contextlib
 import datetime
 import hashlib
 import json
 import os
 import re
 import subprocess
+import time
 import unicodedata
 import sys
 from pathlib import Path
 
-from background import launch
+from background import launch, run_apart
 from repo_identity import identity
 from . import agents, events, rounds, tokens
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
@@ -57,26 +59,17 @@ def _session_file(store, session):
     return store.root / "local" / "sessoes" / (session + ".json")
 
 
+def _late_file(store, session):
+    """Pedidos que não couberam no prazo do hook, um por linha, à espera do próximo hook da conversa."""
+    return _session_file(store, session).with_suffix(".pedidos")
+
+
 def _turn_file(store, session):
     return store.root / "local" / "turnos" / (session + ".json")
 
 
 def _pending_file(store, session, kind):
     return store.root / "local" / "pendentes" / ("%s-%s.json" % (session, kind))
-
-
-def _adopt(store, tasks_cfg, session, begun):
-    """O começo do turno que a base ocupada não deixou gravar passa a valer no evento seguinte (#979)."""
-    path = _session_file(store, session)
-    state = _read(path, {})
-    current = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
-    if not current or not store.exists(current):
-        return
-    state["turno_trabalho"] = begun["inicio"]
-    _write_session(path, state)
-    closed = {column["id"] for column in store.columns() if column["papel"] in ("concluido", "arquivado")}
-    if tasks_cfg.get("capturar_horas") is not False and store.get(current)["data"].get("coluna") not in closed:
-        mark(store, tasks_cfg.get("machine"), current, datetime.datetime.fromisoformat(begun["inicio"]), session=session)
 
 
 def open_store(cfg):
@@ -117,7 +110,7 @@ def set_without_task(store, session):
     path = _session_file(store, session)
     with store.lock():
         state = _read(path, {})
-        state.update(sem_tarefa=now())
+        state.update(sem_tarefa=now(), escolha_em=time.time())
         _write_session(path, state)
         _update_turn_focus(store, session, state)
 
@@ -230,6 +223,7 @@ def set_active(store, session, identifier, cfg=None, *, when=None, only_first=Fa
         if task["tipo"] == "pergunta" or task["coluna"] in closed:
             return ""
         state.pop("terminou", None)  # já há outro trabalho escolhido
+        state["escolha_em"] = when.timestamp()  # um pedido adiado não troca uma escolha mais nova
         if task.get("demanda"):
             state["chamado"] = identifier
         if task.get("nivel") == "epico":
@@ -409,23 +403,28 @@ def _pending_notice(store, state, repeat=False):
             "apenas os eventos analisados. Se forem de outro assunto, analise após o pedido atual.")
 
 
-def session_start(cfg, session, source="startup"):
+def session_start(cfg, session, source="startup", wait=None):
+    """`wait`: segundos de espera pela trava dos cards; esgotados, levanta BlockingIOError e o início segue sem o Tasks."""
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
-    pulled = _start_sync(store, tasks_cfg)
+    pulled = _start_sync(store, tasks_cfg, wait)
     from .commands import DEFAULT_RECIPIENT, Tasks
     tasks = Tasks(store, tasks_cfg)
     review = tasks.review(duplicates=False)  # comparar os textos aos pares levava segundos, e o início não mostra o resultado
     lines = ["YABook Tasks:"]
     path = _session_file(store, session)
-    with store.lock():
+    with store.lock(wait):
         state = _read(path, {})
         if notice := _pending_notice(store, state, repeat=True):
             lines.append(notice)
             _write_session(path, state)
         if source == "compact" and state.pop("assuntos_avisados", None):
             _write_session(path, state)  # o aviso saiu do contexto junto com o resto da conversa
+        for old in path.parent.glob("*.pedidos"):  # conversa que não voltou
+            with contextlib.suppress(OSError):
+                if not old.name.startswith(session + ".") and time.time() - old.stat().st_mtime > LATE_DAYS * 86400:
+                    old.unlink()
     # A compactação não é um início: o aviso da caixa sai uma vez e não volta no meio da conversa.
     inbox, in_inbox = front_queue.session_notice(store, state) if front_queue and source != "compact" else ([], set())
     lines[1:1] = inbox
@@ -546,37 +545,95 @@ def prompt_focus(store, text):
     return identifier, False
 
 
-def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript="", own=None):
+def prompt(cfg, session, when=None, text="", agent="", conversation="", transcript="", own=None, wait=None):
+    """`wait`: como em `session_start`; nada é gravado quando a espera acaba e o hook guarda o pedido (`postpone`)."""
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
     when = when or datetime.datetime.now().astimezone()
-    begun = _pending_file(store, session, "inicio")
-    earlier = _read(begun, None)
-    if (text or "").strip() and not administrative(text):
-        atomic_write(begun, json.dumps(dict(inicio=when.isoformat())))  # sem trava: as horas não somem com a base ocupada
-    with store.lock():
+    with store.lock(wait):
         _late_round(store, tasks_cfg, session)
-        if earlier:
-            _adopt(store, tasks_cfg, session, earlier)
-        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, text if own is None else own)
-        begun.unlink(missing_ok=True)
-        if notice := _subject_notice(store, session, text if own is None else own):
+        _catch_up(store, tasks_cfg, session)
+        return _register(store, tasks_cfg, session, when, text, agent, conversation, transcript, text if own is None else own)
+
+
+def _register(store, tasks_cfg, session, when, text, agent, conversation, transcript, own, start=None, card=None):
+    """`start`: pedido adiado, com a posição da transcrição e o card ativo naquela hora; o aviso dele sai no próximo pedido."""
+    path, late = _session_file(store, session), start is not None
+    state = _read(path, {})
+    last = state.get("pedido") or {}
+    if late and last.get("quando", 0) > when.timestamp():
+        return ""  # um pedido mais novo já foi registrado: nada volta no tempo
+    if late and last.get("quando") == when.timestamp():  # o hook registrou depois do prazo, sem entregar o aviso
+        reply = ""
+        if last["aviso"]:
+            _write_session(path, dict(state, avisos_atrasados=[last["aviso"]], pedido=dict(last, aviso="")))
+    else:
+        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, own, late, card)
+        if notice := "" if late else _subject_notice(store, session, own):
             reply = "\n".join(filter(None, (reply, notice)))
-        # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
-        # Arquivo próprio e escrita simples (sem fsync): este caminho roda a cada prompt.
-        state = _read(_session_file(store, session), {})
-        selected = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
-        turn = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
-                    tarefa=selected, epico=state.get("epico") if selected else None,
-                    transcricao=transcript, maquina=tasks_cfg.get("machine", ""), inicio=tokens.offset(transcript))
-        try:
-            marker = _turn_file(store, session)
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text(json.dumps(turn, ensure_ascii=False), encoding="utf-8")
-        except OSError:
-            pass
-        return reply
+    # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
+    # Arquivo próprio e escrita simples (sem fsync): este caminho roda a cada prompt.
+    state = _read(path, {})
+    selected = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
+    turn = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
+                tarefa=selected, epico=state.get("epico") if selected else None, transcricao=transcript,
+                maquina=tasks_cfg.get("machine", ""), inicio=start if late else tokens.offset(transcript))
+    try:
+        marker = _turn_file(store, session)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps(turn, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return reply
+
+
+LATE_DAYS = 1  # pedido adiado de conversa que não voltou é apagado na abertura de outra
+
+
+def postpone(cfg, session, when, text="", agent="", conversation="", transcript="", own=""):
+    """Guarda, sem a trava, o pedido que não coube no prazo do hook. Do texto ficam só as referências a cards."""
+    store, _ = open_store(cfg)
+    if store is None:
+        return ""
+
+    def refs(value):
+        return " ".join(match.group(0) for match in FOCUS_REF.finditer(_plain(value)))
+    kind = ("task show" if administrative(text) else "corrija " + refs(text) if FOCUS_REQUEST.search(_plain(text))
+            else "pedido" if text.strip() else "")
+    path = _late_file(store, session)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(dict(quando=when.isoformat(), text=kind, agent=agent, conversation=conversation,
+                                     transcript=transcript, own=refs(own), start=tokens.offset(transcript),
+                                     card=chosen(store, session, include_epic=True))) + "\n")
+    return ""
+
+
+def catch_up(cfg, session, wait):
+    """`_catch_up` antes de quem lê o card ou o turno sem a trava; esgotada a espera, fica para o próximo hook."""
+    store, tasks_cfg = open_store(cfg)
+    if store is not None:
+        with store.lock(wait):
+            _catch_up(store, tasks_cfg, session)
+    return ""
+
+
+def _catch_up(store, tasks_cfg, session):
+    """Registra os pedidos adiados da conversa, em ordem e sob a trava de quem chamou."""
+    path = _late_file(store, session)
+    taken = path.with_suffix(".lendo" + path.suffix)  # outro nome: o pedido guardado durante a leitura não se perde
+    with contextlib.suppress(OSError):  # arquivo preso: tenta no próximo hook; o que já foi registrado não se repete
+        for _ in range(2):  # primeiro a sobra de um hook que morreu no meio
+            if not taken.exists():
+                if not path.exists():
+                    return
+                path.replace(taken)
+            for line in taken.read_bytes().splitlines():
+                with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):  # linha danificada ou card que sumiu
+                    item = json.loads(line)
+                    _register(store, tasks_cfg, session, datetime.datetime.fromisoformat(item.pop("quando")), **item)
+            taken.unlink()
 
 
 def _subject_notice(store, session, text):
@@ -590,7 +647,9 @@ def _subject_notice(store, session, text):
     except (OSError, ValueError, KeyError):
         return ""
     if fresh:
-        _write_session(path, dict(state, assuntos_avisados=shown + fresh))
+        last = state.get("pedido") or {}
+        _write_session(path, dict(state, assuntos_avisados=shown + fresh,
+                                  pedido=dict(last, aviso="\n".join(filter(None, (last.get("aviso"), line))))))
     return line
 
 
@@ -607,6 +666,7 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
     try:
         with store.lock():
             _late_round(store, tasks_cfg, session)
+            _catch_up(store, tasks_cfg, session)  # antes do fim do turno, para o pedido adiado não o reabrir
             turn = _read(marker, {})
             try:
                 marker.unlink()  # fim do turno, com ou sem tarefa ativa; o Stop repetido não conta de novo
@@ -971,14 +1031,14 @@ def _next_notice(store, tasks_cfg, session, state, agent, conversation):
         for item in found)
 
 
-def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", own=""):
+def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", own="", late=False, card=None):
     path = _session_file(store, session)
     state = _read(path, {})
     returned = _return_to_epic(store, session)
     if returned:
         state = _read(path, {})
-    chosen = current = state.get("ativa") or state.get("epico")
-    lines = [returned] if returned else []
+    chosen = current = worked = state.get("ativa") or state.get("epico")
+    lines = (state.get("avisos_atrasados") or []) + ([returned] if returned else [])
     if state.get("retroativo_para") and tasks_cfg.get("policy") != "manual":
         result = retroactive(store, tasks_cfg, session, apply=True, when=when)
         notice = _retroactive_notice(result)
@@ -989,9 +1049,14 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
     blocked = False
     if chosen:
         target, blocked = prompt_focus(store, text)
-        if target and target != current:
+        chosen_at = state.get("escolha_em", 0)
+        if late and chosen_at > when.timestamp():
+            # A conversa já escolheu outro trabalho depois deste pedido: só a janela dele fica no card daquela hora.
+            worked = target or (card if card and store.exists(card) else current)
+        # Mesmo horário: o hook saiu entre a troca e o aviso dela.
+        elif target and (target != current or late and chosen_at == when.timestamp()):
             set_active(store, session, target, tasks_cfg, when=when)
-            current = chosen = target
+            current = chosen = worked = target
             state = _read(path, {})
             if state.get("epico") == target:
                 lines.append("YABook Tasks: trabalho geral direcionado ao épico %s antes da captura." % target)
@@ -1020,7 +1085,7 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
         if roles.get(task.get("coluna")) in ("concluido", "arquivado"):
             current = None
         elif not blocked and not admin and tasks_cfg.get("capturar_horas") is not False:
-            mark(store, tasks_cfg.get("machine"), current, when, session=session)
+            mark(store, tasks_cfg.get("machine"), worked, when, session=session)
     else:
         current = None
     # Sem escolha na sessão, a tarefa sugerida da máquina também avisa: é a candidata a retomar.
@@ -1044,18 +1109,22 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
         state["lembretes_avisados"] = shown + [item["id"] for item in fresh]
         lines.append("YABook Tasks: lembretes para este contexto: %s. %s" % (
             "; ".join(_clip(reminders.line(item, store), 200) for item in fresh[:5]), reminders.NOTICE))
-    changed = True
     if not chosen and not state.get("sem_tarefa") and (text or "").strip() and not admin and tasks_cfg.get("retroativo", True) and tasks_cfg.get("capturar_horas") is not False:
         day, start = window(when)
         today, older = _split_pending(state, when)
         pending = older + sorted([item for item in today if item[1] != start] + [[day, start, WINDOW_MINUTES]])
         if pending != state.get("pendentes"):
-            state["pendentes"], changed = pending, True
+            state["pendentes"] = pending
     if notice := _pending_notice(store, state):
         lines.append(notice)
-    if changed:
-        _write_session(path, state)
-    return "\n".join(lines)
+    # O aviso fica gravado com o registro: se o hook sair antes de entregá-lo, o próximo pedido o encontra.
+    reply = "\n".join(lines)
+    state.pop("avisos_atrasados", None)
+    if late and reply:
+        state["avisos_atrasados"] = [reply]
+    state["pedido"] = dict(quando=when.timestamp(), aviso="" if late else reply)
+    _write_session(path, state)
+    return reply
 
 
 def work(cfg, session, when=None, card=None):
@@ -1065,10 +1134,7 @@ def work(cfg, session, when=None, card=None):
         return False
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
-        begun = _pending_file(store, session, "inicio")
-        if not card and (saved := _read(begun, None)):
-            _adopt(store, tasks_cfg, session, saved)
-            begun.unlink(missing_ok=True)
+        _catch_up(store, tasks_cfg, session)  # é o pedido adiado que abre o turno e escolhe o card
         state = _read(_session_file(store, session), {})
         target = card or state.get("ativa") or state.get("epico")
         started = state.get("turno_trabalho")
@@ -1203,14 +1269,31 @@ def sync_notice(cfg):
     return overdue(store)
 
 
-def _start_sync(store, tasks_cfg):
+def _start_sync(store, tasks_cfg, wait=None):
     """Com repositório configurado, o pull vai para a fila em segundo plano: o início da sessão
     não espera a rede e usa os dados locais. Sem ele, mantém o pull curto."""
     if tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False:
         from .sync_worker import schedule
         if schedule(dict(tasks_cfg, root=str(store.root))):
             return True
-    return _pull(store)
+    return _pull(store) if wait is None else _pull_apart(store)
+
+
+PULL_WAIT = 6  # segundos que o início espera o pull; ele termina sozinho depois disso
+_PULL = ("import sys; sys.path.insert(0, sys.argv[1]); from tasks_runtime import capture; "
+         "from tasks_runtime.store import TaskStore; sys.exit(not capture._pull(TaskStore(sys.argv[2])))")
+
+
+def _pull_apart(store):
+    """O mesmo pull em processo próprio: o hook que sai no prazo não deixa um rebase pela metade."""
+    try:
+        if _git(store.root, "symbolic-ref", "-q", "HEAD", timeout=3).returncode == 1:
+            return False
+        if _git(store.root, "rev-parse", "--abbrev-ref", "@{upstream}", timeout=3).returncode:
+            return True
+        return run_apart([sys.executable, "-c", _PULL, Path(__file__).resolve().parents[1], store.root], PULL_WAIT) == 0
+    except (subprocess.TimeoutExpired, OSError):
+        return False
 
 
 def _pull(store):

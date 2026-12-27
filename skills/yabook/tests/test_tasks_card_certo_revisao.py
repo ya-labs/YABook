@@ -129,18 +129,6 @@ class ReviewTest(unittest.TestCase):
         moved = sheet.move_windows(self.store, "casa", base_time.date().isoformat(), first, second, chat="a")
         self.assertEqual((moved["janelas"], moved["compartilhadas"]), (["10:00"], ["09:00"]))
 
-    def test_979_1_the_start_of_the_turn_survives_a_busy_store(self):
-        card = self.tasks.add("tarefa", "Hora", coluna="andamento")["id"]
-        capture.set_active(self.store, self.stem("A"), card, self.cfg)
-        release = self.hold()
-        with patch.object(__import__("memory_runtime.file_lock", fromlist=["x"]), "default_wait", 0.2), \
-                self.assertRaises(BlockingIOError):
-            self.prompt()
-        release()
-        self.assertEqual(self.windows(), [])
-        capture.work(dict(tasks=self.cfg), self.stem("A"))
-        self.assertEqual({row["tarefa"] for row in self.windows()}, {card})
-
     def test_979_1_the_round_of_a_busy_store_is_written_later(self):
         card = self.tasks.add("tarefa", "Hora", coluna="andamento")["id"]
         session = self.stem("A")
