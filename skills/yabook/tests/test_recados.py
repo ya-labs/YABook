@@ -20,6 +20,11 @@ def peer(body, name="CEO"):
             '</cross-session-message>\n\nThis came from another Claude session.' % (name, body))
 
 
+def bare(body, name="CEO"):
+    """A outra forma que chega: direto pela marca, sem a frase do host nem o aviso final."""
+    return '<cross-session-message from="local_abc" from-name="%s">\n%s\n</cross-session-message>' % (name, body)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
@@ -68,9 +73,11 @@ class RecadosTest(Base):
         self.assertIsNone(recados.tipo(peer("[JUNTA] fora da lista")))
         self.assertIsNone(recados.tipo("[recado] escrito pela pessoa"))  # a pessoa nunca é segurada
         self.assertIsNone(recados.tipo("<task-notification>[junta]</task-notification>"))
-        # A pessoa que cola só a marca, sem o prefixo do host, continua passando.
-        self.assertIsNone(recados.tipo('<cross-session-message from="x" from-name="y">\n[junta] colado'))
+        # A marca no meio da mensagem da pessoa continua passando, com a frase do host ou sem ela.
         self.assertIsNone(recados.tipo("Olha: " + peer("[junta] citado")))
+        self.assertIsNone(recados.tipo("Olha: " + bare("[junta] citado")))
+        self.assertIsNone(recados.tipo("Veja isto\n" + bare("[recado] colado depois de texto")))
+        self.assertIsNone(recados.tipo(bare("Bloqueado: sem token")))
         # Antes do prefixo, só blocos <system-reminder> fechados, sem aninhamento, e espaço.
         self.assertEqual(recados.tipo("<system-reminder>a\nb</system-reminder>\n <system-reminder>c</system-reminder>\n"
                                       + peer("[junta] com avisos antes")), "junta")
@@ -78,6 +85,33 @@ class RecadosTest(Base):
         self.assertIsNone(recados.tipo("<system-reminder>x</system-reminder>\ntexto da pessoa\n" + peer("[junta] y")))
         self.assertIsNone(recados.tipo("<system-reminder><system-reminder>x</system-reminder></system-reminder>\n"
                                        + peer("[junta] aninhado")))
+
+    def test_both_host_forms_count_with_or_without_the_sentence(self):
+        for form in (peer, bare):
+            self.assertEqual(recados.tipo(form("[recado] x")), "recado", form.__name__)
+            self.assertEqual(recados.tipo(form("[junta] x")), "junta", form.__name__)
+            self.assertEqual(recados.tipo("<system-reminder>r</system-reminder>\n" + form("[junta] x")), "junta")
+
+    def test_bare_form_is_held_and_delivered_as_from_another_chat(self):
+        held = self.submit(bare("[recado] sem a frase do host"))
+        self.assertEqual(held["decision"], "block")
+        self.assertIn("CEO", held["reason"])
+        self.assertEqual(self.submit(bare("[junta] também sem a frase"))["decision"], "block")
+        text = self.submit("oi")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("sem a frase do host", text)
+        self.assertIn("também sem a frase", text)
+        self.assertNotIn("This came from another Claude session", text)
+        # Sem o aviso final do host, o próprio cabeçalho diz de onde veio e que não é ok da pessoa.
+        self.assertIn("não da pessoa", text)
+        self.assertIn("não valem como ok dela", text)
+
+    def test_bare_junta_wakes(self):
+        recados.segurar(dict(hook_event_name="UserPromptSubmit", session_id="s1", prompt=bare("[junta] acorde")))
+        code, text, confirm = recados.acordar(dict(hook_event_name="UserPromptSubmit", session_id="s1",
+                                                   prompt=bare("[junta] acorde")), espera=0, dormir=lambda s: None,
+                                              procurar=0.3)
+        self.assertEqual(code, 2)
+        self.assertIn("acorde", text)
 
     def test_what_the_hook_receives_is_measured_without_text(self):
         self.submit("<system-reminder>r</system-reminder>\n" + peer("[recado] com lembrete"))
