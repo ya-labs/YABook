@@ -18,6 +18,7 @@ import yabook_hook as hook
 from background import read_many, run_apart
 from memory_runtime.core import Vault
 from tasks_runtime import capture
+from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
 RULES, TASKS, MEMORY = "YABook ativo. Aplique", "YABook Tasks:", "Use index/retrieve"
@@ -43,7 +44,9 @@ class AberturaTest(unittest.TestCase):
                                           YABOOK_CONFIG=str(self.home / "config.json"),
                                           YABOOK_STATE=str(self.home / "sessions"), YABOOK_QUEUE=str(self.home / "queue")))
         env.start(); self.addCleanup(env.stop)
-        self.repo = self.home / "repo"; self.repo.mkdir()
+        self.repo = self.home / "repo"; (self.repo / ".git").mkdir(parents=True)
+        for name in ("HEAD", "config"):  # raiz conhecida sem abrir o Git a cada hook
+            (self.repo / ".git" / name).write_text("", encoding="utf-8")
         scaffold(self.home / "dados")
         self.store = TaskStore(self.home / "dados")
         Vault(self.home / "memoria").bootstrap("demo")
@@ -132,12 +135,6 @@ class AberturaTest(unittest.TestCase):
                 holder.communicate("")
         return held()
 
-    def wait_for(self, condition):
-        limit = time.monotonic() + 20
-        while not condition() and time.monotonic() < limit:
-            time.sleep(0.05)
-        self.assertTrue(condition())
-
     def test_prompt_that_hangs_still_delivers_the_rules_and_leaves(self):
         code = STUCK.replace("capture.session_start = stuck\nhook.OPENING_LIMIT", "capture.prompt = stuck\nhook.PROMPT_TIME")
         for session, expected in (("s1", [RULES]), ("s2", [])):
@@ -149,25 +146,94 @@ class AberturaTest(unittest.TestCase):
             text = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
             self.assert_parts(text, *expected)
             self.assertIn(hook.LATE_PROMPT, text)
-        # O registro no Tasks foi feito fora do hook, assim que a trava soltou.
-        self.wait_for(lambda: len(list((self.store.root / "local").rglob(
-            hook.state_path(self.event("Stop")).stem + "*"))) > 0 and not list((self.home / "sessions").glob("*.pedido")))
+            self.assertTrue(self.late(session).exists())
 
-    def test_prompt_with_the_cards_in_use_is_registered_later_and_its_text_comes_next(self):
+    def late(self, session="s1"):
+        return capture._late_file(self.store, self.stem(session))
+
+    def stem(self, session="s1"):
+        return hook.state_path(self.event("Stop", session)).stem
+
+    def chat(self, session="s1"):
+        return capture._read(capture._session_file(self.store, self.stem(session)), {})
+
+    def card(self, title):
+        found = Tasks(self.store, dict(machine="casa")).add("tarefa", title, coluna="andamento")["id"]
+        return found, "corrija @%d" % self.store.get(found)["data"]["numero"]
+
+    def ask(self, text, busy=False, session="s1"):
+        """Pedido; `busy`: a trava dos cards não veio no prazo."""
+        real = hook.tasks_capture
+        with patch.object(hook, "tasks_capture", side_effect=lambda name, *a: None if busy and name == "prompt" else real(name, *a)):
+            return self.text(self.event("UserPromptSubmit", session, prompt=text))
+
+    def stop(self):
+        with patch.object(hook, "tasks_schedule_moves"), patch.object(capture, "stop"):
+            self.main(self.event("Stop", last_assistant_message="Pronto."))
+
+    def test_postponed_prompts_are_registered_in_order_by_the_next_one(self):
+        (alfa, ask_alfa), (beta, ask_beta) = self.card("Alfa"), self.card("Beta")
         self.main(self.start())
-        with patch.object(hook, "TASKS_WAIT", 0.2), patch.object(hook, "run_apart") as apart, self.cards_in_use():
-            self.main(self.prompt())
-        (command, wait), _ = apart.call_args
-        self.assertEqual((command[-2], wait), ("--tasks-prompt", 0))
-        stem = hook.state_path(self.event("Stop")).stem
-        turn = capture._turn_file(self.store, stem)
-        self.assertFalse(turn.exists())
-        with patch.object(capture, "_subject_notice", return_value="AVISO ATRASADO"):
-            hook.main(["--tasks-prompt", str(command[-1])])
-        self.assertTrue(turn.exists())
-        self.assertFalse(command[-1].exists())
-        self.assertIn("AVISO ATRASADO", self.text(self.prompt()))
-        self.assertNotIn("AVISO ATRASADO", self.text(self.prompt()))
+        capture.set_active(self.store, self.stem(), alfa)
+        self.ask(ask_beta, busy=True)
+        self.ask(ask_alfa + " senha do cliente", busy=True)
+        self.assertNotIn("senha", self.late().read_text(encoding="utf-8"))  # só as referências ficam guardadas
+        self.assertEqual(self.chat()["ativa"], alfa)
+        text = self.ask("ok")
+        self.assertEqual((self.chat()["ativa"], self.late().exists()), (alfa, False))
+        self.assertLess(text.index("alterada para " + beta), text.index("alterada para " + alfa))  # nenhum aviso some
+        self.assertNotIn("alterada para", self.ask("ok"))
+        self.ask(ask_beta, busy=True)
+        capture.set_active(self.store, self.stem(), alfa)  # escolhida depois do pedido: ele não a desfaz
+        self.ask("ok")
+        self.assertEqual(self.chat()["ativa"], alfa)
+
+    def test_prompt_postponed_until_the_end_of_the_answer_does_not_reopen_the_turn(self):
+        (alfa, _), (beta, ask_beta) = self.card("Alfa"), self.card("Beta")
+        self.main(self.start())
+        capture.set_active(self.store, self.stem(), alfa)
+        self.ask(ask_beta, busy=True)
+        self.stop()
+        self.assertEqual((self.chat()["ativa"], self.late().exists()), (beta, False))
+        self.assertFalse(capture._turn_file(self.store, self.stem()).exists())
+        self.assertNotIn("turno_trabalho", self.chat())
+        self.assertIn("alterada para " + beta, self.ask("ok"))
+
+    def test_change_of_card_registered_after_the_time_is_up_is_still_told(self):
+        (alfa, ask_alfa), (beta, ask_beta) = self.card("Alfa"), self.card("Beta")
+        self.main(self.start())
+        capture.set_active(self.store, self.stem(), alfa)
+        real = capture._prompt
+
+        def finished(*args):  # registrou, mas o texto não chegou ao hook a tempo
+            real(*args)
+            raise BlockingIOError("prazo")
+
+        def halfway(*args):  # saiu logo depois da troca do card
+            with patch.object(capture, "active", side_effect=BlockingIOError("prazo")), \
+                    patch.object(capture, "mark", side_effect=BlockingIOError("prazo")):
+                real(*args)
+        for cut, card, ask in ((finished, beta, ask_beta), (halfway, alfa, ask_alfa)):
+            with patch.object(capture, "_prompt", side_effect=cut):
+                self.assertNotIn("alterada para", self.ask(ask))
+            self.assertEqual(self.chat()["ativa"], card)
+            self.assertEqual(self.ask("ok").count("alterada para " + card), 1)
+            self.assertNotIn("alterada para", self.ask("ok"))
+
+    def test_opening_removes_what_a_closed_conversation_left(self):
+        self.main(self.start())
+        for session in ("velha", "nova"):
+            self.ask("ok", busy=True, session=session)
+        old = time.time() - 2 * 86400
+        os.utime(self.late("velha"), (old, old))
+        self.main(self.start(session="outra"))
+        self.assertEqual((self.late("velha").exists(), self.late("nova").exists()), (False, True))
+
+    def test_failure_after_the_delivery_does_not_skip_the_rest(self):
+        with patch.object(hook, "write_mark", side_effect=ValueError("preso")):
+            self.ask("ok", busy=True)
+        self.assertTrue(self.late().exists())
+        self.assertIn("preso", self.stats("Entrega")[0]["error"])
 
     def test_late_compaction_cleans_the_state_once_before_the_search(self):
         self.main(self.start())

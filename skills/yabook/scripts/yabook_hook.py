@@ -1836,6 +1836,7 @@ def answer_prompt(event, deadline):
 
     A abertura vem depois do pedido, na mesma thread. As regras não dependem dela: saem mesmo que tudo trave."""
     path, cfg, details = opening_mark(event), config(), {}
+    event = with_time(event)  # a mesma hora no registro da thread e no adiado: é ela que evita registrar duas vezes
     pending = None if by_subagent(event) else pending_opening(event)
     ready, clean = dict(regras=opening_rules(cfg)) if pending else {}, bool(pending and pending["limpar"])
     SESSION["id"] = session_key(path)
@@ -1853,15 +1854,14 @@ def answer_prompt(event, deadline):
     output = found.get("resposta")
     if output is None:
         output = context("UserPromptSubmit", "\n".join(filter(None, (found.get("pedido"), LATE_PROMPT))), result="prazo")
-    after, extra = [], late_file(path).read_text(encoding="utf-8") if late_file(path).exists() else ""
-    if extra:
-        output = with_text(output, extra)
-        after.append(lambda: late_file(path).unlink(missing_ok=True))
+    after = []
     if pending:
         output, delivered = add_opening(output, pending, found, cfg, details)
         after.append(lambda: write_mark(path, pending["fonte"], delivered, clean and not found.get("limpo")))
-    if cfg.get("tasks") and not found.get("registrado"):
-        after.append(lambda: register_later(event, found.get("registro")))
+    prompt = own_prompt(event.get("prompt"))
+    if prompt and cfg.get("tasks") and not found.get("registrado"):  # o próximo hook da conversa registra
+        record = found.get("registro") or tasks_record(dict(event, prompt=prompt), prompt)
+        after.append(lambda: tasks_capture("postpone", path.stem, *record))
     return output, after
 
 
@@ -1908,36 +1908,15 @@ def add_opening(output, pending, found, cfg, details):
     return output, delivered
 
 
+def with_time(event):
+    import datetime
+    return event if "quando" in event else dict(event, quando=datetime.datetime.now().astimezone())
+
+
 def tasks_record(event, prompt):
     """O que o Tasks registra de um pedido; `prompt` já tem o `go` trocado pela etapa."""
-    return [event.get("prompt", ""), host(event), event.get("session_id", ""), event.get("transcript_path", ""),
+    return [event["quando"], event.get("prompt", ""), host(event), event.get("session_id", ""), event.get("transcript_path", ""),
             friction.own_text(own_prompt(prompt))]
-
-
-def late_file(mark):
-    return mark.with_suffix(".atrasado")
-
-
-def register_later(event, record):
-    """Cards em uso ou prazo esgotado: o registro do pedido no Tasks vai para um processo que espera a trava."""
-    prompt = own_prompt(event.get("prompt"))
-    if not record and not prompt:  # aviso automático não abre turno
-        return
-    path = state_path(event).with_suffix(".%d.pedido" % os.getpid())
-    write_json(path, dict(quando=time.time(), registro=record or tasks_record(dict(event, prompt=prompt), prompt)))
-    run_apart([sys.executable, Path(__file__).resolve(), "--tasks-prompt", path], 0)
-
-
-def tasks_prompt(path):
-    """Faz o registro de `register_later`; o texto que sairia no pedido vai no próximo."""
-    import datetime
-    data, path = read_json(path), Path(path)
-    session = path.name.split(".")[0]
-    text = tasks_capture("prompt", session, datetime.datetime.fromtimestamp(data["quando"]).astimezone(), *data["registro"])
-    if text:
-        with late_file(path.with_name(session + ".json")).open("a", encoding="utf-8") as stream:
-            stream.write(text + "\n")
-    path.unlink(missing_ok=True)
 
 
 def respond(event, age):
@@ -2021,13 +2000,13 @@ def run(event, ready=None):
         details = dict(result="sem_busca")
         rules_len = len("\n".join(lines))
         # O Tasks vem antes da busca, que é a parte lenta: o registro do pedido não depende dela.
-        ready["registro"] = tasks_record(event, prompt)
-        tasks_text = tasks_capture("prompt", path.stem, None, *ready["registro"], TASKS_WAIT)
-        ready["registrado"] = tasks_text is not None
+        ready["registro"] = tasks_record(with_time(event), prompt)
+        tasks_text = tasks_capture("prompt", path.stem, *ready["registro"], TASKS_WAIT)
 
         def so_far():
             return "\n".join(lines + [tasks_text] if tasks_text else lines)
         ready["pedido"] = so_far()
+        ready["registrado"] = tasks_text is not None  # depois do texto: sem ele, o aviso volta no próximo pedido
         if cfg.get("memory_root") and search_memory:
             try:
                 from memory_runtime.retrieval import CLUE_MIN, delivered_levels, retrieve
@@ -2194,7 +2173,6 @@ def options(argv):
     parser.add_argument("--tasks-reconcile-merges", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tasks-moves-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tasks-pr-opened", help=argparse.SUPPRESS)
-    parser.add_argument("--tasks-prompt", help=argparse.SUPPRESS)
     parser.add_argument("--apply-learning-queue", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
@@ -2210,9 +2188,6 @@ def main(argv=None, stream=None, age=None):
             protocol = args.format
             if args.apply_learning_queue:
                 apply_learning_queue()
-                return 0
-            if args.tasks_prompt:
-                tasks_prompt(args.tasks_prompt)
                 return 0
             if args.tasks_pr_opened:
                 tasks_pr_opened(args.tasks_pr_opened)
@@ -2231,7 +2206,10 @@ def main(argv=None, stream=None, age=None):
                      ms=round((time.monotonic() - started) * 1000, 1))
         print(json.dumps(event_response(output, protocol), ensure_ascii=False), flush=True)
         for action in after:  # só depois de entregar: cancelado antes disto, o próximo pedido repete
-            action()
+            try:
+                action()
+            except Exception as error:  # uma falha não pula as seguintes
+                record_stats("Entrega", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         leave()
         return 0
     except Exception as exc:
