@@ -1091,6 +1091,7 @@ def tasks_pr_opened(url):
 def tasks_reconcile_merges(moves_only=False):
     from memory_runtime.file_lock import file_lock
     from tasks_runtime import capture, issueflow, sync_worker
+    from tasks_runtime.store import local_only
 
     store, cfg = capture.open_store(config())
     if store is None:
@@ -1111,7 +1112,7 @@ def tasks_reconcile_merges(moves_only=False):
                 moves, cards = due("merge-check"), not moves_only and due("cards-check")
                 if not (moves or cards) or not sync_worker.receive(store, cfg):
                     return  # base atrasada refaria o que a outra máquina já registrou (#957)
-                github = not cfg.get("local_only")  # só neste PC: não há PR nem Project para consultar (#999)
+                github = not local_only(cfg)  # só neste PC: não há PR nem Project para consultar (#999)
                 if moves and github and issueflow.reconcile_merges(store, cfg):
                     sync_worker.schedule(cfg, config_path())
                 if not cards:

@@ -1,11 +1,18 @@
-#!/usr/bin/env python3
-"""Trava de commit do repositório de dados do YABook Tasks.
-
-Este arquivo é copiado como `.githooks/pre-commit` pelo `do task init` e também
-é importado pelo runtime, para que a regra exista num único lugar. A lista de
-termos proibidos fica fora do repositório; o caminho vem de `git config
-yabook.terms`. Sem lista, o commit segue com aviso.
-"""
+#!/bin/sh
+""":"
+for python in python3 python py; do
+    "$python" -c "" >/dev/null 2>&1 && exec "$python" "$0" "$@"
+done
+echo "YABook Tasks: Python 3 não encontrado no PATH; instale e repita o commit." >&2
+exit 1
+":"""
+# Trava de commit do repositório de dados do YABook Tasks.
+#
+# Este arquivo é copiado como `.githooks/pre-commit` pelo `do task init` e também é importado pelo runtime, para que a
+# regra exista num único lugar. A lista de termos proibidos fica fora do repositório; o caminho vem de
+# `git config yabook.terms`. Sem lista, o commit segue com aviso.
+#
+# O Git o abre pelo `sh`, que escolhe o Python: no Windows, `python3` pode ser só o atalho da loja.
 import os
 import re
 import subprocess

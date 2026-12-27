@@ -66,6 +66,77 @@ class LocalTest(unittest.TestCase):
         page = urllib.request.urlopen("http://127.0.0.1:%d/" % board.server_address[1]).read().decode()
         self.assertIn("YABook Tasks", page)
 
+    def test_the_commit_hook_works_when_python3_is_only_the_store_shortcut(self):
+        shim = self.home / "atalho"
+        shim.mkdir()
+        for name, body in (("python3", "exit 9"), ("python", 'exec "%s" "$@"' % Path(sys.executable).as_posix())):
+            (shim / name).write_bytes(("#!/bin/sh\n%s\n" % body).encode())
+            (shim / name).chmod(0o755)
+        os.environ["PATH"] = str(shim) + os.pathsep + os.environ["PATH"]
+        (self.home / "termos").write_text("palavraproibida\n", encoding="utf-8")
+        self.start()
+        (self.root / "nota.md").write_text("palavraproibida\n", encoding="utf-8")
+        remote.git(self.root, "config", "yabook.terms", str(self.home / "termos"))
+        remote.git(self.root, "add", "nota.md")
+        found = remote.git(self.root, "commit", "-m", "x", check=False)
+        self.assertIn("commit bloqueado", found.stderr)
+
+    def test_applying_again_after_a_failed_commit_makes_the_first_one(self):
+        real = remote.git
+
+        def broken(root, *args, **kwargs):
+            if args[0] == "commit":
+                raise ValueError("commit recusado")
+            return real(root, *args, **kwargs)
+
+        plan = init.init_plan(self.config, root=str(self.root), machine="casa", local_only=True)
+        with patch.object(remote, "git", broken), self.assertRaises(ValueError):
+            init.init_apply(plan, plan["approval_hash"], self.config)
+        again = init.init_plan(self.config, root=str(self.root), machine="casa", local_only=True)
+        self.assertTrue(init.init_apply(again, again["approval_hash"], self.config)["commit"])
+
+    def test_repository_in_the_configuration_links_the_board_to_github(self):
+        from tasks_runtime import capture
+        from tasks_runtime.store import local_only
+        self.start()
+        full = json.loads(self.config.read_text(encoding="utf-8"))
+        full["tasks"]["repository"] = "ana/quadro"
+        self.config.write_text(json.dumps(full), encoding="utf-8")
+        remote.git(self.root, "remote", "add", "origin", "https://github.com/ana/quadro.git")
+        self.assertFalse(local_only(full["tasks"]))
+        with patch.object(remote, "whoami", return_value="ana"), patch.object(remote, "info", return_value=dict(private=True)):
+            plan = init.init_plan(self.config, machine="casa")
+            self.assertIn("reuse-local", plan["operations"])
+            init.init_apply(plan, plan["approval_hash"], self.config)
+        self.assertNotIn("local_only", json.loads(self.config.read_text(encoding="utf-8"))["tasks"])
+        self.assertIn("https://github.com/dono/repo.git", init.CONNECT)
+
+    def test_without_git_the_plan_says_to_install_it(self):
+        with patch.object(init.shutil, "which", return_value=None), self.assertRaisesRegex(ValueError, "Instale o Git"):
+            init.init_plan(self.config, root=str(self.root), local_only=True)
+        self.assertFalse(self.root.exists())
+
+    def test_a_local_board_never_mirrors_to_github(self):
+        from tasks_runtime import capture
+        with patch.object(capture, "launch") as launched:
+            self.assertFalse(capture._mirror(dict(tasks=dict(local_only=True)), None, True))
+        launched.assert_not_called()
+
+    def test_a_file_or_an_empty_git_folder_as_root(self):
+        taken = self.home / "arquivo"
+        taken.write_text("x", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "não um arquivo"):
+            init.init_plan(self.config, root=str(taken), local_only=True)
+        self.root.mkdir()
+        remote.git(self.root, "init", "-q")
+        self.assertTrue(self.start()["commit"])
+
+    def test_with_a_repository_the_message_does_not_offer_local(self):
+        with patch.object(remote, "whoami", side_effect=FileNotFoundError(2, "gh")), self.assertRaises(ValueError) as raised:
+            init.init_plan(self.config, "ana/quadro", root=str(self.root))
+        self.assertNotIn("--local", str(raised.exception))
+        self.assertNotIn("Errno", str(raised.exception))
+
     def test_session_start_asks_github_nothing(self):
         import yabook_hook as hook
         from tasks_runtime import issueflow

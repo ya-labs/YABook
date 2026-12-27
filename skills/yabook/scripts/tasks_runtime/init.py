@@ -2,11 +2,12 @@
 import hashlib
 import json
 import re
+import shutil
 import socket
 from pathlib import Path
 
-from . import remote
-from .store import is_data_repo, scaffold
+from . import processes, remote
+from .store import is_data_repo, local_only as is_local, scaffold
 
 DEFAULT_ROOT = Path.home() / ".local/share/yabook/tasks"
 _REPOSITORY = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
@@ -37,9 +38,29 @@ def _resolve(path):
     return str(Path(path).expanduser().resolve()) if path else None
 
 
+def _requirements():
+    """O que o commit do quadro precisa, conferido antes de criar qualquer coisa."""
+    if not shutil.which("git"):
+        raise ValueError("Instale o Git e rode de novo: https://git-scm.com/downloads")
+    found = (shutil.which(name) for name in ("python3", "python", "py"))  # os mesmos que o pre-commit procura
+    if not any(path and not processes.run([path, "-c", ""], timeout=30).returncode for path in found):
+        raise ValueError("Instale o Python 3 e deixe `python3`, `python` ou `py` no PATH: o commit do quadro precisa dele")
+
+
+def _has_commit(root):
+    return not remote.git(root, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode
+
+
+def _unused(root):
+    """Pasta que ainda não existe ou está vazia."""
+    if root.is_file():
+        raise ValueError("--root precisa ser uma pasta, não um arquivo: " + str(root))
+    return not root.exists() or not any(root.iterdir())
+
+
 def _local_state(root, repository):
     root = Path(root)
-    if not root.exists() or not any(root.iterdir()):
+    if _unused(root):
         return "absent"
     if not (root / ".git").exists():
         raise ValueError("Destino local ocupado por outro conteúdo: " + str(root))
@@ -49,15 +70,18 @@ def _local_state(root, repository):
     return "reuse"
 
 
-CONNECT = ("Ligar ao GitHub depois: crie um repositório privado vazio, rode `git remote add origin <url>` e "
-           "`git push -u origin main` na pasta e ponha `repository` em `tasks` na configuração.")
+CONNECT = ("Ligar ao GitHub depois: crie um repositório privado vazio, rode "
+           "`git remote add origin https://github.com/dono/repo.git` e `git push -u origin main` na pasta e ponha "
+           '`"repository": "dono/repo"` em `tasks` na configuração. O quadro deixa de ser só local sozinho.')
 
 
 def _local_folder(root):
     """Estado da pasta de um quadro só neste PC: nova ou um quadro sem remoto."""
     root = Path(root)
-    if not root.exists() or not any(root.iterdir()):
+    if _unused(root):
         return "absent"
+    if [item.name for item in root.iterdir()] == [".git"] and not _has_commit(root) and not remote.git(root, "remote").stdout.strip():
+        return "absent"  # só o `git init`: o que sobra de uma aplicação interrompida
     if not (root / ".git").exists() or not is_data_repo(root):
         raise ValueError("Destino local ocupado por outro conteúdo: " + str(root))
     if remote.git(root, "remote").stdout.strip():
@@ -88,6 +112,7 @@ def _folder(cfg, root):
 
 def init_plan(config_path, repository=None, root=None, machine=None, confidential=None, terms=None, local_only=False):
     cfg = read_config(config_path).get("tasks", {})
+    _requirements()
     if local_only:  # nada de GitHub: nem a conta é consultada
         if repository or cfg.get("repository"):
             raise ValueError("--local não vale com repositório do GitHub")
@@ -99,12 +124,14 @@ def init_plan(config_path, repository=None, root=None, machine=None, confidentia
         plan["warnings"].append("Quadro só neste PC: sem cópia fora dele. " + CONNECT)
         plan["approval_hash"] = digest(plan)
         return plan
-    if cfg.get("local_only"):
+    if is_local(cfg):
         raise ValueError("Este quadro é só local. " + CONNECT)
     try:
         owner = remote.whoami()
     except (OSError, ValueError) as error:
-        raise ValueError("Sem acesso ao GitHub (%s). Para usar o Tasks só neste PC, sem conta: init-plan --local" % error) from None
+        detail = "o `gh` não está instalado" if isinstance(error, FileNotFoundError) else str(error)
+        hint = "" if repository or cfg.get("repository") else " Para usar o Tasks só neste PC, sem conta: init-plan --local"
+        raise ValueError("Sem acesso ao GitHub (%s).%s" % (detail, hint)) from None
     default = not repository and not cfg.get("repository")
     repository = repository or cfg.get("repository") or owner + "/YABook-task-" + owner
     if not _REPOSITORY.fullmatch(repository) or repository.split("/")[1] in (".", ".."):
@@ -138,7 +165,7 @@ def init_plan(config_path, repository=None, root=None, machine=None, confidentia
 
 def _commit_scaffold(root, message):
     created = scaffold(root)
-    if not created:
+    if not created and _has_commit(root):
         return None
     remote.git(root, "add", "-A")
     if not remote.git(root, "diff", "--cached", "--name-only").stdout.strip():
@@ -191,6 +218,7 @@ def init_apply(plan, approval_hash, config_path):
     expected.pop("approval_hash", None)
     if digest(expected) != approval_hash or plan.get("approval_hash") != approval_hash:
         raise ValueError("Plano alterado; refazer task init")
+    _requirements()
     if plan.get("local_only"):
         return _apply_local(plan, config_path)
     if remote.whoami() != plan["owner"]:
@@ -221,7 +249,7 @@ def init_apply(plan, approval_hash, config_path):
     if plan["terms"]:
         remote.git(root, "config", "yabook.terms", plan["terms"])
     _identity(root)
-    if not is_data_repo(root):
+    if not is_data_repo(root) or not _has_commit(root):
         commit = _commit_scaffold(root, message)
     elif not (root / ".githooks" / "pre-commit").exists():
         commit = _commit_scaffold(root, "chore: restaura trava de commit do YABook Tasks")
@@ -231,6 +259,7 @@ def init_apply(plan, approval_hash, config_path):
         remote.git(root, "push", "-u", "origin", branch)
         pushed = True
     cfg = dict(cfg, repository=repository, root=str(root), machine=plan["machine"])
+    cfg.pop("local_only", None)
     _write_machine(config_path, full, cfg, plan)
     return dict(repository=repository, root=str(root), machine=plan["machine"], created=found is None,
                 commit=commit, pushed=pushed, warnings=plan["warnings"])

@@ -120,6 +120,11 @@ def atomic_write(path, text):
             os.unlink(temporary)
 
 
+def local_only(tasks):
+    """Quadro só neste PC (#999). Com `repository` na configuração, deixa de ser sem mais nada."""
+    return bool(tasks.get("local_only")) and not tasks.get("repository")
+
+
 def is_data_repo(root):
     root = Path(root)
     return (root / "config.yml").is_file() and (root / "quadro.yml").is_file()
@@ -155,7 +160,10 @@ def scaffold(root, hook_source=None):
     hook = root / ".githooks" / "pre-commit"
     if not hook.exists():
         hook.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(hook_source or Path(__file__).with_name("precommit_hook.py"), hook)
+        source = Path(hook_source or Path(__file__).with_name("precommit_hook.py"))
+        hook.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))  # o `sh` não aceita o fim de linha do Windows
+        rules = root / ".gitattributes"
+        rules.write_bytes(rules.read_bytes() + b".githooks/pre-commit text eol=lf\n")
         created.append(".githooks/pre-commit")
     hook.chmod(0o755)
     return created
