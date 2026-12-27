@@ -3280,6 +3280,8 @@ function openCardMenu(button, position, className, ...content) {
   document.getElementById("menu-codigo-tarefa")?.remove();
   const menu = h("div", { id: "menu-codigo-tarefa", class: "menu-codigo-tarefa " + className, popover: "auto" }, content);
   menu.addEventListener("toggle", (toggle) => { if (toggle.newState === "closed") menu.remove(); });
+  // A tecla de menu ainda dispara contextmenu ao ser solta, já com o foco na lista.
+  menu.addEventListener("contextmenu", (event) => event.preventDefault());
   document.body.append(menu);
   menu.showPopover({ source: button });
   const anchor = button.getBoundingClientRect();
@@ -3306,9 +3308,45 @@ function boardHideAction(className, title, action, content, filter, value) {
   };
   button.addEventListener("contextmenu", openMenu);
   button.addEventListener("keydown", (event) => {
-    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openMenu(event);
+    if (isMenuKey(event)) openMenu(event);
   });
   return button;
+}
+
+function isMenuKey(event) {
+  return event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+}
+
+// No modo Editar, o clique direito num card do quadro lista as colunas, inclusive as que não aparecem na tela.
+// Escolher move o card no rascunho, como ao arrastar.
+function openStatusMenu(event) {
+  const node = app.editando ? event.target.closest(".card") : null, id = node?.dataset.id;
+  if (!node) return;
+  const state = effectiveState();
+  const task = state.tarefas.find((t) => t.id === id);
+  if (!task || task.tipo === "pergunta") return;
+  event.preventDefault();
+  if (app.salvando) return;
+  const current = task.coluna;
+  const choose = async (columnId) => {
+    menu.hidePopover();  // devolve o foco ao card
+    if (await moveCard(id, columnId)) document.querySelector(`.card[data-id="${id}"]`)?.focus({ preventScroll: true });
+  };
+  node.focus({ preventScroll: true });
+  const menu = openCardMenu(node, event, "menu-assunto", state.colunas.map((column) =>
+    h("button", { type: "button", class: "botao", role: "menuitemradio", "aria-checked": String(column.id === current),
+      onclick: () => choose(column.id) }, column.id === current ? icon("check") : null, column.nome)));
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "Mover para a coluna");
+  const options = [...menu.querySelectorAll("button")];
+  menu.addEventListener("keydown", (e) => {
+    const index = options.indexOf(document.activeElement), last = options.length - 1;
+    const next = { ArrowDown: index < last ? index + 1 : 0, ArrowUp: index > 0 ? index - 1 : last, Home: 0, End: last }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    options[next].focus();
+  });
+  menu.querySelector('[aria-checked="true"]')?.focus();
 }
 
 function hiddenBoardSelect(tasks, repositories) {
@@ -3856,7 +3894,7 @@ const VIEWS = {
       const epicColumn = h("div", { class: "coluna coluna-epicos", "data-coluna": "epicos" },
         h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
         h("div", { class: "itens" }, epicCards()));
-      return h("div", { class: "quadro" }, columns.map((column) => {
+      return h("div", { class: "quadro", oncontextmenu: openStatusMenu, onkeydown: (e) => { if (isMenuKey(e)) openStatusMenu(e); } }, columns.map((column) => {
         const cards = items.filter((t) => t.coluna === column.id && !inWaitingGroup(t, columns)).sort(order);
         const waiting = items.filter((t) => inWaitingGroup(t, columns) && waitingHome(t, columns) === column.id).sort(order);
         const shown = closedPreview(column, cards);
@@ -6039,6 +6077,19 @@ function dropCard(event, columnId, cards) {
   const id = event.dataTransfer.getData("text/plain");
   clearDrop();
   app.dragId = null;
+  const others = cards.filter((t) => t.id !== id);
+  let position = others.length;
+  columnCardNodes(event.currentTarget, id).forEach((node, index) => {
+    const box = node.getBoundingClientRect();
+    if (position === others.length && event.clientY < box.top + box.height / 2) position = index;
+  });
+  moveCard(id, columnId, cards, position);
+}
+
+// Move o card no rascunho, ao arrastar ou pela lista de colunas; `true` quando ele mudou de lugar.
+// `cards` são os da coluna na tela e `position`, o lugar entre eles; sem os dois, o card vai para o fim da coluna.
+async function moveCard(id, columnId, cards = [], position = 0) {
+  if (app.salvando) return;
   const state = effectiveState();
   const moving = state.tarefas.find(t => t.id === id && t.tipo !== "pergunta");
   if (!moving) return;
@@ -6050,13 +6101,7 @@ function dropCard(event, columnId, cards) {
   }
   // Card do grupo Em espera solto na coluna em que está gravado: nada muda na tela, então a ordem também não.
   if (moving.coluna === columnId && !cards.some((t) => t.id === id)) return;
-  const target = event.currentTarget;
   const others = cards.filter((t) => t.id !== id);
-  let position = others.length;
-  columnCardNodes(target, id).forEach((node, index) => {
-    const box = node.getBoundingClientRect();
-    if (position === others.length && event.clientY < box.top + box.height / 2) position = index;
-  });
   const ordered = [...others.slice(0, position), { id }, ...others.slice(position)];
   if (pref("quadro.ordem", "recentes") !== "manual") {
     if (moving.coluna === columnId) {
@@ -6064,16 +6109,12 @@ function dropCard(event, columnId, cards) {
       return;
     }
     draftTask(id, { coluna: columnId });
-    render();
-    announce(movedNotice(moving, columnId));
-    return;
+    return finishMove(movedNotice(moving, columnId));
   }
   if (moving.nivel === "epico") {
     if (moving.coluna === columnId) return;
     draftTask(id, { coluna: columnId });
-    render();
-    announce("Épico movido no rascunho. Salve para gravar.");
-    return;
+    return finishMove("Épico movido no rascunho. Salve para gravar.");
   }
   // Não normalizar a numeração quando a sequência visível não mudou.
   if (moving.coluna === columnId && ordered.every((t, i) => t.id === cards[i]?.id)) return;
@@ -6098,8 +6139,14 @@ function dropCard(event, columnId, cards) {
     if ((current.ordem || 0) !== ordinal) campos.ordem = ordinal;
     if (Object.keys(campos).length) draftTask(current.id, campos);
   });
-  render();
-  announce(movedNotice(moving, columnId));
+  return finishMove(movedNotice(moving, columnId));
+}
+
+async function finishMove(notice) {
+  const drawn = render();
+  announce(notice);
+  await drawn;
+  return true;
 }
 
 function movedNotice(task, columnId) {
