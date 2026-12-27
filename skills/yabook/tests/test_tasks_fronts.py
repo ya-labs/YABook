@@ -411,5 +411,19 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
             self.assertNotIn(gone, found["painel"])
 
 
+class PurposeTest(unittest.TestCase):
+    def test_reads_what_each_front_is_for_from_the_docs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(fronts.purposes(folder), {})
+            (Path(folder) / "docs").mkdir()
+            (Path(folder) / "docs" / "frentes.json").write_text(
+                '{"frentes": [{"frente": "+Guia Novo", "serve": "Ensina a usar."}]}', encoding="utf-8")
+            self.assertEqual(fronts.purposes(folder), {"guia-novo": "Ensina a usar."})
+            self.assertEqual(fronts.purposes(None), {})
+            (Path(folder) / "docs" / "frentes.json").write_text(
+                '{"frentes": [{"frente": "+Um", "serve": null}, {"frente": "+Dois"}, 7, {"frente": "+Tres", "serve": "Serve."}]}', encoding="utf-8")
+            self.assertEqual(fronts.purposes(folder), {"tres": "Serve."})
+
+
 if __name__ == "__main__":
     unittest.main()

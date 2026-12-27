@@ -184,3 +184,15 @@ def run(tasks, identifier, reference, changes=None, *, remove=False, link=None, 
     result = tasks.update_materials(data["id"], uploads=[upload], expected_revision=task["revision"])
     return dict(preview, gravado=True, revision=result["revision"], documento=after and next(
         item["id"] for item in result[FIELD] if item["anexo"] == after["anexo"]))
+
+
+def docs_root(settings):
+    """`plano.docs` da configuração ou a única pasta YABook-docs-* da casa."""
+    if settings.get("docs"):
+        found = [Path(settings["docs"]).expanduser()]
+    else:
+        found = sorted(Path.home().glob("YABook-docs-*"))
+    found = [path for path in found if path.is_dir()]
+    if len(found) != 1:
+        raise ValueError("Informe a pasta do Docs em `plano.docs`, no arquivo de configuração do YABook")
+    return found[0]

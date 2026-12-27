@@ -2962,11 +2962,11 @@ function planStatus(plan) {
 
 // Plano com nome: título, frase e situação; o clique abre as tarefas dele, em ordem, e filtra o quadro (#1021).
 function namedPlan(plan) {
-  const chosen = pref("quadro.plano", "") === plan.id;
+  const chosen = (app.planoAberto || pref("quadro.plano", "")) === plan.id;
   const open = plan.itens.filter((item) => !item.feito), done = plan.itens.filter((item) => item.feito);
   return h("div", { class: "frente-item" },
     h("button", { type: "button", class: "plano-item", "data-focus": `plano:${plan.id}`, "aria-expanded": String(chosen),
-      onclick: () => applyBoardFilter("plano", chosen ? "" : plan.id) },
+      onclick: () => { app.planoAberto = null; applyBoardFilter("plano", chosen ? "" : plan.id); fillPlansPanel(); } },
       h("strong", {}, plan.titulo || `Plano ${plan.rotulo}`),
       plan.descricao ? h("span", {}, plan.descricao) : null,
       h("small", {}, [planStatus(plan), plan.rotulo].filter(Boolean).join(" · "))),
@@ -2991,6 +2991,97 @@ function frontPlans(plans) {
   });
 }
 
+// Tela Mapa (#922): um cartão por frente, com o que ela espera da pessoa e o que faz. A espera e o trabalho são os da tela Agentes.
+// `found` sem lista: a espera ainda não foi lida, e nenhuma frente é dada como parada.
+function mapFronts(estado, found, team = []) {
+  const hidden = new Set(estado.mapa_ocultos);  // o que é da empresa e a tela Agentes também não mostra neste PC
+  const plans = boardPlans(estado).map((plan) => ({ ...plan, itens: plan.itens.filter((item) => !hidden.has(item.id)),
+    ...(hidden.has(plan.id) ? { titulo: "", rotulo: "" } : {}) }));
+  return (estado.mapa || []).map((front) => {
+    const own = plans.filter((plan) => plan.nome === front.nome), items = own.flatMap((plan) => plan.itens);
+    const open = items.filter((item) => !item.feito), doing = open.filter((item) => item.tarefa.papel === "ativo");
+    const paused = new Set(own.filter((plan) => front.pausada || plan.situacao === "pausado").flatMap((plan) => plan.itens.map((item) => item.id)));
+    const waits = (found || []).filter((item) => item.frente === front.nome && clearWait(item));
+    // sem card em andamento, vale o que a tela Agentes mostra de quem está trabalhando
+    const crew = team.find((item) => item.frente === front.nome);
+    const work = !doing.length && crew && [crew.agente, ...crew.desenvolvedores].some((person) => person?.turno) ? teamDoing(crew) || "" : "";
+    return { front, plans: own.filter((plan) => plan.titulo || plan.rotulo), waits, work, doing: doing.slice(0, 2),
+      next: open.filter((item) => !doing.includes(item) && !paused.has(item.id)).slice(0, 3),
+      done: items.filter((item) => item.feito).sort((a, b) => String(b.tarefa.atualizada).localeCompare(String(a.tarefa.atualizada))).slice(0, 5) };
+  }).map((entry) => ({ ...entry, rank: entry.waits.length ? 0 : entry.doing.length || entry.work ? 1 : entry.next.length || !found ? 2 : 3 }))
+    .sort((a, b) => a.rank - b.rank);
+}
+
+function mapWait([first, ...rest]) {
+  const text = first.pergunta || first.texto, more = rest.length + (first.mais || 0);
+  return h("div", { class: "mapa-espera" }, h("h4", {}, "Espera você"), h("p", { title: text }, text),
+    first.link || more ? h("div", {}, first.link ? h("a", { class: "botao pequeno primario", "data-focus": "mapa-espera:" + first.chave, href: first.link }, "Abrir o chat") : null,
+      more ? h("small", {}, `e mais ${more}`) : null) : null);
+}
+
+function mapCard({ front, plans, waits, work, doing, next, done }) {
+  const face = { ...front, papel: "coordenador" };
+  const part = (title, items, kind) => items.length ? h("div", { class: kind }, h("h4", {}, title), h("ol", {}, items.map(planRow))) : null;
+  return h("li", { class: "caixa mapa-frente", ...frontCard(face) }, h("h3", {}, teamName_(front.nome, front.numero, face)),
+    front.para_que ? h("p", { class: "mapa-para" }, front.para_que) : null,
+    waits.length ? mapWait(waits) : null,
+    work ? h("div", { class: "mapa-agora" }, h("h4", {}, "Agora"), h("p", {}, work)) : part("Agora", doing, "mapa-agora"),
+    plans.length ? h("div", { class: "mapa-planos" }, h("h4", {}, "Planos"), h("ul", {}, plans.map((plan) => h("li", {},
+      h("button", { type: "button", class: "plano-item", "data-focus": "mapa-plano:" + plan.id, onclick: () => openPlans(plan.id) },
+        h("strong", {}, plan.titulo || plan.rotulo), h("small", {}, planStatus(plan))))))) : null,
+    part("Em seguida", next, "mapa-seguir"),
+    done.length ? h("details", { "data-plano": "mapa-" + front.id }, h("summary", {}, "Pronto"), h("ol", {}, done.map(planRow))) : null);
+}
+
+// Da tela Agentes, só os cartões e o que espera a pessoa; as conversas e as entregas não são pedidas.
+function mapTeam() {
+  const team = app.mapaEquipe = app.mapaEquipe || {};
+  if (!SNAPSHOT && !(Date.now() - team.em < 15000)) {
+    team.em = Date.now();
+    mapRead("/api/tela-agentes", (data) => { team.dados = data; });
+    mapRead("/api/tela-agentes/esperas", (data) => { team.esperas = data.esperas; team.falhou = data.falhou; team.lido = data.lido_em; },
+      () => { team.falhou = true; });
+  }
+  return { crew: (team.dados || app.equipe?.dados)?.coordenadores || [], waits: team.esperas, falhou: team.falhou, lido: team.lido };
+}
+
+async function mapRead(path, keep, failed = () => {}) {
+  const again = () => { if (currentView() === "mapa" && !document.hidden) mapRead(path, keep, failed); };
+  let data;
+  try {
+    data = await chatRequest(path);
+  } catch {
+    failed();
+    if (currentView() === "mapa") render();
+    retryLater("mapa:" + path, true, again);
+    return;
+  }
+  keep(data);
+  if (currentView() === "mapa") render();
+  retryLater("mapa:" + path, data.atualizando || data.falhou, again);
+}
+
+// O estado da leitura do que espera a pessoa, num canto fixo: sem ele, a tela pareceria dizer que nada espera.
+function mapNote({ waits, falhou, lido }) {
+  const [text, kind] = SNAPSHOT ? ["A cópia estática não mostra o que espera por você", "status"]
+    : falhou ? [waits ? "Não foi possível atualizar" + (lido ? `. Na tela, o que foi lido ${when(lido)}` : "") : "Não deu para ler o que espera por você", "alert"]
+      : waits ? [] : ["Lendo o que espera por você…", "status"];
+  return text ? h("p", { class: "mapa-aviso" + (kind === "alert" ? " erro" : ""), role: kind }, text) : null;
+}
+
+function renderMap(estado) {
+  // os agentes chegam por trás: a tela não espera por eles
+  const read = mapTeam();
+  const entries = mapFronts(estado, read.waits, read.crew);
+  if (!entries.length) return emptyState("Nenhuma frente neste computador", "Quando uma frente for cadastrada, ela aparece aqui.");
+  const grid = (list) => h("ul", { class: "mapa-grade" }, list.map(mapCard));
+  const stopped = entries.filter((entry) => entry.rank === 3);
+  clearTimeout(app.mapaTimer);  // a pergunta respondida some em até um minuto
+  app.mapaTimer = setTimeout(() => { if (currentView() === "mapa" && !document.hidden) render(); }, 45000);
+  return h("div", { class: "mapa" }, mapNote(read), grid(entries.filter((entry) => entry.rank < 3)),
+    stopped.length ? h("section", { class: "mapa-paradas", "aria-label": "Paradas" }, h("h2", {}, "Paradas"), grid(stopped)) : null);
+}
+
 function fillPlansPanel() {
   const body = document.querySelector("#painel .planos-painel");
   if (!body) return;
@@ -2999,13 +3090,16 @@ function fillPlansPanel() {
   for (const item of body.querySelectorAll("details")) item.open = open.has(item.getAttribute("data-plano"));
 }
 
-function openPlans() {
+// `chosen`: o plano que já abre expandido, sem filtrar o quadro.
+function openPlans(chosen) {
+  app.planoAberto = typeof chosen === "string" ? chosen : null;
   app.painelLembretes = false;
   beginPanel();
   const panel = document.getElementById("painel");
   panel.setAttribute("aria-busy", "false");
   fill(panel, panelHeader("Planos"), h("div", { class: "painel-corpo planos-painel" }, frontPlans(boardPlans(effectiveState()))));
   focusPanel();
+  if (app.planoAberto) panel.querySelector('.plano-item[aria-expanded="true"]')?.scrollIntoView({ block: "center" });
 }
 
 function fillPlans(estado, board) {
@@ -3277,7 +3371,12 @@ function teamAgain() {
 }
 
 function teamBack() {
-  if (currentView() !== "agentes" || document.hidden) return;
+  if (document.hidden) return;
+  if (currentView() === "mapa") {  // o Mapa relê na hora e rearma a releitura
+    if (app.mapaEquipe) app.mapaEquipe.em = 0;
+    return render();
+  }
+  if (currentView() !== "agentes") return;
   if (app.equipe) app.equipe.em = 0;
   teamAgain();
 }
@@ -3306,16 +3405,21 @@ function teamName_(name, number, face) {
   return h("span", { class: "agc-nome" }, teamMark(face), h("b", {}, shortFront(name)), number ? h("small", {}, "%" + number) : null);
 }
 
+// O que a frente faz: o card em andamento; sem ele, o nome dado ao ajudante ou desenvolvedor que roda. Mensagem nunca.
+function teamDoing(item) {
+  const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
+  return teamCard(item.agente?.card) || teamCard(item.fila.find((card) => card.fazendo))
+    || team.filter((person) => person.turno).flatMap((person) => person.abertos || []).find(Boolean)
+    || item.desenvolvedores.find((person) => person.turno && person.titulo)?.titulo.replace(/^[$%]\d+[\s·:-]*/, "");
+}
+
 function coordinatorCard({ item, face, developers, waits, group }) {
   const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
   const main = (item.agente?.turno ? item.agente : team.find((person) => person.turno) || item.agente) || null;
   const hands = item.desenvolvedores.filter((person) => person.turno).length;
   const asked = group === "precisa" ? waits[0] : null;
   const since = asked ? asked.em : group === "trabalhando" ? main?.desde : main?.ultimo;
-  // o que faz: o card em andamento; sem ele, o nome dado ao ajudante ou desenvolvedor que roda. Mensagem nunca.
-  const doing = teamCard(item.agente?.card) || teamCard(item.fila.find((card) => card.fazendo))
-    || team.filter((person) => person.turno).flatMap((person) => person.abertos || []).find(Boolean)
-    || item.desenvolvedores.find((person) => person.turno && person.titulo)?.titulo.replace(/^[$%]\d+[\s·:-]*/, "");
+  const doing = teamDoing(item);
   const open = () => openTeamPanel(face, item.agente, waits, developers, item.fila);
   return h("li", { class: "caixa agc agc-" + group, ...frontCard(face) },
     h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:coord" + item.numero, onclick: open },
@@ -3489,11 +3593,12 @@ function openTalk(talk) {
 const TEAM_TALKS = 6;
 const TEAM_MESSAGES = 10;
 
+// Só pergunta clara (termina em "?") ou pedido de permissão põe alguém à espera da pessoa, coordenador também.
+// Chat que a pessoa parou não é pergunta. O que sobra segue na lista, parado.
+const clearWait = (item) => !item.parou && (item.permissao || (item.pergunta || item.texto).includes("?"));
+
 function teamPage(data, found, usage, reading) {
-  // Só pergunta clara (termina em "?") ou pedido de permissão põe alguém em "Precisam de você", coordenador também.
-  // Chat que a pessoa parou não é pergunta. O que sobra segue na lista, parado.
-  const clear = (item) => !item.parou && (item.permissao || (item.pergunta || item.texto).includes("?"));
-  const waits = found.filter(clear), halted = found.filter((item) => !clear(item));
+  const waits = found.filter(clearWait), halted = found.filter((item) => !clearWait(item));
   const of = (test) => waits.filter(test);
   const text = (app.busca || "").trim().toLowerCase();
   const matches = (...values) => !text || values.join(" ").toLowerCase().includes(text);
@@ -5205,6 +5310,12 @@ const VIEWS = {
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
   },
+  mapa: {
+    titulo: "Mapa",
+    descricao: "Para que serve cada frente, o que faz agora e o que espera por você.",
+    icone: "camadas",
+    render: (estado) => renderMap(estado),
+  },
   testes: {
     titulo: "Testes",
     descricao: "Duelos entre jeitos de trabalhar: quem entrega certo gastando menos.",
@@ -5719,7 +5830,7 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"];
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
@@ -6415,7 +6526,7 @@ function prepareTables(node, name) {
 
 // Detalhes abertos pela pessoa, pelo título e pelo item da lista ou linha da tabela. Os números do título mudam com os dados.
 function detailKey(node) {
-  return [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), (node.closest("li") || node.closest("tr")?.cells[0])?.textContent].join("|");
+  return node.getAttribute?.("data-plano") || [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), (node.closest("li") || node.closest("tr")?.cells[0])?.textContent].join("|");
 }
 
 // `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.
@@ -6443,7 +6554,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar documentos por título ou texto" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "Buscar por título ou texto…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;
@@ -7220,7 +7331,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes", "documentos"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "documentos", "mapa"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   bar.replaceChildren(...items.filter(Boolean));
 }
 

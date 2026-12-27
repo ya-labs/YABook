@@ -17,7 +17,7 @@ try:
 except ImportError:  # plugins separados: sem a parte de Agentes, o plano sai sem frente cadastrada
     fronts = None
 from .commands import CLOSED
-from .general_docs import CRITICAL
+from .general_docs import CRITICAL, docs_root
 from .materials import SAO_PAULO
 from .store import atomic_write, slug
 
@@ -222,18 +222,6 @@ def transcript(store, conversation=None):
     if not path:
         raise ValueError("O histórico da conversa %s não está nesta máquina" % conversation)
     return path
-
-
-def docs_root(settings):
-    """`plano.docs` da configuração ou a única pasta YABook-docs-* da casa."""
-    if settings.get("docs"):
-        found = [Path(settings["docs"]).expanduser()]
-    else:
-        found = sorted(Path.home().glob("YABook-docs-*"))
-    found = [path for path in found if path.is_dir()]
-    if len(found) != 1:
-        raise ValueError("Informe a pasta do Docs em `plano.docs`, no arquivo de configuração do YABook")
-    return found[0]
 
 
 def _folders(root):

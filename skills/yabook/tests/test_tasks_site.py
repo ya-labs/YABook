@@ -609,7 +609,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             [first, current, [menuShown().length, app.menu.sum.hidden]]
         """, [])
         pinned = ["quadro", "semana", "conversas", "ficha", "documentos"]
-        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [14, True]])
+        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [15, True]])
 
     def test_menu_arrows_only_visit_visible_views(self):
         self.assertEqual(self.evaluate(self.MENU + """
@@ -779,8 +779,8 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
 
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
         self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
-                         [["quadro", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"], []])
-        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 4)
+                         [["quadro", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"], []])
+        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 5)
         for route, title in [("documentos", "Documentos"), ("documentos/pagina/tasks%2Fplano.md/em-aberto", "Documentos"), ("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"), ("testes", "Testes"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
@@ -941,6 +941,67 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             ({ hidden, done, em: app.equipe.em })
         """, [])
         self.assertEqual(found, {"hidden": 0, "done": ["fila", "desenha"], "em": 0})
+
+    def test_map_orders_fronts_by_what_waits_then_what_runs(self):
+        found = self.evaluate("""
+            const task = (id, papel, atualizada) => ({ id, papel, atualizada, numero: 1, titulo: id });
+            const estado = { tarefas: [task("a", "ativo"), task("b", "todo"), task("c", "todo"), task("d", "todo"), task("e", "todo"),
+                task("f", "concluido", "2026-01-01"), task("g", "concluido", "2026-02-01")],
+              mapa: [{ nome: "+Parada", id: "p" }, { nome: "+Roda", id: "r" }, { nome: "+Um", id: "um" }],
+              frentes: [{ nome: "+Um", id: "um", cards: ["f", "a", "b", "c", "d", "e", "g"].map((id) => ({ id })) }] };
+            const crew = [{ frente: "+Roda", agente: { turno: true, card: { numero: 7, titulo: "Guia" } }, desenvolvedores: [], fila: [] },
+              { frente: "+Parada", agente: { card: { numero: 8, titulo: "Velho" } }, desenvolvedores: [], fila: [] }];
+            const map = mapFronts(estado, [{ frente: "+Um", parou: true, pergunta: "Parei?", chave: "w" },
+              { frente: "+Um", pergunta: "Sigo?", chave: "y" }, { frente: "+Um", texto: "Posso rodar", permissao: true, chave: "x" },
+              { frente: "+Um", texto: "Segue parado.", chave: "z" }], crew);
+            const ids = (list) => list.map((item) => item.id);
+            ({ names: map.map((entry) => entry.front.nome), ranks: map.map((entry) => entry.rank), work: map.map((entry) => entry.work),
+               waits: map[0].waits.map((item) => item.chave), doing: ids(map[0].doing), next: ids(map[0].next), done: ids(map[0].done) })
+        """, [])
+        self.assertEqual(found, {"names": ["+Um", "+Roda", "+Parada"], "ranks": [0, 1, 3], "work": ["", "@7 Guia", ""],
+                                 "waits": ["y", "x"], "doing": ["a"], "next": ["b", "c", "d"], "done": ["g", "f"]})
+
+    def test_map_waits_for_the_reading_before_calling_a_front_stopped_and_skips_paused_and_hidden_cards(self):
+        found = self.evaluate("""
+            const task = (id) => ({ id, papel: "todo", numero: 1, titulo: id });
+            const estado = { tarefas: ["a", "b", "c"].map(task), mapa: [{ nome: "+Um", id: "um" }, { nome: "+Dois", id: "dois", pausada: true }],
+              mapa_ocultos: ["b"], frentes: [{ nome: "+Um", id: "um", cards: [{ id: "a" }, { id: "b" }] }, { nome: "+Dois", id: "dois", cards: [{ id: "c" }] }] };
+            const look = (found) => mapFronts(estado, found).map((entry) => [entry.front.id, entry.rank, entry.next.map((item) => item.id)]);
+            estado.frentes[0].situacao = "";
+            const unread = look(undefined), read = look([]);
+            estado.frentes = estado.frentes.map((front) => ({ ...front, situacao: "pausado" }));
+            ({ unread, read, paused: mapFronts({ ...estado }, []).map((entry) => entry.next.length) })
+        """, [])
+        self.assertEqual(found, {"unread": [["um", 2, ["a"]], ["dois", 2, []]], "read": [["um", 2, ["a"]], ["dois", 3, []]], "paused": [0, 0]})
+
+    def test_map_says_when_what_waits_was_not_read(self):
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ role: attrs.role, text: children.join("") });
+            [mapNote({}), mapNote({ falhou: true }), mapNote({ falhou: true, waits: [], lido: "2026-12-27T10:00:00-03:00" }), mapNote({ waits: [] })]
+        """, [])
+        self.assertEqual(found[0], {"role": "status", "text": "Lendo o que espera por você…"})
+        self.assertEqual(found[1], {"role": "alert", "text": "Não deu para ler o que espera por você"})
+        self.assertIn("Na tela, o que foi lido", found[2]["text"])
+        self.assertIsNone(found[3])
+
+    def test_map_rereads_when_the_tab_comes_back(self):
+        found = self.evaluate("""
+            const done = [];
+            currentView = () => "mapa"; render = () => done.push("desenha");
+            app.mapaEquipe = { em: Date.now() };
+            document.hidden = true; teamBack();
+            const hidden = done.length;
+            document.hidden = false; teamBack();
+            ({ hidden, done, em: app.mapaEquipe.em })
+        """, [])
+        self.assertEqual(found, {"hidden": 0, "done": ["desenha"], "em": 0})
+
+    def test_map_keeps_done_open_by_front_and_stays_after_the_existing_shortcuts(self):
+        found = self.evaluate("""
+            const node = (text) => ({ getAttribute: () => "mapa-um", querySelector: () => ({ textContent: "Pronto" }), closest: () => ({ textContent: text }) });
+            ({ same: detailKey(node("antes")) === detailKey(node("depois")), last: ORDER.at(-1), agents: viewShortcut(ORDER.indexOf("agentes")) })
+        """, [])
+        self.assertEqual(found, {"same": True, "last": "mapa", "agents": "Alt+6"})
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),

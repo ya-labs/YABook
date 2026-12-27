@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from . import agents, authors, conversations, decisions, rounds, tree, waiting
-from .precommit_hook import find_terms
+from .company import WORK_MACHINE, Company as _Company
 
 try:
     from . import fronts
@@ -21,7 +21,6 @@ except ImportError:  # plugins separados: sem a parte de Agentes
     fronts = None
 CLOSED = ("concluido", "arquivado")
 ACTIVE_ROLES = ("ativo", "validacao")
-WORK_MACHINE = "trabalho"
 FIELDS = ("Resultado", "Mudou", "Prevenção", "Você decide", "Desde a sua última mensagem", "Andando", "Próxima etapa")
 _messages = {}  # {caminho: (marca do arquivo, última resposta)}
 _lists = {}  # {(quadro, o quê): (quando, lista)}: varrer as pastas do aplicativo é a maior parte do tempo
@@ -57,25 +56,6 @@ def confidential(read):
             raise KeyError("Conteúdo da empresa")
         return value
     return reader
-
-
-class _Company:
-    """O que é da empresa: card com demanda ou projeto na cadeia e texto que cita um código deles ou um termo restrito.
-
-    Os nomes vêm da lista de termos restritos deste PC (`tasks.terms`): o código não cita empresa nem projeto."""
-
-    def __init__(self, index, terms, machine):
-        self.index, self.hide = index, machine != WORK_MACHINE
-        codes = {str(card.get(key)) for card in index.values() for key in ("demanda", "projeto")
-                 if self.hide and card.get(key) and len(str(card.get(key))) >= 4 and not tree.personal(card, index)}
-        self.terms = sorted(codes | set(terms or ())) if self.hide else []
-
-    def card(self, identifier):
-        data = self.index.get(identifier)
-        return bool(self.hide and data and (not tree.personal(data, self.index) or self.text(data.get("titulo"))))
-
-    def text(self, *values):
-        return any(value and find_terms(str(value), self.terms) for value in values)
 
 
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]+[ \t]*")

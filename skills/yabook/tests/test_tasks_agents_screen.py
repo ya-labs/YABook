@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import agents, agents_screen, agents_talks, decisions, fronts, server
+from tasks_runtime import agents, agents_screen, company as company_rule, agents_talks, decisions, fronts, server
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -76,6 +76,13 @@ class AgentsScreenTest(unittest.TestCase):
                          [("Orquestrador de casa", 1, "ordem pronta.")])
         self.assertEqual([(item["frente"], item["numero"], item["agente"]["frase"]) for item in found["coordenadores"]],
                          [("+Guia", 2, "Terminei o rascunho.")])
+
+    def test_the_map_hides_the_same_company_cards_outside_the_work_computer(self):
+        own, company = self.card("Guia"), self.card("Outro", pessoal=False)
+        planned = [dict(id="um", titulo="Telas", cards=[dict(id=own), dict(id=company)]), dict(id="um:2", titulo="Loja Alfa", cards=[])]
+        with patch.object(self.store, "terms", ["loja alfa"]):
+            self.assertEqual(company_rule.hidden(self.store, self.cfg, self.store.list(), planned), sorted([company, "um:2"]))
+            self.assertEqual(company_rule.hidden(self.store, dict(self.cfg, machine="trabalho"), self.store.list(), planned), [])
 
     def test_company_work_stays_out_of_the_home_screen(self):
         company = self.card("Ajustar o relatório da Loja Alfa", demanda="998877")
