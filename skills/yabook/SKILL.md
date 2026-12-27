@@ -7,8 +7,8 @@ description: Orchestrate the YABook Method through $yabook commands, issue-drive
 
 ## Fluxo
 
-- Comandos personalizados: consulte a [memória](references/memory.md).
-- `do dev ship`: [entrega](references/dev-ship.md).
+- Comandos personalizados: [memória](references/memory.md).
+- `do dev ship`: [entrega](references/dev-ship.md), `scripts/yabook_entregar.py`; CI em segundo plano, sem sleep.
 - Comandos: referência direta. Aliases/encadeamentos: [roteamento](references/roteamento.md).
   Linguagem natural: [orquestração](references/orquestracao.md).
 - Dúvidas: [contexto](references/contexto.md). Projeto: [workspace](references/workspace.md).
@@ -23,8 +23,8 @@ description: Orchestrate the YABook Method through $yabook commands, issue-drive
 
 Classes: `C0` instantânea, `C1` mínima, `C2` dirigida, `C3` incremental, `C4` profunda explícita.
 Amplie por lacuna, risco, conflito, erro ou pedido e informe o motivo.
-Se `SKILL.md` mudar, rode `python skills/yabook/tests/check_context_budget.py`
-na raiz do repositório antes do push.
+Mudou `SKILL.md`: rode `python skills/yabook/tests/check_context_budget.py`
+na raiz antes do push.
 
 ## Segurança
 
@@ -74,7 +74,7 @@ na raiz do repositório antes do push.
 - Commit: `tipo: descrição curta`. Pacotes e ajustes via `bypass` exigem corpo
   com motivo e alteração. Havendo corpo, separe `Mensagem` e `Descrição`;
   sem corpo, só `Mensagem`. Sem validações; registre a exceção de `bypass`.
-- PR: título objetivo e sem prefixo de tipo, com vínculo à issue quando aplicável.
+- PR: título objetivo sem prefixo de tipo, vinculado à issue quando aplicável.
   Merge: pacote usa merge commit; nos demais, método do repositório para a base. Squash: `scripts/yabook_squash.py gh pr merge <n> --squash`.
 - Valide os contratos antes de criar issue, branch, commit ou PR; interrompa por
   campo ausente ou inválido, inclusive em `auto`.
