@@ -644,13 +644,25 @@ def _own(info):
     return info["mine"]
 
 
-def _lines(store, entries, repo, body):
-    """(ids dos cards que a linha `Conclui o card N` aponta, dúvidas).
+def _doubt(store, entries, repo, entry):
+    """Aviso quando o número do card também é a issue, neste repositório, de outro card aberto; senão None."""
+    data, roles = entry["data"], {column["id"]: column["papel"] for column in store.columns()}
+    number, title = data.get("numero"), data.get("titulo", "")
+    issue = identity("%s#%s" % (repo, number))
+    other = next((item["data"] for item in entries if item is not entry
+                  and roles.get(item["data"]["coluna"]) not in ("concluido", "arquivado")
+                  and issue in map(identity, item["data"].get("issue", []))), None)
+    return other and ("%s é o card «%s» e também a issue #%s do card %s «%s»: o número não valeu. Para o primeiro, "
+                      "`Conclui o card %s: %s`; para o outro, `Conclui o card %s`"
+                      % (number, title, number, other.get("numero"), other.get("titulo"), number, title, other.get("numero")))
 
-    N que também é a issue, neste repositório, de outro card aberto é duvidoso: só vale com o título exato."""
+
+def _lines(store, entries, repo, body):
+    """(ids dos cards que a linha `Conclui o card N` aponta, {número: dúvida}).
+
+    Número duvidoso só vale com o título exato."""
     said = _declared(body)
-    roles = {column["id"]: column["papel"] for column in store.columns()}
-    found, doubts = set(), []
+    found, doubts = set(), {}
     for entry in entries:
         data = entry["data"]
         number, title = data.get("numero"), data.get("titulo", "")
@@ -660,15 +672,10 @@ def _lines(store, entries, repo, body):
         if title.rstrip(".") in {text.rstrip(".") for text in written if text}:
             found.add(data["id"])
         elif None in written:
-            issue = identity("%s#%s" % (repo, number))
-            other = next((item["data"] for item in entries if item is not entry and roles.get(item["data"]["coluna"])
-                          not in ("concluido", "arquivado") and issue in map(identity, item["data"].get("issue", []))), None)
-            if other is None:
+            if doubt := _doubt(store, entries, repo, entry):
+                doubts[number] = doubt
+            else:
                 found.add(data["id"])
-                continue
-            doubts.append("%s é o card «%s» e também a issue #%s do card %s «%s»: a linha não valeu. Para o primeiro, "
-                          "`Conclui o card %s: %s`; para o outro, `Conclui o card %s`"
-                          % (number, title, number, other.get("numero"), other.get("titulo"), number, title, other.get("numero")))
     return found, doubts
 
 
@@ -707,7 +714,10 @@ def _cards_of_pr(store, cwd, info, refs):
         return said, []
     if match := _CARD_BRANCH.match(info.get("headRefName") or ""):
         if (named := numbered(int(match[1]), False)) and _own(info) is not False:
-            return named, []
+            doubt = named[0]["data"]["id"] not in info["ditos"] and _doubt(store, entries, repo, named[0])
+            if not doubt:
+                return named, []
+            info["duvidas"][int(match[1])] = doubt
     found, alone, cache = [], [], {}
     for ref in refs:
         linked = [entry for entry in entries
@@ -743,7 +753,7 @@ def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, s
     cards, alone = _cards_of_pr(store, cwd, info, refs)
     if cards is None:
         return dict(id=None, motivo="Sem resposta do GitHub sobre a issue; rode de novo")
-    doubts = ". ".join(info["duvidas"])
+    doubts = ". ".join(info["duvidas"].values())
     if not cards:
         if doubts:
             return dict(id=None, motivo=doubts)

@@ -163,6 +163,17 @@ class RegistroSozinhoTest(unittest.TestCase):
         self.merge("docs/a", body="Conclui o card %s" % number)
         self.assertEqual(self.role(named), "concluido")
 
+    def test_the_card_branch_with_a_doubtful_number_writes_nothing_on_it(self):
+        named, other, number = self.doubtful()
+        before = self.body(named), self.body(other)
+        result = self.merge("card%s-situacao" % number)
+        self.assertEqual((self.body(named), self.body(other)), before)
+        self.assertEqual(self.made(), [])
+        for text in ("Barrar a entrega", "Mostrar a situação"):
+            self.assertIn(text, result["motivo"])
+        self.merge("card%s-situacao" % number, number=31, closing=[number])
+        self.assertEqual((self.role(other), self.body(named)), ("concluido", before[0]))
+
     def test_the_line_links_the_pr_to_the_card_on_any_branch(self):
         card = self.tasks.add("tarefa", "Sem issue")["id"]
         number = self.data(card)["numero"]
