@@ -70,6 +70,21 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         self.assertEqual(labels, ["Pode seguir", "Não", "Depois"])
         self.assertEqual(said, ["Marcada: pode seguir", "Marcada: não", "Deixada para depois", "Marcada como decidida"])
 
+    def test_progress_becomes_one_bar_above_twenty_items(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat(9).filter(Boolean) });
+            [[5, 20], [5, 21], [142, 175]].map(([done, total]) => {
+              const [text, bar] = segments(done, total).children;
+              return [text.children[0], bar.attrs.class, bar.children.length, bar.children[0].attrs.style || null, bar.attrs["aria-valuenow"], bar.attrs["aria-valuemax"]];
+            })
+        """, [])
+        self.assertEqual(result[0], ["5 / 20", "tracos-progresso", 20, None, "5", "20"])
+        self.assertEqual(result[1][:3] + result[1][4:], ["5 de 21", "barra-progresso", 1, "5", "21"])
+        self.assertTrue(result[2][3].startswith("width:81.14"))
+        self.assertEqual(result[2][:3], ["142 de 175", "barra-progresso", 1])
+        css = SITE.with_name("app.css").read_text(encoding="utf-8")
+        self.assertIn(".coluna, .card .progresso { min-width: 0; }", css)
+
     def test_nested_epic_ancestry_and_story_progress(self):
         tasks = [
             dict(id="raiz", nivel="epico", tipo="projeto"),
@@ -385,6 +400,87 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
               dict(id="ideia", coluna="backlog", papel="entrada", ordem=2),
               dict(id="outra", coluna="backlog", papel="entrada", ordem=3)])
         self.assertEqual(result, [None, dict(ordem=4), dict(coluna="pronto")])
+
+    STATUS_BOARD = """
+        let order = "recentes", said = [], opened = [];
+        globalThis.localStorage = { getItem: key => key === "yabook.quadro.ordem" ? order : null, setItem() {} };
+        render = clearDrop = persistDraft = () => {};
+        announce = text => said.push(text); openTask = id => opened.push(id);
+        const colunas = [["ideias", "entrada"], ["pronto", "pronto"], ["fazendo", "ativo"], ["feito", "concluido"], ["fora", "arquivado"]]
+          .map(([id, papel]) => ({ id, papel, nome: id.toUpperCase() }));
+        app.estado = { colunas, tarefas: tasks.map(t => ({ ...t, papel: colunas.find(c => c.id === t.coluna).papel })) };
+        app.rascunho = { tarefas: {}, colunas: {}, complementos: [] };
+        app.view = "quadro"; app.editando = true;
+        const draft = () => Object.fromEntries(Object.entries(app.rascunho.tarefas).map(([id, entry]) => [id, entry.campos]));
+        const reset = () => { app.rascunho = { tarefas: {}, colunas: {}, complementos: [] }; app.draftVersion = (app.draftVersion || 0) + 1; said = []; opened = []; };
+    """
+    STATUS_TASKS = [dict(id="a", titulo="A", coluna="ideias", ordem=1), dict(id="b", titulo="B", coluna="ideias", ordem=2),
+                    dict(id="x", titulo="X", coluna="fazendo", ordem=4), dict(id="y", titulo="Y", coluna="fazendo", ordem=9),
+                    dict(id="e", titulo="E", coluna="ideias", nivel="epico"), dict(id="q", titulo="Q", coluna="ideias", tipo="pergunta")]
+
+    def test_choosing_a_status_moves_the_card_like_dragging_to_the_end(self):
+        result = self.evaluate("(async () => {" + self.STATUS_BOARD + """
+            const drop = (id, coluna) => {
+              const cards = app.estado.tarefas.filter(t => t.coluna === coluna && t.nivel !== "epico" && t.tipo !== "pergunta");
+              const nodes = cards.map((t, i) => ({ dataset: { id: t.id }, closest: () => null, getBoundingClientRect: () => ({ top: i * 10, height: 10 }) }));
+              dropCard({ preventDefault() {}, clientY: 999, dataTransfer: { getData: () => id }, currentTarget: { querySelectorAll: () => nodes } }, coluna, cards);
+            };
+            const out = [];
+            for (order of ["recentes", "manual"]) for (const [id, coluna] of [["a", "fazendo"], ["e", "fazendo"], ["a", "ideias"], ["e", "ideias"], ["q", "fazendo"], ["a", "fora"], ["e", "fora"]]) {
+              reset(); drop(id, coluna); const dragged = [draft(), said, opened];
+              reset(); const moved = await moveCard(id, coluna);
+              out.push([order, id, coluna, JSON.stringify(dragged) === JSON.stringify([draft(), said, opened]), Boolean(moved), draft(), opened]);
+            }
+            return out;
+        })()""", self.STATUS_TASKS)
+        by_key = {tuple(row[:3]): row[3:] for row in result}
+        # Reordenar na mesma coluna é só do arraste; escolher a coluna atual nunca altera nada.
+        for key, (same, _moved, _draft, _opened) in by_key.items():
+            if key[1:] != ("a", "ideias"):
+                self.assertTrue(same, key)
+        for order in ("recentes", "manual"):
+            for task in ("a", "e"):
+                self.assertEqual(by_key[order, task, "ideias"][1:], [False, {}, []])
+                self.assertEqual(by_key[order, task, "fora"][1:], [False, {}, [task]])
+            self.assertEqual(by_key[order, "e", "fazendo"][1:3], [True, dict(e=dict(coluna="fazendo"))])
+            self.assertEqual(by_key[order, "q", "fazendo"][1:], [False, {}, []])
+        self.assertEqual(by_key["recentes", "a", "fazendo"][2], dict(a=dict(coluna="fazendo")))
+        self.assertEqual(by_key["manual", "a", "fazendo"][2], dict(a=dict(coluna="fazendo", ordem=10)))
+
+    def test_right_click_lists_every_column_only_while_editing_the_board(self):
+        result = self.evaluate("(async () => {" + self.STATUS_BOARD + """
+            const words = node => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) : node ?? "";
+            let menu, focused = [], prevented = 0;
+            h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat(9).filter(Boolean), focus() { document.activeElement = this; focused.push(words(this)); } });
+            icon = name => ({ children: [], name });
+            openCardMenu = (button, position, className, content) => menu = { position, options: content, on: {}, attrs: {}, hidden: 0,
+              setAttribute(key, value) { this.attrs[key] = value; }, hidePopover() { this.hidden += 1; }, addEventListener(name, fn) { this.on[name] = fn; },
+              querySelectorAll: () => content, querySelector: () => content.find(item => item.attrs["aria-checked"] === "true") };
+            const node = id => ({ dataset: { id }, focus() { focused.push("card"); } });
+            document.querySelector = () => node("a");
+            card = () => null;
+            globalThis.matchMedia = () => ({ matches: false });
+            const board = VIEWS.quadro.render(effectiveState()).attrs;
+            const send = (type, id, extra) => { menu = null; board[type]({ target: { closest: () => id && node(id) }, clientX: 30, clientY: 40, preventDefault() { prevented += 1; }, ...extra }); return Boolean(menu); };
+            const handlers = ["a", "e", "q", null].map(id => send("oncontextmenu", id));
+            app.editando = false; handlers.push(send("oncontextmenu", "a")); app.editando = true;
+            prevented = 0; send("oncontextmenu", "a");
+            const listed = menu.options.map(item => [words(item), item.attrs["aria-checked"]]);
+            const at = [menu.position.clientX, menu.position.clientY], untouched = draft();
+            const press = key => menu.on.keydown({ key, preventDefault() {} });
+            focused = []; ["ArrowUp", "ArrowDown", "ArrowDown", "End", "Home"].forEach(press);
+            const walked = focused; focused = [];
+            await menu.options[2].attrs.onclick(); await null;
+            const keys = [{ key: "F10", shiftKey: true }, { key: "ContextMenu" }, { key: "F10" }].map(extra => send("onkeydown", "a", extra));
+            return { handlers, listed, at, untouched, walked, draft: draft(), back: focused.includes("card"), edited: effectiveState().tarefas[0].editado, keys, opened, prevented };
+        })()""", self.STATUS_TASKS)
+        self.assertEqual(result["handlers"], [True, True, False, False, False])  # tarefa, épico, pergunta, fundo e fora da edição
+        self.assertEqual(result["listed"], [["IDEIAS", "true"], ["PRONTO", "false"], ["FAZENDO", "false"], ["FEITO", "false"], ["FORA", "false"]])
+        self.assertEqual((result["at"], result["untouched"]), ([30, 40], {}))
+        self.assertEqual(result["walked"], ["FORA", "IDEIAS", "PRONTO", "FORA", "IDEIAS"])
+        self.assertEqual(result["draft"], dict(a=dict(coluna="fazendo")))
+        self.assertTrue(result["back"] and result["edited"])
+        self.assertEqual((result["keys"], result["opened"], result["prevented"]), ([True, True, False], [], 3))
 
     def test_board_waiting_filter_includes_excludes_or_shows_only_waiting(self):
         result = self.evaluate("""
