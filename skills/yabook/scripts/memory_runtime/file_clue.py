@@ -52,11 +52,11 @@ def _read(path):
         return {}
 
 
-def _index(root, config_dir):
-    """Nome do arquivo para ids de registros; reconstruído só quando os registros mudam."""
+def _index(root, config_dir, name=INDEX, keys=names_in):
+    """Chave (o nome do arquivo) para ids de registros; reconstruído só quando os registros mudam."""
     folder = Path(root) / "records"
     signature = _signature(folder)
-    cache = Path(config_dir) / INDEX
+    cache = Path(config_dir) / name
     stored = _read(cache)
     if stored.get("root") == str(folder) and stored.get("signature") == signature and isinstance(stored.get("index"), dict):
         return stored["index"]
@@ -65,8 +65,8 @@ def _index(root, config_dir):
         entry = _read(path)
         if entry.get("state", "confirmed") in ("archived", "superseded"):
             continue
-        for name in names_in(entry):
-            index.setdefault(name, []).append(path.stem)
+        for value in keys(entry):
+            index.setdefault(value, []).append(path.stem)
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         temporary = cache.with_name(cache.name + ".tmp")

@@ -56,7 +56,8 @@ class CommitClueTest(unittest.TestCase):
                 self.assertEqual(self.shell("git status", session=f"p{number}"), "")
 
     def test_other_commands_and_quoted_text_add_nothing(self):
-        for command in ("git log -3", "ls", 'echo "rode git status"', "cat > x <<'EOF'\ngit status\nEOF", "git commit -m 'x'", "git diff-tree HEAD"):
+        for command in ("git log -3", "ls", 'echo "rode git status"', "cat > x <<'EOF'\ngit status\nEOF", "echo $((1 << n)); cat > x <<'EOF'\ngit status\nEOF",
+                        "git commit -m 'x'", "git diff-tree HEAD"):
             self.assertEqual(self.shell(command), "", command)
 
     def test_compaction_allows_a_new_delivery(self):

@@ -148,6 +148,13 @@ ligar a entidade `exemplo-sync.p` aos conhecimentos que explicam seu papel.
 O nome do fonte é uma entidade; o assunto pode envolver vários fontes e camadas.
 A associação e a responsabilidade precisam de evidência antes de confirmação.
 
+`actions`, em `records`, liga a regra à ação do agente: `criar-card`, `criar-issue`, `abrir-pr`,
+`escrever-readme`, `escrever-plano` ou `escrever-doc`. O hook reconhece a ação pela edição ou pelo comando que
+deu certo, sem busca, e entrega até quatro regras confirmadas por ação, da pessoa ou do projeto da pasta; as
+demais saem na próxima ação igual. Cada regra sai uma vez por conversa, também contando a entrega pela busca,
+e de novo após compactação. O aviso chega depois da ação, para conferi-la.
+Em `episodes`, `actions` continua sendo o relato do que foi feito.
+
 Um resumo de grupo tem `summary_sources` com a revisão de cada membro. Se um
 membro mudar, sair da visão ou tiver resumo desatualizado, o resumo dependente
 não é usado como atual. Essa invalidação alcança os grupos ancestrais.
