@@ -86,10 +86,11 @@ def overview(cfg, project):
 
 
 def send(cfg):
-    """Agenda o envio do que estiver pendente; devolve a falha anterior, se houver."""
+    """Agenda o envio do que estiver pendente; devolve o aviso para o início da conversa, se houver."""
     from memory_runtime import publish_worker
-    status = publish_worker.schedule(Path(cfg["memory_root"]).expanduser(), config_path())
-    return None if status in (None, "agendado") else status
+    from memory_runtime.core import Vault
+    root = Path(cfg["memory_root"]).expanduser()
+    return publish_worker.opening(Vault(root), publish_worker.schedule(root, config_path()))
 
 
 def start(event, cfg, project):
@@ -98,7 +99,7 @@ def start(event, cfg, project):
     text = overview(cfg, project)
     failure = send(cfg)
     if failure:
-        text += "\nEnvio da memória pendente (%s): rode `publish` pela skill `memoria` e informe a falha." % failure
+        text += "\n" + failure
     return text
 
 

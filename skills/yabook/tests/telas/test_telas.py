@@ -332,6 +332,58 @@ class TelasTest(unittest.TestCase):
         self.agente_grava()
         self.assertEqual(self.web.js(caixa + ".scrollTop"), antes)
 
+    # Decisões
+    def test_decisao_abre_o_card_e_sai_da_lista_quando_resolvida(self):
+        self.web.clicar(".nav-mais")
+        self.ir("Decisões")
+        self.web.ver("Qual cor usar na vitrine?", ".decisoes")
+        espera = "document.querySelectorAll('section[aria-label=Decisões] > .decisoes .decisao').length === %d"
+        self.web.esperar(espera % 2, "a pergunta do card e a do chat")
+        lados = "new Set([...document.querySelectorAll('.decisao')].map((node) => node.getBoundingClientRect().top)).size"
+        self.assertEqual(self.web.js(lados), 1)  # cartões lado a lado
+        contador = "document.querySelector('[data-view=perguntas] .contador').textContent === '%d'"
+        self.assertEqual(self.web.js("document.title"), "Decisões · YABook Tasks")  # o número fica só no menu
+        self.web.js("location.hash = 'quadro'")
+        self.web.esperar("document.querySelector('[data-view=perguntas] .contador').offsetParent && "
+                         "document.querySelector('[data-view=perguntas] .contador').textContent === '2'", "o número no menu, fora da tela")
+        self.web.js("location.hash = 'perguntas'")
+        self.web.esperar(espera % 2, "a volta para as decisões")
+        self.web.clicar(".decisao button", "Abrir o card")
+        self.web.ver("Relacionamentos", "#painel")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o card fechar")
+        self.web.clicar(".decisao-corpo", "Qual cor usar na vitrine?")
+        self.web.clicar(".decisao.aberta button", "Já resolvi")
+        self.web.esperar(espera % 1, "a decisão sair")
+        self.web.esperar(contador % 1, "o número baixar")
+        self.web.clicar(".decisoes-outras button", "Já resolvi: 1")
+        self.web.clicar(".decisao.marcada button", "Trazer de volta")
+        self.web.esperar(espera % 2, "a decisão voltar")
+        self.web.clicar(".decisao button", "Deixar para depois")
+        self.web.esperar(espera % 1, "a decisão ir para depois")
+        self.web.js("app.decisoes = null; render()")  # vale também em outro navegador
+        self.web.ver("Deixadas para depois", ".decisoes-secao")
+        self.web.esperar(contador % 1, "o número contar só as que esperam")
+        self.web.clicar(".decisoes-secao button", "Trazer de volta")
+        self.web.esperar(espera % 2, "a decisão voltar de depois")
+
+    # Duelos
+    def test_duelo_mostra_os_pares_e_se_atualiza_sozinho(self):
+        raiz = self.base.casa / ".local/share/yabook/duelo"
+        duelo = raiz / "duelos/um"
+        (duelo / "resultados").mkdir(parents=True)
+        (raiz / "duelo.py").write_text("print('{}')", encoding="utf-8")
+        (duelo / "duelo.json").write_text(json.dumps(dict(titulo="Curto contra longo", criado="2026-12-01T10:00:00-03:00", jeitos=["A", "B"], rodadas=1,
+            tarefas=["p/1", "p/2"], contrato={}, grupos=[dict(tarefa="p/%d" % n, rodada=1, ordem=["A", "B"]) for n in (1, 2)])), encoding="utf-8")
+        self.web.js("location.hash = '#testes'")
+        self.web.ver("0 de 2 pares prontos", ".duelo")
+        for jeito in "AB":
+            (duelo / ("resultados/p_1-%s-r1.json" % jeito)).write_text(json.dumps(dict(equivalente_usd=0.5, julgado="x", passou=True)), encoding="utf-8")
+        self.web.ver("1 de 2 pares prontos", ".duelo")
+        self.web.ver("faltam cerca de US$ 1,00 para terminar", ".duelo")
+        self.web.tamanho(390, 800)
+        self.assertTrue(self.web.js("[...document.querySelectorAll('.duelo .tabela-rolagem')].every((node) => node.scrollWidth <= node.clientWidth)"))
+
     def test_situacao_dos_pcs_aparece_no_rodape_com_destaque_quando_ha_aviso(self):
         self.assertTrue(self.web.js("document.getElementById('pcs-texto').hidden"))
         agora = datetime.datetime.now().astimezone().isoformat()

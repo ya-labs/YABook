@@ -1,11 +1,14 @@
 """Roda um comando com prazo e, no estouro, encerra também os processos que ele abriu.
 
-No Windows, `Git\\cmd\\git.exe` só abre o Git de verdade: matar o que o hook iniciou deixaria o outro trabalhando."""
+No Windows, `Git\\cmd\\git.exe` só abre o Git de verdade: matar o que o hook iniciou deixaria o outro trabalhando, e
+cada chamada pagaria dois processos. O Git é aberto direto quando dá, com o ambiente que o atalho prepararia."""
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
+from pathlib import Path
 
 SUSPENDED, NO_WINDOW = 0x4, 0x08000000
 EXTENDED_LIMITS, KILL_ON_CLOSE = 9, 0x2000
@@ -34,6 +37,20 @@ class Job:
 
     def close(self):
         self.api.CloseHandle(self.handle)
+
+
+def git(env):
+    """(executável, ambiente) do Git; o do PATH quando não há atalho do Git for Windows a pular."""
+    found = shutil.which("git") if os.name == "nt" else None
+    if found:
+        top = Path(found).parent.parent
+        for system in ("mingw64", "clangarm64", "mingw32"):
+            direct = top / system / "bin/git.exe"
+            if direct.is_file():
+                home = [os.path.join(env["HOME"], "bin")] if env.get("HOME") else []
+                path = [str(direct.parent), str(top / "usr/bin"), *home, env.get("PATH", "")]
+                return str(direct), dict(env, MSYSTEM=system.upper(), PATH=os.pathsep.join(path))
+    return "git", env
 
 
 def run(args, *, stdin, stdout, timeout, env=None):

@@ -120,8 +120,13 @@ def _tasks(root, machine, day):
     acoes = Counter(item.get("acao") or "?" for item in day_events)
     # #739: recorte usado em cada abertura da visão Agentes.
     recortes = Counter(item.get("recorte") or "tudo" for item in day_events if item.get("acao") == "agente_lista")
-    minutos = sum(item.get("minutos") or 0 for item in _lines(root / "horas" / f"{day[:7]}-{machine}.jsonl")
-                  if item.get("data") == day)
+    # A mesma janela do card marcada por duas conversas conta uma vez, como na folha.
+    janelas = {}
+    for item in _lines(root / "horas" / f"{day[:7]}-{machine}.jsonl"):
+        if item.get("data") == day and item.get("minutos"):
+            key = item.get("janela"), item.get("tarefa")
+            janelas[key] = max(janelas.get(key, 0), item["minutos"])
+    minutos = sum(janelas.values())
     rodadas = sum(1 for path in (root / "rodadas").glob(f"*/{machine}.jsonl")
                   for item in _lines(path) if _day(item.get("ts")) == day)
     # O quadro só tem o estado atual: os épicos entram no resumo de hoje e os dias anteriores mantêm o que gravaram.
@@ -134,8 +139,6 @@ def _tasks(root, machine, day):
     result = dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas, epicos_contexto=epics)
     if reminders and (lembretes := reminders.counts(root, machine, day)):
         result["lembretes"] = lembretes
-    if achados := agents.finding_counts(root, machine, day):
-        result["achados"] = achados
     if recortes:
         result["visao_agentes"] = dict(recortes)
     return result

@@ -22,7 +22,7 @@ from pathlib import Path
 from repo_identity import identity
 
 from . import events, gitea, tree
-from .commands import Tasks
+from .commands import DEFAULT_RECIPIENT, Tasks, _append_log
 from .description import open_ai_block, with_summary
 from .precommit_hook import find_terms
 from .store import Conflict, atomic_write, now
@@ -34,6 +34,7 @@ REVIEW_STEP = "Revisar e integrar o PR"
 _PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
 _GITEA_PR_URL = re.compile(r"(https?://[^/\s]+)/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/(\d+)")
 _BRANCH = re.compile(r"^(\d+)-")
+_CARD_BRANCH = re.compile(r"^card-?(\d+)-")
 _REMOTE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
@@ -74,6 +75,8 @@ def _issue_info(ref, cache):
         match = _ISSUE_REF.fullmatch(ref)
         cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body,labels"])
                       if match else gitea.issue(ref))
+        if "/pull/" in str((cache[key] or {}).get("url")):
+            cache[key] = dict(pr=True)  # o gh responde o PR de mesmo número como se fosse issue
     return cache[key] or {}
 
 
@@ -133,7 +136,7 @@ def find(store, ref, *, cache=None, offline=False):
 
 
 def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=None, relatorio=None, *, factors=None,
-            reason=None, coverage=None, automatic=False, activate=True):
+            reason=None, coverage=None, automatic=False, activate=True, wait=None):
     """Aplica a fase à tarefa da issue; devolve None quando não há tarefa para a referência.
 
     Sem `activate`, o início só move o card: a tarefa ativa da conversa e a da máquina ficam como estão.
@@ -144,7 +147,7 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
     if task is None:
         return None
     return _advance_task(store, cfg, task, fase, registro, pr, branch, session, relatorio,
-                         factors=factors, reason=reason, coverage=coverage, automatic=automatic, activate=activate)
+                         factors=factors, reason=reason, coverage=coverage, automatic=automatic, activate=activate, wait=wait)
 
 
 def _pass_stages(tasks, task, role, target):
@@ -159,7 +162,7 @@ def _pass_stages(tasks, task, role, target):
 
 
 def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, session=None, relatorio=None,
-                  *, factors=None, reason=None, coverage=None, automatic=False, activate=True):
+                  *, factors=None, reason=None, coverage=None, automatic=False, activate=True, wait=None):
     tasks = Tasks(store, cfg)
     roles = tasks.roles()
     data, role = task["data"], roles.get(task["data"].get("coluna"))
@@ -207,21 +210,23 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
     if ("— " + note) in task["body"]:
         note = None  # mesma fase repetida não duplica o registro
     result = dict(id=data["id"], fase=fase, coluna=changes.get("coluna", data["coluna"]), movida=bool(changes.get("coluna")))
-    if changes or unset or note:
-        tasks.merge_confirmed = fase == "integrado"  # o merge já foi conferido no GitHub
-        updated = tasks.edit(data["id"], changes, unset, note, task["revision"])
-        if warning := updated.get("aviso_cobertura"):
-            result["aviso_cobertura"] = warning
-    if fase == "inicio" and activate:
-        if notice := start_notice(store.get(data["id"])["data"]):
-            result["aviso_estimativa"] = notice
-        atomic_write(store.root / "local" / "ativa.json",
-                     json.dumps(dict(id=data["id"], desde=now(), origem="issue"), ensure_ascii=False) + "\n")
-        if session:
-            from . import capture
-            notice = capture.set_active(store, session, data["id"], cfg)
-            if notice:
-                result["aviso_retroativo"] = notice
+    # Card e conversa mudam juntos: com a base ocupada, nenhum dos dois (#979).
+    with store.lock(wait):
+        if changes or unset or note:
+            tasks.merge_confirmed = fase == "integrado"  # o merge já foi conferido no GitHub
+            updated = tasks.edit(data["id"], changes, unset, note, task["revision"])
+            if warning := updated.get("aviso_cobertura"):
+                result["aviso_cobertura"] = warning
+        if fase == "inicio" and activate:
+            if notice := start_notice(store.get(data["id"])["data"]):
+                result["aviso_estimativa"] = notice
+            atomic_write(store.root / "local" / "ativa.json",
+                         json.dumps(dict(id=data["id"], desde=now(), origem="issue"), ensure_ascii=False) + "\n")
+            if session:
+                from . import capture
+                notice = capture.set_active(store, session, data["id"], cfg)
+                if notice:
+                    result["aviso_retroativo"] = notice
     return result
 
 
@@ -527,21 +532,8 @@ def _closing_refs(repo, number):
             for item in (pull.get("closingIssuesReferences") or {}).get("nodes") or [] if item], True
 
 
-def _branch_first(refs, branch_ref):
-    """Issues encerradas, com a da branch na frente; sem nenhuma encerrada, só a da branch."""
-    unique = {}
-    for ref in refs:
-        unique.setdefault(identity(ref), ref)
-    refs = list(unique.values())
-    if not refs:
-        return [branch_ref] if branch_ref else []
-    return sorted(refs, key=lambda ref: identity(ref) != identity(branch_ref or ""))
-
-
 def merged_pr(cwd, number):
-    """(issues, relatório, parcial) de um PR integrado; None se não integrado ou sem issue.
-
-    `parcial`: o PR entrou na branch padrão sem encerrar issue, e a da branch continua aberta (#918)."""
+    """Fatos de um PR integrado, com as issues que ele encerra e o relatório; None se não integrado ou sem resposta."""
     if not repo_of(cwd):
         forge = gitea.repo_from_remote(_git(cwd, "remote", "get-url", "origin"))
         if forge and str(number).isdigit():
@@ -549,17 +541,16 @@ def merged_pr(cwd, number):
             info = gitea.request(origin, f"/repos/{repository}/pulls/{number}")
             if not info or not info.get("merged"):
                 return None
-            body = info.get("body") or ""
+            body, base = info.get("body") or "", info.get("base") or {}
             closed = [f"{origin}/{repository}/issues/{issue}" for line in _CLOSES_LINE.findall(body)
                       for issue in _CLOSES.findall(line)]
-            branch_ref = ref_from_branch(cwd, (info.get("head") or {}).get("ref"))
-            refs, base = _branch_first(closed, branch_ref), info.get("base") or {}
-            default = base.get("ref") and base["ref"] == (base.get("repo") or {}).get("default_branch")
-            partial = bool(default and branch_ref and not closed and (gitea.issue(branch_ref) or {}).get("state") != "closed")
-            report = dict(number=number, url=info.get("html_url"), title=info.get("title"), body=body)
-            return (refs, _report_from_pr(report), partial) if refs and report["url"] and report["title"] else None
+            facts = dict(number=number, url=info.get("html_url"), title=info.get("title"), body=body, closed=closed,
+                         headRefName=(info.get("head") or {}).get("ref") or "", baseRefName=base.get("ref"),
+                         stable=base.get("ref") in (*_STABLE, (base.get("repo") or {}).get("default_branch")))
+            return dict(facts, report=_report_from_pr(facts)) if facts["url"] and facts["title"] else None
     try:
-        result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,url,number,title,body"],
+        result = subprocess.run(["gh", "pr", "view", str(number), "--json",
+                                 "state,headRefName,baseRefName,url,number,title,body,author"],
                                 cwd=str(cwd), capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -568,35 +559,15 @@ def merged_pr(cwd, number):
     info = json.loads(result.stdout)
     if info.get("state") != "MERGED":
         return None
-    closed, known = _closing_refs(repo_of(cwd), info["number"])
-    if closed is None:  # pode ser entrega parcial; na branch padrão, a conciliação decide quando a rede voltar
+    closed, _ = _closing_refs(repo_of(cwd), info["number"])
+    if closed is None:
         return None
-    branch_ref = ref_from_branch(cwd, info.get("headRefName"))
-    refs = _branch_first(closed, branch_ref)
-    partial = bool(known and branch_ref and not closed and _issue_state(branch_ref) != "CLOSED")
-    return (refs, _report_from_pr(info), partial) if refs else None
-
-
-def _issue_state(ref):
-    repo, number = ref.rsplit("#", 1)
-    return (_gh_json(["issue", "view", number, "-R", repo, "--json", "state"]) or {}).get("state")
+    head = (_git(cwd, "rev-parse", "--abbrev-ref", "origin/HEAD") or "").strip().partition("/")[2]
+    return dict(info, closed=closed, report=_report_from_pr(info),
+                stable=bool(closed) or info.get("baseRefName") in (*_STABLE, head))
 
 
 WAIT_STEP = 30  # segundos entre as consultas de um merge automático
-
-
-def _register_partial(store, cfg, ref, pr):
-    """PR que entregou só uma parte: fica no histórico, e a coluna não muda."""
-    task = find(store, ref)
-    if task is None:
-        return dict(id=None, ref=ref)
-    note = "Entrega parcial: PR %s integrado sem encerrar a issue." % pr
-    if ("— " + note) not in task["body"]:
-        stale = task["data"].get("proximo_passo") == REVIEW_STEP
-        Tasks(store, cfg).edit(task["data"]["id"], dict(proximo_passo="Continuar a issue: falta o que o PR %s não entregou" % pr)
-                               if stale else None, append=note, expected_revision=task["revision"])
-    return dict(id=task["data"]["id"], fase="integrado", coluna=task["data"]["coluna"], movida=False, ref=ref,
-                motivo="PR não encerra a issue, que continua aberta")
 
 
 def opened_pr(store, cfg, url):
@@ -620,47 +591,261 @@ def opened_pr(store, cfg, url):
     return moved
 
 
+def _refs_of(cwd, info):
+    """Issues que o PR cita: as que ele encerra e o `Closes` do texto; sem nenhuma, o número `<N>-` da branch."""
+    repo = repo_of(cwd)
+    cited = [f"{repo}#{issue}" for line in _CLOSES_LINE.findall(info.get("body") or "")
+             for issue in _CLOSES.findall(line)] if repo else []
+    return _branch_first([*info["closed"], *cited], ref_from_branch(cwd, info.get("headRefName")))
+
+
+def _branch_first(refs, branch_ref):
+    """Issues citadas, com a da branch na frente; sem nenhuma citada, só a da branch."""
+    unique = {}
+    for ref in refs:
+        unique.setdefault(identity(ref), ref)
+    refs = list(unique.values())
+    if not refs:
+        return [branch_ref] if branch_ref else []
+    return sorted(refs, key=lambda ref: identity(ref) != identity(branch_ref or ""))
+
+
+_CARD_LINE = re.compile(r"(?:- )?Conclui o card [@#]?(\d+)(?:: (\S.*?))?\.?", re.I)
+_HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<(pre|code)\b.*?(?:</\1>|\Z)", re.S | re.I)
+_FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})")
+_BLOCK = re.compile(r"\s{0,3}#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s")  # título ou item de lista
+_STABLE = ("main", "master", "dev")
+
+
+def _declared(body):
+    """{número: títulos escritos, ou None} das linhas inteiras `Conclui o card N`, fora de código e comentário.
+
+    Antes da linha: início, linha vazia, título, item de lista ou outra declaração; senão é o resto de uma frase."""
+    found, fence, opened = {}, None, True
+    for line in _HIDDEN.sub("§", (body or "").replace("\r\n", "\n")).split("\n"):
+        if fence:
+            if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
+                fence = None
+        elif mark := _FENCE.match(line):
+            fence, opened = mark[1], False
+        elif opened and (said := _CARD_LINE.fullmatch(line.rstrip())):
+            found.setdefault(int(said[1]), set()).add(said[2])
+        else:
+            opened = not line.strip() or bool(_BLOCK.match(line))
+    return found
+
+
+def _own(info):
+    """O PR é da própria pessoa? None sem resposta; a consulta é feita uma vez por PR."""
+    if "mine" not in info:
+        author = (info.get("author") or {}).get("login")
+        me = author and (_gh_json(["api", "user"]) or {}).get("login")
+        info["mine"] = me.casefold() == author.casefold() if me else None
+    return info["mine"]
+
+
+def _in_play(store, data, role):
+    """Aberto, ou concluído há no máximo 7 dias: o outro card pode ter fechado minutos antes deste PR. Arquivado, não."""
+    if role != "concluido":
+        return role != "arquivado"
+    moved = [event.get("ts", "") for event in events.read_all(store.root) if event.get("tarefa") == data["id"]
+             and event.get("acao") == "mover" and event.get("para") == data["coluna"]]
+    when = max(moved, default=data.get("atualizada"))  # nascido concluído não tem movimento
+    return not when or datetime.datetime.now().astimezone() - datetime.datetime.fromisoformat(when) <= datetime.timedelta(days=7)
+
+
+def _doubt(store, entries, repo, entry):
+    """Aviso quando o número do card também é a issue, neste repositório, de outro card em jogo; senão None."""
+    data, roles = entry["data"], {column["id"]: column["papel"] for column in store.columns()}
+    number, title = data.get("numero"), data.get("titulo", "")
+    issue = identity("%s#%s" % (repo, number))
+    other = next((item["data"] for item in entries if item is not entry
+                  and issue in map(identity, item["data"].get("issue", []))
+                  and _in_play(store, item["data"], roles.get(item["data"]["coluna"]))), None)
+    return other and ("%s é o card «%s» e também a issue #%s do card %s «%s»: o número não valeu. Para o primeiro, "
+                      "`Conclui o card %s: %s`; para o outro, `Conclui o card %s`"
+                      % (number, title, number, other.get("numero"), other.get("titulo"), number, title, other.get("numero")))
+
+
+def _lines(store, entries, repo, body):
+    """(ids dos cards que a linha `Conclui o card N` aponta, {número: dúvida}).
+
+    Número duvidoso só vale com o título exato."""
+    said = _declared(body)
+    found, doubts = set(), {}
+    for entry in entries:
+        data = entry["data"]
+        number, title = data.get("numero"), data.get("titulo", "")
+        written = said.get(number)
+        if written is None:
+            continue
+        if title.rstrip(".") in {text.rstrip(".") for text in written if text}:
+            found.add(data["id"])
+        elif None in written:
+            if doubt := _doubt(store, entries, repo, entry):
+                doubts[number] = doubt
+            else:
+                found.add(data["id"])
+    return found, doubts
+
+
+def _project_of(store, task, entries):
+    """Repositórios do card: os das issues dele ou dos pais; sem nenhuma, o que domina o quadro."""
+    for data in tree.chain(task["data"], tree.index_of(entries)):
+        if data.get("issue"):
+            return {_repository(ref) for ref in data["issue"]}
+    found = [_repository(ref) for entry in entries for ref in entry["data"].get("issue", [])]
+    return {name for name in set(found) if found.count(name) * 2 > len(found)}
+
+
+def _cards_of_pr(store, cwd, info, refs):
+    """(cards do PR, issues sem card), pela primeira ligação que servir; (None, []) sem resposta do GitHub (#992).
+
+    Número de card é do quadro de quem escreveu: linha e branch `card<N>-` não valem no PR de outra pessoa.
+    Ordem: card com este PR registrado; card da linha `Conclui o card N`; branch `card<N>-`; issue citada, confirmada."""
+    entries = [entry for entry in store.list() if entry["data"].get("tipo") != "pergunta"]
+    repo = repo_of(cwd)
+    info["ditos"], info["duvidas"] = _lines(store, entries, repo, info.get("body"))
+    marked = [entry for entry in entries if "PR aberto: %s." % info["url"] in entry["body"]]
+    if marked:
+        return marked, []
+
+    def numbered(number, declared):
+        """O card do número, no repositório do projeto dele; declarado no PR, vale também sem projeto conhecido."""
+        named = [entry for entry in entries if entry["data"].get("numero") == number]
+        if len(named) != 1:
+            return []
+        project = _project_of(store, named[0], entries)
+        return named if (not project and declared) or (repo and identity(repo) in project) else []
+
+    said = sorted((entry for number in _declared(info.get("body")) for entry in numbered(number, True)
+                   if entry["data"]["id"] in info["ditos"]), key=lambda entry: entry["data"]["numero"])
+    if said and _own(info) is not False:
+        return said, []
+    if match := _CARD_BRANCH.match(info.get("headRefName") or ""):
+        if (named := numbered(int(match[1]), False)) and _own(info) is not False:
+            doubt = named[0]["data"]["id"] not in info["ditos"] and _doubt(store, entries, repo, named[0])
+            if not doubt:
+                return named, []
+            info["duvidas"][int(match[1])] = doubt
+    found, alone, cache = [], [], {}
+    for ref in refs:
+        linked = [entry for entry in entries
+                  if identity(ref) in map(identity, entry["data"].get("issue", []))]
+        if not linked:
+            alone.append(ref)
+            continue
+        if ref not in info["closed"]:  # as encerradas já vieram do GitHub
+            issue = _issue_info(ref, cache)
+            if issue.get("pr"):
+                continue
+            if not issue:
+                return None, []
+        roles = {column["id"]: column["papel"] for column in store.columns()}
+        linked.sort(key=lambda entry: roles.get(entry["data"]["coluna"]) == "arquivado")
+        if linked[0]["data"]["id"] not in [entry["data"]["id"] for entry in found]:
+            found.append(linked[0])
+    return found, alone
+
+
 def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, sleep=time.sleep):
-    """Conclui a tarefa de cada issue encerrada pelo PR; registro e cobertura valem só para a principal.
+    """Registra o PR integrado nos cards dele; registro e cobertura valem só para o principal.
 
     `wait`: segundos para esperar o merge automático, que sai depois dos checks."""
-    merged = merged_pr(cwd, number)
-    while not merged and wait > 0:
+    info = merged_pr(cwd, number)
+    while not info and wait > 0:
         sleep(WAIT_STEP)
         wait -= WAIT_STEP
-        merged = merged_pr(cwd, number)
-    if not merged:
-        return dict(id=None, motivo="PR não integrado, sem issue vinculada ou sem resposta do GitHub; se já foi integrado, rode de novo")
-    refs, report, partial = merged
-    if partial:
-        return _register_partial(store, cfg, refs[0], "#%s" % number)
-    pr, cache, found, results = "#%s" % number, {}, {}, {}
-    for ref in refs:
-        task = find(store, ref, cache=cache)
-        if task is None:
-            results[ref] = dict(id=None, ref=ref)
-        elif task["data"]["id"] not in found:
-            found[task["data"]["id"]] = ref
-    index, failure = tree.index_of(store.list()), None
+        info = merged_pr(cwd, number)
+    if not info:
+        return dict(id=None, motivo="PR não integrado ou sem resposta do GitHub; se já foi integrado, rode de novo")
+    refs, pr = _refs_of(cwd, info), "#%s" % number
+    cards, alone = _cards_of_pr(store, cwd, info, refs)
+    if cards is None:
+        return dict(id=None, motivo="Sem resposta do GitHub sobre a issue; rode de novo")
+    doubts = ". ".join(info["duvidas"].values())
+    if not cards:
+        if doubts:
+            return dict(id=None, motivo=doubts)
+        if any(not _issue_info(ref, {}).get("pr") for ref in alone if ref not in info["closed"]):
+            return dict(id=None, motivo="Issue sem card e que o PR não encerra")
+        return _card_from_pr(store, cfg, cwd, info, pr)
+    main = cards[0]["data"]["id"]
+    index, failure, results = tree.index_of(store.list()), None, {}
     # Filhas antes da história: a história só fecha sem tarefa aberta.
-    for task_id in sorted(found, key=lambda item: -len(tree.chain(index[item], index))):
-        ref, main = found[task_id], found[task_id] == refs[0]
-        task = store.get(task_id)  # concluir uma filha pode ter registrado algo na história
-        kept = dict(id=task_id, fase="integrado", coluna=task["data"]["coluna"], movida=False, ref=ref)
-        reason = _keep_reason(store, task, pr, main)
-        if reason:
-            results[ref] = dict(kept, motivo=reason)
-            continue
+    for card in sorted(cards, key=lambda item: -len(tree.chain(item["data"], index))):
+        task_id = card["data"]["id"]
         try:
-            results[ref] = dict(_advance_task(store, cfg, task, "integrado", registro if main else None, pr,
-                                              relatorio=report, coverage=coverage if main else None, automatic=True), ref=ref)
+            with store.lock():  # repetido ou em paralelo, decide sobre o que já está gravado
+                results[task_id] = _apply_pr(store, cfg, store.get(task_id), info, pr,
+                                             registro if task_id == main else None,
+                                             coverage if task_id == main else None, task_id == main)
         except (ValueError, FileNotFoundError) as error:  # uma falha não impede as outras
-            results[ref] = dict(kept, motivo=str(error))
-            failure = error if main else failure
+            results[task_id] = dict(id=task_id, movida=False, motivo=str(error))
+            failure = error if task_id == main else failure
     if failure:
         raise failure
-    others = [results[ref] for ref in refs[1:] if ref in results]
-    return dict(results[refs[0]], outras=others) if others else results[refs[0]]
+    others = [results[card["data"]["id"]] for card in cards[1:]] + [dict(id=None, ref=ref) for ref in alone]
+    result = dict(results[main], outras=others) if others else results[main]
+    return dict(result, duvida=doubts) if doubts else result
+
+
+def _apply_pr(store, cfg, task, info, pr, registro, coverage, main):
+    """Conclui o card que o PR encerra; sem isso é entrega parcial, que não apaga espera nem próximo passo."""
+    data = task["data"]
+    role = {column["id"]: column["papel"] for column in store.columns()}.get(data.get("coluna"))
+    kept = dict(id=data["id"], fase="integrado", coluna=data["coluna"], movida=False)
+    if role in ("concluido", "arquivado") or data.get("responsavel") not in (None, "", DEFAULT_RECIPIENT):
+        return dict(kept, motivo="Card concluído, arquivado ou de outra pessoa não muda")
+    reason = _keep_reason(store, task, pr, main)
+    if reason:
+        return dict(kept, motivo=reason)
+    closes = set(map(identity, data.get("issue", []))) & set(map(identity, info["closed"]))
+    said = data["id"] in info["ditos"] and _own(info) is True
+    if info["stable"] and (closes or said):
+        return _advance_task(store, cfg, task, "integrado", registro, pr, relatorio=info["report"], coverage=coverage,
+                             automatic=True)
+    note = "Entrega parcial: PR %s integrado sem concluir o card." % pr
+    if ("— " + note) not in task["body"]:
+        empty = data.get("proximo_passo") in (None, "", REVIEW_STEP)  # o de revisão é o programa que escreve
+        Tasks(store, cfg).edit(data["id"], dict(proximo_passo="Dizer o que ainda falta depois do PR %s" % pr)
+                               if empty else None, append=note, expected_revision=task["revision"])
+    return dict(kept, motivo="PR não encerra o card")
+
+
+def _card_from_pr(store, cfg, cwd, info, pr):
+    """Card já concluído para o PR que não tem nenhum, numa gravação só; na dúvida, não cria."""
+    none = dict(id=None, motivo="PR sem card")
+    repo = repo_of(cwd)
+    if not repo or info.get("baseRefName") not in _STABLE or info.get("headRefName") in _STABLE:
+        return none
+    if not any(identity(repo) == _repository(ref) for entry in store.list() for ref in entry["data"].get("issue", [])):
+        return none
+    if _own(info) is not True:
+        return none
+    try:
+        from memory_runtime.secrets_filter import Filter
+        leaked = Filter().has_secret
+    except ImportError:  # sem o filtro, o resumo não entra
+        leaked = None
+    title, body = info["title"], info.get("body") or ""
+    clean = bool(leaked) and not leaked(body)
+    text = issue_description(body if clean else "", title)
+    if leaked and leaked(title) or find_terms(title + "\n" + text, store.terms):
+        return none
+    with store.lock():
+        entries = store.list()
+        if any(entry["data"]["titulo"].casefold() == title.casefold() or "PR aberto: %s." % info["url"] in entry["body"]
+               for entry in entries):
+            return none
+        tasks = Tasks(store, cfg)
+        fields = dict(descricao=text, issue=list(info["closed"]))
+        if clean:
+            fields["relatorio_conclusao"] = info["report"]
+        history = _append_log(_append_log("", "PR aberto: %s." % info["url"]), "Integrado no PR %s." % pr)
+        made = tasks.add("issue" if info["closed"] else "tarefa", title, coluna=tasks.first_column("concluido"),
+                         body=history, **fields)
+    return dict(id=made["id"], fase="integrado", coluna=made["coluna"], movida=True)
 
 
 def _keep_reason(store, task, pr, main):

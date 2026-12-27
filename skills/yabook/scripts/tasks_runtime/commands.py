@@ -178,7 +178,7 @@ class Tasks:
     def brief(self, task, index=None):
         data = task["data"]
         keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
-                "aguardando", "aguardando_desde", "dependencias", "motivo_conclusao", "repassada_para")
+                "aguardando", "aguardando_desde", "aguardando_em", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
         if data.get("tipo") == "pergunta":
@@ -466,6 +466,30 @@ class Tasks:
         )]
 
     # Escrita ----------------------------------------------------------------
+    def _asker(self, data, before=None):
+        """Guarda quem fez a pergunta do card quando o agente cria uma ou muda a espera dele."""
+        before = before or {}
+        step = data.get("proximo_passo")
+        if not (data.get("tipo") == "pergunta" and not before
+                or data.get("aguardando") and data.get("aguardando") != before.get("aguardando")
+                or step != before.get("proximo_passo") and (data.get("aguardando") or "?" in str(step or ""))):
+            return
+        if self.origem != "agente":
+            if data.get("aguardando") and not before.get("aguardando"):
+                data.pop("perguntado_por", None)  # espera nova, escrita pela pessoa; só reescrever o texto mantém o chat
+            return
+        from . import agents
+        try:
+            origin = agents.caller(self.store)
+            found = agents.find_chat(self.store, origin.get("provedor"), origin.get("conversa")) if origin else None
+        except (OSError, ValueError):
+            origin = found = None
+        if not origin or not origin.get("conversa"):
+            data.pop("perguntado_por", None)  # a pergunta é nova: quem fez a anterior não responde por ela
+            return
+        who = dict(provedor=origin["provedor"], conversa=origin["conversa"])
+        data["perguntado_por"] = dict(who, agente=agents.reference(found)) if found else who
+
     def add(self, tipo, titulo, coluna=None, prazo=None, body="", **fields):
         if tipo not in TIPOS:
             raise ValueError("Tipo inválido: %r" % (tipo,))
@@ -481,6 +505,7 @@ class Tasks:
         data.setdefault("maquina", events._machine(self.cfg.get("machine")))
         if prazo:
             data["prazo"] = parse_date(prazo)
+        self._asker(data)
         with self.store.lock():
             if data.get("dependencias"):
                 dependencies.validate(tree.index_of(self.store.list()), data)
@@ -578,6 +603,7 @@ class Tasks:
                 body = _append_log(body, append)
             if round_note:
                 body = _append_log(body, round_note)
+            self._asker(data, task["data"])
             before = task["data"].get("coluna")
             if chosen:
                 revision, choice = self.save_start(before, data, body, task["revision"])
@@ -678,6 +704,12 @@ class Tasks:
             self._event("arquivar", tarefa=result["id"], motivo=reason)
         return result
 
+    def _session(self):
+        """Conversa que pediu o start, para o hook não ligar a marca a outra (#978)."""
+        from . import agents
+        found = agents.caller(self.store).get("sessao")
+        return dict(sessao=found) if found else {}
+
     def start(self, identifier, state_path, *, factors=None, reason=None):
         from .calibration import start_fields, start_notice
         fields = start_fields(factors, reason)
@@ -690,7 +722,7 @@ class Tasks:
                 raise ValueError("Épico fechado não pode receber trabalho geral")
             if fields:
                 raise ValueError("Registre fatores de estimativa na história ou tarefa de entrega")
-            atomic_write(state_path, json.dumps(dict(epico=identifier, desde=now()), ensure_ascii=False) + "\n")
+            atomic_write(state_path, json.dumps(dict(epico=identifier, desde=now(), **self._session()), ensure_ascii=False) + "\n")
             result = dict(id=identifier, epico=identifier, movida_para=None)
             self._reminders(result, identifier)
             return result
@@ -702,7 +734,7 @@ class Tasks:
             raise ValueError("Registre os fatores antes de iniciar a tarefa")
         elif role in CLOSED:
             raise ValueError("Tarefa fechada não pode ser ativa; reabra movendo de coluna")
-        atomic_write(state_path, json.dumps(dict(id=identifier, desde=now()), ensure_ascii=False) + "\n")
+        atomic_write(state_path, json.dumps(dict(id=identifier, desde=now(), **self._session()), ensure_ascii=False) + "\n")
         self._event("iniciar", tarefa=identifier)
         result = dict(id=identifier, movida_para=moved)
         if notice := start_notice(self.store.get(identifier)["data"]):
@@ -954,6 +986,19 @@ def _fix_numbers(store, git, confidential=None):
     return changed
 
 
+def _fix_plan_numbers(store, git):
+    """Como os `@n`: dois PCs que criaram plano sem se ver repetem o número; corrige antes de publicar."""
+    try:
+        from . import fronts
+    except ImportError:  # plugins separados: sem a parte de agentes não há planos
+        return []
+    changed = fronts.renumber_plans(store)
+    if changed:
+        git("add", "--", *["frentes/planos/%s.json" % item["id"] for item in changed])
+        git("commit", "-q", "-m", "chore: renumera planos com número repetido")
+    return changed
+
+
 STOPPED = ("Há uma integração Git em andamento no Tasks, e nada foi desfeito. Primeiro, guarde uma cópia da pasta do Tasks em outro lugar. "
            "Depois, termine com `git rebase --continue`; `git rebase --abort` também encerra, mas apaga o que foi gravado depois da parada. "
            "Se for uma junção, os comandos são os de `git merge`")
@@ -1022,6 +1067,8 @@ def _sync(store, root, message, *, repository=None, confidential=None):
     if git("diff", "--cached", "--name-only").stdout.strip():
         git("commit", "-q", "-m", message)
         committed = git("rev-parse", "--short", "HEAD").stdout.strip()
+    if not git("remote").stdout.strip():
+        return dict(commit=committed, pulled=False, pushed=False, estado="só neste PC")
     branch = git("branch", "--show-current").stdout.strip()
     upstream = git("rev-parse", "--abbrev-ref", "@{upstream}", check=False)
     if upstream.returncode:
@@ -1056,11 +1103,13 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         raise SyncConflict("Conflito ao integrar o remoto em %s. Alterações locais preservadas." % ", ".join(held),
                            "conflito", held)
     renumbered = _fix_numbers(store, git, confidential)
+    plans = _fix_plan_numbers(store, git)
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
         target = ("origin", "HEAD:refs/heads/main") if repository else ()
         git("push", "-q", *target)
     result = dict(commit=committed, pulled=True, pushed=ahead != "0")
+    result = dict(result, planos_renumerados=plans) if plans else result
     return dict(result, renumeradas=renumbered) if renumbered else result
 
 

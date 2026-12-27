@@ -25,7 +25,7 @@ TIPOS_TRABALHO = ("ideia", "feature", "correcao", "estudo")  # `tipo` já diz se
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -120,6 +120,11 @@ def atomic_write(path, text):
             os.unlink(temporary)
 
 
+def local_only(tasks):
+    """Quadro só neste PC (#999). Com `repository` na configuração, deixa de ser sem mais nada."""
+    return bool(tasks.get("local_only")) and not tasks.get("repository")
+
+
 def is_data_repo(root):
     root = Path(root)
     return (root / "config.yml").is_file() and (root / "quadro.yml").is_file()
@@ -155,7 +160,10 @@ def scaffold(root, hook_source=None):
     hook = root / ".githooks" / "pre-commit"
     if not hook.exists():
         hook.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(hook_source or Path(__file__).with_name("precommit_hook.py"), hook)
+        source = Path(hook_source or Path(__file__).with_name("precommit_hook.py"))
+        hook.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))  # o `sh` não aceita o fim de linha do Windows
+        rules = root / ".gitattributes"
+        rules.write_bytes(rules.read_bytes() + b".githooks/pre-commit text eol=lf\n")
         created.append(".githooks/pre-commit")
     hook.chmod(0o755)
     return created
@@ -319,6 +327,10 @@ class TaskStore:
                 raise ValueError("%s está repetido; use o id da tarefa: %s" % (
                     identifier, "; ".join("%s (%s)" % (data["id"], data["titulo"]) for data in found)))
             return found[0]["id"]
+        if isinstance(identifier, str) and identifier.isdigit() and not (self.root / "tarefas" / (identifier + ".md")).is_file():
+            titles = ["@%s «%s»" % (identifier, t["data"]["titulo"]) for t in self.list() if t["data"].get("numero") == int(identifier)]
+            if titles:
+                raise KeyError("Tarefa inexistente: %s. Você quis dizer %s? Repita com @%s" % (identifier, "; ".join(titles), identifier))
         return identifier
 
     def next_number(self):
@@ -578,9 +590,10 @@ class TaskStore:
             if not data.get("aguardando") or data.get("coluna") in self.column_ids("validacao"):
                 data.pop("aguardando", None)
                 data.pop("aguardando_desde", None)
+                data.pop("aguardando_em", None)
                 data.pop("aguardando_pergunta", None)
             elif data["aguardando"] != previous.get("aguardando") or not data.get("aguardando_desde"):
-                data["aguardando_desde"] = stamp[:10]
+                data["aguardando_desde"], data["aguardando_em"] = stamp[:10], stamp
                 if data.get("aguardando_pergunta") == previous.get("aguardando_pergunta"):
                     data.pop("aguardando_pergunta", None)
             promotion = None

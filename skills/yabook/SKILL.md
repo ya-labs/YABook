@@ -30,7 +30,6 @@ na raiz do repositório antes do push.
 
 - Comandos de prévia sem `do` não executam, inclusive em `auto`. Pedido natural
   explícito autoriza seu objetivo; contexto não promove prévia a execução.
-  Tarefas em `automatic` nunca exigem `do`.
 - `dev` cria a issue necessária, prepara branch, implementa e valida;
   fora de `auto`, termina antes de commit/PR/merge/release.
 - `bypass` dispensa issue/branch só para a ação anexada; não autoriza Git.
@@ -75,7 +74,7 @@ na raiz do repositório antes do push.
   com motivo e alteração. Havendo corpo, separe `Mensagem` e `Descrição`;
   sem corpo, só `Mensagem`. Sem validações; registre a exceção de `bypass`.
 - PR: título objetivo e sem prefixo de tipo, com vínculo à issue quando aplicável.
-  PR de pacote usa merge commit. Squash: `scripts/yabook_squash.py gh pr merge <n> --squash`.
+  Merge: pacote usa merge commit; nos demais, método do repositório para a base. Squash: `scripts/yabook_squash.py gh pr merge <n> --squash`.
 - Valide os contratos antes de criar issue, branch, commit ou PR; interrompa por
   campo ausente ou inválido, inclusive em `auto`.
 - `apk`: prévia de `.yabook/apk.json`; `do apk` copia o APK e limpa os antigos.
@@ -85,6 +84,5 @@ na raiz do repositório antes do push.
   informe commits realizados ou pendentes.
 - `steps` ativo: estado compacto antes de `Próxima etapa`, sem inventar progresso.
   `dev step` executa só a etapa atual.
-- Encerre toda resposta com `Próxima etapa`: ação útil posterior ou fluxo concluído. Na prévia,
-  autorização fica fora dessa seção; não repita só `do` como continuação. Sem
+- Na prévia, a autorização fica fora de `Próxima etapa`; não repita só `do` como continuação. Sem
   caminho seguro, informe revisão pendente sem inventar comando ou autorização.
