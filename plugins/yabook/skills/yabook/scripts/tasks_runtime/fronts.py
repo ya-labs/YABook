@@ -627,6 +627,28 @@ def _asked(index, roles):
             and (data.get("destinatario") or DEFAULT_RECIPIENT) == DEFAULT_RECIPIENT}
 
 
+def purposes(docs):
+    """{frente: para que ela serve}, de `docs/frentes.json` no Docs; sem o arquivo ou ilegível, nada. Linha ruim fica de fora."""
+    try:
+        rows = json.loads((Path(docs) / "docs" / "frentes.json").read_text(encoding="utf-8"))["frentes"] if docs else []
+        rows = [row for row in rows if isinstance(row, dict)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return {_plain(row["frente"]): row["serve"].strip() for row in rows
+            if isinstance(row.get("frente"), str) and isinstance(row.get("serve"), str) and row["serve"].strip()}
+
+
+def cover(store, docs=None):
+    """Todas as frentes, mesmo sem plano, com o que o Mapa mostra no alto do cartão (#922)."""
+    found, said = [], purposes(docs)
+    for item in listing(store):
+        text = said.get(item["id"])
+        if text and find_terms(text, store.terms):
+            text = None
+        found.append(dict(face(item), id=item["id"], pausada=bool(item["pausada"]), **({"para_que": text} if text else {})))
+    return sorted(found, key=lambda item: item["numero"] or 0)
+
+
 def board(store, tasks=None):
     """Planos para o Quadro: ordem, quem entrou depois e quem espera o ok. Card arquivado ou apagado não conta."""
     items = [item for item in listing(store) if item["cards"]]
