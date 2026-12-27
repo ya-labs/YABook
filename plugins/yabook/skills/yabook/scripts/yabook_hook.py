@@ -180,10 +180,11 @@ def mark_memory_use(state, session, event):
     citados na resposta, consultados pelo id na CLI da memória ou com nomes técnicos nas ações do turno."""
     items = state.pop("memory_injected", None)
     question = state.pop("memoria_pergunta", None)
+    warned = state.pop("acao_avisada", None)
     actions, calls = state.pop("turno_acoes", None) or [], state.pop("turno_memoria", None) or []
     cards = state.pop("turno_tarefas", None) or []
     if not items:
-        if question:
+        if question or warned:
             session.save(state)
         return
     session.save(state)
@@ -196,6 +197,8 @@ def mark_memory_use(state, session, event):
         clue = dict(tarefas=len(cards), tarefas_abertas=sum(1 for card in cards if card.get("aberta"))) if cards else {}
         record_stats("MemoriaUso", 0, injetados=len(items), usados=list(found), sinais=signals,
                      vinculados=linked, **clue)
+        for signal in signals:
+            memory_signal("sinal", signal, [identifier for identifier, kind in found.items() if kind == signal])
     except Exception:  # Medição nunca bloqueia o fim do turno.
         pass
 
@@ -287,6 +290,15 @@ def harvest_case(event, state, command):
         pass
 
 
+def memory_signal(field, kind, ids):
+    """Histórico de entrega e de sinal por registro, que o giro do log não apaga; nunca atrapalha."""
+    try:
+        from memory_runtime import sinal
+        sinal.record(config_path().parent, host(), SESSION["id"], field, sinal.WAYS.get(kind, kind), ids)
+    except Exception:
+        pass
+
+
 def record_stats(event_name, characters, *, config_file=None, **details):
     """Tamanho injetado, resultado e host por evento, para medir custo e diagnosticar falhas.
     Fica só nesta máquina; nunca grava o texto do prompt nem conteúdo da memória."""
@@ -300,6 +312,9 @@ def record_stats(event_name, characters, *, config_file=None, **details):
                                           "chars": characters, "host": host()}, **details), ensure_ascii=False) + "\n")
     except OSError:
         pass
+    if details.get("ids") and event_name in ("UserPromptSubmit", "MemoriaAcao", "MemoriaFonte", "MemoriaCommit",
+                                             "PostToolUseFailure"):
+        memory_signal("chegou", event_name, details["ids"])
 
 
 CONTINUATION = frozenset("ok certo sim beleza prossiga prossegue continue continua siga segue pode implemente "
@@ -804,7 +819,14 @@ def action_clue(event, state, session, command, root):
     try:
         from memory_runtime import action_clue as clue
         files = edit_targets(event.get("tool_input"), root) if edit else None
-        done = clue.actions(command, files or (), event.get("cwd") or root, root)
+        place = (command, files or (), event.get("cwd") or root, root)
+        again = clue.redone(state.get("acao_avisada") or [], *place)
+        if again:  # só medida: o agente voltou ao que a regra avisou
+            state["acao_avisada"] = [item for item in state["acao_avisada"] if item not in again]
+            session.save(state)
+            memory_signal("sinal", "refez", sorted({identifier for item in again for identifier in item[2]}))
+        made = clue.targets_of(*place)
+        done = list(dict.fromkeys(action for action, _ in made))
         cfg = config() if done else {}
         base = Path(cfg["memory_root"]).expanduser() if cfg.get("memory_root") else None
         if not base or not (base / "records").is_dir():
@@ -816,6 +838,8 @@ def action_clue(event, state, session, command, root):
         from memory_runtime.views import delivery_key
         text = clue.notice(found, done)
         remember_delivery(state, {delivery_key(entry): ["knowledge"] for entry in found})
+        waiting = [[action, path, [entry["id"] for entry in found if action in entry["actions"]]] for action, path in made]
+        state["acao_avisada"] = (state.get("acao_avisada") or []) + [item for item in waiting if item[2]]
         session.save(state)
         details = dict(result="entregue", ids=[entry["id"] for entry in found])
     except Exception as error:  # memória indisponível não atrapalha a ferramenta
@@ -1820,6 +1844,10 @@ def failure_clue(event):
         text, details = on_failure(config(), config_path().parent, event)
     except Exception as error:  # memória indisponível não atrapalha a ferramenta
         text, details = "", dict(result="erro", error=type(error).__name__)
+    try:  # este evento sai antes de o hook preencher a conversa
+        SESSION["id"] = session_key(state_path(event))
+    except (OSError, ValueError):
+        pass
     record_stats("PostToolUseFailure", len(text), **details)
     return context("PostToolUseFailure", text) if text else {}
 
@@ -2291,6 +2319,7 @@ def run(event, ready=None):
         state.pop("turno_acoes", None)
         state.pop("turno_memoria", None)
         state.pop("turno_tarefas", None)
+        state.pop("acao_avisada", None)
         search_memory = "correcao" in friction_kinds or needs_memory(prompt)
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))

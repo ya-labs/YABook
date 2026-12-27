@@ -30,7 +30,7 @@ BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "syn
 
 # Consultam a base e, sem --root, usam a configurada. Fora elas e WRITES_CONFIGURED, os comandos pedem a pasta.
 BASE_READS = {"list", "show", "search", "retrieve", "index", "context", "recent", "pending", "review", "clean-check",
-              "casos", "eval", "importancia", "usage", "contract-review", "map", "vectors-export"}
+              "casos", "eval", "importancia", "sinais", "usage", "contract-review", "map", "vectors-export"}
 # Gravam e, sem --root, usam a configurada: o destino é sempre ela e a pasta do projeto decide o escopo.
 WRITES_CONFIGURED = {"lembrar"}
 # Não leem uma base existente: criam uma, preparam a criação ou trabalham só com os arquivos indicados.
@@ -314,6 +314,8 @@ def main():
     imp = sub.add_parser("importancia", help="Importância por registro a partir das entregas, dos usos e das marcas de retorno")
     imp.add_argument("ids", nargs="*")
     imp.add_argument("--limite", type=int, default=20)
+    signs = sub.add_parser("sinais", help="Quantas vezes cada registro chegou e quantas deu sinal de ter ajudado")
+    signs.add_argument("--limite", type=int, default=20)
     ret = sub.add_parser("retorno", help="Marca um registro como util, errado ou desatualizado (limpar remove a marca)")
     ret.add_argument("id")
     ret.add_argument("--marca", required=True, choices=["util", "errado", "desatualizado", "limpar"])
@@ -375,6 +377,9 @@ def main():
         if not any(e.get("id") == args.id for e in all_entries(vault)):
             raise ValueError("Registro inexistente: " + args.id)
         result = importance.mark(vault, args.id, args.marca)
+    elif args.command == "sinais":
+        from memory_runtime import importance, sinal
+        result = sinal.summary(_stats_path().parent, args.limite, importance.marks(vault))
     elif args.command == "eval-compare":
         from memory_runtime import usage
         from memory_runtime import ranking
