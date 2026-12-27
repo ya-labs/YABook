@@ -56,11 +56,11 @@ na raiz antes do push.
   [apk](references/apk.md), [diff](references/diff.md), [rebase](references/rebase.md), [init](references/init.md),
   [docs](references/documentacao.md), [configure](references/configure.md),
   [guardrails](references/guardrails.md), [bypass](references/bypass.md).
-- Qualidade: [check/review](references/quality.md).
+- Qualidade: [check/review](references/quality.md), [telas](references/design.md).
 - Memória: [memory](references/memory.md); [task](references/task.md);
   [metricas](references/metricas.md).
 - Planejamento: [índice](references/planejamento/index.md).
-- Contexto: [workspace](references/workspace.md), [Git](references/git.md),
+- Contexto: [Git](references/git.md),
   [GitHub](references/github.md), [IA](references/ia.md).
 
 ## Execução e saída
