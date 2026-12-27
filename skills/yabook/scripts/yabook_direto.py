@@ -4,6 +4,7 @@
 ligar | desligar [--maquina | --projeto PASTA]   vale para as conversas abertas depois
 ver [--projeto PASTA]                            como está neste projeto e de onde vem a escolha
 medir [--dias N] [--json]                        entregas com e sem o Direto: tempo, tokens e correções
+ligar | desligar --subagentes [--maquina | --projeto PASTA]   entrega aos subagentes; desligada por padrão
 subagente                                        hook SubagentStart: as regras para o subagente que escreve código
 
 O ajuste fica em `direto.json` e a medição em `direto-uso.jsonl`, ao lado do config.json desta máquina. Sem o
@@ -18,7 +19,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tasks_runtime import model_usage, tokens  # noqa: E402
 
 RULES = """
 Modo Direto ligado. Ao implementar nesta conversa:
@@ -28,6 +28,16 @@ Modo Direto ligado. Ao implementar nesta conversa:
 4. Resumo final com até 8 linhas."""
 QUESTION = "O Direto gasta menos por entrega sem aumentar as correções?"
 ANSWER = "Se sim, deixe ligado. Se as correções subirem, desligue: yabook_direto.py desligar --maquina"
+
+
+def _tokens():  # import tardio: o hook do subagente sai antes de carregar o tasks_runtime
+    from tasks_runtime import tokens
+    return tokens
+
+
+def _model_usage():
+    from tasks_runtime import model_usage
+    return model_usage
 
 
 def folder():
@@ -75,13 +85,50 @@ def choice(cwd):
     return found["maquina"], "máquina"
 
 
-def change(enabled, project=None):
-    """Grava a escolha. Sem projeto, vale para a máquina toda e apaga as escolhas por projeto."""
+def _raw():
+    try:
+        found = json.loads((folder() / "direto.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def subagent_choice(cwd):
+    """(ligada, origem) da entrega aos subagentes, em `direto.json` > `subagentes`. Desligada por padrão: o ganho das
+    regras só foi medido na conversa principal. Sem nada ligado, responde sem perguntar ao Git."""
+    found = _raw().get("subagentes")
+    found = found if isinstance(found, dict) else {}
+    projects = found.get("projetos") if isinstance(found.get("projetos"), dict) else {}
+    if projects:
+        key = Path(project_key(cwd))
+        for path in (key, *key.parents):
+            if path.as_posix() in projects:
+                return projects[path.as_posix()] is True, "projeto " + path.as_posix()
+    if "maquina" in found:
+        return found["maquina"] is True, "máquina"
+    return False, "padrão"
+
+
+def change(enabled, project=None, subagents=False):
+    """Grava a escolha. Sem projeto, vale para a máquina toda e apaga as escolhas por projeto. Com `subagents`, grava
+    a da entrega aos subagentes; cada escolha preserva a outra."""
+    raw = _raw()
+    kept = raw.get("subagentes") if isinstance(raw.get("subagentes"), dict) else None
     found = settings() or dict(padrao="ligado", maquina=True, projetos={})
-    if project is None:
+    if subagents:
+        kept = dict(maquina=False, projetos={}) if kept is None else dict(kept)
+        if not isinstance(kept.get("projetos"), dict):
+            kept["projetos"] = {}
+        if project is None:
+            kept = dict(maquina=enabled, projetos={})
+        else:
+            kept["projetos"][project_key(project)] = enabled
+    elif project is None:
         found = dict(padrao="ligado", maquina=enabled, projetos={})
     else:
         found["projetos"][project_key(project)] = enabled
+    if kept is not None:
+        found["subagentes"] = kept
     path = folder() / "direto.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name("direto.json.%d.tmp" % os.getpid())
@@ -104,7 +151,7 @@ def turn_start(state, transcript):
         del state["direto_regras"]
     if state.get("direto") or (folder() / "direto.json").exists():
         state["direto_turno"] = dict(desde=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-                                     inicio=tokens.offset(transcript), correcao=bool(state.get("turno_correcao")))
+                                     inicio=_tokens().offset(transcript), correcao=bool(state.get("turno_correcao")))
 
 
 def turn_end(state, session, transcript, effort=None, task=None):
@@ -113,7 +160,7 @@ def turn_end(state, session, transcript, effort=None, task=None):
     if not turn or not transcript:
         return
     now = datetime.datetime.now().astimezone()
-    counts = tokens.turn(transcript, turn["inicio"])
+    counts = _tokens().turn(transcript, turn["inicio"])
     if not counts["requisicoes"]:
         return
     row = dict(ts=now.isoformat(timespec="seconds"), sessao=session, tarefa=turn.get("tarefa") or task,
@@ -158,9 +205,10 @@ def _log_subagent(event, agent, kind):
 
 
 def subagent_start(event):
-    """Regras para o subagente que pode editar, sempre que o evento disparar e só com o Direto ligado."""
-    kind = event.get("agent_type") or "general-purpose"
-    if kind in PAPEIS_LEITURA or not choice(event.get("cwd") or os.getcwd())[0]:
+    """Regras para o subagente que pode editar, sempre que o evento disparar, com o Direto e a opção `subagentes`
+    ligados. Com a opção desligada, sai antes de ler o log."""
+    kind, cwd = event.get("agent_type") or "general-purpose", event.get("cwd") or os.getcwd()
+    if kind in PAPEIS_LEITURA or not subagent_choice(cwd)[0] or not choice(cwd)[0]:
         return ""
     try:  # a falha no log nunca apaga a entrega
         _log_subagent(event, str(event.get("agent_id") or ""), kind)
@@ -199,7 +247,7 @@ def _rows(name, days):
     return found
 
 
-def measure(days=30):
+def measure(days=30, cwd="."):
     """Uma entrega é um card; resposta sem card conta pela conversa. Card com respostas dos dois jeitos fica em `misto`."""
     deliveries = {}
     for row in _rows("direto-uso.jsonl", days):
@@ -211,12 +259,14 @@ def measure(days=30):
                           segundos=sum(row.get("segundos") or 0 for row in rows),
                           correcoes=sum(row.get("correcao") is True for row in rows),
                           esforcos=sorted({row.get("esforco") or "sem dado" for row in rows}),
-                          uso=model_usage.summarize(rows)))
+                          uso=_model_usage().summarize(rows)))
     helpers = {}
     for row in _rows(SUBAGENTES, days):
         helpers[str(row.get("papel"))] = helpers.get(str(row.get("papel")), 0) + 1
     failures = sum(row.get("event") == "Direto" and row.get("result") == "erro" for row in _rows("hook-stats.jsonl", days))
-    return dict(dias=days, entregas=items, subagentes=helpers, falhas=failures, pergunta=QUESTION, resposta=ANSWER)
+    option = subagent_choice(cwd)
+    return dict(dias=days, entregas=items, subagentes=helpers,
+                subagentes_opcao=dict(ligada=option[0], origem=option[1]), falhas=failures, pergunta=QUESTION, resposta=ANSWER)
 
 
 def render(data):
@@ -233,6 +283,9 @@ def render(data):
                                      total("entrada", "cache_leitura", "cache_escrita"), total("cache_leitura"),
                                      mean(lambda item: item["correcoes"]),
                                      "/".join(sorted({level for item in items for level in item["esforcos"]}))))
+    option = data.get("subagentes_opcao") or {}
+    lines.append("Entrega aos subagentes: %s (%s)" % ("ligada" if option.get("ligada") else "desligada",
+                                                      option.get("origem", "padrão")))
     found = data.get("subagentes", {})
     lines.append("Subagentes com as regras: %d%s" % (sum(found.values()), "".join(
         ", %s %d" % pair for pair in sorted(found.items()))))
@@ -247,6 +300,8 @@ def main(argv=None):
         where = commands.add_parser(name).add_mutually_exclusive_group()
         where.add_argument("--maquina", action="store_true", help="todos os projetos desta máquina")
         where.add_argument("--projeto", default=".", help="pasta do projeto; padrão: a atual")
+        commands.choices[name].add_argument("--subagentes", action="store_true",
+                                            help="só a entrega das regras aos subagentes; desligada por padrão")
     commands.add_parser("ver").add_argument("--projeto", default=".")
     report = commands.add_parser("medir")
     report.add_argument("--dias", type=int, default=30)
@@ -262,9 +317,11 @@ def main(argv=None):
     if not Path(args.projeto).is_dir():
         parser.error("pasta não encontrada: " + args.projeto)
     if args.acao != "ver":
-        change(args.acao == "ligar", None if args.maquina else args.projeto)
+        change(args.acao == "ligar", None if args.maquina else args.projeto, args.subagentes)
     enabled, origin = choice(args.projeto)
     print("Direto %s (%s)." % ("ligado" if enabled else "desligado", origin))
+    helpers, origin = subagent_choice(args.projeto)
+    print("Entrega aos subagentes %s (%s)." % ("ligada" if helpers else "desligada", origin))
     if args.acao != "ver":
         print("Vale para as conversas abertas a partir de agora.")
     return 0
