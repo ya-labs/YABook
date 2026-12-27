@@ -71,7 +71,22 @@ class RecadosTest(Base):
         # A pessoa que cola só a marca, sem o prefixo do host, continua passando.
         self.assertIsNone(recados.tipo('<cross-session-message from="x" from-name="y">\n[junta] colado'))
         self.assertIsNone(recados.tipo("Olha: " + peer("[junta] citado")))
-        self.assertIsNone(recados.tipo("<system-reminder>x</system-reminder>\n" + peer("[junta] com aviso antes")))
+        # Antes do prefixo, só blocos <system-reminder> fechados, sem aninhamento, e espaço.
+        self.assertEqual(recados.tipo("<system-reminder>a\nb</system-reminder>\n <system-reminder>c</system-reminder>\n"
+                                      + peer("[junta] com avisos antes")), "junta")
+        self.assertIsNone(recados.tipo("<system-reminder>aberto\n" + peer("[junta] sem fechar")))
+        self.assertIsNone(recados.tipo("<system-reminder>x</system-reminder>\ntexto da pessoa\n" + peer("[junta] y")))
+        self.assertIsNone(recados.tipo("<system-reminder><system-reminder>x</system-reminder></system-reminder>\n"
+                                       + peer("[junta] aninhado")))
+
+    def test_what_the_hook_receives_is_measured_without_text(self):
+        self.submit("<system-reminder>r</system-reminder>\n" + peer("[recado] com lembrete"))
+        self.submit(peer("sem token nenhum"))
+        self.submit("oi da pessoa")
+        arrived = [item for item in self.stats() if item["result"] == "chegou"]
+        self.assertEqual([(item["comeca_lembrete"], item["tem_prefixo"], item["tipo"]) for item in arrived],
+                         [(True, True, "recado"), (False, True, None)])
+        self.assertNotIn("com lembrete", (self.config.parent / "hook-stats.jsonl").read_text(encoding="utf-8"))
 
     def test_held_message_blocks_the_turn_and_rides_the_next_one(self):
         held = self.submit(peer("[recado] PR #12 aberto, nada a fazer"))
@@ -84,7 +99,7 @@ class RecadosTest(Base):
         self.assertLess(delivered.index("PR #12"), delivered.index("rebase quando"))
         self.assertIn("cross-session-message", delivered)  # a origem continua dizendo que não veio da pessoa
         self.assertEqual(self.submit("de novo"), {})  # entregue uma vez só
-        got = self.stats()
+        got = [item for item in self.stats() if item["result"] != "chegou"]
         self.assertEqual([item["result"] for item in got], ["segurado", "segurado", "entregue"])
         self.assertEqual((got[2]["entregues"], got[2]["juntadas"], got[2]["recados"], got[2]["juntas"]), (2, 2, 1, 1))
         log = (self.config.parent / "hook-stats.jsonl").read_text(encoding="utf-8")
@@ -167,6 +182,15 @@ class RecadosTest(Base):
         self.assertIn(" FIM", saved.read_text(encoding="utf-8"))
         self.assertIn("pequeno", self.submit("oi")["hookSpecificOutput"]["additionalContext"])
 
+    def test_item_that_fits_an_empty_turn_waits_instead_of_being_cut(self):
+        self.submit(peer("[junta] médio " + "m" * 3000 + " FIM"))
+        with patch.object(hook, "answer_prompt", side_effect=lambda event, deadline: (
+                {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "x" * 7000}}, [])):
+            self.assertEqual(len(self.submit("oi")["hookSpecificOutput"]["additionalContext"]), 7000)
+        text = self.submit("oi")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(" FIM", text)  # inteiro, sem corte
+        self.assertEqual(list(recados.pasta().glob("*.txt")), [])
+
     def test_no_room_leaves_the_queue_for_the_next_turn(self):
         self.submit(peer("[recado] espera a vez"))
         with patch.object(hook, "answer_prompt", side_effect=lambda event, deadline: (
@@ -176,8 +200,8 @@ class RecadosTest(Base):
 
 
 class AcordarTest(Base):
-    def wake(self, body, espera=5, dormir=lambda seconds: None):
-        code, text, confirm = recados.acordar(self.event(body), espera=espera, dormir=dormir)
+    def wake(self, body, espera=5, dormir=lambda seconds: None, pausa=None):
+        code, text, confirm = recados.acordar(self.event(body), espera=espera, dormir=dormir, pausa=pausa, procurar=0.3)
         if text:
             confirm("acordar")
         return code, text
@@ -215,27 +239,57 @@ class AcordarTest(Base):
         self.assertIn("parte 11", saved)
         self.assertEqual(self.files("*.jsonl"), [])
 
-    # 4. Cada [junta] tem a própria espera: a que chega durante a entrega de outra não fica órfã.
-    def test_junta_written_while_another_wake_fires_keeps_its_own_wait(self):
+    # 4. Uma espera por conversa: quem chega enquanto ela dorme sai, e a tomada final leva todas as [junta].
+    def test_only_one_waits_and_the_final_take_carries_the_others(self):
         self.hold("[junta] J1")
+        second = []
 
         def j2_arrives_during_the_first_wait(seconds):
             self.hold("[junta] J2")
+            second.append(self.wake("[junta] J2", dormir=lambda s: self.fail("a J2 não pode esperar também")))
         code, text = self.wake("[junta] J1", dormir=j2_arrives_during_the_first_wait)
-        self.assertIn("J2", text)  # a primeira espera leva tudo o que estava na fila
-        self.assertEqual(self.wake("[junta] J2"), (0, ""))  # e a espera da J2 vê que ela já saiu
+        self.assertEqual(second, [(0, "")])
+        self.assertEqual(code, 2)
+        self.assertIn("J2", text)
+        self.hold("[junta] J3")  # depois da tomada final, a `.espera` está livre
+        self.assertEqual(self.wake("[junta] J3")[0], 2)
 
-        def j3_arrives_after_the_take(seconds):
-            pass
-        self.hold("[junta] J3")
-        self.assertEqual(self.wake("[junta] J3", dormir=j3_arrives_after_the_take)[0], 2)
+    def test_race_between_threads_keeps_one_waiter_and_loses_nothing(self):
+        release, results = threading.Event(), {}
+        self.hold("[junta] A")
+        first = threading.Thread(target=lambda: results.setdefault("A", self.wake("[junta] A", dormir=lambda s: release.wait(5))))
+        first.start()
+        deadline = time.time() + 5
+        while not recados.pasta().joinpath(recados.raiz("s1") + ".espera").exists() and time.time() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.1)
+        threads = []
+        for name in ("B", "C"):
+            self.hold("[junta] " + name)
+            threads.append(threading.Thread(target=lambda name=name: results.setdefault(name, self.wake(
+                "[junta] " + name, dormir=lambda s: self.fail("só uma espera")))))
+            threads[-1].start()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual((results["B"], results["C"]), ((0, ""), (0, "")))
+        release.set()
+        first.join(5)
+        self.assertEqual(results["A"][0], 2)
+        self.assertTrue(all(name in results["A"][1] for name in ("] A", "] B", "] C")))
+        self.assertEqual(self.files("*.jsonl"), [])
 
-    def test_wait_started_before_its_message_was_written_still_delivers(self):
-        def written_during_the_wait(seconds):
-            self.hold("[junta] gravada depois")
-        code, text = self.wake("[junta] gravada depois", dormir=written_during_the_wait)
+    def test_wait_finds_its_message_written_a_moment_later(self):
+        def written_while_looking(seconds):
+            if not list(recados.pasta().glob("*.jsonl")):
+                self.hold("[junta] gravada depois")
+        code, text = self.wake("[junta] gravada depois", pausa=written_while_looking)
         self.assertEqual(code, 2)
         self.assertIn("gravada depois", text)
+
+    def test_message_never_written_does_not_wait(self):
+        slept = []
+        self.assertEqual(self.wake("[junta] nunca gravada", dormir=slept.append), (0, ""))
+        self.assertEqual(slept, [])
 
     def test_wake_waits_for_a_turn_that_holds_its_message(self):
         self.hold("[junta] em entrega")
@@ -285,7 +339,7 @@ class AcordarTest(Base):
         groups = json.loads((root / "hooks/claude.json").read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"]
         entry = groups[0]["hooks"][0]
         self.assertTrue(entry["asyncRewake"])
-        self.assertGreater(entry["timeout"], recados.ESPERA + recados.ORFAO + 5)
+        self.assertGreater(entry["timeout"], 20 + recados.ESPERA + recados.ORFAO + 5)
         self.assertIn("--acordar", entry["args"])
 
 
