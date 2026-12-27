@@ -10,6 +10,8 @@ merge dependem de autorização, inclusive quando encadeados.
 Se este guia mudar, rode na raiz antes do push:
 `python -m unittest discover -s skills/yabook/tests -p test_guardrails_contract.py`.
 
+Tela ou site: leia [telas](design.md) e só o arquivo da peça.
+
 Registre fatores no início e cobertura no fechamento ([Size](task/size.md)).
 
 Com YABook Tasks, rode `task start` ao mudar para outra demanda identificada (geral
