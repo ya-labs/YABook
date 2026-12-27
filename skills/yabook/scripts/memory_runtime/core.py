@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from background import read_many
 from .file_lock import file_lock
-from .padroes import ID, SECRET
+from .padroes import ACTIONS, ID, SECRET
 
 COLLECTIONS = ("records", "entities", "groups", "episodes")
 SCHEMA_VERSION = 2
@@ -237,6 +237,8 @@ def entry_problems(collection, identifier, entry, snapshot, ids):
             yield "Ativação inválida em activation: use always ou conditional"
         if entry.get("activation") == "always" and entry.get("kind") in ("preference", "procedure") and entry.get("authority") != "explicit":
             yield "Aplicação permanente (activation always) exige preferência explícita (authority explicit)"
+        if "actions" in entry and not (texts(entry["actions"]) and set(entry["actions"]) <= set(ACTIONS)):
+            yield "Ação inválida em actions: use uma lista com " + ", ".join(ACTIONS)
         for field, meaning in (("content", "o conteúdo"), ("application", "quando e como aplicar")):
             if not filled(entry.get(field)):
                 yield "Conhecimento precisa de texto em %s: %s" % (field, meaning)

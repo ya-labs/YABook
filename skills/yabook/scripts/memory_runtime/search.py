@@ -16,6 +16,8 @@ favor ok aqui ali lá la agora ainda então entao the of to and in is it for on"
 
 
 def text(entry):
+    # Em `records`, `actions` é marca da entrega por ação, não assunto: a linha fica vazia.
+    entry = dict(entry, actions="") if entry.get("collection") == "records" else entry
     return "\n".join(str(entry.get(k, "")) for k in ("title", "content", "application", "conditions", "summary",
                     "keywords", "aliases", "triggers", "objective", "context", "actions", "outcome", "validation"))
 

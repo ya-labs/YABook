@@ -5,20 +5,39 @@ O aviso no próprio `git commit` chega tarde: a mensagem já está escrita. O si
 """
 import json
 import re
+from bisect import bisect_left
 from pathlib import Path
 
 RULE = "pref-commit-sem-corpo-issue-individual"
 LIMIT = 600
 RECENT = 600  # segundos: HEAD mais antigo que isso não é o commit deste comando
-_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n[ \t]*\2\b", re.S)
+_HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([\w-]+)\1(?=([^\n]*)\n)")
+_CLOSING = re.compile(r"^[ \t]*([\w-]+)", re.M)
 _GIT = re.compile(r"""(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:rtk\s+(?:proxy\s+)?)?(git"""
                   r"""(?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)|\s+--?[A-Za-z][\w-]*(?:=\S+)?)*\s+(add|diff|status|commit))(?![\w-])""")
 _TRAILER = re.compile(r"^(?:[A-Z][\w-]*-(?:[Bb]y|Session): .+|🤖 Generated with .+)$")
 
 
+def without_heredocs(text, replacement):
+    """Texto sem os heredocs; `replacement(abertura, tamanho)` diz o que entra no lugar. Passa uma vez só pelo texto: `<<`
+    sem fim, como em `cout << x`, não faz procurar o resto inteiro de novo."""
+    closings, parts, end = {}, [], 0
+    if "<<" in text:
+        for line in _CLOSING.finditer(text):
+            closings.setdefault(line[1], []).append(line)
+    for opening in _HEREDOC.finditer(text):
+        lines = closings.get(opening[2], [])
+        at = bisect_left(lines, opening.end(3), key=lambda line: line.start())
+        if opening.start() < end or at == len(lines):
+            continue
+        parts += [text[end:opening.start()], replacement(opening, lines[at].end() - opening.start())]
+        end = lines[at].end()
+    return "".join(parts) + text[end:]
+
+
 def git_commands(command):
     """(subcomando, posição, trecho `git ... subcomando`) dos comandos Git executados; corpo de heredoc é texto, não comando."""
-    masked = _HEREDOC.sub(lambda m: " " * (m.end() - m.start()), command or "")
+    masked = without_heredocs(command or "", lambda opening, size: " " * size)
     return [(match[2], match.start(1), match[1]) for match in _GIT.finditer(masked)]
 
 

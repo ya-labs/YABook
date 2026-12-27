@@ -3,7 +3,7 @@ import json
 
 from .core import (COLLECTIONS, EVIDENCE_LEVELS, EVIDENCE_TYPES, MANAGED, RECORD_KINDS, STATES, evidence_problems,
                    filled, snapshot_problems, texts)
-from .padroes import ID
+from .padroes import ACTIONS, ID
 
 VERDICTS = ("add", "update", "relate", "archive", "delete")
 SOURCES = ("development", "user_statement")
@@ -36,7 +36,7 @@ def help_text(learn):
     example = EXAMPLE if learn else {k: v for k, v in EXAMPLE.items() if k != "learning"}
     lines = ["Exemplo completo de --input:", "", json.dumps(example, ensure_ascii=False, indent=2), "", "Valores aceitos:",
              "  assessment.verdict: " + ", ".join(VERDICTS), "  collection: " + ", ".join(COLLECTIONS),
-             "  kind (records): " + ", ".join(RECORD_KINDS), "  state: " + ", ".join(STATES),
+             "  kind (records): " + ", ".join(RECORD_KINDS), "  actions (records, opcional): " + ", ".join(ACTIONS), "  state: " + ", ".join(STATES),
              "  evidence.type: " + ", ".join(EVIDENCE_TYPES), "  evidence.level: " + ", ".join(EVIDENCE_LEVELS)]
     if learn:
         lines += ["  learning.source: " + ", ".join(SOURCES), "",
