@@ -1,7 +1,7 @@
 # YABook Tasks: captura e histórico
 
 Leia em `task capture`, `task retroativo`, ao trocar a tarefa ativa da sessão e
-ao tratar janelas do hook, sincronização ou ações do quadro pendentes.
+ao tratar janelas do hook, sincronização ou ações do quadro.
 
 ## Captura da conversa
 
@@ -39,9 +39,9 @@ durante o trabalho entre as mensagens, e mencione o que foi registrado.
 O plugin já registra os hooks do Claude Code e do Codex; não registre a
 captura também na configuração global do host, ou ela roda duas vezes.
 
-- `SessionStart` faz pull curto e entrega tarefa sugerida, perguntas, prazos e as
-  ações do quadro pendentes. Ação nova durante o chat aparece uma vez, na mensagem
-  seguinte. Confirme a tarefa uma vez e rode `start`.
+- `SessionStart` faz pull curto e entrega tarefa sugerida, perguntas e prazos.
+  Ações do quadro não entram no aviso: consulte com `task events --pending`.
+  Confirme a tarefa uma vez e rode `start`.
 - Antes de trabalhar ou mudar de assunto identificável, rode `task start` na tarefa
   do chamado/issue; reuse a confirmação inicial e pergunte só se ambíguo. Trabalho
   geral fica no épico. `edit` numa tarefa abaixo da ativa troca a ativa sozinho;
@@ -81,6 +81,6 @@ captura também na configuração global do host, ou ela roda duas vezes.
   remove um `index.lock` com mais de 10 minutos se não houver Git rodando. Espera
   acima de 1 hora vira aviso à pessoa no início da sessão.
 - Para sincronizar também sem uso do PC, com memória e Docs: [PCs iguais](pcs.md).
-- Salvar no site grava pela mesma biblioteca, com commit e ações do quadro
-  pendentes até `analyze`: analise no fim da resposta, aplique os ajustes conforme
-  a política e registre em texto genérico. Ações do agente já entram analisadas.
+- Salvar no site grava pela mesma biblioteca, com commit. A ação do quadro fica em
+  `task events --pending` até `analyze`; consulte quando importar para o pedido.
+  Ações do agente já entram analisadas.

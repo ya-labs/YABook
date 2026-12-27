@@ -32,7 +32,6 @@ try:
 except ImportError:  # plugins separados: sem a parte do Tasks
     reminders = None
 
-MAX_EVENTS = 3
 PENDING_DAYS = 7  # horas sem tarefa mais antigas deixam de ser oferecidas
 # #984: o detalhe de cada comando fica em references/task.md e no --help (SESSION_RULE e epic_context.GUIDANCE);
 # aqui só o que o agente precisa fazer sem ser perguntado.
@@ -315,7 +314,7 @@ def suggest(store, session):
     return None
 
 
-SESSION_LIMIT = 1550  # regras fixas com cerca de 300 caracteres; o espaço dos itens é o mesmo de antes do #984
+SESSION_LIMIT = 1050  # regras fixas com cerca de 300 caracteres; o aviso de ações saiu e o espaço dele não é reaproveitado (#991)
 MORE = " (+%d em task review)"
 MORE_RE = re.compile(r" \(\+(\d+) em task review\)$")
 CONTEXT_STATES = {"ausente": "ausente", "sem_data": "sem data", "desatualizado": "desatualizado",
@@ -378,27 +377,6 @@ def _label(task):
     return "%s — %s%s" % (task["id"], task["titulo"], (" [" + "/".join(codes) + "]") if codes else "")
 
 
-def _event_line(entry):
-    detail = entry.get("tarefa") or entry.get("coluna") or ""
-    move = " %s→%s" % (entry["de"], entry["para"]) if entry.get("de") and entry.get("para") else ""
-    return "%s %s %s%s" % (entry["id"], entry["acao"], detail, move)
-
-
-def _pending_notice(store, state, repeat=False):
-    """Ações do quadro por analisar, uma vez por sessão (#875). `repeat`: início de sessão mostra todas."""
-    waiting = events.pending(store.root)
-    seen = () if repeat else state.get("eventos_avisados") or ()
-    fresh = [event for event in waiting if event["id"] not in seen]
-    if not fresh:
-        return ""
-    state["eventos_avisados"] = [event["id"] for event in waiting]
-    shown = "; ".join(_event_line(event) for event in fresh[:MAX_EVENTS])
-    more = " (+%d em task events --pending)" % (len(fresh) - MAX_EVENTS) if len(fresh) > MAX_EVENTS else ""
-    return (f"Ações do quadro pendentes ({len(fresh)}): {shown}{more}. "
-            "Leia o estado atual dos cards. Considere as alterações no trabalho e registre com task analyze "
-            "apenas os eventos analisados. Se forem de outro assunto, analise após o pedido atual.")
-
-
 def session_start(cfg, session, source="startup", wait=None):
     """`wait`: segundos de espera pela trava dos cards; esgotados, levanta BlockingIOError e o início segue sem o Tasks."""
     store, tasks_cfg = open_store(cfg)
@@ -412,9 +390,6 @@ def session_start(cfg, session, source="startup", wait=None):
     path = _session_file(store, session)
     with store.lock(wait):
         state = _read(path, {})
-        if notice := _pending_notice(store, state, repeat=True):
-            lines.append(notice)
-            _write_session(path, state)
         if source == "compact" and state.pop("assuntos_avisados", None):
             _write_session(path, state)  # o aviso saiu do contexto junto com o resto da conversa
         for old in path.parent.glob("*.pedidos"):  # conversa que não voltou
@@ -1138,8 +1113,6 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
         pending = older + sorted([item for item in today if item[1] != start] + [[day, start, WINDOW_MINUTES]])
         if pending != state.get("pendentes"):
             state["pendentes"] = pending
-    if notice := _pending_notice(store, state):
-        lines.append(notice)
     # O aviso fica gravado com o registro: se o hook sair antes de entregá-lo, o próximo pedido o encontra.
     reply = "\n".join(lines)
     state.pop("avisos_atrasados", None)

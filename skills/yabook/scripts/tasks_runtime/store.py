@@ -319,6 +319,10 @@ class TaskStore:
                 raise ValueError("%s está repetido; use o id da tarefa: %s" % (
                     identifier, "; ".join("%s (%s)" % (data["id"], data["titulo"]) for data in found)))
             return found[0]["id"]
+        if isinstance(identifier, str) and identifier.isdigit() and not (self.root / "tarefas" / (identifier + ".md")).is_file():
+            titles = ["@%s «%s»" % (identifier, t["data"]["titulo"]) for t in self.list() if t["data"].get("numero") == int(identifier)]
+            if titles:
+                raise KeyError("Tarefa inexistente: %s. Você quis dizer %s? Repita com @%s" % (identifier, "; ".join(titles), identifier))
         return identifier
 
     def next_number(self):
