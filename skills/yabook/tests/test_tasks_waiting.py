@@ -119,6 +119,14 @@ class ReadingTest(Scene):
         self.person("deixa para lá", 13)
         self.assertEqual(self.waits(), [])
 
+    def test_a_use_answered_before_the_request_does_not_close_it(self):
+        self.app(1)
+        self.person("faça", 30)
+        self.use("Bash", 22)
+        self.result(21)
+        self.halt(20)  # o `tool_use` deste pedido ainda não está no histórico
+        self.assertEqual(self.waits(), ["permissao"])
+
     def test_a_permission_follows_the_same_filters_as_the_chats(self):
         cases = dict(arquivado=dict(isArchived=True), fork=dict(forkedFromSessionId="x"),
                      trocado=dict(cliSessionId=B, priorCliSessionIds=[A]), apagado=None, sem_pessoa=None)

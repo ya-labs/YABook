@@ -142,10 +142,10 @@ def _ended(path, tool, since):
     if later := [moment for moment in persons if moment > since]:
         return min(later)
     turn = max((moment for moment in persons if moment <= since), default=None)
-    asked = [(use, moment) for use, name, moment in uses if name == tool and moment <= since and (not turn or moment > turn)]
+    asked = [use for use, name, moment in uses if name == tool and moment <= since and (not turn or moment > turn)
+             and not (use in results and results[use] <= since)]  # respondido antes do pedido: não é o dele
     if asked:
-        ends = [results[use] for use, moment in asked if use in results and results[use] >= moment]
-        return max(ends) if len(ends) == len(asked) else None
+        return max(results[use] for use in asked) if all(use in results for use in asked) else None
     return min((moment for moment in worked if moment > since), default=None)
 
 
