@@ -16,10 +16,10 @@ python <plugin>/skills/yabook/scripts/yabook_direto.py ver
 | Quero | Use |
 |---|---|
 | Só este projeto, com as worktrees dele | `ligar` ou `desligar` |
-| Outro projeto | `ligar --projeto <pasta>` |
+| Outro projeto | `ligar` ou `desligar --projeto <pasta>` |
 | Todos os projetos da máquina | `ligar --maquina` ou `desligar --maquina`; apaga as escolhas por projeto |
 
-A escolha vale para conversas novas. A conversa já aberta continua como começou.
+Sem escolha gravada, ou com o `direto.json` ilegível, vale ligado. A escolha vale para conversas novas. A conversa já aberta continua como começou.
 
 ## Medir
 

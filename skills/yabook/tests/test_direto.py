@@ -172,7 +172,20 @@ class DiretoTest(unittest.TestCase):
         self.start()
         self.ask()  # interrompida: sem Stop
         self.reply(1)
-        self.assertEqual([row["regras"] for row in self.usage()], [None])
+        self.ask()  # interrompida, e a pessoa compacta em seguida
+        self.start("compact")
+        self.reply(2)
+        self.assertEqual([row["regras"] for row in self.usage()], [None, "abertura"])
+
+    def test_file_from_when_the_mode_came_off(self):
+        path = self.home / "cfg/direto.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(dict(maquina=False, projetos={direto.project_key(self.app): False})), encoding="utf-8")
+        self.assertEqual([direto.choice(folder)[0] for folder in (self.app, self.other)], [False, True])
+        path.write_text(json.dumps(dict(maquina=False, projetos={})), encoding="utf-8")  # desligado de propósito
+        self.assertFalse(direto.choice(self.other)[0])
+        self.cli("ligar", "--projeto", self.app)
+        self.assertEqual([direto.choice(folder)[0] for folder in (self.app, self.other)], [True, False])
 
     def test_measure_says_when_the_rules_came(self):
         self.cli("ligar", "--maquina")
@@ -251,11 +264,12 @@ class DiretoTest(unittest.TestCase):
         self.hook("Stop", cwd=self.other, last_assistant_message="Pronto.")
         self.assertEqual([row["correcao"] for row in self.usage()], [True])
 
-    def test_broken_setting_is_off_and_failure_is_recorded(self):
-        self.cli("ligar", "--maquina")
+    def test_broken_setting_keeps_the_default_and_failure_is_recorded(self):
+        self.cli("desligar", "--maquina")
         path = self.home / "cfg/direto.json"
         path.write_text("{", encoding="utf-8")
-        self.assertNotIn(MARK, self.start() + self.ask())
+        self.start()
+        self.assertIn(MARK, self.ask())
         with patch.object(direto, "choice", side_effect=OSError("x")):
             self.assertIn("YABook ativo", self.start())
         self.assertEqual(direto.measure()["falhas"], 1)

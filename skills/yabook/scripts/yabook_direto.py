@@ -34,7 +34,7 @@ def folder():
 
 
 def settings():
-    """{maquina: bool, projetos: {pasta: bool}}; None sem ajuste. Arquivo ilegível vale como desligado."""
+    """{maquina: bool, projetos: {pasta: bool}}; None sem ajuste. Arquivo ilegível vale ligado, como sem ajuste."""
     try:
         found = json.loads((folder() / "direto.json").read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
@@ -43,7 +43,10 @@ def settings():
         found = {}
     found = found if isinstance(found, dict) else {}
     projects = found.get("projetos")
-    return dict(maquina=found.get("maquina") is True, projetos=projects if isinstance(projects, dict) else {})
+    projects = projects if isinstance(projects, dict) else {}
+    # Sem "padrao", o arquivo é de quando o modo vinha desligado: ligar um projeto gravava a máquina desligada.
+    old = bool(projects) and "padrao" not in found
+    return dict(padrao="ligado", maquina=old or found.get("maquina") is not False, projetos=projects)
 
 
 def project_key(cwd):
@@ -73,9 +76,9 @@ def choice(cwd):
 
 def change(enabled, project=None):
     """Grava a escolha. Sem projeto, vale para a máquina toda e apaga as escolhas por projeto."""
-    found = settings() or dict(maquina=True, projetos={})
+    found = settings() or dict(padrao="ligado", maquina=True, projetos={})
     if project is None:
-        found = dict(maquina=enabled, projetos={})
+        found = dict(padrao="ligado", maquina=enabled, projetos={})
     else:
         found["projetos"][project_key(project)] = enabled
     path = folder() / "direto.json"
@@ -95,8 +98,9 @@ def session_start(state, source, cwd):
 
 
 def turn_start(state, transcript):
-    if state.pop("direto_turno", None):  # a resposta anterior foi interrompida: a entrega dela não conta nesta
-        state.pop("direto_regras", None)
+    state.pop("direto_turno", None)
+    if state.get("direto_regras") == "pedido":  # a resposta anterior foi interrompida: a entrega dela não conta nesta
+        del state["direto_regras"]
     if state.get("direto") or (folder() / "direto.json").exists():
         state["direto_turno"] = dict(desde=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                                      inicio=tokens.offset(transcript), correcao=bool(state.get("turno_correcao")))
