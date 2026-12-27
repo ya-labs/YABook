@@ -6,11 +6,11 @@ Roda como hook próprio do Claude (`hooks/claude.json`, só para Agent, Task e s
 nunca devolve texto, nunca bloqueia e não grava o texto do pedido.
 
 O tipo vem, nesta ordem, de token explícito (`tipo_tarefa: codigo-delimitado`) no pedido, do papel do subagente ou
-da regra estrutural (#1032), que marca `leitura` com origem `estrutural` quando o subagente roda em primeiro plano ou
-o pedido traz uma das marcas de MARCAS_LEITURA. O programa nunca adivinha pelo texto livre: as marcas são tokens
+da regra estrutural (#1032), que marca `leitura` com origem `estrutural` quando a chamada pede primeiro plano
+(`run_in_background: false` escrito) ou o pedido traz uma das marcas de MARCAS_LEITURA. O programa nunca adivinha pelo texto livre: as marcas são tokens
 combinados, numa lista fechada. Sem tipo, a linha fica `sem-tipo` e a tabela não opina.
 
-Cada linha leva também o modelo e o esforço reais quando herdados (`modelo_real`, `esforco_real`; null sem fonte),
+Cada linha leva também o modelo e o esforço reais (`modelo_real`, `esforco_real`; null sem fonte, sem palpite),
 quem escolheu (`escolha`: agente, pessoa, regra ou padrao), o `tool_use_id` e a `descricao` curta da chamada.
 
 Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por tipo
@@ -75,9 +75,10 @@ def sem_acento(texto):
 
 
 def primeiro_plano(forma, tool_input):
-    """Subagente que a conversa espera terminar. Fork e `isolation: remote` rodam sempre em segundo plano; sessão
-    nunca conta."""
-    return (forma == "subagente" and not tool_input.get("run_in_background")
+    """Subagente que a conversa espera terminar: só com `run_in_background` falso escrito na chamada. Sem o campo, o
+    padrão do ambiente decide (em geral, segundo plano) e o PreToolUse não diz qual foi: o `requestShape` só aparece
+    depois, no .meta.json. Fork e `isolation: remote` rodam sempre em segundo plano; sessão nunca conta."""
+    return (forma == "subagente" and tool_input.get("run_in_background") in (False, "false")
             and tool_input.get("subagent_type") != "fork" and tool_input.get("isolation") != "remote")
 
 
@@ -111,14 +112,14 @@ CAUDA = 512_000  # bytes finais da transcrição lidos para achar o modelo e o e
 
 
 def da_conversa(transcript_path):
-    """(modelo, esforço) da última resposta gravada na transcrição da conversa, ou (None, None)."""
+    """Modelo da última resposta gravada na transcrição da conversa, ou None."""
     try:
         with open(transcript_path, "rb") as stream:
             stream.seek(0, os.SEEK_END)
             stream.seek(max(0, stream.tell() - CAUDA))
             linhas = stream.read().decode("utf-8", "replace").splitlines()
     except (OSError, TypeError, ValueError):
-        return None, None
+        return None
     for texto in reversed(linhas):
         try:
             item = json.loads(texto)
@@ -126,47 +127,38 @@ def da_conversa(transcript_path):
             continue
         mensagem = item.get("message") if isinstance(item, dict) and item.get("type") == "assistant" else None
         if isinstance(mensagem, dict) and familia(mensagem.get("model")) in MODELOS:
-            esforco = str(item.get("effort") or "").lower()
-            return familia(mensagem["model"]), esforco if esforco in ESFORCOS else None
-    return None, None
+            return familia(mensagem["model"])
+    return None
 
 
 def modelo_da_pessoa(forma):
-    """Modelo que a pessoa fixou à mão: variável de ambiente ou `model` do settings.json do Claude."""
-    nomes = ("CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_MODEL") if forma == "subagente" else ("ANTHROPIC_MODEL",)
-    if valor := next((os.environ[nome] for nome in nomes if os.environ.get(nome)), None):
-        return valor
-    pasta = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
-    try:
-        valor = json.loads((pasta / "settings.json").read_text(encoding="utf-8")).get("model")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return valor if isinstance(valor, str) and valor else None
+    """Modelo de subagente que a pessoa fixou à mão (CLAUDE_CODE_SUBAGENT_MODEL). ANTHROPIC_MODEL e o `model` do
+    settings.json valem para a conversa principal, não para o subagente."""
+    return (os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL") or None) if forma == "subagente" else None
 
 
-def reais(forma, tool_input, modelo, esforco, conversa=(None, None)):
-    """Modelo e esforço com que o agente roda de fato. Herdado só vira valor para subagente de papel genérico, que
-    roda com o da conversa (ou com CLAUDE_CODE_SUBAGENT_MODEL); sem fonte, None em vez de palpite."""
+def reais(forma, tool_input, modelo, esforco, conversa=None):
+    """Modelo e esforço com que o agente roda de fato; sem fonte, None em vez de palpite.
+    O modelo herdado só vira valor para subagente de papel genérico: o fork roda com o da conversa; os outros com
+    CLAUDE_CODE_SUBAGENT_MODEL ou, sem ela, com o da conversa. O esforço herdado fica None: não há prova de herança."""
     modelo_real = modelo if modelo in MODELOS else None
     esforco_real = esforco if esforco in ESFORCOS else None
-    if forma != "subagente" or (tool_input.get("subagent_type") or "") not in GENERICOS:
+    papel = tool_input.get("subagent_type") or ""
+    if forma != "subagente" or papel not in GENERICOS or modelo_real:
         return modelo_real, esforco_real
-    if not modelo_real:
-        fixado = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL")
-        modelo_real = familia(fixado) if fixado else conversa[0]
-        modelo_real = modelo_real if modelo_real in MODELOS else None
-    if not esforco_real:
-        ambiente = str(os.environ.get("CLAUDE_EFFORT") or "").lower()
-        esforco_real = conversa[1] or (ambiente if ambiente in ESFORCOS else None)
-    return modelo_real, esforco_real
+    fixado = None if papel == "fork" else os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL")
+    modelo_real = familia(fixado) if fixado else conversa
+    return (modelo_real if modelo_real in MODELOS else None), esforco_real
 
 
 def escolha(forma, tool_input, origem):
-    """Quem escolheu o modelo: agente (model ou effort na chamada), pessoa (modelo fixado à mão), regra (o tipo veio
-    de token, papel ou regra estrutural) ou padrao."""
-    if tool_input.get("model") or tool_input.get("effort"):
+    """Quem escolheu o modelo: agente (model ou effort na chamada; o fork ignora os dois e roda com o do pai), pessoa
+    (CLAUDE_CODE_SUBAGENT_MODEL, para subagente que não é fork), regra (o tipo veio de token, papel ou regra
+    estrutural) ou padrao."""
+    fork = tool_input.get("subagent_type") == "fork"
+    if not fork and (tool_input.get("model") or tool_input.get("effort")):
         return "agente"
-    if modelo_da_pessoa(forma):
+    if not fork and modelo_da_pessoa(forma):
         return "pessoa"
     return "regra" if origem else "padrao"
 
@@ -179,9 +171,9 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
         return None
     tipo, origem = tipo_da_tarefa(tool_input, forma)
     modelo, esforco = usados(forma, tool_input)
-    precisa = modelo not in MODELOS or esforco not in ESFORCOS
+    precisa = forma == "subagente" and modelo not in MODELOS and transcript_path  # sessão não lê a transcrição
     modelo_real, esforco_real = reais(forma, tool_input, modelo, esforco,
-                                      da_conversa(transcript_path) if precisa and transcript_path else (None, None))
+                                      da_conversa(transcript_path) if precisa else None)
     teria = TABELA.get(tipo)
     rotulo = str(tool_input.get("description") or tool_input.get("title") or "")[:DESCRICAO]
     return dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), forma=forma, papel=tool_input.get("subagent_type") or "",
@@ -258,10 +250,11 @@ def _texto_do_pedido(conteudo):
     return ""
 
 
-def subagente_gravado(arquivo):
-    """Tipo previsto, o que escreveu fora de pasta temporária ('codigo', 'texto' ou None) e custo Opus de um
-    subagente já gravado pelo Claude.
-    O pedido só é lido para achar token e marca; não sai daqui."""
+def subagente_gravado(arquivo, chamadas=None):
+    """Tipo previsto, o que escreveu fora de pasta temporária ('codigo', 'texto' ou None), custo Opus e se a chamada
+    foi achada, de um subagente já gravado pelo Claude. O tipo sai da entrada da chamada Agent (achada pelo
+    `toolUseId` do .meta.json em `chamadas`), que é o que o hook vê; sem ela, do papel e do pedido, sem o sinal de
+    primeiro plano. O pedido só é lido para achar token e marca; não sai daqui."""
     meta_path = arquivo.with_name(arquivo.name[:-len(".jsonl")] + ".meta.json")
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
@@ -289,27 +282,34 @@ def subagente_gravado(arquivo):
                     caminho = str((parte.get("input") or {}).get("file_path") or "")
                     if caminho and not TEMPORARIO.search(caminho):
                         sufixos.add(Path(caminho).suffix.lower())
-    entrada = {"subagent_type": meta.get("agentType") or "", "description": meta.get("description") or "",
-               "prompt": pedido or "", "run_in_background": meta.get("requestShape") != "foreground"}
+    chamada = (chamadas or {}).get(meta.get("toolUseId"))
+    entrada = chamada if isinstance(chamada, dict) else {
+        "subagent_type": meta.get("agentType") or "", "description": meta.get("description") or "", "prompt": pedido or ""}
     tipo, origem = tipo_da_tarefa(entrada)
     chaves = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
     custo = sum(uso.get(chave, 0) * preco for uso in usos.values() for chave, preco in zip(chaves, PRECO_OPUS)) / 1e6
     escreveu = ("codigo" if sufixos - set(TEXTO) else "texto") if sufixos else None
-    return tipo, origem, escreveu, bool(usos), custo
+    return tipo, origem, escreveu, bool(usos), custo, chamada is not None
 
 
 def retroativo(raiz=None):
     """Aplica a regra aos subagentes em ~/.claude/projects/*/<sessão>/subagents/. Só lê."""
     raiz = Path(raiz or Path.home() / ".claude/projects")
-    soma = {}
+    soma, cache = {}, {}
     for arquivo in sorted(raiz.glob("*/*/subagents/*.jsonl")):
+        sessao, projeto = arquivo.parent.parent.name, arquivo.parents[2].name
+        if (projeto, sessao) not in cache:
+            cache[projeto, sessao] = {item["id"]: item["entrada"]
+                                      for item in chamadas_da_sessao(raiz, sessao, projeto)}
         try:
-            tipo, origem, escreveu, opus, custo = subagente_gravado(arquivo)
+            tipo, origem, escreveu, opus, custo, achada = subagente_gravado(arquivo, cache[projeto, sessao])
         except OSError:
             continue
         grupo = soma.setdefault("%s (%s)" % (tipo, origem) if origem else tipo,
-                                {"total": 0, "editou_codigo": 0, "escreveu_texto": 0, "opus": 0, "custo_opus_usd": 0.0})
+                                {"total": 0, "chamada_achada": 0, "editou_codigo": 0, "escreveu_texto": 0, "opus": 0,
+                                 "custo_opus_usd": 0.0})
         grupo["total"] += 1
+        grupo["chamada_achada"] += achada
         grupo["editou_codigo"] += escreveu == "codigo"
         grupo["escreveu_texto"] += escreveu == "texto"
         grupo["opus"] += opus
@@ -327,10 +327,13 @@ def _local(carimbo):
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(segundos))
 
 
-def chamadas_da_sessao(raiz, sessao):
-    """{hora local: entrada} das chamadas Agent e Task da sessão, na conversa principal e nos subagentes."""
-    chamadas = {}
-    arquivos = list(raiz.glob("*/%s.jsonl" % sessao)) + list(raiz.glob("*/%s/subagents/*.jsonl" % sessao))
+def chamadas_da_sessao(raiz, sessao, projeto=None):
+    """Chamadas Agent e Task da sessão, na conversa principal e nos subagentes: [{hora local, id, entrada}]."""
+    chamadas = []
+    projetos = [raiz / projeto] if projeto else [pasta for pasta in raiz.iterdir()
+                                                 if (pasta / (sessao + ".jsonl")).exists() or (pasta / sessao).is_dir()]
+    arquivos = [arquivo for pasta in projetos for arquivo in
+                [pasta / (sessao + ".jsonl")] + sorted((pasta / sessao / "subagents").glob("*.jsonl")) if arquivo.exists()]
     for arquivo in arquivos:
         with arquivo.open(encoding="utf-8", errors="replace") as stream:
             for texto in stream:
@@ -343,14 +346,16 @@ def chamadas_da_sessao(raiz, sessao):
                     continue
                 for parte in partes if isinstance(partes, list) else []:
                     if (isinstance(parte, dict) and parte.get("type") == "tool_use"
-                            and parte.get("name") in ("Agent", "Task") and (hora := _local(item.get("timestamp")))):
-                        chamadas.setdefault(hora, parte.get("input") or {})
+                            and parte.get("name") in ("Agent", "Task")):
+                        chamadas.append({"hora": _local(item.get("timestamp")), "id": parte.get("id"),
+                                         "entrada": parte.get("input") if isinstance(parte.get("input"), dict) else {}})
     return chamadas
 
 
 def cobertura_do_registro(path=None, raiz=None, folga=60):
-    """Reaplica a regra às linhas de subagente já gravadas na sombra, achando a chamada na transcrição pela hora: a
-    mais perto, até `folga` segundos, porque a transcrição data a resposta e o hook roda depois dela.
+    """Reaplica a regra às linhas de subagente já gravadas na sombra, achando a chamada na transcrição pelo
+    `tool_use_id` ou, nas linhas antigas sem ele, pela hora: a mais perto, até `folga` segundos, porque a transcrição
+    data a resposta e o hook roda depois dela.
     Devolve {"tipo antigo -> tipo novo (origem)": n}. Só lê."""
     path, raiz = Path(path or registro_path()), Path(raiz or Path.home() / ".claude/projects")
     linhas = []
@@ -365,15 +370,21 @@ def cobertura_do_registro(path=None, raiz=None, folga=60):
     cache, soma = {}, {}
     for item in linhas:
         sessao = str(item.get("sessao") or "")
-        chamadas = cache.setdefault(sessao, chamadas_da_sessao(raiz, sessao) if sessao else {})
+        if sessao not in cache:
+            cache[sessao] = chamadas_da_sessao(raiz, sessao) if sessao and raiz.is_dir() else []
+        chamadas = cache[sessao]
         try:
             alvo = time.mktime(time.strptime(str(item.get("ts", ""))[:19], "%Y-%m-%dT%H:%M:%S"))
         except ValueError:
             alvo = None
-        perto = [(distancia, hora) for hora in chamadas if alvo is not None
-                 and (distancia := abs(time.mktime(time.strptime(hora, "%Y-%m-%dT%H:%M:%S")) - alvo)) <= folga]
+        perto = [(0, indice) for indice, chamada in enumerate(chamadas)
+                 if item.get("tool_use_id") and chamada["id"] == item["tool_use_id"]]
+        if not perto and alvo is not None:
+            perto = [(distancia, indice) for indice, chamada in enumerate(chamadas) if chamada["hora"]
+                     and (distancia := abs(time.mktime(time.strptime(chamada["hora"], "%Y-%m-%dT%H:%M:%S")) - alvo))
+                     <= folga]
         if perto:
-            tipo, origem = tipo_da_tarefa(chamadas[min(perto)[1]])
+            tipo, origem = tipo_da_tarefa(chamadas[min(perto)[1]]["entrada"])
             novo = "%s (%s)" % (tipo, origem) if origem else tipo
         else:
             novo = "sem chamada achada"
@@ -416,9 +427,9 @@ def main(argv=None):
         if not soma:
             print("Nenhum subagente gravado em ~/.claude/projects.")
         for tipo, grupo in sorted(soma.items(), key=lambda par: -par[1]["custo_opus_usd"]):
-            print("%s: %d subagentes, %d editaram código, %d só escreveram .md ou .html, %d no Opus, US$ %.2f no Opus"
-                  % (tipo, grupo["total"], grupo["editou_codigo"], grupo["escreveu_texto"], grupo["opus"],
-                     grupo["custo_opus_usd"]))
+            print("%s: %d subagentes (%d com a chamada achada), %d editaram código, %d só escreveram .md ou .html,"
+                  " %d no Opus, US$ %.2f no Opus" % (tipo, grupo["total"], grupo["chamada_achada"], grupo["editou_codigo"],
+                                                     grupo["escreveu_texto"], grupo["opus"], grupo["custo_opus_usd"]))
         print("Linhas de subagente do registro da sombra, com a regra de agora:")
         for chave, total in sorted(registro.items(), key=lambda par: -par[1]):
             print("%s: %d" % (chave, total))
