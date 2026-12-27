@@ -581,6 +581,23 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         self.assertEqual(result, [[["span", "Projeto 2468"]], [], [], [],
                                   [["button", "Projeto 2468 · Abrir epico"]], []])
 
+    def test_board_card_shows_only_the_approved_fields(self):
+        tasks = [self.task("a", numero=7, size=2, prioridade=1, prazo="2026-12-30", dependencias=["b"], pessoal=True,
+                           documentos_total=2, rodada=3, aguardando="cliente", tipo_trabalho="bug"),
+                 self.task("b", numero=8)]
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            icon = () => null; stateIcon = () => null; completedTitleIcon = () => null; boardCodeAction = (task, cls) => h("button", { class: cls });
+            const all = (node, out = []) => { [node].flat(9).forEach((n) => { if (n && typeof n === "object") { out.push(n.attrs?.class || ""); all(n.children, out); } }); return out; };
+            app.view = "quadro";
+            app.estado = { hoje: "2026-12-27", colunas: [], tarefas: tasks };
+            all(card(tasks[0], { enxuto: true })).join(" ")
+        """, tasks)
+        for kept in ("card-codigo", "card-prazo", "card-dependencia", "size"):
+            self.assertIn(kept, found)
+        for gone in ("card-sinais", "card-documentos", "card-rodada", "card-espera", "card-idade", "card-pai "):
+            self.assertNotIn(gone, found)
+
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),
                  dict(id="historia", tipo="issue", pai="epico", projeto="1001", demanda="2001"),
