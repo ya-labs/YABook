@@ -1,14 +1,20 @@
 """Recados entre chats: o remetente marca o começo da mensagem e o hook de quem recebe segura o turno.
 
-Só vale para a mensagem que abre turno vinda de outra sessão (`<cross-session-message>`, posto pelo Claude Code) e
-cujo texto começa por um token da lista fechada. Sem token, a mensagem passa na hora; a da pessoa nunca é segurada.
+Só vale para a mensagem que abre turno vinda de outra sessão: o Claude Code a entrega começando por
+`Another Claude session sent a message:` e a marca `<cross-session-message>`, e o texto dela começa por um token da
+lista fechada. Sem token, a mensagem passa na hora; a da pessoa nunca é segurada.
 
 - `[recado]`: só registrar. Não acorda; entra junto do próximo turno da conversa, seja de quem for.
-- `[junta]`: ação sem pressa. Entra junto do próximo turno ou, se nenhum vier, acorda a conversa uma vez em até
-  `ESPERA` segundos, pelo hook em segundo plano (`asyncRewake`) que o próprio pedido segurado deixou rodando.
+- `[junta]`: ação sem pressa. Entra junto do próximo turno ou, se nenhum vier, acorda a conversa em até `ESPERA`
+  segundos. Cada `[junta]` tem a própria espera (`asyncRewake`, `--acordar`): ela só acorda se a sua mensagem
+  ainda não saiu, e então entrega tudo. Assim nenhuma `[junta]` gravada fica sem espera viva.
+
+A fila de cada conversa só muda com a trava dela. O que sai num turno fica reservado até o fim do hook; se o host
+cancelar o hook antes disso, a reserva volta depois de `ORFAO` segundos: melhor entregar duas vezes que perder.
 
 `"juntar_recados": false` na configuração do YABook desliga. Os logs só têm contagens e atrasos, nunca o texto.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -17,12 +23,17 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from memory_runtime.file_lock import file_lock  # noqa: E402
+
 TOKENS = {"[recado]": "recado", "[junta]": "junta"}
 ESPERA = 600  # segundos até acordar a conversa com o que foi juntado
-ORCAMENTO = 6000  # caracteres por entrega; o resto fica para a seguinte, sem passar do limite do host no hook inteiro
-ABERTURA = re.compile(r"\A(?:\s*<system-reminder>.*?</system-reminder>)*\s*"
-                      r"(?:Another Claude session sent a message:\s*)?"
-                      r"<cross-session-message\b(?P<attrs>[^>]*)>\n?", re.S)
+LIMITE = 9_800  # o host corta em 10.000 caracteres o que um hook entrega; o turno mede contra o que já montou
+MINIMO = 600  # com menos espaço que isto no turno, a fila espera o próximo
+PRAZO = 7 * 86_400  # recado de conversa que não voltou some depois disto, com contagem no log
+ORFAO = 60  # segundos até uma reserva sem confirmação voltar para a fila
+PREFIXO = "Another Claude session sent a message:"
+ABERTURA = re.compile(r"\A" + re.escape(PREFIXO) + r"[ \t]*\n<cross-session-message\b(?P<attrs>[^>]*)>\n?")
 NOME = re.compile(r'\bfrom-name="([^"]*)"')
 AVISO = {"recado": "YABook: recado de {de} guardado, sem acordar a conversa; entra no próximo turno.",
          "junta": "YABook: mensagem de {de} juntada; entra no próximo turno ou em até 10 minutos."}
@@ -42,7 +53,7 @@ def ligado(cfg=None):
 
 
 def tipo(prompt):
-    """'recado', 'junta' ou None. Só a marca do host no começo e o token exato logo depois contam."""
+    """'recado', 'junta' ou None. Só o prefixo inteiro do host, a marca e o token exato logo depois contam."""
     found = ABERTURA.match(prompt or "")
     if not found:
         return None
@@ -50,14 +61,20 @@ def tipo(prompt):
     return next((kind for token, kind in TOKENS.items() if corpo.startswith(token)), None)
 
 
+def ident(event):
+    """O mesmo para o hook que guarda e para a espera, que recebem o mesmo evento."""
+    raw = str(event.get("prompt_id") or "") + "\0" + (event.get("prompt") or "")
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def pasta():
     return config_path().parent / "recados"
 
 
-def arquivo(session_id, fim=".jsonl"):
+def raiz(session_id):
     if not isinstance(session_id, str) or not session_id:
         raise ValueError("Hook sem identificador de sessão")
-    return pasta() / (hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24] + fim)
+    return hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24]
 
 
 def medir(**details):
@@ -72,34 +89,23 @@ def medir(**details):
         pass
 
 
-def _gravar(path, items):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
-        for item in items:
-            stream.write(json.dumps(item, ensure_ascii=False) + "\n")
-
-
-def segurar(event, cfg=None, agora=None):
-    """Saída que recusa o turno quando a mensagem é para guardar; None deixa passar."""
-    if event.get("hook_event_name") != "UserPromptSubmit" or event.get("agent_id"):
-        return None
-    prompt = event.get("prompt") or ""
-    kind = tipo(prompt)
-    if not kind or not ligado(cfg):
-        return None
-    _gravar(arquivo(event.get("session_id")), [dict(ts=agora or time.time(), tipo=kind, texto=prompt)])
-    nome = NOME.search(ABERTURA.match(prompt)["attrs"])
-    medir(result="segurado", tipo=kind)
-    return {"decision": "block", "reason": AVISO[kind].format(de=nome[1] if nome else "outro chat"),
-            "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}}
+@contextlib.contextmanager
+def fila(session_id, espera=5):
+    """Trava da fila da conversa; o sistema a solta se o processo morrer."""
+    folder = pasta()
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / (raiz(session_id) + ".trava")).open("a+b") as stream:
+        with file_lock(stream, timeout=espera):
+            os.utime(stream.name)  # trava em uso não vence no `podar`
+            yield folder / (raiz(session_id) + ".jsonl")
 
 
 def _ler(path):
-    items = []
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
-        return items
+        return []
+    items = []
     for line in lines:
         try:
             item = json.loads(line)
@@ -110,108 +116,170 @@ def _ler(path):
     return items
 
 
-def tomar(session_id, exigir_junta=False, agora=None):
-    """Tira da fila o que cabe numa entrega e devolve (texto, confirmar). `confirmar()` apaga a parte tirada;
-    sem ela (hook cancelado antes de entregar), a próxima entrega pega a parte de novo depois de um minuto."""
-    path, agora = arquivo(session_id), agora or time.time()
-    claimed = arquivo(session_id, ".%d.entregando" % os.getpid())
-    for _ in range(5):  # no Windows, quem está gravando segura o arquivo por um instante
+def _escrever(path, items):
+    if not items:
+        _apagar([path])
+        return
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in items), encoding="utf-8")
+    os.replace(temp, path)
+
+
+def _apagar(paths):
+    for path in paths:
         try:
-            os.replace(path, claimed)
-            break
-        except FileNotFoundError:
-            claimed = None
-            break
-        except PermissionError:
-            time.sleep(0.05)
-    else:
-        return "", lambda: None
-    parts = [claimed] if claimed else []
-    for old in pasta().glob(arquivo(session_id).stem + ".*.entregando"):  # sobra de um hook cancelado
-        try:
-            if old != claimed and agora - old.stat().st_mtime > 60:
-                parts.append(old)
+            path.unlink()
         except OSError:
             pass
-    items = sorted((item for part in parts for item in _ler(part)), key=lambda item: item.get("ts", 0))
-    if not items:
-        _apagar(parts)
-        return "", lambda: None
-    if exigir_junta and not any(item.get("tipo") == "junta" for item in items):  # só recados: não acorda
-        _gravar(path, items)
-        _apagar(parts)
-        return "", lambda: None
-    levar, total = [], 0
-    for item in items:
-        if levar and total + len(item["texto"]) > ORCAMENTO:
-            break
-        levar.append(item)
-        total += len(item["texto"])
-    resto = items[len(levar):]
+
+
+def podar(agora=None):
+    """Filas, reservas e sobras paradas há mais de PRAZO, de qualquer conversa; devolve quantos arquivos saíram."""
+    agora, saiu = agora or time.time(), 0
+    for path in pasta().glob("*"):
+        try:
+            if agora - path.stat().st_mtime > PRAZO:
+                path.unlink()
+                saiu += 1
+        except OSError:
+            pass
+    if saiu:
+        medir(result="vencido", arquivos=saiu)
+    return saiu
+
+
+def segurar(event, cfg=None, agora=None):
+    """Saída que recusa o turno quando a mensagem é para guardar; None deixa passar."""
+    if event.get("hook_event_name") != "UserPromptSubmit" or event.get("agent_id"):
+        return None
+    prompt = event.get("prompt") or ""
+    kind = tipo(prompt)
+    if not kind or not ligado(cfg):
+        return None
+    with fila(event.get("session_id")) as path:
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(id=ident(event), ts=agora or time.time(), tipo=kind, texto=prompt),
+                                    ensure_ascii=False) + "\n")
+    podar(agora)
+    nome = NOME.search(ABERTURA.match(prompt)["attrs"])
+    medir(result="segurado", tipo=kind)
+    return {"decision": "block", "reason": AVISO[kind].format(de=nome[1] if nome else "outro chat"),
+            "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}}
+
+
+def _cabecalho(levadas, ficaram=0, sobra=None, no_arquivo=0):
+    text = ("Mensagens de outros chats que o YABook guardou sem abrir turno (%d), em ordem; "
+            "`[recado]` é só registro, `[junta]` pede ação sem pressa." % levadas)
+    if ficaram:
+        text += " Ficaram %d para o próximo turno." % ficaram
+    if sobra:
+        text += " O texto que não coube (%d) está inteiro em %s." % (no_arquivo, sobra.as_posix())
+    return text + "\n\n"
+
+
+def tomar(session_id, limite=LIMITE, tudo=False, exigir=None, agora=None):
+    """Reserva o que cabe em `limite` caracteres e devolve (texto, confirmar). `confirmar()` apaga a reserva e mede;
+    sem ela, a reserva volta à fila depois de ORFAO segundos. `tudo`: nada fica na fila, o que não couber vai inteiro
+    para um arquivo citado no cabeçalho. `exigir`: só toma se a mensagem com esse id ainda estiver esperando."""
+    nada = ("", lambda via="turno": None)
+    if limite < MINIMO:
+        return nada
+    agora = agora or time.time()
+    with fila(session_id) as path:
+        stem = raiz(session_id)
+        partes = [path]
+        for old in pasta().glob(stem + ".*.reserva"):  # hook cancelado antes de confirmar
+            try:
+                if agora - old.stat().st_mtime > ORFAO:
+                    partes.append(old)
+            except OSError:
+                pass
+        items = sorted((item for parte in partes for item in _ler(parte)), key=lambda item: item.get("ts", 0))
+        vivos = [item for item in items if agora - item.get("ts", agora) <= PRAZO]
+        if len(vivos) < len(items):
+            medir(result="vencido", mensagens=len(items) - len(vivos))
+        if exigir and not any(item.get("id") == exigir for item in vivos):
+            _escrever(path, vivos)
+            _apagar(partes[1:])
+            return nada
+        if not vivos:
+            _apagar(partes)
+            return nada
+        reserva_cab = len(_cabecalho(len(vivos), len(vivos), pasta() / (stem + ".0000000000.00000.txt"), len(vivos)))
+        espaco = limite - reserva_cab - 40  # folga para o pid e o caminho real do arquivo
+        levar, corpo, sobra_textos = [], [], []
+        for item in vivos:
+            usado = sum(len(text) + 2 for text in corpo)
+            if sobra_textos:  # depois do corte (só com `tudo`), o resto vai direto para o arquivo
+                levar.append(item)
+                sobra_textos.append(item["texto"])
+            elif usado + len(item["texto"]) <= espaco:
+                levar.append(item)
+                corpo.append(item["texto"])
+            elif not levar or tudo:  # grande demais: vai cortado, com o texto inteiro no arquivo
+                levar.append(item)
+                sobra_textos.append(item["texto"])
+                cabe = max(0, espaco - usado - 60)
+                corpo.append(item["texto"][:cabe] + "\n[cortada aqui: continua no arquivo]")
+                if not tudo:
+                    break
+            else:
+                break
+        resto = vivos[len(levar):]
+        sobra = None
+        if sobra_textos:
+            sobra = pasta() / ("%s.%d.%d.txt" % (stem, int(agora), os.getpid()))
+            sobra.write_text("\n\n".join(sobra_textos), encoding="utf-8")
+        reserva = pasta() / ("%s.%d.%d.reserva" % (stem, int(agora * 1000), os.getpid()))
+        _escrever(reserva, levar)
+        os.utime(reserva)  # a idade da reserva conta de agora
+        _escrever(path, resto)
+        _apagar(partes[1:])
+    texto = _cabecalho(len(levar), len(resto), sobra, len(sobra_textos)) + "\n\n".join(corpo)
     atrasos = [max(0, agora - item.get("ts", agora)) for item in levar]
-    texto = ("Mensagens de outros chats que o YABook guardou sem abrir turno (%d), em ordem; "
-             "`[recado]` é só registro, `[junta]` pede ação sem pressa:\n\n" % len(levar)
-             + "\n\n".join(item["texto"] for item in levar))
 
     def confirmar(via="turno"):
-        if resto:
-            _gravar(path, resto)
-        _apagar(parts)
+        try:
+            with fila(session_id):
+                _apagar([reserva])
+        except OSError:
+            _apagar([reserva])
         medir(result="entregue", via=via, entregues=len(levar), juntadas=len(levar) if len(levar) > 1 else 0,
               recados=sum(item.get("tipo") == "recado" for item in levar),
-              juntas=sum(item.get("tipo") == "junta" for item in levar), ficaram=len(resto),
+              juntas=sum(item.get("tipo") == "junta" for item in levar), ficaram=len(resto), cortadas=len(sobra_textos),
               atraso_medio_s=round(sum(atrasos) / len(atrasos)), atraso_max_s=round(max(atrasos)))
     return texto, confirmar
 
 
-def _apagar(parts):
-    for part in parts:
-        try:
-            part.unlink()
-        except OSError:
-            pass
-
-
-def acordar(event, espera=ESPERA, dormir=time.sleep, agora=time.time):
-    """Hook em segundo plano do pedido segurado: um só por conversa espera e, se nada foi entregue, acorda.
-    Devolve (código de saída, texto para o stderr)."""
+def acordar(event, espera=None, dormir=None, agora=time.time):
+    """Espera da `[junta]` deste evento. Devolve (código de saída, texto para o stderr, confirmar)."""
+    espera, dormir = ESPERA if espera is None else espera, dormir or time.sleep
+    nada = (0, "", lambda via="acordar": None)
     if event.get("hook_event_name") != "UserPromptSubmit" or tipo(event.get("prompt")) != "junta" or not ligado():
-        return 0, ""
-    trava = arquivo(event.get("session_id"), ".acordar")
-    trava.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(str(trava), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        try:
-            if agora() - trava.stat().st_mtime < espera + 120:
-                return 0, ""  # outro já espera por esta conversa
-            trava.unlink()
-            fd = os.open(str(trava), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except OSError:
-            return 0, ""
-    os.close(fd)
-    try:
-        dormir(espera)
-    finally:
-        try:
-            trava.unlink()
-        except OSError:
-            pass
-    texto, confirmar = tomar(event.get("session_id"), exigir_junta=True, agora=agora())
-    if not texto:
-        return 0, ""
-    confirmar("acordar")
-    return 2, texto
+        return nada
+    dormir(espera)
+    session, own = event.get("session_id"), ident(event)
+    texto, confirmar = tomar(session, LIMITE, tudo=True, exigir=own, agora=agora())
+    if not texto and reservado(session, own):  # um turno a leva agora; se ele for cancelado, a reserva volta
+        dormir(ORFAO + 5)
+        texto, confirmar = tomar(session, LIMITE, tudo=True, exigir=own, agora=agora())
+    return (2, texto, confirmar) if texto else nada
 
 
-def main(argv=None, stream=None):
+def reservado(session_id, own):
+    with fila(session_id):
+        return any(item.get("id") == own for path in pasta().glob(raiz(session_id) + ".*.reserva") for item in _ler(path))
+
+
+def main(argv=None, stream=None, out=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
         event = json.load(stream or sys.stdin)
         if argv[:1] == ["--acordar"]:
-            code, texto = acordar(event)
+            code, texto, confirmar = acordar(event)
             if texto:
-                print(texto, file=sys.stderr, flush=True)
+                print(texto, file=out or sys.stderr, flush=True)
+                confirmar("acordar")  # depois de entregar: cancelado antes, a reserva volta à fila
             return code
     except Exception as error:  # nunca derruba a conversa
         print("YABook recados: " + type(error).__name__, file=sys.stderr)

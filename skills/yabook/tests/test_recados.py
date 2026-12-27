@@ -1,7 +1,10 @@
+import io
 import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,28 +20,47 @@ def peer(body, name="CEO"):
             '</cross-session-message>\n\nThis came from another Claude session.' % (name, body))
 
 
-class RecadosTest(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.config = Path(self.tmp.name, "config.json")
-        env = patch.dict(os.environ, YABOOK_CONFIG=str(self.config), YABOOK_STATE=self.tmp.name + "/sessions")
+        env = patch.dict(os.environ, YABOOK_CONFIG=str(self.config), YABOOK_STATE=self.tmp.name + "/sessions",
+                         YABOOK_QUEUE=self.tmp.name + "/queue")
         env.start(); self.addCleanup(env.stop)
-        quiet = patch.object(hook, "answer_prompt", side_effect=lambda event, deadline: ({}, []))  # o resto do pedido não interessa aqui
-        quiet.start(); self.addCleanup(quiet.stop)
 
-    def submit(self, prompt, session="s1"):
-        output, after = hook.respond(dict(hook_event_name="UserPromptSubmit", session_id=session, prompt=prompt,
-                                          cwd=self.tmp.name), None)
-        for action in after:
-            action()
-        return output
+    def event(self, body, session="s1", prompt_id=None):
+        return dict(hook_event_name="UserPromptSubmit", session_id=session, prompt=peer(body), cwd=self.tmp.name,
+                    prompt_id=prompt_id or body)
+
+    def hold(self, body, session="s1", **extra):
+        return recados.segurar(self.event(body, session), **extra)
 
     def stats(self):
         path = self.config.parent / "hook-stats.jsonl"
         lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
         return [item for item in map(json.loads, lines) if item["event"] == "Recados"]
 
-    def test_only_the_host_mark_followed_by_the_exact_token_counts(self):
+    def files(self, pattern="*"):
+        return sorted(path.name for path in recados.pasta().glob(pattern) if path.suffix != ".trava")
+
+
+class RecadosTest(Base):
+    def setUp(self):
+        super().setUp()
+        quiet = patch.object(hook, "answer_prompt", side_effect=lambda event, deadline: ({}, []))
+        quiet.start(); self.addCleanup(quiet.stop)
+
+    def respond(self, prompt, session="s1"):
+        return hook.respond(dict(hook_event_name="UserPromptSubmit", session_id=session, prompt=prompt,
+                                 cwd=self.tmp.name), None)
+
+    def submit(self, prompt, session="s1"):
+        output, after = self.respond(prompt, session)
+        for action in after:
+            action()
+        return output
+
+    def test_only_the_whole_host_prefix_and_the_exact_token_count(self):
         self.assertEqual(recados.tipo(peer("[recado] PR aberto")), "recado")
         self.assertEqual(recados.tipo(peer("[junta] revise quando der")), "junta")
         self.assertIsNone(recados.tipo(peer("Bloqueado: preciso da senha")))  # sem token passa na hora
@@ -46,6 +68,10 @@ class RecadosTest(unittest.TestCase):
         self.assertIsNone(recados.tipo(peer("[JUNTA] fora da lista")))
         self.assertIsNone(recados.tipo("[recado] escrito pela pessoa"))  # a pessoa nunca é segurada
         self.assertIsNone(recados.tipo("<task-notification>[junta]</task-notification>"))
+        # A pessoa que cola só a marca, sem o prefixo do host, continua passando.
+        self.assertIsNone(recados.tipo('<cross-session-message from="x" from-name="y">\n[junta] colado'))
+        self.assertIsNone(recados.tipo("Olha: " + peer("[junta] citado")))
+        self.assertIsNone(recados.tipo("<system-reminder>x</system-reminder>\n" + peer("[junta] com aviso antes")))
 
     def test_held_message_blocks_the_turn_and_rides_the_next_one(self):
         held = self.submit(peer("[recado] PR #12 aberto, nada a fazer"))
@@ -61,7 +87,6 @@ class RecadosTest(unittest.TestCase):
         got = self.stats()
         self.assertEqual([item["result"] for item in got], ["segurado", "segurado", "entregue"])
         self.assertEqual((got[2]["entregues"], got[2]["juntadas"], got[2]["recados"], got[2]["juntas"]), (2, 2, 1, 1))
-        self.assertIn("atraso_max_s", got[2])
         log = (self.config.parent / "hook-stats.jsonl").read_text(encoding="utf-8")
         self.assertNotIn("PR #12", log)
         self.assertNotIn("rebase", log)
@@ -83,56 +108,207 @@ class RecadosTest(unittest.TestCase):
         self.submit(peer("[recado] só para s1"), session="s1")
         self.assertEqual(self.submit("oi", session="s2"), {})
 
-    def test_delivery_keeps_within_budget_and_leaves_the_rest(self):
-        with patch.object(recados, "ORCAMENTO", 400):
-            for number in range(3):
-                self.submit(peer("[junta] tarefa %d" % number))
-            first = self.submit("oi")["hookSpecificOutput"]["additionalContext"]
-            second = self.submit("oi")["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("tarefa 1", first)
-        self.assertNotIn("tarefa 2", first)
-        self.assertIn("tarefa 2", second)
+    # 1. A fila só é apagada no fim do hook; cancelado antes, a reserva volta e sai de novo.
+    def test_queue_is_confirmed_only_after_every_other_step(self):
+        self.submit(peer("[recado] não pode sumir"))
+        steps = []
+        with patch.object(hook, "answer_prompt", side_effect=lambda event, deadline: ({}, [lambda: steps.append(1)])):
+            output, after = self.respond("oi")
+        self.assertIn("não pode sumir", output["hookSpecificOutput"]["additionalContext"])
+        for action in after[:-1]:  # o host cancela antes do último passo: a saída foi descartada
+            action()
+        self.assertEqual(steps, [1])
+        self.assertEqual(self.files("*.reserva").__len__(), 1)
+        self.assertEqual(self.submit("logo depois"), {})  # a reserva é de um hook que ainda pode estar vivo
+        later = time.time() + recados.ORFAO + 1
+        text, confirm = recados.tomar("s1", agora=later)
+        self.assertIn("não pode sumir", text)  # sai de novo: melhor duas vezes que nenhuma
+        confirm()
+        self.assertEqual(self.files(), [])
 
-    def event(self, body, session="s1"):
-        return dict(hook_event_name="UserPromptSubmit", session_id=session, prompt=peer(body))
+    def test_wake_hook_prints_before_it_confirms(self):
+        recados.segurar(self.event("[junta] imprimir antes"))
+        out = io.StringIO()
+        with patch.object(recados, "ESPERA", 0), patch.object(recados.time, "sleep", lambda seconds: None), \
+                patch.object(recados, "tomar", wraps=recados.tomar):
+            calls = []
+            original = out.write
+            out.write = lambda text: (calls.append("print"), original(text))[1]
+            real_measure = recados.medir
+            with patch.object(recados, "medir", side_effect=lambda **d: (calls.append(d.get("result")), real_measure(**d))):
+                code = recados.main(["--acordar"], io.StringIO(json.dumps(self.event("[junta] imprimir antes"))), out)
+        self.assertEqual(code, 2)
+        self.assertIn("imprimir antes", out.getvalue())
+        self.assertLess(calls.index("print"), calls.index("entregue"))
+
+    # 2. O que vai no turno cabe no que o turno deixou livre; o item grande é cortado e o cabeçalho conta o resto.
+    def test_delivery_fits_beside_the_context_already_built(self):
+        built = "x" * 6000
+        with patch.object(hook, "answer_prompt", side_effect=lambda event, deadline: (
+                {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": built}}, [])):
+            for number in range(4):
+                self.submit(peer("[junta] tarefa %d %s" % (number, "y" * 1200)))
+            first = self.submit("oi")["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(first), hook.PROMPT_LIMIT)
+        self.assertIn("tarefa 0", first)
+        self.assertNotIn("tarefa 3", first)
+        self.assertRegex(first, r"Ficaram \d para o próximo turno")
+        second = self.submit("oi")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("tarefa 3", second)
+
+    def test_item_larger_than_the_room_is_cut_with_the_whole_text_on_disk(self):
+        self.submit(peer("[junta] enorme " + "z" * 20000 + " FIM"))
+        self.submit(peer("[recado] pequeno"))
+        text = self.submit("oi")["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(text), hook.PROMPT_LIMIT)
+        self.assertIn("Ficaram 1 para o próximo turno", text)
+        saved = next(recados.pasta().glob("*.txt"))
+        self.assertIn(saved.as_posix(), text)
+        self.assertIn(" FIM", saved.read_text(encoding="utf-8"))
+        self.assertIn("pequeno", self.submit("oi")["hookSpecificOutput"]["additionalContext"])
+
+    def test_no_room_leaves_the_queue_for_the_next_turn(self):
+        self.submit(peer("[recado] espera a vez"))
+        with patch.object(hook, "answer_prompt", side_effect=lambda event, deadline: (
+                {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "x" * 9700}}, [])):
+            self.assertEqual(len(self.submit("oi")["hookSpecificOutput"]["additionalContext"]), 9700)
+        self.assertIn("espera a vez", self.submit("oi")["hookSpecificOutput"]["additionalContext"])
+
+
+class AcordarTest(Base):
+    def wake(self, body, espera=5, dormir=lambda seconds: None):
+        code, text, confirm = recados.acordar(self.event(body), espera=espera, dormir=dormir)
+        if text:
+            confirm("acordar")
+        return code, text
 
     def test_wake_delivers_once_when_no_turn_came(self):
-        self.submit(peer("[junta] revise o PR"))
+        self.hold("[junta] revise o PR")
         slept = []
-        code, text = recados.acordar(self.event("[junta] revise o PR"), espera=5, dormir=slept.append)
+        code, text = self.wake("[junta] revise o PR", dormir=slept.append)
         self.assertEqual((code, slept), (2, [5]))
         self.assertIn("revise o PR", text)
-        self.assertEqual(self.submit("oi"), {})
+        self.assertEqual(self.wake("[junta] revise o PR"), (0, ""))
         self.assertEqual(self.stats()[-1]["via"], "acordar")
 
     def test_wake_is_quiet_after_a_turn_delivered(self):
-        self.submit(peer("[junta] revise o PR"))
-        self.submit("oi")
-        self.assertEqual(recados.acordar(self.event("[junta] revise o PR"), espera=0, dormir=lambda s: None), (0, ""))
-
-    def test_only_one_waits_per_conversation(self):
-        self.submit(peer("[junta] um"))
-        inner = []
-
-        def second_arrives(seconds):
-            inner.append(recados.acordar(self.event("[junta] dois"), espera=5, dormir=lambda s: None))
-        code, _ = recados.acordar(self.event("[junta] um"), espera=5, dormir=second_arrives)
-        self.assertEqual((code, inner), (2, [(0, "")]))
+        self.hold("[junta] revise o PR")
+        recados.tomar("s1")[1]()
+        self.assertEqual(self.wake("[junta] revise o PR"), (0, ""))
 
     def test_notes_alone_and_person_prompts_never_wake(self):
-        self.submit(peer("[recado] só registro"))
-        self.assertEqual(recados.acordar(self.event("[recado] só registro"), espera=0, dormir=lambda s: None), (0, ""))
-        self.assertEqual(recados.acordar(dict(hook_event_name="UserPromptSubmit", session_id="s1", prompt="[junta] x"),
-                                         espera=0, dormir=lambda s: None), (0, ""))
-        self.assertIn("só registro", self.submit("oi")["hookSpecificOutput"]["additionalContext"])
+        self.hold("[recado] só registro")
+        self.assertEqual(self.wake("[recado] só registro"), (0, ""))
+        person = dict(hook_event_name="UserPromptSubmit", session_id="s1", prompt="[junta] x")
+        self.assertEqual(recados.acordar(person, espera=0, dormir=lambda s: None)[0], 0)
+        self.assertIn("só registro", recados.tomar("s1")[0])
+
+    # 3. O que a espera acorda sai inteiro: nada fica na fila sem espera.
+    def test_wake_delivers_everything_even_beyond_the_limit(self):
+        for number in range(12):
+            self.hold("[junta] parte %d %s" % (number, "w" * 1500))
+        code, text = self.wake("[junta] parte 0 " + "w" * 1500)
+        self.assertEqual(code, 2)
+        self.assertLessEqual(len(text), recados.LIMITE)
+        self.assertNotIn("Ficaram", text)
+        saved = next(recados.pasta().glob("*.txt")).read_text(encoding="utf-8")
+        self.assertIn("parte 11", saved)
+        self.assertEqual(self.files("*.jsonl"), [])
+
+    # 4. Cada [junta] tem a própria espera: a que chega durante a entrega de outra não fica órfã.
+    def test_junta_written_while_another_wake_fires_keeps_its_own_wait(self):
+        self.hold("[junta] J1")
+
+        def j2_arrives_during_the_first_wait(seconds):
+            self.hold("[junta] J2")
+        code, text = self.wake("[junta] J1", dormir=j2_arrives_during_the_first_wait)
+        self.assertIn("J2", text)  # a primeira espera leva tudo o que estava na fila
+        self.assertEqual(self.wake("[junta] J2"), (0, ""))  # e a espera da J2 vê que ela já saiu
+
+        def j3_arrives_after_the_take(seconds):
+            pass
+        self.hold("[junta] J3")
+        self.assertEqual(self.wake("[junta] J3", dormir=j3_arrives_after_the_take)[0], 2)
+
+    def test_wait_started_before_its_message_was_written_still_delivers(self):
+        def written_during_the_wait(seconds):
+            self.hold("[junta] gravada depois")
+        code, text = self.wake("[junta] gravada depois", dormir=written_during_the_wait)
+        self.assertEqual(code, 2)
+        self.assertIn("gravada depois", text)
+
+    def test_wake_waits_for_a_turn_that_holds_its_message(self):
+        self.hold("[junta] em entrega")
+        recados.tomar("s1")  # um turno reservou e foi cancelado antes de confirmar
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            if len(slept) == 2:  # a reserva envelhece
+                for path in recados.pasta().glob("*.reserva"):
+                    os.utime(path, (time.time() - recados.ORFAO - 5,) * 2)
+        code, text = self.wake("[junta] em entrega", dormir=sleep)
+        self.assertEqual((code, len(slept)), (2, 2))
+        self.assertIn("em entrega", text)
+
+    def test_writer_waits_for_the_queue_lock(self):
+        done = []
+        with recados.fila("s1"):
+            writer = threading.Thread(target=lambda: done.append(self.hold("[junta] concorrente")))
+            writer.start()
+            writer.join(0.3)
+            self.assertTrue(writer.is_alive())  # espera a trava em vez de gravar no arquivo que está sendo tomado
+        writer.join(5)
+        self.assertEqual(len(done), 1)
+        self.assertIn("concorrente", recados.tomar("s1")[0])
+
+    # 5. Conversa que não voltou: depois de 7 dias, a fila some, com contagem no log.
+    def test_old_queues_expire_with_a_count(self):
+        self.hold("[recado] velho", session="fechada")
+        old = time.time() - recados.PRAZO - 10
+        for path in recados.pasta().glob("*.jsonl"):
+            os.utime(path, (old, old))
+        self.hold("[recado] novo", session="outra")
+        self.assertEqual(len(self.files("*.jsonl")), 1)
+        self.assertIn("vencido", [item["result"] for item in self.stats()])
+
+    def test_old_messages_in_a_live_queue_expire(self):
+        recados.segurar(self.event("[recado] antigo"), agora=time.time() - recados.PRAZO - 10)
+        self.hold("[recado] atual")
+        text = recados.tomar("s1")[0]
+        self.assertNotIn("antigo", text)
+        self.assertIn("atual", text)
+        self.assertEqual(self.stats()[-1], dict(self.stats()[-1], result="vencido", mensagens=1))
 
     def test_wake_hook_is_registered_in_background(self):
         root = Path(__file__).resolve().parents[3]
         groups = json.loads((root / "hooks/claude.json").read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"]
         entry = groups[0]["hooks"][0]
         self.assertTrue(entry["asyncRewake"])
-        self.assertGreater(entry["timeout"], recados.ESPERA)
+        self.assertGreater(entry["timeout"], recados.ESPERA + recados.ORFAO + 5)
         self.assertIn("--acordar", entry["args"])
+
+
+class HookInteiroTest(Base):
+    """Sem mock do pedido: o texto da abertura e das regras entra na conta do limite."""
+
+    def setUp(self):
+        super().setUp()
+        git = patch.object(hook, "git", side_effect=lambda cwd, *args: "582-x" if args == ("branch", "--show-current")
+                           else "c1" if args == ("rev-parse", "HEAD") else "")
+        git.start(); self.addCleanup(git.stop)
+
+    def test_whole_prompt_output_stays_within_the_host_limit(self):
+        for number in range(8):
+            self.hold("[junta] item %d %s" % (number, "q" * 1500))
+        output, after = hook.respond(dict(hook_event_name="UserPromptSubmit", session_id="s1", cwd=self.tmp.name,
+                                          prompt="vamos continuar a tarefa do cadastro de clientes"), None)
+        for action in after:
+            action()
+        text = output["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("item 0", text)
+        self.assertLessEqual(len(text), 10_000)
+        self.assertRegex(text, r"Ficaram \d para o próximo turno")
 
 
 if __name__ == "__main__":

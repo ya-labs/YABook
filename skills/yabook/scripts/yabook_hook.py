@@ -2152,13 +2152,14 @@ def respond(event, age):
     output, after = answer_prompt(event, time.monotonic() + PROMPT_TIME + left)
     if by_subagent(event):
         return output, after
-    try:
-        kept, confirm = recados.tomar(event.get("session_id"))
-    except (OSError, ValueError):  # sem sessão ou pasta inacessível: fica para o próximo turno
+    built = (output.get("hookSpecificOutput") or {}).get("additionalContext") or ""
+    try:  # o host corta o hook inteiro em 10.000: a fila só usa o que o turno deixou livre
+        kept, confirm = recados.tomar(event.get("session_id"), PROMPT_LIMIT - len(built) - 1)
+    except (OSError, ValueError):  # sem sessão, pasta inacessível ou trava ocupada: fica para o próximo turno
         kept, confirm = "", None
     if kept:  # o que ficou guardado entra junto deste turno, seja de quem for
         output = with_text(output, kept)
-        after = [confirm, *after]
+        after = [*after, confirm]  # por último: cancelado antes, a reserva volta à fila e sai de novo
     return output, after
 
 
