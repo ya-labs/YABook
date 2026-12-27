@@ -76,8 +76,14 @@ def _records(path, tail=TAIL_BYTES):
     return found
 
 
-def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None, commands=None,
-           agent_id=None, model=None, models=None, usage=None):
+def record(store, machine, task_id, agent, conversation, transcript, message, when, **details):
+    made = entry(machine, agent, conversation, transcript, message, when, **details)
+    return append(store, machine, task_id, made) if made else None
+
+
+def entry(machine, agent, conversation, transcript, message, when, *, epic=None, commands=None,
+          agent_id=None, model=None, models=None, usage=None):
+    """A linha da rodada, sem gravar; None quando a resposta não tem resultado nem próxima etapa."""
     result, step = summarize(message)
     if not (result or step):
         return None
@@ -96,6 +102,14 @@ def record(store, machine, task_id, agent, conversation, transcript, message, wh
         entry["tokens"] = {field: usage[field] for field in USAGE if field in usage} or None
     if commands:
         entry["comandos"] = list(dict.fromkeys(commands))[-40:]  # hashes curtos, para medir retrabalho após troca
+    return entry
+
+
+def has(store, task_id, machine, ident):
+    return any(item.get("id") == ident for item in _records(_folder(store, task_id) / ((machine or "local") + ".jsonl")))
+
+
+def append(store, machine, task_id, entry):
     folder = _folder(store, task_id)
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / ((machine or "local") + ".jsonl"), "a", encoding="utf-8", newline="\n") as handle:

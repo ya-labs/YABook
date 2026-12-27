@@ -227,8 +227,11 @@ def coverage_review(store, task):
 
 def start_notice(task):
     notices = []
-    if task.get("size") and not (task.get("estimativa") or {}).get("fatores"):
-        notices.append("Faltam fatores na estimativa inicial. Registre-os no Backlog ou no comando de início, antes da execução.")
+    # Sem issue nem projeto não há escopo para calibrar, e os fatores ficam só no campo do card (#984).
+    if task.get("size") and not ((task.get("estimativa") or {}).get("fatores") or task.get("fatores_estimativa")):
+        code = "@%s" % task["numero"] if task.get("numero") else task.get("id")
+        notices.append('Faltam fatores na estimativa inicial (campo fatores_estimativa). Registre com '
+                       'task edit %s --fator-size <fator> --motivo-size "<motivo>".' % code)
     if notice := size_notice(task):
         notices.append(notice)
     return " ".join(notices) or None

@@ -55,6 +55,18 @@ class SizeCalibrationTest(unittest.TestCase):
         self.assertIn("Size 2 levaram mediana de 0,5 h em 25 concluídas (faixa do Size 1)", calibration.start_notice(task))
         self.assertNotIn("calibracao_size", self.store.get(kept["id"])["data"]["estimativa"])
 
+    def test_factor_recorded_on_a_card_without_issue_or_project_counts(self):
+        tasks = Tasks(self.store, {})
+        with_factor = tasks.add("tarefa", "Ajustar aviso", descricao=description_model(), size=1)["id"]
+        state = self.store.root / "local" / "ativa.json"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        started = tasks.start(with_factor, state, factors=["escopo-claro"], reason="Uma função só")
+        self.assertNotIn("Faltam fatores", started.get("aviso_estimativa", ""))
+        without = tasks.add("tarefa", "Ajustar texto", descricao=description_model(), size=1)["id"]
+        notice = tasks.start(without, state)["aviso_estimativa"]
+        for part in ("fatores_estimativa", "task edit", "--fator-size", "--motivo-size"):
+            self.assertIn(part, notice)
+
 
 if __name__ == "__main__":
     unittest.main()

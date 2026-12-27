@@ -99,13 +99,14 @@ def _manual(git, vault):
 
     O recibo não basta: `reconcile` cria um automático para qualquer commit que refaz. Vale a mensagem e os arquivos dele."""
     receipt = publish_worker.pending(vault) or {}
-    messages = {receipt["message"], VIEWS_MESSAGE} if receipt.get("commit") else set()
-    paths = {Path(path).as_posix() for path in receipt.get("paths", ())}
+    batches = [receipt, *receipt.get("anteriores", ())] if receipt.get("commit") else []
+    known = [(batch["message"], {Path(path).as_posix() for path in batch["paths"]}) for batch in batches]
+    known += [(VIEWS_MESSAGE, {path for _, paths in known for path in paths})]
     count = 0
     for line in _ask(git, "log", "--format=%H %s", "@{upstream}..HEAD").splitlines():
         commit, _, subject = line.partition(" ")
-        files = filter(None, _ask(git, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit).split("\0"))
-        count += subject not in messages or not paths.issuperset(files)
+        files = set(filter(None, _ask(git, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit).split("\0")))
+        count += not any(subject == message and files <= paths for message, paths in known)
     return count
 
 
@@ -124,6 +125,8 @@ def memory(cfg, root, found, say):
             if _halted(git, root):
                 found["interrompido"] = 1
                 return
+        if not _upstream(git):
+            return  # base só neste PC, ou à espera do primeiro envio, que é da própria memória
         if number := _manual(git, vault):
             found["manual"] = number
             return
@@ -136,7 +139,7 @@ def memory(cfg, root, found, say):
             found["conflito"] = 1
             return
         if state in ("offline", "pending_commit") or sent["status"] not in publish_worker.DONE:
-            raise ValueError(sent.get("error") or "sem acesso ao repositório da memória")
+            raise ValueError(sent.get("error") or sent.get("motivo") or "sem acesso ao repositório da memória")
         if sent["status"] == "published" or _ask(git, "rev-parse", "HEAD") != before:
             say("Memória: atualizada")
 
@@ -252,7 +255,8 @@ def look(cfg, name, root, found, say):
         return
     upstream = _upstream(git)
     if not upstream:
-        found["revisao"] = 1
+        if name != "memoria":  # a memória pode ficar só neste PC
+            found["revisao"] = 1
         return
     tip = _ask(git, "ls-remote", *upstream).split()[:1]
     news = bool(tip) and git("merge-base", "--is-ancestor", tip[0], "HEAD").returncode != 0  # commit desconhecido é novidade

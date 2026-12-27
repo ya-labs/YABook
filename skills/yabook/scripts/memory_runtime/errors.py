@@ -1,9 +1,9 @@
 """Solução gravada para um erro que se repete (#848).
 
 Quando uma ferramenta falha, o hook guarda o trecho estável do erro (`remember_failure`). Se o agente grava
-conhecimento logo depois, no mesmo projeto, o `learn` anexa esse trecho ao registro (`take_failure`, campo
-`errors`). Numa falha seguinte, em qualquer conversa, só o registro cujo trecho aparece no erro é entregue
-(`matches`). Sem trecho igual, nada é entregue: a busca por palavras do erro foi medida e descartada.
+conhecimento logo depois, no mesmo projeto, o `learn` anexa esse trecho ao registro que trata dele
+(`about_error`, `take_failure`, campo `errors`); na dúvida, não anexa. Numa falha seguinte, em qualquer
+conversa, só o registro cujo trecho aparece no erro é entregue (`matches`). Sem trecho igual, nada é entregue: a busca por palavras do erro foi medida e descartada.
 """
 import hashlib
 import json
@@ -114,16 +114,62 @@ def remember_failure(config_dir, folder, text, now=None):
     _write(path, data)
 
 
-def take_failure(config_dir, folder, now=None):
-    """Trecho da falha recente do projeto, consumido uma vez; None se não houver ou for antigo."""
+def take_failure(config_dir, folder, now=None, wanted=None):
+    """Trecho da falha recente do projeto, consumido uma vez; None se não houver ou for antigo.
+    wanted: condição sobre o trecho; recusado, ele continua guardado."""
     path = Path(config_dir) / FAILURES
     data = _read(path)
     item = data.pop(_key(folder), None)
     if item is None:
         return None
-    _write(path, data)
     now = now or time.time()
+    if wanted and now - item.get("ts", 0) <= FAILURE_MINUTES * 60 and not wanted(item.get("errors") or ""):
+        return None
+    _write(path, data)
     return item.get("errors") if now - item.get("ts", 0) <= FAILURE_MINUTES * 60 else None
+
+
+_TERM = re.compile(r"[^\W\d_][\w-]*[^\W_]")
+_SUBJECT = ("title", "content", "application", "triggers", "keywords", "aliases")
+# Vocabulário de qualquer mensagem de erro: em comum, não diz que o registro trata deste erro.
+_COMMON = frozenset("""error errors erro erros unknown option options invalid failed failure falhou falha fatal warning
+exception cannot could unable not found missing does support supported use used using try with from that this the and for
+are was has have yes true false none null line file files directory command arquivo pasta comando linha inesperado
+inesperada unexpected expected argument arguments argumento value valor""".split())
+RELATED_TERMS = 2
+# Um termo só basta quando é um código de erro escrito como tal no registro (EADDRINUSE, ERR_TOO_MANY_REDIRECTS).
+_CODE = re.compile(r"\b(?:E[A-Z]{2,}[A-Z0-9_]{3,}|[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9])\b")
+_BROAD_CODES = {"enoent", "eacces", "eperm", "eexist", "einval", "error", "errors", "exception"}  # muitas causas
+CODE_CHARS = 7
+# Termo em até 2% dos registros (no mínimo 3) identifica assunto. Na base real de 600 registros, a regra recusou os
+# erros alheios dos seis registros conferidos e aceitou o do único que tratava do assunto; com 5%, um deles ainda
+# casava com 7 registros.
+RARE_SHARE, RARE_MIN = 0.02, 3
+
+
+def _terms(text):
+    from .search import STOPWORDS, fold
+    return {term for term in _TERM.findall(fold(text)) if len(term) > 2} - STOPWORDS - _COMMON
+
+
+def _subject(entry):
+    return " ".join(" ".join(map(str, value)) if isinstance(value, list) else str(value or "")
+                    for value in map(entry.get, _SUBJECT))
+
+
+def about_error(entry, text, others):
+    """O registro cita o trecho do erro, um código dele ou dois termos dele que são raros nos demais registros."""
+    subject = _subject(entry)
+    if text and text in normalize(subject):
+        return True
+    shared = _terms(text) & _terms(subject)
+    codes = {code.casefold() for code in _CODE.findall(subject) if len(code) >= CODE_CHARS} - _BROAD_CODES
+    if len(shared) < RELATED_TERMS and not shared & codes:
+        return False
+    limit = max(RARE_MIN, int(RARE_SHARE * len(others)))
+    vocabulary = [shared & _terms(_subject(other)) for other in others]
+    rare = {term for term in shared if sum(term in words for words in vocabulary) <= limit}
+    return len(rare) >= RELATED_TERMS or bool(rare & codes)
 
 
 def with_error(value, text):

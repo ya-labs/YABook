@@ -779,6 +779,22 @@ def delivery_command(args, store, tasks):
     return delivery.check(store, args.id, args.repo_dir)
 
 
+def confirm_number(store, tasks, number):
+    """Número sem arroba que também é a issue de outro card aberto não muda nada; `@n` é sempre o card."""
+    found = [task["data"] for task in store.list()]
+    roles = tasks.roles()
+    cards = [data for data in found if str(data.get("numero")) == number]
+    if len(cards) != 1 or roles.get(cards[0].get("coluna")) not in ("entrada", "pronto"):
+        return
+    others = [data for data in found if data["id"] != cards[0]["id"] and roles.get(data.get("coluna")) not in ("concluido", "arquivado")
+              and any(str(ref).rpartition("#")[2] == number for ref in data.get("issue") or [])]
+    if others:
+        raise ValueError("%s é o card @%s «%s» (id %s) e também a issue #%s do card @%s «%s» (id %s). "
+                         "Nada mudou; repita com start @%s (o card) ou start <id>"
+                         % (number, number, cards[0]["titulo"], cards[0]["id"], number, others[0].get("numero"),
+                            others[0]["titulo"], others[0]["id"], number))
+
+
 def run(args):
     if args.command == "model":
         return dict(issue=description_model(), pacote=description_model(package=True))
@@ -821,6 +837,8 @@ def run(args):
         return agent_command(args, store, cfg, tasks)
     if args.command == "frente":
         return front_command(args, store, cfg, tasks)
+    if args.command == "start" and args.id and args.id.isdigit():
+        confirm_number(store, tasks, args.id)
     for key in ("id", "sobre", "pai"):  # `@n` vira o id da tarefa antes de qualquer serviço
         if isinstance(getattr(args, key, None), str):
             setattr(args, key, store.resolve(getattr(args, key)))
@@ -843,7 +861,8 @@ def run(args):
         from tasks_runtime import memory_links
         if args.acao == "tarefas":
             return memory_links.origins(store).get(args.id, [])
-        return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
+        return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision,
+                                   origem="agente")
     if args.command == "show":
         result = tasks.show(args.id)
         if result["data"].get("documentos"):
@@ -1233,8 +1252,22 @@ def run(args):
     raise ValueError("Comando desconhecido: " + args.command)
 
 
+def parse(argv=None):
+    """Sobra no comando devolve o uso daquele comando e a forma certa do que sobrou."""
+    parser = build_parser()
+    args, extra = parser.parse_known_args(argv)
+    if extra:
+        commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+        command = commands.choices[args.command]
+        hint = ""
+        if args.command == "add" and not extra[0].startswith("-"):
+            hint = '. O título vai em --titulo: add --tipo %s --titulo "%s"' % (args.tipo, extra[0])
+        command.error("argumento não reconhecido: %s%s" % (" ".join(extra), hint))
+    return args
+
+
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    args = parse(argv)
     try:
         result = run(args)
     except (ValueError, KeyError) as exc:

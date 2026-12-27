@@ -143,14 +143,11 @@ class CaptureTest(unittest.TestCase):
         self.assertIn("Tarefa ativa sugerida: demanda-1001", text)
         self.assertIn("Perguntas abertas", text)
         self.assertRegex(text, r"Prazos: @\d+ Ajustar limite \[1001\]")
-        self.assertIn("pendentes (12)", text)
-        self.assertIn("task analyze", text)
+        self.assertNotIn("pendentes", text)  # 201 entregas e 2 análises: o aviso saiu (#991)
+        self.assertNotIn("task analyze", text)
         self.assertLessEqual(len(text), capture.SESSION_LIMIT)
-        self.assertIn(ids[0] + " ", text)
-        self.assertNotIn(ids[3] + " ", text)
-        self.assertIn("(+9 em task events --pending)", text)
-        events.analyze(self.root, "casa", ids[:3], "Movimentos conferidos")
-        self.assertEqual(capture.prompt(self.cfg, "s1", WHEN), "")  # já contadas no início; não voltam a cada mensagem
+        self.assertNotIn(ids[0], text)
+        self.assertEqual(len(events.pending(self.root)), 12)  # continuam no quadro e em `task events --pending`
 
     def test_without_active_task_asks_once(self):
         self.assertIn("Sem tarefa ativa", capture.session_start(self.cfg, "s1"))
@@ -283,30 +280,6 @@ class CaptureTest(unittest.TestCase):
         self.assertIn("atribuída(s) a tarefa-a", notice)
         self.assertEqual([(h["janela"], h["tarefa"]) for h in self.hours()],
                          [("14:00", "tarefa-a"), ("14:30", "tarefa-a"), ("15:00", "tarefa-b")])
-
-    def test_board_action_is_shown_once_per_session(self):
-        # #875: a ação do quadro aparecia em toda mensagem, em todos os chats, até a análise.
-        self.tasks.add("tarefa", "A")
-
-        def move():
-            return events.record(self.root, "casa", "quadro", "mover", tarefa="tarefa-a", de="backlog", para="testes")["id"]
-
-        first = move()
-        self.assertIn(first, capture.session_start(self.cfg, "s1"))
-        self.assertEqual(capture.prompt(self.cfg, "s1", WHEN, "seguir"), "")
-        second = move()
-        notice = capture.prompt(self.cfg, "s1", WHEN, "seguir")
-        self.assertIn("pendentes (1): " + second, notice)
-        self.assertNotIn(first, notice)
-        self.assertEqual(capture.prompt(self.cfg, "s1", WHEN, "seguir"), "")
-        other = capture.prompt(self.cfg, "s2", WHEN, "seguir")  # outro chat também recebe, uma vez
-        self.assertIn("pendentes (2)", other)
-        self.assertEqual(capture.prompt(self.cfg, "s2", WHEN, "seguir"), "")
-        self.assertIn("pendentes (2)", capture.session_start(self.cfg, "s1", "compact"))  # contexto novo mostra de novo
-        self.assertEqual(len(events.pending(self.root)), 2)  # mostrar não é analisar
-        for _ in range(3):
-            move()
-        self.assertIn("(+2 em task events --pending)", capture.session_start(self.cfg, "s3"))
 
     def test_pending_events_and_analysis_across_machines(self):
         self.tasks.add("tarefa", "A")

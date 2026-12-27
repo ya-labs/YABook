@@ -51,8 +51,9 @@ class RegistroTest(unittest.TestCase):
 
     def test_opening_has_time_to_deliver_the_rules_on_a_busy_machine(self):
         # O host cancela o hook que passa do limite e descarta o texto: a conversa inteira ficaria sem as regras.
-        for name in ("hooks.json", "claude.json", "codex.json"):
-            for group in registered(name).get("SessionStart", []):
+        for name in ("hooks/hooks.json", "hooks/claude.json", "hooks/codex.json", "plugins/separados/base/hooks/hooks.json",
+                     "plugins/yabook-memoria/hooks/hooks.json"):
+            for group in json.loads((ROOT / name).read_text(encoding="utf-8"))["hooks"].get("SessionStart", []):
                 self.assertGreaterEqual(group["hooks"][0]["timeout"], 60, name)
 
     def test_filter_keeps_every_tool_the_hook_acts_on(self):

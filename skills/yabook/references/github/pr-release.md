@@ -20,6 +20,8 @@ Em ajuste pontual autorizado sem issue, omita `Closes` e registre a exceção.
 
 ## Squash merge
 
+Não use em pacote nem quando o repositório define merge commit para a branch de destino.
+
 ```sh
 python3 <skill>/scripts/yabook_squash.py gh pr merge <n> --squash [--auto] [--simular]
 ```

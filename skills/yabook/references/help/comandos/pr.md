@@ -50,9 +50,11 @@ quê, como foi provado e o que não foi testado, o que o próximo agente precisa
 issue (`Closes #numero`). Contrato completo em
 [Conteúdo de issue e PR](../../artefatos/contratos.md#conteúdo-de-issue-e-pr).
 
-Integração: PR de issue individual usa squash, com título
-`Título do PR (#PR)` e o histórico de commits da branch no corpo; PR de
-issue package usa merge commit para preservar os commits documentados.
+Integração: PR de issue package usa sempre merge commit, para preservar os
+commits documentados; se o repositório não permitir ou definir outro método,
+informe antes de integrar. Nos demais, siga o método que o repositório define
+para a branch de destino. Sem definição, PR de issue individual usa squash, com título
+`Título do PR (#PR)` e o histórico de commits da branch no corpo.
 
 ## Relacionados
 
