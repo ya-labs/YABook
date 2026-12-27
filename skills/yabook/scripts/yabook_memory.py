@@ -28,9 +28,11 @@ BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "syn
                "vectors-import", "casos-aprovar", "casos-descartar", "gravacao"}
 
 
-# Consultam a base e, sem --root, usam a configurada. Os demais comandos continuam pedindo a pasta.
+# Consultam a base e, sem --root, usam a configurada. Fora elas e WRITES_CONFIGURED, os comandos pedem a pasta.
 BASE_READS = {"list", "show", "search", "retrieve", "index", "context", "recent", "pending", "review", "clean-check",
               "casos", "eval", "importancia", "usage", "contract-review", "map", "vectors-export"}
+# Gravam e, sem --root, usam a configurada: o destino é sempre ela e a pasta do projeto decide o escopo.
+WRITES_CONFIGURED = {"lembrar"}
 # Não leem uma base existente: criam uma, preparam a criação ou trabalham só com os arquivos indicados.
 NO_BASE = {"bootstrap", "inventory", "init-plan", "init-apply", "eval-compare",
            "migration-start", "migration-block", "migration-checkpoint", "migration-report"}
@@ -78,7 +80,7 @@ def _resolve_root(args):
     if args.root is not None and not args.root.strip():
         raise ValueError("--root está vazio: " + usage)
     if args.root is None:
-        if args.command not in BASE_READS or model or getattr(args, "save_before", False):
+        if args.command not in BASE_READS | WRITES_CONFIGURED or model or getattr(args, "save_before", False):
             raise ValueError("Este comando exige a pasta da base: " + usage)
         args.root = _configured_root()
         if args.root is None:
@@ -155,9 +157,26 @@ def _register_project(cfg, vault, name, folder):
     return dict(pasta=root, escopo=scope)
 
 
+def _remember(args):
+    """Resposta em texto curto, na saída comum: o agente lê e segue, sem JSON."""
+    from memory_runtime.lembrar import NOTHING, remember
+    args.config = str(_config_path())
+    try:
+        _resolve_root(args)
+        cfg = _config()
+        for name in ("learning", "projects"):
+            if not isinstance(cfg.get(name, {}), dict):
+                raise ValueError("Configuração inválida em %s: `%s` precisa ser um objeto JSON" % (args.config, name))
+        text, done = remember(Vault(args.root), args, 'python3 "%s" lembrar' % Path(__file__).resolve().as_posix())
+    except (ValueError, KeyError, OSError) as error:
+        text, done = "%s: %s" % (NOTHING, error), False
+    print(text)
+    sys.exit(0 if done else 1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", help="Base local da memória; as consultas usam a configurada quando falta")
+    parser.add_argument("--root", help="Base local da memória; as consultas e `lembrar` usam a configurada quando falta")
     sub = parser.add_subparsers(dest="command", required=True)
     bootstrap = sub.add_parser("bootstrap", help="Cria a base só neste PC, já com versões; não pede conta nem rede")
     bootstrap.add_argument("--owner", help="Apelido do dono da base, local por padrão; não precisa ser uma conta")
@@ -177,6 +196,11 @@ def main():
     learning.add_argument("--actor", required=True)
     learning.add_argument("--workspace", default=os.getcwd())
     learning.add_argument("--config", default=os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
+    from memory_runtime import lembrar
+    remember = sub.add_parser("lembrar", help="Grava ou completa uma memória, sem arquivo", allow_abbrev=False)
+    lembrar.add_arguments(remember)
+    remember.add_argument("--actor", help=argparse.SUPPRESS)
+    remember.add_argument("--workspace", default=os.getcwd(), help="pasta do projeto; padrão: a atual")
     triggers = sub.add_parser("learn-triggers", help="Acrescenta a frase da pessoa como gatilho de um registro")
     triggers.add_argument("--id", required=True)
     triggers.add_argument("--phrase", action="append", required=True)
@@ -313,7 +337,9 @@ def main():
     visual.add_argument("--serve", action="store_true")
     visual.add_argument("--port", type=int, default=8765)
     visual.add_argument("--scope", action="append", default=[])
-    args = parser.parse_args(_arguments(sys.argv[1:]))
+    args = parser.parse_args(_arguments(lembrar.command_arguments(sys.argv[1:])))
+    if args.command == "lembrar":
+        return _remember(args)
     _resolve_root(args)
     vault = Vault(args.root)
     failed = False  # o resultado sai inteiro, mas o comando não cumpriu o pedido

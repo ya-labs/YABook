@@ -1,5 +1,7 @@
 # Aprender
 
+Uma memória: `lembrar`, sem arquivo. Aqui, o lote para várias mudanças, relações e arquivamento.
+
 `learn --input <lote.json> --actor <agente> --workspace <raiz-do-projeto>` grava pela política
 local (`learning.mode` da configuração): `automatic` aplica o que passa nas regras; `manual` ou
 caso duvidoso vira proposta em `review`.

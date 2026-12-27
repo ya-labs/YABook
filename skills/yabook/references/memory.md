@@ -74,7 +74,8 @@ A base configurada pertence ao YABook, não à memória nativa do agente.
 
 ## Curadoria
 
-Antes de preparar uma escrita, procure somente conhecimento relacionado e avalie:
+Com `lembrar`, não consulte nem confira antes: ele já procura o parecido e recusa, mostrando id, revisão e
+texto atual. Em `learn` e `prepare`, procure antes somente conhecimento relacionado. Avalie:
 utilidade futura, evidência, novidade, conflito, escopo e situação. Escolha
 adicionar, atualizar, relacionar, arquivar, remover, manter ou rejeitar.
 Explique o veredito e quando o conhecimento será aplicado. Pedido de `add`,
@@ -93,16 +94,17 @@ A política é configuração local, separada do modo operacional `auto`.
 `do memory gravacao ligar|desligar|apagar <id>` executa `gravacao <ação>`; ao ligar, `--agente claude|codex`,
 `--modelo`, `--limite <tokens por dia>` e `--dias <n>`; ao apagar, `--motivo`. Só a pessoa liga.
 
-Após uma etapa relevante, faça curadoria compacta e envie um lote para
-`learn --input <json> --actor <agente> --workspace <raiz-projeto>`. O payload contém
-`assessment`, `changes` e `learning: {"source": "development|user_statement",
-"conflicts": []}`. A lista registra conflitos realmente encontrados;
-não declarar ausência sem consultar o conhecimento relacionado.
-Registro novo cujos título, gatilhos e palavras-chave repetem os de um registro
-vigente retorna `similar_found` sem gravar, com `similar` (ID e título de cada
-parecido). Mesmo assunto: refaça o lote com o ID existente e o conteúdo consolidado,
-somando gatilhos e evidências. Outro assunto, depois de ler o apontado: repita com
-`learning.distinct: ["<id>"]`, que fica no histórico do lote.
+Uma memória: `lembrar`, na pasta do projeto (opções em `lembrar --help`), em chamada separada: se o
+aplicativo bloquear a gravação, o trabalho segue e a permissão fica com a pessoa. Ele acha a base e
+o escopo, compara com os registros vigentes e responde o que fazer, com o texto do parecido.
+Trocar texto, título ou uso pede `--id` com a `--revisao` lida, que a própria resposta mostra. Em `manual`, o mesmo comando registra a
+proposta e a base não muda.
+
+Lote, relação, arquivamento, entidade ou experiência: `learn --input <json> --actor <agente>
+--workspace <raiz-projeto>`; exemplo e valores em `learn --help`. `learning.conflicts` lista os
+conflitos achados na comparação; não declare vazio sem consultar. `similar_found` não gravou:
+mesmo assunto, refaça com o ID existente e o conteúdo consolidado; outro assunto, depois de ler
+o apontado, repita com `learning.distinct: ["<id>"]`.
 
 O runtime aplica descobertas comprovadas no projeto configurado, complementos,
 relações e arquivamento/superação com evidência. Perfil e preferência exigem

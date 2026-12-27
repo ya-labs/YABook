@@ -31,9 +31,10 @@ condições e fontes atuais antes de agir.
 
 ## Aprender
 
-Ao fim de uma etapa relevante, grave o que muda o trabalho futuro e não se redescobre lendo o
-código: `learn --input <lote.json> --actor <agente> --workspace <raiz-do-projeto>`. Antes, busque
-o relacionado e consolide. Formato do lote e respostas: [aprender](references/aprender.md).
+Grave o que muda o trabalho futuro e não se redescobre lendo o código, na pasta do projeto e sem `--root`:
+`lembrar --titulo '' --texto '' --quando 'quando usar' --frase 'como perguntariam' --origem pessoa` (ou
+`arquivo:linha`), com 3 a 6 `--frase`, em chamada separada do trabalho. Ele compara com a base e diz o que falta. Lote, relação ou arquivamento:
+[aprender](references/aprender.md).
 
 Não grave cópia de documentação, hipótese passageira, segredo nem autorização de sessão.
 

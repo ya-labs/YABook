@@ -33,9 +33,10 @@ automático, a conversa recebe somente o aviso de atualização.
 
 A política local `learning.mode: automatic` permite consolidar um lote de
 aprendizados ao concluir uma etapa relevante, sem perguntas intermediárias.
-O agente consulta apenas conhecimento relacionado, verifica utilidade, novidade,
-evidência, escopo e conflitos e chama `learn`. Sem novidade útil, não grava nem
-emite aviso. Não repetir a investigação nem reler toda a memória para aprender.
+Para um fato ou regra, o agente usa `lembrar` direto, sem consultar antes: o comando
+procura registro parecido e, se achar, recusa e mostra qual atualizar. Para um lote,
+consulta só o conhecimento relacionado, verifica utilidade, novidade, evidência,
+escopo e conflitos e chama `learn`. Sem novidade útil, não grava nem emite aviso. Não repetir a investigação nem reler toda a memória para aprender.
 
 | Candidato | Destino no fluxo automático |
 | --- | --- |
@@ -772,6 +773,11 @@ python3 "$SCRIPT" recent --limit 10
 # Após autorizar a mudança de política uma vez:
 python3 "$SCRIPT" --root "$BASE" learning-policy --mode automatic
 ```
+
+Para uma memória só, `lembrar` dispensa o arquivo, a base e o escopo: `python3 "$SCRIPT" lembrar --titulo '…'
+--texto '…' --quando '…' --frase '…' --frase '…' --frase '…' --origem pessoa`, com 3 a 6 frases de quem perguntaria.
+Ele monta o lote, chama `learn` com as mesmas regras e diz onde gravou. Se já houver registro do assunto, não grava:
+mostra o texto dele e como completar ou gravar mesmo assim.
 
 `learn` retorna `memory_updated`, `unchanged`, `pending_review` ou `similar_found`
 e não despeja o snapshot na conversa. `learning.source` é `development` ou
