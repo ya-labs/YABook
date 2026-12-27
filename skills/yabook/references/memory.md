@@ -89,7 +89,7 @@ Configurações antigas sem `learning` continuam manuais. `do memory policy auto
 ou `do memory policy manual` autoriza `learning-policy --mode <modo>` uma vez.
 A política é configuração local, separada do modo operacional `auto`.
 
-`memory gravacao` mostra a gravação automática de conversas paradas (`gravacao ver`), desligada por padrão.
+`memory gravacao` mostra a gravação automática de conversas paradas (`gravacao ver`, com `--root`), desligada por padrão.
 `do memory gravacao ligar|desligar|apagar <id>` executa `gravacao <ação>`; ao ligar, `--agente claude|codex`,
 `--modelo`, `--limite <tokens por dia>` e `--dias <n>`; ao apagar, `--motivo`. Só a pessoa liga.
 
@@ -181,14 +181,14 @@ histórico da operação. Segredos e autorizações de sessão não são conheci
 
 ## Operações
 
-Execute `python3 scripts/yabook_memory.py --root <base> <serviço>` relativo à
+Execute `python3 scripts/yabook_memory.py <serviço>` relativo à
 skill instalada. `list`, `show <id ou título>` e `review` inspecionam a base; `prepare
 --input <json> --actor <agente>` prepara a avaliação e mudanças; `pending [id]`
 mostra a prévia; `discard <id>` descarta uma proposta sem alterar a base. `apply <id> --approval-hash <hash>` é o caminho manual, após aprovação
 do conteúdo exato. `learn` aplica pela política local após curadoria. Não trate
 o hash como prova independente de autorização:
 o agente deve obter `do memory` ou autorização aplicável na conversa atual.
-Comandos que gravam recusam `--root` diferente da `memory_root` configurada, e
+Gravar exige `--root` com a `memory_root` configurada, e
 `apply` recusa proposta inexistente ou alterada depois da prévia.
 
 O payload contém `assessment` (`verdict`, `reason`, `utility`, `application`,
