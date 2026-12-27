@@ -22,7 +22,8 @@ o diff final. Não apresente como entrega algo removido ou revertido nem copie
 uma lista de demandas da issue como prova de implementação. Se merge commit
 estiver indisponível no repositório, informe o impedimento antes de escolher alternativa; não faça squash silenciosamente.
 Sem issue (ajuste autorizado), omita `Closes`; para encerrar card, uma linha só com
-`Conclui o card N`, sem arroba.
+`Conclui o card N`, sem arroba; se N também for issue de outro card,
+`Conclui o card N: <título>`.
 
 Quando houver `pr brief` válido, use-o antes de reler issue, diff ou histórico.
 Revalide a fonte somente se commits, diff, objetivo ou escopo mudarem.

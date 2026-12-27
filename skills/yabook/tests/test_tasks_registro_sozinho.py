@@ -1,4 +1,5 @@
 """O que o Git já sabe entra no card sem passo do agente (#992). Os casos repetem PRs reais, com dados inventados."""
+import datetime
 import json
 import subprocess
 import unittest
@@ -120,9 +121,69 @@ class RegistroSozinhoTest(unittest.TestCase):
                    "- ```\nConclui o card 2\n```", "1. ~~~\n\nConclui o card 2", "<code>\n\nConclui o card 2\n</code>",
                    "```\n- ```\n\nConclui o card 2")
         for text in accepted:
-            self.assertEqual(issueflow._declared(text), {2}, text)
+            self.assertEqual(set(issueflow._declared(text)), {2}, text)
         for text in refused:
-            self.assertEqual(issueflow._declared(text), set(), text)
+            self.assertEqual(issueflow._declared(text), {}, text)
+
+    def doubtful(self, issue_repo="org/app", **fields):
+        """O card N e a issue N de outro card aberto, como no PR que escreveu o número da issue."""
+        named = self.tasks.add("tarefa", "Barrar a entrega")["id"]
+        number = self.data(named)["numero"]
+        other = self.tasks.add("issue", "Mostrar a situação", issue=["%s#%s" % (issue_repo, number)], **fields)["id"]
+        return named, other, number
+
+    def test_a_number_that_is_also_another_cards_issue_concludes_neither_by_the_line(self):
+        named, other, number = self.doubtful()
+        before = self.body(named), self.body(other)
+        result = self.merge("docs/a", body="Conclui o card %s" % number)
+        self.assertEqual((self.body(named), self.body(other)), before)
+        self.assertEqual(self.made(), [])
+        for text in ("Barrar a entrega", "Mostrar a situação", "Conclui o card %s: Barrar a entrega" % number):
+            self.assertIn(text, result["motivo"])
+
+    def test_the_doubtful_line_gives_way_to_the_cited_issue(self):
+        named, other, number = self.doubtful()
+        before = self.body(named)
+        self.merge("%s-situacao" % number, body="Conclui o card %s" % number)
+        self.assertEqual(self.body(named), before)
+        self.assertIn("Entrega parcial", self.body(other))
+        self.assertNotEqual(self.role(other), "concluido")
+
+    def test_the_exact_title_settles_the_doubt(self):
+        named, other, number = self.doubtful()
+        self.merge("docs/a", body="Conclui o card %s: Outro título" % number)
+        self.assertNotEqual(self.role(named), "concluido")
+        self.merge("docs/a", number=31, body="Conclui o card %s: Barrar a entrega." % number)
+        self.assertEqual(self.role(named), "concluido")
+        self.assertNotEqual(self.role(other), "concluido")
+
+    def test_the_same_issue_number_in_another_repository_is_no_doubt(self):
+        named, _, number = self.doubtful("org/outro")
+        self.tasks.add("issue", "Deste projeto", issue=["org/app#801"])
+        self.tasks.add("issue", "Também", issue=["org/app#802"])
+        self.merge("docs/a", body="Conclui o card %s" % number)
+        self.assertEqual(self.role(named), "concluido")
+
+    def test_the_card_branch_with_a_doubtful_number_writes_nothing_on_it(self):
+        named, other, number = self.doubtful()
+        before = self.body(named), self.body(other)
+        result = self.merge("card%s-situacao" % number)
+        self.assertEqual((self.body(named), self.body(other)), before)
+        self.assertEqual(self.made(), [])
+        for text in ("Barrar a entrega", "Mostrar a situação"):
+            self.assertIn(text, result["motivo"])
+        self.merge("card%s-situacao" % number, number=31, closing=[number])
+        self.assertEqual((self.role(other), self.body(named)), ("concluido", before[0]))
+
+    def test_the_other_card_concluded_in_the_last_week_still_counts(self):
+        named, other, number = self.doubtful(coluna="concluido")  # fechado minutos antes do merge
+        self.merge("docs/a", body="Conclui o card %s" % number)
+        self.assertNotEqual(self.role(named), "concluido")
+        old = (datetime.datetime.now().astimezone() - datetime.timedelta(days=8)).isoformat(timespec="seconds")
+        moved = dict(tarefa=other, acao="mover", para=self.data(other)["coluna"], ts=old)
+        with patch.object(issueflow.events, "read_all", return_value=[moved]):
+            self.merge("docs/a", number=31, body="Conclui o card %s" % number)
+        self.assertEqual(self.role(named), "concluido")
 
     def test_the_line_links_the_pr_to_the_card_on_any_branch(self):
         card = self.tasks.add("tarefa", "Sem issue")["id"]

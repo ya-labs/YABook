@@ -610,7 +610,7 @@ def _branch_first(refs, branch_ref):
     return sorted(refs, key=lambda ref: identity(ref) != identity(branch_ref or ""))
 
 
-_CARD_LINE = re.compile(r"(?:- )?Conclui o card [@#]?(\d+)\.?", re.I)
+_CARD_LINE = re.compile(r"(?:- )?Conclui o card [@#]?(\d+)(?:: (\S.*?))?\.?", re.I)
 _HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<(pre|code)\b.*?(?:</\1>|\Z)", re.S | re.I)
 _FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})")
 _BLOCK = re.compile(r"\s{0,3}#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s")  # título ou item de lista
@@ -618,10 +618,10 @@ _STABLE = ("main", "master", "dev")
 
 
 def _declared(body):
-    """Números das linhas inteiras `Conclui o card N`, fora de código e comentário.
+    """{número: títulos escritos, ou None} das linhas inteiras `Conclui o card N`, fora de código e comentário.
 
     Antes da linha: início, linha vazia, título, item de lista ou outra declaração; senão é o resto de uma frase."""
-    found, fence, opened = set(), None, True
+    found, fence, opened = {}, None, True
     for line in _HIDDEN.sub("§", (body or "").replace("\r\n", "\n")).split("\n"):
         if fence:
             if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
@@ -629,7 +629,7 @@ def _declared(body):
         elif mark := _FENCE.match(line):
             fence, opened = mark[1], False
         elif opened and (said := _CARD_LINE.fullmatch(line.rstrip())):
-            found.add(int(said[1]))
+            found.setdefault(int(said[1]), set()).add(said[2])
         else:
             opened = not line.strip() or bool(_BLOCK.match(line))
     return found
@@ -642,6 +642,51 @@ def _own(info):
         me = author and (_gh_json(["api", "user"]) or {}).get("login")
         info["mine"] = me.casefold() == author.casefold() if me else None
     return info["mine"]
+
+
+def _in_play(store, data, role):
+    """Aberto, ou concluído há no máximo 7 dias: o outro card pode ter fechado minutos antes deste PR. Arquivado, não."""
+    if role != "concluido":
+        return role != "arquivado"
+    moved = [event.get("ts", "") for event in events.read_all(store.root) if event.get("tarefa") == data["id"]
+             and event.get("acao") == "mover" and event.get("para") == data["coluna"]]
+    when = max(moved, default=data.get("atualizada"))  # nascido concluído não tem movimento
+    return not when or datetime.datetime.now().astimezone() - datetime.datetime.fromisoformat(when) <= datetime.timedelta(days=7)
+
+
+def _doubt(store, entries, repo, entry):
+    """Aviso quando o número do card também é a issue, neste repositório, de outro card em jogo; senão None."""
+    data, roles = entry["data"], {column["id"]: column["papel"] for column in store.columns()}
+    number, title = data.get("numero"), data.get("titulo", "")
+    issue = identity("%s#%s" % (repo, number))
+    other = next((item["data"] for item in entries if item is not entry
+                  and issue in map(identity, item["data"].get("issue", []))
+                  and _in_play(store, item["data"], roles.get(item["data"]["coluna"]))), None)
+    return other and ("%s é o card «%s» e também a issue #%s do card %s «%s»: o número não valeu. Para o primeiro, "
+                      "`Conclui o card %s: %s`; para o outro, `Conclui o card %s`"
+                      % (number, title, number, other.get("numero"), other.get("titulo"), number, title, other.get("numero")))
+
+
+def _lines(store, entries, repo, body):
+    """(ids dos cards que a linha `Conclui o card N` aponta, {número: dúvida}).
+
+    Número duvidoso só vale com o título exato."""
+    said = _declared(body)
+    found, doubts = set(), {}
+    for entry in entries:
+        data = entry["data"]
+        number, title = data.get("numero"), data.get("titulo", "")
+        written = said.get(number)
+        if written is None:
+            continue
+        if title.rstrip(".") in {text.rstrip(".") for text in written if text}:
+            found.add(data["id"])
+        elif None in written:
+            if doubt := _doubt(store, entries, repo, entry):
+                doubts[number] = doubt
+            else:
+                found.add(data["id"])
+    return found, doubts
 
 
 def _project_of(store, task, entries):
@@ -659,10 +704,11 @@ def _cards_of_pr(store, cwd, info, refs):
     Número de card é do quadro de quem escreveu: linha e branch `card<N>-` não valem no PR de outra pessoa.
     Ordem: card com este PR registrado; card da linha `Conclui o card N`; branch `card<N>-`; issue citada, confirmada."""
     entries = [entry for entry in store.list() if entry["data"].get("tipo") != "pergunta"]
+    repo = repo_of(cwd)
+    info["ditos"], info["duvidas"] = _lines(store, entries, repo, info.get("body"))
     marked = [entry for entry in entries if "PR aberto: %s." % info["url"] in entry["body"]]
     if marked:
         return marked, []
-    repo = repo_of(cwd)
 
     def numbered(number, declared):
         """O card do número, no repositório do projeto dele; declarado no PR, vale também sem projeto conhecido."""
@@ -672,12 +718,16 @@ def _cards_of_pr(store, cwd, info, refs):
         project = _project_of(store, named[0], entries)
         return named if (not project and declared) or (repo and identity(repo) in project) else []
 
-    said = [entry for number in sorted(_declared(info.get("body"))) for entry in numbered(number, True)]
+    said = sorted((entry for number in _declared(info.get("body")) for entry in numbered(number, True)
+                   if entry["data"]["id"] in info["ditos"]), key=lambda entry: entry["data"]["numero"])
     if said and _own(info) is not False:
         return said, []
     if match := _CARD_BRANCH.match(info.get("headRefName") or ""):
         if (named := numbered(int(match[1]), False)) and _own(info) is not False:
-            return named, []
+            doubt = named[0]["data"]["id"] not in info["ditos"] and _doubt(store, entries, repo, named[0])
+            if not doubt:
+                return named, []
+            info["duvidas"][int(match[1])] = doubt
     found, alone, cache = [], [], {}
     for ref in refs:
         linked = [entry for entry in entries
@@ -713,7 +763,10 @@ def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, s
     cards, alone = _cards_of_pr(store, cwd, info, refs)
     if cards is None:
         return dict(id=None, motivo="Sem resposta do GitHub sobre a issue; rode de novo")
+    doubts = ". ".join(info["duvidas"].values())
     if not cards:
+        if doubts:
+            return dict(id=None, motivo=doubts)
         if any(not _issue_info(ref, {}).get("pr") for ref in alone if ref not in info["closed"]):
             return dict(id=None, motivo="Issue sem card e que o PR não encerra")
         return _card_from_pr(store, cfg, cwd, info, pr)
@@ -733,7 +786,8 @@ def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, s
     if failure:
         raise failure
     others = [results[card["data"]["id"]] for card in cards[1:]] + [dict(id=None, ref=ref) for ref in alone]
-    return dict(results[main], outras=others) if others else results[main]
+    result = dict(results[main], outras=others) if others else results[main]
+    return dict(result, duvida=doubts) if doubts else result
 
 
 def _apply_pr(store, cfg, task, info, pr, registro, coverage, main):
@@ -747,7 +801,7 @@ def _apply_pr(store, cfg, task, info, pr, registro, coverage, main):
     if reason:
         return dict(kept, motivo=reason)
     closes = set(map(identity, data.get("issue", []))) & set(map(identity, info["closed"]))
-    said = data.get("numero") in _declared(info.get("body")) and _own(info) is True
+    said = data["id"] in info["ditos"] and _own(info) is True
     if info["stable"] and (closes or said):
         return _advance_task(store, cfg, task, "integrado", registro, pr, relatorio=info["report"], coverage=coverage,
                              automatic=True)
