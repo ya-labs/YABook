@@ -1,7 +1,13 @@
 # Iniciar a base
 
-A base é um repositório Git privado no GitHub da pessoa (`YABook-memory-<login>`), clonado em
-`memory_root`. Exige `git` e `gh` autenticado.
+## Só neste PC
+
+`--root <pasta nova> bootstrap --configurar` cria a base com histórico de versões, sem conta, `gh` nem rede.
+Para enviar depois: repositório privado vazio, `git remote add origin <endereço>` na base e `publish`.
+Para gravar conhecimento de um projeto, na pasta dele: `bootstrap --projeto Org/Projeto`.
+
+O resto desta página trata da base num repositório privado do GitHub da pessoa
+(`YABook-memory-<login>`), clonado em `memory_root`. Exige `git` e `gh` autenticado.
 
 ## Base que já existe em outra máquina
 

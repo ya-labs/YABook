@@ -323,6 +323,22 @@ class PcsTest(unittest.TestCase):
         self.assertEqual(self.round(self.home), ["Memória: atualizada"])
         self.assertIn("records/R2.json", git(self.base / "remoto/memoria.git", "ls-tree", "-r", "--name-only", "main"))
 
+    def test_memory_only_on_this_computer_is_not_a_problem(self):
+        self.use("memoria")
+        git(self.home / "memoria", "remote", "remove", "origin")
+        self.learn(self.home, "R1")
+        self.assertEqual(self.round(self.home), [])
+
+    def test_batches_accumulated_without_network_are_all_ours(self):
+        self.use("memoria")
+        vault, away = Vault(self.home / "memoria"), (self.base / "remoto").rename(self.base / "fora")
+        for identifier in ("R1", "R2", "R3"):  # três commits à espera do mesmo envio
+            self.learn(self.home, identifier)
+            self.assertEqual(publish(vault)["status"], "pending_push")
+        away.rename(self.base / "remoto")
+        self.assertEqual(self.round(self.home), ["Memória: atualizada"])
+        self.assertEqual(self.head(self.home, "memoria"), git(self.base / "remoto/memoria.git", "rev-parse", "main"))
+
     def test_docs_with_a_secret_are_not_sent(self):
         self.use("docs")
         folder = self.home / "docs"

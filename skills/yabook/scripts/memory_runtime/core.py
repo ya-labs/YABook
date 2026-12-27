@@ -20,6 +20,9 @@ from .padroes import ID, SECRET
 COLLECTIONS = ("records", "entities", "groups", "episodes")
 SCHEMA_VERSION = 2
 RECORD_KINDS = ("profile", "preference", "procedure", "knowledge")
+WRITE_WAIT = 75  # segundos de espera por outra gravação; o terminal do agente corta o comando em 120
+BUSY = "Outra gravação da memória está em andamento. Nada foi alterado: repita o comando."
+INTERRUPTED = "Transação interrompida: uma gravação parou no meio. Rode `recover` para concluí-la e repita o comando."
 STATES = ("hypothesis", "confirmed", "superseded", "archived")
 # Leituras da base por raiz, válidas enquanto a assinatura dos arquivos não mudar.
 _SNAPSHOTS = {}
@@ -311,6 +314,7 @@ class Vault:
         self.local = self.root / ".yabook-local"
         self._mutex = threading.RLock()
         self._lock_depth = 0
+        self._writing = False
 
     def path(self, collection, identifier):
         if collection not in COLLECTIONS or not isinstance(identifier, str) or not ID.fullmatch(identifier):
@@ -325,19 +329,28 @@ class Vault:
             raise ValueError("Proprietário inválido")
         if (self.root / "memory.json").exists():
             metadata = read_json(self.root / "memory.json")
-            if metadata["owner"] != owner or metadata["schema_version"] not in (1, SCHEMA_VERSION):
-                raise ValueError("Base existente pertence a outro proprietário/formato")
+            if metadata["owner"] != owner:
+                raise ValueError("Esta base é de outro dono: repita com --owner %s, ou informe outra pasta em --root" % metadata["owner"])
+            if metadata["schema_version"] not in (1, SCHEMA_VERSION):
+                raise ValueError("Esta base está no formato %s, que esta versão não lê: atualize o YABook" % metadata["schema_version"])
+            self._complete()
             return metadata
-        if self.root.exists() and any(self.root.iterdir()):
-            raise ValueError("Destino não vazio; não sobrescrever uma base desconhecida")
+        # Sobra de um início interrompido antes do memory.json é nossa; qualquer outra coisa, não.
+        if self.root.exists() and any(p.name != ".yabook-local" and not p.name.startswith(".writing-") for p in self.root.iterdir()):
+            raise ValueError("Destino não vazio: a pasta já tem arquivos ou Git e não é uma base. Informe em --root uma pasta nova ou vazia")
         self.root.mkdir(parents=True, exist_ok=True)
         metadata = {"schema_version": SCHEMA_VERSION, "vault_id": str(uuid.uuid4()), "owner": owner,
                     "created_at": now()}
         write_json(self.root / "memory.json", metadata)
+        self._complete()
+        return metadata
+
+    def _complete(self):
+        """Pastas e .gitignore que faltarem, também quando o início anterior parou no meio."""
         for collection in COLLECTIONS + ("history",):
             (self.root / collection).mkdir(exist_ok=True)
-        (self.root / ".gitignore").write_text(".yabook-local/\n__pycache__/\n", encoding="utf-8")
-        return metadata
+        if not (self.root / ".gitignore").exists():
+            (self.root / ".gitignore").write_text(".yabook-local/\n__pycache__/\n", encoding="utf-8")
 
     @contextlib.contextmanager
     def lock(self):
@@ -352,6 +365,36 @@ class Vault:
                     yield
                 finally:
                     self._lock_depth -= 1
+
+    @contextlib.contextmanager
+    def writing(self, timeout=WRITE_WAIT):
+        """Uma gravação por vez, da conferência ao commit; quem só lê não espera por ela. Vem sempre antes de `lock`."""
+        with self._mutex:
+            if self._writing:
+                yield
+                return
+            try:
+                self.local.mkdir(parents=True, exist_ok=True)
+                stream = (self.local / "escrita.lock").open("a", encoding="utf-8")
+            except OSError as error:
+                if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+                    raise
+                stream = None  # sandbox somente leitura: a gravação falha adiante e vai para a fila
+            if stream is None:
+                yield
+                return
+            with stream:
+                held = file_lock(stream, timeout=timeout)
+                try:
+                    held.__enter__()
+                except BlockingIOError:
+                    raise ValueError(BUSY) from None
+                self._writing = True
+                try:
+                    yield
+                finally:
+                    self._writing = False
+                    held.__exit__(None, None, None)
 
     def snapshot(self, read_only=False):
         if read_only:
@@ -370,16 +413,16 @@ class Vault:
                 if lock.exists():
                     return self.snapshot(read_only=True)
                 if (self.local / "transaction.json").exists():
-                    raise ValueError("Transação interrompida; recuperar antes de consultar")
+                    raise ValueError(INTERRUPTED)
                 return data
             with stream, file_lock(stream, shared=True):
                 if (self.local / "transaction.json").exists():
-                    raise ValueError("Transação interrompida; recuperar antes de consultar")
+                    raise ValueError(INTERRUPTED)
                 return self._snapshot()
         try:
             with self.lock():
                 if (self.local / "transaction.json").exists():
-                    raise ValueError("Transação interrompida; recuperar antes de consultar")
+                    raise ValueError(INTERRUPTED)
                 return self._snapshot()
         except OSError as error:
             # Sandbox de agente monta a base como somente leitura: consulta sem trava.
@@ -387,7 +430,7 @@ class Vault:
             if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM) or self._lock_depth:
                 raise
             if (self.local / "transaction.json").exists():
-                raise ValueError("Transação interrompida; recuperar antes de consultar")
+                raise ValueError(INTERRUPTED)
             return self._snapshot()
 
     def _stamp(self):
@@ -416,12 +459,19 @@ class Vault:
         cached = _SNAPSHOTS.get(str(self.root))
         if stamp is not None and cached and cached[0] == stamp:
             return pickle.loads(cached[1])  # cópia própria, bem mais rápida que `copy.deepcopy`
-        data = self._read_snapshot()
+        previous = (cached[0], pickle.loads(cached[1])) if stamp is not None and cached else None
+        data = self._read_snapshot(previous, stamp)
         if stamp is not None:
             _SNAPSHOTS[str(self.root)] = (stamp, pickle.dumps(data, pickle.HIGHEST_PROTOCOL))
         return data
 
-    def _read_snapshot(self):
+    def _read_snapshot(self, cached=None, stamp=None):
+        """cached: (assinatura, dados) da leitura anterior; só o arquivo que mudou é lido de novo."""
+        same = {c: {} for c in COLLECTIONS}
+        if cached:
+            for (collection, _, old), (_, _, new) in zip(cached[0][1:], stamp[1:]):
+                known = set(old or ()) & set(new or ())
+                same[collection] = {name[:-5]: cached[1][collection].get(name[:-5]) for name, *_ in known}
         metadata = read_json(self.root / "memory.json")
         if metadata.get("schema_version") not in (1, SCHEMA_VERSION):
             raise ValueError("Formato de memória não suportado")
@@ -432,7 +482,11 @@ class Vault:
             paths = sorted((self.root / collection).glob("*.json"))
             if any(path.is_symlink() for path in paths):
                 raise ValueError("Symlink em armazenamento canônico")
-            for path, entry in zip(paths, read_many(paths, read_json)):
+            entries = {path.stem: same[collection].get(path.stem) for path in paths}
+            changed = [path for path in paths if not entries[path.stem]]
+            entries.update(zip((path.stem for path in changed), read_many(changed, read_json)))
+            for path in paths:
+                entry = entries[path.stem]
                 if entry.get("id") != path.stem:
                     raise ValueError("ID e arquivo divergentes")
                 data[collection][path.stem] = entry
@@ -523,7 +577,7 @@ class Vault:
     def apply(self, identifier, approval_hash):
         with self.lock():
             if (self.local / "transaction.json").exists():
-                raise ValueError("Transação interrompida; execute recover antes de continuar")
+                raise ValueError(INTERRUPTED)
             proposal = self.proposal(identifier)
             if approval_hash != proposal["approval_hash"]:
                 raise ValueError("Aprovação não corresponde ao conteúdo apresentado")
@@ -540,6 +594,10 @@ class Vault:
         if read_json(metadata_path) != proposal["result"]["metadata"]:
             write_json(metadata_path, proposal["result"]["metadata"])
             paths.append("memory.json")
+        try:
+            current = self._snapshot()  # uma leitura da base, em vez de conferir o caminho e abrir cada arquivo
+        except (OSError, ValueError):
+            current = {c: {} for c in COLLECTIONS}  # recuperação sobre base ilegível: confere um a um
         for collection in COLLECTIONS:
             expected = proposal["result"][collection]
             for path in (self.root / collection).glob("*.json"):
@@ -547,6 +605,8 @@ class Vault:
                     path.unlink()
                     paths.append(path.relative_to(self.root).as_posix())
             for identifier, value in expected.items():
+                if current[collection].get(identifier) == value:
+                    continue
                 path = self.path(collection, identifier)
                 if not path.exists() or read_json(path) != value:
                     write_json(path, value)
@@ -574,8 +634,8 @@ class Vault:
         if "previous_metadata" in proposal:
             paths.append("memory.json")
         if (self.root / ".git").exists():
-            from .gitstore import publication_intent, git
-            if git(self.root, "rev-parse", "--verify", "HEAD", check=False).returncode:
+            from .gitstore import has_commit, publication_intent
+            if not has_commit(self.root):
                 paths += ["memory.json", ".gitignore"]
             automatic = proposal["assessment"].get("learning", {}).get("execution") == "automatic"
             publication_intent(self, paths, "docs: aplica memória " + proposal["id"], automatic)
@@ -587,6 +647,11 @@ class Vault:
 
     def recover(self):
         with self.lock():
+            if not (self.local / "transaction.json").exists():
+                return dict(status="unchanged", mensagem="Nada a recuperar: nenhuma gravação ficou pela metade.")
+            for folder in (self.root, *(self.root / name for name in (*COLLECTIONS, "history", "views", "views/topics"))):
+                for partial in folder.glob(".writing-*"):  # sobra de quem parou; sob a trava ninguém mais escreve
+                    partial.unlink()
             proposal = read_json(self.local / "transaction.json")
             value = dict(proposal)
             expected = value.pop("approval_hash")

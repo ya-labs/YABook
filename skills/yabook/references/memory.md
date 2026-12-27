@@ -64,7 +64,7 @@ pelo Claude. Compatibilidade com planos antigos não dispensa esse contrato nas
 novas migrações. Migração não configura colaboradores nem altera memória nativa.
 
 Em base Git configurada, `apply` inclui commit dos paths aprovados e push.
-Falha remota retorna `pending_push`; `publish` repete a publicação do commit
+Falha remota retorna `pending_push` e o motivo; `publish` repete a publicação do commit
 existente. Worktree sujo bloqueia nova escrita para preservar trabalho alheio.
 `do memory publish|recover|sync` autoriza a operação e o Git que ela exigir na
 base; `do memory source add` aprova a política da fonte, não um registro.
@@ -136,7 +136,10 @@ cite a tecnologia e a versão no título e em `keywords` para outros projetos o 
 `learning.edit_commands` lista comandos de shell que contam como edição (ex.: script de encoding).
 Validação estrutural não confirma fatos; a responsabilidade semântica é do agente.
 
-Um lote gera uma transação e, em base Git, um commit/push pelos paths validados.
+Um lote gera uma transação e, em base Git, um commit; o envio sai em segundo plano (`scheduled`).
+`falha` é o motivo da tentativa anterior. **`conflict` e `refused` não se resolvem sozinhos e nada mais é enviado**:
+avise a pessoa e siga o `aviso`. `local_only`: só neste PC; se `situacao` disser que a base deixou de ser enviada, avise.
+Projeto não cadastrado: a resposta traz o comando em `proximo`.
 Não publicar a cada ferramenta/mensagem. `memory_updated` permite somente um aviso
 curto: `Memória atualizada: <assunto/arquivo>`. Sem novidade, não emitir aviso.
 Em `pending_review`, mantenha a proposta consultável sem perguntas intermediárias;

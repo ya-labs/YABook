@@ -164,7 +164,7 @@ class AssemblyTest(unittest.TestCase):
             module.stop({"stop_hook_active": True}, cfg, self.project)
         self.assertEqual(schedule.call_count, 1)
         with patch("memory_runtime.publish_worker.schedule", return_value="failed"):
-            self.assertIn("Envio da memória pendente (failed)", module.start({}, cfg, self.project))
+            self.assertIn("Envio da memória parado (failed)", module.start({}, cfg, self.project))
 
 
 class MapLinksTest(unittest.TestCase):
