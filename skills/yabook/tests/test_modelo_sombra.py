@@ -60,8 +60,12 @@ class ModeloSombraTest(unittest.TestCase):
         self.assertIsNone(sombra.linha(abrir, {"proposal_id": "p1"}))
         fresh = sombra.linha(abrir, {"initiation": "user_asked", "context": "fresh", "model": "opus", "effort": "low"})
         self.assertEqual((fresh["forma"], fresh["modelo"], fresh["esforco"]), ("sessao", "opus", "low"))
-        for extra in ({"context": "fork"}, {"context": "fresh", "target": "cloud"}):
-            item = sombra.linha(abrir, dict(extra, initiation="user_asked", model="opus", effort="high"))
+        sem_context = sombra.linha(abrir, {"initiation": "user_asked", "model": "claude-sonnet-5-6", "effort": "low",
+                                           "prompt": "tipo_tarefa: leitura"})
+        self.assertEqual((sem_context["modelo"], sem_context["esforco"], sem_context["comparacao"]), ("sonnet", "low", "igual"))
+        for extra in ({"context": "fork"}, {"context": "fresh", "target": "cloud"}, {"preset": "staging"}):
+            item = sombra.linha(abrir, dict(extra, initiation="user_asked", effort="high",
+                                            **({} if "preset" in extra else {"model": "opus"})))
             self.assertEqual((item["modelo"], item["esforco"]), ("herdado", "herdado"), extra)
 
     def test_hook_grava_sem_responder_nada(self):

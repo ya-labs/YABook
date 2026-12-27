@@ -75,10 +75,12 @@ def tipo_da_tarefa(tool_input):
 
 
 def usados(forma, tool_input):
-    """Modelo e esforço com que o agente roda. Sessão em fork ou na nuvem ignora os dois: ficam herdados."""
+    """Modelo e esforço com que o agente roda. Sessão em fork ou na nuvem ignora os dois, e o `preset` traz os seus
+    sem dizer quais: ficam herdados. Sem `context`, a sessão é fresh."""
     if tool_input.get("subagent_type") == "fork":
         return "fork", HERDADO
-    if forma == "sessao" and (tool_input.get("context") != "fresh" or tool_input.get("target") == "cloud"):
+    if forma == "sessao" and (tool_input.get("context", "fresh") != "fresh" or tool_input.get("target") == "cloud"
+                              or (tool_input.get("preset") and not tool_input.get("model"))):
         return HERDADO, HERDADO
     return familia(tool_input.get("model")), str(tool_input.get("effort") or HERDADO).lower()
 
@@ -159,15 +161,15 @@ def hook(stream):
 
 
 def main(argv=None):
-    import argparse  # só no comando: o hook não precisa dele
+    argv = sys.argv[1:] if argv is None else argv
+    if argv == ["--hook"]:  # antes do argparse: o hook roda a cada abertura de agente
+        return hook(sys.stdin.buffer)
+    import argparse
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dias", type=int, default=7)
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--hook", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if args.hook:
-        return hook(sys.stdin.buffer)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from stdio_utf8 import utf8_stdio
     utf8_stdio()
