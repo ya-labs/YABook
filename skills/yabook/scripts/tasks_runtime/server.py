@@ -93,8 +93,8 @@ class Board:
         return data
 
     def warm(self):
-        """Ao ligar, prepara o guardado de cada tela, uma leitura por vez."""
-        for name in SCREENS:
+        """Ao ligar, relê uma por vez as telas que já foram abertas. Nas outras, nada é carregado: o servidor fica leve."""
+        for name in filter(self.screens.stored, SCREENS):
             try:
                 self.screen(name)
             except Exception as error:  # a tela pede de novo e mostra o erro

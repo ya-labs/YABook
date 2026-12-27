@@ -51,6 +51,10 @@ class ScreenCache:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
+    def stored(self, name):
+        """Se já há leitura guardada desta tela."""
+        return self._path(name).exists()
+
     def drop(self, name):
         """A pessoa gravou algo: a próxima leitura é nova."""
         with self._lock:
