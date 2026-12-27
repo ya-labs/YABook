@@ -2986,18 +2986,13 @@ function frontPlans(plans) {
   });
 }
 
-// Tela Mapa (#922): um cartão por frente, com o que ela espera da pessoa e o que faz. Só o que as outras telas já leem.
-function mapFronts(estado, decisions, team = []) {
+// Tela Mapa (#922): um cartão por frente, com o que ela espera da pessoa e o que faz. A espera e o trabalho são os da tela Agentes.
+function mapFronts(estado, found = [], team = []) {
   const plans = boardPlans(estado);
   return (estado.mapa || []).map((front) => {
     const own = plans.filter((plan) => plan.nome === front.nome), items = own.flatMap((plan) => plan.itens);
     const open = items.filter((item) => !item.feito), doing = open.filter((item) => item.tarefa.papel === "ativo");
-    const asked = decisions.filter((entry) => ["chat", "card"].includes(entry.origem) && !entry.marca && entry.espera !== "interrompido"
-      && (entry.origem !== "chat" || entry.espera === "permissao" || entry.texto.includes("?"))  // chat só com pergunta clara
-      && (entry.frente?.nome === front.nome || items.some((item) => item.id === entry.tarefa)));
-    const waits = [...asked.map((entry) => ({ text: entry.resumo || entry.texto, key: entry.chave })),
-      ...open.filter((item) => item.espera && !asked.some((entry) => entry.tarefa === item.id))
-        .map(({ tarefa }) => ({ text: (tarefa.numero ? `@${tarefa.numero} ` : "") + tarefa.titulo, task: tarefa.id }))];
+    const waits = found.filter((item) => item.frente === front.nome && clearWait(item));
     // sem card em andamento, vale o que a tela Agentes mostra de quem está trabalhando
     const crew = team.find((item) => item.frente === front.nome);
     const work = !doing.length && crew && [crew.agente, ...crew.desenvolvedores].some((person) => person?.turno) ? teamDoing(crew) || "" : "";
@@ -3009,15 +3004,10 @@ function mapFronts(estado, decisions, team = []) {
 }
 
 function mapWait([first, ...rest]) {
-  const open = () => {
-    if (first.task) return openTask(first.task);
-    (app.decisoesTexto = app.decisoesTexto || new Set()).add(first.key);
-    location.hash = "perguntas";
-  };
-  return h("div", { class: "mapa-espera" }, h("h4", {}, "Espera você"), h("p", { title: first.text }, first.text),
-    h("div", {}, h("button", { type: "button", class: "botao pequeno", "data-focus": "mapa-espera:" + (first.key || first.task), onclick: open },
-      first.task ? "Abrir o card" : "Ver a decisão"),
-      rest.length ? h("small", {}, `e mais ${rest.length}`) : null));
+  const text = first.pergunta || first.texto, more = rest.length + (first.mais || 0);
+  return h("div", { class: "mapa-espera" }, h("h4", {}, "Espera você"), h("p", { title: text }, text),
+    first.link || more ? h("div", {}, first.link ? h("a", { class: "botao pequeno primario", "data-focus": "mapa-espera:" + first.chave, href: first.link }, "Abrir o chat") : null,
+      more ? h("small", {}, `e mais ${more}`) : null) : null);
 }
 
 function mapCard({ front, plans, waits, work, doing, next, done }) {
@@ -3027,32 +3017,43 @@ function mapCard({ front, plans, waits, work, doing, next, done }) {
     front.para_que ? h("p", { class: "mapa-para" }, front.para_que) : null,
     waits.length ? mapWait(waits) : null,
     work ? h("div", { class: "mapa-agora" }, h("h4", {}, "Agora"), h("p", {}, work)) : part("Agora", doing, "mapa-agora"),
-    plans.length ? h("ul", { class: "mapa-planos" }, plans.map((plan) => h("li", {},
+    plans.length ? h("div", { class: "mapa-planos" }, h("h4", {}, "Planos"), h("ul", {}, plans.map((plan) => h("li", {},
       h("button", { type: "button", class: "plano-item", "data-focus": "mapa-plano:" + plan.id, onclick: () => openPlans(plan.id) },
-        h("strong", {}, plan.titulo || plan.rotulo), h("small", {}, planStatus(plan)))))) : null,
+        h("strong", {}, plan.titulo || plan.rotulo), h("small", {}, planStatus(plan))))))) : null,
     part("Em seguida", next, "mapa-seguir"),
     done.length ? h("details", { "data-plano": "mapa-" + front.id }, h("summary", {}, "Pronto"), h("ol", {}, done.map(planRow))) : null);
 }
 
-// Só os cartões da tela Agentes, sem as leituras pesadas dela.
+// Da tela Agentes, só os cartões e o que espera a pessoa; as conversas e as entregas não são pedidas.
 function mapTeam() {
-  if (!SNAPSHOT && !(Date.now() - app.mapaEquipe?.em < 15000)) {
-    app.mapaEquipe = { ...app.mapaEquipe, em: Date.now() };
-    chatRequest("/api/tela-agentes").then((data) => {
-      app.mapaEquipe.dados = data;
-      if (currentView() === "mapa") render();
-    }, () => {});
+  const team = app.mapaEquipe = app.mapaEquipe || {};
+  if (!SNAPSHOT && !(Date.now() - team.em < 15000)) {
+    team.em = Date.now();
+    mapRead("/api/tela-agentes", (data) => { team.dados = data; });
+    mapRead("/api/tela-agentes/esperas", (data) => { team.esperas = data.esperas; });
   }
-  return (app.mapaEquipe?.dados || app.equipe?.dados)?.coordenadores || [];
+  return { crew: (team.dados || app.equipe?.dados)?.coordenadores || [], waits: team.esperas || app.equipe?.esperas || [] };
+}
+
+async function mapRead(path, keep) {
+  let data;
+  try {
+    data = await chatRequest(path);
+  } catch { return; }  // a releitura periódica tenta de novo
+  keep(data);
+  if (currentView() === "mapa") render();
+  retryLater("mapa:" + path, data.atualizando || data.falhou, () => { if (currentView() === "mapa") mapRead(path, keep); });
 }
 
 function renderMap(estado) {
-  // as Decisões e os agentes chegam por trás: a tela não espera por eles
-  if (!app.decisoes) loadDecisions()?.then(() => { if (currentView() === "mapa") render(); });
-  const entries = mapFronts(estado, app.decisoes?.itens || [], mapTeam());
+  // os agentes chegam por trás: a tela não espera por eles
+  const { crew, waits } = mapTeam();
+  const entries = mapFronts(estado, waits, crew);
   if (!entries.length) return emptyState("Nenhuma frente neste computador", "Quando uma frente for cadastrada, ela aparece aqui.");
   const grid = (list) => h("ul", { class: "mapa-grade" }, list.map(mapCard));
   const stopped = entries.filter((entry) => entry.rank === 3);
+  clearTimeout(app.mapaTimer);  // a pergunta respondida some em até um minuto
+  app.mapaTimer = setTimeout(() => { if (currentView() === "mapa" && !document.hidden) render(); }, 45000);
   return h("div", { class: "mapa" }, grid(entries.filter((entry) => entry.rank < 3)),
     stopped.length ? h("section", { class: "mapa-paradas", "aria-label": "Paradas" }, h("h2", {}, "Paradas"), grid(stopped)) : null);
 }
@@ -3563,11 +3564,12 @@ function openTalk(talk) {
 const TEAM_TALKS = 6;
 const TEAM_MESSAGES = 10;
 
+// Só pergunta clara (termina em "?") ou pedido de permissão põe alguém à espera da pessoa, coordenador também.
+// Chat que a pessoa parou não é pergunta. O que sobra segue na lista, parado.
+const clearWait = (item) => !item.parou && (item.permissao || (item.pergunta || item.texto).includes("?"));
+
 function teamPage(data, found, usage, reading) {
-  // Só pergunta clara (termina em "?") ou pedido de permissão põe alguém em "Precisam de você", coordenador também.
-  // Chat que a pessoa parou não é pergunta. O que sobra segue na lista, parado.
-  const clear = (item) => !item.parou && (item.permissao || (item.pergunta || item.texto).includes("?"));
-  const waits = found.filter(clear), halted = found.filter((item) => !clear(item));
+  const waits = found.filter(clearWait), halted = found.filter((item) => !clearWait(item));
   const of = (test) => waits.filter(test);
   const text = (app.busca || "").trim().toLowerCase();
   const matches = (...values) => !text || values.join(" ").toLowerCase().includes(text);
@@ -6312,7 +6314,7 @@ function listen() {
   if (SNAPSHOT) { connection("", "Cópia estática: dados do momento da exportação"); return; }
   if (!window.EventSource) { connection("offline", "Atualização automática indisponível neste navegador"); return; }
   const source = new EventSource("/api/stream");
-  const refreshDecisions = () => loadDecisions().then(() => { if (["perguntas", "mapa"].includes(currentView())) render(); });
+  const refreshDecisions = () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); });
   Promise.resolve(app.refreshing).then(() => currentView() === "agentes" && app.equipe?.tudo).then(refreshDecisions);
   source.addEventListener("pronto", () => { connection("vivo", "Atualização automática ativa"); });
   source.addEventListener("sync", (event) => {

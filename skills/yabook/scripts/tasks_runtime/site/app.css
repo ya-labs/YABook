@@ -2290,7 +2290,8 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .mapa-espera > p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13.5px; }
 .mapa-espera > div { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .mapa-espera small { color: var(--texto-2); font-size: 12px; }
-.mapa-planos { display: grid; gap: 2px; }
+.mapa-espera a.botao { text-decoration: none; }
+.mapa-planos ul { display: grid; gap: 2px; }
 .mapa button.frente-card, .mapa button.plano-item { border: 0; background: transparent; color: var(--texto); font: inherit; text-align: left; cursor: pointer; }
 .mapa button.frente-card { display: flex; gap: 8px; width: calc(100% + 12px); margin: 0 -6px; padding: 5px 6px; border-radius: 7px; font-size: 13px; line-height: 1.4; }
 .mapa button.plano-item { display: flex; justify-content: space-between; gap: 12px; width: calc(100% + 12px); margin: 0 -6px; padding: 5px 6px; border-radius: 7px; font-size: 13px; }

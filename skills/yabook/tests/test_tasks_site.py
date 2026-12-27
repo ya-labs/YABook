@@ -812,18 +812,18 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             const estado = { tarefas: [task("a", "ativo"), task("b", "todo"), task("c", "todo"), task("d", "todo"), task("e", "todo"),
                 task("f", "concluido", "2026-01-01"), task("g", "concluido", "2026-02-01")],
               mapa: [{ nome: "+Parada", id: "p" }, { nome: "+Roda", id: "r" }, { nome: "+Um", id: "um" }],
-              frentes: [{ nome: "+Um", id: "um", cards: ["f", "a", "b", "c", "d", "e", "g"].map((id) => ({ id, espera: id === "b" || id === "c" })) }] };
+              frentes: [{ nome: "+Um", id: "um", cards: ["f", "a", "b", "c", "d", "e", "g"].map((id) => ({ id })) }] };
             const crew = [{ frente: "+Roda", agente: { turno: true, card: { numero: 7, titulo: "Guia" } }, desenvolvedores: [], fila: [] },
               { frente: "+Parada", agente: { card: { numero: 8, titulo: "Velho" } }, desenvolvedores: [], fila: [] }];
-            const map = mapFronts(estado, [{ origem: "card", tarefa: "c", chave: "x", texto: "Ok" }, { origem: "chat", espera: "interrompido", frente: { nome: "+Um" } },
-              { origem: "chat", chave: "y", texto: "Sigo?", frente: { nome: "+Um" } },
-              { origem: "chat", chave: "z", texto: "Segue parado.", frente: { nome: "+Um" } }], crew);
+            const map = mapFronts(estado, [{ frente: "+Um", parou: true, pergunta: "Parei?", chave: "w" },
+              { frente: "+Um", pergunta: "Sigo?", chave: "y" }, { frente: "+Um", texto: "Posso rodar", permissao: true, chave: "x" },
+              { frente: "+Um", texto: "Segue parado.", chave: "z" }], crew);
             const ids = (list) => list.map((item) => item.id);
             ({ names: map.map((entry) => entry.front.nome), ranks: map.map((entry) => entry.rank), work: map.map((entry) => entry.work),
-               waits: map[0].waits.map((item) => item.key || item.task), doing: ids(map[0].doing), next: ids(map[0].next), done: ids(map[0].done) })
+               waits: map[0].waits.map((item) => item.chave), doing: ids(map[0].doing), next: ids(map[0].next), done: ids(map[0].done) })
         """, [])
         self.assertEqual(found, {"names": ["+Um", "+Roda", "+Parada"], "ranks": [0, 1, 3], "work": ["", "@7 Guia", ""],
-                                 "waits": ["x", "y", "b"], "doing": ["a"], "next": ["b", "c", "d"], "done": ["g", "f"]})
+                                 "waits": ["y", "x"], "doing": ["a"], "next": ["b", "c", "d"], "done": ["g", "f"]})
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),
