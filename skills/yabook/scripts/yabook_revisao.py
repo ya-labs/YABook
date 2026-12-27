@@ -1,8 +1,8 @@
 """Desfecho de cada apontamento da revisão de PR e a nota do Revisor (#1049).
 
 Quem grava é o coordenador, quando decide o conserto. O log guarda só os campos, nunca o texto do código ou do
-apontamento. Grave achado depois do merge tem o desfecho `passou`. Reanotar um PR e item com outro desfecho exige
-`--substituir`; a última anotação vale, e a janela de dias se aplica depois disso.
+apontamento. Grave achado depois do merge tem o desfecho `passou`. Reanotar um PR e item com outro desfecho ou outra
+gravidade exige `--substituir`; a última anotação vale, e a janela de dias se aplica depois disso.
 
 Uso: python yabook_revisao.py [--arquivo X] anotar --pr N --item K --gravidade grave|menor|estilo
                                      --desfecho confirmado|falso|sem-prova|passou [--prova teste|conserto|depois]
@@ -45,6 +45,8 @@ def validar(pr, item, gravidade, desfecho, prova=None, sha=None):
         raise ValueError("passou só vale para grave")
     if prova and desfecho in ("falso", "sem-prova"):
         raise ValueError("falso e sem-prova não aceitam --prova")
+    if prova == "depois" and desfecho != "passou":
+        raise ValueError("--prova depois só vale com o desfecho passou")
     if sha and not SHA.fullmatch(sha):
         raise ValueError("--sha aceita só hexadecimal de 7 a 40 caracteres")
 
@@ -52,8 +54,9 @@ def validar(pr, item, gravidade, desfecho, prova=None, sha=None):
 def anotar(path, pr, item, gravidade, desfecho, prova=None, sha=None, substituir=False, agora=None):
     validar(pr, item, gravidade, desfecho, prova, sha)
     anterior = next((linha for linha in ler(path, None) if linha["pr"] == pr and linha["item"] == item), None)
-    if anterior and anterior.get("desfecho") != desfecho and not substituir:
-        raise ValueError("PR #%d item %d já anotado como %s; use --substituir" % (pr, item, anterior.get("desfecho")))
+    if anterior and (anterior["desfecho"], anterior["gravidade"]) != (desfecho, gravidade) and not substituir:
+        raise ValueError("PR #%d item %d já anotado como %s %s; use --substituir"
+                         % (pr, item, anterior["gravidade"], anterior["desfecho"]))
     linha = {"data": (agora or datetime.now(timezone.utc)).isoformat(timespec="seconds"), "pr": pr, "item": item,
              "gravidade": gravidade, "desfecho": desfecho}
     linha.update({key: value for key, value in (("prova", prova), ("sha", sha)) if value})
@@ -150,7 +153,7 @@ def main(argv=None):
     a.add_argument("--desfecho", choices=DESFECHOS, required=True)
     a.add_argument("--prova", choices=PROVAS)
     a.add_argument("--sha")
-    a.add_argument("--substituir", action="store_true", help="troca o desfecho de um PR e item já anotado")
+    a.add_argument("--substituir", action="store_true", help="troca o desfecho ou a gravidade de um PR e item já anotado")
     n = sub.add_parser("nota")
     janela = n.add_mutually_exclusive_group()
     janela.add_argument("--dias", type=dias_validos, default=30)

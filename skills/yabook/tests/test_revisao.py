@@ -111,6 +111,24 @@ class RevisaoTest(unittest.TestCase):
         self.cli("anotar", "--pr", "5", "--item", "1", "--gravidade", "grave", "--desfecho", "falso", "--substituir")
         self.assertEqual([linha["desfecho"] for linha in revisao.ler(self.log)], ["falso"])
 
+    def test_reanotar_com_outra_gravidade_exige_substituir(self):
+        self.anotar(4, 1, "menor", "confirmado")
+        with self.assertRaises(ValueError):
+            self.anotar(4, 1, "grave", "confirmado")
+        self.assertEqual(len(self.log.read_text(encoding="utf-8").splitlines()), 1)
+        self.anotar(4, 1, "grave", "confirmado", substituir=True)
+        self.assertEqual([linha["gravidade"] for linha in revisao.ler(self.log)], ["grave"])
+
+    def test_prova_depois_so_com_passou(self):
+        for gravidade, desfecho in (("grave", "confirmado"), ("menor", "confirmado"), ("estilo", "confirmado")):
+            with self.subTest(desfecho=desfecho, gravidade=gravidade), self.assertRaises(ValueError):
+                revisao.validar(1, 1, gravidade, desfecho, "depois")
+        with self.assertRaises(SystemExit):
+            self.cli("anotar", "--pr", "1", "--item", "1", "--gravidade", "grave", "--desfecho", "confirmado",
+                     "--prova", "depois")
+        self.assertFalse(self.log.exists())
+        revisao.validar(1, 1, "grave", "passou", "depois")
+
     def test_substituicao_antes_da_janela(self):
         self.anotar(6, 1, "grave", "confirmado", dias_atras=1)
         self.anotar(6, 1, "grave", "falso", dias_atras=0, substituir=True)
