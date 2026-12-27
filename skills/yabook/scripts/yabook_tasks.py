@@ -1137,7 +1137,8 @@ def run(args):
             from tasks_runtime import agents, decisions
             if not args.id:
                 return dict(decisoes=[{key: item.get(key) for key in ("chave", "resumo", "nome", "numero", "marca")}
-                                      for item in decisions.overview(store, cfg)["decisoes"] if item["origem"] in ("chat", "card")])
+                                      for item in decisions.overview(store, cfg, entregas=False)["decisoes"]
+                                      if item["origem"] in ("chat", "card")])
             origin = agents.caller(store) or {}
             current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
             who = agents.reference(current) if current else origin.get("conversa") or "linha de comando"

@@ -32,7 +32,7 @@ MARKS = ("depois", "resolvida")
 TAIL = 4 * 1024 * 1024
 FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*(?:Você decide|Espera você)\s*:?\s*\*\*\s*:?\s*", re.M | re.I)
 NEXT_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}:\s*\*\*|^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}\*\*\s*:|^#{1,4} ", re.M)
-NOTHING = re.compile(r"^(?:(?:nada|nenhuma decisão|sem decisão)\b|(?:nenhuma|ninguém|—)\s*(?:[.;:,(—]|$))", re.I)
+NOTHING = re.compile(r"^(?:nada|nenhum|nenhuma|ninguém|não|-|—)\s*\.?\s*$", re.I)  # só o campo inteiro é vazio
 ADVICE = re.compile(r"\brecomend|\bsugiro\b|\bminha sugestão\b", re.I)
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 STAGE = re.compile(r"^([^·\n]{2,30}) · (?:aguardando você|em andamento)$", re.I)  # próximo passo que só diz a fase do chamado
@@ -427,15 +427,19 @@ def _ready(app, since, index, root, pending, wait):
         if MERGED.search(body):
             bodies.append(body)
     records = {key: record for key, record in app.items() if record.get("pasta") and record["ativo"] / 1000 >= since.timestamp()}
-    items = unpublished.overview((record["pasta"] for record in records.values()), wait=wait, memory=root / "local" / "entregues.json")
+
+    def left_out(item):  # protótipo e rascunho não são entrega para aprovar; a integrada o card já diz
+        return bool(any(DRAFT.intersection(re.split(r"[-/]", branch)) for branch in item["nomes"])
+                    or _integrated(min(item["nomes"], key=len), item["em"], bodies))
+
+    items = unpublished.overview((record["pasta"] for record in records.values()), wait=wait,
+                                 memory=root / "local" / "entregues.json", skip=left_out)
     if items is None:
         pending.append(True)  # o Git ainda está conferindo
     for item in items or ():
-        name = min(item["nomes"], key=len)
-        if any(DRAFT.intersection(re.split(r"[-/]", branch)) for branch in item["nomes"]):
-            continue  # protótipo e rascunho não são entrega para aprovar
-        if _integrated(name, item["em"], bodies):
+        if left_out(item):  # o que o card registrou depois da leitura guardada
             continue
+        name = min(item["nomes"], key=len)
         mine = [(record["ativo"], key) for key, record in records.items() if name in record["branches"] and not record["fora"]]
         # Quem gravou o commit; sem achar, o último chat que o aplicativo ligou à branch.
         chat = authors.chat(app, (item["assunto"], " commit"), item["em"]) or (max(mine)[1] if mine else None)
@@ -448,7 +452,7 @@ def _ready(app, since, index, root, pending, wait):
                    chat=dict(agente="claude", conversa=chat) if chat else None, link=_link(record))
 
 
-def overview(store, cfg, now=None, wait=True):
+def overview(store, cfg, now=None, wait=True, entregas=True):
     from chat_title import plain_title
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.list())
@@ -457,7 +461,8 @@ def overview(store, cfg, now=None, wait=True):
     people, cards = fronts.identities(store) if fronts else ({}, {})
     chats = list(_chats(store, index, since, app, owners))
     pending = []
-    ready, known = list(_ready(app, since, index, store.root, pending, wait)), _marks(store)
+    ready = list(_ready(app, since, index, store.root, pending, wait)) if entregas else []  # sem elas, o Git não é lido
+    known = _marks(store)
     for item in [*chats, *_cards(index, app), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], item.get("repositorio"), re.sub(r"\W+", " ", item["texto"]).lower()
         conversation = (item["chat"] or {}).get("conversa")
