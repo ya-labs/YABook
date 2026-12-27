@@ -41,10 +41,8 @@ memória:
   (agente ou pedido), exibidos no destino, concluídos, mediana de horas até a
   conclusão e concluídos em até 2 dias da primeira exibição; em `agente`, os
   `agente:$n` entregues no chat, mediana de horas até a entrega e os sem entrega
-  há mais de 7 dias. `achados`: registrados, triados por resultado e mediana de
-  horas até a triagem, pela máquina do agente; só contagens. O painel soma as
-  aberturas da ficha do agente e as triagens feitas pelo quadro (`agente_ficha`,
-  `agente_triar_quadro`), para comparar com as feitas pela CLI. `visao_agentes`:
+  há mais de 7 dias. O painel conta as aberturas
+  da ficha do agente (`agente_ficha`). `visao_agentes`:
   aberturas da visão Agentes por recorte (`agente_lista`). O painel também conta
   o uso da tela Conversas: aberturas, respostas lidas e usos do botão Abrir
   (`conversas_tela`, `conversas_lida`, `conversas_abrir`), sem texto nem id.
@@ -75,12 +73,19 @@ minutos: da criação ao início (Em andamento), do início ao PR aberto (coluna
 validação), do PR ao merge (Concluído) e o ciclo inteiro, com mediana e p90.
 Trecho de fase pulada fica fora da amostra.
 
-A tela Análises tem as abas Métricas, Revisões e Testes. Revisões mostra a última
+A tela Decisões reúne o "Você decide" e a pergunta final dos chats desta máquina, os
+cards com `aguardando` Você e as perguntas da fila. A recomendação é lida da frase
+`Recomendo …` junto da pergunta. Dá para deixar uma decisão para depois; a
+escolha vale nesta máquina. Trabalhos locais, em seção própria, são as branches prontas
+que nenhum remoto tem. Com o quadro ligado, cada decisão nova dá um aviso do sistema, uma vez só;
+`tasks.avisar_decisoes: false` desliga o aviso e mantém o número no menu.
+
+A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
 `plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
 lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.
-Testes roda os fluxos do hook (`tests/fluxos/rodar.py`) do clone do YABook e mostra
-falha, histórico e números por versão; `tasks.testes` indica a pasta quando o clone
-não está entre os projetos configurados.
+A tela Testes mostra os duelos entre jeitos de trabalhar, ao vivo e só para leitura: pares
+prontos, a frente do chat que começou cada um, entregas aprovadas, gasto e resultado. Lê `~/.local/share/yabook/duelo`, ou a
+pasta em `tasks.duelos`. `titulo` e `pergunta` no `duelo.json` trocam o texto padrão.
 
 A aderência ao fluxo conta os PRs integrados no período nos repositórios das
 issues dos cards: fluxo completo quando o PR fecha issue com Size e card, sai de

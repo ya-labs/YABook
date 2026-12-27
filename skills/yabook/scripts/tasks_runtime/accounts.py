@@ -741,6 +741,7 @@ $x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(1)
 $t=$x.GetElementsByTagName('text')
 [void]$t.Item(0).AppendChild($x.CreateTextNode($env:YABOOK_TITULO))
 [void]$t.Item(1).AppendChild($x.CreateTextNode($env:YABOOK_TEXTO))
+if($env:YABOOK_LINK){ $x.DocumentElement.SetAttribute('activationType','protocol'); $x.DocumentElement.SetAttribute('launch',$env:YABOOK_LINK) }
 $id='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))
 """
@@ -751,8 +752,8 @@ def can_notify():
     return os.name == "nt" or (sys.platform != "darwin" and bool(shutil.which("notify-send")))
 
 
-def notify(text, title="Limite do Claude"):
-    """Notificação do sistema; False quando não há como mostrar, e o texto volta para a conversa."""
+def notify(text, title="Limite do Claude", link=""):
+    """Notificação do sistema, que abre `link` no clique (só no Windows); False quando não há como mostrar, e o texto volta para a conversa."""
     import base64
     from background import launch
     if not can_notify():
@@ -761,7 +762,7 @@ def notify(text, title="Limite do Claude"):
         if os.name == "nt":
             script = base64.b64encode(_TOAST.encode("utf-16-le")).decode()
             launch(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", script],
-                   env=dict(os.environ, YABOOK_TITULO=title, YABOOK_TEXTO=text))
+                   env=dict(os.environ, YABOOK_TITULO=title, YABOOK_TEXTO=text, YABOOK_LINK=link))
             return True
         return not subprocess.run(["notify-send", "--app-name=YABook", "--", title, text], timeout=3,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode

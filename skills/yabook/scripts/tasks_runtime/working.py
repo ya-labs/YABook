@@ -19,7 +19,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from chat_title import chat_titles
+from chat_title import chat_titles, plain_title
 
 from . import accounts, rounds, work_queue
 
@@ -166,7 +166,7 @@ def chats(store, machine, now):
         title = "@%s %s" % (data["numero"], data["titulo"]) if data.get("numero") else data.get("titulo")
         if not title:
             names = chat_titles(turn.get("transcricao")) if turn.get("agente") == "claude" else {}
-            title = names.get("custom") or names.get("ai")
+            title = plain_title(names.get("custom") or names.get("ai"))
         found.append(dict(titulo=title or "Conversa sem tarefa", etapa=None, minutos=_minutes(turn["desde"], now), sinal_min=None,
                           conversa=turn.get("conversa"), origem=turn.get("agente") or "conversa"))
     return found
