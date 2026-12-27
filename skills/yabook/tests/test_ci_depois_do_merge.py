@@ -163,6 +163,46 @@ class ChangedTestsTest(unittest.TestCase):
         tests, extras, unknown, _, _ = self.plan(changed)
         self.assertEqual((tests, extras, unknown), ([], [mudanca.SCREENS], []))
 
+    def test_history_changes_the_order_and_never_the_choice(self):
+        tests = [T + "test_%s.py" % name for name in "abcde"]
+        solto, outro = S + "solto.py", S + "yabook_hub.py"
+        order = lambda *files: mudanca.likely_first(tests, files, self.root)
+        self.assertEqual(order(solto, tests[4]), [tests[4], *tests[:4]])  # sem Git, só o alterado passa à frente
+        git = lambda *args: subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Teste")
+        git("config", "user.email", "teste@yabook.invalid")
+
+        def deliver(*names):
+            self.count = getattr(self, "count", 0) + 1
+            self.write({name: "# %d" % self.count for name in names})
+            git("add", *names)
+            git("commit", "-qm", "x")
+
+        wide = [S + "x%d.py" % number for number in range(mudanca.WIDE)]
+        deliver(outro, tests[0]), deliver(solto, tests[2]), deliver(solto, tests[2], tests[3])
+        for _ in range(4):
+            deliver(solto, tests[1], *wide)  # entrega enorme não conta
+        self.assertEqual(order(solto), [tests[2], tests[3], tests[0], tests[1], tests[4]])
+        self.assertEqual(order(solto, tests[4])[0], tests[4])
+        git("checkout", "-qb", "ramo"), deliver(outro, tests[4]), deliver(outro, tests[4])
+        git("checkout", "-q", "main"), git("merge", "-q", "--no-ff", "-m", "junta", "ramo")
+        self.assertEqual(set(order(outro)[:2]), {tests[0], tests[4]})  # o merge commit conta como uma entrega
+        self.assertEqual(sorted(order(solto, outro)), tests)
+        accent = S + "ação.py"
+        deliver(accent, tests[3])
+        self.assertEqual(order(accent)[0], tests[3])
+
+    def test_a_strange_name_in_the_history_does_not_stop_the_tests(self):
+        strange, real = b"\x01\n\nsolto\xe7.py\n", subprocess.run
+
+        def run(command, **options):
+            """O Git de verdade não grava esse nome no Windows; aqui, um programa o imprime."""
+            return real([sys.executable, "-c", "import sys; sys.stdout.buffer.write(%r)" % strange], **options)
+
+        with patch.object(mudanca.subprocess, "run", side_effect=run):
+            self.assertEqual(mudanca.likely_first(["b", "a"], ["x"], self.root), ["a", "b"])
+
     def test_changed_files_include_commits_worktree_new_and_removed(self):
         git = lambda *args: subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
         git("init", "-q", "-b", "main")
