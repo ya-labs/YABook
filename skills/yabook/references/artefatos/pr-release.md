@@ -21,7 +21,8 @@ contra a base, incluindo os dois autores em trabalho compartilhado, e confira
 o diff final. Não apresente como entrega algo removido ou revertido nem copie
 uma lista de demandas da issue como prova de implementação. Se merge commit
 estiver indisponível no repositório, informe o impedimento antes de escolher alternativa; não faça squash silenciosamente.
-No ajuste pontual autorizado sem issue, omita `Closes` e registre a exceção.
+Sem issue (ajuste autorizado), omita `Closes`; para encerrar card, escreva
+`Conclui o card N`, sem arroba.
 
 Quando houver `pr brief` válido, use-o antes de reler issue, diff ou histórico.
 Revalide a fonte somente se commits, diff, objetivo ou escopo mudarem.

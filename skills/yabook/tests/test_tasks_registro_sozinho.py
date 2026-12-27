@@ -1,4 +1,4 @@
-"""O que o Git já sabe entra no card sem passo do agente (#992)."""
+"""O que o Git já sabe entra no card sem passo do agente (#992). Os casos repetem PRs reais, com dados inventados."""
 import json
 import subprocess
 import unittest
@@ -7,40 +7,48 @@ from unittest.mock import patch
 import test_tasks_issueflow as base
 from tasks_runtime import issueflow
 
+REAL = subprocess.run
 
-class RegistroSozinhoTest(base.IssueFlowTest):
-    def merge(self, head, number=30, closing=(), base_branch="dev", state="OPEN", pulls=(), url_kind=None):
-        pr = dict(state="MERGED", headRefName=head, baseRefName=base_branch, number=number, title="Entrega do PR",
-                  url="https://github.com/org/app/pull/%s" % number, body="## Resumo rápido\n\nFaz a entrega.")
 
-        def view(args, **kwargs):
+class RegistroSozinhoTest(unittest.TestCase):
+    setUp = base.IssueFlowTest.setUp
+    tearDown = base.IssueFlowTest.tearDown
+
+    def merge(self, head, number=30, closing=(), body="## Resumo rápido\n\nFaz a entrega.", pulls=(), offline=False,
+              me="eu", title="Entrega do PR", url=None):
+        pr = dict(state="MERGED", headRefName=head, baseRefName="dev", number=number, title=title, body=body,
+                  url=url or "https://github.com/org/app/pull/%s" % number, author=dict(login="eu"))
+
+        def run(args, **kwargs):
+            if args[0] != "gh":
+                return REAL(args, **kwargs)
             if args[1:3] == ["issue", "view"]:
+                if offline:
+                    return subprocess.CompletedProcess(args, 1, "", "rede")
                 kind = "pull" if int(args[3]) in pulls else "issues"
-                info = dict(state="MERGED" if kind == "pull" else state, title="x", id="I%s" % args[3],
-                            url="https://github.com/org/app/%s/%s" % (kind, args[3]))
+                info = dict(title="x", id="I%s" % args[3], url="https://github.com/org/app/%s/%s" % (kind, args[3]))
                 return subprocess.CompletedProcess(args, 0, json.dumps(info), "")
+            if args[1] == "api":
+                return subprocess.CompletedProcess(args, 0, json.dumps(dict(login=me)), "")
             return subprocess.CompletedProcess(args, 0, json.dumps(pr), "")
 
-        def git_or_gh(args, **kwargs):
-            return view(args, **kwargs) if args[0] == "gh" else real(args, **kwargs)
-        real = subprocess.run
-        with patch.object(issueflow.subprocess, "run", side_effect=git_or_gh), \
+        with patch.object(issueflow.subprocess, "run", side_effect=run), \
                 patch.object(issueflow, "repo_of", return_value="org/app"), \
                 patch.object(issueflow, "_closing_refs", return_value=(["org/app#%s" % n for n in closing], True)):
             return issueflow.conclude_pr(self.store, self.cfg, self.repo, number)
 
-    def card(self, identifier):
-        return self.store.get(identifier)
+    def data(self, identifier):
+        return self.store.get(identifier)["data"]
+
+    def body(self, identifier):
+        return self.store.get(identifier)["body"]
 
     def role(self, identifier):
         roles = {column["id"]: column["papel"] for column in self.store.columns()}
-        return roles[self.card(identifier)["data"]["coluna"]]
+        return roles[self.data(identifier)["coluna"]]
 
-    def questions(self):
-        return [item["data"] for item in self.store.list() if item["data"]["tipo"] == "pergunta"]
-
-    def number(self, identifier):
-        return self.card(identifier)["data"]["numero"]
+    def made(self):
+        return [item for item in self.store.list() if item["data"]["titulo"] == "Entrega do PR"]
 
     def test_the_number_of_a_pr_is_not_an_issue(self):  # casos @997 e @952
         before = len(self.store.list())
@@ -56,42 +64,78 @@ class RegistroSozinhoTest(base.IssueFlowTest):
                                        tool_input=dict(command="git switch -c 995-aviso"), tool_response=dict(stdout="")))
         self.assertNotIn("995", json.dumps(reply or {}))
 
-    def test_a_merged_pr_without_card_gets_one_with_its_title_and_summary(self):  # casos 986, 987 e 991
-        self.merge("docs/nomes", number=31)
-        made = [item for item in self.store.list() if item["data"]["titulo"] == "Entrega do PR"]
-        self.assertEqual(len(made), 1)
-        self.assertEqual(self.role(made[0]["data"]["id"]), "concluido")
-        self.assertIn("Faz a entrega.", made[0]["data"]["descricao"])
-        self.merge("docs/nomes", number=31)
-        self.assertEqual(len([i for i in self.store.list() if i["data"]["titulo"] == "Entrega do PR"]), 1)
+    def test_981_the_recorded_url_wins_and_98_is_not_986(self):
+        first = self.tasks.add("tarefa", "Um")["id"]
+        second = self.tasks.add("tarefa", "Dois")["id"]
+        self.tasks.edit(first, append="PR aberto: https://github.com/org/app/pull/986.")
+        self.tasks.edit(second, append="PR aberto: https://github.com/org/app/pull/98.")
+        self.merge("docs/a", number=98)
+        self.assertIn("PR #98", self.body(second))
+        self.assertNotIn("Entrega parcial", self.body(first))
 
-    def test_the_card_branch_is_an_explicit_link(self):  # caso @1000
-        card = self.tasks.add("tarefa", "Dizer o que falta")["id"]
-        self.merge("card%s-dizer" % self.number(card), number=32)
+    def test_1010_a_branch_number_is_the_issue_and_never_the_card(self):
+        other = self.tasks.add("tarefa", "Outro assunto")["id"]
+        number = self.data(other)["numero"]
+        mine = self.tasks.add("issue", "A issue", issue=["org/app#%s" % number])["id"]
+        self.merge("%s-parte" % number)
+        self.assertIn("Entrega parcial: PR #30", self.body(mine))
+        self.assertNotIn("PR #30", self.body(other))
+
+    def test_985_a_concluded_card_of_the_issue_does_not_change_nor_pass_to_the_number(self):
+        other = self.tasks.add("tarefa", "Outro assunto")["id"]
+        number = self.data(other)["numero"]
+        old = self.tasks.add("issue", "Antiga", issue=["org/app#%s" % number], coluna="concluido")["id"]
+        before = self.body(old), self.body(other)
+        self.merge("%s-integrar" % number)
+        self.assertEqual((self.body(old), self.body(other)), before)
+        self.assertEqual(self.made(), [])
+
+    def test_without_an_answer_about_the_issue_nothing_happens(self):
+        card = self.tasks.add("issue", "A issue", issue=["org/app#77"])["id"]
+        before = self.body(card)
+        self.assertIn("rode de novo", self.merge("77-parte", offline=True)["motivo"])
+        self.assertEqual(self.body(card), before)
+
+    def test_1011_the_card_branch_concludes_only_when_the_pr_says_so(self):
+        card = self.tasks.add("tarefa", "Dizer o que falta", proximo_passo="Fazer a parte 2", aguardando="Ana")["id"]
+        number = self.data(card)["numero"]
+        for pr in (31, 31):  # repetido não duplica
+            self.merge("card%s-dizer" % number, number=pr)
+        self.assertEqual(self.body(card).count("Entrega parcial: PR #31"), 1)
+        self.assertEqual((self.data(card)["proximo_passo"], self.data(card)["aguardando"]), ("Fazer a parte 2", "Ana"))
+        self.merge("card%s-resto" % number, number=32, body="Conclui o card %s" % number)
         self.assertEqual(self.role(card), "concluido")
 
-    def test_a_number_that_is_only_the_card_asks_instead_of_concluding(self):  # caso @445 (981 e 985)
-        card = self.tasks.add("tarefa", "Testes")["id"]
-        number = self.number(card)
-        old = self.tasks.add("issue", "Antiga", issue=["org/app#%s" % number], coluna="concluido")["id"]
-        for pr in (33, 34):
-            self.merge("%s-integrar" % number, number=pr, state="CLOSED")
-        self.assertNotIn("#33", self.card(old)["body"])
-        self.assertIn("Entrega parcial: PR #34", self.card(card)["body"])
-        self.assertNotEqual(self.role(card), "concluido")
-        self.assertEqual([q["sobre"] for q in self.questions()], [card])
-
-    def test_a_partial_delivery_asks_what_is_left_only_once(self):
+    def test_a_partial_delivery_writes_the_next_step_and_asks_nothing(self):
         card = self.tasks.add("issue", "Grande", issue=["org/app#77"])["id"]
         self.merge("77-parte", number=35)
-        self.merge("77-outra", number=36)
-        self.assertNotEqual(self.role(card), "concluido")
-        self.assertEqual([q["sobre"] for q in self.questions()], [card])
+        self.assertEqual(self.data(card)["proximo_passo"], "Dizer o que ainda falta depois do PR #35")
+        self.assertEqual([item for item in self.store.list() if item["data"]["tipo"] == "pergunta"], [])
+        self.merge("77-fim", number=36, closing=[77])
+        self.assertEqual(self.role(card), "concluido")
 
+    def test_the_card_of_another_person_does_not_change(self):
+        card = self.tasks.add("issue", "Dela", issue=["org/app#77"], responsavel="Ana")["id"]
+        before = self.body(card)
+        self.merge("77-x", closing=[77])
+        self.assertEqual(self.body(card), before)
 
-for name in [n for n in dir(base.IssueFlowTest) if n.startswith("test_") and n not in RegistroSozinhoTest.__dict__]:
-    setattr(RegistroSozinhoTest, name, None)  # os da classe base já rodam no arquivo deles
-del name
+    def test_986_and_991_a_pr_without_card_gets_one_already_concluded(self):
+        self.merge("983-comandos", number=986, closing=[983])
+        made = self.made()
+        self.assertEqual([item["data"]["issue"] for item in made], [["org/app#983"]])
+        self.assertEqual(self.role(made[0]["data"]["id"]), "concluido")
+        self.assertIn("Faz a entrega.", made[0]["data"]["descricao"])
+        self.merge("983-comandos", number=986, closing=[983])
+        self.merge("docs/nomes", number=991)  # mesmo título de um card que já existe
+        self.assertEqual(len(self.made()), 1)
+
+    def test_in_doubt_no_card_is_created_and_a_secret_stays_out(self):
+        self.merge("docs/a", me="outra-pessoa")
+        self.assertEqual(self.made(), [])
+        self.merge("docs/a", body="## Resumo\n\nsenha=Abc12345!xyz")
+        self.assertNotIn("Abc12345", json.dumps(self.made()[0]["data"], ensure_ascii=False))
+
 
 if __name__ == "__main__":
     unittest.main()
