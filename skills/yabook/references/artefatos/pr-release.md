@@ -44,6 +44,7 @@ atualizar, validar ou integrar, carregue `github/pr-release.md`,
 Em `do pr`, valide título, corpo, vínculo com a issue e o mínimo do corpo antes de
 criar ou atualizar o Pull Request.
 
+O método de merge é o que o repositório define para a branch de destino.
 No squash merge, rode `scripts/yabook_squash.py gh pr merge <n> --squash [--auto]`:
 ele põe `Título do PR (#PR)` no assunto e o histórico da branch no corpo.
 

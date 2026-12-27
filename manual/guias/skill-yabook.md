@@ -685,8 +685,8 @@ O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR só as
 conferências rápidas, num job só: versão do pacote, prova real, avaliação do ranking da memória, orçamento de
 contexto e validação do plugin. A `main` e a `dev` exigem os checks `ubuntu-latest · Python 3.x` e
 `Validação do plugin`; o job publica o segundo com o resultado da validação. Em PR só de documentação
-fora de `skills/`, as conferências terminam em segundos. Com os checks verdes, `gh pr merge --auto --squash` integra o
-PR sem acompanhamento.
+fora de `skills/`, as conferências terminam em segundos. Com os checks verdes, `gh pr merge --auto --merge` integra o
+PR na `dev` sem acompanhamento.
 
 A suíte da skill e os testes da extensão (`.github/workflows/suite.yml`) rodam na release, no commit
 integrado na `main`, com Python 3.10 e o atual. O plugin só é publicado se eles passarem; veja a
@@ -711,9 +711,10 @@ Para levar a entrega do PR ao fim em poucos comandos, em qualquer repositório d
 ```bash
 python <skill>/scripts/yabook_entregar.py                    # confere e diz o que falta
 python <skill>/scripts/yabook_entregar.py --publicar --titulo "Título" --corpo pr.md
-python <skill>/scripts/yabook_entregar.py --integrar 12 --metodo squash --limpar --sincronizar
+python <skill>/scripts/yabook_entregar.py --integrar 12 --metodo merge --limpar --sincronizar
 ```
 
+Em `--metodo`, use o que o repositório define para a branch de destino: `merge` ou `squash`.
 Cada opção autoriza uma etapa: enviar e abrir o PR, integrar aquele PR, apagar a pasta e
 as branches, atualizar o plugin (só no YABook). Sem a opção, o comando espera os checks,
 para antes da etapa e mostra o comando que falta. Rodar de novo continua de onde parou.

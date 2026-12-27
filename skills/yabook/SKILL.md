@@ -75,7 +75,7 @@ na raiz do repositório antes do push.
   com motivo e alteração. Havendo corpo, separe `Mensagem` e `Descrição`;
   sem corpo, só `Mensagem`. Sem validações; registre a exceção de `bypass`.
 - PR: título objetivo e sem prefixo de tipo, com vínculo à issue quando aplicável.
-  PR de pacote usa merge commit. Squash: `scripts/yabook_squash.py gh pr merge <n> --squash`.
+  Merge: método do repositório para a base; pacote usa merge commit. Squash: `scripts/yabook_squash.py gh pr merge <n> --squash`.
 - Valide os contratos antes de criar issue, branch, commit ou PR; interrompa por
   campo ausente ou inválido, inclusive em `auto`.
 - `apk`: prévia de `.yabook/apk.json`; `do apk` copia o APK e limpa os antigos.
