@@ -848,6 +848,42 @@ def action_clue(event, state, session, command, root):
     return text
 
 
+WRITE_HINT = re.compile(r">|\btee\b|-content\b|out-file|\bsed\b|write_(?:text|bytes)|\bopen\(", re.I)
+
+
+def write_clue(event, state, session, command, root):
+    """Registro com `gravar-arquivo` em `remind_on`: vale na resposta final, então volta uma vez por turno, na primeira gravação,
+    mesmo que já tenha vindo na abertura. Subagente não responde à pessoa e não recebe."""
+    if state.get("gravacao_avisada") or by_subagent(event) or failed(event.get("tool_response")):
+        return ""
+    edit = event.get("tool_name") in ("apply_patch", "Edit", "Write", "MultiEdit", "NotebookEdit")
+    if not edit and not WRITE_HINT.search(command):  # antes de carregar o módulo
+        return ""
+    started = time.perf_counter()
+    text, details = "", {}
+    try:
+        from memory_runtime import action_clue as clue
+        if not clue.wrote(command, edit):
+            return ""
+        state["gravacao_avisada"] = True  # mesmo sem registro: a base é consultada uma vez por turno
+        session.save(state)
+        cfg = config()
+        base = Path(cfg["memory_root"]).expanduser() if cfg.get("memory_root") else None
+        if not base or not (base / "records").is_dir():
+            return ""
+        scope = project_scope(cfg, root)
+        found = clue.find(base, config_path().parent, [clue.WRITE], [["Pessoa"]] + ([scope] if scope else []), {})
+        if not found:
+            return ""
+        text = clue.reminder(found)
+        details = dict(result="entregue", ids=[entry["id"] for entry in found])
+    except Exception as error:  # memória indisponível não atrapalha a ferramenta
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("MemoriaAcao", len(text), acoes=["gravar-arquivo"], sessao=SESSION["id"],
+                 ms=round((time.perf_counter() - started) * 1000, 1), **details)
+    return text
+
+
 def remember_delivery(state, levels):
     delivered = state.setdefault("delivered", {})
     for item, values in levels.items():
@@ -1896,7 +1932,7 @@ def opening_rules(cfg):
 
 def forget_delivered(state):
     """A compactação descarta o contexto entregue."""
-    for name in ("delivered", "tarefas_entregues", "avisos_dados", "abertura"):
+    for name in ("delivered", "tarefas_entregues", "avisos_dados", "abertura", "gravacao_avisada"):
         state.pop(name, None)
 
 
@@ -2320,6 +2356,7 @@ def run(event, ready=None):
         state.pop("turno_memoria", None)
         state.pop("turno_tarefas", None)
         state.pop("acao_avisada", None)
+        state.pop("gravacao_avisada", None)
         search_memory = "correcao" in friction_kinds or needs_memory(prompt)
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
@@ -2450,7 +2487,8 @@ def run(event, ready=None):
                 issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
         tasks_return_to_epic(state, session)  # a volta ao épico é registro; o agente não é avisado
         clue = commit_clue(event, state, session, command) if command else file_clue(event, state, session)
-        clue = "\n".join(filter(None, (clue, action_clue(event, state, session, command, root))))
+        clue = "\n".join(filter(None, (clue, action_clue(event, state, session, command, root),
+                                      write_clue(event, state, session, command, root))))
         delivery = delivery_notice(command, state, session)
         learning = ""
         if runs_learn(command):
