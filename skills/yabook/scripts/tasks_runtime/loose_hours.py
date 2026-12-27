@@ -43,9 +43,9 @@ def listing(store, cfg, now=None):
         if not detail or not detail["turnos"] or str(detail["entrada"] or "").startswith("sdk"):
             continue
         if agent == "claude":
-            from chat_title import chat_titles
+            from chat_title import chat_titles, plain_title
             titles = chat_titles(path)
-            title = titles.get("custom") or titles.get("ai")
+            title = plain_title(titles.get("custom") or titles.get("ai"))
         else:
             codex_titles = rounds._codex_titles() if codex_titles is None else codex_titles
             title = codex_titles.get(conversation)

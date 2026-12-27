@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import events, materials, notes, rounds, saved_filters, sheet, subjects, tree
+from . import agents, events, materials, notes, rounds, saved_filters, sheet, subjects, tree
 from .commands import Tasks, today
 try:
     from . import fronts
@@ -148,7 +148,7 @@ class Board:
             eventos_pendentes=len(events.pending(self.store.root, months=2)),
             filtros_salvos=saved_filters.listing(self.store),
             assuntos=[dict(id=item["id"], nome=item["nome"]) for item in subjects.listing(self.store)],
-            frentes=fronts.board(self.store, tasks) if fronts else [],
+            frentes=fronts.board_plans(self.store, tasks) if fronts else [],
         )
 
     def task(self, identifier):
@@ -277,11 +277,13 @@ class Board:
         label = lambda ident: dict(id=ident, numero=index[ident].get("numero"), titulo=index[ident].get("titulo")) \
             if ident in index else None
 
-        repeated = agents.listing(self.store)["numeros_repetidos"]
+        everyone = agents.all_agents(self.store)  # uma leitura só, seja qual for o número de lembretes de agente
+        numbers = [data["numero"] for data in everyone]
+        repeated = {number for number in numbers if numbers.count(number) > 1}
 
         def agent(value):
             try:
-                data = agents.get(self.store, value)
+                data = agents.get(self.store, value, everyone)
             except (KeyError, ValueError):
                 return None
             return dict(numero=data["numero"], chave=data.get("_arquivo"),
@@ -465,11 +467,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 from . import work_queue
                 return self._send(HTTPStatus.OK, dict(work_queue.overview(work_queue.folder(self.board.cfg)), agora=self.board.working()))
-            if url.path == "/api/testes":
-                if not self._valid_token():  # a falha pode citar pastas deste computador
+            if url.path == "/api/decisoes":
+                if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                from . import flow_tests
-                return self._send(HTTPStatus.OK, flow_tests.overview(self.board.cfg))
+                from . import decisions
+                return self._send(HTTPStatus.OK, decisions.overview(self.board.store, self.board.cfg, wait=False))
+            if url.path == "/api/testes":
+                if not self._valid_token():  # o resultado cita projetos deste computador
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import authors, duels
+                data = duels.overview(self.board.cfg)
+                authors.sign(self.board.store, data["duelos"])
+                return self._send(HTTPStatus.OK, data)
             if url.path.startswith("/api/retomar/"):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -569,14 +578,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        from . import flow_tests, work_queue, working
+        from . import duels, pc_situation, work_queue, working
         from .sync_worker import status
         last, last_ping = self.board.fingerprint(), time.monotonic()
         last_activity = rounds.signature(self.board.store)
-        last_sync = None
+        last_sync, last_pcs = None, dict(linhas=[], alerta=False)  # é assim que a página começa: vazio não é novidade
         queue = work_queue.folder(self.board.cfg)
         last_queue = (work_queue.signature(queue), working.marks(self.board.cfg))
-        last_tests = flow_tests.signature(self.board.cfg)
+        last_tests = duels.signature(self.board.cfg)
+        watch = getattr(self.server, "decisions", None)
+        last_decisions = watch and watch.mark
         try:
             self.wfile.write(("event: pronto\ndata: %s\n\n" % last).encode())
             self.wfile.flush()
@@ -587,15 +598,24 @@ class Handler(BaseHTTPRequestHandler):
                     last_sync = sync_status
                     self.wfile.write(("event: sync\ndata: %s\n\n" % sync_status).encode())
                     self.wfile.flush()
+                pcs = pc_situation.panel(self.board.store.root)
+                if pcs != last_pcs:
+                    last_pcs = pcs
+                    self.wfile.write(("event: pcs\ndata: %s\n\n" % json.dumps(pcs, ensure_ascii=False)).encode())
+                    self.wfile.flush()
                 queue_state = (work_queue.signature(queue), working.marks(self.board.cfg))
                 if queue_state != last_queue:
                     last_queue = queue_state
                     self.wfile.write(b"event: fila\ndata: \n\n")
                     self.wfile.flush()
-                tests_state = flow_tests.signature(self.board.cfg)
+                tests_state = duels.signature(self.board.cfg)
                 if tests_state != last_tests:
                     last_tests = tests_state
                     self.wfile.write(b"event: testes\ndata: \n\n")
+                    self.wfile.flush()
+                if watch and watch.mark != last_decisions:
+                    last_decisions = watch.mark
+                    self.wfile.write(b"event: decisoes\ndata: \n\n")
                     self.wfile.flush()
                 current = self.board.fingerprint()
                 if current != last:
@@ -631,10 +651,16 @@ def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=No
 
 
 def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
+    # O quadro aberto por um chat herdaria o id dele, e o que a pessoa faz na tela sairia como do agente.
+    for variable, _ in agents.OWN_CONVERSATION:
+        os.environ.pop(variable, None)
     server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT,
                          writer=writer, schedule_sync=schedule_sync)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print(json.dumps(dict(url=url, pid=os.getpid()), ensure_ascii=False), flush=True)
+    from . import decision_alert
+    server.decisions = decision_alert.Watch(store, cfg, url)
+    threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

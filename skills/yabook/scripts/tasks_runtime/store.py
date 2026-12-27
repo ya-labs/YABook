@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 
+from background import read_many
 from memory_runtime.file_lock import file_lock
 from . import fmt, materials, substeps
 from .precommit_hook import find_terms, load_terms
@@ -24,7 +25,7 @@ TIPOS_TRABALHO = ("ideia", "feature", "correcao", "estudo")  # `tipo` já diz se
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
 ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
          "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -303,8 +304,8 @@ class TaskStore:
         return [c["id"] for c in self.columns() if papel is None or c["papel"] == papel]
 
     # Concorrência ------------------------------------------------------
-    def lock(self):
-        return data_lock(self.root)
+    def lock(self, timeout=None):
+        return data_lock(self.root, timeout)
 
     # Tarefas -----------------------------------------------------------
     def resolve(self, identifier):
@@ -318,6 +319,10 @@ class TaskStore:
                 raise ValueError("%s está repetido; use o id da tarefa: %s" % (
                     identifier, "; ".join("%s (%s)" % (data["id"], data["titulo"]) for data in found)))
             return found[0]["id"]
+        if isinstance(identifier, str) and identifier.isdigit() and not (self.root / "tarefas" / (identifier + ".md")).is_file():
+            titles = ["@%s «%s»" % (identifier, t["data"]["titulo"]) for t in self.list() if t["data"].get("numero") == int(identifier)]
+            if titles:
+                raise KeyError("Tarefa inexistente: %s. Você quis dizer %s? Repita com @%s" % (identifier, "; ".join(titles), identifier))
         return identifier
 
     def next_number(self):
@@ -375,14 +380,17 @@ class TaskStore:
     def list(self):
         """Todas as tarefas. Só relê o arquivo que mudou; cada chamada devolve cópias próprias."""
         tasks, known, parsed = [], self._parsed, {}
-        for path in sorted((self.root / "tarefas").glob("*.md")):
-            stat = _patient(path.stat)  # antes da leitura: se o arquivo mudar no meio, a próxima chamada relê
-            stamp, entry = (stat.st_mtime_ns, stat.st_size), known.get(path.name)
-            if entry and entry[0] == stamp:
-                parsed[path.name] = entry
+        paths = sorted((self.root / "tarefas").glob("*.md"))
+        stats = [_patient(path.stat) for path in paths]  # antes da leitura: se o arquivo mudar no meio, a próxima chamada relê
+        stamps = [(stat.st_mtime_ns, stat.st_size) for stat in stats]
+        same = [path.name in known and known[path.name][0] == stamp for path, stamp in zip(paths, stamps)]
+        texts = read_many([path for path, kept in zip(paths, same) if not kept], read_text)
+        for path, stat, stamp, kept in zip(paths, stats, stamps, same):
+            if kept:
+                parsed[path.name] = entry = known[path.name]
                 tasks.append(pickle.loads(entry[1]))
                 continue
-            text = read_text(path)
+            text = next(texts)
             data, body = fmt.split_frontmatter(text)
             task = dict(data=data, body=body, revision=revision(text))
             if time.time_ns() - stat.st_mtime_ns > FRESH_NS:
@@ -574,9 +582,10 @@ class TaskStore:
             if not data.get("aguardando") or data.get("coluna") in self.column_ids("validacao"):
                 data.pop("aguardando", None)
                 data.pop("aguardando_desde", None)
+                data.pop("aguardando_em", None)
                 data.pop("aguardando_pergunta", None)
             elif data["aguardando"] != previous.get("aguardando") or not data.get("aguardando_desde"):
-                data["aguardando_desde"] = stamp[:10]
+                data["aguardando_desde"], data["aguardando_em"] = stamp[:10], stamp
                 if data.get("aguardando_pergunta") == previous.get("aguardando_pergunta"):
                     data.pop("aguardando_pergunta", None)
             promotion = None

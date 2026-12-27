@@ -40,7 +40,7 @@ def map_links(config_path):
     return {}
 
 
-def update(store, root, task, memory, action, revision, deliberate=True):
+def update(store, root, task, memory, action, revision, deliberate=True, origem=None):
     """deliberate: falso só no vínculo que o hook faz pelo uso; ele não desfaz a marca de um vínculo de propósito."""
     if action not in ("vincular", "desvincular") or not isinstance(memory, str) or not revision:
         raise ValueError("Informe ação, ID da memória e revisão da tarefa")
@@ -58,6 +58,6 @@ def update(store, root, task, memory, action, revision, deliberate=True):
     else:
         ids.discard(memory)
         chosen.discard(memory)
-    return Tasks(store, origem="quadro").edit(current["data"]["id"],
+    return Tasks(store, origem=origem or ("quadro" if deliberate else "agente")).edit(current["data"]["id"],
                                               {"memorias": sorted(ids), "memorias_proposito": sorted(chosen)},
                                               expected_revision=revision)

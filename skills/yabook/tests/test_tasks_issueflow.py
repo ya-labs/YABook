@@ -1,3 +1,6 @@
+import contextlib
+import io
+import threading
 import datetime
 import json
 import os
@@ -12,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 import yabook_tasks
 from tasks_runtime.description import description_issues, description_model
-from tasks_runtime import capture, issueflow
+from tasks_runtime import agents, capture, issueflow
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -392,7 +395,9 @@ class IssueFlowTest(unittest.TestCase):
         path = capture._session_file(self.store, session)
         marker = self.root / "local" / "ativa.json"
         before = path.read_text(encoding="utf-8"), marker.is_file() and marker.read_text(encoding="utf-8")
-        title = capture.chat_title(self.cfg, session, "claude", "conversa-1")
+        agents.ensure(self.store, "claude", self.cfg["machine"], "conversa-1", epic)
+        title = agents.title(self.store, agents.get(self.store, 1), capture.chosen(self.store, session, include_epic=True))
+        self.assertTrue(title)
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
         worker = dict(agent_id="a1", agent_type="general-purpose")
         with patch.object(hook, "spawn_background"), patch.object(hook, "claude_app", return_value=True), \
@@ -405,12 +410,60 @@ class IssueFlowTest(unittest.TestCase):
         self.assertEqual((state.get("epico"), state.get("ativa")), (epic, None))
         self.assertEqual((capture.chosen(self.store, session, include_epic=True),
                           marker.is_file() and marker.read_text(encoding="utf-8")), (epic, before[1]))
-        self.assertEqual(capture.chat_title(self.cfg, session, "claude", "conversa-1"), title)
+        data = agents.get(self.store, 1)
+        self.assertEqual((data["frente"], agents.title(self.store, data, capture.chosen(self.store, session, include_epic=True))),
+                         (epic, title))
         # PR aberto pelo subagente segue a mesma regra.
         with patch.object(hook, "spawn_background"):
             self.run_hook("gh pr create --title X", "https://github.com/org/app/pull/31\n", **worker)
         self.assertEqual(self.data()["data"]["coluna"], "testes")
         self.assertEqual(capture.chosen(self.store, session, include_epic=True), epic)
+
+    def test_subagent_hours_go_to_the_card_of_its_branch_or_nowhere(self):
+        other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
+        folder = self.base / "app-13"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "13-outra", str(folder)],
+                       check=True, capture_output=True)
+        session = self.run_hook("git status")
+        path = capture._session_file(self.store, session)
+        capture._write_session(path, dict(capture._read(path, {}),
+                                          turno_trabalho=datetime.datetime.now().astimezone().isoformat()))
+        with patch.object(hook, "tasks_capture") as capture_call:
+            for where, expected in ((folder, [("work", session, None, other, None)]), (self.repo, [])):  # main não diz o card
+                for tool, given in (("Edit", dict(file_path=str(where / "a.txt"))), ("Bash", dict(command="python -m unittest"))):
+                    capture_call.reset_mock()
+                    event = dict(agent_id="a1", cwd=str(where), tool_name=tool, tool_input=given)
+                    hook.tasks_work(event, session, given.get("command", ""))
+                    self.assertEqual([call.args for call in capture_call.call_args_list], expected, (tool, where))
+            capture_call.reset_mock()
+            hook.tasks_work(dict(cwd=str(self.repo), tool_name="Edit", tool_input={}), session, "")
+            self.assertEqual([call.args for call in capture_call.call_args_list], [("work", session, None, None, None)])
+
+    def test_subagent_card_is_looked_up_only_to_record_once_per_branch_and_offline(self):
+        other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
+        folder = self.base / "app-13"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "13-outra", str(folder)],
+                       check=True, capture_output=True)
+        session = self.run_hook("git status")
+        path = capture._session_file(self.store, session)
+        event = dict(agent_id="a1", cwd=str(folder), tool_name="Edit", tool_input=dict(file_path=str(folder / "a.txt")))
+        with patch.object(issueflow, "_gh_json") as network, patch.object(TaskStore, "list", autospec=True,
+                                                                         side_effect=TaskStore.list) as listing:
+            for _ in range(3):
+                self.assertEqual(hook.subagent_card(event, "", session), other)
+            self.assertEqual(listing.call_count, 1)
+        network.assert_not_called()
+
+    def test_subagent_issue_is_not_given_to_the_active_card_of_the_chat(self):
+        session = self.run_hook("git status")
+        capture.set_active(self.store, session, "issue-agenda", self.cfg)
+        command = 'gh issue create --title "Outra coisa" --body x'
+        for extra, expected in ((dict(agent_id="a1"), None), ({}, "issue-agenda")):
+            event = dict(extra, session_id="sessao", cwd=str(self.repo), tool_name="Bash", tool_input=dict(command=command),
+                         hook_event_name="PostToolUse", tool_response=dict(stdout="https://github.com/exemplo/loja/issues/99\n"))
+            with patch.object(issueflow, "create_from_issue", side_effect=ValueError("parou aqui")) as create:
+                hook.run(event)
+            self.assertEqual(create.call_args.kwargs["active"], expected, extra)
 
     def test_subagent_start_command_does_not_change_the_conversation(self):
         epic = self.tasks.add("issue", "Coordenação", nivel="epico")["id"]
@@ -423,6 +476,51 @@ class IssueFlowTest(unittest.TestCase):
             reply = self.tasks.start("issue-agenda", self.root / "local" / "ativa.json")
             hook.run(dict(event, hook_event_name="PostToolUse", tool_response=dict(stdout=json.dumps(reply, ensure_ascii=False))))
             self.assertEqual(capture.active(self.store, session) or capture.chosen(self.store, session, include_epic=True), expected)
+
+    def test_hook_does_not_wait_forever_for_the_data_lock(self):
+        self.run_hook("git status")
+        held, release = threading.Event(), threading.Event()
+
+        def busy():
+            with self.store.lock():
+                held.set()
+                release.wait(60)
+
+        worker = threading.Thread(target=busy)
+        worker.start()
+        held.wait(10)
+        event = dict(hook_event_name="Stop", session_id="sessao", cwd=str(self.repo), last_assistant_message="Pronto.")
+        with patch.object(hook, "LOCK_WAIT", 0.5), patch.object(hook, "spawn_background"), contextlib.redirect_stdout(io.StringIO()):
+            done = threading.Thread(target=hook.main, args=([], io.StringIO(json.dumps(event))), daemon=True)
+            done.start()
+            done.join(30)
+        stuck = done.is_alive()
+        release.set()  # antes do tearDown, que apaga a pasta
+        worker.join()
+        done.join()
+        self.assertFalse(stuck)
+
+    def test_only_a_real_change_of_the_conversation_folder_swaps_the_active_card(self):
+        other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
+        session = self.run_hook("git status")
+        capture.set_active(self.store, session, other, self.cfg)
+        (self.repo / "a.txt").write_text("a", encoding="utf-8")
+        folder = self.base / "app-13"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "13-outra", str(folder)],
+                       check=True, capture_output=True)
+        capture.set_active(self.store, session, "issue-agenda", self.cfg)
+        for command in (f"git -C {folder.as_posix()} checkout -- a.txt", f"git -C {folder.as_posix()} switch 13-outra",
+                        f"git worktree add {folder.as_posix()} 13-outra"):
+            self.run_hook(command)
+            self.assertEqual(capture.chosen(self.store, session), "issue-agenda", command)
+        capture.set_active(self.store, session, other, self.cfg)
+        for command in ('git commit -m "ajusta switch"', "git log --grep checkout", "git checkout a.txt",
+                        "git checkout -- a.txt"):
+            self.run_hook(command)
+            self.assertEqual(capture.chosen(self.store, session), other, command)
+        self.run_hook("git switch 12-agenda")  # a troca na própria pasta continua valendo
+        self.assertEqual(capture.chosen(self.store, session), "issue-agenda")
 
     def test_own_branch_still_takes_the_task(self):
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
@@ -462,7 +560,8 @@ class IssueFlowTest(unittest.TestCase):
                 state="MERGED", headRefName="12-agenda", url=url, number=30, title="Entregar agenda", body=body)), "")
             with patch("tasks_runtime.issueflow.repo_of", return_value="org/app"), \
                     patch("tasks_runtime.issueflow._closing_refs", return_value=([], False)):
-                (ref,), report, _ = issueflow.merged_pr(self.repo, 30)
+                info = issueflow.merged_pr(self.repo, 30)
+                (ref,), report = issueflow._refs_of(self.repo, info), info["report"]
             self.assertEqual(ref, "org/app#12")
             self.assertIn("## Informações para IA\n\nValidação realizada.", report)
             self.assertIn(f"[PR #30]({url})", report)
@@ -512,7 +611,7 @@ class IssueFlowTest(unittest.TestCase):
         done = self.store.get("issue-pronta")["revision"]
         result = self.conclude([12, 13, 14])
         self.assertEqual(self.store.get("issue-pronta")["revision"], done)
-        self.assertEqual([item.get("motivo") for item in result["outras"]], ["Tarefa já concluída", None])
+        self.assertEqual([item.get("motivo") for item in result["outras"]], ["Card concluído, arquivado ou de outra pessoa não muda", None])
         for task in ("issue-agenda", "issue-reaberta"):
             self.tasks.edit(task, dict(coluna="andamento"))
         self.conclude([12, 14])
@@ -529,7 +628,7 @@ class IssueFlowTest(unittest.TestCase):
     def test_merge_falls_back_to_the_branch_issue(self):
         self.tasks.add("issue", "Outra", issue=["org/app#13"], coluna="testes")
         self.conclude([13], base="versao-2")  # fora da branch padrão o GitHub não encerra nada
-        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 13)], ["concluido", "testes"])
+        self.assertEqual([self.column(f"org/app#{n}") for n in (12, 13)], ["backlog", "testes"])  # sem encerrar, é parcial
         self.assertIsNone(self.conclude([], branch="sem-numero")["id"])
 
     def test_one_failure_does_not_stop_the_other_cards(self):
@@ -553,7 +652,7 @@ class IssueFlowTest(unittest.TestCase):
         self.assertEqual((result["movida"], card["data"]["coluna"]), (False, "testes"))
         self.assertEqual(card["body"].count("Entrega parcial: PR #30 integrado"), 1)
         self.assertNotIn("relatorio_conclusao", card["data"])
-        self.assertIn("falta o que o PR #30 não entregou", card["data"]["proximo_passo"])
+        self.assertEqual("Dizer o que ainda falta depois do PR #30", card["data"]["proximo_passo"])
         self.tasks.edit("issue-agenda", dict(coluna="andamento"))  # continuar a issue não é ajuste
         self.assertEqual(self.column("org/app#12"), "andamento")
         self.conclude([12], pr=31)
@@ -585,11 +684,6 @@ class IssueFlowTest(unittest.TestCase):
             self.assertEqual(issueflow._closing_refs("org/app", 30), (["org/app#12"], True))
         with patch.object(issueflow.subprocess, "run", return_value=failed), patch.object(issueflow.time, "sleep"):
             self.assertEqual(issueflow._closing_refs("org/app", 30), (None, False))
-
-    def test_branch_issue_already_closed_is_not_partial(self):
-        with patch.object(issueflow, "_issue_state", return_value="CLOSED"):
-            self.conclude([])
-        self.assertEqual(self.column("org/app#12"), "concluido")
 
     def moves(self, task="issue-agenda"):
         return [event["para"] for event in issueflow.events.read_all(self.root)
@@ -697,7 +791,8 @@ class IssueFlowTest(unittest.TestCase):
             self.run_hook("gh pr merge 30 --squash; echo --auto")
             self.assertNotIn("--aguardar-merge", spawn.call_args.args[0])
         waits = []
-        with patch.object(issueflow, "merged_pr", side_effect=[None, None, (["org/app#12"], "Relatório", False)]):
+        with patch.object(issueflow, "merged_pr", side_effect=[None, None, dict(
+                closed=["org/app#12"], url="u", headRefName="12-agenda", body="", report="Relatório", stable=True)]):
             issueflow.conclude_pr(self.store, self.cfg, self.repo, 30, wait=90, sleep=waits.append)
         self.assertEqual((waits, self.column("org/app#12")), ([30, 30], "concluido"))
         with patch.object(issueflow, "merged_pr", return_value=None) as check:
@@ -750,10 +845,11 @@ class IssueFlowTest(unittest.TestCase):
                     head=dict(ref="5-ajuste"))
         with patch.object(issueflow.gitea, "repo_from_remote", return_value=("https://git.exemplo.local", "org/app")), \
                 patch.object(issueflow.gitea, "request", return_value=info):
-            refs, _, partial = issueflow.merged_pr(self.repo, 9)
-            self.assertEqual([ref.rsplit("/", 1)[1] for ref in refs], ["5", "4", "6"])
+            def numbers():
+                return [ref.rsplit("/", 1)[1] for ref in issueflow._refs_of(self.repo, issueflow.merged_pr(self.repo, 9))]
+            self.assertEqual(numbers(), ["5", "4", "6"])
             info["body"] = "Trata a #7."
-            self.assertEqual([ref.rsplit("/", 1)[1] for ref in issueflow.merged_pr(self.repo, 9)[0]], ["5"])
+            self.assertEqual(numbers(), ["5"])
 
     def project_answer(self, *issues, config='{"project_id": "P1"}', more=None):
         """Resposta do GitHub com as issues abertas: (número, autor, responsável, project, horas de idade)."""
@@ -1341,7 +1437,7 @@ class IssueFlowTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, raw.decode(options.get("encoding") or "cp1252"), "")
         with patch.object(issueflow.subprocess, "run", side_effect=run), patch.object(issueflow, "repo_of", return_value="org/app"), \
                 patch.object(issueflow, "_closing_refs", return_value=(["org/app#12"], True)):
-            self.assertIn("Correção — ação", issueflow.merged_pr(self.repo, 30)[1])
+            self.assertIn("Correção — ação", issueflow.merged_pr(self.repo, 30)["report"])
 
     def test_confidential_report_is_not_copied_and_task_still_concludes(self):
         self.store.terms = ["TermoReservado"]

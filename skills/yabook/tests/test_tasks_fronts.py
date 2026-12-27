@@ -1,4 +1,5 @@
 """Frentes e seus planos (#964): dados, ordem, continuação e ponto de parada."""
+import datetime
 import io
 import json
 import os
@@ -59,6 +60,137 @@ class FrontsTest(unittest.TestCase):
             code = cli.main(["--config", str(config), *args])
         return code, json.loads(output.getvalue()), schedule.called
 
+    def test_work_of_the_last_day_counts_by_plan_or_subject_and_never_by_guess(self):
+        subjects.define(self.store, "Outro")
+        same = self.tasks.add("issue", "Do assunto", assunto="tasks", issue=["dono/repo#201"])["id"]
+        other = self.tasks.add("issue", "De outro", assunto="outro", issue=["dono/repo#202"])["id"]
+
+        def shown(task, now=None):
+            path = next((self.root / "agentes").glob("*.json"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data.update(frente=task, atualizado=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return [card["titulo"] for front in fronts.working(self.store, now).values() for card in front["cards"]]
+
+        self.assertEqual(shown(self.ids[0]), ["Item 1"])  # está no plano
+        self.assertEqual(shown(same), ["Do assunto"])  # fora do plano, assunto da frente
+        self.assertEqual(shown(other), [])
+        later = datetime.datetime.now().astimezone() + datetime.timedelta(hours=25)
+        self.assertEqual(shown(same, later), [])
+
+    # Vários planos
+    def test_plans_are_created_renamed_linked_and_discarded_without_touching_tasks(self):
+        before = {task: self.store.get(task)["revision"] for task in self.ids}
+        front = (self.root / "frentes" / "tasks.json").read_bytes()
+        code, plan, sync = self.run_cli("frente", "plano-criar", "+Tasks", "--titulo", "Telas", "--descricao", "Exemplo")
+        self.assertEqual((code, plan["plano"], plan["numero"], sync), (0, "Tasks-2", 2, True))
+        self.run_cli("frente", "plano-mudar", "+Tasks", "--numero", "2", "--titulo", "Telas novas")
+        self.run_cli("frente", "plano-mudar", "+Tasks", "--numero", "1", "--titulo", "Base")
+        code, linked, _ = self.run_cli("frente", "incluir", "+Tasks", str(self.numbers[3]), "--numero", "2")
+        self.assertEqual(linked["cards"], [self.ids[3]])
+        self.assertEqual((self.root / "frentes" / "tasks.json").read_bytes(), front)
+        code, result, _ = self.run_cli("frente", "incluir", "+Tasks", str(self.numbers[0]), "--numero", "2")
+        self.assertIn("já está no plano Tasks-1", json.dumps(result, ensure_ascii=False))
+        code, result, _ = self.run_cli("frente", "incluir", "+Tasks", str(self.numbers[3]))
+        self.assertIn("já está no plano Tasks-2", json.dumps(result, ensure_ascii=False))
+        fronts.link(self.store, "tasks", 2, self.numbers[0], move=True)
+        self.assertEqual((self.order(), fronts.plans(self.store, "tasks")[1]["cards"]), (self.ids[1:3], [self.ids[3], self.ids[0]]))
+        fronts.include(self.store, "tasks", self.numbers[0], move=True)
+        self.assertEqual((self.order()[-1], fronts.plans(self.store, "tasks")[1]["cards"]), (self.ids[0], [self.ids[3]]))
+        self.run_cli("frente", "retirar", "+Tasks", str(self.numbers[3]), "--numero", "2")
+        fronts.link(self.store, "tasks", 2, self.numbers[3])
+        self.assertEqual(self.run_cli("frente", "plano-descartar", "+Tasks", "--numero", "1")[0] == 0, False)
+        code, gone, _ = self.run_cli("frente", "plano-descartar", "+Tasks", "--numero", "2")
+        self.assertEqual(gone["situacao"], "descartado")
+        fronts.include(self.store, "tasks", self.numbers[3])  # o descartado não segura a tarefa
+        self.assertEqual(fronts.create_plan(self.store, "tasks", "Outro")["numero"], 3)  # o número não volta
+        with self.assertRaises(ValueError):
+            fronts.change_plan(self.store, "tasks", 2, title="Volta")
+        with self.assertRaises(ValueError):
+            fronts.create_plan(self.store, "tasks", "Segredo")
+        self.assertEqual({task: self.store.get(task)["revision"] for task in self.ids}, before)
+
+    def test_board_shows_each_plan_and_keeps_a_single_plan_as_before(self):
+        self.assertEqual(fronts.board_plans(self.store), fronts.board(self.store))
+        fronts.create_plan(self.store, "tasks", "Telas")
+        fronts.link(self.store, "tasks", 2, self.numbers[3])
+        first, second = Board(self.store).state()["frentes"]
+        self.assertEqual((first["id"], first["rotulo"], second["rotulo"], second["titulo"], second["cor"]),
+                         ("tasks", "Tasks-1", "Tasks-2", "Telas", first["cor"]))
+        self.assertEqual([card["id"] for card in second["cards"]], [self.ids[3]])
+        self.assertEqual([entry["card"]["id"] for entry in fronts.next_cards(self.store)], [self.ids[0]])  # a fila não muda
+        self.assertEqual(fronts.without_plan(self.store, "tasks"), [])
+
+    def test_deleting_a_front_retires_its_plans_and_touches_no_task(self):
+        before = {task: self.store.get(task)["revision"] for task in self.ids}
+        for by_command in (True, False):  # pelo comando e apagada direto, como faz a versão antiga
+            with self.subTest(by_command=by_command):
+                number = fronts.create_plan(self.store, "tasks", "Telas")["numero"]
+                fronts.change_plan(self.store, "tasks", 1, title="Base")
+                fronts.link(self.store, "tasks", number, self.numbers[3])
+                if by_command:
+                    fronts.delete(self.store, "tasks")
+                else:
+                    (self.root / "frentes" / "tasks.json").unlink()
+                self.assertNotIn(self.ids[3], fronts._planned(self.store))  # sem-plano, delivered e checkpoint usam isto
+                self.assertEqual(fronts.delivered(self.store)["do_plano"], 0)
+                self.assertFalse(fronts.checkpoint(self.store, "casa", self.ids[3], str(self.root)))
+                fronts.define(self.store, "+Tasks", plan=self.plan())
+                found = fronts.plans(self.store, "tasks")
+                self.assertEqual([plan.get("titulo") for plan in found if plan["numero"] == 1], [None])
+                self.assertEqual({plan["situacao"] for plan in found if plan["numero"] > 1}, {"descartado"})
+                self.assertEqual([card["id"] for entry in fronts.board_plans(self.store) for card in entry["cards"]].count(self.ids[3]), 0)
+                self.assertEqual(number, 2 if by_command else 3)  # o número não volta
+        self.assertEqual({task: self.store.get(task)["revision"] for task in self.ids}, before)
+
+    def test_two_computers_create_plans_and_the_sync_renumbers_without_stopping(self):
+        from tasks_runtime.commands import sync
+        remote, other = Path(self.tmp.name) / "remoto.git", Path(self.tmp.name) / "outro"
+        git = lambda *args: subprocess.run(["git", *args], check=True, capture_output=True, env=os.environ)
+        git("init", "-q", "--bare", "-b", "main", str(remote))
+        git("-C", str(self.root), "init", "-q", "-b", "main")
+        git("-C", str(self.root), "remote", "add", "origin", str(remote))
+        sync(self.root)
+        git("clone", "-q", str(remote), str(other))
+        there = TaskStore(other)
+        for store, title, hour in ((self.store, "Daqui", 10), (there, "De lá", 11)):  # o mais antigo mantém o número
+            with patch.object(fronts, "now", lambda: "2026-12-21T%d:00:00-03:00" % hour):
+                fronts.create_plan(store, "tasks", title)
+        sync(self.root)
+        result = sync(other)
+        self.assertEqual([item["numero"] for item in result["planos_renumerados"]], [3])
+        self.assertEqual(sync(self.root).get("planos_renumerados"), None)
+        for store in (self.store, there):
+            self.assertEqual([(plan["plano"], plan.get("titulo")) for plan in fronts.plans(store, "tasks")][1:],
+                             [("Tasks-2", "Daqui"), ("Tasks-3", "De lá")])
+
+    # Cor
+    def test_each_front_has_its_own_color_and_the_developer_inherits_it(self):
+        colors = [fronts.define(self.store, "+F%d" % number)["cor"] for number in range(9)]
+        used = [item["cor"] for item in fronts.listing(self.store)]
+        self.assertEqual(len(set(used)), 10)
+        self.assertTrue(colors[-1].endswith("-quadrado"), colors)  # a décima frente
+        code, result, _ = self.run_cli("frente", "definir", "+F0", "--cor", "azul")
+        self.assertIn("já é da frente +Tasks", json.dumps(result, ensure_ascii=False))
+        for color in ("rosa", used[1]):
+            with self.assertRaises(ValueError):
+                fronts.define(self.store, "+Tasks", color=color)
+        code, result, _ = self.run_cli("frente", "definir", "+Tasks", "--cor", "branco-quadrado")
+        self.assertEqual((code, result["cor"]), (0, "branco-quadrado"))
+        fronts.define(self.store, "+Tasks", documents=["a.md"])  # outra alteração mantém a cor
+        agents.create(self.store, "claude", "casa", "chat-dev", self.ids[1])
+        agents.create(self.store, "claude", "casa", "chat-solto", self.ids[3])
+        people, cards = fronts.identities(self.store)
+        self.assertEqual({ref: (item["cor"], item["papel"]) for ref, item in people.items()},
+                         {"$1@casa": ("branco-quadrado", "coordenador"), "$2@casa": ("branco-quadrado", "desenvolvedor")})
+        self.assertEqual((cards[self.ids[0]]["numero"], cards[self.ids[0]]["nome"], self.ids[3] in cards), (1, "+Tasks", False))
+
+    def test_front_saved_before_the_color_gets_a_free_one(self):
+        path = self.root / "frentes" / "tasks.json"
+        path.write_text(json.dumps(dict(nome="+Tasks", cards=[])), encoding="utf-8")
+        fronts.define(self.store, "+Docs", color="azul")
+        self.assertEqual([item["cor"] for item in fronts.listing(self.store)], ["azul", "verde"])
+
     # Dados
     def test_plan_keeps_only_the_order_and_the_stage_follows_the_card(self):
         saved = json.loads((self.root / "frentes" / "tasks.json").read_text(encoding="utf-8"))
@@ -105,6 +237,10 @@ class FrontsTest(unittest.TestCase):
             fronts.withdraw(self.tasks, "+Tasks", self.numbers[0])
 
     # Quadro
+    def test_board_plan_carries_the_colour_and_number_of_the_coordinator(self):
+        front = Board(self.store).state()["frentes"][0]
+        self.assertEqual((front["nome"], front["cor"], front["papel"]), ("+Tasks", fronts.listing(self.store)[0]["cor"], "coordenador"))
+
     def test_board_marks_who_waits_for_the_person(self):
         def waiting():
             return [card["id"] for card in Board(self.store).state()["frentes"][0]["cards"] if card["espera"]]
@@ -204,6 +340,27 @@ class FrontsTest(unittest.TestCase):
 
     # Tela
     @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
+    def test_site_names_each_plan_only_when_the_front_has_several(self):
+        script = r'''
+const fs = require("node:fs"), vm = require("node:vm");
+const context = vm.createContext({ window: { addEventListener() {} }, document: { querySelector() { return null; }, addEventListener() {} } });
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+process.stdout.write(JSON.stringify(vm.runInContext(`
+  h = (tag, attrs, ...children) => ({ tag, attrs, children });
+  const text = (node) => [node].flat(9).map((n) => n && typeof n === "object" ? text(n.children) : n ?? "").join("");
+  const front = { nome: "+Loja", numero: 4, papel: "coordenador", cor: "verde" };
+  app.estado = { colunas: [], tarefas: [{ id: "a", papel: "entrada", titulo: "A" }], frentes: [
+    { ...front, id: "loja", cards: [{ id: "a" }] }, { ...front, id: "loja:x", rotulo: "Loja-2", titulo: "Vitrine", cards: [] }] };
+  const [one, two] = boardPlans(app.estado), title = (plan) => planControl(plan).children[0].attrs.title.split(".")[0];
+  ({ um: text(planTag(one)), dois: text(planTag(two)), titulos: [title(one), title(two)], vazio: text(planList(two)) })
+`, context)));
+'''
+        result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
+        found = json.loads(result.stdout)
+        self.assertEqual((found["um"], found["dois"], found["titulos"]), ("%4+Loja", "Loja-2", ["%4 · +Loja", "Loja-2: Vitrine"]))
+        self.assertIn("Nenhuma tarefa neste plano", found["vazio"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
     def test_site_counts_the_plan_from_the_cards(self):
         script = r'''
 const fs = require("node:fs"), vm = require("node:vm");
@@ -216,14 +373,14 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
   app.estado = { colunas: [{ id: "testes", nome: "Testes" }, { id: "backlog", nome: "Backlog" }],
     tarefas: [{ id: "a", papel: "concluido", titulo: "A" }, { id: "b", papel: "validacao", coluna: "testes", titulo: "B" },
       { id: "x", papel: "arquivado", titulo: "X" }, { id: "c", papel: "entrada", coluna: "backlog", titulo: "C" }],
-    frentes: [{ id: "tasks", nome: "+Tasks", cards: [{ id: "a" }, { id: "x" }, { id: "b", espera: true }, { id: "c", depois: true }, { id: "sumiu" }] }] };
+    frentes: [{ id: "tasks", nome: "+Tasks", numero: 58, papel: "coordenador", cards: [{ id: "a" }, { id: "x" }, { id: "b", espera: true }, { id: "c", depois: true }, { id: "sumiu" }] }] };
   const plan = boardPlans(app.estado)[0];
   ({ feitos: plan.feitos, espera: plan.espera, total: plan.itens.length, rotulo: text(planBadges({ id: "b" })), fora: planBadges({ id: "x" }).length,
      botao: text(planControl(plan)), lista: text(planList(plan)) })`, context)));
 '''
         result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
         found = json.loads(result.stdout)
-        self.assertEqual([found[key] for key in ("feitos", "espera", "total", "rotulo", "fora")], [1, 1, 3, "+Tasks · 2 de 3", 0])
+        self.assertEqual([found[key] for key in ("feitos", "espera", "total", "rotulo", "fora")], [1, 1, 3, "%58+Tasks · 2 de 3", 0])
         self.assertIn("1 espera você", found["botao"])
         self.assertIn("2BEspera seu ok", found["lista"])
         self.assertIn("3Centrou depoisBacklog", found["lista"])

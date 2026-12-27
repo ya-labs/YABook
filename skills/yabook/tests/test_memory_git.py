@@ -73,8 +73,31 @@ class GitMemoryTest(unittest.TestCase):
             self.assertEqual(git(b.root, "rev-parse", "HEAD").stdout.strip(), head)
             self.assertIn("versão B", (b.root / "records/R1.json").read_text(encoding="utf-8"))
 
+    def test_conflict_is_explained_and_ends_after_the_person_resolves_it(self):
+        from memory_runtime import publish_worker
+        from memory_runtime.gitstore import CONFLICT
+        with tempfile.TemporaryDirectory() as d:
+            a, b = self.machines(Path(d))
+            self.learn(a, "R1", "versão A")
+            self.learn(b, "R1", "versão B")
+            publish_worker.work(b.root)
+            entry = dict(title="Registro R2", scope=["Demo"], content="c", application="a", state="hypothesis")
+            with patch("memory_runtime.publish_worker.launch"):
+                publication = self.batch(b, [dict(collection="records", id="R2", value=entry)], background=Path(d) / "config.json")["publication"]
+            self.assertEqual((publication["falha"], publication["aviso"]), ("conflict", CONFLICT))
+            git(b.root, "pull", "--rebase", check=False)
+            while (b.root / ".git/rebase-merge").exists():
+                for path in git(b.root, "diff", "--name-only", "--diff-filter=U").stdout.split():
+                    git(b.root, "checkout", "--theirs", "--", path)
+                git(b.root, "add", "-A")
+                git(b.root, "-c", "core.editor=true", "rebase", "--continue", check=False)
+            git(b.root, "push")
+            self.assertEqual(publish(b)["status"], "published")
+            self.assertIsNone(publish_worker.pending(b))
+            self.assertIn("versão B", (b.root / "records/R1.json").read_text(encoding="utf-8"))
+
     def single(self, root):
-        """Uma máquina sem remoto: o envio fica pendente, o commit não."""
+        """Uma máquina sem remoto: o commit conclui a publicação."""
         vault = Vault(root / "a"); vault.bootstrap("demo")
         git(root, "init", "-q", "-b", "main", str(vault.root))
         git(vault.root, "config", "user.name", "a"); git(vault.root, "config", "user.email", "a@x.invalid")
@@ -150,7 +173,7 @@ class GitMemoryTest(unittest.TestCase):
                 with self.assertRaises(OSError):
                     self.batch(a, [dict(collection="records", id="R1", value=entry)])
             a.recover()
-            self.assertEqual(publish(a)["status"], "pending_push")  # commit feito; só falta o remoto
+            self.assertEqual(publish(a)["status"], "local_only")  # commit feito; sem remoto, nada mais a fazer
             self.assertEqual(self.dirty(a), "")
 
     def test_group_created_and_archived_before_commit_is_published(self):
@@ -159,7 +182,7 @@ class GitMemoryTest(unittest.TestCase):
             group = dict(title="Assunto", scope=["Demo"], kind="topic", members=[], state="confirmed")
             self.batch(a, [dict(collection="groups", id="G1", value=group)], publish_now=False)
             self.batch(a, [dict(collection="groups", id="G1", value=dict(group, state="archived"))], publish_now=False)
-            self.assertEqual(publish(a)["status"], "pending_push")  # commit feito; só falta o remoto
+            self.assertEqual(publish(a)["status"], "local_only")  # commit feito; sem remoto, nada mais a fazer
             self.assertEqual(self.dirty(a), "")
 
     def test_inventory_reports_missing_and_sensitive(self):
