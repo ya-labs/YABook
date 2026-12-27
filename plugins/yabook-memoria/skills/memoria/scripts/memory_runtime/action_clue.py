@@ -9,11 +9,11 @@ from pathlib import Path
 
 from .commit_clue import without_heredocs
 from .file_clue import _index, _read
-from .padroes import ACTIONS
+from .padroes import ACTIONS, REMINDERS
 
 LIMIT = 600
 RULES = 4  # por ação
-INDEX = "acoes-indice.json"
+INDEX = "acoes-indice-2.json"  # muda junto com o que _declared lê
 _JOINED = re.compile(r"[\\`]\r?\n")
 _HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n.*?\n\1@", re.S)  # texto do PowerShell
 _TOKEN = re.compile(r"""(?P<comment>(?<![^\s;&|()])\#[^\n]*)|(?P<redirect>[\d&]?>>?(?:&\d)?)|(?P<end>[;&|()\n]+)|"""
@@ -26,6 +26,11 @@ _WRITERS = {"tee-object", "set-content", "add-content", "out-file"}
 _SWITCHES = {"-append", "-force", "-nonewline", "-noclobber", "-passthru"}  # as outras opções levam valor
 _GH = {("issue", "create"): "criar-issue", ("issue", "new"): "criar-issue", ("pr", "create"): "abrir-pr", ("pr", "new"): "abrir-pr"}
 
+WRITE = REMINDERS[0]  # vale na resposta final: volta a cada turno, só a primeira frase
+_INLINE = re.compile(r"""\.write_(?:text|bytes)\(|\bopen\((?:[^\n]{0,200}?,)?\s*(?:mode\s*=\s*)?['"][wax]b?\+?['"]""")
+_RUNS_PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?[\"']?\s|\bpy\s+-", re.I)  # senão é busca pelo texto
+_END = re.compile(r"""(?<![\d\s])(?<!\bex)[.!?]["”*_`)]*(?=\s+["“*_`(\[]*[A-ZÀ-Ý])""")  # abreviação e número não terminam a frase
+_FILE = re.compile(r"\.(?!(?:log|tmp|out|err)$)[A-Za-z]\w{0,9}$", re.I)
 _GH_EDIT = {("issue", "edit"): "criar-issue", ("pr", "edit"): "abrir-pr"}
 
 
@@ -93,6 +98,28 @@ def actions(command, files, folder, root=""):
     return list(dict.fromkeys(action for action, _ in targets_of(command, files, folder, root)))
 
 
+def _written(name, words, targets):
+    """Arquivos que o comando grava: os do redirecionamento e os dos comandos que escrevem."""
+    if name in _WRITERS:
+        return targets + _destination(words[1:])
+    return targets + words[1:] if name == "tee" else targets
+
+
+def wrote(command, files):
+    """O agente gravou algum arquivo que pode citar na resposta; `.log` e temporários não contam."""
+    if files or _INLINE.search(command) and _RUNS_PYTHON.search(command):
+        return True
+    for words, targets in _commands(command):
+        while words and _PREFIX.fullmatch(words[0]):
+            words = words[1:]
+        name = ntpath.basename(words[0]).casefold() if words else ""
+        if name == "sed" and any(re.match(r"-[A-Za-z]*i|--in-place", word) for word in words):
+            return True
+        if any(_FILE.search(path) for path in _written(name, words, targets)):
+            return True
+    return False
+
+
 def targets_of(command, files, folder, root="", table=None):
     """(ação, documento gravado) de cada ação; fora de documento, o segundo é vazio. `table`: subcomandos do gh."""
     document = lambda path: (_document(path, folder, root), _full(path, folder))
@@ -103,11 +130,7 @@ def targets_of(command, files, folder, root="", table=None):
         name = ntpath.basename(words[0]).casefold() if words else ""
         if name == "cd" and words[1:]:
             folder = _full(words[1], folder)
-        if name in _WRITERS:
-            targets = targets + _destination(words[1:])
-        elif name == "tee":
-            targets = targets + words[1:]
-        found += [document(path) for path in targets]
+        found += [document(path) for path in _written(name, words, targets)]
         if "--help" in words or "-h" in words:
             continue
         if name in ("gh", "gh.exe"):
@@ -140,9 +163,15 @@ def redone(waiting, command, files, folder, root=""):
     return [item for item in waiting if (item[0], item[1]) in again]
 
 
+def _declared(entry):
+    """Ações e momentos que o registro declara e esta versão conhece."""
+    return [name for field, known in (("actions", ACTIONS), ("remind_on", REMINDERS))
+            for name in entry.get(field) or [] if name in known]
+
+
 def find(root, config_dir, done, scopes, delivered):
     """Registros confirmados, do escopo e ainda não entregues, até RULES por ação."""
-    index = _index(root, config_dir, INDEX, lambda entry: [a for a in entry.get("actions") or [] if a in ACTIONS])
+    index = _index(root, config_dir, INDEX, _declared)
     if not any(index.get(action) for action in done):
         return []
     from .core import scoped
@@ -153,7 +182,7 @@ def find(root, config_dir, done, scopes, delivered):
                    for name in index.get(action, []) if name not in found]
         found.update((entry["id"], entry) for entry in ordered(
             entry for entry in entries if entry.get("content") and entry.get("state", "confirmed") == "confirmed"
-            and action in (entry.get("actions") or []) and scoped(entry.get("scope") or [], scopes)
+            and action in _declared(entry) and scoped(entry.get("scope") or [], scopes)
             and on_this_machine(entry) and not covered(delivered, entry, "knowledge"))[:RULES])
     return list(found.values())
 
@@ -165,3 +194,15 @@ def notice(found, done):
         end = " (id %s)" % entry["id"]
         lines.append(clip("- %s: %s" % (entry["title"], " ".join(entry["content"].split())), LIMIT - len(end) - 1) + end)
     return "\n".join(lines)
+
+
+def reminder(found):
+    """Uma linha por registro, com a primeira frase: é o que cabe repetir a cada turno."""
+    from .views import clip
+
+    def first(entry):
+        text = " ".join(entry["content"].split())
+        ends = (match.end() for match in _END.finditer(text))
+        return text[:next((end for end in ends if text.count("[", 0, end) == text.count("]", 0, end)), None)]
+    return "\n".join("Memória YABook, para a sua resposta: %s (id %s)" % (clip(first(entry), LIMIT), entry["id"])
+                     for entry in found)

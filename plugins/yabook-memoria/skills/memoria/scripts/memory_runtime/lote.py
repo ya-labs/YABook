@@ -3,7 +3,7 @@ import json
 
 from .core import (COLLECTIONS, EVIDENCE_LEVELS, EVIDENCE_TYPES, MANAGED, RECORD_KINDS, STATES, evidence_problems,
                    filled, snapshot_problems, texts)
-from .padroes import ACTIONS, ID
+from .padroes import ACTIONS, ID, REMINDERS
 
 VERDICTS = ("add", "update", "relate", "archive", "delete")
 SOURCES = ("development", "user_statement")
@@ -36,7 +36,8 @@ def help_text(learn):
     example = EXAMPLE if learn else {k: v for k, v in EXAMPLE.items() if k != "learning"}
     lines = ["Exemplo completo de --input:", "", json.dumps(example, ensure_ascii=False, indent=2), "", "Valores aceitos:",
              "  assessment.verdict: " + ", ".join(VERDICTS), "  collection: " + ", ".join(COLLECTIONS),
-             "  kind (records): " + ", ".join(RECORD_KINDS), "  actions (records, opcional): " + ", ".join(ACTIONS), "  state: " + ", ".join(STATES),
+             "  kind (records): " + ", ".join(RECORD_KINDS), "  actions (records, opcional): " + ", ".join(ACTIONS),
+             "  remind_on (records, opcional): " + ", ".join(REMINDERS), "  state: " + ", ".join(STATES),
              "  evidence.type: " + ", ".join(EVIDENCE_TYPES), "  evidence.level: " + ", ".join(EVIDENCE_LEVELS)]
     if learn:
         lines += ["  learning.source: " + ", ".join(SOURCES), "",
@@ -101,6 +102,13 @@ def _update_problems(change, value, old):
         yield "Atualização omite campos existentes sem remove_fields: " + ", ".join(sorted(omitted))
 
 
+def _moment_problems(value, old):
+    """Nome desconhecido em `actions` ou `remind_on`; o que já estava no registro veio de versão mais nova e fica."""
+    for field, known in (("actions", ACTIONS), ("remind_on", REMINDERS)):
+        if field in value and not (texts(value[field]) and set(value[field]) <= {*known, *(old.get(field) or [])}):
+            yield "Valor inválido em %s: use uma lista com %s" % (field, ", ".join(known))
+
+
 def plan(before, changes, skip=(), learn=False):
     """(base resultante, valores anteriores, problemas) do lote; a base só vale sem problemas.
 
@@ -153,6 +161,8 @@ def plan(before, changes, skip=(), learn=False):
                 value = {k: v for k, v in change.items() if k not in CHANGE_FIELDS}
             found += _update_problems(change, value, old or {})
             found += evidence_problems(value)
+            if collection == "records":
+                found += _moment_problems(value, old or {})
             if learn:
                 found += _learn_problems(collection, change, value, before, changes)
             entry = dict(value, id=identifier, revision=(old or {}).get("revision", 0) + 1)
