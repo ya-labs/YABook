@@ -563,6 +563,19 @@ def command_parts(command):
     return parts
 
 
+def memory_sending(cfg, status):
+    """Linha do início da conversa quando o envio da memória parou ou perdeu o destino."""
+    if not cfg.get("memory_root"):
+        return ""
+    try:
+        from memory_runtime.core import Vault
+        from memory_runtime.publish_worker import opening
+        warning = opening(Vault(cfg["memory_root"]), status)
+    except Exception:  # aviso não impede a abertura
+        return ""
+    return "\n" + warning if warning else ""
+
+
 def publish_automatic(cfg):
     """Agenda o envio de lote automático já autorizado; commit e push rodam fora do hook (#817).
 
@@ -1792,8 +1805,7 @@ def opening(event, state, session, root, ready, done=(), apart=False):
                 ensure_ascii=False) + ". Informe à pessoa se for relevante; propostas ficam em review."
         if warning:
             text += "\n" + warning
-        if published in ("pending_push", "pending_commit", "failed", "conflict"):
-            text += "\nPublicação automática de memória pendente (" + published + "); a memória local está atualizada."
+        text += memory_sending(cfg, published)
         ready["avisos"] = text
         if cfg.get("memory_root") and "fim" not in ready:
             discard("memory_runtime.queue", "discard_notices", notices)
