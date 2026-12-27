@@ -15,7 +15,7 @@ WAIT = 3.0  # espera total de um hook pela trava; o host cancela o hook em 15 s 
 ACCESS_WAIT = 1.0  # erro de acesso no Windows (os.replace com leitor ou antivírus) costuma passar logo
 RETRY = 0.05
 # Listas e contagens que vários hooks acumulam; nas demais chaves vale o valor inteiro de quem mudou.
-ACCUMULATED = ("delivered", "atrito_prompts", "turno_comandos", "turno_acoes", "turno_memoria")
+ACCUMULATED = ("delivered", "atrito_prompts", "turno_comandos", "turno_acoes", "turno_memoria", "acao_avisada")
 ABSENT = object()
 
 
