@@ -69,6 +69,9 @@ Antes do PR, rode só os testes da parte alterada, com
 e resume; termina com 3 quando não conhece o teste de algum. A suíte inteira roda
 no CI em todo PR para a `dev`, antes do merge, todo dia na `dev` e na release.
 
+PR para a `dev` entra por merge commit, inclusive o de issue individual. Squash só na
+publicação, da `dev` para a `main`; os passos estão em `manual/processos/release-do-plugin.md`.
+
 Ao alterar arquivos, termine com uma sugestão de commit no padrão do YABook.
 
 ## Documentação
