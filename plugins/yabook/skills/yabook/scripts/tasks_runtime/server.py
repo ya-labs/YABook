@@ -40,7 +40,7 @@ MAX_BODY = 2_000_000
 SHELL = ("index.html", "app.css", "app.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
-SCREENS = ("testes", "decisoes")  # telas caras: a última leitura sai na hora e a nova é feita por trás
+SCREENS = ("agentes", "agentes-esperas", "testes", "decisoes", "agentes-conversas", "agentes-entregas")  # telas caras: a última leitura sai na hora e a nova é feita por trás
 
 
 def duel_texts(cfg):
@@ -60,25 +60,50 @@ class Board:
     def __init__(self, store, cfg=None):
         self.store, self.cfg = store, cfg or {}
         self.tasks = Tasks(store, self.cfg)
-        self.screens = screen_cache.ScreenCache(store.root / "local" / "telas",
-                                                # só o que muda o conteúdo: o resto da configuração não descarta o guardado
-                                                json.dumps([self.cfg.get("machine"), sorted(store.terms or []), str(self.cfg.get("placar_duelos"))]))
+        self.screens = screen_cache.ScreenCache(store.root / "local" / "telas", self.stamp())
 
-    def screen(self, name):
-        """Leitura de tela guardada; a marca junta o quadro, os turnos e os testes. Sem a parte, ImportError."""
+    def stamp(self):
+        """Só o que muda o conteúdo: o resto da configuração não descarta o guardado."""
+        return json.dumps([self.cfg.get("machine"), sorted(self.store.terms or []), str(self.cfg.get("placar_duelos"))])
+
+    def fresh_terms(self):
+        """Termo novo na lista vale já, sem religar o Tasks: relê o arquivo e descarta o guardado."""
+        path = self.cfg.get("terms")
+        if not isinstance(path, str):
+            return
+        from .precommit_hook import load_terms
+        terms = load_terms(path)
+        if terms is not None and terms != self.store.terms:
+            self.store.terms = terms
+            self.screens.restamp(self.stamp())
+
+    def reading(self, name):
+        """O que lê cada tela guardada. Plugins separados: sem a parte, ImportError."""
         store, cfg = self.store, self.cfg
         if name == "decisoes":
             from . import decisions
-
-            def build():
-                return decisions.overview(store, cfg, wait=False)
-        else:
+            return lambda: decisions.overview(store, cfg, wait=False)
+        if name == "testes":
             from . import authors, duels
 
-            def build():
+            def tests():
                 data = duels.overview(cfg, wait=False)
                 authors.sign(store, data["duelos"])
                 return data
+            return tests
+        if name == "agentes-conversas":
+            from . import agents_talks
+            return lambda: agents_talks.listing(store, cfg)
+        from . import agents_screen
+        read = {"agentes": agents_screen.cards, "agentes-esperas": agents_screen.waiting_for_you,
+                "agentes-entregas": agents_screen.deliveries}[name]
+        return lambda: read(store, cfg)
+
+    def screen(self, name):
+        """Leitura de tela guardada; a marca junta o quadro, os turnos, os testes e o que ela marcou nas Decisões."""
+        if name.startswith("agentes"):
+            self.fresh_terms()
+        store, cfg = self.store, self.cfg
 
         def mark():
             from . import decisions, duels
@@ -87,7 +112,7 @@ class Board:
             except OSError:
                 marked = ""
             return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
-        return self.screens.get(name, mark, build)
+        return self.screens.get(name, mark, self.reading(name))
 
     def tests(self):
         """A tela Testes: o placar guardado com os textos do Docs, lidos a cada pedido."""
@@ -530,6 +555,22 @@ class Handler(BaseHTTPRequestHandler):
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 return self._send(HTTPStatus.OK, self.board.screen("decisoes"))
+            if url.path == "/api/tela-agentes" or url.path.startswith("/api/tela-agentes/"):
+                if not self._valid_token():  # traz trechos das conversas locais
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                try:
+                    from . import agents_screen
+                except ImportError:  # plugins separados: sem a parte de Agentes
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Agents não instalada")
+                part = url.path[len("/api/tela-agentes"):].strip("/")
+                self.board.fresh_terms()
+                if part.startswith("conversa/"):
+                    from . import agents_talks
+                    return self._send(HTTPStatus.OK, agents_talks.exchange(self.board.store, self.board.cfg, part.split("/", 1)[1]))
+                name = "agentes-" + part if part else "agentes"
+                if name in SCREENS:
+                    return self._send(HTTPStatus.OK, self.board.screen(name))
+                return self._send(HTTPStatus.OK, agents_screen.detail(self.board.store, self.board.cfg, unquote(part)))
             if url.path == "/api/testes":
                 if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

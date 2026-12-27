@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-FORMAT = 2  # suba quando o conteúdo de uma leitura mudar de formato ou de filtro: o guardado antigo é descartado
+FORMAT = 3  # suba quando o conteúdo de uma leitura mudar de formato ou de filtro: o guardado antigo é descartado
 WAIT = 0.3  # leitura que termina nisso já sai nova
 REST = 10  # a mesma leitura só se repete depois de dez vezes o que ela custou: no máximo um décimo do processador
 REST_MAX = 15  # teto do descanso, em segundos
@@ -39,9 +39,24 @@ class _Job:
 class ScreenCache:
     def __init__(self, folder, stamp="", max_age=MAX_AGE, wait=WAIT):
         self.folder, self.max_age, self.wait = Path(folder), max_age, wait
-        self.stamp = hashlib.sha256(("%s %s" % (FORMAT, stamp)).encode()).hexdigest()[:16]
+        self.stamp = self._hash(stamp)
         self._lock, self._refreshing = threading.Lock(), threading.Lock()
         self._memory, self._running, self._failed = {}, {}, set()
+
+    @staticmethod
+    def _hash(stamp):
+        return hashlib.sha256(("%s %s" % (FORMAT, stamp)).encode()).hexdigest()[:16]
+
+    def restamp(self, stamp):
+        """O que filtra o conteúdo mudou: o guardado anterior é apagado."""
+        with self._lock:
+            if self._hash(stamp) == self.stamp:
+                return
+            self.stamp = self._hash(stamp)
+            self._memory.clear()
+            self._running.clear()
+            for path in self.folder.glob("*.json"):
+                path.unlink(missing_ok=True)
 
     def _path(self, name):
         return self.folder / (name + ".json")
