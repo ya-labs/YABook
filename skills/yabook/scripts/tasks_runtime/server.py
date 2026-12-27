@@ -81,15 +81,20 @@ class Board:
                 return data
 
         def mark():
-            from . import duels
-            return "%s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg))
+            from . import decisions, duels
+            try:  # o `task answer` do terminal só grava aqui; pelo conteúdo, para uma regravação igual não contar
+                marked = hashlib.sha256((store.root / decisions.STATE).read_bytes()).hexdigest()
+            except OSError:
+                marked = ""
+            return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
         return self.screens.get(name, mark, build)
 
     def tests(self):
         """A tela Testes: o placar guardado com os textos do Docs, lidos a cada pedido."""
         data, texts = dict(self.screen("testes")), duel_texts(self.cfg)
         data["duelos"] = [dict(duel, texto=texts[duel["id"]]) if duel["id"] in texts else duel for duel in data["duelos"]]
-        data["a_seguir"] = [item for item in texts.values() if item.get("situacao") == "a seguir"]
+        started = {duel["id"] for duel in data["duelos"] if duel["situacao"] in ("rodando", "terminado")}
+        data["a_seguir"] = [item for item in texts.values() if item.get("situacao") == "a seguir" and item["id"] not in started]
         return data
 
     def warm(self):
@@ -709,7 +714,8 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print(json.dumps(dict(url=url, pid=os.getpid()), ensure_ascii=False), flush=True)
     from . import decision_alert
-    server.decisions = decision_alert.Watch(store, cfg, url)
+    screens = server.RequestHandlerClass.board.screens
+    server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"))
     threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     threading.Thread(target=server.RequestHandlerClass.board.warm, daemon=True).start()
     try:

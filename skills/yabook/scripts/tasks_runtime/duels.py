@@ -138,16 +138,23 @@ def _gain(score, names):
         cost = (score["medidas"].get("equivalente_usd") or {}).get("dif")
         return dict(vencedor=None, contra=names[base], destaque="Empate" if same and not round((cost or 0) * 100) else "Sem diferença clara", tambem=None)
     won = score["veredito"] == "venceu"
-    said = []
+    said, cheaper = [], False
     for key, less, more in (("equivalente_usd", "mais barato", "mais caro"), ("api_seg", "mais rápido", "mais lento")):
         dif = (score["medidas"].get(key) or {}).get("dif")
-        if dif is None or not round(dif * 100):
-            continue
+        if dif is None or not round(dif * 100) or (not won and dif <= -1):
+            continue  # com o desafiante a custo zero não há razão a mostrar
         # quanto o vencedor gasta a menos que o outro; a conta do programa é do desafiante sobre a base
         value = dif if won else 1 / (1 + dif) - 1
         said.append("%s %s" % (_percent(value), less if value < 0 else more))
+        cheaper = cheaper or (key == "equivalente_usd" and value < 0)
+    winner, loser = score["lados"][other if won else base], score["lados"][base if won else other]
+    if not cheaper and winner["aprovadas"] > loser["aprovadas"]:  # o destaque é o motivo da vitória, nunca o que ela custou a mais
+        headline = "Aprovou mais (%d de %d contra %d de %d)" % (winner["aprovadas"], winner["julgadas"], loser["aprovadas"], loser["julgadas"])
+        rest = said
+    else:
+        headline, rest = said[0] if said else "aprovou mais", said[1:]
     return dict(vencedor=names[other if won else base], contra=names[base if won else other],
-                destaque=said[0] if said else "aprovou mais", tambem="e " + said[1] if len(said) > 1 else None)
+                destaque=headline, tambem="e " + " e ".join(rest) if rest else None)
 
 
 def _state(data, path, running, reasons, done):

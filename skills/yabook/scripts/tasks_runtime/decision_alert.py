@@ -10,15 +10,18 @@ SECONDS = 30
 
 
 class Watch:
-    def __init__(self, store, cfg, url):
-        self.store, self.cfg, self.url = store, cfg or {}, url
+    def __init__(self, store, cfg, url, changed=None):
+        self.store, self.cfg, self.url, self.changed = store, cfg or {}, url, changed
         self.mark, self.waiting = None, set()
 
     def tick(self):
         """Uma volta: devolve os itens avisados agora. A decisão espera uma volta para que as que chegam juntas virem um aviso só."""
         from . import accounts, decisions, waiting  # só na volta: o quadro abre sem carregar o que lê os chats e o Git
         items = [item for item in decisions.overview(self.store, self.cfg)["decisoes"] if item["origem"] != "fila"]
-        self.mark = " ".join(sorted(item["chave"] + (item["marca"] or "") + str(item["chat"] and item["chat"]["conversa"]) for item in items))
+        mark = " ".join(sorted(item["chave"] + (item["marca"] or "") + str(item["chat"] and item["chat"]["conversa"]) for item in items))
+        if self.changed and self.mark is not None and mark != self.mark:
+            self.changed()  # antes de publicar a marca: quem for avisado já lê de novo
+        self.mark = mark
         with self.store.lock():
             known = decisions.state(self.store)
             first = known is None or decisions.EARLY in known

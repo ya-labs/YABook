@@ -1,6 +1,7 @@
 """Leitura pesada das telas: feita uma vez, guardada em `local/telas` e reaproveitada até a origem mudar.
 
-Quem pede recebe na hora o que já foi lido, com `atualizando` enquanto uma leitura nova corre por trás.
+Quem pede recebe na hora o que já foi lido. `atualizando` diz que o guardado não está conferido como em dia: a leitura nova
+corre por trás ou espera o descanso, e quem pediu deve perguntar de novo. `falhou` diz que a última releitura deu erro.
 Pedidos iguais ao mesmo tempo esperam a mesma leitura.
 """
 import datetime
@@ -10,9 +11,10 @@ import threading
 import time
 from pathlib import Path
 
-FORMAT = 1  # suba quando o conteúdo de uma leitura mudar de formato ou de filtro: o guardado antigo é descartado
+FORMAT = 2  # suba quando o conteúdo de uma leitura mudar de formato ou de filtro: o guardado antigo é descartado
 WAIT = 0.3  # leitura que termina nisso já sai nova
 REST = 10  # a mesma leitura só se repete depois de dez vezes o que ela custou: no máximo um décimo do processador
+REST_MAX = 15  # teto do descanso, em segundos
 MAX_AGE = 30  # as gravações dos chats mudam sem marca barata: depois disso, relê por trás
 SLOW, DELAY = 0.5, 3.0  # releitura cara espera a tela que a pediu desenhar antes de disputar o processo
 UNFINISHED = ("calculando", "conferindo")  # o valor ainda vai mudar sem a origem mudar
@@ -31,7 +33,7 @@ def _insist(action):
 
 class _Job:
     def __init__(self):
-        self.done, self.entry, self.error = threading.Event(), None, None
+        self.done, self.entry, self.error, self.stale = threading.Event(), None, None, False
 
 
 class ScreenCache:
@@ -39,7 +41,7 @@ class ScreenCache:
         self.folder, self.max_age, self.wait = Path(folder), max_age, wait
         self.stamp = hashlib.sha256(("%s %s" % (FORMAT, stamp)).encode()).hexdigest()[:16]
         self._lock, self._refreshing = threading.Lock(), threading.Lock()
-        self._memory, self._running = {}, {}
+        self._memory, self._running, self._failed = {}, {}, set()
 
     def _path(self, name):
         return self.folder / (name + ".json")
@@ -60,10 +62,11 @@ class ScreenCache:
         with self._lock:
             self._memory.pop(name, None)
             self._running.pop(name, None)
+            self._failed.discard(name)
             self._path(name).unlink(missing_ok=True)
 
     def get(self, name, mark, build):
-        """O que `build` devolveu, mais `lido_em` e `atualizando`. `mark` diz se a origem mudou."""
+        """O que `build` devolveu, mais `lido_em`, `atualizando` e `falhou`. `mark` diz se a origem mudou."""
         with self._lock:
             entry = self._memory.get(name) or self._load(name)
             if entry:
@@ -74,22 +77,23 @@ class ScreenCache:
                 threading.Thread(target=self._run, args=(name, mark, build, job), daemon=True).start()
         job.done.wait(self.wait if entry else None)
         if job.done.is_set() and not job.error:
-            entry, updating = job.entry, False
+            entry, updating = job.entry, job.stale
         elif entry:
             updating = not job.done.is_set()
         else:
             raise job.error
-        return dict(entry["value"], lido_em=entry["at"], atualizando=updating)
+        return dict(entry["value"], lido_em=entry["at"], atualizando=updating, falhou=name in self._failed)
 
     def _run(self, name, mark, build, job):
         try:
             entry = self._memory.get(name)
-            if entry and entry["mark"] and time.time() - entry["time"] < REST * entry.get("cost", 0):
-                job.entry = entry
-                return
             current = mark()
             if entry and entry["mark"] == current and time.time() - entry["time"] < self.max_age:
                 job.entry = entry
+                return
+            # o descanso limita a releitura, nunca a resposta: o que não foi relido sai como ainda por atualizar
+            if entry and entry["mark"] and time.time() - entry["time"] < min(REST * entry.get("cost", 0), REST_MAX):
+                job.entry, job.stale = entry, True
                 return
             if entry:  # uma releitura por vez, para não disputar o processo com quem está pedindo
                 if entry.get("cost", 0) > SLOW:
@@ -104,10 +108,14 @@ class ScreenCache:
                              cost=time.time() - started, time=time.time(), at=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
             with self._lock:
                 if self._running.get(name) is job:
+                    self._failed.discard(name)
                     self._memory[name] = job.entry
                     self._save(name, job.entry)
         except Exception as error:  # quem pediu recebe; sem isso a espera não acaba
             job.error = error
+            with self._lock:
+                if self._running.get(name) is job:
+                    self._failed.add(name)
         finally:
             with self._lock:
                 if self._running.get(name) is job:

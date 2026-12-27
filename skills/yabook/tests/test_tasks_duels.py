@@ -146,6 +146,15 @@ class DuelsTest(unittest.TestCase):
         duels._scores.clear()
         self.assertEqual(self.only()["ganho"], dict(vencedor="Novo", contra="Atual", destaque="34% mais barato", tambem=None))
 
+    def test_winning_by_approving_more_never_shows_the_extra_cost_as_the_gain(self):
+        def card(verdict, cost, approved):
+            sides = dict(A=dict(aprovadas=approved[0], julgadas=8), B=dict(aprovadas=approved[1], julgadas=8))
+            return duels._gain(dict(veredito=verdict, base="A", des="B", lados=sides, medidas=dict(equivalente_usd=dict(dif=cost))),
+                               dict(A="Puro", B="Novo"))
+        gain = card("perdeu", -0.2, (8, 3))  # o Puro venceu o Novo custando 25% mais
+        self.assertEqual((gain["vencedor"], gain["destaque"], gain["tambem"]), ("Puro", "Aprovou mais (8 de 8 contra 3 de 8)", "e 25% mais caro"))
+        self.assertEqual(card("perdeu", -1, (8, 3))["destaque"], "Aprovou mais (8 de 8 contra 3 de 8)")  # o outro lado custou zero
+
     def test_missing_folder_and_unreadable_duel_do_not_break_the_screen(self):
         self.assertEqual(duels.overview(dict(duelos=str(self.root / "nada"))), dict(disponivel=False, duelos=[]))
         self.duel("um")

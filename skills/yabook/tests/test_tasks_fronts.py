@@ -351,17 +351,41 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
   const front = { nome: "+Loja", numero: 4, papel: "coordenador", cor: "verde" };
   app.estado = { colunas: [], tarefas: [{ id: "a", papel: "entrada", titulo: "A" }], frentes: [
     { ...front, id: "loja", cards: [{ id: "a" }] }, { ...front, id: "loja:x", rotulo: "Loja-2", titulo: "Vitrine", cards: [] }] };
-  const [one, two] = boardPlans(app.estado), title = (plan) => planControl(plan).children[0].attrs.title.split(".")[0];
-  ({ um: text(planTag(one)), dois: text(planTag(two)), titulos: [title(one), title(two)], vazio: text(planList(two)) })
+  const [one, two] = boardPlans(app.estado);
+  ({ um: text(planTag(one)), dois: text(planTag(two)), titulos: [planName(one), planName(two)], vazio: text(planQueue(two)) })
 `, context)));
 '''
         result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
         found = json.loads(result.stdout)
         self.assertEqual((found["um"], found["dois"], found["titulos"]), ("%4+Loja", "Loja-2", ["%4 · +Loja", "Loja-2: Vitrine"]))
-        self.assertIn("Nenhuma tarefa neste plano", found["vazio"])
+        self.assertIn("Nada na fila", found["vazio"])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
-    def test_site_counts_the_plan_from_the_cards(self):
+    def test_site_lists_the_named_plans_of_a_front(self):
+        script = r'''
+const fs = require("node:fs"), vm = require("node:vm");
+const context = vm.createContext({ window: { addEventListener() {} }, document: { querySelector() { return null; }, addEventListener() {} } });
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+process.stdout.write(JSON.stringify(vm.runInContext(`
+  h = (tag, attrs, ...children) => ({ tag, attrs, children });
+  const text = (node) => [node].flat(9).map((n) => n && typeof n === "object" ? text(n.children) + "|" : n ?? "").join("").replace(/[|]+/g, "|");
+  const front = { nome: "+Loja", numero: 4, papel: "coordenador", cor: "verde" };
+  app.estado = { colunas: [], tarefas: [{ id: "a", numero: 1, papel: "concluido", titulo: "Feita" }, { id: "b", numero: 2, papel: "entrada", titulo: "Aberta" }], frentes: [
+    { ...front, id: "loja", rotulo: "Loja-1", titulo: "Vitrine", descricao: "Trocar a vitrine", cards: [{ id: "a" }, { id: "b" }] },
+    { ...front, id: "loja:x", rotulo: "Loja-2", titulo: "Caixa", situacao: "planejando", cards: [] }] };
+  const closed = text(frontPlans(boardPlans(app.estado)));
+  pref = (key, fallback) => key === "quadro.plano" ? "loja" : fallback;
+  ({ closed, open: text(frontPlans(boardPlans(app.estado))) })`, context)));
+'''
+        result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
+        found = json.loads(result.stdout)
+        for expected in ("Vitrine", "Trocar a vitrine", "Em andamento · Loja-1", "Caixa", "Planejando · Loja-2"):
+            self.assertIn(expected, found["closed"])
+        self.assertNotIn("Aberta", found["closed"])
+        self.assertIn("Aberta", found["open"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
+    def test_site_shows_each_front_without_counts(self):
         script = r'''
 const fs = require("node:fs"), vm = require("node:vm");
 const context = vm.createContext({ window: { addEventListener() {} }, document: { querySelector() { return null; }, addEventListener() {},
@@ -376,15 +400,14 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
     frentes: [{ id: "tasks", nome: "+Tasks", numero: 58, papel: "coordenador", cards: [{ id: "a" }, { id: "x" }, { id: "b", espera: true }, { id: "c", depois: true }, { id: "sumiu" }] }] };
   const plan = boardPlans(app.estado)[0];
   ({ feitos: plan.feitos, espera: plan.espera, total: plan.itens.length, rotulo: text(planBadges({ id: "b" })), fora: planBadges({ id: "x" }).length,
-     botao: text(planControl(plan)), lista: text(planList(plan)) })`, context)));
+     painel: text(frontPlans(boardPlans(app.estado))) })`, context)));
 '''
         result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
         found = json.loads(result.stdout)
-        self.assertEqual([found[key] for key in ("feitos", "espera", "total", "rotulo", "fora")], [1, 1, 3, "%58+Tasks · 2 de 3", 0])
-        self.assertIn("1 espera você", found["botao"])
-        self.assertIn("2BEspera seu ok", found["lista"])
-        self.assertIn("3Centrou depoisBacklog", found["lista"])
-        self.assertNotIn("Recolher", found["lista"])
+        self.assertEqual([found[key] for key in ("feitos", "espera", "total", "rotulo", "fora")], [1, 1, 3, "%58+Tasks", 0])
+        self.assertIn("BEspera vocêCConcluídosA", found["painel"].replace("PróximosB", "B"))
+        for gone in (" de 3", "entrou depois", "espera você", "%58+Tasks1"):
+            self.assertNotIn(gone, found["painel"])
 
 
 if __name__ == "__main__":
