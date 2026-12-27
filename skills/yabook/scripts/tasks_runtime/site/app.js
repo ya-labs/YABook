@@ -3798,6 +3798,9 @@ const VIEWS = {
         boardSelect("pai", "Pai", [["", "Pai: todos"], ...parents.map((task) =>
           [task.id, [task.numero ? `@${task.numero}` : "", task.titulo].filter(Boolean).join(" · ")])]),
         hiddenBoardSelect(tasks, repositories),
+        // O card do Quadro não mostra mais o assunto (#1022): o filtro por ele fica aqui.
+        estado.assuntos?.length ? boardSelect("assunto", "Assunto", [["", "Assunto: todos"],
+          ...estado.assuntos.map((item) => [item.id, item.nome]), ["-", "Sem assunto"]]) : null,
         h("select", { title: "Nível", class: activeFilterClass(levelFilter), onchange: (e) => { setPref("quadro.nivel", e.target.value); render(); } },
           [["", "Nível: todos"], ["epico", "Épicos"], ["historia", "Histórias"], ["tarefa", "Tarefas"], ["-", "Sem nível"]]
             .map(([v, n]) => h("option", { value: v, selected: v === levelFilter }, n))),
