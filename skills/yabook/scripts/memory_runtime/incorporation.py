@@ -2,7 +2,7 @@
 import copy
 
 from .core import COLLECTIONS, ID, digest, scoped, read_json
-from .gitstore import apply_and_publish, clean
+from .gitstore import apply_and_publish, clean, ready
 
 
 TRANSIENT = {"id", "revision", "origin", "source", "source_revision", "source_vault",
@@ -278,8 +278,10 @@ def _sync_apply(vault, payload, actor):
             seen_hash=candidate["remote_hash"], decision="incorporated", reason=decision["reason"])
     if ledger == original: return dict(status="unchanged", incorporated=[], publication=dict(status="unchanged"))
     changes.append(dict(collection="metadata", id="memory", value=dict(source_sync=ledger)))
-    clean(vault)
-    proposal = vault.prepare(changes, payload.get("assessment", {}), actor, expected_base_hash=plan["base_hash"])
+    with vault.writing():
+        ready(vault)
+        clean(vault)
+        proposal = vault.prepare(changes, payload.get("assessment", {}), actor, expected_base_hash=plan["base_hash"])
     result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"])
     return dict(status="memory_updated" if chosen else "decisions_recorded", incorporated=[target for _, _, _, target, _ in chosen],
                 pending=[key for key, entry in ledger["entries"].items() if entry.get("decision") == "pending"],

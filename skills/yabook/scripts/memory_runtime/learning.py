@@ -2,8 +2,8 @@
 import re
 from pathlib import Path
 
-from .core import COLLECTIONS, MANAGED, digest, project_scope, read_json, write_json
-from .gitstore import apply_and_publish, clean, git, pending_automatic
+from .core import COLLECTIONS, INTERRUPTED, MANAGED, digest, project_scope, read_json, write_json
+from .gitstore import apply_and_publish, clean, pending_automatic, waiting_push
 from .lote import LoteError, assessment_problems, learning_problems, plan
 
 
@@ -20,9 +20,12 @@ SIMILAR_LIMIT = 3
 
 
 def policy(config_path, root):
-    cfg = read_json(Path(config_path).expanduser())
-    if not cfg.get("memory_root") or Path(cfg["memory_root"]).expanduser().resolve() != root.resolve():
-        raise ValueError("Aprendizado exige a base configurada nesta máquina")
+    path = Path(config_path).expanduser()
+    cfg = read_json(path) if path.exists() else {}
+    if not cfg.get("memory_root"):
+        raise ValueError("Nenhuma base configurada em %s. Rode `bootstrap --configurar` com este --root e repita" % path)
+    if Path(cfg["memory_root"]).expanduser().resolve() != root.resolve():
+        raise ValueError("Aprendizado exige a base configurada nesta máquina: use --root %s" % cfg["memory_root"])
     mode = cfg.get("learning", {}).get("mode", "manual")
     if mode not in ("automatic", "manual"):
         raise ValueError("Política de aprendizado inválida")
@@ -176,7 +179,15 @@ def unchanged(snapshot, change):
 
 
 def learn(vault, payload, actor, config_path, workspace, queue=True, publish=True):
-    """publish=False (hook): grava e deixa o envio pendente para o processo de publicação."""
+    """Uma gravação por vez: a conferência da base não pode ver a gravação de outro processo pela metade."""
+    with vault.writing():
+        return _learn(vault, payload, actor, config_path, workspace, queue, publish)
+
+
+def _learn(vault, payload, actor, config_path, workspace, queue, publish):
+    """publish=False (hook): grava e deixa commit e envio pendentes para o processo de publicação.
+    publish="background" (comando): grava e faz o commit; só o envio vai para esse processo."""
+    background = publish == "background"
     actor = ACTORS.get(actor.strip().casefold(), actor.strip())  # um nome por agente no histórico
     original = payload
     cfg, mode = policy(config_path, vault.root)
@@ -198,8 +209,8 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
     distinct = learning.get("distinct", [])
     # Origem da decisão de gravar: permite medir o efeito do pedido do hook.
     learning = dict(learning, trigger=learning.get("trigger", "agent"))
-    workspace = str(Path(workspace).expanduser().resolve())
-    workspace = git(workspace, "rev-parse", "--show-toplevel", check=False).stdout.strip() or workspace
+    from .errors import repository_root
+    workspace = repository_root(workspace).as_posix()  # a mesma raiz e grafia do Git, sem abrir processo
     scope = project_scope(cfg, workspace)
     changes = []
     reasons = []
@@ -287,18 +298,22 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
         reasons.append("Conflitos não resolvidos exigem revisão")
     if mode != "automatic":
         reasons.append("Política de aprendizado manual")
-    # Uma transação interrompida/publicação pendente não permite novas escritas.
+    # Uma transação interrompida ou uma publicação manual sem commit não permite novas escritas.
+    stuck = ""
     # Publicação já commitada e presa (ex.: outra máquina publicou antes) é resolvida aqui.
-    if publish and (vault.local / "publication.json").exists() and not pending_automatic(vault):
-        from .gitstore import settle
+    sending = waiting_push(vault)  # commit feito, só o envio falta: este lote segue junto
+    if publish and not sending and (vault.local / "publication.json").exists() and not pending_automatic(vault):
+        from .gitstore import publish as commit
         try:
-            settle(vault)
-        except (OSError, ValueError):
-            pass  # sandbox ou offline: segue para a regra abaixo
+            commit(vault, push=False)
+        except (OSError, ValueError) as error:
+            stuck = str(error)  # sandbox ou commit feito por fora: segue para a regra abaixo
     # Lote automático sem commit (sandbox) não impede o próximo; manual pendente, sim.
     accumulated = pending_automatic(vault)
-    if (vault.local / "publication.json").exists() and not accumulated or (vault.local / "transaction.json").exists():
-        raise ValueError("Concluir recuperação/publicação pendente antes de aprender")
+    if (vault.local / "transaction.json").exists():
+        raise ValueError(INTERRUPTED)
+    if (vault.local / "publication.json").exists() and not accumulated and not waiting_push(vault):
+        raise ValueError(stuck or "Publicação pendente, sem commit: rode `publish` e repita o learn")
     clean(vault, accumulated["paths"] if accumulated else ())
     assessment = dict(payload["assessment"], learning=dict(learning, mode=mode,
                       execution="manual_review" if reasons else "automatic", review_reasons=sorted(set(reasons))))
@@ -322,13 +337,19 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
                 pass
         return dict(status="sandbox_read_only", changed=False, hint=hint(vault.root))
     if reasons:
+        if not scope and any(reason.startswith("Conhecimento fora do projeto") for reason in reasons):
+            place = next((c["value"]["scope"] for c in changes if c.get("value", {}).get("kind") not in ("profile", "preference")
+                          and c.get("value", {}).get("scope")), ["Org", "Projeto"])
+            extra["proximo"] = ("A pasta %s não está cadastrada como projeto. Rode `bootstrap --projeto \"%s\" --pasta \"%s\"`, "
+                                "`discard %s` e repita o learn." % (workspace, "/".join(place[:2]), workspace, proposal["id"]))
         return dict(status="pending_review", proposal=proposal["id"], reasons=sorted(set(reasons)),
                     stale_summaries=proposal["stale_summaries"], **extra)
     current, _ = policy(config_path, vault.root)
     if current != cfg:
         return dict(status="pending_review", proposal=proposal["id"], reasons=["Política/configuração mudou durante a curadoria"])
     try:
-        result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"], automatic=True, publish_now=publish)
+        result = apply_and_publish(vault, proposal["id"], proposal["approval_hash"], automatic=True, publish_now=publish,
+                                   background=config_path if background else None)
     except ValueError as error:
         if str(error).startswith(("Base mudou", "Publicação pendente")):  # nada foi gravado: a proposta ficaria sem dono em revisão
             vault.discard(proposal["id"])
@@ -338,7 +359,7 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
                 publication=result["publication"], stale_summaries=result["stale_summaries"], **extra)
 
 
-def learn_triggers(vault, identifier, phrases, actor, config_path, workspace):
+def learn_triggers(vault, identifier, phrases, actor, config_path, workspace, publish=True):
     """Acrescenta a frase da pessoa como gatilho de um registro achado fora das pistas."""
     phrases = [" ".join(p.split()) for p in phrases if isinstance(p, str) and p.strip()]
     if not 1 <= len(phrases) <= 3 or any(len(p) > 160 for p in phrases):
@@ -354,7 +375,7 @@ def learn_triggers(vault, identifier, phrases, actor, config_path, workspace):
                               "application": "Pistas de memória por sintoma.",
                               "evidence_status": "Somente gatilho de busca acrescentado; fato e evidências inalterados."},
                "changes": [{"collection": "records", "id": identifier, "value": value}]}
-    result = learn(vault, payload, actor, config_path, workspace)
+    result = learn(vault, payload, actor, config_path, workspace, publish=publish)
     try:  # a frase que a pista não pegou vira candidato a caso do avaliador, para a pessoa aprovar
         from .cases import add_candidate
         candidates = [key for phrase in phrases if (key := add_candidate(vault.root, phrase, identifier, "learn-triggers"))]
@@ -365,7 +386,7 @@ def learn_triggers(vault, identifier, phrases, actor, config_path, workspace):
     return result
 
 
-def learn_errors(vault, identifier, texts, actor, config_path, workspace, normalized=False):
+def learn_errors(vault, identifier, texts, actor, config_path, workspace, normalized=False, publish=True):
     """Acrescenta ao registro o trecho do erro que ele resolve (#848); a pista só sai com trecho igual."""
     from .errors import MAX_PER_RECORD, MIN_CHARS, normalize_line, take_failure, with_error
     texts = [text if normalized else normalize_line(text) for text in texts or () if isinstance(text, str)]
@@ -391,11 +412,11 @@ def learn_errors(vault, identifier, texts, actor, config_path, workspace, normal
                               "application": "Pista na falha da ferramenta.",
                               "evidence_status": "Somente trecho do erro acrescentado; fato e evidências inalterados."},
                "changes": [{"collection": "records", "id": identifier, "value": value}]}
-    return learn(vault, payload, actor, config_path, workspace)
+    return learn(vault, payload, actor, config_path, workspace, publish=publish)
 
 
-def attach_recent_failure(vault, payload, result, actor, config_path, workspace):
-    """Depois de um learn aplicado, anexa a falha recente do projeto aos registros de conhecimento do lote."""
+def attach_recent_failure(vault, payload, result, actor, config_path, workspace, publish=True):
+    """Depois de um learn aplicado, anexa a falha recente do projeto aos registros do lote que tratam dela."""
     if result.get("status") != "memory_updated":
         return result
     targets = [change["id"] for change in payload.get("changes", []) if change.get("collection") == "records"
@@ -403,14 +424,25 @@ def attach_recent_failure(vault, payload, result, actor, config_path, workspace)
                and change.get("value", {}).get("state", "confirmed") == "confirmed"]
     if not targets:
         return result
-    from .errors import take_failure
-    text = take_failure(Path(config_path).expanduser().parent, workspace)
+    from .errors import about_error, take_failure
+    related, refused = [], []
+    def about(text):
+        records = vault.snapshot()["records"]
+        related.extend(i for i in targets if i in records and about_error(records[i], text, [
+            other for identifier, other in records.items() if identifier not in targets]))
+        refused.extend([] if related else [text])
+        return bool(related)
+    # Sem registro que trate do erro, a falha continua disponível para o próximo learn ou learn-errors.
+    text = take_failure(Path(config_path).expanduser().parent, workspace, wanted=about)
+    if refused:
+        return dict(result, erro_nao_anexado="%s. Se um registro resolve esse erro, rode `learn-errors --id <id>`" % refused[0])
     if not text:
         return result
     attached = []
-    for identifier in targets:
+    for identifier in related:
         try:
-            if learn_errors(vault, identifier, [text], actor, config_path, workspace, normalized=True).get("status") == "memory_updated":
+            if learn_errors(vault, identifier, [text], actor, config_path, workspace, normalized=True,
+                            publish=publish).get("status") == "memory_updated":
                 attached.append(identifier)
         except (OSError, ValueError):
             pass  # o lote principal já foi aplicado; o trecho é complemento

@@ -70,7 +70,7 @@ class FlowTest(unittest.TestCase):
                 state="confirmed", evidence=[dict(type="code", ref="fixture:rtk@1", level="static")],
                 triggers=["busca de arquivos falha no rtk"]))]}
 
-    def fail(self, error=RTK, session="s1", cwd=None):
+    def tool_fails(self, error=RTK, session="s1", cwd=None):
         event = dict(hook_event_name="PostToolUseFailure", session_id=session, cwd=str(cwd or self.project),
                      tool_name="Bash", tool_input=dict(command="find . -not -name x"), error=error)
         return errors.on_failure(self.config, self.cfg.parent, event)
@@ -81,22 +81,22 @@ class FlowTest(unittest.TestCase):
         return attach_recent_failure(self.vault, payload, result, "test", self.cfg, self.project)
 
     def test_solution_learned_after_failure_is_delivered_when_the_error_repeats(self):
-        self.assertEqual(self.fail()[0], "")  # nada gravado ainda
+        self.assertEqual(self.tool_fails()[0], "")  # nada gravado ainda
         result = self.learn()
         self.assertEqual(result["erro_anexado"], ["R-rtk"])
         record = self.vault.snapshot()["records"]["R-rtk"]
         self.assertEqual(len(record["errors"]), 1)
         self.assertIn("rtk find does not support compound predicates", record["errors"][0])
-        text, details = self.fail(session="nova")  # outra conversa, mesmo erro
+        text, details = self.tool_fails(session="nova")  # outra conversa, mesmo erro
         self.assertIn("Limitações do rtk find", text)
         self.assertIn("rtk find não aceita -not nem -exec", text)
         self.assertEqual(details["ids"], ["R-rtk"])
-        self.assertEqual(self.fail(session="nova")[0], "")  # uma vez por sessão
+        self.assertEqual(self.tool_fails(session="nova")[0], "")  # uma vez por sessão
 
     def test_other_error_gets_nothing(self):
-        self.fail()
+        self.tool_fails()
         self.learn()
-        text, details = self.fail("Exit code 1\nfatal: not a git repository", session="nova")
+        text, details = self.tool_fails("Exit code 1\nfatal: not a git repository", session="nova")
         self.assertEqual(text, "")
         self.assertEqual(details["result"], "sem_registro")
 
@@ -107,11 +107,11 @@ class FlowTest(unittest.TestCase):
     def test_old_failure_or_other_project_is_not_attached(self):
         errors.remember_failure(self.cfg.parent, self.project, errors.signature(RTK),
                                 now=time.time() - (errors.FAILURE_MINUTES + 1) * 60)
-        self.fail(cwd=self.root / "outro")
+        self.tool_fails(cwd=self.root / "outro")
         self.assertNotIn("erro_anexado", self.learn())
 
     def test_failure_is_used_once(self):
-        self.fail()
+        self.tool_fails()
         self.learn()
         second = copy.deepcopy(self.payload)
         second["changes"][0].update(id="R-outro")
@@ -119,8 +119,51 @@ class FlowTest(unittest.TestCase):
         second["learning"]["distinct"] = ["R-rtk"]
         self.assertNotIn("erro_anexado", self.learn(second))
 
+    def test_unrelated_failure_is_not_attached_to_new_records(self):
+        """Caso real de 26/12: o erro do `ls` foi parar em dois registros que não falavam dele."""
+        self.tool_fails("Exit code 2\nls: unknown option -- time-sort=yes\nTry 'ls --help' for more information.")
+        payload = copy.deepcopy(self.payload)
+        payload["changes"] = [
+            dict(collection="records", id="R-oracle", value=dict(self.payload["changes"][0]["value"],
+                 title="Hospedagem gratuita já descartada", content="O cadastro só aceitou empresa.",
+                 application="Ao procurar servidor gratuito.", triggers=["servidor grátis com o PC desligado"])),
+            dict(collection="records", id="R-tempo", value=dict(self.payload["changes"][0]["value"],
+                 title="Tempo na tarefa certa", kind="procedure", content="Trocar a tarefa ativa a cada assunto.",
+                 application="Várias tarefas na mesma conversa.", triggers=["registre o tempo nas tarefas"]))]
+        result = self.learn(payload)
+        self.assertNotIn("erro_anexado", result)
+        self.assertIn("learn-errors --id", result["erro_nao_anexado"])
+        records = self.vault.snapshot()["records"]
+        self.assertEqual([(r["revision"], "errors" in r) for r in records.values()], [(1, False), (1, False)])
+        # A falha não se perde: continua disponível para o registro que tratar dela.
+        self.assertIn("time-sort", errors._read(self.cfg.parent / errors.FAILURES)[errors._key(self.project)]["errors"])
+
+    def test_only_the_related_record_of_the_batch_gets_the_excerpt(self):
+        self.tool_fails()
+        payload = copy.deepcopy(self.payload)
+        payload["changes"].append(dict(collection="records", id="R-outro", value=dict(
+            self.payload["changes"][0]["value"], title="Cor do botão", content="O botão principal é azul.",
+            application="Telas novas.", triggers=["qual a cor do botão"])))
+        self.assertEqual(self.learn(payload)["erro_anexado"], ["R-rtk"])
+        self.assertNotIn("errors", self.vault.snapshot()["records"]["R-outro"])
+
+    def test_common_words_do_not_relate_a_record_to_an_error(self):
+        entry = dict(title="Suíte de teste", content="A suíte inteira roda no CI.", application="Antes do PR.")
+        others = [dict(entry, title="Outro %d" % i) for i in range(5)]
+        text = "a suíte inteira roda depois do teste"
+        self.assertFalse(errors.about_error(entry, "e resume; " + text, others))  # termos presentes em toda a base
+        self.assertFalse(errors.about_error(dict(title="Porcelain", content="Louça", application="x"),
+                                            "error: unrecognized arguments: --porcelain", []))  # um termo só: na dúvida, não
+        busy = errors.signature("Error: listen EADDRINUSE: address already in use :::3000")
+        code = dict(title="Porta ocupada", content="EADDRINUSE aparece quando o Expo antigo segue aberto.", application="x")
+        self.assertTrue(errors.about_error(code, busy, others))  # um código de erro basta
+        self.assertFalse(errors.about_error(dict(title="Pasta", content="ENOENT no build", application="x"),
+                                            "enoent: open the bundle manifest", others))  # código de muitas causas, não
+        quoted = dict(title="Suíte", content="Mensagem: `x`. A suíte inteira roda depois do teste.", application="x")
+        self.assertTrue(errors.about_error(quoted, text, others))  # o registro cita o erro
+
     def test_preference_is_not_tied_to_an_error(self):
-        self.fail()
+        self.tool_fails()
         payload = copy.deepcopy(self.payload)
         payload["changes"][0]["value"].update(kind="preference", scope=["Pessoa"], authority="explicit")
         payload["learning"]["source"] = "user_statement"
@@ -131,7 +174,7 @@ class FlowTest(unittest.TestCase):
         result = learn_errors(self.vault, "R-rtk", ["rtk: rtk find does not support compound predicates"],
                               "test", self.cfg, self.project)
         self.assertEqual(result["status"], "memory_updated")
-        self.assertIn("R-rtk", self.fail(session="nova")[1]["ids"])
+        self.assertIn("R-rtk", self.tool_fails(session="nova")[1]["ids"])
         self.assertEqual(learn_errors(self.vault, "R-rtk", ["rtk: rtk find does not support compound predicates"],
                                       "test", self.cfg, self.project)["status"], "unchanged")
         with self.assertRaisesRegex(ValueError, "caracteres"):
@@ -141,9 +184,9 @@ class FlowTest(unittest.TestCase):
         self.learn()
         with self.assertRaisesRegex(ValueError, "Sem falha recente"):
             learn_errors(self.vault, "R-rtk", None, "test", self.cfg, self.project)
-        self.fail()
+        self.tool_fails()
         self.assertEqual(learn_errors(self.vault, "R-rtk", None, "test", self.cfg, self.project)["status"], "memory_updated")
-        self.assertIn("R-rtk", self.fail(session="nova")[1]["ids"])
+        self.assertIn("R-rtk", self.tool_fails(session="nova")[1]["ids"])
 
     def test_long_record_shows_the_part_about_the_error(self):
         content = ("Limitações do wrapper rtk: rtk npm run build pode reportar falso erro de TypeScript sem build quebrado; "
