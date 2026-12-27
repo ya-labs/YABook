@@ -784,6 +784,46 @@ def delivery_notice(command, state, session):
     return "\n".join(text for _, _, text in found)
 
 
+def failed(response):
+    """A ferramenta não terminou bem."""
+    return isinstance(response, dict) and (response.get("interrupted") or response.get("is_error")
+                                           or response.get("exit_code", 0) not in (0, None))
+
+
+ACTION_HINT = re.compile(r"yabook_(?:tasks|entregar)\.py|\bgh\b|\.md\b", re.I)
+
+
+def action_clue(event, state, session, command, root):
+    """Registros que declaram em `actions` o que o agente acabou de fazer. Só aviso: uma vez por conversa, de novo só
+    depois de compactação; qualquer falha deixa a ferramenta como está."""
+    started = time.perf_counter()
+    text, done, details = "", [], {}
+    edit = event.get("tool_name") in ("apply_patch", "Edit", "Write", "MultiEdit")
+    if not edit and not ACTION_HINT.search(command) or failed(event.get("tool_response")):  # quase toda ferramenta sai aqui
+        return ""
+    try:
+        from memory_runtime import action_clue as clue
+        files = edit_targets(event.get("tool_input"), root) if edit else None
+        done = clue.actions(command, files or (), event.get("cwd") or root, root)
+        cfg = config() if done else {}
+        base = Path(cfg["memory_root"]).expanduser() if cfg.get("memory_root") else None
+        if not base or not (base / "records").is_dir():
+            return ""
+        scope = project_scope(cfg, root)
+        found = clue.find(base, config_path().parent, done, [["Pessoa"]] + ([scope] if scope else []), state.get("delivered", {}))
+        if not found:
+            return ""
+        from memory_runtime.views import delivery_key
+        text = clue.notice(found, done)
+        remember_delivery(state, {delivery_key(entry): ["knowledge"] for entry in found})
+        session.save(state)
+        details = dict(result="entregue", ids=[entry["id"] for entry in found])
+    except Exception as error:  # memória indisponível não atrapalha a ferramenta
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("MemoriaAcao", len(text), acoes=done, ms=round((time.perf_counter() - started) * 1000, 1), **details)
+    return text
+
+
 def remember_delivery(state, levels):
     delivered = state.setdefault("delivered", {})
     for item, values in levels.items():
@@ -2371,9 +2411,7 @@ def run(event, ready=None):
         if not activated and not subagent and RUNS_START.search(command):
             response = event.get("tool_response")
             reply = task_tool_result(response)
-            failed = isinstance(response, dict) and (response.get("interrupted") or response.get("is_error")
-                                                      or response.get("exit_code", 0) not in (0, None))
-            if not failed and ("movida_para" in reply or not reply):
+            if not failed(response) and ("movida_para" in reply or not reply):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
         issue_notice = tasks_issue_flow(event, path.stem, same_branch(event, command, state, session))
         if (activated or issue_notice) and not subagent and claude_app(host(event)):  # tarefa assumida no meio da resposta (#919)
@@ -2383,6 +2421,7 @@ def run(event, ready=None):
                 issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
         tasks_return_to_epic(state, session)  # a volta ao épico é registro; o agente não é avisado
         clue = commit_clue(event, state, session, command) if command else file_clue(event, state, session)
+        clue = "\n".join(filter(None, (clue, action_clue(event, state, session, command, root))))
         delivery = delivery_notice(command, state, session)
         learning = ""
         if runs_learn(command):

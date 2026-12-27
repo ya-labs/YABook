@@ -128,6 +128,8 @@ Fonte aberto: ao ler ou editar um arquivo, o hook entrega o registro cujo títul
 palavra-chave ou apelido cita o nome exato dele, uma vez por conversa. Nomes comuns (`index.js`)
 e nomes curtos ficam de fora; para ligar o registro ao fonte, cite o nome do arquivo no título
 ou nos gatilhos.
+Regra ligada à ação: registro com `actions` (lista; valores em `learn --help`) chega quando o agente faz
+aquela ação, uma vez por conversa. Declare só em regra que muda como a ação é feita.
 Escreva conhecimento e procedimento a partir do sintoma: `content` em sintoma →
 causa → onde está → como verificar, e `triggers` (obrigatório no learn) com frases
 como a pessoa descreveria o problema, ex.: "checklist não chega no supervisor".
