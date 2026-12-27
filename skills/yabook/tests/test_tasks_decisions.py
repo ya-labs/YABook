@@ -44,7 +44,7 @@ class DecisionTextTest(unittest.TestCase):
                          dict(texto="Se escrevo o roteiro na segunda e se abro a sala.", recomendacao=""))
 
     def test_nothing_to_decide(self):
-        for text in ("Pronto. Quer ver?\n\nEstá tudo salvo.", "**Você decide:** nada.\n\n**Próxima etapa:** fim.", "", None):
+        for text in ("Pronto. Quer ver?\n\nEstá tudo salvo.", "**Você decide:** nada por agora.\n\n**Próxima etapa:** fim.", "", None):
             self.assertIsNone(decisions.decision(text), text)
 
     def test_a_recommendation_about_something_else_is_not_used(self):

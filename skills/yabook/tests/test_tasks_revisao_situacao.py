@@ -62,15 +62,24 @@ class DecisionsAndFrontsTest(unittest.TestCase):
         with patch.object(decisions.unpublished, "overview", return_value=items):
             self.assertEqual(len([item for item in self.found() if item["origem"] == "entrega"]), 2)
 
+    def test_d1_a_draft_name_on_the_same_commit_does_not_take_the_delivery(self):
+        item = dict(repositorio="site", nomes=["prototipo-loja", "9-loja"], assunto="feat: loja", em=int(base.NOW.timestamp()) - 7200)
+        with patch.object(decisions.unpublished, "overview", return_value=[item]):
+            self.assertEqual([found["texto"].split("Branch ")[1] for found in self.found() if found["origem"] == "entrega"], ["9-loja."])
+        with patch.object(decisions.unpublished, "overview", return_value=[dict(item, nomes=["prototipo-loja"])]):
+            self.assertEqual([found for found in self.found() if found["origem"] == "entrega"], [])
+
     def test_d6_the_list_without_id_does_not_read_the_branches(self):
         with patch.object(decisions.unpublished, "overview") as read:
             decisions.overview(self.store, self.cfg, entregas=False)
         read.assert_not_called()
 
     def test_n10_empty_answers_are_not_decisions(self):
-        for empty in ("nenhuma", "Nenhuma.", "nenhum", "nada", "Não.", "ninguém", "-", "—"):
+        for empty in ("nenhuma", "Nenhuma.", "nenhum", "nada", "Não.", "ninguém", "-", "—",
+                      "nada por agora.", "Nada por enquanto", "nenhuma decisão.", "Sem decisão"):
             self.assertIsNone(decisions.decision("Pronto.\n\n**Espera você:** " + empty), empty)
-        self.assertIsNotNone(decisions.decision("Pronto.\n\n**Espera você:** nenhuma das duas cores serve; qual usar?"))
+        for asked in ("nenhuma das duas cores serve; qual usar?", "nada por agora, só o seu ok no merge"):
+            self.assertIsNotNone(decisions.decision("Pronto.\n\n**Espera você:** " + asked), asked)
 
 
 @situation.borrow(git_base.UnpublishedTest, GIT)

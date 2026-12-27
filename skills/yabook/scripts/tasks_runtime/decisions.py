@@ -32,7 +32,8 @@ MARKS = ("depois", "resolvida")
 TAIL = 4 * 1024 * 1024
 FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*(?:Você decide|Espera você)\s*:?\s*\*\*\s*:?\s*", re.M | re.I)
 NEXT_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}:\s*\*\*|^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}\*\*\s*:|^#{1,4} ", re.M)
-NOTHING = re.compile(r"^(?:nada|nenhum|nenhuma|ninguém|não|-|—)\s*\.?\s*$", re.I)  # só o campo inteiro é vazio
+# Vazio só quando é o campo inteiro: lista fechada, sem prefixo.
+NOTHING = re.compile(r"^(?:nada(?: por (?:agora|enquanto))?|nenhum|nenhuma(?: decisão)?|sem decisão|ninguém|não|-|—)\s*\.?\s*$", re.I)
 ADVICE = re.compile(r"\brecomend|\bsugiro\b|\bminha sugestão\b", re.I)
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 STAGE = re.compile(r"^([^·\n]{2,30}) · (?:aguardando você|em andamento)$", re.I)  # próximo passo que só diz a fase do chamado
@@ -428,9 +429,12 @@ def _ready(app, since, index, root, pending, wait):
             bodies.append(body)
     records = {key: record for key, record in app.items() if record.get("pasta") and record["ativo"] / 1000 >= since.timestamp()}
 
-    def left_out(item):  # protótipo e rascunho não são entrega para aprovar; a integrada o card já diz
-        return bool(any(DRAFT.intersection(re.split(r"[-/]", branch)) for branch in item["nomes"])
-                    or _integrated(min(item["nomes"], key=len), item["em"], bodies))
+    def delivery(item):  # o nome que aparece; protótipo e rascunho não são entrega para aprovar
+        return min((name for name in item["nomes"] if not DRAFT.intersection(re.split(r"[-/]", name))), key=len, default=None)
+
+    def left_out(item):  # sem nome que sirva, ou já integrada segundo o card
+        name = delivery(item)
+        return not name or _integrated(name, item["em"], bodies)
 
     items = unpublished.overview((record["pasta"] for record in records.values()), wait=wait,
                                  memory=root / "local" / "entregues.json", skip=left_out)
@@ -439,7 +443,7 @@ def _ready(app, since, index, root, pending, wait):
     for item in items or ():
         if left_out(item):  # o que o card registrou depois da leitura guardada
             continue
-        name = min(item["nomes"], key=len)
+        name = delivery(item)
         mine = [(record["ativo"], key) for key, record in records.items() if name in record["branches"] and not record["fora"]]
         # Quem gravou o commit; sem achar, o último chat que o aplicativo ligou à branch.
         chat = authors.chat(app, (item["assunto"], " commit"), item["em"]) or (max(mine)[1] if mine else None)
