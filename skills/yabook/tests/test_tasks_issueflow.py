@@ -429,7 +429,7 @@ class IssueFlowTest(unittest.TestCase):
         capture._write_session(path, dict(capture._read(path, {}),
                                           turno_trabalho=datetime.datetime.now().astimezone().isoformat()))
         with patch.object(hook, "tasks_capture") as capture_call:
-            for where, expected in ((folder, [("work", session, None, other)]), (self.repo, [])):  # main não diz o card
+            for where, expected in ((folder, [("work", session, None, other, None)]), (self.repo, [])):  # main não diz o card
                 for tool, given in (("Edit", dict(file_path=str(where / "a.txt"))), ("Bash", dict(command="python -m unittest"))):
                     capture_call.reset_mock()
                     event = dict(agent_id="a1", cwd=str(where), tool_name=tool, tool_input=given)
@@ -437,7 +437,7 @@ class IssueFlowTest(unittest.TestCase):
                     self.assertEqual([call.args for call in capture_call.call_args_list], expected, (tool, where))
             capture_call.reset_mock()
             hook.tasks_work(dict(cwd=str(self.repo), tool_name="Edit", tool_input={}), session, "")
-            self.assertEqual([call.args for call in capture_call.call_args_list], [("work", session)])
+            self.assertEqual([call.args for call in capture_call.call_args_list], [("work", session, None, None, None)])
 
     def test_subagent_card_is_looked_up_only_to_record_once_per_branch_and_offline(self):
         other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]

@@ -12,7 +12,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import yabook_hook as hook  # noqa: E402
-from memory_runtime import file_lock as locking  # noqa: E402
 from tasks_runtime import capture  # noqa: E402
 from tasks_runtime.store import data_lock  # noqa: E402
 
@@ -35,15 +34,21 @@ class HookWaitTest(unittest.TestCase):
         self.addCleanup(self.release.set)
         held.wait(10)
 
-    def test_the_wait_is_one_budget_for_the_whole_hook(self):
-        with patch.object(locking, "default_wait", 1):
-            started = time.monotonic()
-            for timeout in (None, None, 8):
+    def test_the_wait_is_one_deadline_for_the_whole_hook(self):
+        from tasks_runtime.store import TaskStore
+
+        def run(event, age):
+            for _ in range(3):
                 with self.assertRaises(BlockingIOError):
-                    with data_lock(self.root, timeout):
+                    with TaskStore(self.root).lock(hook.lock_wait()):
                         pass
-            self.assertLess(time.monotonic() - started, 2)
-            self.assertEqual(locking.default_wait, 0)
+            return {}, []
+
+        started = time.monotonic()
+        with patch.object(hook, "respond", run), patch.object(hook, "LOCK_WAIT", 1), patch.object(hook, "leave"):
+            hook.main([], io.StringIO(json.dumps(dict(hook_event_name="Stop", session_id="s"))))
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertIsNone(hook.lock_wait())
 
     def test_what_was_not_written_is_recorded(self):
         rows = []

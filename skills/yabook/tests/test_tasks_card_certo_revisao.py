@@ -129,15 +129,48 @@ class ReviewTest(unittest.TestCase):
         moved = sheet.move_windows(self.store, "casa", base_time.date().isoformat(), first, second, chat="a")
         self.assertEqual((moved["janelas"], moved["compartilhadas"]), (["10:00"], ["09:00"]))
 
+    def hook_event(self, **event):
+        import io
+        out = io.StringIO()
+        with patch.object(hook.sys, "stdout", out), patch.object(hook, "leave"), patch.object(hook, "spawn_background"):
+            hook.main([], io.StringIO(json.dumps(dict(event, session_id="A", cwd=str(self.repo)))))
+
+    def test_979_1_a_busy_store_on_the_prompt_keeps_the_hours_of_the_turn(self):
+        card = self.tasks.add("tarefa", "Hora", coluna="andamento")["id"]
+        capture.set_active(self.store, self.stem("A"), card, self.cfg)
+        release = self.hold()
+        with patch.object(hook, "TASKS_WAIT", 0.2):
+            self.hook_event(hook_event_name="UserPromptSubmit", prompt="implemente a tela nova")
+        release()
+        self.assertEqual(self.windows(), [])
+        (self.repo / "a.txt").write_text("a", encoding="utf-8")
+        self.hook_event(hook_event_name="PostToolUse", tool_name="Edit", tool_input=dict(file_path=str(self.repo / "a.txt")),
+                        tool_response={})
+        self.assertEqual({row["tarefa"] for row in self.windows()}, {card})
+
+    def test_two_chats_in_one_window_do_not_double_the_total(self):
+        import datetime
+        from tasks_runtime import estimate, metrics
+        card = self.tasks.add("tarefa", "Um", coluna="andamento")["id"]
+        moment = datetime.datetime.now().astimezone().replace(hour=9, minute=0)
+        day = moment.date().isoformat()
+        capture.mark(self.store, "casa", card, moment, session="a")
+        single = (sheet.activity(self.root, day), sheet.recorded_hours_by_task(self.root),
+                  metrics._tasks(self.root, "casa", day))
+        capture.mark(self.store, "casa", card, moment, session="b")
+        self.assertEqual(len(self.windows()), 2)
+        both = (sheet.activity(self.root, day), sheet.recorded_hours_by_task(self.root),
+                metrics._tasks(self.root, "casa", day))
+        self.assertEqual(single, both)
+
     def test_979_1_the_round_of_a_busy_store_is_written_later(self):
         card = self.tasks.add("tarefa", "Hora", coluna="andamento")["id"]
         session = self.stem("A")
         capture.set_active(self.store, session, card, self.cfg)
         self.prompt()
         release = self.hold()
-        with patch.object(__import__("memory_runtime.file_lock", fromlist=["x"]), "default_wait", 0.2), \
-                self.assertRaises(BlockingIOError):
-            capture.record_round(dict(tasks=self.cfg), session, "claude", "A", "", ANSWER)
+        with self.assertRaises(BlockingIOError):
+            capture.record_round(dict(tasks=self.cfg), session, "claude", "A", "", ANSWER, wait=0.2)
         release()
         self.assertEqual(rounds.history(self.store, card), [])
         self.prompt(text="continue")
@@ -165,11 +198,10 @@ class ReviewTest(unittest.TestCase):
             holding.wait(1)
             return result
 
-        with patch.object(commands.Tasks, "edit", edit), \
-                patch.object(__import__("memory_runtime.file_lock", fromlist=["x"]), "default_wait", 0.5):
+        with patch.object(commands.Tasks, "edit", edit):
             try:
                 issueflow.advance(self.store, self.cfg, "org/app#13", "inicio", branch="13-b", session=self.stem("A"),
-                                  automatic=True, activate=True)
+                                  automatic=True, activate=True, wait=0.5)
             except BlockingIOError:
                 pass
         release.set()

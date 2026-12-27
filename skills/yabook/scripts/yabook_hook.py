@@ -18,7 +18,6 @@ from pathlib import Path
 import friction
 from diff_runtime import capture as diff_capture
 from background import launch, run_apart
-from memory_runtime import file_lock as locking
 from memory_runtime.core import Vault, project_scope, read_json, write_json
 from notices import own_prompt
 from session_state import SessionState
@@ -1124,11 +1123,11 @@ def tasks_work(event, session, command):
             command and not TASK_START.search(command) and
             (TASK_WORK_COMMAND.search(command) or diff_capture.edit_command(config(), command))):
         if not by_subagent(event):
-            tasks_capture("work", session)
+            tasks_capture("work", session, None, None, lock_wait())
             return
         card = subagent_card(event, command, session)  # as horas do subagente não vão para o card do chat (#978)
         if card:
-            tasks_capture("work", session, None, card)
+            tasks_capture("work", session, None, card, lock_wait())
 
 
 CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
@@ -1351,13 +1350,13 @@ def tasks_issue_flow(event, session, unchanged=False):
                 # Só a troca na própria pasta muda o card da conversa; sem card ativo, não há o que trocar (#978).
                 own = not by_subagent(event) and (not context or switched and same_tree(cwd, origin))
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
-                                           automatic=True, activate=own)
+                                           automatic=True, activate=own, wait=lock_wait())
                 created, cache = None, {}
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
                     created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active if own else None,
                                                          session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
-                                               automatic=True, activate=own)
+                                               automatic=True, activate=own, wait=lock_wait())
                 # O resultado do vínculo informa; a cobrança de fatores da estimativa não vai ao agente (#841).
                 notice = (result or {}).get("aviso_retroativo", "")
                 if created:
@@ -1571,7 +1570,7 @@ def tasks_return_to_epic(state, session):
     except Exception:  # na dúvida, vale a conferência completa, com a trava
         pass
     finished = direto_task(session.path.stem) if "direto_turno" in state else None
-    returned = tasks_capture("return_to_epic", session.path.stem)
+    returned = tasks_capture("return_to_epic", session.path.stem, lock_wait())
     if returned and finished:  # a entrega medida no Direto é o card concluído, não o épico
         state["direto_turno"]["tarefa"] = finished
         session.save(state)
@@ -2291,7 +2290,7 @@ def run(event, ready=None):
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
         rework = tasks_capture("record_round", path.stem, host(event), event.get("session_id", ""),
                                event.get("transcript_path", ""), event.get("last_assistant_message", ""), None,
-                               state.pop("turno_comandos", None))
+                               state.pop("turno_comandos", None), lock_wait())
         if isinstance(rework, int) and rework:
             record_friction(["retrabalho_pos_troca"] * rework)
         if "direto_turno" in state:
@@ -2301,10 +2300,10 @@ def run(event, ready=None):
         mark_memory_use(state, session, event)
         apply_learning_queue()
         publish_automatic(config())
-        tasks_capture("end_turn", path.stem)
+        tasks_capture("end_turn", path.stem, lock_wait())
         tasks_capture("front_checkpoint", path.stem, event.get("cwd", ""))
         notice = account_usage(event)  # antes do `stop`, para ir no mesmo commit
-        tasks_capture("stop", config_path())
+        tasks_capture("stop", config_path(), True, lock_wait())
         tasks_schedule_moves()
         return notice
     return {}
@@ -2324,7 +2323,13 @@ def options(argv):
     return parser.parse_args(argv)
 
 
-LOCK_WAIT = 5  # segundos que o hook inteiro espera a trava dos dados; depois segue sem gravar (#979)
+LOCK_WAIT = 5  # segundos, desde o início do hook, para esperar a trava dos cards fora da abertura e do pedido (#979)
+LOCK_UNTIL = None
+
+
+def lock_wait():
+    """O que resta do prazo, para o `timeout` da trava; None fora do hook: sem limite."""
+    return None if LOCK_UNTIL is None else max(0, LOCK_UNTIL - time.monotonic())
 
 
 def main(argv=None, stream=None, age=None):
@@ -2352,13 +2357,13 @@ def main(argv=None, stream=None, age=None):
         event = normalize_event(json.load(stream or sys.stdin), protocol)
         started = time.monotonic()
         # A abertura e o pedido têm prazo próprio; os demais somam a espera da trava no hook inteiro.
-        waiting = locking.default_wait
-        if event.get("hook_event_name") not in ("SessionStart", "UserPromptSubmit"):
-            locking.default_wait = LOCK_WAIT
+        global LOCK_UNTIL
+        if event.get("hook_event_name") not in ("SessionStart", "UserPromptSubmit"):  # as duas têm prazo próprio
+            LOCK_UNTIL = started + LOCK_WAIT
         try:
             output, after = respond(event, age)
         finally:
-            locking.default_wait = waiting
+            LOCK_UNTIL = None
         record_stats("Latencia", 0, evento=event.get("hook_event_name"),
                      ms=round((time.monotonic() - started) * 1000, 1))
         print(json.dumps(event_response(output, protocol), ensure_ascii=False), flush=True)
