@@ -562,6 +562,7 @@ class RetratoLentoTest(ProjetoTest):
         with patch.dict(os.environ, PATH=str(launcher.parent) + os.pathsep + os.environ["PATH"]):
             os.environ.pop("MSYSTEM", None)
             program, env = process.git(dict(os.environ))
+            self.assertEqual((Path(program).name, Path(program).is_file()), ("git.exe", True))
             self.assertNotEqual(Path(program).parent, launcher.parent)
             seen = [dict(line.split("=", 1) for line in subprocess.run([str(path), "-C", str(self.repo), "-c", "alias.x=!env", "x"],
                          env=values, capture_output=True, text=True, encoding="utf-8").stdout.splitlines() if "=" in line)
