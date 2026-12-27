@@ -235,8 +235,6 @@ def somar(path=None, dias=7):
     return soma
 
 
-# US$ por milhão de tokens do Opus: entrada, saída, leitura e escrita de cache (o mesmo da medida de origem).
-PRECO_OPUS = (4, 20, 0.20, 8)
 EDITORES = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 TEMPORARIO = re.compile(r"temp|scratchpad|/tmp", re.I)
 TEXTO = (".md", ".html")  # relatório ou página: escrever um não é editar código
@@ -255,6 +253,7 @@ def subagente_gravado(arquivo, chamadas=None):
     foi achada, de um subagente já gravado pelo Claude. O tipo sai da entrada da chamada Agent (achada pelo
     `toolUseId` do .meta.json em `chamadas`), que é o que o hook vê; sem ela, do papel e do pedido, sem o sinal de
     primeiro plano. O pedido só é lido para achar token e marca; não sai daqui."""
+    from tasks_runtime import accounts  # a única tabela de preços
     meta_path = arquivo.with_name(arquivo.name[:-len(".jsonl")] + ".meta.json")
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
@@ -276,7 +275,7 @@ def subagente_gravado(arquivo, chamadas=None):
             if item.get("type") != "assistant":
                 continue
             if familia(mensagem.get("model")) == "opus" and mensagem.get("id"):
-                usos[mensagem["id"]] = mensagem.get("usage") or {}
+                usos[mensagem["id"]] = mensagem
             for parte in mensagem.get("content") or []:
                 if isinstance(parte, dict) and parte.get("type") == "tool_use" and parte.get("name") in EDITORES:
                     caminho = str((parte.get("input") or {}).get("file_path") or "")
@@ -286,8 +285,7 @@ def subagente_gravado(arquivo, chamadas=None):
     entrada = chamada if isinstance(chamada, dict) else {
         "subagent_type": meta.get("agentType") or "", "description": meta.get("description") or "", "prompt": pedido or ""}
     tipo, origem = tipo_da_tarefa(entrada)
-    chaves = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-    custo = sum(uso.get(chave, 0) * preco for uso in usos.values() for chave, preco in zip(chaves, PRECO_OPUS)) / 1e6
+    custo = sum(map(accounts.cost, usos.values()))
     escreveu = ("codigo" if sufixos - set(TEXTO) else "texto") if sufixos else None
     return tipo, origem, escreveu, bool(usos), custo, chamada is not None
 

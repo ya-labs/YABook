@@ -48,7 +48,12 @@ MORNING = 1 / 3  # parte do dia da renovação que entra na divisão da meta
 NIGHT = 12 * HOUR  # leitura da véspera que ainda serve como começo do dia
 MIN_POINTS = 3  # pontos percentuais observados antes de confiar na calibração
 # Dólar por milhão de tokens: entrada, saída e leitura de cache. A escrita custa 1,25x (5 min) ou 2x (1 h) a entrada.
-PRICES = {"fable": (8, 40, .2), "opus": (4, 20, .2), "sonnet": (2, 10, .1), "haiku": (.1, .5, .01)}
+# Conferido em PRICED_ON na tabela oficial: https://platform.claude.com/docs/en/about-claude/pricing
+# É a única tabela do YABook: quem precisa de custo usa `cost`, `record_cost` ou `points`. A ordem importa.
+PRICED_ON = "2026-12-27"
+PRICES = {"fable": (8, 40, .2), "opus": (4, 20, .2), "sonnet": (2, 10, .1), "haiku-4": (1, 5, .1), "haiku": (.1, .5, .01)}
+LONG_PROMPT = {"haiku": (100_000, 5)}  # acima deste pedido (com o cache), todos os preços são multiplicados
+POINT = 1.0  # um ponto é este tanto de dólar de uso: vale igual em qualquer plano e pessoa
 
 
 # Conta em uso e fontes ------------------------------------------------------------
@@ -136,20 +141,45 @@ def _iso(value):
     return datetime.datetime.fromtimestamp(value).astimezone().isoformat(timespec="seconds")
 
 
+def _price(model, prompt):
+    """(entrada, saída, leitura) do modelo para um pedido com `prompt` tokens; modelo desconhecido conta como Opus."""
+    name = next((name for name in PRICES if name in model), "opus")
+    limit, factor = LONG_PROMPT.get(name, (0, 1))
+    return tuple(price * factor for price in PRICES[name]) if limit and prompt > limit else PRICES[name]
+
+
 def cost(message):
     """Peso da resposta em dólar de tabela; modelo desconhecido conta como Opus."""
     usage, model = message.get("usage") or {}, message.get("model") or ""
     if model == "<synthetic>":
         return 0
-    entry, out, read = next((price for name, price in PRICES.items() if name in model), PRICES["opus"])
     total = 0
     for part in tokens.parts(usage):
         number = lambda key: part.get(key) or 0
+        created, cached = number("cache_creation_input_tokens"), number("cache_read_input_tokens")
+        entry, out, read = _price(model, number("input_tokens") + created + cached)
         hour = (part.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
-        short = max(0, number("cache_creation_input_tokens") - hour)
-        total += (number("input_tokens") * entry + number("output_tokens") * out + number("cache_read_input_tokens") * read
-                  + short * entry * 1.25 + hour * entry * 2)
+        total += (number("input_tokens") * entry + number("output_tokens") * out + cached * read
+                  + max(0, created - hour) * entry * 1.25 + hour * entry * 2)
     return total / 1e6
+
+
+def record_cost(record):
+    """O mesmo para um registro somado do Tasks (`entrada`, `saida`, `cache_leitura`, `cache_escrita`, `modelo`).
+
+    O registro não separa a escrita de 1 h da de 5 min nem os pedidos: a escrita conta como de 1 h, a das conversas,
+    e o tamanho do pedido é a média das `requisicoes`."""
+    number = lambda key: record.get(key) or 0
+    prompt = number("entrada") + number("cache_leitura") + number("cache_escrita")
+    entry, out, read = _price(record.get("modelo") or "", prompt / (number("requisicoes") or 1))
+    return (number("entrada") * entry + number("saida") * out + number("cache_leitura") * read
+            + number("cache_escrita") * entry * 2) / 1e6
+
+
+def points(dollars):
+    """Pontos como se mostram: inteiro, ou "menos de 1"."""
+    value = dollars / POINT
+    return "menos de 1" if value < 1 else str(int(value + .5))
 
 
 def read_new(path, start=0):
