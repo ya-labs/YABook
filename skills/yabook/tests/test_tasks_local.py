@@ -25,15 +25,27 @@ class LocalTest(unittest.TestCase):
         self.home = Path(tmp.name)
         self.config, self.root = self.home / "config.json", self.home / "quadro"
         (self.home / "gitconfig").write_text("", encoding="utf-8")
-        folders = [folder for folder in os.environ["PATH"].split(os.pathsep)
-                   if folder and not any(Path(folder, name).exists() for name in ("gh", "gh.exe", "gh.cmd"))]
+        folders = [self.without_gh(number, folder) for number, folder in enumerate(os.environ["PATH"].split(os.pathsep)) if folder]
         clean = {key: value for key, value in os.environ.items()
                  if not key.startswith(("GIT_", "GH_", "GITHUB_", "CLAUDE", "CODEX", "YABOOK"))}
-        clean.update(PATH=os.pathsep.join(folders), HOME=str(self.home), USERPROFILE=str(self.home), PYTHONUTF8="1",
+        clean.update(PATH=os.pathsep.join(filter(None, folders)), HOME=str(self.home), USERPROFILE=str(self.home), PYTHONUTF8="1",
                      GIT_CONFIG_GLOBAL=str(self.home / "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
         env = patch.dict(os.environ, clean, clear=True)
         env.start()
         self.addCleanup(env.stop)
+
+    def without_gh(self, number, folder):
+        """A pasta do PATH sem o `gh`. No Linux ele divide `/usr/bin` com o Git e o `sh`: entra uma cópia de atalhos."""
+        if not any(Path(folder, name).exists() for name in ("gh", "gh.exe", "gh.cmd")):
+            return folder
+        if os.name == "nt":
+            return None
+        links = self.home / ("path%d" % number)
+        links.mkdir()
+        for entry in os.scandir(folder):
+            if entry.name != "gh":
+                os.symlink(entry.path, links / entry.name)
+        return str(links)
 
     def cli(self, *args, code=0):
         found = subprocess.run([sys.executable, str(SCRIPTS / "yabook_tasks.py"), "--config", str(self.config), *args],
