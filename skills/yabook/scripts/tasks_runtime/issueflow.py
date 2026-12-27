@@ -644,14 +644,24 @@ def _own(info):
     return info["mine"]
 
 
+def _in_play(store, data, role):
+    """Aberto, ou concluído há no máximo 7 dias: o outro card pode ter fechado minutos antes deste PR. Arquivado, não."""
+    if role != "concluido":
+        return role != "arquivado"
+    moved = [event.get("ts", "") for event in events.read_all(store.root) if event.get("tarefa") == data["id"]
+             and event.get("acao") == "mover" and event.get("para") == data["coluna"]]
+    when = max(moved, default=data.get("atualizada"))  # nascido concluído não tem movimento
+    return not when or datetime.datetime.now().astimezone() - datetime.datetime.fromisoformat(when) <= datetime.timedelta(days=7)
+
+
 def _doubt(store, entries, repo, entry):
-    """Aviso quando o número do card também é a issue, neste repositório, de outro card aberto; senão None."""
+    """Aviso quando o número do card também é a issue, neste repositório, de outro card em jogo; senão None."""
     data, roles = entry["data"], {column["id"]: column["papel"] for column in store.columns()}
     number, title = data.get("numero"), data.get("titulo", "")
     issue = identity("%s#%s" % (repo, number))
     other = next((item["data"] for item in entries if item is not entry
-                  and roles.get(item["data"]["coluna"]) not in ("concluido", "arquivado")
-                  and issue in map(identity, item["data"].get("issue", []))), None)
+                  and issue in map(identity, item["data"].get("issue", []))
+                  and _in_play(store, item["data"], roles.get(item["data"]["coluna"]))), None)
     return other and ("%s é o card «%s» e também a issue #%s do card %s «%s»: o número não valeu. Para o primeiro, "
                       "`Conclui o card %s: %s`; para o outro, `Conclui o card %s`"
                       % (number, title, number, other.get("numero"), other.get("titulo"), number, title, other.get("numero")))

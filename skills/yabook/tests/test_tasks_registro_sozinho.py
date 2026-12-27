@@ -1,4 +1,5 @@
 """O que o Git já sabe entra no card sem passo do agente (#992). Os casos repetem PRs reais, com dados inventados."""
+import datetime
 import json
 import subprocess
 import unittest
@@ -124,11 +125,11 @@ class RegistroSozinhoTest(unittest.TestCase):
         for text in refused:
             self.assertEqual(issueflow._declared(text), {}, text)
 
-    def doubtful(self, issue_repo="org/app"):
+    def doubtful(self, issue_repo="org/app", **fields):
         """O card N e a issue N de outro card aberto, como no PR que escreveu o número da issue."""
         named = self.tasks.add("tarefa", "Barrar a entrega")["id"]
         number = self.data(named)["numero"]
-        other = self.tasks.add("issue", "Mostrar a situação", issue=["%s#%s" % (issue_repo, number)])["id"]
+        other = self.tasks.add("issue", "Mostrar a situação", issue=["%s#%s" % (issue_repo, number)], **fields)["id"]
         return named, other, number
 
     def test_a_number_that_is_also_another_cards_issue_concludes_neither_by_the_line(self):
@@ -173,6 +174,16 @@ class RegistroSozinhoTest(unittest.TestCase):
             self.assertIn(text, result["motivo"])
         self.merge("card%s-situacao" % number, number=31, closing=[number])
         self.assertEqual((self.role(other), self.body(named)), ("concluido", before[0]))
+
+    def test_the_other_card_concluded_in_the_last_week_still_counts(self):
+        named, other, number = self.doubtful(coluna="concluido")  # fechado minutos antes do merge
+        self.merge("docs/a", body="Conclui o card %s" % number)
+        self.assertNotEqual(self.role(named), "concluido")
+        old = (datetime.datetime.now().astimezone() - datetime.timedelta(days=8)).isoformat(timespec="seconds")
+        moved = dict(tarefa=other, acao="mover", para=self.data(other)["coluna"], ts=old)
+        with patch.object(issueflow.events, "read_all", return_value=[moved]):
+            self.merge("docs/a", number=31, body="Conclui o card %s" % number)
+        self.assertEqual(self.role(named), "concluido")
 
     def test_the_line_links_the_pr_to_the_card_on_any_branch(self):
         card = self.tasks.add("tarefa", "Sem issue")["id"]
