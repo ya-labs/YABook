@@ -187,7 +187,7 @@ def pending(store):
 def text(kind, found):
     if kind == "pergunta":
         return found.get("texto") or KINDS[kind]
-    return KINDS[kind] + (" para `%s`" % found["ferramenta"] if found.get("ferramenta") else "")
+    return KINDS[kind] + (" para %s" % found["ferramenta"] if found.get("ferramenta") else "")
 
 
 def relayed(item):

@@ -61,7 +61,7 @@ class WaitingHookTest(unittest.TestCase):
         self.event("Notification", chat=B, notification_type="permission_prompt", message="")
         self.event("Notification", chat=base.CHAT % 4, notification_type="idle_prompt", message="")
         self.assertEqual(self.kinds(), [(A, "permissao"), (B, "permissao")])
-        self.assertIn("`Bash`", waiting.text("permissao", waiting.records(self.store)[A]["parada"]))
+        self.assertIn("Bash", waiting.text("permissao", waiting.records(self.store)[A]["parada"]))
         self.assertEqual(waiting.text("permissao", waiting.records(self.store)[B]["parada"]), "Pedido de permissão")
         self.said("assistant", [dict(type="tool_use", name="Bash")], seconds=-60)  # anterior ao pedido
         self.said("user", [dict(type="tool_result", content="x")], isSidechain=True)
