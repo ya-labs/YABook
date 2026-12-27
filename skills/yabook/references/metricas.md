@@ -26,3 +26,18 @@ projeto). `comparar --antes a.json --depois b.json` mostra o que mudou entre dua
 entre pedido e registro é por palavras; o que depende de julgamento fica para revisão com modelo maior.
 `commits --pacotes <n> ...` lê do log local quantos commits de issue tiveram corpo, com e sem a regra entregue antes
 (#939); pacote, `bypass` e commit sem issue permitem corpo e aparecem à parte.
+
+## Nota do Revisor
+
+Ao decidir o conserto de um apontamento de revisão de PR, o coordenador anota o desfecho; nada é gravado sozinho:
+
+```text
+python <skill>/scripts/yabook_revisao.py anotar --pr N --item K --gravidade grave|menor|estilo --desfecho confirmado|falso|sem-prova|passou [--prova teste|conserto|depois] [--sha X] [--substituir]
+python <skill>/scripts/yabook_revisao.py nota [--dias 30 | --tudo] [--pr N]
+```
+
+- Grava só os campos em `revisao.jsonl`, ao lado do `config.json`; `--arquivo` (antes do subcomando) vence
+  `YABOOK_REVISAO`, e os dois trocam o arquivo. Reanotar um PR e item com outro desfecho
+  ou outra gravidade exige `--substituir`. `--prova depois` só vale com `passou`.
+- Nota: 4 × graves confirmados + 0,5 × menores confirmados − 0,3 × falsos − 5 × graves que passaram; estilo vale 0.
+  `passou` é o grave achado depois do merge. `sem-prova` aparece à parte e não entra.
