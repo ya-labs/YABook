@@ -18,7 +18,7 @@ sys.path.insert(0, str(SCRIPTS))
 import yabook_hook as hook
 from background import read_many, run_apart
 from memory_runtime.core import Vault
-from tasks_runtime import capture
+from tasks_runtime import capture, issueflow
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -285,6 +285,44 @@ class AberturaTest(unittest.TestCase):
         path.write_bytes(b'5\n[]\n\xff\xfe\x80\n{"quando": "20\n' + b"\0" * 8 + b"\n" + path.read_bytes())
         capture.work(hook.config(), "s", moment)
         self.assertEqual((capture.chosen(self.store, "s"), path.exists()), (beta, False))
+
+    def used(self, command, **fields):
+        return self.main(self.event("PostToolUse", tool_name="Bash", tool_input=dict(command=command), **fields))
+
+    def test_work_of_a_subagent_after_a_postponed_prompt_counts(self):
+        (alfa, _), (beta, _) = self.card("Alfa"), self.card("Beta")
+        self.main(self.start())
+        capture.set_active(self.store, self.stem(), alfa)
+        self.ask("ajuste o relatorio", busy=True)
+        with patch.object(issueflow, "ref_from_branch", return_value="o/r#5"), \
+                patch.object(issueflow, "find", return_value=self.store.get(beta)):
+            self.used("pytest", agent_id="sub")
+        self.assertEqual((len(self.hours(alfa)), len(self.hours(beta))), (1, 1))
+
+    def test_issue_created_after_a_postponed_prompt_goes_to_its_card(self):
+        (alfa, _), (beta, ask_beta) = self.card("Alfa"), self.card("Beta")
+        self.main(self.start())
+        capture.set_active(self.store, self.stem(), alfa)
+        self.ask(ask_beta, busy=True)
+        with patch.object(issueflow, "create_from_issue", return_value=None) as create:
+            self.used("gh issue create -t x", tool_response=dict(stdout="https://github.com/o/r/issues/5"))
+        self.assertEqual(create.call_args.kwargs["active"], beta)
+
+    def test_postponed_prompt_waits_for_the_next_tool_when_the_cards_are_in_use(self):
+        self.main(self.start())
+        self.ask("ok", busy=True)
+        with patch.object(hook, "CATCH_UP_WAIT", 0.2), self.cards_in_use():
+            self.used("ls")
+            self.assertTrue(self.late().exists())
+        self.used("ls")
+        self.assertFalse(self.late().exists())
+
+    def test_tool_without_a_postponed_prompt_does_not_load_the_tasks(self):
+        code = ("import json, sys, yabook_hook as hook; hook.register_postponed(json.loads(sys.argv[1])); "
+                "print([name for name in sys.modules if name.startswith('tasks_runtime')])")
+        result = subprocess.run([sys.executable, "-c", code, json.dumps(self.event("PostToolUse"))], cwd=str(SCRIPTS),
+                                capture_output=True, text=True, encoding="utf-8", timeout=45)
+        self.assertEqual((result.stdout.strip(), result.stderr), ("[]", ""))
 
     def test_opening_removes_what_a_closed_conversation_left(self):
         self.main(self.start())

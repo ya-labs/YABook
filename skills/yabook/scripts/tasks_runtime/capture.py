@@ -606,6 +606,15 @@ def postpone(cfg, session, when, text="", agent="", conversation="", transcript=
     return ""
 
 
+def catch_up(cfg, session, wait):
+    """`_catch_up` antes de quem lê o card ou o turno sem a trava; esgotada a espera, fica para o próximo hook."""
+    store, tasks_cfg = open_store(cfg)
+    if store is not None:
+        with store.lock(wait):
+            _catch_up(store, tasks_cfg, session)
+    return ""
+
+
 def _catch_up(store, tasks_cfg, session):
     """Registra os pedidos adiados da conversa, em ordem e sob a trava de quem chamou."""
     path = _late_file(store, session)

@@ -1646,6 +1646,7 @@ def session_of(event, path, root):
 OPENING_LIMIT = 9.0  # segundos desde o início do processo; o plugin já instalado é cancelado em 15 s
 PROMPT_TIME = 11.0  # o mesmo para o pedido, também cancelado em 15 s
 TASKS_WAIT = 3.0  # espera pela trava dos cards
+CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
 OPENING_PARTS = ("regras", "direto", "inicio", "tarefas", "avisos", "memoria")
@@ -1949,6 +1950,14 @@ def add_opening(output, pending, found, cfg, details):
     return output, delivered
 
 
+def register_postponed(event):
+    """Pedido adiado, antes de qualquer leitura do card ou do turno; o subagente traz a sessão da conversa principal.
+    Roda a cada ferramenta: sem pedido adiado, só confere os arquivos (`capture._late_file`), sem trava nem Tasks."""
+    root, session = (config().get("tasks") or {}).get("root"), state_path(event).stem
+    if root and any(Path(root, "local", "sessoes", session + end).expanduser().exists() for end in (".pedidos", ".lendo.pedidos")):
+        tasks_capture("catch_up", session, CATCH_UP_WAIT)
+
+
 def new_diff_round(event, prompt):
     """Só a rodada das cópias; sem estado gravado, não cria um: ele contaria como conversa já aberta."""
     path = state_path(event)
@@ -2136,6 +2145,7 @@ def run(event, ready=None):
         # O agente só recebe texto antes da ferramenta quando ficou sem a cópia (#841, #998).
         return context(event_name, missing) if missing else {}
     if event_name == "PostToolUse":
+        register_postponed(event)
         command = shell_command(event)
         if event.get("tool_name") == "Read":
             track_tool(event, state)
