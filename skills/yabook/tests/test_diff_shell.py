@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
-from diff_runtime import capture, compare, store
+from diff_runtime import capture, compare, process, store
 from test_tasks_store import GIT_ENV
 
 
@@ -446,6 +447,117 @@ class RetratoLentoTest(ProjetoTest):
         with patch.object(capture, "git_snapshot", late):
             self.assertEqual(self.tool("PreToolUse"), capture.SnapshotFailed.notice)
         self.assertEqual((self.marks(), list(self.temporary.iterdir())), ([], []))
+
+    def opened(self):
+        """Processos que a captura abre, na ordem."""
+        found, original = [], process.run
+
+        def spy(args, **options):
+            found.append(next(item for item in args if item in ("add", "write-tree", "diff-index", "cat-file", "rev-parse")))
+            return original(args, **options)
+        run = patch.object(process, "run", spy)
+        run.start(); self.addCleanup(run.stop)
+        return found
+
+    def test_command_that_changes_nothing_costs_one_git_before_and_one_after(self):
+        self.write("ja alterado\n"); self.write("fora do commit\n", "novo.txt")
+        found = self.opened()
+        self.tool("PreToolUse")
+        self.assertEqual(found, ["add"])
+        self.tool("PostToolUse")
+        self.assertEqual((found, self.sessions(), self.marks()), (["add", "add"], [], []))
+
+    def test_failed_command_that_changed_nothing_costs_nothing_to_the_next(self):
+        self.write("ja alterado\n"); found = self.opened()
+        self.tool("PreToolUse")
+        hook.run(dict(self.event, hook_event_name="PostToolUseFailure", tool_name="Bash", tool_use_id="t1", error="falhou",
+                      tool_input=dict(command="python3 gerar.py")))
+        self.tool("PreToolUse")
+        self.assertEqual((found, len(self.marks())), (["add", "add"], 1))
+
+    def test_change_that_keeps_size_and_date_of_a_changed_file_is_seen(self):
+        for name in ("a.txt", "novo.txt"):  # um rastreado já alterado e um fora do commit
+            self.write("dois\n", name)
+            os.utime(self.repo / name, (time.time() - 100,) * 2)
+        dates = {name: (self.repo / name).stat().st_mtime_ns for name in ("a.txt", "novo.txt")}
+        self.tool("PreToolUse")
+        for name, date in dates.items():
+            self.write("tres\n", name)
+            os.utime(self.repo / name, ns=(date, date))
+        self.tool("PostToolUse")
+        self.assertEqual(self.copies(), {"a.txt": "dois\n", "novo.txt": "dois\n"})
+
+    def test_every_kind_of_change_is_seen(self):
+        inner = self.repo / "sub"; inner.mkdir()
+        for args in (("init", "-q"), ("commit", "-q", "--allow-empty", "-m", "um")):
+            subprocess.run(["git", "-C", str(inner), *args], check=True, capture_output=True)
+        for name in ("renomear.txt", "solto.txt", "tocado.txt", "linhas.txt"):
+            (self.repo / name).write_bytes(name.encode() + b"\n")
+        self.git("add", "renomear.txt", "linhas.txt"); self.git("commit", "-q", "-m", "mais")
+        self.tool("PreToolUse")
+        self.write("dois\n")
+        (self.repo / "b.txt").unlink()
+        (self.repo / "renomear.txt").rename(self.repo / "outro.txt")
+        self.write("mudou\n", "solto.txt"); self.write("nasceu\n", "nasceu.txt")
+        (self.repo / "tocado.txt").touch()
+        (self.repo / "linhas.txt").write_bytes(b"linhas.txt\r\n")
+        subprocess.run(["git", "-C", str(inner), "commit", "-q", "--allow-empty", "-m", "dois"], check=True, capture_output=True)
+        self.tool("PostToolUse")
+        self.assertEqual(self.copies(), {"a.txt": "um\n", "b.txt": "apagar\n", "renomear.txt": "renomear.txt\n", "outro.txt": None,
+                                         "solto.txt": "solto.txt\n", "nasceu.txt": None, "linhas.txt": "linhas.txt\n"})
+
+    @unittest.skipIf(os.name == "nt", "o Windows não guarda a permissão de execução")
+    def test_change_of_mode_is_seen(self):
+        self.tool("PreToolUse"); (self.repo / "a.txt").chmod(0o755); self.tool("PostToolUse")
+        self.assertEqual(self.copies(), {"a.txt": "um\n"})
+
+    def test_command_that_updates_the_real_index_is_seen(self):
+        (self.repo / "build").mkdir(); self.write("saida\n", "build/x.txt")
+        self.tool("PreToolUse")
+        self.write("dois\n"); self.git("add", "a.txt"); self.git("add", "-f", "build/x.txt"); self.git("commit", "-q", "-m", "dois")
+        self.tool("PostToolUse")
+        self.assertEqual(self.copies(), {"a.txt": "um\n", "build/x.txt": None})
+
+    def test_snapshot_of_the_previous_version_is_still_recorded(self):
+        self.tool("PreToolUse")
+        [mark] = self.marks()
+        data = json.loads(mark.read_text(encoding="utf-8")); old = data["retrato"]
+        env = dict(capture._objects_env(old["objetos"], old["reais"]), GIT_INDEX_FILE=old.pop("arquivo"))
+        old["tree"] = capture._git(self.repo, "write-tree", env=env).stdout.decode().strip()
+        mark.write_text(json.dumps(data), encoding="utf-8")
+        self.write("dois\n")
+        self.assertEqual((self.tool("PostToolUse"), self.copies(), self.marks()), ("", {"a.txt": "um\n"}, []))
+
+    def test_tree_that_git_refuses_ends_with_a_warning(self):
+        self.write("fora do commit\n"); self.tool("PreToolUse")
+        [folder] = self.temporary.glob(capture.OBJECTS + "*")
+        for path in [path for path in folder.rglob("*") if len(path.parent.name) == 2]:  # o objeto do arquivo sumiu
+            path.chmod(0o700); path.unlink()
+        self.write("dois\n")
+        with self.after_pause():
+            answers = [self.tool("PostToolUse")] + [self.tool("PreToolUse", "git stash list") for _ in range(2)]
+        self.assertEqual((answers, self.marks()), ([capture.Postponed.notice, "", capture.Lost.notice], []))
+
+    @unittest.skipUnless(os.name == "nt", "só o Git for Windows tem o atalho")
+    def test_git_opens_directly_with_the_environment_of_the_launcher(self):
+        launcher = next((folder / "cmd/git.exe" for folder in Path(shutil.which("git")).parents
+                         if (folder / "cmd/git.exe").is_file()), None)
+        if not launcher:
+            self.skipTest("Git sem atalho")
+        with patch.dict(os.environ, PATH=str(launcher.parent) + os.pathsep + os.environ["PATH"]):
+            os.environ.pop("MSYSTEM", None)
+            program, env = process.git(dict(os.environ))
+            self.assertNotEqual(Path(program).parent, launcher.parent)
+            seen = [dict(line.split("=", 1) for line in subprocess.run([str(path), "-C", str(self.repo), "-c", "alias.x=!env", "x"],
+                         env=values, capture_output=True, text=True, encoding="utf-8").stdout.splitlines() if "=" in line)
+                    for path, values in ((launcher, os.environ), (program, env))]
+        for name in ("PATH", "MSYSTEM", "HOME", "GIT_EXEC_PATH", "PLINK_PROTOCOL"):
+            values = [list(dict.fromkeys(item[name].split(":"))) for item in seen]  # repetido não muda quem é achado
+            self.assertEqual(*values, name)
+
+    def test_git_of_the_path_is_used_without_the_known_folders(self):
+        with patch.object(process.shutil, "which", return_value=str(Path(self.tmp.name) / "cmd/git.exe")):
+            self.assertEqual(process.git(dict(PATH="x")), ("git", dict(PATH="x")))
 
 
 if __name__ == "__main__":

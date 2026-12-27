@@ -4,8 +4,9 @@ Edições por comando (ex.: script que preserva encoding) não informam o alvo d
 Para elas o hook compara os metadados dos backups no `PreToolUse` e no `PostToolUse`. O backup traz a versão anterior, então não há cópia extra.
 
 Em repositório Git, qualquer comando de shell também é comparado: o hook tira um retrato do worktree
-antes e depois (árvore gravada por um índice temporário, sem tocar no índice real nem no stash) e
-registra a versão anterior de cada arquivo que o comando alterou, criou ou removeu.
+antes e depois (um `git add -A` num índice temporário, sem tocar no índice real nem no stash) e
+registra a versão anterior de cada arquivo que o comando alterou, criou ou removeu. Índices iguais byte
+a byte encerram a comparação: a árvore do Git só é gravada quando algo mudou.
 
 Cada ação tem uma marca em disco, que guarda o retrato até o registro. A que sobra mostra ao próximo hook o que o
 aplicativo cancelou ou o que o Git lento deixou por registrar.
@@ -76,7 +77,8 @@ def _git(cwd, *args, env=None, input=None, until=None):
         if input:
             source.write(input)
             source.seek(0)
-        command = ["git", "-C", str(cwd), *args]
+        program, env = process.git(dict(os.environ if env is None else env))
+        command = [program, "-C", str(cwd), *args]
         code = process.run(command, stdin=source, stdout=output, timeout=timeout, env=env)
         output.seek(0)
         return subprocess.CompletedProcess(command, code, output.read())
@@ -198,7 +200,7 @@ def _layout(root):
 
 
 def git_snapshot(root, objects=None, known=None, until=None):
-    """Árvore com o estado atual do worktree (rastreados e novos não ignorados); None fora do Git.
+    """Índice com o estado atual do worktree (rastreados e novos não ignorados); None fora do Git.
 
     No Git, sem conseguir até `until`, levanta SnapshotFailed.
 
@@ -223,14 +225,13 @@ def git_snapshot(root, objects=None, known=None, until=None):
         # Junto dos objetos: se o hook for encerrado no meio, sai com eles.
         temporary = Path(objects) / ("indice-" + uuid.uuid4().hex)
         if index.exists():
-            shutil.copy2(index, temporary)  # parte do índice real: o cache de stat deixa o add rápido
+            # Parte do índice real: o cache de stat deixa o add rápido. Do retrato anterior seria mais rápido, mas um arquivo
+            # já alterado que mude sem trocar tamanho nem data passaria por igual.
+            shutil.copy2(index, temporary)
         env = dict(_objects_env(objects, real), GIT_INDEX_FILE=str(temporary))
         if _git(top, "-c", "core.compression=0", "add", "-A", env=env, until=until).returncode:
             raise SnapshotFailed("git add recusou o worktree")
-        tree = _git(top, "write-tree", env=env, until=until)
-        if tree.returncode:
-            raise SnapshotFailed("git write-tree falhou")
-        result = dict(top=top, tree=tree.stdout.decode().strip(), objetos=str(objects), reais=str(real),
+        result = dict(top=top, arquivo=str(temporary), objetos=str(objects), reais=str(real),
                       indice=str(index))
         return result
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
@@ -387,14 +388,25 @@ def _settle(cfg, event, mark, data, after, until):
     return recorded
 
 
+def _index(snapshot):
+    """Conteúdo do índice do retrato; None no retrato de uma versão anterior, que só tem a árvore."""
+    if not snapshot.get("arquivo"):
+        return None
+    path = Path(snapshot["arquivo"])
+    return path.read_bytes() if path.exists() else b""
+
+
 def _record_changes(cfg, event, data, after, until):
     """Compara o retrato da marca com `after` e guarda as versões anteriores na rodada em que o comando rodou."""
     before = data["retrato"]
-    if after["tree"] == before["tree"]:
+    if _index(after) == _index(before):
         return 0
     env = _objects_env(before["objetos"], before["reais"], after["objetos"])
-    listing = _git(before["top"], "diff", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"], after["tree"],
-                   env=env, until=until)
+    if not before.get("tree"):
+        tree = _git(before["top"], "write-tree", env=dict(env, GIT_INDEX_FILE=before["arquivo"]), until=until)
+        before["tree"] = _checked(tree).decode().strip()
+    listing = _git(before["top"], "diff-index", "--cached", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"],
+                   env=dict(env, GIT_INDEX_FILE=after["arquivo"]), until=until)
     fields = _checked(listing).decode("utf-8", "surrogateescape").split("\0")
     changes, objects = [], {}
     for header, rel in zip(fields[0::2], fields[1::2]):
