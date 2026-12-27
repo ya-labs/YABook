@@ -26,6 +26,8 @@ _WRITERS = {"tee-object", "set-content", "add-content", "out-file"}
 _SWITCHES = {"-append", "-force", "-nonewline", "-noclobber", "-passthru"}  # as outras opções levam valor
 _GH = {("issue", "create"): "criar-issue", ("issue", "new"): "criar-issue", ("pr", "create"): "abrir-pr", ("pr", "new"): "abrir-pr"}
 
+_GH_EDIT = {("issue", "edit"): "criar-issue", ("pr", "edit"): "abrir-pr"}
+
 
 def _commands(command, inner=True):
     """(palavras, arquivos de destino) de cada comando executado; corpo de heredoc, aspas e comentário são texto."""
@@ -88,7 +90,13 @@ def _document(path, folder, root):
 
 def actions(command, files, folder, root=""):
     """Ações da lista feitas por esta ferramenta, sem repetir e na ordem."""
-    found = [_document(str(path), folder, root) for path in files]
+    return list(dict.fromkeys(action for action, _ in targets_of(command, files, folder, root)))
+
+
+def targets_of(command, files, folder, root="", table=None):
+    """(ação, documento gravado) de cada ação; fora de documento, o segundo é vazio. `table`: subcomandos do gh."""
+    document = lambda path: (_document(path, folder, root), _full(path, folder))
+    found = [document(str(path)) for path in files]
     for words, targets in _commands(command):
         while words and _PREFIX.fullmatch(words[0]) or words[1:2] == ["="]:
             words = words[2 if words[1:2] == ["="] else 1:]
@@ -99,23 +107,37 @@ def actions(command, files, folder, root=""):
             targets = targets + _destination(words[1:])
         elif name == "tee":
             targets = targets + words[1:]
-        found += [_document(path, folder, root) for path in targets]
+        found += [document(path) for path in targets]
         if "--help" in words or "-h" in words:
             continue
         if name in ("gh", "gh.exe"):
             group = _without(words[1:], "-R", "--repo")
-            found.append(_GH.get((*group[:1], *_without(group[1:], "-R", "--repo")[:1])))
+            found.append(((_GH if table is None else table).get((*group[:1], *_without(group[1:], "-R", "--repo")[:1])), ""))
         if _PYTHON.fullmatch(name):
             words = _without(words[1:], "-X", "-W")
+        if table is not None:
+            if ntpath.basename(words[0] if words else "") == "yabook_tasks.py" and _without(words[1:], "--config")[:1] == ["edit"]:
+                found.append(("criar-card", ""))
+            continue
         script, args = ntpath.basename(words[0]) if words else "", _without(words[1:], "--config")
         given = {word.partition("=")[0] for word in words[1:] if word.startswith("--")}
         if script == "yabook_entregar.py" and {"--publicar", "--titulo", "--corpo"} <= given and not given & {"--pr", "--integrar"}:
-            found.append("abrir-pr")
+            found.append(("abrir-pr", ""))
         if script == "yabook_tasks.py" and args[:2] == ["issue", "criar"] and "--ref" not in given:  # com --ref, a issue já existe
-            found.append("criar-issue")
+            found.append(("criar-issue", ""))
         elif script == "yabook_tasks.py" and (args[:1] in (["add"], ["capture"]) or args[:1] == ["issue"] and "--criar" in given):
-            found.append("criar-card")
-    return [action for action in dict.fromkeys(found) if action]
+            found.append(("criar-card", ""))
+    return [pair for pair in dict.fromkeys(found) if pair[0]]
+
+
+def redone(waiting, command, files, folder, root=""):
+    """Parte de `waiting` ([ação, documento, ids]) que o agente refez depois do aviso: o mesmo documento, ou a edição
+    da issue, do PR ou do card. Mostra que ele voltou lá, não que a regra foi a causa: o número do que
+    foi editado não é conferido."""
+    if not waiting:
+        return []
+    again = set(targets_of(command, files, folder, root, _GH_EDIT))
+    return [item for item in waiting if (item[0], item[1]) in again]
 
 
 def find(root, config_dir, done, scopes, delivered):

@@ -1386,6 +1386,15 @@ do título, que pode errar).
   de `--autoridade` em `retrieve` e `eval`; o padrão `0` é neutro e mantém o
   ranking. Ligue só depois de o `eval-compare` mostrar ganho sem tipo pior.
   `search --explain` mostra a posição em cada busca, a fusão e o fator.
+- Histórico de chegada e de sinal: `sinais` mostra quantas vezes cada registro chegou,
+  por qual caminho, e quantas deu sinal de ter ajudado. O que chega na abertura da
+  conversa não entra. Para o que veio pelo pedido, o sinal é `citado`, `consulta` ou
+  `acao`; para o que veio pela ação, é `refez`: o agente voltou, no mesmo turno, ao que
+  a regra avisou. O que veio por arquivo, commit ou erro só conta como chegada, então
+  não compare os caminhos entre si. A marca de `retorno` aparece ao lado e não conta
+  como sinal. O sinal é indício, não prova, e a falta dele não quer dizer que a regra
+  foi inútil. Fica em `memoria-sinal-AAAA-MM.jsonl`, ao lado da
+  configuração, só nesta máquina e sem texto; não muda a busca nem a entrega.
 - Importância por registro: `importancia [ids]` lista, dos menos aos mais
   importantes, as entregas e os usos por leitura distinta (dia e host, no log
   local do hook) e a importância `(usos + 1) / (entregas + 2)`; sem retorno,
