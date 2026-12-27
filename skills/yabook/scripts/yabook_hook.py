@@ -1898,6 +1898,8 @@ def answer_prompt(event, deadline):
         output, delivered = add_opening(output, pending, found, cfg, details)
         after.append(lambda: write_mark(path, pending["fonte"], delivered, clean and not found.get("limpo")))
     prompt = own_prompt(event.get("prompt"))
+    if prompt and not found.get("limpo"):  # o estado não foi gravado: as cópias iriam para a rodada anterior
+        after.append(lambda: new_diff_round(event, prompt))
     if prompt and cfg.get("tasks") and not found.get("registrado"):  # o próximo hook da conversa registra
         record = found.get("registro") or tasks_record(dict(event, prompt=prompt), prompt)
         after.append(lambda: tasks_capture("postpone", path.stem, *record))
@@ -1945,6 +1947,17 @@ def add_opening(output, pending, found, cfg, details):
     if found.get("pessoa") and "inicio" not in done:
         output = dict(output, systemMessage=found["pessoa"])
     return output, delivered
+
+
+def new_diff_round(event, prompt):
+    """Só a rodada das cópias; sem estado gravado, não cria um: ele contaria como conversa já aberta."""
+    path = state_path(event)
+    if path.exists():
+        session = SessionState(path, lambda found: found, lambda **details: None)  # `project` pode ser a parte lenta
+        session.left = 1.0
+        state = session.load()
+        state["diff_round"] = diff_capture.new_round(prompt, state.get("diff_titles"))
+        session.save(state)
 
 
 def with_time(event):

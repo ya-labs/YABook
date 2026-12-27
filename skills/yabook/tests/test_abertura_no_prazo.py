@@ -296,6 +296,22 @@ class AberturaTest(unittest.TestCase):
         self.main(self.start(session="outra"))
         self.assertEqual([self.late(name).exists() for name in ("velha", "nova", "outra")], [False, True, True])
 
+    def test_prompt_out_of_time_still_opens_the_round_of_the_copies(self):
+        self.main(self.start())
+        self.main(self.prompt())
+        path, free = hook.state_path(self.event("Stop")), threading.Event()
+        before = hook.read_json(path)
+        hook.write_json(path, dict(before, diff_avisos=dict(rodada=before["diff_round"]["chave"], dados=["SnapshotFailed"])))
+        with patch.object(hook.diff_capture, "chat_titles", side_effect=lambda *a: free.wait(20)), patch.object(hook, "leave"):
+            self.main(self.prompt(), age=lambda: 100)
+            now = hook.read_json(path)
+            free.set()
+            for thread in threading.enumerate():
+                if thread.name == hook.OPENING_THREAD:
+                    thread.join(20)
+        self.assertNotEqual(now["diff_round"]["chave"], before["diff_round"]["chave"])
+        self.assertEqual({key for key in now if now[key] != before.get(key)}, {"diff_round", "diff_avisos"})
+
     def test_failure_after_the_delivery_does_not_skip_the_rest(self):
         with patch.object(hook, "write_mark", side_effect=ValueError("preso")):
             self.ask("ok", busy=True)
