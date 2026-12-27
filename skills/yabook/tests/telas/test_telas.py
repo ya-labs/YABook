@@ -6,6 +6,7 @@ Fica fora da suíte comum, que não entra nesta pasta. Precisa do Chrome, do Edg
 
 `YABOOK_TELAS_IMAGENS=<pasta>` guarda a imagem do fim de cada teste; sem ela, só a falha deixa imagem.
 """
+import datetime
 import json
 import os
 import sys
@@ -382,6 +383,18 @@ class TelasTest(unittest.TestCase):
         self.web.ver("faltam cerca de US$ 1,00 para terminar", ".duelo")
         self.web.tamanho(390, 800)
         self.assertTrue(self.web.js("[...document.querySelectorAll('.duelo .tabela-rolagem')].every((node) => node.scrollWidth <= node.clientWidth)"))
+
+    def test_situacao_dos_pcs_aparece_no_rodape_com_destaque_quando_ha_aviso(self):
+        self.assertTrue(self.web.js("document.getElementById('pcs-texto').hidden"))
+        agora = datetime.datetime.now().astimezone().isoformat()
+        arquivo = self.base.casa / "dados/situacao/casa.json"
+        arquivo.parent.mkdir()
+        for avisos, texto in (([], "Casa em dia às"), ([dict(repositorio="docs", codigo="divergiu", desde=agora)],
+                                                      "Casa: Docs mudou nos dois PCs e falta juntar")):
+            arquivo.write_text(json.dumps(dict(sincronizacao=dict(em=agora, em_dia=agora, avisos=avisos))), encoding="utf-8")
+            self.web.ver(texto, "#pcs-texto")
+            self.assertEqual(self.web.js("document.getElementById('pcs-texto').classList.contains('alerta')"), bool(avisos))
+        self.assertTrue(self.web.js("document.getElementById('pcs-texto').getBoundingClientRect().height > 0"))
 
     # Todas
     def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):
