@@ -1,6 +1,7 @@
 """Avisos que ajudam e erro que já traz o comando certo (#991)."""
 import contextlib
 import io
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -42,11 +43,17 @@ class UsefulNoticeTest(unittest.TestCase):
         card = self.tasks.add("tarefa", "Outro assunto")["id"]
         number = self.store.get(card)["data"]["numero"]
         other = self.tasks.add("issue", "O pedido", issue=["Org/App#%d" % number])["id"]
+        config = self.base / "start.json"
+        config.write_text(json.dumps(dict(tasks=self.cfg)), encoding="utf-8")
+
+        def start(identifier):
+            return cli.run(cli.parse(["--config", str(config), "start", identifier]))
+
         with self.assertRaises(ValueError) as refused:
-            cli.confirm_number(self.store, self.tasks, str(number))
-        for text in ("Outro assunto", "O pedido", card, other):
+            start(str(number))
+        for text in ("Outro assunto", "O pedido", "start @%d" % number, other):
             self.assertIn(text, str(refused.exception))
-        cli.confirm_number(self.store, self.tasks, str(self.store.get("issue-agenda")["data"]["numero"]))
+        self.assertEqual(start("@%d" % number)["id"], card)  # com arroba é o card, sem pergunta
 
     def test_a_leftover_argument_shows_that_command_and_the_right_form(self):
         with contextlib.redirect_stderr(io.StringIO()) as shown, self.assertRaises(SystemExit):

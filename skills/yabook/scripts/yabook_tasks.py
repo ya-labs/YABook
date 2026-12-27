@@ -767,7 +767,7 @@ def delivery_command(args, store, tasks):
 
 
 def confirm_number(store, tasks, number):
-    """`start` por número que também é a issue de outro card aberto não muda a coluna: a pessoa ou o agente escolhe pelo id."""
+    """Número sem arroba que também é a issue de outro card aberto não muda nada; `@n` é sempre o card."""
     found = [task["data"] for task in store.list()]
     roles = tasks.roles()
     cards = [data for data in found if str(data.get("numero")) == number]
@@ -777,9 +777,9 @@ def confirm_number(store, tasks, number):
               and any(str(ref).rpartition("#")[2] == number for ref in data.get("issue") or [])]
     if others:
         raise ValueError("%s é o card @%s «%s» (id %s) e também a issue #%s do card @%s «%s» (id %s). "
-                         "Nada mudou; repita com o id do que você quer: start <id>"
+                         "Nada mudou; repita com start @%s (o card) ou start <id>"
                          % (number, number, cards[0]["titulo"], cards[0]["id"], number, others[0].get("numero"),
-                            others[0]["titulo"], others[0]["id"]))
+                            others[0]["titulo"], others[0]["id"], number))
 
 
 def run(args):
@@ -824,8 +824,8 @@ def run(args):
         return agent_command(args, store, cfg, tasks)
     if args.command == "frente":
         return front_command(args, store, cfg, tasks)
-    if args.command == "start" and args.id and re.fullmatch(r"@?\d+", args.id):
-        confirm_number(store, tasks, args.id.lstrip("@"))
+    if args.command == "start" and args.id and args.id.isdigit():
+        confirm_number(store, tasks, args.id)
     for key in ("id", "sobre", "pai"):  # `@n` vira o id da tarefa antes de qualquer serviço
         if isinstance(getattr(args, key, None), str):
             setattr(args, key, store.resolve(getattr(args, key)))
