@@ -8,7 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import host_codex
 from memory_runtime.core import read_json, write_json
-from plugin_sync import compare, sync_codex, validate_package
+from plugin_sync import compare, package_files, sync_codex, validate_package
 from yabook_plugin import build, fingerprint, register_codex
 from yabook_remote_update import package_digest
 
@@ -251,3 +251,22 @@ class PluginSyncTest(unittest.TestCase):
         skill.write_bytes(skill.read_bytes().replace(b"---\n", b"---\r\n", 1))
 
         validate_package(self.source)
+
+
+class PackageRootsTest(unittest.TestCase):
+    """Pastas de ROOTS no pacote montado, sem a instalação do PluginSyncTest."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+
+    def test_plugin_agents_go_into_the_built_package(self):
+        self.assertIn("agents/pesquisador.md", set(package_files(build(self.home / "pacote"))))
+
+    def test_build_skips_a_root_missing_from_an_older_source(self):
+        older = build(self.home / "antigo")
+        shutil.rmtree(older / "agents")
+        built = build(self.home / "novo", older)
+        self.assertFalse((built / "agents").exists())
+        self.assertIn("skills/yabook/SKILL.md", set(package_files(built)))
