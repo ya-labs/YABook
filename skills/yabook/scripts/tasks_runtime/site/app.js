@@ -2921,7 +2921,7 @@ function readPlans(estado) {
       .map((entry, position) => ({ ...entry, posicao: position + 1, feito: entry.tarefa.papel === "concluido" }));
     return { ...front, itens, feitos: itens.filter((item) => item.feito).length,
       espera: itens.filter((item) => item.espera && !item.feito).length };
-  }).filter((plan) => plan.itens.length || plan.rotulo);  // frente com vários planos mostra também o vazio
+  }).filter((plan) => plan.itens.length || plan.rotulo || plan.titulo);  // plano com nome aparece mesmo vazio
 }
 
 // Frente com um plano só aparece pelo coordenador; com vários, cada um pelo identificador (#901).
@@ -2969,10 +2969,34 @@ function planQueue(plan) {
     done.length ? h("details", { "data-plano": plan.id }, h("summary", {}, "Concluídos"), h("ol", {}, done.map(planRow))) : null];
 }
 
+function planStatus(plan) {
+  if (plan.situacao === "planejando") return "Planejando";
+  if (plan.situacao === "pausado") return "Pausado";
+  if (!plan.itens.length) return "Sem tarefas";
+  return plan.feitos === plan.itens.length ? "Concluído" : "Em andamento";
+}
+
+// Plano com nome: título, frase e situação; o clique abre as tarefas dele, em ordem, e filtra o quadro (#1021).
+function namedPlan(plan) {
+  const chosen = pref("quadro.plano", "") === plan.id;
+  const open = plan.itens.filter((item) => !item.feito), done = plan.itens.filter((item) => item.feito);
+  return h("div", { class: "frente-item" },
+    h("button", { type: "button", class: "plano-item", "data-focus": `plano:${plan.id}`, "aria-expanded": String(chosen),
+      onclick: () => applyBoardFilter("plano", chosen ? "" : plan.id) },
+      h("strong", {}, plan.titulo || `Plano ${plan.rotulo}`),
+      plan.descricao ? h("span", {}, plan.descricao) : null,
+      h("small", {}, [planStatus(plan), plan.rotulo].filter(Boolean).join(" · "))),
+    chosen ? [open.length ? h("ol", {}, open.map(planRow)) : h("p", { class: "vazio" }, plan.itens.length ? "Nada na fila." : "Nenhuma tarefa ainda."),
+      done.length ? h("details", { "data-plano": plan.id }, h("summary", {}, "Concluídos"), h("ol", {}, done.map(planRow))) : null] : null);
+}
+
 function frontPlans(plans) {
   const fronts = new Map();
   for (const plan of plans) fronts.set(plan.nome, [...(fronts.get(plan.nome) || []), plan]);
   return [...fronts.values()].map((list) => {
+    if (list.some((plan) => plan.titulo)) {
+      return h("section", { class: "frente-plano", ...frontColor(list[0]) }, h("h3", {}, frontTag(list[0])), list.map(namedPlan));
+    }
     const single = list.length === 1 && !list[0].rotulo;
     const pick = (plan, content) => h("button", { type: "button", class: "frente-nome", "data-focus": `plano:${plan.id}`,
       "aria-pressed": String(pref("quadro.plano", "") === plan.id), title: `${planName(plan)}. Mostrar só os cards deste plano`,

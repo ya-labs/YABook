@@ -361,6 +361,30 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
         self.assertIn("Nada na fila", found["vazio"])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
+    def test_site_lists_the_named_plans_of_a_front(self):
+        script = r'''
+const fs = require("node:fs"), vm = require("node:vm");
+const context = vm.createContext({ window: { addEventListener() {} }, document: { querySelector() { return null; }, addEventListener() {} } });
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+process.stdout.write(JSON.stringify(vm.runInContext(`
+  h = (tag, attrs, ...children) => ({ tag, attrs, children });
+  const text = (node) => [node].flat(9).map((n) => n && typeof n === "object" ? text(n.children) + "|" : n ?? "").join("").replace(/[|]+/g, "|");
+  const front = { nome: "+Loja", numero: 4, papel: "coordenador", cor: "verde" };
+  app.estado = { colunas: [], tarefas: [{ id: "a", numero: 1, papel: "concluido", titulo: "Feita" }, { id: "b", numero: 2, papel: "entrada", titulo: "Aberta" }], frentes: [
+    { ...front, id: "loja", rotulo: "Loja-1", titulo: "Vitrine", descricao: "Trocar a vitrine", cards: [{ id: "a" }, { id: "b" }] },
+    { ...front, id: "loja:x", rotulo: "Loja-2", titulo: "Caixa", situacao: "planejando", cards: [] }] };
+  const closed = text(frontPlans(boardPlans(app.estado)));
+  pref = (key, fallback) => key === "quadro.plano" ? "loja" : fallback;
+  ({ closed, open: text(frontPlans(boardPlans(app.estado))) })`, context)));
+'''
+        result = subprocess.run(["node", "-e", script, str(SITE)], check=True, capture_output=True, text=True, encoding="utf-8")
+        found = json.loads(result.stdout)
+        for expected in ("Vitrine", "Trocar a vitrine", "Em andamento · Loja-1", "Caixa", "Planejando · Loja-2"):
+            self.assertIn(expected, found["closed"])
+        self.assertNotIn("Aberta", found["closed"])
+        self.assertIn("Aberta", found["open"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js necessário para validar o site")
     def test_site_shows_each_front_without_counts(self):
         script = r'''
 const fs = require("node:fs"), vm = require("node:vm");

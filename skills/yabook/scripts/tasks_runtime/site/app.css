@@ -2169,6 +2169,13 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .frente-plano details { margin-top: 10px; }
 .frente-plano summary { font-size: 12px; color: var(--texto-2); cursor: pointer; }
 .frente-plano > .vazio { margin: 8px 0 0; }
+.frente-item { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--borda-suave); }
+.frente-plano .plano-item { display: flex; flex-direction: column; gap: 3px; width: calc(100% + 12px); margin: 0 -6px; padding: 6px; border-radius: 7px; line-height: 1.4; }
+.plano-item strong { font-size: 14px; overflow-wrap: anywhere; }
+.plano-item span { font-size: 13px; overflow-wrap: anywhere; }
+.plano-item small { font-size: 11px; color: var(--texto-2); }
+.frente-plano .plano-item[aria-expanded="true"] { background: var(--acento-suave); }
+.frente-item ol { margin-top: 4px; }
 
 /* Fila de trabalhos que rodam sozinhos. */
 :root[data-visao="fila"] .barra-filtro:not(.editando) { display: none; }
