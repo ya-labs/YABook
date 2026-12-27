@@ -147,6 +147,25 @@ class CountingTest(AccountsCase):
         self.assertAlmostEqual(accounts.cost(dict(model="claude-opus-5-5", usage=usage)), 37.5069808, places=6)
         self.assertEqual(accounts.cost(dict(model="<synthetic>", usage=usage)), 0)
 
+    def test_haiku_cobra_mais_no_pedido_acima_de_100_mil(self):
+        def answer(model, read):
+            return accounts.cost(dict(model=model, usage=dict(input_tokens=1000, cache_read_input_tokens=read,
+                                                               output_tokens=1000)))
+
+        self.assertAlmostEqual(answer("claude-haiku-5-5", 99_000), (100 + 500 + 990) / 1e6)
+        self.assertAlmostEqual(answer("claude-haiku-5-5", 99_001), 5 * (100 + 500 + 990.01) / 1e6)
+        self.assertAlmostEqual(answer("claude-haiku-4-5", 0), 6000 / 1e6)
+        self.assertAlmostEqual(answer("claude-sonnet-5-6", 500_000), (2000 + 10000 + 50000) / 1e6)
+
+    def test_registro_somado_do_tasks_e_pontos(self):
+        record = dict(modelo="claude-haiku-5-5", entrada=0, saida=2_000, cache_leitura=300_000, cache_escrita=0,
+                      requisicoes=2)
+        self.assertAlmostEqual(accounts.record_cost(record), 5 * (1000 + 3000) / 1e6)  # 150 mil por pedido
+        record["requisicoes"] = 4
+        self.assertAlmostEqual(accounts.record_cost(record), (1000 + 3000) / 1e6)
+        self.assertEqual([accounts.points(value) for value in (0, 0.99, 1, 2.5, 17.4)],
+                         ["menos de 1", "menos de 1", "1", "3", "17"])
+
     def test_no_account_identifier_is_stored_in_full(self):
         self.track()
         self.write(reply("m1", self.now - 60))
