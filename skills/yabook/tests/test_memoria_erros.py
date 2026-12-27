@@ -190,7 +190,7 @@ class HookTest(unittest.TestCase):
     def test_claude_manifest_adds_the_event_and_codex_file_does_not(self):
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         extra = json.loads((ROOT / manifest["hooks"].removeprefix("./")).read_text(encoding="utf-8"))
-        self.assertEqual(list(extra["hooks"]), ["PostToolUseFailure", "StopFailure"])
+        self.assertLessEqual({"PostToolUseFailure", "StopFailure"}, set(extra["hooks"]))  # o arquivo é de todo hook só do Claude
         shared = json.loads((ROOT / "hooks/codex.json").read_text(encoding="utf-8"))
         self.assertNotIn("PostToolUseFailure", shared["hooks"])  # o Codex lê só este arquivo
 
