@@ -692,7 +692,8 @@ O PR é barrado se o título começar por tipo (`feat:`, `fix:`) ou se a branch 
 número de uma issue deste repositório; número de card do Tasks ou de PR não serve. Os PRs entre `dev` e `main` não
 precisam de issue. Ajuste liberado com `bypass` também não: ponha no corpo do PR a linha
 `Ajuste pontual via YABook bypass, sem issue.` Título e corpo se corrigem no próprio PR; branch errada pede outra
-branch e outro PR.
+branch e outro PR. O botão Revert do GitHub cria branch fora do formato: reverta por uma branch com o número da issue
+ou com `bypass`.
 
 A suíte da skill e os testes da extensão (`.github/workflows/suite.yml`) rodam na release, no commit
 integrado na `main`, com Python 3.10 e o atual. O plugin só é publicado se eles passarem; veja a

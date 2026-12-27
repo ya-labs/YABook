@@ -9,11 +9,13 @@ import re
 import subprocess
 import sys
 
-TYPED = re.compile(r"\s*(feat|fix|docs|chore|refactor|ci|test|perf|style|build|revert)\s*(\([^)]*\))?\s*!?\s*:", re.I)
+TYPED = re.compile(r"\s*(feat|feature|fix|bugfix|hotfix|docs|chore|refactor|ci|test|perf|style|build|revert)"
+                   r"\s*(\([^)]*\))?\s*!?\s*:", re.I)
 BRANCH = re.compile(r"([1-9]\d*)(-[a-z0-9]+)+")
 PERMANENT = ("dev", "main")
 BYPASS = "Ajuste pontual via YABook bypass, sem issue."
-NOT_BODY = re.compile(r"<!--.*?-->|^ {0,3}(```|~~~).*?^ {0,3}\1", re.S | re.M)  # comentário e bloco de código
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+FENCE = re.compile(r" {0,3}(```|~~~)([^`]*)$")
 
 
 def issue_exists(repo, number):
@@ -27,8 +29,15 @@ def issue_exists(repo, number):
 
 
 def bypassed(body):
-    lines = NOT_BODY.sub("", (body or "").replace("\r\n", "\n")).split("\n")
-    return any(re.sub(r"^\s*[-*]\s+", "", line).strip() == BYPASS for line in lines)
+    """A frase numa linha só dela, fora de comentário e de bloco de código; crase, negrito e ponto final não contam."""
+    fence = None
+    for line in COMMENT.sub("", (body or "").replace("\r\n", "\n")).split("\n"):
+        marker = FENCE.match(line)
+        if marker:
+            fence = None if fence == marker.group(1) and not marker.group(2).strip() else fence or marker.group(1)
+        elif not fence and re.sub(r"^\s*[-*]\s+", "", line).strip(" \t`*_.") == BYPASS.rstrip("."):
+            return True
+    return False
 
 
 def check(pull, exists):
@@ -42,7 +51,8 @@ def check(pull, exists):
         return problems
     found = BRANCH.fullmatch(branch)
     if not found:
-        reason = "A branch `%s` não segue `numero-descricao-curta`, com o número da issue e sem acento ou maiúscula." % branch
+        reason = ("A branch `%s` não segue `numero-descricao-curta`: número da issue e, depois, só letras minúsculas sem "
+                  "acento, números e hífen." % branch)
     elif not exists(found.group(1)):
         reason = "O número %s, da branch `%s`, não é de uma issue deste repositório. Card do Tasks e PR não servem." % (
             found.group(1), branch)
@@ -50,7 +60,7 @@ def check(pull, exists):
         return problems
     problems.append(("Branch do PR", reason + " Crie outra branch com o número da issue, no mesmo commit, e abra o PR por "
                                               "ela. Sem issue, só ajuste que a pessoa liberou com bypass: ponha no corpo "
-                                              "do PR a linha `%s`" % BYPASS))
+                                              "do PR a linha: %s" % BYPASS))
     return problems
 
 

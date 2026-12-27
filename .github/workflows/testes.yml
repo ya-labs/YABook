@@ -1,7 +1,8 @@
 name: Testes
 
 on:
-  # Todo PR roda, porque a main e a dev exigem os checks; sem código, só o filtro roda e os checks passam em segundos.
+  # Todo PR roda, porque a main e a dev exigem os checks; sem código, só título e branch
+  # são conferidos, em segundos.
   pull_request:
     branches: [main, dev]
     # `edited`: corrigir só o título ou o corpo do PR roda de novo as conferências que os leem.
@@ -27,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # PR só de documentação não tem o que conferir; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
+      # PR só de documentação pula as conferências de código; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
       - id: filtro
         name: Mudanças de código
         env:
