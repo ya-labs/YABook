@@ -53,7 +53,7 @@ issue (`Closes #numero`). Contrato completo em
 Integração: PR de issue package usa sempre merge commit, para preservar os
 commits documentados; se o repositório não permitir ou definir outro método,
 informe antes de integrar. Nos demais, siga o método que o repositório define
-para a branch de destino. Sem definição, use squash, com título
+para a branch de destino. Sem definição, PR de issue individual usa squash, com título
 `Título do PR (#PR)` e o histórico de commits da branch no corpo.
 
 ## Relacionados
