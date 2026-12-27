@@ -1373,6 +1373,8 @@ do título, que pode errar).
 - `yabook_memory.py --root <base> eval-compare --antes a.json --depois b.json`:
   diferença das métricas gerais e por tipo, da latência e dos tokens, e os casos
   que melhoraram ou pioraram. Use antes e depois de mudar a busca ou o ranking.
+  Com os mesmos casos, cada pergunta é comparada com ela mesma. Com listas
+  diferentes, `sem_par` conta as que não deu para comparar, dos dois lados.
 - PR que muda o ranking (`memory_runtime/ranking.py` lista os arquivos) só passa no
   CI com a comparação. Rode o `eval` com o código da main e com o do PR, já
   atualizado com a main, com os mesmos casos, a mesma base e o mesmo

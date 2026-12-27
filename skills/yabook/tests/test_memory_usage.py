@@ -135,6 +135,29 @@ class UsageTest(unittest.TestCase):
         legacy = dict(detalhe=[dict(prompt=CASES[0]["prompt"][:60], recebidos=["R-sync"], esperados=["R-sync"])])
         self.assertEqual(usage.compare(legacy, before)["pioraram"], [])  # saída antiga, sem posição: sem quebra
 
+    def test_compare_does_not_mix_questions_with_the_same_beginning(self):
+        start = "No projeto de exemplo, antes de abrir o pedido de revisão, me diga "
+        cases = [dict(prompt=start + "como o sync do Tasks usa pull antes do push", esperados=["R-sync"]),
+                 dict(prompt=start + "a cor do botão de login", esperados=["R-apk"])]
+        before = usage.evaluate(self.v, cases, k=3)
+        before["detalhe"][0].update(posicao=1)
+        before["detalhe"][1].update(posicao=None)
+        same = usage.compare(before, before)
+        self.assertEqual((same["melhoraram"], same["pioraram"], same["sem_par"]), ([], [], 0))
+        after = json.loads(json.dumps(before))
+        after["detalhe"][0].update(posicao=2)
+        diff = usage.compare(before, after)
+        self.assertEqual([(c["antes"], c["depois"]) for c in diff["pioraram"]], [(1, 2)])
+        self.assertEqual(diff["melhoraram"], [])
+        after["identidade"]["casos"] = "outros"  # sem a mesma lista, a posição não vale
+        after["detalhe"][1] = dict(before["detalhe"][1], esperados=["R-hook"], posicao=1)
+        other = usage.compare(before, after)  # mesmo começo, outra pergunta: uma sobra de cada lado
+        self.assertEqual((other["melhoraram"], len(other["pioraram"]), other["sem_par"]), ([], 1, 2))
+        after["detalhe"] = [before["detalhe"][0]] * 2  # repetida: não dá para saber qual é qual
+        self.assertEqual(usage.compare(before, after)["sem_par"], 4)
+        after["detalhe"] = before["detalhe"][:1]
+        self.assertEqual(usage.compare(before, after)["sem_par"], 1)  # a removida também conta
+
     def test_used_marks_citations_and_title_terms(self):
         items = [dict(id="R-sync", title="Sincronização do Tasks espera o pull"),
                  dict(id="R-apk", title="APK de homologação copia para a pasta de saída")]
