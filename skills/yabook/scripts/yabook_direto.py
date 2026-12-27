@@ -4,6 +4,7 @@
 ligar | desligar [--maquina | --projeto PASTA]   vale para as conversas abertas depois
 ver [--projeto PASTA]                            como está neste projeto e de onde vem a escolha
 medir [--dias N] [--json]                        entregas com e sem o Direto: tempo, tokens e correções
+subagente                                        hook SubagentStart: as regras para o subagente que escreve código
 
 O ajuste fica em `direto.json` e a medição em `direto-uso.jsonl`, ao lado do config.json desta máquina. Sem o
 ajuste, vale ligado.
@@ -123,6 +124,103 @@ def turn_end(state, session, transcript, effort=None, task=None):
         stream.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+# Subagentes (#1042): o SubagentStart não traz o pedido. A chamada Agent vem do .meta.json do subagente (toolUseId) ou,
+# sem ele, da primeira chamada do mesmo papel ainda sem subagente na resposta atual da conversa que o abriu.
+PAPEIS_CODIGO = ("general-purpose", "claude", "fork")
+SEM_CODIGO = ("leitura", "decisao", "revisao")  # tipos do modelo_sombra que não editam: as regras falam de editar e testar
+SUBAGENTES = "direto-subagentes.jsonl"
+CAUDA = 512_000
+
+
+def _tail(path, size=CAUDA):
+    try:
+        with open(path, "rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - size))
+            return stream.read().decode("utf-8", "replace").splitlines()
+    except (OSError, TypeError, ValueError):
+        return []
+
+
+def _agent_calls(transcript):
+    """Chamadas Agent/Task da resposta atual, em ordem: {id: entrada}."""
+    calls = {}
+    for line in _tail(transcript):
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        message = item.get("message") if isinstance(item, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if item.get("type") == "user" and not (isinstance(content, list) and any(
+                isinstance(part, dict) and part.get("type") == "tool_result" for part in content)):
+            calls = {}  # pedido novo da pessoa: as chamadas de antes já tiveram seu subagente
+        elif item.get("type") == "assistant" and isinstance(content, list):
+            calls.update((part.get("id"), part.get("input") or {}) for part in content if isinstance(part, dict)
+                         and part.get("type") == "tool_use" and part.get("name") in ("Agent", "Task"))
+    return calls
+
+
+def _call(event, agent, used):
+    """Entrada da chamada que abriu este subagente, ou (None, {})."""
+    transcript = event.get("transcript_path") or ""
+    calls = _agent_calls(transcript)
+    meta = Path(transcript).with_suffix("") / "subagents" / ("agent-%s.meta.json" % agent.removeprefix("agent-"))
+    try:
+        wanted = json.loads(meta.read_text(encoding="utf-8")).get("toolUseId")
+    except (OSError, ValueError, AttributeError):
+        wanted = None
+    if wanted in calls:
+        return wanted, calls[wanted]
+    kind = event.get("agent_type") or "general-purpose"
+    for key, value in calls.items():
+        if key not in used and (value.get("subagent_type") or "general-purpose") == kind:
+            return key, value
+    return None, {}
+
+
+def subagent_start(event):
+    """Regras para o subagente que pode escrever código, uma vez por subagente e só com o Direto ligado.
+    Mede no `direto-subagentes.jsonl` quem recebeu e de que tipo; o texto do pedido nunca sai daqui."""
+    import modelo_sombra
+    if not choice(event.get("cwd") or os.getcwd())[0]:
+        return ""
+    agent, kind = str(event.get("agent_id") or ""), event.get("agent_type") or "general-purpose"
+    rows = []
+    for line in _tail(folder() / SUBAGENTES):
+        try:
+            rows.append(dict(json.loads(line)))
+        except (ValueError, TypeError):
+            continue
+    if not agent or any(row.get("agente") == agent for row in rows):
+        return ""
+    task = "papel"
+    call, given = (None, {}) if kind not in PAPEIS_CODIGO else _call(event, agent, {row.get("chamada") for row in rows})
+    if kind in PAPEIS_CODIGO:
+        task = modelo_sombra.tipo_da_tarefa(dict(given, subagent_type=kind))[0] if call else "sem-chamada"
+    deliver = kind in PAPEIS_CODIGO and task not in SEM_CODIGO
+    row = dict(ts=datetime.datetime.now().astimezone().isoformat(timespec="seconds"), sessao=event.get("session_id"),
+               agente=agent, papel=kind, tipo=task, chamada=call, regras=deliver)
+    path = folder() / SUBAGENTES
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as stream:
+        stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return RULES.lstrip("\n") if deliver else ""
+
+
+def subagent_hook(stream=None, out=None):
+    """Entrada do SubagentStart (`hooks/claude.json`). Nunca falha a abertura do subagente."""
+    stream, out = stream or sys.stdin, out or sys.stdout
+    try:
+        text = subagent_start(json.loads(stream.read() or "{}"))
+    except Exception:  # noqa: BLE001 - sem as regras, o subagente segue normal
+        text = ""
+    if text:
+        out.write(json.dumps(dict(hookSpecificOutput=dict(hookEventName="SubagentStart", additionalContext=text)),
+                             ensure_ascii=False))
+    return 0
+
+
 def _rows(name, days):
     limit = (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat()
     try:
@@ -153,8 +251,12 @@ def measure(days=30):
                           correcoes=sum(row.get("correcao") is True for row in rows),
                           esforcos=sorted({row.get("esforco") or "sem dado" for row in rows}),
                           uso=model_usage.summarize(rows)))
+    helpers = {}
+    for row in _rows(SUBAGENTES, days):
+        helpers.setdefault("com" if row.get("regras") else "sem", {}).setdefault(str(row.get("papel")), 0)
+        helpers["com" if row.get("regras") else "sem"][str(row.get("papel"))] += 1
     failures = sum(row.get("event") == "Direto" and row.get("result") == "erro" for row in _rows("hook-stats.jsonl", days))
-    return dict(dias=days, entregas=items, falhas=failures, pergunta=QUESTION, resposta=ANSWER)
+    return dict(dias=days, entregas=items, subagentes=helpers, falhas=failures, pergunta=QUESTION, resposta=ANSWER)
 
 
 def render(data):
@@ -171,6 +273,10 @@ def render(data):
                                      total("entrada", "cache_leitura", "cache_escrita"), total("cache_leitura"),
                                      mean(lambda item: item["correcoes"]),
                                      "/".join(sorted({level for item in items for level in item["esforcos"]}))))
+    for side, label in (("com", "com as regras"), ("sem", "sem as regras")):
+        found = data.get("subagentes", {}).get(side, {})
+        lines.append("Subagentes %s: %d%s" % (label, sum(found.values()), "".join(
+            ", %s %d" % pair for pair in sorted(found.items()))))
     lines += ["Falhas do Direto no hook: %d" % data["falhas"], "Pergunta: " + data["pergunta"], data["resposta"]]
     return "\n".join(lines)
 
@@ -186,7 +292,10 @@ def main(argv=None):
     report = commands.add_parser("medir")
     report.add_argument("--dias", type=int, default=30)
     report.add_argument("--json", action="store_true")
+    commands.add_parser("subagente", help="entrada do hook SubagentStart (lê o evento da entrada)")
     args = parser.parse_args(argv)
+    if args.acao == "subagente":
+        return subagent_hook()
     if args.acao == "medir":
         data = measure(args.dias)
         print(json.dumps(data, ensure_ascii=False, indent=2) if args.json else render(data))

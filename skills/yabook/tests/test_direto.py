@@ -330,6 +330,62 @@ class DiretoTest(unittest.TestCase):
         self.hook("Stop", last_assistant_message="Pronto.")
         self.assertEqual([row["tarefa"] for row in self.usage()], [card])
 
+    # #1042: as regras chegam ao subagente que escreve código pelo SubagentStart, uma vez, só com o Direto ligado.
+    def call(self, number, **fields):
+        part = dict(type="tool_use", id="toolu_%d" % number, name="Agent", input=dict(dict(prompt="corrija o bug"), **fields))
+        with self.transcript.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(type="assistant", message=dict(content=[part]))) + "\n")
+
+    def spawn(self, agent, kind="general-purpose"):
+        event = dict(hook_event_name="SubagentStart", session_id="s1", cwd=str(self.app),
+                     transcript_path=str(self.transcript), agent_id=agent, agent_type=kind)
+        out = io.StringIO()
+        self.assertEqual(direto.subagent_hook(io.StringIO(json.dumps(event)), out), 0)
+        return json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"] if out.getvalue() else ""
+
+    def logged(self):
+        path = self.home / "cfg" / direto.SUBAGENTES
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def test_code_subagent_gets_the_rules_once(self):
+        self.call(1)
+        self.assertIn(MARK, self.spawn("a1"))
+        self.assertEqual(self.spawn("a1"), "")
+        self.call(2, subagent_type="fork")
+        self.assertIn(MARK, self.spawn("a2", "fork"))
+        self.assertEqual([(row["papel"], row["regras"], row["chamada"]) for row in self.logged()],
+                         [("general-purpose", True, "toolu_1"), ("fork", True, "toolu_2")])
+        self.assertNotIn("corrija", (self.home / "cfg" / direto.SUBAGENTES).read_text(encoding="utf-8"))
+        self.assertIn("Subagentes com as regras: 2, fork 1, general-purpose 1", direto.render(direto.measure()))
+
+    def test_read_only_subagent_does_not_get_them(self):
+        self.assertEqual(self.spawn("a1", "Explore"), "")
+        self.call(2, prompt="so leitura: ache o arquivo")
+        self.assertEqual(self.spawn("a2"), "")
+        self.call(3, subagent_type="fork", prompt="fork read-only")
+        self.assertEqual(self.spawn("a3", "fork"), "")
+        self.assertEqual([(row["tipo"], row["regras"]) for row in self.logged()],
+                         [("papel", False), ("leitura", False), ("leitura", False)])
+
+    def test_mode_off_gives_nobody_the_rules(self):
+        self.cli("desligar", "--maquina")
+        self.call(1)
+        self.assertEqual(self.spawn("a1"), "")
+        self.assertEqual(self.logged(), [])
+
+    def test_meta_of_the_subagent_points_to_its_own_call(self):
+        self.call(1, prompt="so leitura")
+        self.call(2)
+        meta = self.transcript.with_suffix("") / "subagents" / "agent-a2.meta.json"
+        meta.parent.mkdir(parents=True)
+        meta.write_text(json.dumps(dict(toolUseId="toolu_2")), encoding="utf-8")
+        self.assertIn(MARK, self.spawn("a2"))
+
+    def test_registered_for_subagent_start(self):
+        groups = json.loads((Path(direto.__file__).resolve().parents[3] / "hooks/claude.json").read_text(
+            encoding="utf-8"))["hooks"]["SubagentStart"]
+        self.assertEqual(groups[0]["hooks"][0]["args"][1:], ["subagente"])
+
 
 if __name__ == "__main__":
     unittest.main()
