@@ -303,6 +303,9 @@ def apply_and_publish(vault, identifier, approval_hash, automatic=False, publish
     return result
 
 
+VIEWS_MESSAGE = "docs: regenera visões após sincronizar memória"
+
+
 def reconcile(vault):
     """Alinha a base com o remoto quando outra máquina publicou: reaplica commits locais por cima,
     regenera visões geradas e atualiza a publicação pendente. Conflito em registros não é resolvido."""
@@ -351,12 +354,12 @@ def reconcile(vault):
         changed = write_views(vault, snapshot)
         if changed:
             git(vault.root, "add", "--", *changed)
-            git(vault.root, "commit", "-m", "docs: regenera visões após sincronizar memória")
+            git(vault.root, "commit", "-m", VIEWS_MESSAGE)
         pending = vault.local / "publication.json"
         head = git(vault.root, "rev-parse", "HEAD").stdout.strip()
         # O rebase muda o hash do commit pendente; o recibo acompanha o novo HEAD para o push.
         receipt = read_json(pending) if pending.exists() else dict(
-            paths=[], message="docs: regenera visões após sincronizar memória", files={}, automatic=True)
+            paths=[], message=VIEWS_MESSAGE, files={}, automatic=True)
         receipt.update(paths=sorted(set(receipt["paths"]) | set(changed)), commit=head)
         write_json(pending, receipt)
     return dict(status="rebased", ahead=ahead, behind=behind, regenerated=changed)

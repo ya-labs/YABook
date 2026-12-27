@@ -1234,7 +1234,9 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
 
 /* Cabeçalho e rodapé da navegação: ações alinhadas em cada tamanho. */
 .controle-rotulo { display: none; }
-.navegacao-conexao { display: flex; align-items: center; gap: 7px; }
+.navegacao-conexao { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+#pcs-texto { flex-basis: 100%; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+#pcs-texto.alerta { color: rgb(var(--c-orange)); }
 .navegacao-conexao .ponto, .navegacao-conexao .conexao-texto { margin-left: 0; }
 @media (min-width: 761px) {
   :root[data-nav="expandida"] .navegacao-topo { flex-direction: row; align-items: center; gap: 12px; }

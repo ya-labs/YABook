@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_card_e_documento import FAKE_KEY, PLAN, PNG, docx, pdf
+from memory_runtime.file_lock import file_lock
 from tasks_runtime import card_docs, doc_links, editing, subjects
 from tasks_runtime.commands import Tasks
 from tasks_runtime.server import Board
@@ -68,6 +69,14 @@ class CardDocsTest(unittest.TestCase):
                                         dict(acao=action, tarefa=card or self.card, **body))
         self.assertEqual(status, HTTPStatus.OK)
         return result
+
+    def test_docs_in_use_by_another_program_is_not_touched(self):
+        with open(self.docs / ".git/yabook.lock", "a+") as stream, file_lock(stream), \
+                patch.object(card_docs, "LOCK_WAIT", 0.1, create=True):
+            for request in (lambda: self.post("receber"), lambda: self.add("nota.md", b"# Nota\n")):
+                with self.assertRaisesRegex(ValueError, "Docs em uso"):
+                    request()
+        self.assertEqual(self.git(self.docs, "status", "--porcelain"), "")
 
     def add(self, name, raw, **body):
         return self.post("adicionar", nome=name, base64=base64.b64encode(raw).decode(), **body)
