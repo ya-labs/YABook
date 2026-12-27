@@ -972,7 +972,7 @@ def reconcile(vault):
         marker = vault.local / JOIN
         mark = "yabook-" + uuid.uuid4().hex
         write_json(marker, dict(antes=before, marca=mark, remoto=git(vault.root, "rev-parse", "origin/" + branch).stdout.strip()))  # se este processo morrer daqui em diante, `recover` sabe que a junção é nossa
-        rebase = git(vault.root, "-c", "core.editor=true", "-c", "rebase.backend=merge", "-c", "rebase.autoStash=false",
+        rebase = git(vault.root, "-c", "core.editor=:", "-c", "rebase.backend=merge", "-c", "rebase.autoStash=false",
                      "-c", "rebase.instructionFormat=%s " + mark, "rebase", "origin/" + branch, check=False)
         while rebase.returncode:
             conflicts = git(vault.root, "diff", "--name-only", "--diff-filter=U").stdout.split()
@@ -988,7 +988,7 @@ def reconcile(vault):
                 if git(vault.root, "checkout", "--theirs", "--", path, check=False).returncode:
                     git(vault.root, "rm", "-q", "--", path)  # apagada de um dos lados
             git(vault.root, "add", "-A", "--", *conflicts)
-            rebase = git(vault.root, "-c", "core.editor=true", "rebase", "--continue", check=False)
+            rebase = git(vault.root, "-c", "core.editor=:", "rebase", "--continue", check=False)
         try:
             vault.validate(vault._snapshot())
         except (OSError, ValueError) as error:

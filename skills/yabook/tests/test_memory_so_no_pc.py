@@ -487,7 +487,7 @@ class LocalOnlyTest(unittest.TestCase):
         self.stopped_join()
         self.git("checkout", "--theirs", "--", "views")
         self.git("add", "-A", "--", "views")
-        self.git("-c", "core.editor=true", "rebase", "--continue")
+        self.git("-c", "core.editor=:", "rebase", "--continue")
         self.git("commit", "-q", "--allow-empty", "-m", "próprio")
         answer = self.cli("recover", code=1)
         self.assertIn("O histórico mudou por fora", answer["mensagem"])
@@ -541,7 +541,7 @@ class LocalOnlyTest(unittest.TestCase):
         self.cli("publish", code=9, MATAR_NO_GIT="--diff-filter=U")
         self.git("checkout", "--theirs", "--", "views")
         self.git("add", "-A", "--", "views")
-        self.git("-c", "core.editor=true", "commit", "-q", "-m", "resolvido pela pessoa")
+        self.git("-c", "core.editor=:", "commit", "-q", "-m", "resolvido pela pessoa")
         self.git("commit", "-q", "--allow-empty", "-m", "próprio")
         made = self.git("rev-parse", "HEAD")
         answer = self.cli("recover")["mensagem"]
@@ -559,7 +559,7 @@ class LocalOnlyTest(unittest.TestCase):
         self.git("add", "-A")
         todo = self.base / ".git/rebase-merge/git-rebase-todo"
         todo.write_text("break\n" + todo.read_text(encoding="utf-8"), encoding="utf-8")  # há outro passo depois deste
-        self.git("-c", "core.editor=true", "rebase", "--continue")
+        self.git("-c", "core.editor=:", "rebase", "--continue")
         self.assertTrue((self.base / ".git/rebase-merge").exists())
         self.assertNotIn("nenhuma gravação se perdeu", self.cli("recover")["mensagem"])
         saved = self.git("for-each-ref", "--format=%(objectname)", "refs/yabook/recuperado")
@@ -585,7 +585,7 @@ class LocalOnlyTest(unittest.TestCase):
         self.second_machine("gama")
         self.git("fetch", "-q", "origin")
         self.git("commit", "-q", "--allow-empty", "-m", "por fora")
-        self.git("-c", "core.editor=true", "rebase", "--exec", "exit 1", "HEAD~1")
+        self.git("-c", "core.editor=:", "rebase", "--exec", "exit 1", "HEAD~1")
         folder = self.base / ".git/rebase-merge"
         self.assertTrue(folder.exists())
         for args in (("recover",), ("publish",), ("sync",)):
