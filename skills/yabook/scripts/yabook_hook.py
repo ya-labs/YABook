@@ -767,12 +767,15 @@ def commit_clue(event, state, session, command):
 
 def delivery_notice(command, state, session):
     """Espera do CI com sleep ou entrega do PR à mão (#1018): uma linha com o comando certo. Nunca bloqueia."""
+    if not command:
+        return ""
     try:
-        before = (list(state.get("entrega_manual") or []), list(state.get("avisos_dados") or []))
+        marks = lambda: json.dumps([state.get(key) for key in ("entrega_manual", "avisos_dados", "ultimo_verbo")])
+        before = marks()
         found = aviso_entrega.notices(command, state, config(), once)
         if not state.get("entrega_manual"):
             state.pop("entrega_manual", None)
-        if (list(state.get("entrega_manual") or []), list(state.get("avisos_dados") or [])) != before:
+        if marks() != before:
             session.save(state)
     except Exception:  # aviso nunca atrapalha a ferramenta
         return ""
@@ -2387,7 +2390,8 @@ def run(event, ready=None):
             apply_learning_queue()
         # Só resultado que o agente não vê na saída: vínculo da tarefa ou da issue e o learn que não gravou.
         notices = "\n".join(line for line in (missing, activated, issue_notice, learning, clue, delivery) if line)
-        return context(event_name, notices, parts=dict(tarefa=len(notices) - len(clue), memoria=len(clue))) if notices else {}
+        return context(event_name, notices, parts=dict(tarefa=len(notices) - len(clue) - len(delivery), memoria=len(clue),
+                                                 entrega=len(delivery))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
         message = event.get("last_assistant_message", "")
