@@ -203,6 +203,8 @@ def _apply_local(plan, config_path):
     if plan["local"] == "absent":
         root.mkdir(parents=True, exist_ok=True)
         remote.git(root, "init", "-b", "main")
+    if not _has_commit(root):  # um `git init` anterior pode ter deixado outra branch; a sincronização pede `main`
+        remote.git(root, "symbolic-ref", "HEAD", "refs/heads/main")
     _identity(root)
     remote.git(root, "config", "core.hooksPath", ".githooks")
     if plan["terms"]:

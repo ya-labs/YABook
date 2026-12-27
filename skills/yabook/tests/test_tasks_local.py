@@ -143,6 +143,12 @@ class LocalTest(unittest.TestCase):
         remote.git(self.root, "init", "-q")
         self.assertTrue(self.start()["commit"])
 
+    def test_a_folder_started_on_master_ends_on_main(self):
+        self.root.mkdir()
+        remote.git(self.root, "init", "-q", "-b", "master")
+        self.start()
+        self.assertEqual(remote.git(self.root, "branch", "--show-current").stdout.strip(), "main")
+
     def test_with_a_repository_the_message_does_not_offer_local(self):
         with patch.object(remote, "whoami", side_effect=FileNotFoundError(2, "gh")), self.assertRaises(ValueError) as raised:
             init.init_plan(self.config, "ana/quadro", root=str(self.root))
