@@ -80,6 +80,7 @@ captura também na configuração global do host, ou ela roda duas vezes.
 - Com a fila ativa, só o processo separado grava no Git dos cards. A sincronização
   remove um `index.lock` com mais de 10 minutos se não houver Git rodando. Espera
   acima de 1 hora vira aviso à pessoa no início da sessão.
+- Para sincronizar também sem uso do PC, com memória e Docs: [PCs iguais](pcs.md).
 - Salvar no site grava pela mesma biblioteca, com commit e ações do quadro
   pendentes até `analyze`: analise no fim da resposta, aplique os ajustes conforme
   a política e registre em texto genérico. Ações do agente já entram analisadas.

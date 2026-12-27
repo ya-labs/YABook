@@ -47,7 +47,7 @@ class DecisionsAndFrontsTest(unittest.TestCase):
         fronts.delete(self.store, "+Loja")
         fronts.define(self.store, "+Loja")
         fronts.include(self.store, "+Loja", b)
-        with self.assertRaisesRegex(ValueError, "frente restaurar \+Loja --substituir"):
+        with self.assertRaisesRegex(ValueError, r"frente restaurar \+Loja --substituir"):
             fronts.restore(self.store, "+Loja")
         fronts.restore(self.store, "+Loja", replace=True)
         self.assertEqual([card["tarefa"] for card in fronts.find(self.store, "+Loja")["cards"]], [a])

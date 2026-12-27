@@ -370,6 +370,103 @@ class TwoMachinesTest(unittest.TestCase):
         writers[0].join(10)
         self.assertEqual(sorted(item["texto"] for item in reminders.pending(self.home)), ["Antigo", "Novo"])
 
+    def interfere(self, when, action):
+        """Sincroniza com conflito no card; `action` roda uma vez, logo antes ou depois do Git que `when` aponta."""
+        self.tasks(self.work).edit(self.CARD, dict(proximo_passo="Publicar"))
+        self.sync(self.work)
+        self.tasks(self.home).edit(self.CARD, dict(proximo_passo="Testar"))
+        real, done = remote.git, []
+
+        def git(root, *args, **options):
+            if when == "antes" and "rebase" in args and not done:
+                done.append(action())
+            result = real(root, *args, **options)
+            if when in args and not done:
+                done.append(action())
+            return result
+
+        with patch.object(remote, "git", git), self.assertRaises(commands.SyncConflict) as raised:
+            self.sync(self.home)
+        return raised.exception
+
+    def check_rebase_of_another_person(self, when):
+        page = self.home / "tarefas" / (self.CARD + ".md")
+
+        def start():
+            subprocess.run(["git", "-C", str(self.home), "rebase", "-q", "origin/main"], capture_output=True)
+            page.write_text("resolvido por outra pessoa", encoding="utf-8")
+
+        self.assertIn("integração Git em andamento", str(self.interfere(when, start)))
+        self.assertEqual(page.read_text(encoding="utf-8"), "resolvido por outra pessoa")
+        self.assertTrue((self.home / ".git/rebase-merge").is_dir())
+
+    def test_rebase_started_by_another_person_during_the_fetch_is_kept(self):
+        self.check_rebase_of_another_person("fetch")
+
+    def test_rebase_started_by_another_person_right_before_ours_is_kept(self):
+        self.check_rebase_of_another_person("antes")
+
+    def test_page_edited_while_our_rebase_is_stopped_is_kept(self):
+        page = self.home / "quadro.yml"
+
+        def edit():
+            page.write_text(page.read_text(encoding="utf-8") + "# editado no meio\n", encoding="utf-8")
+
+        self.assertIn("nada foi desfeito", str(self.interfere("rebase", edit)))
+        self.assertIn("# editado no meio", page.read_text(encoding="utf-8"))
+
+    def test_commit_made_while_our_rebase_is_stopped_is_kept(self):
+        def commit():
+            (self.home / "nota.md").write_text("de outra pessoa", encoding="utf-8")
+            self.git(self.home, "add", "nota.md")
+            self.git(self.home, "checkout", "-q", "--ours", "--", "tarefas")
+            self.git(self.home, "add", "tarefas")
+            self.git(self.home, "commit", "-qm", "nota de outra pessoa")
+
+        self.assertIn("nada foi desfeito", str(self.interfere("rebase", commit)))
+        self.assertTrue((self.home / "nota.md").is_file())
+
+    def check_guidance_is_repeated(self, first, page, text):
+        """Da segunda chamada em diante a pessoa lê a mesma orientação, e o que foi gravado no meio continua lá."""
+        messages = [str(first)]
+        for _ in range(2):
+            with self.assertRaises(commands.SyncConflict) as raised:
+                self.sync(self.home)
+            messages.append(str(raised.exception))
+        for message in messages:
+            self.assertIn("integração Git em andamento", message)
+            self.assertLess(message.index("guarde uma cópia"), message.index("--abort"))
+        self.assertIn(text, page.read_text(encoding="utf-8"))
+
+    def test_guidance_is_repeated_after_an_edit_in_the_middle(self):
+        page = self.home / "quadro.yml"
+        first = self.interfere("rebase", lambda: page.write_text("editado no meio", encoding="utf-8"))
+        self.check_guidance_is_repeated(first, page, "editado no meio")
+
+    def test_guidance_is_repeated_with_the_lock_of_a_dead_git(self):
+        first = self.interfere("rebase", (self.home / ".git/index.lock").touch)  # o `--abort` não consegue rodar
+        self.check_guidance_is_repeated(first, self.home / ".git/rebase-merge/head-name", "refs/heads/main")
+
+    def test_guidance_is_repeated_after_a_hook_writes_without_conflict(self):
+        events.record(self.home, "casa", "agente", "antigo")
+        self.sync(self.home)
+        self.tasks(self.work).edit(self.CARD, append="Do trabalho.")
+        self.sync(self.work)
+        events.record(self.home, "casa", "agente", "daqui")
+        real = remote.git
+
+        def git(root, *args, **options):
+            if "rebase" not in args or "--abort" in args:
+                return real(root, *args, **options)
+            real(root, *args, "--exec", "false", **options)  # sem conflito: o rebase só não terminou
+            events.record(self.home, "casa", "agente", "do hook")
+            raise ValueError("Tempo esgotado em git")
+
+        with patch.object(remote, "git", git), self.assertRaises(commands.SyncConflict) as raised:
+            self.sync(self.home)
+        page, = (path for path in (self.home / "eventos").rglob("*.jsonl") if "do hook" in path.read_text(encoding="utf-8"))
+        self.check_guidance_is_repeated(raised.exception, page, "do hook")
+
     def test_event_recorded_before_the_rebase_does_not_ask_for_review(self):
         events.record(self.home, "casa", "agente", "antigo")
         self.sync(self.home)
