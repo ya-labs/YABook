@@ -2987,19 +2987,23 @@ function frontPlans(plans) {
 }
 
 // Tela Mapa (#922): um cartão por frente, com o que ela espera da pessoa e o que faz. A espera e o trabalho são os da tela Agentes.
-function mapFronts(estado, found = [], team = []) {
-  const plans = boardPlans(estado);
+// `found` sem lista: a espera ainda não foi lida, e nenhuma frente é dada como parada.
+function mapFronts(estado, found, team = []) {
+  const hidden = new Set(estado.mapa_ocultos);  // o que é da empresa e a tela Agentes também não mostra neste PC
+  const plans = boardPlans(estado).map((plan) => ({ ...plan, itens: plan.itens.filter((item) => !hidden.has(item.id)),
+    ...(hidden.has(plan.id) ? { titulo: "", rotulo: "" } : {}) }));
   return (estado.mapa || []).map((front) => {
     const own = plans.filter((plan) => plan.nome === front.nome), items = own.flatMap((plan) => plan.itens);
     const open = items.filter((item) => !item.feito), doing = open.filter((item) => item.tarefa.papel === "ativo");
-    const waits = found.filter((item) => item.frente === front.nome && clearWait(item));
+    const paused = new Set(own.filter((plan) => front.pausada || plan.situacao === "pausado").flatMap((plan) => plan.itens.map((item) => item.id)));
+    const waits = (found || []).filter((item) => item.frente === front.nome && clearWait(item));
     // sem card em andamento, vale o que a tela Agentes mostra de quem está trabalhando
     const crew = team.find((item) => item.frente === front.nome);
     const work = !doing.length && crew && [crew.agente, ...crew.desenvolvedores].some((person) => person?.turno) ? teamDoing(crew) || "" : "";
     return { front, plans: own.filter((plan) => plan.titulo || plan.rotulo), waits, work, doing: doing.slice(0, 2),
-      next: open.filter((item) => !doing.includes(item)).slice(0, 3),
+      next: open.filter((item) => !doing.includes(item) && !paused.has(item.id)).slice(0, 3),
       done: items.filter((item) => item.feito).sort((a, b) => String(b.tarefa.atualizada).localeCompare(String(a.tarefa.atualizada))).slice(0, 5) };
-  }).map((entry) => ({ ...entry, rank: entry.waits.length ? 0 : entry.doing.length || entry.work ? 1 : entry.next.length ? 2 : 3 }))
+  }).map((entry) => ({ ...entry, rank: entry.waits.length ? 0 : entry.doing.length || entry.work ? 1 : entry.next.length || !found ? 2 : 3 }))
     .sort((a, b) => a.rank - b.rank);
 }
 
@@ -3030,31 +3034,46 @@ function mapTeam() {
   if (!SNAPSHOT && !(Date.now() - team.em < 15000)) {
     team.em = Date.now();
     mapRead("/api/tela-agentes", (data) => { team.dados = data; });
-    mapRead("/api/tela-agentes/esperas", (data) => { team.esperas = data.esperas; });
+    mapRead("/api/tela-agentes/esperas", (data) => { team.esperas = data.esperas; team.falhou = data.falhou; team.lido = data.lido_em; },
+      () => { team.falhou = true; });
   }
-  return { crew: (team.dados || app.equipe?.dados)?.coordenadores || [], waits: team.esperas || app.equipe?.esperas || [] };
+  return { crew: (team.dados || app.equipe?.dados)?.coordenadores || [], waits: team.esperas, falhou: team.falhou, lido: team.lido };
 }
 
-async function mapRead(path, keep) {
+async function mapRead(path, keep, failed = () => {}) {
+  const again = () => { if (currentView() === "mapa" && !document.hidden) mapRead(path, keep, failed); };
   let data;
   try {
     data = await chatRequest(path);
-  } catch { return; }  // a releitura periódica tenta de novo
+  } catch {
+    failed();
+    if (currentView() === "mapa") render();
+    retryLater("mapa:" + path, true, again);
+    return;
+  }
   keep(data);
   if (currentView() === "mapa") render();
-  retryLater("mapa:" + path, data.atualizando || data.falhou, () => { if (currentView() === "mapa") mapRead(path, keep); });
+  retryLater("mapa:" + path, data.atualizando || data.falhou, again);
+}
+
+// O estado da leitura do que espera a pessoa, num canto fixo: sem ele, a tela pareceria dizer que nada espera.
+function mapNote({ waits, falhou, lido }) {
+  const [text, kind] = SNAPSHOT ? ["A cópia estática não mostra o que espera por você", "status"]
+    : falhou ? [waits ? "Não foi possível atualizar" + (lido ? `. Na tela, o que foi lido ${when(lido)}` : "") : "Não deu para ler o que espera por você", "alert"]
+      : waits ? [] : ["Lendo o que espera por você…", "status"];
+  return text ? h("p", { class: "mapa-aviso" + (kind === "alert" ? " erro" : ""), role: kind }, text) : null;
 }
 
 function renderMap(estado) {
   // os agentes chegam por trás: a tela não espera por eles
-  const { crew, waits } = mapTeam();
-  const entries = mapFronts(estado, waits, crew);
+  const read = mapTeam();
+  const entries = mapFronts(estado, read.waits, read.crew);
   if (!entries.length) return emptyState("Nenhuma frente neste computador", "Quando uma frente for cadastrada, ela aparece aqui.");
   const grid = (list) => h("ul", { class: "mapa-grade" }, list.map(mapCard));
   const stopped = entries.filter((entry) => entry.rank === 3);
   clearTimeout(app.mapaTimer);  // a pergunta respondida some em até um minuto
   app.mapaTimer = setTimeout(() => { if (currentView() === "mapa" && !document.hidden) render(); }, 45000);
-  return h("div", { class: "mapa" }, grid(entries.filter((entry) => entry.rank < 3)),
+  return h("div", { class: "mapa" }, mapNote(read), grid(entries.filter((entry) => entry.rank < 3)),
     stopped.length ? h("section", { class: "mapa-paradas", "aria-label": "Paradas" }, h("h2", {}, "Paradas"), grid(stopped)) : null);
 }
 
@@ -3347,7 +3366,12 @@ function teamAgain() {
 }
 
 function teamBack() {
-  if (currentView() !== "agentes" || document.hidden) return;
+  if (document.hidden) return;
+  if (currentView() === "mapa") {  // o Mapa relê na hora e rearma a releitura
+    if (app.mapaEquipe) app.mapaEquipe.em = 0;
+    return render();
+  }
+  if (currentView() !== "agentes") return;
   if (app.equipe) app.equipe.em = 0;
   teamAgain();
 }
@@ -5378,7 +5402,7 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha"];
-const ORDER = [...DEFAULT_PINNED, "mapa", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"];
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
@@ -6074,7 +6098,7 @@ function prepareTables(node, name) {
 
 // Detalhes abertos pela pessoa, pelo título e pelo item da lista ou linha da tabela. Os números do título mudam com os dados.
 function detailKey(node) {
-  return [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), (node.closest("li") || node.closest("tr")?.cells[0])?.textContent].join("|");
+  return node.getAttribute?.("data-plano") || [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), (node.closest("li") || node.closest("tr")?.cells[0])?.textContent].join("|");
 }
 
 // `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.

@@ -224,6 +224,7 @@ class Board:
             active = None
         summary = self.tasks.summary(active)
         cfg = self.store.config()
+        planned = fronts.board_plans(self.store, tasks) if fronts else []
         return dict(
             maquina=self.cfg.get("machine"), hoje=today().isoformat(), revisao=self.fingerprint(),
             base_confidencial=self.base() is not None, colunas=self.store.columns(),
@@ -232,9 +233,18 @@ class Board:
             eventos_pendentes=len(events.pending(self.store.root, months=2)),
             filtros_salvos=saved_filters.listing(self.store),
             assuntos=[dict(id=item["id"], nome=item["nome"]) for item in subjects.listing(self.store)],
-            frentes=fronts.board_plans(self.store, tasks) if fronts else [],
+            frentes=planned,
+            mapa_ocultos=self.map_hidden(tasks, planned),
             mapa=fronts.cover(self.store, self.docs()) if fronts else [],
         )
+
+    def map_hidden(self, tasks, planned):
+        """O que o Mapa não mostra, pela regra da tela Agentes."""
+        try:
+            from .agents_screen import company_hidden
+        except ImportError:  # plugins separados: sem a parte de Agentes não há Mapa
+            return []
+        return company_hidden(self.store, self.cfg, tasks, planned)
 
     def docs(self):
         """Pasta do Docs desta máquina, ou None; plugins separados: sem a parte, None."""

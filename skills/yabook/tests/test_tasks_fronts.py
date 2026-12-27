@@ -420,6 +420,9 @@ class PurposeTest(unittest.TestCase):
                 '{"frentes": [{"frente": "+Guia Novo", "serve": "Ensina a usar."}]}', encoding="utf-8")
             self.assertEqual(fronts.purposes(folder), {"guia-novo": "Ensina a usar."})
             self.assertEqual(fronts.purposes(None), {})
+            (Path(folder) / "docs" / "frentes.json").write_text(
+                '{"frentes": [{"frente": "+Um", "serve": null}, {"frente": "+Dois"}, 7, {"frente": "+Tres", "serve": "Serve."}]}', encoding="utf-8")
+            self.assertEqual(fronts.purposes(folder), {"tres": "Serve."})
 
 
 if __name__ == "__main__":

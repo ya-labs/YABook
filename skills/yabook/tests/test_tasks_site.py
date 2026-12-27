@@ -643,7 +643,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
 
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
         self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
-                         [["quadro", "semana", "conversas", "ficha", "mapa", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"], []])
+                         [["quadro", "semana", "conversas", "ficha", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"], []])
         self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 4)
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"), ("testes", "Testes"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
@@ -824,6 +824,48 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         """, [])
         self.assertEqual(found, {"names": ["+Um", "+Roda", "+Parada"], "ranks": [0, 1, 3], "work": ["", "@7 Guia", ""],
                                  "waits": ["y", "x"], "doing": ["a"], "next": ["b", "c", "d"], "done": ["g", "f"]})
+
+    def test_map_waits_for_the_reading_before_calling_a_front_stopped_and_skips_paused_and_hidden_cards(self):
+        found = self.evaluate("""
+            const task = (id) => ({ id, papel: "todo", numero: 1, titulo: id });
+            const estado = { tarefas: ["a", "b", "c"].map(task), mapa: [{ nome: "+Um", id: "um" }, { nome: "+Dois", id: "dois", pausada: true }],
+              mapa_ocultos: ["b"], frentes: [{ nome: "+Um", id: "um", cards: [{ id: "a" }, { id: "b" }] }, { nome: "+Dois", id: "dois", cards: [{ id: "c" }] }] };
+            const look = (found) => mapFronts(estado, found).map((entry) => [entry.front.id, entry.rank, entry.next.map((item) => item.id)]);
+            estado.frentes[0].situacao = "";
+            const unread = look(undefined), read = look([]);
+            estado.frentes = estado.frentes.map((front) => ({ ...front, situacao: "pausado" }));
+            ({ unread, read, paused: mapFronts({ ...estado }, []).map((entry) => entry.next.length) })
+        """, [])
+        self.assertEqual(found, {"unread": [["um", 2, ["a"]], ["dois", 2, []]], "read": [["um", 2, ["a"]], ["dois", 3, []]], "paused": [0, 0]})
+
+    def test_map_says_when_what_waits_was_not_read(self):
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ role: attrs.role, text: children.join("") });
+            [mapNote({}), mapNote({ falhou: true }), mapNote({ falhou: true, waits: [], lido: "2026-12-27T10:00:00-03:00" }), mapNote({ waits: [] })]
+        """, [])
+        self.assertEqual(found[0], {"role": "status", "text": "Lendo o que espera por você…"})
+        self.assertEqual(found[1], {"role": "alert", "text": "Não deu para ler o que espera por você"})
+        self.assertIn("Na tela, o que foi lido", found[2]["text"])
+        self.assertIsNone(found[3])
+
+    def test_map_rereads_when_the_tab_comes_back(self):
+        found = self.evaluate("""
+            const done = [];
+            currentView = () => "mapa"; render = () => done.push("desenha");
+            app.mapaEquipe = { em: Date.now() };
+            document.hidden = true; teamBack();
+            const hidden = done.length;
+            document.hidden = false; teamBack();
+            ({ hidden, done, em: app.mapaEquipe.em })
+        """, [])
+        self.assertEqual(found, {"hidden": 0, "done": ["desenha"], "em": 0})
+
+    def test_map_keeps_done_open_by_front_and_stays_after_the_existing_shortcuts(self):
+        found = self.evaluate("""
+            const node = (text) => ({ getAttribute: () => "mapa-um", querySelector: () => ({ textContent: "Pronto" }), closest: () => ({ textContent: text }) });
+            ({ same: detailKey(node("antes")) === detailKey(node("depois")), last: ORDER.at(-1), agents: viewShortcut(ORDER.indexOf("agentes")) })
+        """, [])
+        self.assertEqual(found, {"same": True, "last": "mapa", "agents": "Alt+5"})
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),

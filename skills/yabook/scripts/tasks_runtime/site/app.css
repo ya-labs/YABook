@@ -2276,6 +2276,8 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 /* Tela Mapa: um cartão por frente, o mesmo nome da tela Agentes, e as paradas no fim. Sem filtros, sem a barra. */
 :root[data-visao="mapa"] .barra-filtro:not(.editando) { display: none; }
 .mapa { display: grid; gap: 28px; }
+.mapa .mapa-aviso { position: fixed; right: 20px; bottom: 16px; z-index: 5; margin: 0; padding: 8px 14px; border: 1px solid var(--borda); border-radius: 10px; background: var(--tema-superficie, var(--bg)); box-shadow: var(--sombra); font-size: 12.5px; color: var(--texto-2); }
+.mapa .mapa-aviso.erro { border-color: var(--link); color: var(--texto); }
 .mapa h2 { margin: 0 0 10px; font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--texto-2); }
 .mapa ul, .mapa ol { margin: 0; padding: 0; list-style: none; }
 .mapa .mapa-grade { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }

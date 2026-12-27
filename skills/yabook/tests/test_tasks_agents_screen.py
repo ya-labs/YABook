@@ -77,6 +77,13 @@ class AgentsScreenTest(unittest.TestCase):
         self.assertEqual([(item["frente"], item["numero"], item["agente"]["frase"]) for item in found["coordenadores"]],
                          [("+Guia", 2, "Terminei o rascunho.")])
 
+    def test_the_map_hides_the_same_company_cards_outside_the_work_computer(self):
+        own, company = self.card("Guia"), self.card("Outro", pessoal=False)
+        planned = [dict(id="um", titulo="Telas", cards=[dict(id=own), dict(id=company)]), dict(id="um:2", titulo="Loja Alfa", cards=[])]
+        with patch.object(self.store, "terms", ["loja alfa"]):
+            self.assertEqual(agents_screen.company_hidden(self.store, self.cfg, self.store.list(), planned), sorted([company, "um:2"]))
+            self.assertEqual(agents_screen.company_hidden(self.store, dict(self.cfg, machine="trabalho"), self.store.list(), planned), [])
+
     def test_company_work_stays_out_of_the_home_screen(self):
         company = self.card("Ajustar o relatório da Loja Alfa", demanda="998877")
         self.chat(3, "Conferi o relatório.", task=company)

@@ -48,6 +48,13 @@ def company_of(store, cfg):
     return _Company(tree.index_of(store.list()), store.terms, cfg.get("machine"))
 
 
+def company_hidden(store, cfg, tasks, fronts):
+    """Ids dos cards e planos que a tela Agentes não mostraria neste PC: o Mapa esconde os mesmos."""
+    company = _Company(tree.index_of(tasks), store.terms, cfg.get("machine"))
+    return sorted({card["id"] for front in fronts for card in front["cards"] if company.card(card["id"])}
+                  | {front["id"] for front in fronts if company.text(front.get("titulo"), front.get("rotulo"))})
+
+
 def confidential(read):
     """O ponto único por onde sai tudo da tela Agentes: confere todo texto, antes da resposta e do que é guardado."""
     @functools.wraps(read)

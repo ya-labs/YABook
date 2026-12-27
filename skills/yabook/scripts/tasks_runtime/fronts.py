@@ -628,12 +628,14 @@ def _asked(index, roles):
 
 
 def purposes(docs):
-    """{frente: para que ela serve}, de `docs/frentes.json` no Docs; sem o arquivo ou ilegível, nada."""
+    """{frente: para que ela serve}, de `docs/frentes.json` no Docs; sem o arquivo ou ilegível, nada. Linha ruim fica de fora."""
     try:
         rows = json.loads((Path(docs) / "docs" / "frentes.json").read_text(encoding="utf-8"))["frentes"] if docs else []
-        return {_plain(row["frente"]): str(row["serve"]).strip() for row in rows}
+        rows = [row for row in rows if isinstance(row, dict)]
     except (OSError, ValueError, KeyError, TypeError):
         return {}
+    return {_plain(row["frente"]): row["serve"].strip() for row in rows
+            if isinstance(row.get("frente"), str) and isinstance(row.get("serve"), str) and row["serve"].strip()}
 
 
 def cover(store, docs=None):
@@ -643,7 +645,7 @@ def cover(store, docs=None):
         text = said.get(item["id"])
         if text and find_terms(text, store.terms):
             text = None
-        found.append(dict(face(item), id=item["id"], **({"para_que": text} if text else {})))
+        found.append(dict(face(item), id=item["id"], pausada=bool(item["pausada"]), **({"para_que": text} if text else {})))
     return sorted(found, key=lambda item: item["numero"] or 0)
 
 
