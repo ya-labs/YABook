@@ -1,8 +1,16 @@
 {
   "name": "yabook",
-  "version": "0.69.0",
+  "version": "0.69.1",
   "description": "Método YABook e memória própria rastreável para agentes de desenvolvimento.",
   "skills": "./skills/",
+  "agents": [
+    "./skills/yabook/agents/analista-de-gravacoes.md",
+    "./skills/yabook/agents/conferente-de-docs.md",
+    "./skills/yabook/agents/critico.md",
+    "./skills/yabook/agents/pesquisador.md",
+    "./skills/yabook/agents/provador-real.md",
+    "./skills/yabook/agents/revisor-as-cegas.md"
+  ],
   "hooks": "./hooks/claude.json",
   "author": {
     "name": "Nícolas Machado Cardoso"
