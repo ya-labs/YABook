@@ -20,6 +20,7 @@ from diff_runtime import capture as diff_capture
 from background import launch, run_apart
 from memory_runtime.core import Vault, project_scope, read_json, write_json
 from notices import own_prompt
+import recados
 from session_state import SessionState
 
 METHOD = """YABook ativo. Aplique o Método YABook no projeto conforme AGENTS.md local.
@@ -2145,7 +2146,20 @@ def respond(event, age):
     left = -age() if age else 0
     if name == "SessionStart":
         return open_conversation(event, time.monotonic() + OPENING_LIMIT + left)
-    return answer_prompt(event, time.monotonic() + PROMPT_TIME + left)
+    held = recados.segurar(event, config())
+    if held:  # mensagem de outro chat marcada para guardar: o turno não abre
+        return held, []
+    output, after = answer_prompt(event, time.monotonic() + PROMPT_TIME + left)
+    if by_subagent(event):
+        return output, after
+    try:
+        kept, confirm = recados.tomar(event.get("session_id"))
+    except (OSError, ValueError):  # sem sessão ou pasta inacessível: fica para o próximo turno
+        kept, confirm = "", None
+    if kept:  # o que ficou guardado entra junto deste turno, seja de quem for
+        output = with_text(output, kept)
+        after = [confirm, *after]
+    return output, after
 
 
 def session_key(path):
