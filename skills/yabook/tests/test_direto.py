@@ -136,6 +136,19 @@ class DiretoTest(unittest.TestCase):
         self.lose(self.event("SessionStart", "s2", source="compact"))
         self.assertEqual([self.ask(session="s2").count(MARK) for _ in range(2)], [1, 0])
 
+    def test_measure_says_when_the_rules_came(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.reply(1)
+        self.reply(2)
+        self.start("compact")
+        self.reply(3)
+        self.lose(self.event("SessionStart", "s2", source="startup"))
+        hook.direto_mark(dict(session_id="s2")).unlink()  # abertura cancelada antes de guardar as regras
+        hook.write_mark(hook.opening_mark(dict(session_id="s2")), "startup", (), False)
+        self.reply(4, session="s2")
+        self.assertEqual([row["regras"] for row in self.usage()], ["pedido", None, "abertura", "pedido"])
+
     def test_subagent_does_not_take_the_turn_of_the_conversation(self):
         self.cli("ligar", "--maquina")
         self.start()

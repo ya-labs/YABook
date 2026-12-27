@@ -106,7 +106,7 @@ def turn_start(state, transcript):
 
 def turn_end(state, session, transcript, effort=None, task=None):
     """Mede a resposta: só contagens, nunca texto. O Stop repetido não conta de novo."""
-    turn = state.pop("direto_turno", None)
+    turn, rules = state.pop("direto_turno", None), state.pop("direto_regras", None)
     if not turn or not transcript:
         return
     now = datetime.datetime.now().astimezone()
@@ -114,7 +114,7 @@ def turn_end(state, session, transcript, effort=None, task=None):
     if not counts["requisicoes"]:
         return
     row = dict(ts=now.isoformat(timespec="seconds"), sessao=session, tarefa=turn.get("tarefa") or task,
-               direto=bool(state.get("direto")),
+               direto=bool(state.get("direto")), regras=rules,  # "pedido" ou "abertura" quando saíram para esta resposta
                segundos=round((now - datetime.datetime.fromisoformat(turn["desde"])).total_seconds()),
                correcao=turn.get("correcao", False), esforco=effort, **counts)
     with (folder() / "direto-uso.jsonl").open("a", encoding="utf-8", newline="\n") as stream:

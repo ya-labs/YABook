@@ -1636,7 +1636,7 @@ def follow_project(state, event, root):
         return state
     step = state.get("proxima_etapa")
     # O Direto é da conversa: entrar numa worktree não o desliga.
-    state = {"project": root, **{key: state[key] for key in ("direto", "direto_turno") if key in state}}
+    state = {"project": root, **{key: state[key] for key in ("direto", "direto_turno", "direto_regras") if key in state}}
     if step and event["hook_event_name"] == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
         state["proxima_etapa"] = step
     return state
@@ -1968,6 +1968,8 @@ def finish_opening(event, pending, ready):
     if "direto" not in done and "direto" not in ready:  # com a escolha já gravada, só faltam as regras dela
         chosen = "compact" if source in ("startup", "clear") and "direto" in state else source
         ready["direto"] = direto("session_start", state, chosen, cwd)
+        if ready["direto"]:  # a abertura atrasada sai com o pedido
+            state["direto_regras"] = "pedido"
     session.save(state)
     opening(dict(event, source=source, abertura_entregue=done), state, session, root, ready, done, apart=True)
 
@@ -2073,6 +2075,8 @@ def run(event, ready=None):
             state = {"project": root}
         state["startup_seen"] = True
         ready["direto"] = hold_direto(event, direto("session_start", state, event.get("source", "startup"), cwd))
+        if ready["direto"]:
+            state["direto_regras"] = "abertura"
         ready["limpo"] = session.save(state)
         opening(event, state, session, root, ready, apart=apart)
         return opening_output(ready, config())
@@ -2094,6 +2098,8 @@ def run(event, ready=None):
         state.pop("turno_reflexao_medida", None)
         state["turno_comandos"] = []
         direto("turn_start", state, event.get("transcript_path", ""))
+        if held_direto(event):
+            state["direto_regras"] = "pedido"
         state.pop("turno_acoes", None)
         state.pop("turno_memoria", None)
         state.pop("turno_tarefas", None)
