@@ -189,6 +189,19 @@ class ChangedTestsTest(unittest.TestCase):
         git("checkout", "-q", "main"), git("merge", "-q", "--no-ff", "-m", "junta", "ramo")
         self.assertEqual(set(order(outro)[:2]), {tests[0], tests[4]})  # o merge commit conta como uma entrega
         self.assertEqual(sorted(order(solto, outro)), tests)
+        accent = S + "ação.py"
+        deliver(accent, tests[3])
+        self.assertEqual(order(accent)[0], tests[3])
+
+    def test_a_strange_name_in_the_history_does_not_stop_the_tests(self):
+        strange, real = b"\x01\n\nsolto\xe7.py\n", subprocess.run
+
+        def run(command, **options):
+            """O Git de verdade não grava esse nome no Windows; aqui, um programa o imprime."""
+            return real([sys.executable, "-c", "import sys; sys.stdout.buffer.write(%r)" % strange], **options)
+
+        with patch.object(mudanca.subprocess, "run", side_effect=run):
+            self.assertEqual(mudanca.likely_first(["b", "a"], ["x"], self.root), ["a", "b"])
 
     def test_changed_files_include_commits_worktree_new_and_removed(self):
         git = lambda *args: subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)

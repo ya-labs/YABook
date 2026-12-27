@@ -123,7 +123,8 @@ class Runner:
         """Primeira vez de um arquivo: avisa a falha na hora, sem esperar os outros."""
         code, output = self.run(name, command, cwd)
         if code and not self.stopped:
-            print("Falhou agora: %s, que será repetido no fim. Registro: %s" % (name, self.log(name)), flush=True)
+            # Uma gravação só, com a quebra de linha: há outros testes terminando ao mesmo tempo.
+            print("Falhou agora: %s, que será repetido no fim. Registro: %s\n" % (name, self.log(name)), end="", flush=True)
         return code, output
 
     @staticmethod

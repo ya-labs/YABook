@@ -4,7 +4,7 @@ A extensão do VS Code sobe a versão no próprio PR que altera o pacote. O plug
 main, e o número sai na publicação depois do merge; um PR que escreve outra versão nos manifestos é barrado, porque
 voltaria a gerar conflito entre PRs seguidos. As pastas de cada pacote vêm do próprio empacotamento. No CI, compara o
 merge do PR com a main (`HEAD^1`).
-Antes do push, com a mudança já em commit: python3 .github/scripts/versao_do_pacote.py --base origin/main
+Antes do push, com a mudança já em commit: python3 .github/scripts/versao_do_pacote.py --base origin/dev
 """
 import argparse
 import importlib.util

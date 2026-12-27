@@ -25,9 +25,9 @@ SCREEN_TESTS, SITE = TESTS + "telas/", "skills/yabook/scripts/tasks_runtime/site
 UNKNOWN = 3
 
 
-def git(root, *args):
+def git(root, *args, errors="strict"):
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True,
-                          encoding="utf-8").stdout
+                          encoding="utf-8", errors=errors).stdout
 
 
 def changed_files(base, root=ROOT):
@@ -123,7 +123,7 @@ def likely_first(tests, files, root=ROOT):
     """Os mesmos testes, em outra ordem: os alterados, depois os que mais mudaram junto com `files` e os demais por nome."""
     try:
         log = git(root, "-c", "core.quotepath=off", "log", "--first-parent", "-m", "--no-renames", "--name-only",
-                  "--format=%x01", "-n", str(PAST))
+                  "--format=%x01", "-n", str(PAST), errors="replace")
     except (OSError, subprocess.CalledProcessError):  # sem Git ou sem commit, vale a ordem por nome
         log = ""
     files, known, seen, together = set(files), set(tests), Counter(), Counter()

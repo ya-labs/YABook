@@ -741,8 +741,8 @@ que importam ou citam cada um, o orçamento de contexto para Markdown da skill e
 testes da extensão para `apps/vscode/`. Num módulo usado por muitos testes, roda os
 que levam o nome dele e informa quantos ficaram para a suíte (com `--listar`).
 
-Rodam primeiro os testes alterados e os que, no histórico do Git, mais mudam junto com os arquivos da branch. Cada
-falha é avisada na hora, com o registro dela.
+Rodam primeiro os testes alterados e os que, no histórico do Git, mais mudam junto com os arquivos da branch; os que
+medem tempo ficam por último, um por vez. Cada falha é avisada na hora, com o registro dela.
 
 A saída traz só o total, o que falhou e o trecho do erro; o registro completo fica na
 pasta temporária informada. O que falha é repetido uma vez, sozinho: se passar, aparece

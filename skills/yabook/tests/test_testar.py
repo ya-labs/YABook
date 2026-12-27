@@ -88,6 +88,21 @@ class TestarTest(unittest.TestCase):
         self.assertTrue(Path(line.split("Registro: ")[1]).is_file())
         self.assertNotIn("Falhou agora: test_b", output.getvalue())
 
+    def test_a_failure_in_a_file_that_runs_alone_is_told_too(self):
+        with patch.object(testar, "ALONE", {"test_a"}):
+            _, output = self.run_it(self.write("test_a.py", CASE + "    def test(self): self.fail('x')\n"))
+        self.assertEqual(output.count("Falhou agora: test_a,"), 1)
+
+    def test_the_command_follows_the_history(self):
+        changed = self.write("solto.py", "", "skills/yabook/scripts/")
+        first, likely = (self.write("test_%s.py" % name, "import solto\n") for name in "ab")
+        git = lambda *args: subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        git("init", "-q"), git("config", "user.name", "Teste"), git("config", "user.email", "teste@yabook.invalid")
+        for names in ((first,), (changed, likely)):
+            git("add", *names), git("commit", "-qm", "x")
+        _, output = self.run_it("--listar", changed)
+        self.assertIn("  - test_b\n  - test_a\n", output)
+
     def test_changes_are_compared_with_dev(self):
         with patch.object(testar.escolha, "changed_files", return_value=[]) as changed:
             self.run_it("--listar")
