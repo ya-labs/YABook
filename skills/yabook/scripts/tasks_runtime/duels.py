@@ -4,7 +4,8 @@ Um duelo põe dois jeitos de trabalhar para fazer as mesmas tarefas. O programa 
 lê o que ele grava em `duelos/<nome>/`. O placar vem do próprio programa, para a tela nunca ter outra conta.
 
 Opção em `tasks` do config:
-  duelos   pasta do programa; sem ela, `~/.local/share/yabook/duelo`
+  duelos        pasta do programa; sem ela, todas as `duelo*` de `~/.local/share/yabook`
+  placar_duelos arquivo onde o placar já calculado fica guardado; sem ela, `~/.local/share/yabook/placar-duelos.json`
 """
 import json
 import os
@@ -26,6 +27,7 @@ ORDER = ("rodando", "parado", "interrompido", "pronto", "inválido", "terminado"
 # O motivo do programa fala de faixa e desafiante; a tela diz o mesmo sem os termos da conta.
 PLAIN = {"custo ou tempo do modelo maior, com a faixa inteira acima de zero": "custou mais ou demorou mais, e a diferença não parece sorte",
          "a faixa de custo ou de tempo do modelo inclui zero ou piora": "a diferença de custo ou de tempo pode ser sorte"}
+_quick = {}  # {pasta do duelo: (marca dos arquivos, resumo sem placar)}
 _scores = {}  # {pasta do duelo: (marca dos arquivos, placar ou None, horário)}
 _lock = threading.Lock()
 
@@ -126,6 +128,28 @@ def _sentence(score, names):
     return "Ainda não dá para dizer qual é melhor: %s %s e %s." % (other, spent, approved)
 
 
+def _gain(score, names):
+    """Quem ganhou e por quanto, para o cartão. Sem vencedor no placar do programa, nunca é vitória."""
+    if not score or not score.get("lados"):
+        return None
+    base, other = score["base"], score["des"]
+    if score["veredito"] not in ("venceu", "perdeu"):
+        same = score["lados"][base]["aprovadas"] == score["lados"][other]["aprovadas"]
+        cost = (score["medidas"].get("equivalente_usd") or {}).get("dif")
+        return dict(vencedor=None, contra=names[base], destaque="Empate" if same and not round((cost or 0) * 100) else "Sem diferença clara", tambem=None)
+    won = score["veredito"] == "venceu"
+    said = []
+    for key, less, more in (("equivalente_usd", "mais barato", "mais caro"), ("api_seg", "mais rápido", "mais lento")):
+        dif = (score["medidas"].get(key) or {}).get("dif")
+        if dif is None or not round(dif * 100):
+            continue
+        # quanto o vencedor gasta a menos que o outro; a conta do programa é do desafiante sobre a base
+        value = dif if won else 1 / (1 + dif) - 1
+        said.append("%s %s" % (_percent(value), less if value < 0 else more))
+    return dict(vencedor=names[other if won else base], contra=names[base if won else other],
+                destaque=said[0] if said else "aprovou mais", tambem="e " + said[1] if len(said) > 1 else None)
+
+
 def _state(data, path, running, reasons, done):
     """(situação, motivo)."""
     if data.get("invalido"):
@@ -141,7 +165,8 @@ def _state(data, path, running, reasons, done):
     return ("interrompido", "o programa fechou no meio") if done else ("pronto", None)
 
 
-def _duel(root, path, labels, running, reasons):
+def _duel(root, path, labels, running, reasons, scored=None):
+    """`scored(root, path)` dá o placar de um duelo terminado; sem ele, o resumo sai sem resultado."""
     data = _json(path / "duelo.json")
     pairs, ways = data.get("grupos") or [], data.get("jeitos") or []
     contract, names = data.get("contrato") or {}, {way: (labels.get(way) or {}).get("nome") or way for way in ways}
@@ -167,7 +192,7 @@ def _duel(root, path, labels, running, reasons):
         if not complete and current is None:
             current = pair
     state, reason = _state(data, path, running, reasons, any(side["entregas"] for side in sides.values()))
-    score = _score(root, path) if done else None
+    score = scored(root, path) if scored and done and state == "terminado" else None
     left = sum(sides[way]["gasto"] / sides[way]["entregas"] * count for way, count in missing.items() if count and sides[way]["entregas"])
     known = all(sides[way]["entregas"] for way, count in missing.items() if count)
     measures = (score or {}).get("medidas") or {}
@@ -178,7 +203,7 @@ def _duel(root, path, labels, running, reasons):
         result = _sentence(score, names)
     base, other = (list(names.values()) + ["", ""])[:2]
     why = [_plain(text, names.get(score["des"], "")) for text in (score or {}).get("porque", ())] if state == "terminado" else []
-    return dict(id=path.name, nome=data.get("titulo") or "%s contra %s" % (other, base),
+    return dict(id=path.name, ganho=_gain(score, names), nome=data.get("titulo") or "%s contra %s" % (other, base),
                 pergunta=data.get("pergunta") or "%s entrega o mesmo que %s, gastando menos?" % (other, base),
                 situacao=state, motivo=reason, criado=data.get("criado"), concluido=data.get("concluido"),
                 tarefas=len(data.get("tarefas") or []), rodadas=data.get("rodadas") or 1, pares=len(pairs), prontos=done,
@@ -190,32 +215,132 @@ def _duel(root, path, labels, running, reasons):
                 resultado=result, porque=why, aviso=_plain(score["aviso"], "") if state == "terminado" and score and score.get("aviso") else None)
 
 
-def overview(cfg=None):
-    root = folder(cfg)
-    if not (root / PROGRAM).is_file():
-        return dict(disponivel=False, duelos=[])
-    paths = _duels(root)
-    open_ones = [path for path in paths if not (data := _json(path / "duelo.json")).get("concluido") and not data.get("invalido")]
-    running = max(open_ones, key=_changed) if open_ones and _busy(root) else None  # o programa roda um por vez
+def folders(cfg=None):
+    """A pasta configurada ou, sem ela, todas as `duelo*` que têm o programa e os duelos."""
+    if (cfg or {}).get("duelos"):
+        return [folder(cfg)]
+    base = folder(cfg)
+    return [path for path in sorted(base.parent.glob("duelo*")) if (path / PROGRAM).is_file() and (path / "duelos").is_dir()]
+
+
+def _reasons(root):
     try:
         with open(root / "registro.log", "rb") as handle:
             handle.seek(max(0, os.fstat(handle.fileno()).st_size - LOG_TAIL))
             log = handle.read().decode("utf-8", "replace").replace("\r\n", "\n")
     except OSError:
         log = ""
-    reasons = {name: (moment, reason) for moment, reason, name in STOPPED.findall(log)}
-    labels, found, broken = _json(root / "jeitos" / "jeitos.json"), [], []
-    for path in paths:
-        try:
-            found.append(_duel(root, path, labels, path == running, reasons))
-        except (KeyError, TypeError, AttributeError, ValueError):  # arquivo de outra versão do programa
-            broken.append(path.name)
+    return {name: (moment, reason) for moment, reason, name in STOPPED.findall(log)}
+
+
+def _running(root, paths):
+    """O duelo que roda agora nesta pasta: o programa roda um por vez."""
+    open_ones = [path for path in paths if not (data := _json(path / "duelo.json")).get("concluido") and not data.get("invalido")]
+    return max(open_ones, key=_changed) if open_ones and _busy(root) else None
+
+
+def quick(cfg=None):
+    """Os duelos de todas as pastas só com o que está nos arquivos, sem esperar o placar."""
+    found = []
+    for root in folders(cfg):
+        paths = _duels(root)
+        running, reasons, labels = _running(root, paths), _reasons(root), _json(root / "jeitos" / "jeitos.json")
+        for path in paths:
+            mark = _mark(path), path == running, (path / "PARADO").exists()
+            if path not in _quick or _quick[path][0] != mark:  # ler centenas de resultados a cada pedido custa segundos
+                try:
+                    _quick[path] = mark, _duel(root, path, labels, path == running, reasons)
+                except (KeyError, TypeError, AttributeError, ValueError):
+                    continue
+            item = dict(_quick[path][1])
+            item["mudou"] = _changed(path) // 1_000_000_000
+            found.append(item)
+    return found
+
+
+_computing = threading.Lock()
+_full = {}  # {pasta do duelo: (marca, resumo com placar, falta calcular)}; ler todos os resultados a cada pedido custa segundos
+
+
+def _cache(cfg):
+    return Path((cfg or {}).get("placar_duelos") or Path.home() / ".local/share/yabook/placar-duelos.json").expanduser()
+
+
+def _stored(path, cache):
+    """O placar já calculado, na memória ou no disco, desde que nenhum resultado tenha mudado."""
+    mark = json.dumps(_mark(path))
+    known = _scores.get(path)
+    if known and json.dumps(known[0]) == mark:
+        return True, known[1]
+    saved = cache.get(str(path))
+    if isinstance(saved, dict) and json.dumps(saved.get("marca")) == mark:
+        return True, saved.get("placar")
+    return False, None
+
+
+def _fill(waiting, target):
+    """Calcula por trás o que faltava e guarda; a próxima leitura já encontra pronto."""
+    try:
+        for root, path in waiting:
+            score = _score(root, path)
+            if score is None:
+                continue
+            saved = _json(target)
+            saved[str(path)] = dict(marca=_mark(path), placar=score)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.name + ".novo")
+            temporary.write_text(json.dumps(saved), encoding="utf-8")
+            os.replace(temporary, target)
+    except OSError:
+        pass  # sem guardar, o placar só volta a ser calculado
+    finally:
+        _computing.release()
+
+
+def overview(cfg=None, wait=True):
+    """Os duelos de todas as pastas. Sem `wait`, o que ainda não tem placar é calculado por trás e contado em `calculando`."""
+    roots = [root for root in folders(cfg) if (root / PROGRAM).is_file()]
+    if not roots:
+        return dict(disponivel=False, duelos=[])
+    target = _cache(cfg)
+    cache, waiting, found, broken = {} if wait else _json(target), [], [], []
+
+    def read(root, path, labels, running, reasons):
+        mark = None if wait else (_mark(path), running, (path / "PARADO").exists(), _stored(path, cache), reasons.get(path.name))
+        if mark and path in _full and _full[path][0] == mark:
+            item, missing = _full[path][1:]
+        else:
+            missing = []
+
+            def scored(root, path):
+                if wait:
+                    return _score(root, path)
+                known, score = mark[3]
+                if not known:
+                    missing.append((root, path))
+                return score
+
+            item = _duel(root, path, labels, running, reasons, scored)
+            _full[path] = mark, item, missing
+        waiting.extend(missing)
+        return dict(item)
+
+    for root in roots:
+        paths = _duels(root)
+        running, reasons, labels = _running(root, paths), _reasons(root), _json(root / "jeitos" / "jeitos.json")
+        for path in paths:
+            try:
+                found.append(read(root, path, labels, path == running, reasons))
+            except (KeyError, TypeError, AttributeError, ValueError):  # arquivo de outra versão do programa
+                broken.append(path.name)
     found.sort(key=lambda item: item["concluido"] or item["criado"] or "", reverse=True)
     found.sort(key=lambda item: ORDER.index(item["situacao"]))
-    return dict(disponivel=True, duelos=found, ilegiveis=broken)
+    if waiting and _computing.acquire(blocking=False):
+        threading.Thread(target=_fill, args=(waiting, target), daemon=True).start()
+    return dict(disponivel=True, duelos=found, ilegiveis=broken, calculando=len(waiting))
 
 
 def signature(cfg=None):
     """Muda quando a aba precisa ser relida: entrega gravada ou julgada, começo, parada e fim."""
-    root = folder(cfg)
-    return [(path.name, _mark(path), (path / "PARADO").exists()) for path in _duels(root)], _busy(root), authors.answered()
+    roots = folders(cfg)
+    return [(path.name, _mark(path), (path / "PARADO").exists()) for root in roots for path in _duels(root)], [_busy(root) for root in roots], authors.answered()

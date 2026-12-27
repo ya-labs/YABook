@@ -376,13 +376,15 @@ class TelasTest(unittest.TestCase):
         (duelo / "duelo.json").write_text(json.dumps(dict(titulo="Curto contra longo", criado="2026-12-01T10:00:00-03:00", jeitos=["A", "B"], rodadas=1,
             tarefas=["p/1", "p/2"], contrato={}, grupos=[dict(tarefa="p/%d" % n, rodada=1, ordem=["A", "B"]) for n in (1, 2)])), encoding="utf-8")
         self.web.js("location.hash = '#testes'")
-        self.web.ver("0 de 2 pares prontos", ".duelo")
+        self.web.clicar(".testes-resto > summary")
+        self.web.ver("0 de 2 pares", ".testes-resto")
         for jeito in "AB":
             (duelo / ("resultados/p_1-%s-r1.json" % jeito)).write_text(json.dumps(dict(equivalente_usd=0.5, julgado="x", passou=True)), encoding="utf-8")
-        self.web.ver("1 de 2 pares prontos", ".duelo")
-        self.web.ver("faltam cerca de US$ 1,00 para terminar", ".duelo")
+        self.web.ver("1 de 2 pares", ".testes-resto")
+        self.web.clicar(".teste summary", "Curto contra longo")
+        self.web.ver("faltam cerca de US$ 1,00", ".teste-mais")
         self.web.tamanho(390, 800)
-        self.assertTrue(self.web.js("[...document.querySelectorAll('.duelo .tabela-rolagem')].every((node) => node.scrollWidth <= node.clientWidth)"))
+        self.assertTrue(self.web.js("[...document.querySelectorAll('.teste')].every((node) => node.scrollWidth <= node.clientWidth)"))
 
     def test_situacao_dos_pcs_aparece_no_rodape_com_destaque_quando_ha_aviso(self):
         self.assertTrue(self.web.js("document.getElementById('pcs-texto').hidden"))

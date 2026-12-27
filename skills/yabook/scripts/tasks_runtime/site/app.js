@@ -3048,38 +3048,72 @@ const DUEL_STATES = { rodando: ["Rodando", "blue"], parado: ["Parado", "yellow"]
   "inválido": ["Não vale", "red"], terminado: ["Terminado", "green"] };
 const dollars = (value) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function duelSpend(duel) {
-  const left = duel.pares - duel.prontos;
-  if (!left) return `Gasto: ${dollars(duel.gasto)}${duel.concluido ? ` · ${when(duel.concluido)}` : ""}`;
-  return `Gasto até agora: ${dollars(duel.gasto)} · ${duel.falta_gastar == null ? "sem previsão para terminar ainda" : `faltam cerca de ${dollars(duel.falta_gastar)} para terminar`}`;
+// Um pedido por vez, com espera que cresce (2, 4, 8, 16 e 30 s) enquanto o servidor ainda relê.
+const retries = {};
+function retryLater(key, pending, again) {
+  const entry = retries[key] = retries[key] || { wait: 1000 };
+  clearTimeout(entry.timer);
+  if (!pending) { delete retries[key]; return; }
+  entry.wait = Math.min(entry.wait * 2, 30000);
+  entry.timer = setTimeout(again, entry.wait);
 }
 
-function duelCard(duel) {
-  const [label, color] = DUEL_STATES[duel.situacao], left = duel.pares - duel.prontos, opened = app.duelosAbertos = app.duelosAbertos || new Set();
+const duelSize = (duel) => Math.max(0, ...duel.lados.map((side) => side.julgadas || 0));
+const duelName = (duel) => duel.texto?.nome || duel.nome;
+const sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
+
+// Quem rodou, quem terminou com vencedor e o resto, que fica recolhido no fim.
+function groupDuels(duels) {
+  const running = duels.filter((duel) => duel.situacao === "rodando");
+  const done = duels.filter((duel) => duel.situacao === "terminado" && duel.ganho && duelSize(duel))
+    .sort((a, b) => String(b.concluido).localeCompare(String(a.concluido)));
+  const won = done.filter((duel) => duel.ganho.vencedor && duelSize(duel) > 1);
+  return { running, won, tied: done.filter((duel) => !duel.ganho.vencedor && duelSize(duel) > 1),
+    small: done.filter((duel) => duelSize(duel) === 1), rest: duels.filter((duel) => !running.includes(duel) && !done.includes(duel)) };
+}
+
+// O primeiro lado é o de comparação. O nome curto do arquivo é do que se testa; se venceu o outro lado, trocam de lugar.
+function duelWinner(duel) {
+  const [base, tried] = duel.lados, other = duel.texto?.contra || base.nome, name = duel.texto?.nome || tried.nome;
+  return duel.ganho.vencedor === tried.nome ? { nome: name, contra: other } : { nome: other, contra: name };
+}
+
+// O que só aparece ao abrir o cartão: placar, gasto, data e os números de cada lado.
+function duelDetails(duel) {
   const row = (name, value) => h("tr", {}, h("th", { scope: "row" }, name), duel.lados.map((side) => h("td", {}, value(side))));
-  const measured = duel.lados.some((side) => side.custo != null), sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
-  return h("li", { class: "caixa duelo", "data-situacao": duel.situacao, ...frontCard(duel.frente) },
-    h("header", {}, h("h3", {}, duel.nome), pill(label, color)),
-    h("div", { class: "corpo" },
-      duel.frente ? frontTag(duel.frente) : null,
-      duel.resultado ? h("p", { class: "duelo-resultado" }, duel.resultado) : null,
-      duel.motivo ? h("p", {}, sentence(duel.motivo)) : null,
-      left || !duel.resultado ? h("div", { class: "duelo-pares" },
-        h("progress", { max: duel.pares || 1, value: duel.prontos, "aria-label": `Pares prontos: ${duel.prontos} de ${duel.pares}` }),
-        h("strong", {}, `${duel.prontos} de ${duel.pares} pares prontos`), left ? h("span", {}, left === 1 ? "falta 1" : `faltam ${left}`) : null,
-        duel.prontos ? h("small", {}, "Aprovadas: " + duel.lados.map((side) => `${side.nome} ${side.aprovadas} de ${side.julgadas}`).join(" · ")) : null) : null,
-      h("small", {}, duelSpend(duel)),
-      h("details", { open: opened.has(duel.id), ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
-        h("summary", {}, "Ver os números"),
-        h("p", {}, duel.pergunta),
-        h("div", { class: "teste-tabela" }, h("table", {},
-          h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
-          h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
-            measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
-            measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
-        [...duel.porque, duel.aviso].filter(Boolean).map((text) => h("p", {}, sentence(text))),
-        h("small", {}, [`${duel.pares} pares`, duel.concluido ? `terminou em ${when(duel.concluido)}` : null, duel.atual ? `agora: tarefa ${duel.atual.tarefa}, rodada ${duel.atual.rodada}` : null,
-          `nome no programa: ${duel.id}`].filter(Boolean).join(" · ")))));
+  const measured = duel.lados.some((side) => side.custo != null);
+  return [h("p", {}, duel.pergunta),
+    h("div", { class: "teste-tabela" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
+      h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
+        measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
+        measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
+    [duel.resultado, ...duel.porque, duel.aviso].filter(Boolean).map((text) => h("p", {}, sentence(text.replace(/\.$/, "")))),
+    h("small", {}, [dollars(duel.gasto) + " gastos", duel.concluido ? `terminou em ${when(duel.concluido)}` : null,
+      duel.falta_gastar != null && duel.prontos < duel.pares ? `faltam cerca de ${dollars(duel.falta_gastar)}` : null,
+      `nome no programa: ${duel.id}`].filter(Boolean).join(" · "))];
+}
+
+// O cartão abre no lugar: a face resume.
+function duelCard(duel, kind) {
+  const opened = app.duelosAbertos = app.duelosAbertos || new Set();
+  const [label] = DUEL_STATES[duel.situacao], phrase = duel.texto?.frase;
+  const face = kind === "rodando" ? [h("span", { class: "teste-pulso" }, h("i", { "aria-hidden": "true" }), "Rodando"),
+      h("strong", {}, duelName(duel)), h("span", {}, phrase || duel.pergunta),
+      h("span", { class: "duelo-blocos", role: "img", "aria-label": `${duel.prontos} de ${duel.pares} pares` },
+        Array.from({ length: duel.pares }, (_, n) => h("i", { "data-bloco": n < duel.prontos ? "pronto" : n === duel.prontos ? "agora" : null }))),
+      h("span", {}, h("b", {}, `${duel.prontos} de ${duel.pares} pares`), duel.prontos < duel.pares ? `, fazendo o ${duel.prontos + 1}º` : ""),
+      duel.criado ? h("small", {}, "começou " + when(duel.criado)) : null]
+    : kind === "ganhou" ? [h("small", { class: "teste-selo" }, "Ganhou"), h("strong", {}, duelWinner(duel).nome),
+      h("span", { class: "duelo-ganho" }, duel.ganho.destaque), duel.ganho.tambem ? h("span", {}, duel.ganho.tambem) : null,
+      h("small", {}, "contra " + duelWinner(duel).contra)]
+    : [h("small", { class: "teste-selo" }, kind === "resto" ? label : duel.ganho?.vencedor ? "Ganhou: " + duelWinner(duel).nome : duel.ganho.destaque),
+      h("strong", {}, duelName(duel)), phrase ? h("span", {}, phrase) : null,
+      h("small", {}, kind === "resto" ? [`${duel.prontos} de ${duel.pares} pares`, duel.motivo ? sentence(duel.motivo) : null].filter(Boolean).join(" · ")
+        : duel.lados.map((side) => `${side.nome} ${side.aprovadas} de ${side.julgadas}`).join(" · "))];
+  return h("li", { class: "teste" }, h("details", { open: opened.has(duel.id),
+      ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
+    h("summary", {}, face), h("div", { class: "teste-mais" }, duelDetails(duel))));
 }
 
 async function renderTests() {
@@ -3090,14 +3124,27 @@ async function renderTests() {
   } catch (error) {
     return emptyState("Testes indisponíveis", error.message);
   }
-  if (!data.duelos.length && !data.ilegiveis?.length) return emptyState("Nenhum duelo neste computador", "Quando um duelo for preparado, ele aparece aqui.");
-  const running = data.duelos.find((duel) => duel.situacao === "rodando");
-  return h("section", { class: "fila testes", "aria-label": "Duelos" },
-    h("div", { class: "fila-topo" }, h("div", { class: "fila-estado" },
-      h("strong", {}, running ? `Rodando agora: ${running.nome}` : "Nenhum duelo rodando agora"),
-      h("small", {}, "Dois jeitos de trabalhar fazem as mesmas tarefas, e um juiz confere cada entrega."))),
-    data.ilegiveis.length ? h("p", { class: "aviso", role: "status" }, "Não foi possível ler: " + data.ilegiveis.join(", ")) : null,
-    h("ul", { class: "duelos" }, data.duelos.map(duelCard)));
+  // o placar é calculado por trás; a tela busca de novo até ele chegar
+  retryLater("testes", data.calculando || data.atualizando, () => { if (location.hash === "#testes") render(); });
+  const next = data.a_seguir || [];
+  if (!data.duelos.length && !data.ilegiveis?.length && !next.length) return emptyState("Nenhum teste neste computador", "Quando um teste for preparado, ele aparece aqui.");
+  const { running, won, tied, small, rest } = groupDuels(data.duelos);
+  const grid = (duels, kind) => h("ul", { class: "testes-grade", "data-grade": kind }, duels.map((duel) => duelCard(duel, kind)));
+  const section = (title, content) => h("section", { "aria-label": title }, h("h2", {}, title), content);
+  const folded = [["Sem diferença clara", tied, "empate"], ["Provas pequenas", small, "empate"], ["Parados e sem resultado", rest, "resto"]]
+    .filter(([, list]) => list.length);
+  return h("div", { class: "testes" },
+    data.atualizando ? h("small", { class: "testes-lido", role: "status" }, "Lido " + when(data.lido_em) + "; atualizando") : null,
+    h("p", { class: "testes-alvo" }, "Todos comparam um jeito de trabalhar contra o Claude puro, nas mesmas tarefas, com um juiz conferindo. Quando não, o cartão diz."),
+    data.ilegiveis?.length ? h("p", { class: "aviso", role: "status" }, "Não foi possível ler: " + data.ilegiveis.join(", ")) : null,
+    running.length ? section("Rodando", grid(running, "rodando")) : null,
+    next.length ? section("A seguir, na ordem", h("ol", { class: "testes-grade", "data-grade": "a-seguir" }, next.map((item, at) =>
+      h("li", { class: "teste" + (at ? "" : " proximo") }, h("div", { class: "teste-face" },
+        h("small", { class: "teste-selo" }, at ? `${at + 1}º` : "Próximo · 1º"), h("strong", {}, item.nome), h("span", {}, item.frase)))))) : null,
+    won.length ? section("Terminados · quem ganhou e por quanto", grid(won, "ganhou")) : null,
+    folded.length ? h("details", { class: "recolhivel testes-resto" },
+      h("summary", {}, folded.map(([title, list]) => `${title} (${list.length})`).join(" · ")),
+      folded.map(([title, list, kind]) => section(title, grid(list, kind)))) : null);
 }
 
 // Caixa de decisões: o que espera pela pessoa em todos os chats, nos cards e na fila. "Já resolvi" vale neste navegador.
@@ -3120,7 +3167,8 @@ async function loadDecisions() {
   if (SNAPSHOT || app.decisoesCarregando) return app.decisoesCarregando;
   app.decisoesCarregando = chatRequest("/api/decisoes").then((data) => {
     app.decisoes = { itens: data.decisoes, conferindo: data.conferindo };
-    if (data.conferindo) setTimeout(() => loadDecisions().then(() => { if (currentView() === "perguntas") render(); }), 3000);  // as entregas chegam depois
+    // as entregas chegam depois, e o guardado é relido por trás
+    retryLater("decisoes", data.conferindo || data.atualizando, () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); }));
   },
     (error) => { app.decisoes = { itens: app.decisoes?.itens || [], erro: error.message }; }).finally(() => { app.decisoesCarregando = null; });
   await app.decisoesCarregando;
