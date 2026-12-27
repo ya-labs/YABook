@@ -420,7 +420,7 @@ def session_start(cfg, session, source="startup", wait=None):
             _write_session(path, state)  # o aviso saiu do contexto junto com o resto da conversa
         for old in path.parent.glob("*.pedidos"):  # conversa que não voltou
             with contextlib.suppress(OSError):
-                if time.time() - old.stat().st_mtime > LATE_DAYS * 86400:
+                if not old.name.startswith(session + ".") and time.time() - old.stat().st_mtime > LATE_DAYS * 86400:
                     old.unlink()
     # A compactação não é um início: o aviso da caixa sai uma vez e não volta no meio da conversa.
     inbox, in_inbox = front_queue.session_notice(store, state) if front_queue and source != "compact" else ([], set())
@@ -553,8 +553,8 @@ def prompt(cfg, session, when=None, text="", agent="", conversation="", transcri
         return _register(store, tasks_cfg, session, when, text, agent, conversation, transcript, text if own is None else own)
 
 
-def _register(store, tasks_cfg, session, when, text, agent, conversation, transcript, own, start=None):
-    """`start`: pedido adiado, com a posição da transcrição naquela hora; o aviso dele sai no próximo pedido."""
+def _register(store, tasks_cfg, session, when, text, agent, conversation, transcript, own, start=None, card=None):
+    """`start`: pedido adiado, com a posição da transcrição e o card ativo naquela hora; o aviso dele sai no próximo pedido."""
     path, late = _session_file(store, session), start is not None
     state = _read(path, {})
     last = state.get("pedido") or {}
@@ -565,7 +565,7 @@ def _register(store, tasks_cfg, session, when, text, agent, conversation, transc
         if last["aviso"]:
             _write_session(path, dict(state, avisos_atrasados=[last["aviso"]], pedido=dict(last, aviso="")))
     else:
-        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, own, late)
+        reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, own, late, card)
         if notice := "" if late else _subject_notice(store, session, own):
             reply = "\n".join(filter(None, (reply, notice)))
     # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
@@ -601,21 +601,26 @@ def postpone(cfg, session, when, text="", agent="", conversation="", transcript=
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(dict(quando=when.isoformat(), text=kind, agent=agent, conversation=conversation,
-                                     transcript=transcript, own=refs(own), start=tokens.offset(transcript))) + "\n")
+                                     transcript=transcript, own=refs(own), start=tokens.offset(transcript),
+                                     card=chosen(store, session, include_epic=True))) + "\n")
     return ""
 
 
 def _catch_up(store, tasks_cfg, session):
     """Registra os pedidos adiados da conversa, em ordem e sob a trava de quem chamou."""
     path = _late_file(store, session)
-    if not path.exists():
-        return
+    taken = path.with_suffix(".lendo" + path.suffix)  # outro nome: o pedido guardado durante a leitura não se perde
     with contextlib.suppress(OSError):  # arquivo preso: tenta no próximo hook; o que já foi registrado não se repete
-        for line in path.read_text(encoding="utf-8").splitlines():
-            with contextlib.suppress(ValueError, KeyError, TypeError):  # linha cortada ou card que sumiu
-                item = json.loads(line)
-                _register(store, tasks_cfg, session, datetime.datetime.fromisoformat(item.pop("quando")), **item)
-        path.unlink()
+        for _ in range(2):  # primeiro a sobra de um hook que morreu no meio
+            if not taken.exists():
+                if not path.exists():
+                    return
+                path.replace(taken)
+            for line in taken.read_bytes().splitlines():
+                with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):  # linha danificada ou card que sumiu
+                    item = json.loads(line)
+                    _register(store, tasks_cfg, session, datetime.datetime.fromisoformat(item.pop("quando")), **item)
+            taken.unlink()
 
 
 def _subject_notice(store, session, text):
@@ -985,13 +990,13 @@ def _next_notice(store, tasks_cfg, session, state, agent, conversation):
         for item in found)
 
 
-def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", own="", late=False):
+def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", own="", late=False, card=None):
     path = _session_file(store, session)
     state = _read(path, {})
     returned = _return_to_epic(store, session)
     if returned:
         state = _read(path, {})
-    chosen = current = state.get("ativa") or state.get("epico")
+    chosen = current = worked = state.get("ativa") or state.get("epico")
     lines = (state.get("avisos_atrasados") or []) + ([returned] if returned else [])
     if state.get("retroativo_para") and tasks_cfg.get("policy") != "manual":
         result = retroactive(store, tasks_cfg, session, apply=True, when=when)
@@ -1005,11 +1010,12 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
         target, blocked = prompt_focus(store, text)
         chosen_at = state.get("escolha_em", 0)
         if late and chosen_at > when.timestamp():
-            blocked = False  # a conversa já escolheu outro trabalho depois deste pedido
+            # A conversa já escolheu outro trabalho depois deste pedido: só a janela dele fica no card daquela hora.
+            worked = target or (card if card and store.exists(card) else current)
         # Mesmo horário: o hook saiu entre a troca e o aviso dela.
         elif target and (target != current or late and chosen_at == when.timestamp()):
             set_active(store, session, target, tasks_cfg, when=when)
-            current = chosen = target
+            current = chosen = worked = target
             state = _read(path, {})
             if state.get("epico") == target:
                 lines.append("YABook Tasks: trabalho geral direcionado ao épico %s antes da captura." % target)
@@ -1038,7 +1044,7 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
         if roles.get(task.get("coluna")) in ("concluido", "arquivado"):
             current = None
         elif not blocked and not admin and tasks_cfg.get("capturar_horas") is not False:
-            mark(store, tasks_cfg.get("machine"), current, when)
+            mark(store, tasks_cfg.get("machine"), worked, when)
     else:
         current = None
     # Sem escolha na sessão, a tarefa sugerida da máquina também avisa: é a candidata a retomar.
@@ -1087,6 +1093,7 @@ def work(cfg, session, when=None, card=None):
         return False
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
+        _catch_up(store, tasks_cfg, session)  # é o pedido adiado que abre o turno e escolhe o card
         state = _read(_session_file(store, session), {})
         target = card or state.get("ativa") or state.get("epico")
         started = state.get("turno_trabalho")

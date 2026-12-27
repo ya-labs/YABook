@@ -1,5 +1,6 @@
 """Abertura com prazo (#998): as regras chegam mesmo com o PC cheio, e o próximo pedido entrega o que faltou."""
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -220,14 +221,80 @@ class AberturaTest(unittest.TestCase):
             self.assertEqual(self.ask("ok").count("alterada para " + card), 1)
             self.assertNotIn("alterada para", self.ask("ok"))
 
+    def turn(self, session, first, ask, late=True):
+        """Conversa com `first` ativo e um pedido às 10:05, adiado ou não."""
+        moment = datetime.datetime(2026, 12, 10, 10, 5).astimezone()
+        capture.set_active(self.store, session, first, when=moment - datetime.timedelta(hours=1))
+        (capture.postpone if late else capture.prompt)(hook.config(), session, moment, ask, "claude", session)
+        return moment
+
+    def hours(self, card):
+        rows = [json.loads(line) for path in (self.store.root / "horas").glob("*.jsonl")
+                for line in path.read_text(encoding="utf-8").splitlines()]
+        return [row["janela"] for row in rows if row["tarefa"] == card]
+
+    def test_work_of_a_postponed_prompt_counts_the_same_hours_in_its_card(self):
+        found = []
+        for session, late in (("normal", False), ("adiado", True)):
+            (old, _), (card, ask) = self.card("Antes " + session), self.card("Pedido " + session)
+            moment = self.turn(session, old, ask, late)
+            for minutes in (20, 40, 70):
+                capture.work(hook.config(), session, moment + datetime.timedelta(minutes=minutes))
+            capture.record_round(hook.config(), session, "claude", session, "", "Pronto.")
+            found.append((self.hours(old), self.hours(card)))
+        self.assertEqual(found[0], found[1])
+        self.assertGreater(len(found[1][1]), 1)
+
+    def test_hours_of_a_postponed_prompt_stay_in_the_card_of_that_time(self):
+        (alfa, _), (beta, _) = self.card("Alfa"), self.card("Beta")
+        moment = self.turn("s", alfa, "ajuste o relatorio")
+        capture.set_active(self.store, "s", beta, when=moment + datetime.timedelta(minutes=1))
+        capture.record_round(hook.config(), "s", "claude", "s", "", "Pronto.")
+        self.assertEqual((len(self.hours(alfa)), self.hours(beta)), (1, []))
+        self.assertEqual(capture.chosen(self.store, "s"), beta)
+
+    def test_prompt_postponed_during_the_registration_is_not_lost(self):
+        (alfa, ask_alfa), (beta, ask_beta) = self.card("Alfa"), self.card("Beta")
+        moment, real, more = self.turn("s", alfa, ask_beta), capture._register, []
+
+        def meanwhile(*args, **kwargs):
+            if not more:
+                more.append(capture.postpone(hook.config(), "s", moment + datetime.timedelta(minutes=1), ask_alfa, "claude", "s"))
+            return real(*args, **kwargs)
+        with patch.object(capture, "_register", side_effect=meanwhile):
+            capture.work(hook.config(), "s", moment)
+        self.assertEqual(capture.chosen(self.store, "s"), alfa)
+        self.assertEqual(list(capture._late_file(self.store, "s").parent.glob("*.pedidos")), [])
+
+    def test_registration_cut_in_the_middle_goes_on_in_the_next_hook(self):
+        (alfa, ask_alfa), (beta, ask_beta) = self.card("Alfa"), self.card("Beta")
+        moment = self.turn("s", alfa, ask_beta)
+        left = lambda: list(capture._late_file(self.store, "s").parent.glob("*.pedidos"))
+        with patch.object(capture, "_register", side_effect=OSError("disco")):
+            capture.work(hook.config(), "s", moment)
+        self.assertEqual((len(left()), capture.chosen(self.store, "s")), (1, alfa))  # erro de disco não apaga
+        capture.postpone(hook.config(), "s", moment + datetime.timedelta(minutes=1), ask_alfa, "claude", "s")
+        capture.work(hook.config(), "s", moment + datetime.timedelta(minutes=2))
+        self.assertEqual((left(), capture.chosen(self.store, "s")), ([], alfa))
+        self.assertEqual(len(self.hours(beta)), 1)  # a sobra veio antes do pedido mais novo
+
+    def test_damaged_line_does_not_stop_the_others(self):
+        (alfa, _), (beta, ask_beta) = self.card("Alfa"), self.card("Beta")
+        moment = self.turn("s", alfa, ask_beta)
+        path = capture._late_file(self.store, "s")
+        path.write_bytes(b'5\n[]\n\xff\xfe\x80\n{"quando": "20\n' + b"\0" * 8 + b"\n" + path.read_bytes())
+        capture.work(hook.config(), "s", moment)
+        self.assertEqual((capture.chosen(self.store, "s"), path.exists()), (beta, False))
+
     def test_opening_removes_what_a_closed_conversation_left(self):
         self.main(self.start())
-        for session in ("velha", "nova"):
+        for session in ("velha", "nova", "outra"):
             self.ask("ok", busy=True, session=session)
         old = time.time() - 2 * 86400
-        os.utime(self.late("velha"), (old, old))
+        for session in ("velha", "outra"):
+            os.utime(self.late(session), (old, old))
         self.main(self.start(session="outra"))
-        self.assertEqual((self.late("velha").exists(), self.late("nova").exists()), (False, True))
+        self.assertEqual([self.late(name).exists() for name in ("velha", "nova", "outra")], [False, True, True])
 
     def test_failure_after_the_delivery_does_not_skip_the_rest(self):
         with patch.object(hook, "write_mark", side_effect=ValueError("preso")):
