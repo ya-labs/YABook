@@ -66,6 +66,7 @@ na raiz do repositório antes do push.
 ## Execução e saída
 
 - Execute `&` em ordem.
+- A outro chat: `[recado]` sem ação, `[junta]` sem pressa, urgente sem token; nunca só "anotei".
 - Issue: título objetivo, labels oficiais e `Size` de `1` a `5` no Project.
   `issue package`: descrição estável, sem lista de demandas. Issue/PR sem checklists.
 - Branch: `numero-descricao-curta`, criada vinculada por
