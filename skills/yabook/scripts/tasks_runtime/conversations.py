@@ -16,7 +16,7 @@ from pathlib import Path
 
 from notices import CLOSED, SYSTEM
 
-from . import agents, capture, events, rounds, tree
+from . import agents, events, rounds, tree
 
 HOURS = 12
 TURNS = 3
@@ -208,6 +208,7 @@ def _working_folder(path):
 
 def _task(store, index, conversation, owners):
     """Tarefa de uma conversa sem rodada recente: a ativa da sessão ou a frente do agente."""
+    from . import capture  # só aqui: a tela e o aviso leem os chats sem carregar a captura
     state = capture._read(capture._session_file(store, conversation), {})
     if state.get("sem_tarefa"):
         return None

@@ -11,7 +11,7 @@ Leia ao tratar do tema:
 
 - [contratos](task/contratos.md): ao preencher `descricao` ou `relatorio_conclusao`.
 - [captura](task/captura.md): em `task capture`, `task retroativo`, troca da
-  tarefa ativa, janelas do hook, sincronização e ações do quadro pendentes.
+  tarefa ativa, janelas do hook, sincronização e ações do quadro.
 - [horas](task/horas.md): em `task log`, `task horas mover`, `task sheet` e na Ficha.
 - [size](task/size.md): ao estimar Size, em `task estimativa` e
   `task calibrar`.

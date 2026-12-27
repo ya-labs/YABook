@@ -3,6 +3,10 @@
 A branch principal do repositório é a `dev`: os PRs do dia a dia entram nela, e só a release vai para a `main`.
 As duas só recebem mudança por PR com as verificações verdes. Instalar e atualizar usam o branch `plugins`.
 
+PR para a `dev` entra por merge commit, que guarda os commits. Na publicação, a `dev` entra na `main` por
+squash, e cada versão vira um commit só. Logo depois, antes de qualquer outro PR, atualize a `dev` com a
+`main` por um PR com merge commit. Sem essa atualização, ou com ela por squash, a versão seguinte pode dar conflito.
+
 Cada versão nova é publicada sozinha depois que o PR entra na `main` e a suíte completa passa. Vale só para este
 repositório; a extensão do VS Code tem versão própria e continua pelo
 `npm run vscode:release`.

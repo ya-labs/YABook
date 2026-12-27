@@ -831,7 +831,7 @@ def _worktree(cwd, numbers):
     return None
 
 
-def checkpoint(store, machine, task, cwd, when=None):
+def checkpoint(store, machine, task, cwd, when=None, wait=None):
     """Ao fim da resposta, anota se o card do plano tem código que não saiu deste computador. Só grava mudança."""
     if not cwd or task not in _planned(store):
         return False
@@ -846,7 +846,7 @@ def checkpoint(store, machine, task, cwd, when=None):
         return False
     stop = dict(branch=branch, sem_commit=bool(status.strip()), sem_envio=unsent.strip() != "0")
     path = _stops_file(store, machine)
-    with store.lock():  # só a gravação: o Git acima pode demorar
+    with store.lock(wait):  # só a gravação: o Git acima pode demorar
         data = _read(path) or {}
         if {key: value for key, value in data.get(task, {}).items() if key != "em"} == stop:
             return False

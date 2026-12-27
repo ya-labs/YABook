@@ -152,6 +152,100 @@ class PublishWorkerTest(unittest.TestCase):
             self.assertTrue(publish_worker.pending(self.vault))
         self.assertNotIn("records/R1.json", self.remote_files())
 
+    def command(self, identifier):
+        """O `learn` do comando: commit na hora e só o envio em segundo plano, aqui sem abrir o processo."""
+        from memory_runtime.learning import learn
+        config = self.home / "config.json"
+        config.write_text(json.dumps(dict(memory_root=str(self.vault.root), projects={str(self.home): ["Demo"]},
+                                          learning=dict(mode="automatic"))), encoding="utf-8")
+        payload = {"learning": {"source": "development", "conflicts": []},
+                   "assessment": {k: v for k, v in ASSESSMENT.items() if k != "learning"},
+                   "changes": [dict(collection="records", id=identifier, value=dict(
+                       title="Registro " + identifier, kind="knowledge", scope=["Demo"], content="c " + identifier,
+                       application="a", state="confirmed", evidence=[dict(type="code", ref="x", level="static")],
+                       triggers=["sintoma " + identifier]))]}
+        with patch("memory_runtime.publish_worker.launch") as launch:
+            result = learn(self.vault, payload, "test", config, self.home, publish="background")
+        self.assertEqual((result["status"], launch.call_count), ("memory_updated", 1))
+        return result["publication"]
+
+    def test_command_commits_and_leaves_only_the_push_pending(self):
+        publication = self.command("R1")
+        head = git(self.vault.root, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(publication, dict(status="scheduled", commit=head))
+        self.assertEqual(git(self.vault.root, "status", "--porcelain", "-uall").stdout, "")
+        self.assertEqual(publish_worker.pending(self.vault)["commit"], head)
+        self.assertNotIn("records/R1.json", self.remote_files())
+        publish_worker.work(self.vault.root)
+        self.assertEqual(git(self.remote, "rev-parse", "main").stdout.strip(), head)
+        self.assertIsNone(publish_worker.pending(self.vault))
+
+    def test_next_command_does_not_wait_for_the_previous_push(self):
+        first = self.command("R1")
+        git(self.vault.root, "remote", "set-url", "origin", str(self.home / "ausente.git"))
+        with patch.object(publish_worker, "RETRY_DELAYS", ()):
+            publish_worker.work(self.vault.root)
+        second = self.command("R2")  # sem rede: grava, faz o commit e mostra que o envio anterior falhou
+        self.assertEqual((second["status"], second["falha"]), ("scheduled", "pending_push"))
+        self.assertNotEqual(first["commit"], second["commit"])
+        git(self.vault.root, "remote", "set-url", "origin", str(self.remote))
+        publish_worker.work(self.vault.root)
+        self.assertTrue({"records/R1.json", "records/R2.json"} <= set(self.remote_files()))
+        self.assertIsNone(publish_worker.pending(self.vault))
+
+    def manual(self, identifier):
+        entry = dict(id=identifier, title="Registro " + identifier, scope=["Demo"], content="c " + identifier,
+                     application="a", state="hypothesis")
+        proposal = self.vault.prepare([dict(collection="records", id=identifier, value=entry)],
+                                      {k: v for k, v in ASSESSMENT.items() if k != "learning"}, "test")
+        return apply_and_publish(self.vault, proposal["id"], proposal["approval_hash"])["publication"]
+
+    def test_manual_command_right_after_a_learn_carries_both(self):
+        self.command("R1")
+        self.assertEqual(self.manual("R2")["status"], "published")
+        self.learn(self.vault, "R3")  # o do hook, ainda sem commit, também não barra
+        self.assertEqual(self.manual("R4")["status"], "published")
+        self.assertTrue({"records/R%d.json" % i for i in (1, 2, 3, 4)} <= set(self.remote_files()))
+        self.assertIsNone(publish_worker.pending(self.vault))
+
+    def test_receipt_cleared_by_another_process_stays_automatic(self):
+        from memory_runtime import gitstore
+        real = gitstore.publish
+        def raced(vault, *args, **options):
+            if args:  # outro processo fez commit e envio entre o apply e o publish
+                real(vault)
+                git(self.vault.root, "remote", "set-url", "origin", str(self.home / "ausente.git"))
+            return real(vault, *args, **options)
+        with patch.object(gitstore, "publish", raced):
+            self.command("R1")
+        self.assertTrue(publish_worker.pending(self.vault)["automatic"])
+
+    def test_command_refuses_when_someone_else_committed_after_the_pending_one(self):
+        self.command("R1")
+        git(self.vault.root, "remote", "set-url", "origin", str(self.home / "ausente.git"))
+        git(self.vault.root, "commit", "-q", "--allow-empty", "-m", "docs: alheio")
+        with self.assertRaisesRegex(ValueError, "pendente"):
+            self.command("R2")
+        self.assertFalse((self.vault.root / "records/R2.json").exists())
+
+    def test_notice_reaches_the_same_folder_written_in_another_way(self):
+        from memory_runtime import queue
+        folder = Path(os.environ["YABOOK_QUEUE"])
+        folder.mkdir(mode=0o700)
+        (folder / "results.jsonl").write_text(json.dumps(dict(status="failed", workspace=self.home.as_posix())) + "\n", encoding="utf-8")
+        self.assertEqual(len(queue.pending_notices(str(self.home))), 1)
+
+    def test_time_limit_holds_with_a_grandchild_alive(self):
+        from memory_runtime.gitstore import run
+        child = "import time; time.sleep(20)"
+        parent = "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', %r]); open(sys.argv[1], 'w').write(str(p.pid)); " % child
+        mark = self.home / "neto.pid"
+        started = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "Tempo esgotado"):
+            run(sys.executable, "-c", parent + "p.wait()", str(mark), timeout=3)
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertTrue(self.wait(lambda: _born(int(mark.read_text())) is None, 5), "o neto ficou vivo")
+
     def test_queue_applied_by_the_hook_does_not_commit(self):
         from memory_runtime.queue import apply_queue, enqueue
         config = self.home / "config.json"

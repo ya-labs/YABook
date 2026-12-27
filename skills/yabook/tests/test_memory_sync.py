@@ -235,7 +235,7 @@ class SourcePublicationTest(unittest.TestCase):
         self.assertFalse((clone / ".yabook-local").exists())
         self.assertNotIn(".yabook-local", git(self.v.root, "ls-files").stdout)
 
-    def test_pending_publication_blocks_registry_without_dirtying_it(self):
+    def test_pending_push_travels_with_the_registry(self):
         value = record(); p = self.v.prepare([dict(collection="records", id="R1", value=value)], A, "test")
         applied = self.v.apply(p["id"], p["approval_hash"])
         with patch("memory_runtime.gitstore.git", wraps=git) as tool:
@@ -248,8 +248,10 @@ class SourcePublicationTest(unittest.TestCase):
             tool.side_effect = fail_push
             result = publish(self.v, applied["paths"], "record")
         self.assertEqual(result["status"], "pending_push")
-        with self.assertRaises(ValueError): source_add(self.v, self.source)
-        self.assertFalse((self.v.root / "sources.json").exists())
+        self.assertEqual(result["motivo"], "offline")
+        self.assertEqual(source_add(self.v, self.source)["publication"]["status"], "published")
+        sent = git(self.remote, "ls-tree", "-r", "--name-only", "main").stdout.split()
+        self.assertTrue({"records/R1.json", "sources.json"} <= set(sent))
         self.assertFalse(git(self.v.root, "status", "--porcelain").stdout.strip())
 
     @unittest.skipUnless(sys.platform == "win32", "Caminhos legados do Windows")

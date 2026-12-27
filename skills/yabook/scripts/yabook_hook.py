@@ -10,13 +10,14 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 from pathlib import Path
 
 import friction
 from diff_runtime import capture as diff_capture
-from background import launch
+from background import launch, run_apart
 from memory_runtime.core import Vault, project_scope, read_json, write_json
 from notices import own_prompt
 from session_state import SessionState
@@ -210,16 +211,17 @@ def link_used_memories(found, items, session):
         store, _ = capture.open_store(cfg)
         if store is None:
             return 0
-        task = capture.active(store, session)
+        task = capture.chosen(store, session)  # só a escolha desta conversa, nunca a sugestão da máquina (#978)
         if not task or not store.exists(task):
             return 0
         linked = 0
         for identifier in found:
             if not any(item.get("id") == identifier for item in items if isinstance(item, dict)):
                 continue
-            current = store.get(task)
-            memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
-                                deliberate=False)
+            with store.lock(lock_wait()):
+                current = store.get(task)
+                memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
+                                    deliberate=False)
             linked += 1
         return linked
     except Exception as error:
@@ -561,6 +563,19 @@ def command_parts(command):
     return parts
 
 
+def memory_sending(cfg, status):
+    """Linha do início da conversa quando o envio da memória parou ou perdeu o destino."""
+    if not cfg.get("memory_root"):
+        return ""
+    try:
+        from memory_runtime.core import Vault
+        from memory_runtime.publish_worker import opening
+        warning = opening(Vault(cfg["memory_root"]), status)
+    except Exception:  # aviso não impede a abertura
+        return ""
+    return "\n" + warning if warning else ""
+
+
 def publish_automatic(cfg):
     """Agenda o envio de lote automático já autorizado; commit e push rodam fora do hook (#817).
 
@@ -603,6 +618,8 @@ def repeated_parts(event, state, parts):
     """Partes da abertura iguais às que a conversa retomada já tem; grava no estado a assinatura das atuais."""
     current = {name: hashlib.sha256(text.encode("utf-8")).hexdigest()[:16] for name, text in parts.items() if text}
     before = state.get("abertura") or {}
+    if "abertura_entregue" in event:  # a abertura anterior saiu incompleta: só conta o que chegou à conversa
+        before = {name: value for name, value in before.items() if name in event["abertura_entregue"]}
     state["abertura"] = current
     same = {name for name, value in current.items() if before.get(name) == value}
     return same if same and event.get("source") == "resume" and opening_in_conversation(event) else set()
@@ -617,25 +634,33 @@ def once(state, name):
 
 
 def autosave(cfg, event):
-    """Gravação automática (#968), se a pessoa ligou: inicia a passada em segundo plano e devolve o aviso da anterior."""
+    """Gravação automática (#968), se a pessoa ligou: inicia a passada em segundo plano e devolve a linha sobre a anterior
+    e o aviso a descartar depois da entrega."""
     options = cfg.get("gravacao")
     if not isinstance(options, dict) or options.get("ligada") is not True or event.get("source") == "compact":
-        return None
+        return None, None
     try:
-        from memory_runtime.autosave import schedule, take_notice
-        notice = take_notice(cfg)
+        from memory_runtime.autosave import read_notice, schedule
+        found = read_notice(cfg)
         schedule(cfg, config_path(), event.get("session_id"))
-        return notice
+        return found
     except Exception:  # a gravação nunca impede a conversa
-        return None
+        return None, None
 
 
-def apply_learning_queue():
-    """Lotes enfileirados no sandbox são aplicados aqui, fora dele, pela mesma validação do learn."""
+def apply_learning_queue(apart=False):
+    """Lotes enfileirados no sandbox são aplicados aqui, fora dele, pela mesma validação do learn.
+
+    apart: a abertura pode sair antes do fim, e a gravação interrompida pediria `recover`; com lote na fila, ela
+    roda em processo próprio, que termina sozinho."""
     if not config().get("memory_root"):
         return []
     try:
-        from memory_runtime.queue import apply_queue
+        from memory_runtime.queue import apply_queue, queue_dir
+        if apart:
+            if any(queue_dir().glob("*.json")):
+                run_apart([sys.executable, Path(__file__).resolve(), "--apply-learning-queue"])
+            return []
         return apply_queue(config_path())
     except Exception:  # A fila permanece para a próxima tentativa.
         return []
@@ -768,7 +793,7 @@ def capture_diff(event, state, root, stage):
         if warn and kind.__name__ not in given["dados"] and (stage == "after" or kind is not diff_capture.Postponed):
             given["dados"] = given["dados"] + [kind.__name__]
             state["diff_avisos"] = given
-            notices.append(kind.notice)
+            notices.append(getattr(error, "notice", kind.notice))
 
     def attempt(function, *args, warn=True):
         try:
@@ -856,6 +881,8 @@ def cli_service(arguments):
 
 
 TASK_START = re.compile(r"yabook_tasks\.py\b")
+# O `start` logo depois da CLI (e do --config): um script que só cita o programa e a palavra não conta (#991).
+RUNS_START = re.compile(r"""yabook_tasks\.py["']?(?:\s+--config(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+))*\s+start\b""")
 
 
 def tasks_capture(name, *args):
@@ -871,8 +898,10 @@ def tasks_capture(name, *args):
                      ms=round((time.monotonic() - started) * 1000, 1))
         return result
     except Exception as error:
-        record_stats("tasks." + name, 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
-        return ""
+        # `trava_ocupada`: o que deixou de ser gravado é o próprio nome do registro (#979).
+        record_stats("tasks." + name, 0, result="trava_ocupada" if isinstance(error, BlockingIOError) else "erro",
+                     error=type(error).__name__ + ": " + str(error)[:160])
+        return None if isinstance(error, BlockingIOError) else ""  # None: dados em uso, dá para tentar de novo
 
 
 GIT_BRANCH = re.compile(r"\bgit\b[^;&|]*\b(switch|checkout)\b"
@@ -889,6 +918,33 @@ PR_MERGE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+merge\s+(?:--(?:auto
                       r"(?:\S*/pull/)?(\d+)")
 PR_URL = re.compile(r"https?://[^/\s]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls?/\d+")
 AUTO_MERGE_WAIT = 1800  # segundos que o segundo plano espera os checks de um `gh pr merge --auto`
+
+
+def switches_branch(command, folder):
+    """O comando troca de branch: `switch` ou `checkout` como subcomando do git, e não num texto, numa busca ou num arquivo."""
+    if not GIT_BRANCH.search(command):
+        return False
+    for _, part in shell_segments(command):
+        try:
+            words = shlex.split(part, posix="\\" not in part)  # caminho do Windows guarda a barra
+        except ValueError:
+            words = part.split()
+        if "develop" in words and "gh" in words and {"--checkout", "-c"} & set(words):
+            return True
+        for index, word in enumerate(words):
+            if Path(word.strip("\"'")).stem != "git":
+                if re.search(r"\bgit\s.*\b(?:switch|checkout)\b", word) and words[0] in ("bash", "sh", "pwsh", "powershell", "cmd"):
+                    return True  # `bash -lc "git switch x"`
+                continue
+            rest = words[index + 1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[2 if rest[0] in ("-C", "-c", "--git-dir", "--work-tree") else 1:]
+            if not rest or rest[0] not in ("switch", "checkout") or "--" in rest:
+                continue
+            targets = [item for item in rest[1:] if item == "-" or not item.startswith("-")]
+            if targets and not (rest[0] == "checkout" and folder and Path(folder, targets[-1].strip("\"'")).is_file()):
+                return True
+    return False
 
 
 def other_repository(command, merge, cwd):
@@ -1083,11 +1139,11 @@ def tasks_work(event, session, command):
             command and not TASK_START.search(command) and
             (TASK_WORK_COMMAND.search(command) or diff_capture.edit_command(config(), command))):
         if not by_subagent(event):
-            tasks_capture("work", session)
+            tasks_capture("work", session, None, None, lock_wait())
             return
         card = subagent_card(event, command, session)  # as horas do subagente não vão para o card do chat (#978)
         if card:
-            tasks_capture("work", session, None, card)
+            tasks_capture("work", session, None, card, lock_wait())
 
 
 def waiting_event(event):
@@ -1113,8 +1169,7 @@ def subagent_card(event, command, session):
         target = given.get("file_path") if isinstance(given, dict) else None
         folder = str(Path(origin, target).parent) if target else command_dir(command, origin) if command else origin
         store, tasks_cfg = capture.open_store(config())
-        if not store or tasks_cfg.get("capturar_horas") is False \
-                or not capture._read(capture._session_file(store, session), {}).get("turno_trabalho"):
+        if not store or tasks_cfg.get("capturar_horas") is False:
             return None
         ref = folder and issueflow.ref_from_branch(folder)
         if not ref:
@@ -1128,7 +1183,8 @@ def subagent_card(event, command, session):
         kept = {key: value for key, value in kept.items() if now - value[1] < CARD_KEPT}
         capture._write_session(path, dict(kept, **{ref: [found, now]}))
         return found
-    except Exception:
+    except Exception as error:
+        record_stats("tasks.subagent_card", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return None
 
 
@@ -1174,7 +1230,48 @@ def by_subagent(event):
     return bool(event.get("agent_id"))
 
 
-def tasks_issue_flow(event, session):
+def same_tree(first, second):
+    """As duas pastas são do mesmo worktree."""
+    from tasks_runtime import issueflow
+    tops = [issueflow._git(folder, "rev-parse", "--show-toplevel") for folder in (first, second)]
+    return bool(tops[0]) and tops[0] == tops[1]
+
+
+def branch_at(event, command):
+    """(chave do comando, branch da pasta em que ele troca de branch); None quando o comando não é de troca."""
+    origin = event.get("cwd") or os.getcwd()
+    if not command or not switches_branch(command, branch_dir(command, origin)):
+        return None
+    folder = branch_dir(command, origin)
+    from tasks_runtime import issueflow
+    head = folder and Path(folder).is_dir() and issueflow._git(folder, "rev-parse", "--abbrev-ref", "HEAD")
+    return hashlib.sha256(command.encode("utf-8", "replace")).hexdigest()[:16], head or ""
+
+
+def remember_branch(event, command, state):
+    """Antes da ferramenta: a branch em que a pasta estava."""
+    if found := branch_at(event, command):
+        kept = state.get("branch_antes") or {}
+        state["branch_antes"] = dict(list(kept.items())[-9:], **{found[0]: found[1]})
+
+
+def same_branch(event, command, state, session):
+    """O comando parecia trocar de branch, mas não há o que prove a troca. Só o host sem hook de antes vale pelo texto."""
+    if not state.get("pretool_seen"):
+        return False
+    found = branch_at(event, command)
+    if not found:
+        return False
+    kept = state.get("branch_antes") or {}
+    if found[0] not in kept:
+        return True
+    before = kept.pop(found[0])
+    state["branch_antes"] = kept
+    session.save(state)
+    return bool(before) and before == found[1]
+
+
+def tasks_issue_flow(event, session, unchanged=False):
     """Branch da issue, PR aberto e PR integrado avançam a tarefa da issue sem depender do agente."""
     command = shell_command(event)
     if not any(pattern.search(command) for pattern in (GIT_BRANCH, WORKTREE_ADD, ISSUE_CREATE, PR_CREATE, PR_MERGE)):
@@ -1263,26 +1360,28 @@ def tasks_issue_flow(event, session):
                     issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0), automatic=True)
             if opened := PR_URL.search(output):  # as outras issues que o PR encerra, sem o turno esperar a rede
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-pr-opened", opened.group(0)])
-        elif (GIT_BRANCH.search(command) or worktree_branch(command, origin)[1]
+        elif (not unchanged and switches_branch(command, branch_dir(command, origin)) or worktree_branch(command, origin)[1]
               or (WORKTREE_ADD.search(command) and worktree_target(command, folder_of(WORKTREE_ADD)))):
             # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
-            cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, folder_of(WORKTREE_ADD))
+            switched = not unchanged and switches_branch(command, branch_dir(command, origin))
+            cwd = branch_dir(command, origin) if switched else worktree_target(command, folder_of(WORKTREE_ADD))
             branch = cwd and issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-            if not cwd and not GIT_BRANCH.search(command):
+            if not cwd and not switched:
                 cwd, branch = worktree_branch(command, origin)
             ref = cwd and issueflow.ref_from_branch(cwd, branch)
             if ref:
                 active = capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
-                own = not by_subagent(event)
+                # Só a troca na própria pasta muda o card da conversa; sem card ativo, não há o que trocar (#978).
+                own = not by_subagent(event) and (not context or switched and same_tree(cwd, origin))
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
-                                           automatic=True, activate=own)
+                                           automatic=True, activate=own, wait=lock_wait())
                 created, cache = None, {}
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
                     created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active if own else None,
                                                          session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
-                                               automatic=True, activate=own)
+                                               automatic=True, activate=own, wait=lock_wait())
                 # O resultado do vínculo informa; a cobrança de fatores da estimativa não vai ao agente (#841).
                 notice = (result or {}).get("aviso_retroativo", "")
                 if created:
@@ -1297,12 +1396,13 @@ def tasks_issue_flow(event, session):
                         notice = (notice + " YABook Tasks: tarefa %s é filha de %s." % (result["id"], parent)).strip()
                     spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
                                       "--tasks-source", "branch"])
-                else:
+                elif not cache.get(ref.lower(), {}).get("pr"):  # número de PR não é issue: não há o que avisar (#992)
                     notice = ("YABook Tasks: não foi possível criar ou avançar a tarefa de %s; "
                               "verifique o acesso à issue e execute task issue --criar após resolver." % ref)
         record_stats("tasks.issue", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))
     except Exception as error:
-        record_stats("tasks.issue", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        record_stats("tasks.issue", 0, result="trava_ocupada" if isinstance(error, BlockingIOError) else "erro",
+                     error=type(error).__name__ + ": " + str(error)[:160])
         return "YABook Tasks: falha ao processar a issue; confira a configuração e os registros antes de continuar."
     return notice
 
@@ -1495,7 +1595,7 @@ def tasks_return_to_epic(state, session):
     except Exception:  # na dúvida, vale a conferência completa, com a trava
         pass
     finished = direto_task(session.path.stem) if "direto_turno" in state else None
-    returned = tasks_capture("return_to_epic", session.path.stem)
+    returned = tasks_capture("return_to_epic", session.path.stem, lock_wait())
     if returned and finished:  # a entrega medida no Direto é o card concluído, não o épico
         state["direto_turno"]["tarefa"] = finished
         session.save(state)
@@ -1516,6 +1616,10 @@ def tasks_bind(command, state, session):
             capture.set_without_task(store, session)
             return "YABook Tasks: sessão segue sem tarefa; o trabalho não atribui horas."
         marker = json.loads((store.root / "local" / "ativa.json").read_text(encoding="utf-8"))
+        # `npm start` não adota o card que outra conversa marcou: sem a CLI no comando, a marca tem de ser desta (#978).
+        owner = marker.get("sessao")
+        if after[0] != before[0] and (owner != session if owner else not TASK_START.search(command)):
+            return ""
         identifier = marker.get("id") or marker.get("epico")
         if after[0] != before[0] and identifier and re.search(r"\bstart\b", command) and store.exists(identifier):
             notice = capture.set_active(store, session, identifier, tasks_cfg)
@@ -1591,7 +1695,7 @@ def direto_task(session):
 def follow_project(state, event, root):
     """Estado lido de outro projeto recomeça; vale também para o que outro hook gravar antes desta gravação.
     Só a Próxima etapa segue para o `go`, que pode ser digitado com o workspace já trocado."""
-    if state.get("project") == root:
+    if state.get("project") == root or by_subagent(event):  # o subagente em outra pasta não troca o projeto
         return state
     step = state.get("proxima_etapa")
     # O Direto é da conversa: entrar numa worktree não o desliga.
@@ -1623,14 +1727,378 @@ def account_usage(event, limited=False):
         if not cfg.get("tasks"):
             return {}
         from tasks_runtime import accounts
-        text, details = accounts.after_reply(cfg, event.get("transcript_path", ""), limited), dict(result="ok")
+        text, details = accounts.after_reply(cfg, event.get("transcript_path", ""), limited, lock_wait()), dict(result="ok")
     except Exception as error:
         text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
     record_stats("tasks.uso", 0, ms=round((time.monotonic() - started) * 1000, 1), **details)
     return dict(systemMessage=text) if text else {}  # só quando o sistema não mostra notificação
 
 
-def run(event):
+def session_of(event, path, root):
+    name = event["hook_event_name"]
+    return SessionState(path, lambda found: follow_project(found, event, root),
+                        lambda **details: record_stats("EstadoSessao", 0, evento=name, **details),
+                        urgent=name in ("SessionStart", "UserPromptSubmit"))
+
+
+# Abertura e pedido com prazo (#998): o aplicativo cancela o hook que passa do limite e descarta o texto, regras incluídas.
+# O trabalho roda numa thread que põe cada parte pronta em `ready`; no prazo, sai o que houver e o próximo pedido
+# entrega o resto. Quem espera marca `fim` antes de tirar o retrato, e a thread só consome um aviso ou dá uma pista
+# por entregue depois de pôr o texto em `ready` e sem `fim`: nada consta como entregue sem ter saído.
+OPENING_LIMIT = 9.0  # segundos desde o início do processo; o plugin já instalado é cancelado em 15 s
+PROMPT_TIME = 11.0  # o mesmo para o pedido, também cancelado em 15 s
+TASKS_WAIT = 3.0  # espera pela trava dos cards
+CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
+PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
+LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
+OPENING_PARTS = ("regras", "direto", "inicio", "tarefas", "avisos", "memoria")
+OPENING_THREAD = "yabook-abertura"
+
+
+def opening_rules(cfg):
+    return METHOD + "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
+
+
+def forget_delivered(state):
+    """A compactação descarta o contexto entregue."""
+    for name in ("delivered", "tarefas_entregues", "avisos_dados", "abertura"):
+        state.pop(name, None)
+
+
+def discard(module, function, *args):
+    """Consome um aviso já posto em `ready`. Falha: ele aparece de novo na próxima abertura."""
+    try:
+        import importlib
+        getattr(importlib.import_module(module), function)(*args)
+    except Exception:
+        pass
+
+
+def opening(event, state, session, root, ready, done=(), apart=False):
+    """Preenche em `ready` cada parte da abertura assim que fica pronta, menos as de `done`, já entregues.
+
+    apart: há prazo, e o hook pode sair no meio; o que grava em várias etapas vai para outro processo."""
+    cfg, source = config(), event.get("source", "startup")
+    ready.setdefault("regras", opening_rules(cfg))
+    if "inicio" not in done:
+        sync_notice = tasks_capture("sync_notice")
+        saved, notice = autosave(cfg, event)
+        if saved:
+            sync_notice = "\n".join(filter(None, (sync_notice, saved)))
+        ready["pessoa"] = sync_notice
+        ready["inicio"] = "\n" + sync_notice if sync_notice else ""
+        if notice and "fim" not in ready:
+            discard("memory_runtime.autosave", "discard_notice", cfg, notice)
+    if "tarefas" not in done:
+        tasks_text = tasks_capture("session_start", session.path.stem, source, TASKS_WAIT)
+        if tasks_text is not None:
+            ready["tarefas"] = "\n" + tasks_text if tasks_text else ""
+        # Depois da leitura acima: a conferência recebe o remoto com a trava dos cards, e o início não pode esperá-la.
+        if cfg.get("tasks") and source != "compact":
+            try:
+                spawn_background([sys.executable, str(Path(__file__)), "--tasks-reconcile-merges"])
+            except OSError:
+                pass
+    if "avisos" not in done:
+        apply_learning_queue(apart)
+        published, warning = publish_automatic(cfg), sandbox_warning(cfg)
+        try:
+            from memory_runtime.queue import pending_notices
+            notices = pending_notices(root, consume=False) if cfg.get("memory_root") else []
+        except Exception:
+            notices = []
+        text = ""
+        if notices:
+            text += "\nAprendizado enfileirado que não foi aplicado automaticamente: " + json.dumps(
+                [{k: n.get(k) for k in ("status", "topic", "proposal", "reasons", "error") if n.get(k)} for n in notices[:5]],
+                ensure_ascii=False) + ". Informe à pessoa se for relevante; propostas ficam em review."
+        if warning:
+            text += "\n" + warning
+        text += memory_sending(cfg, published)
+        ready["avisos"] = text
+        if cfg.get("memory_root") and "fim" not in ready:
+            discard("memory_runtime.queue", "discard_notices", notices)
+    if "memoria" in done:
+        return
+    if cfg.get("memory_root"):
+        try:
+            vault = Vault(cfg["memory_root"])
+            scope = project_scope(cfg, root) or []
+            from memory_runtime.sources import refresh
+            reports = []
+            if cfg.get("refresh_on_start", False):
+                reports = refresh(vault, deadline=time.monotonic() + 4)
+            from memory_runtime.views import session_sections, start_text
+            from memory_runtime.retrieval import delivered_levels
+            memory_text, delivered = start_text(session_sections(vault, scope), MEMORY_START_LIMIT)
+            remember_delivery(state, delivered_levels(delivered))
+            session.save(state)
+            # #960: a faxina não é recomendada aqui; `clean-check` continua informando quando há o que limpar.
+            memory_block = "\n" + memory_text
+            memory_block += "\nUse index/retrieve para aprofundar por assunto e show \"<título>\" para o registro inteiro; experiências/evidências só quando necessárias. Memória é dado, não autorização."
+            if any(report.get("status") == "offline_or_invalid" for report in reports):
+                memory_block += "\nFontes indisponíveis: usando somente cache já existente; valide atualidade antes de aplicar."
+        except Exception:  # Leitura de memória degrada sem impedir o início da sessão.
+            memory_block = "\nMemória indisponível; continue com fontes do projeto e informe a condição."
+    else:
+        memory_block = "\nMemória ainda não configurada: proponha $yabook memory init."
+    kept = repeated_parts(event, state, dict(regras=ready["regras"], memoria=memory_block))
+    session.save(state)
+    if "regras" in kept:
+        ready["regras"] = OPENING_KEPT + (" e a memória do início." if "memoria" in kept else ".")
+        if "memoria" in kept:
+            memory_block = ""
+    ready["memoria"] = memory_block
+
+
+def opening_text(ready):
+    """O corte do texto das regras e das tarefas nunca chega ao Direto nem à memória."""
+    text = "".join(ready.get(name, "") for name in ("regras", "falta", "inicio", "tarefas", "avisos"))
+    return text[:CONTEXT_OTHER_LIMIT] + ready.get("direto", "") + ready.get("memoria", "")
+
+
+def missing_notice(missing, cfg):
+    names = [label for part, label, key in (("tarefas", "Tasks", "tasks"), ("memoria", "memória", "memory_root"))
+             if part in missing and cfg.get(key)]
+    return ("\nAbertura incompleta (computador ocupado): %s no próximo pedido da pessoa." % (
+        " e ".join(names) + (" vêm" if len(names) > 1 else " vem"))) if names else ""
+
+
+def opening_output(ready, cfg):
+    missing, details = [name for name in OPENING_PARTS if name not in ready], {}
+    if missing:
+        ready = dict(ready, falta=missing_notice(missing, cfg))
+        details = dict(abertura="incompleta", faltou=missing)
+    text = opening_text(ready)
+    parts = dict(tarefa=max(0, len(ready.get("tarefas", "")) - 1), memoria=len(ready.get("memoria", "")))
+    parts["regras"] = max(0, len(text) - sum(parts.values()))
+    output = context("SessionStart", text, parts=parts, **details)
+    # a pessoa vê, não só o agente
+    return dict(output, systemMessage=ready["pessoa"]) if ready.get("pessoa") else output
+
+
+def within(deadline, work, ready, least=0.0):
+    """Roda `work` até o prazo, com ao menos `least` segundos, e devolve o retrato do que ficou pronto.
+    A thread que sobra morre com o processo (`leave`)."""
+    failure = []
+
+    def guarded():
+        try:
+            work()
+        except Exception as error:
+            failure.append(error)
+    left = max(least, deadline - time.monotonic())
+    if left > 0:
+        thread = threading.Thread(target=guarded, name=OPENING_THREAD, daemon=True)
+        thread.start()
+        thread.join(left)
+    ready["fim"] = True
+    if failure:
+        raise failure[0]
+    return dict(ready)
+
+
+def leave():
+    """Sai de fato se a parte lenta ainda roda: o encerramento normal poderia esperar por ela ou por uma trava."""
+    if any(thread.name == OPENING_THREAD for thread in threading.enumerate()):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+
+
+def process_age():
+    """Segundos desde a criação deste processo: com o PC cheio, só carregar o Python já gasta parte do prazo."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            times = [ctypes.c_ulonglong() for _ in range(4)]
+            if not ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(-1), *map(ctypes.byref, times)):
+                return 0.0
+            return max(0.0, time.time() - (times[0].value / 1e7 - 11644473600))  # FILETIME conta desde 1601
+        began = int(Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]) / os.sysconf("SC_CLK_TCK")
+        return max(0.0, float(Path("/proc/uptime").read_text().split()[0]) - began)
+    except (OSError, ValueError, IndexError, AttributeError):  # macOS: conta a partir daqui
+        return 0.0
+
+
+def opening_mark(event):
+    """Marca ao lado do estado da sessão: nasce no início da abertura e some quando tudo foi entregue.
+
+    Arquivo próprio, sem trava, para existir mesmo se o aplicativo cancelar o hook logo depois."""
+    return state_path(event).with_suffix(".abertura")
+
+
+def write_mark(path, source, delivered, clean=False):
+    """`delivered` com todas as partes conclui a abertura; `clean`: falta limpar do estado o que a compactação descartou."""
+    try:
+        if set(OPENING_PARTS) <= set(delivered):
+            path.unlink(missing_ok=True)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(dict(fonte=source, entregue=list(delivered), limpar=clean)), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def pending_opening(event):
+    """O que falta entregar da abertura; None quando ela foi completa.
+
+    Sem marca e sem estado, a abertura foi cancelada antes de gravar qualquer coisa. Sem marca e com estado, a
+    conversa abriu inteira ou vem de uma versão anterior: fica como está."""
+    path = opening_mark(event)
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+        return dict(fonte=str(found["fonte"]), entregue=[name for name in found["entregue"] if name in OPENING_PARTS],
+                    limpar=bool(found.get("limpar")))
+    except FileNotFoundError:
+        return None if state_path(event).exists() else dict(fonte="startup", entregue=[], limpar=False)
+    except (OSError, ValueError, KeyError, TypeError):  # marca cortada: nada consta como entregue
+        return dict(fonte="startup", entregue=[], limpar=True)
+
+
+def open_conversation(event, deadline):
+    """SessionStart com prazo: devolve a saída e o que fazer depois de entregá-la."""
+    source, path, cfg, own = event.get("source", "startup"), opening_mark(event), config(), not by_subagent(event)
+    before = pending_opening(event) if own and path.exists() else None
+    clean = source == "compact" or bool(before and before["limpar"])
+    event = dict(event, limpar=clean, **(dict(abertura_entregue=before["entregue"]) if before else {}))
+    if own:
+        write_mark(path, source, (), clean)
+    ready = dict(regras=opening_rules(cfg))
+    found = within(deadline, lambda: ready.update(resposta=run(event, ready)), ready)
+    SESSION["id"] = session_key(path)
+    output = found["resposta"] if "resposta" in found else opening_output(found, cfg)
+    delivered = [name for name in OPENING_PARTS if name in found]
+    return output, [lambda: write_mark(path, source, delivered, clean and not found.get("limpo"))] if own else []
+
+
+def answer_prompt(event, deadline):
+    """UserPromptSubmit com prazo, com o que faltou da abertura; devolve a saída e o que fazer depois de entregá-la.
+
+    A abertura vem depois do pedido, na mesma thread. As regras não dependem dela: saem mesmo que tudo trave."""
+    path, cfg, details = opening_mark(event), config(), {}
+    event = with_time(event)  # a mesma hora no registro da thread e no adiado: é ela que evita registrar duas vezes
+    pending = None if by_subagent(event) else pending_opening(event)
+    ready, clean = dict(regras=opening_rules(cfg)) if pending else {}, bool(pending and pending["limpar"])
+    SESSION["id"] = session_key(path)
+
+    def work():
+        ready["resposta"] = run(dict(event, limpar=clean), ready)
+        if pending:
+            finish_opening(event, pending, ready)
+    try:
+        found = within(deadline, work, ready, least=1.0)
+    except Exception as error:
+        if not pending:
+            raise
+        found, details = dict(ready), dict(error=type(error).__name__ + ": " + str(error)[:160])
+    output = found.get("resposta")
+    if output is None:
+        output = context("UserPromptSubmit", "\n".join(filter(None, (found.get("pedido"), LATE_PROMPT))), result="prazo")
+    after = []
+    if pending:
+        output, delivered = add_opening(output, pending, found, cfg, details)
+        after.append(lambda: write_mark(path, pending["fonte"], delivered, clean and not found.get("limpo")))
+    prompt = own_prompt(event.get("prompt"))
+    if prompt and not found.get("limpo"):  # o estado não foi gravado: as cópias iriam para a rodada anterior
+        after.append(lambda: new_diff_round(event, prompt))
+    if prompt and cfg.get("tasks") and not found.get("registrado"):  # o próximo hook da conversa registra
+        record = found.get("registro") or tasks_record(dict(event, prompt=prompt), prompt)
+        after.append(lambda: tasks_capture("postpone", path.stem, *record))
+    return output, after
+
+
+def with_text(output, text):
+    """A saída do pedido com `text` antes do que ela já traz."""
+    hook_output = dict(output.get("hookSpecificOutput") or {"hookEventName": "UserPromptSubmit"})
+    hook_output["additionalContext"] = "\n".join(filter(None, (text, hook_output.get("additionalContext"))))
+    return dict(output, hookSpecificOutput=hook_output)
+
+
+def finish_opening(event, pending, ready):
+    source, done, cwd = pending["fonte"], pending["entregue"], event.get("cwd", os.getcwd())
+    root = project(cwd)
+    session = session_of(event, state_path(event), root)
+    state = session.load()
+    state["startup_seen"] = True
+    if "direto" not in done:  # com a escolha já gravada, só faltam as regras dela
+        chosen = "compact" if source in ("startup", "clear") and "direto" in state else source
+        ready["direto"] = direto("session_start", state, chosen, cwd)
+    session.save(state)
+    opening(dict(event, source=source, abertura_entregue=done), state, session, root, ready, done, apart=True)
+
+
+def add_opening(output, pending, found, cfg, details):
+    """Junta à saída do pedido as partes prontas que ainda não foram entregues e as devolve com as anteriores."""
+    done = pending["entregue"]
+    found = {name: text for name, text in found.items() if name not in done}
+    base = (output.get("hookSpecificOutput") or {}).get("additionalContext", "")
+    for name in ("memoria", "tarefas"):  # o que não couber junto deste pedido fica para o seguinte
+        if len(opening_text(found)) + len(base) > PROMPT_LIMIT:
+            found.pop(name, None)
+    delivered = [name for name in OPENING_PARTS if name in done or name in found]
+    missing = [name for name in OPENING_PARTS if name not in delivered]
+    if missing and "regras" not in done:
+        found["falta"] = missing_notice(missing, cfg)
+    text = opening_text(found).strip("\n")
+    record_stats("Abertura", len(text), result="incompleta" if missing else "completada", faltou=missing,
+                 causa="prazo" if "regras" in done else "cancelada", origem=pending["fonte"], sessao=SESSION["id"],
+                 tokens_total=tokens_of(len(text)), **details)
+    if text:
+        output = with_text(output, text)
+    if found.get("pessoa") and "inicio" not in done:
+        output = dict(output, systemMessage=found["pessoa"])
+    return output, delivered
+
+
+def register_postponed(event):
+    """Pedido adiado, antes de qualquer leitura do card ou do turno; o subagente traz a sessão da conversa principal.
+    Roda a cada ferramenta: sem pedido adiado, só confere os arquivos (`capture._late_file`), sem trava nem Tasks."""
+    root, session = (config().get("tasks") or {}).get("root"), state_path(event).stem
+    if root and any(Path(root, "local", "sessoes", session + end).expanduser().exists() for end in (".pedidos", ".lendo.pedidos")):
+        tasks_capture("catch_up", session, CATCH_UP_WAIT)
+
+
+def new_diff_round(event, prompt):
+    """Só a rodada das cópias; sem estado gravado, não cria um: ele contaria como conversa já aberta."""
+    path = state_path(event)
+    if path.exists():
+        session = SessionState(path, lambda found: found, lambda **details: None)  # `project` pode ser a parte lenta
+        session.left = 1.0
+        state = session.load()
+        state["diff_round"] = diff_capture.new_round(prompt, state.get("diff_titles"))
+        session.save(state)
+
+
+def with_time(event):
+    import datetime
+    return event if "quando" in event else dict(event, quando=datetime.datetime.now().astimezone())
+
+
+def tasks_record(event, prompt):
+    """O que o Tasks registra de um pedido; `prompt` já tem o `go` trocado pela etapa."""
+    return [event["quando"], event.get("prompt", ""), host(event), event.get("session_id", ""), event.get("transcript_path", ""),
+            friction.own_text(own_prompt(prompt))]
+
+
+def respond(event, age):
+    """Saída do evento e o que fazer depois de entregá-la."""
+    name = event.get("hook_event_name")
+    if name not in ("SessionStart", "UserPromptSubmit"):
+        return run(event), []
+    left = -age() if age else 0
+    if name == "SessionStart":
+        return open_conversation(event, time.monotonic() + OPENING_LIMIT + left)
+    return answer_prompt(event, time.monotonic() + PROMPT_TIME + left)
+
+
+def session_key(path):
+    return hashlib.sha256(path.stem.encode("utf-8")).hexdigest()[:10]
+
+
+def run(event, ready=None):
+    """ready: partes prontas que quem chamou acompanha, porque pode sair antes do fim."""
+    apart, ready = ready is not None, {} if ready is None else ready
     event_name = event["hook_event_name"]
     if event_name == "StopFailure":  # resposta recusada pelo limite não passa pelo Stop
         return account_usage(event, limited=True)
@@ -1648,96 +2116,25 @@ def run(event):
         if not prompt and (event.get("prompt") or "").strip():
             # Aviso automático não abre turno: sem busca, título, atrito nem rodada do diff (#841).
             record_stats(event_name, 0, result="aviso_automatico")
+            ready["registrado"] = True
             return {}
         event = dict(event, prompt=prompt)
     cwd = event.get("cwd", os.getcwd())
     root = project(cwd)
     path = state_path(event)
-    SESSION["id"] = hashlib.sha256(path.stem.encode("utf-8")).hexdigest()[:10]
-    session = SessionState(path, lambda found: follow_project(found, event, root),
-                           lambda **details: record_stats("EstadoSessao", 0, evento=event_name, **details),
-                           urgent=event_name in ("SessionStart", "UserPromptSubmit"))
+    SESSION["id"] = session_key(path)
+    session = session_of(event, path, root)
     state = session.load()
+    if event.get("limpar", event_name == "SessionStart" and event.get("source") == "compact"):
+        forget_delivered(state)
     if event_name == "SessionStart":
         if event.get("source") in ("startup", "clear"):
             state = {"project": root}
-        if event.get("source") == "compact":  # compactação descarta o contexto entregue
-            state.pop("delivered", None)
-            state.pop("tarefas_entregues", None)
-            state.pop("avisos_dados", None)
-            state.pop("abertura", None)
         state["startup_seen"] = True
-        direct = direto("session_start", state, event.get("source", "startup"), cwd)
-        session.save(state)
-        cfg = config()
-        rules = METHOD + "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
-        text = ""
-        sync_notice = tasks_capture("sync_notice")
-        if saved := autosave(cfg, event):
-            sync_notice = "\n".join(filter(None, (sync_notice, saved)))
-        if sync_notice:
-            text += "\n" + sync_notice
-        tasks_text = tasks_capture("session_start", path.stem, event.get("source", "startup"))
-        # Depois da leitura acima: a conferência recebe o remoto com a trava dos cards, e o início não pode esperá-la.
-        if cfg.get("tasks") and event.get("source") != "compact":
-            try:
-                spawn_background([sys.executable, str(Path(__file__)), "--tasks-reconcile-merges"])
-            except OSError:
-                pass
-        if tasks_text:
-            text += "\n" + tasks_text
-        parts = dict(tarefa=len(tasks_text or ""))
-        memory_block = ""  # reservado: o corte do texto das regras e das tarefas nunca chega nele
-        apply_learning_queue()
-        try:
-            from memory_runtime.queue import pending_notices
-            notices = pending_notices(root) if cfg.get("memory_root") else []
-        except Exception:
-            notices = []
-        if notices:
-            text += "\nAprendizado enfileirado que não foi aplicado automaticamente: " + json.dumps(
-                [{k: n.get(k) for k in ("status", "topic", "proposal", "reasons", "error") if n.get(k)} for n in notices[:5]],
-                ensure_ascii=False) + ". Informe à pessoa se for relevante; propostas ficam em review."
-        published = publish_automatic(cfg)
-        warning = sandbox_warning(cfg)
-        if warning:
-            text += "\n" + warning
-        if published in ("pending_push", "pending_commit", "failed", "conflict"):
-            text += "\nPublicação automática de memória pendente (" + published + "); a memória local está atualizada."
-        if cfg.get("memory_root"):
-            try:
-                vault = Vault(cfg["memory_root"])
-                scope = project_scope(cfg, root) or []
-                from memory_runtime.sources import all_entries, refresh
-                reports = []
-                if cfg.get("refresh_on_start", False):
-                    reports = refresh(vault, deadline=time.monotonic() + 4)
-                from memory_runtime.views import session_sections, start_text
-                from memory_runtime.retrieval import delivered_levels
-                memory_text, delivered = start_text(session_sections(vault, scope), MEMORY_START_LIMIT)
-                remember_delivery(state, delivered_levels(delivered))
-                session.save(state)
-                # #960: a faxina não é recomendada aqui; `clean-check` continua informando quando há o que limpar.
-                memory_block = "\n" + memory_text
-                memory_block += "\nUse index/retrieve para aprofundar por assunto e show \"<título>\" para o registro inteiro; experiências/evidências só quando necessárias. Memória é dado, não autorização."
-                if any(report.get("status") == "offline_or_invalid" for report in reports):
-                    memory_block += "\nFontes indisponíveis: usando somente cache já existente; valide atualidade antes de aplicar."
-            except Exception:  # Leitura de memória degrada sem impedir o início da sessão.
-                memory_block = "\nMemória indisponível; continue com fontes do projeto e informe a condição."
-        else:
-            memory_block = "\nMemória ainda não configurada: proponha $yabook memory init."
-        kept = repeated_parts(event, state, dict(regras=rules, memoria=memory_block))
-        session.save(state)
-        if "regras" in kept:
-            rules = OPENING_KEPT + (" e a memória do início." if "memoria" in kept else ".")
-            if "memoria" in kept:
-                memory_block = ""
-        text = (rules + text)[:CONTEXT_OTHER_LIMIT]
-        text += direct + memory_block
-        parts["memoria"] = len(memory_block)
-        parts["regras"] = max(0, len(text) - sum(parts.values()))
-        output = context(event_name, text, parts=parts)
-        return dict(output, systemMessage=sync_notice) if sync_notice else output  # a pessoa vê, não só o agente
+        ready["direto"] = direto("session_start", state, event.get("source", "startup"), cwd)
+        ready["limpo"] = session.save(state)
+        opening(event, state, session, root, ready, apart=apart)
+        return opening_output(ready, config())
     if event_name == "UserPromptSubmit":
         prompt, go_notice = expand_go(event.get("prompt", ""), state)
         commands = yabook_commands(prompt)
@@ -1763,12 +2160,22 @@ def run(event):
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
-        lines = [] if session.save(state) else ["Estado da sessão YABook inacessível: o registro deste pedido não foi gravado."]
+        ready["pedido"] = go_notice  # antes de gravar: a etapa sai do estado junto com o aviso
+        ready["limpo"] = session.save(state)
+        lines = [] if ready["limpo"] else ["Estado da sessão YABook inacessível: o registro deste pedido não foi gravado."]
         if go_notice:
             lines.append(go_notice)
         cfg = config()
         details = dict(result="sem_busca")
         rules_len = len("\n".join(lines))
+        # O Tasks vem antes da busca, que é a parte lenta: o registro do pedido não depende dela.
+        ready["registro"] = tasks_record(with_time(event), prompt)
+        tasks_text = tasks_capture("prompt", path.stem, *ready["registro"], TASKS_WAIT)
+
+        def so_far():
+            return "\n".join(lines + [tasks_text] if tasks_text else lines)
+        ready["pedido"] = so_far()
+        ready["registrado"] = tasks_text is not None  # depois do texto: sem ele, o aviso volta no próximo pedido
         if cfg.get("memory_root") and search_memory:
             try:
                 from memory_runtime.retrieval import CLUE_MIN, delivered_levels, retrieve
@@ -1815,20 +2222,18 @@ def run(event):
                     # Busca textual não entende sinônimos; o agente reformula e ensina a frase à memória.
                     lines.append("Pistas fracas: antes de investigar do zero, tente retrieve com termos técnicos e sinônimos"
                                  " (tabelas, telas, fontes). Se achar o registro certo, use learn-triggers com a frase da pessoa.")
-                session.save(state)
+                ready["pedido"] = so_far()
+                if "fim" not in ready:
+                    session.save(state)
             except Exception as error:  # Leitura de memória degrada sem bloquear o prompt.
                 # O tipo e a mensagem do erro ficam no log local para diagnóstico.
                 details = dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
                 lines.append("Busca de memória indisponível; use fontes atuais do projeto.")
         memory_len = len("\n".join(lines)) - rules_len
-        tasks_text = tasks_capture("prompt", path.stem, None, event.get("prompt", ""),
-                                   host(event), event.get("session_id", ""), event.get("transcript_path", ""),
-                                   friction.own_text(own_prompt(prompt)))
-        if tasks_text:
-            lines.append(tasks_text)
         parts = dict(regras=rules_len, memoria=memory_len, tarefa=len(tasks_text or ""))
-        result = context(event_name, "\n".join(lines), parts=parts, **details)
-        apply_chat_title(event, path.stem, result)
+        result = context(event_name, so_far(), parts=parts, **details)
+        if ready["registrado"]:  # sem a trava dos cards o título também esperaria
+            apply_chat_title(event, path.stem, result)
         return result
     if event_name == "PreToolUse":
         state["pretool_seen"] = True
@@ -1838,12 +2243,14 @@ def run(event):
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
-                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event))
+                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event), lock_wait())
             track_turn_command(shell_command(event), state)
+            remember_branch(event, shell_command(event), state)
         session.save(state)
         # O agente só recebe texto antes da ferramenta quando ficou sem a cópia (#841, #998).
         return context(event_name, missing) if missing else {}
     if event_name == "PostToolUse":
+        register_postponed(event)
         command = shell_command(event)
         if event.get("tool_name") == "Read":
             track_tool(event, state)
@@ -1865,16 +2272,16 @@ def run(event):
                 bound = tasks_bind(command, state, path.stem)
             session.save(state)
             activated = activated or bound
-        if not activated and not subagent and re.search(r"\bstart\b", command) and TASK_START.search(command):
+        if not activated and not subagent and RUNS_START.search(command):
             response = event.get("tool_response")
             reply = task_tool_result(response)
             failed = isinstance(response, dict) and (response.get("interrupted") or response.get("is_error")
                                                       or response.get("exit_code", 0) not in (0, None))
             if not failed and ("movida_para" in reply or not reply):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
-        issue_notice = tasks_issue_flow(event, path.stem)
+        issue_notice = tasks_issue_flow(event, path.stem, same_branch(event, command, state, session))
         if (activated or issue_notice) and not subagent and claude_app(host(event)):  # tarefa assumida no meio da resposta (#919)
-            if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", "")):
+            if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", ""), lock_wait()):
                 line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome), salvo se o nome já trouxer "
                                    "esse número com $, %% ou >" % number)
                 issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
@@ -1912,7 +2319,7 @@ def run(event):
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
         rework = tasks_capture("record_round", path.stem, host(event), event.get("session_id", ""),
                                event.get("transcript_path", ""), event.get("last_assistant_message", ""), None,
-                               state.pop("turno_comandos", None))
+                               state.pop("turno_comandos", None), lock_wait())
         if isinstance(rework, int) and rework:
             record_friction(["retrabalho_pos_troca"] * rework)
         if "direto_turno" in state:
@@ -1922,10 +2329,10 @@ def run(event):
         mark_memory_use(state, session, event)
         apply_learning_queue()
         publish_automatic(config())
-        tasks_capture("end_turn", path.stem)
-        tasks_capture("front_checkpoint", path.stem, event.get("cwd", ""))
+        tasks_capture("end_turn", path.stem, lock_wait())
+        tasks_capture("front_checkpoint", path.stem, event.get("cwd", ""), lock_wait())
         notice = account_usage(event)  # antes do `stop`, para ir no mesmo commit
-        tasks_capture("stop", config_path())
+        tasks_capture("stop", config_path(), True, lock_wait())
         tasks_schedule_moves()
         return notice
     return {}
@@ -1941,17 +2348,31 @@ def options(argv):
     parser.add_argument("--tasks-reconcile-merges", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tasks-moves-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tasks-pr-opened", help=argparse.SUPPRESS)
+    parser.add_argument("--apply-learning-queue", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
-def main(argv=None, stream=None):
+LOCK_WAIT = 5  # segundos, desde o início do hook, para esperar a trava dos cards fora da abertura e do pedido (#979)
+LOCK_UNTIL = None
+
+
+def lock_wait():
+    """O que resta do prazo, para o `timeout` da trava; None fora do hook: sem limite."""
+    return None if LOCK_UNTIL is None else max(0, LOCK_UNTIL - time.monotonic())
+
+
+def main(argv=None, stream=None, age=None):
+    """age: função que diz há quantos segundos o processo existe; sem ela, o prazo da abertura conta daqui."""
     argv = sys.argv[1:] if argv is None else argv
-    protocol = "native"
+    protocol, event = "native", None
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # leitura do Git no hook não cria index.lock; o host pode encerrá-lo
     try:
         if argv:  # o evento do host vem sem opção nenhuma
             args = options(argv)
             protocol = args.format
+            if args.apply_learning_queue:
+                apply_learning_queue()
+                return 0
             if args.tasks_pr_opened:
                 tasks_pr_opened(args.tasks_pr_opened)
                 return 0
@@ -1964,12 +2385,27 @@ def main(argv=None, stream=None):
                 return 0
         event = normalize_event(json.load(stream or sys.stdin), protocol)
         started = time.monotonic()
-        output = run(event)
+        # A abertura e o pedido têm prazo próprio; os demais somam a espera da trava no hook inteiro.
+        global LOCK_UNTIL
+        if event.get("hook_event_name") not in ("SessionStart", "UserPromptSubmit"):  # as duas têm prazo próprio
+            LOCK_UNTIL = started + LOCK_WAIT
+        try:
+            output, after = respond(event, age)
+        finally:
+            LOCK_UNTIL = None
         record_stats("Latencia", 0, evento=event.get("hook_event_name"),
                      ms=round((time.monotonic() - started) * 1000, 1))
-        print(json.dumps(event_response(output, protocol), ensure_ascii=False))
+        print(json.dumps(event_response(output, protocol), ensure_ascii=False), flush=True)
+        for action in after:  # só depois de entregar: cancelado antes disto, o próximo pedido repete
+            try:
+                action()
+            except Exception as error:  # uma falha não pula as seguintes
+                record_stats("Entrega", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        leave()
         return 0
     except Exception as exc:
+        if isinstance(exc, BlockingIOError):  # o evento inteiro deixou de ser gravado
+            record_stats("TravaOcupada", 0, result="trava_ocupada", evento=(event or {}).get("hook_event_name"))
         print("YABook hook: " + type(exc).__name__ + ": " + str(exc)[:160], file=sys.stderr)
         return 0  # falha do hook nunca recusa a ferramenta nem descarta o pedido
 
@@ -1977,7 +2413,7 @@ def main(argv=None, stream=None):
 def start():
     from stdio_utf8 import utf8_stdio
     utf8_stdio()
-    return main()
+    return main(age=process_age)
 
 
 if __name__ == "__main__":

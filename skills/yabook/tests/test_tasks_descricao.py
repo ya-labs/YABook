@@ -94,7 +94,7 @@ class DescriptionTest(unittest.TestCase):
         error = json.loads(out.getvalue())["error"]
         self.assertIn("## Resumo rápido", error)
         self.assertIn("## Informações para IA", error)
-        self.assertIn("add --help", error)
+        self.assertIn("Modelo para completar", error)
         self.assertEqual(self.store.list(), [])
 
     def test_contract_requires_populated_fields_and_real_headings(self):

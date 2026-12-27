@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .core import digest
+from .core import digest, same_path
 
 POSIX = hasattr(os, "getuid")
 
@@ -64,7 +64,7 @@ def _blocked(vault):
     from .gitstore import clean, pending_automatic
     with vault.lock():  # sob a trava, uma transação aberta é mesmo interrompida, e não de outro processo
         if (vault.local / "transaction.json").exists():
-            return "Transação interrompida na base de memória; execute recover"
+            return "Transação interrompida na base de memória; rode `recover`"
         try:
             clean(vault, (pending_automatic(vault) or {}).get("paths", ()))
         except ValueError as error:
@@ -87,10 +87,11 @@ def _tries(path):
 
 def _waits(vault, error):
     """A falha é do momento, e não do lote: outro processo gravava, enviava ou segurava um arquivo."""
-    from .gitstore import pending_automatic
+    from .gitstore import pending_automatic, waiting_push
     if isinstance(error, OSError) or str(error).startswith("Base mudou"):
         return True
-    return bool((vault.local / "publication.json").exists() and not pending_automatic(vault) or _blocked(vault))
+    return bool((vault.local / "publication.json").exists() and not pending_automatic(vault)
+                and not waiting_push(vault) or _blocked(vault))
 
 
 def _log(directory, outcome):
@@ -102,19 +103,31 @@ def apply_queue(config_path):
     """Aplica lotes enfileirados para a base configurada; resultado fica em results.jsonl.
 
     Roda no hook: grava sem commit nem push; o envio fica com o processo de publicação."""
-    from .core import Vault, read_json
-    from .gitstore import pending_automatic
-    from .learning import learn
+    from .core import BUSY, Vault, read_json
+    from .gitstore import pending_automatic, waiting_push
     directory = queue_dir()
     if not directory.is_dir():
         return []
     _private(directory)
+    if not any(directory.glob("*.json")):
+        return []
     config_path = Path(config_path).expanduser().resolve()
     root = Path(read_json(config_path)["memory_root"]).expanduser().resolve()
     results = []
     vault = Vault(root)
-    if (vault.local / "publication.json").exists() and not pending_automatic(vault):
-        return results  # envio já commitado em andamento: os lotes esperam na fila, sem falhar
+    if (vault.local / "publication.json").exists() and not pending_automatic(vault) and not waiting_push(vault):
+        return results  # publicação manual sem commit: os lotes esperam na fila, sem falhar
+    try:
+        with vault.writing(timeout=5):
+            return _apply_waiting(vault, directory, config_path, root, results)
+    except ValueError as error:
+        if str(error) != BUSY:
+            raise
+        return results  # outra gravação em andamento: os lotes esperam a próxima vez
+
+
+def _apply_waiting(vault, directory, config_path, root, results):
+    from .learning import learn
     with _locked(directory):
         waiting = sorted(directory.glob("*.json"))
         reason = _blocked(vault) if waiting else None
@@ -157,7 +170,30 @@ def apply_queue(config_path):
     return results
 
 
-def pending_notices(workspace=None):
+def _keep(log, entries):
+    if not entries:
+        log.unlink(missing_ok=True)
+        return
+    temporary = log.with_suffix(".tmp")  # troca única: o hook pode sair no meio
+    temporary.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+    os.replace(temporary, log)
+
+
+def _relevant(log):
+    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [e for e in entries if e.get("status") in ("failed", "pending_review", "similar_found")]
+
+
+def discard_notices(shown):
+    """Tira os avisos que `pending_notices(consume=False)` devolveu e que já foram entregues."""
+    log = queue_dir() / "results.jsonl"
+    if log.is_file():
+        with _locked(queue_dir()):
+            if log.is_file():
+                _keep(log, [e for e in _relevant(log) if e not in shown])
+
+
+def pending_notices(workspace=None, consume=True):
     """Falhas/revisões do projeto atual desde o último aviso; avisos de outros projetos ficam."""
     log = queue_dir() / "results.jsonl"
     if not log.is_file():
@@ -166,12 +202,10 @@ def pending_notices(workspace=None):
     with _locked(queue_dir()):
         if not log.is_file():
             return []  # outra sessão leu os avisos enquanto esta esperava
-        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
-        relevant = [e for e in entries if e.get("status") in ("failed", "pending_review", "similar_found")]
-        mine = [e for e in relevant if workspace is None or e.get("workspace") in (None, str(workspace))]
-        rest = [e for e in relevant if e not in mine]
-        if rest:
-            log.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rest), encoding="utf-8")
-        else:
-            log.unlink(missing_ok=True)
+        relevant = _relevant(log)
+        # A mesma pasta chega com `/` do Git e com `\` do sistema.
+        here = same_path(workspace) if workspace is not None else None
+        mine = [e for e in relevant if here is None or e.get("workspace") is None or same_path(e["workspace"]) == here]
+        if consume:
+            _keep(log, [e for e in relevant if e not in mine])
     return mine

@@ -6,8 +6,6 @@ desliga o aviso e mantém o número.
 """
 import time
 
-from . import accounts, decisions, waiting
-
 SECONDS = 30
 
 
@@ -18,6 +16,7 @@ class Watch:
 
     def tick(self):
         """Uma volta: devolve os itens avisados agora. A decisão espera uma volta para que as que chegam juntas virem um aviso só."""
+        from . import accounts, decisions, waiting  # só na volta: o quadro abre sem carregar o que lê os chats e o Git
         items = [item for item in decisions.overview(self.store, self.cfg)["decisoes"] if item["origem"] != "fila"]
         self.mark = " ".join(sorted(item["chave"] + (item["marca"] or "") + str(item["chat"] and item["chat"]["conversa"]) for item in items))
         with self.store.lock():
@@ -49,11 +48,11 @@ class Watch:
 
     def run(self, server):
         while not getattr(server, "stopping", False):
+            for _ in range(SECONDS):  # a primeira volta também espera
+                if getattr(server, "stopping", False):
+                    return
+                time.sleep(1)
             try:
                 self.tick()
             except Exception:  # o quadro segue mesmo se uma leitura falhar; a próxima volta tenta de novo
                 pass
-            for _ in range(SECONDS):
-                if getattr(server, "stopping", False):
-                    return
-                time.sleep(1)

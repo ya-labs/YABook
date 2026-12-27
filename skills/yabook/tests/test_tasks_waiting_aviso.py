@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "scripts"), str(Path(__file__).resolve().parent)]
 
-from tasks_runtime import agents, decision_alert, fronts, waiting  # noqa: E402
+from tasks_runtime import accounts, agents, decision_alert, fronts, waiting  # noqa: E402
 import test_tasks_decisions as base  # noqa: E402
 import test_tasks_waiting_hook as hooked  # noqa: E402
 
@@ -32,7 +32,7 @@ class AlertTest(unittest.TestCase):
         fronts.include(self.store, "+Loja", task)
         notices = []
         watch = decision_alert.Watch(self.store, self.cfg, "http://127.0.0.1/")
-        with patch.object(decision_alert.accounts, "notify", lambda *args: notices.append(args)):
+        with patch.object(accounts, "notify", lambda *args: notices.append(args)):
             watch.tick()
             record()
             for _ in range(3):

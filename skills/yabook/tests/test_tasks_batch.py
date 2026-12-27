@@ -239,7 +239,7 @@ class CaptureCliTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("itens[1].descricao", result["error"])
                 self.assertIn("## Resumo rápido", result["error"])
-                self.assertIn("capture --help", result["error"])
+                self.assertIn("Modelo para completar", result["error"])
                 self.assertEqual(TaskStore(self.root).list(), [])
                 self.assertEqual(events.read_all(self.root), [])
 

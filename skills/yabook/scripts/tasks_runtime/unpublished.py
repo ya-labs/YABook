@@ -23,6 +23,7 @@ _last = {}  # {pastas: (horário, resultado)}
 _done = set()  # {(repositório, ponta)} já entregues: só voltam com commit novo
 _verdicts = {}  # {(repositório, principal, ponta): integrada?}; só muda quando uma das duas muda
 _reading = set()  # pastas com a primeira leitura em andamento
+_locks = {}  # {pastas: trava}; o aviso e a tela dividem a mesma leitura
 _latest = {}  # {(repositório, principal, ponta): último resultado conhecido}, para quando o Git falha
 _prints = {}  # {(repositório, commit): impressão da diferença dele, ou None}; um commit não muda
 
@@ -87,10 +88,17 @@ def _main(common):
 
 
 def _patch_ids(common, diff):
-    """{commit: impressão do conteúdo} de uma saída de `git log -p` ou de um diff (`git patch-id`)."""
+    """{commit: impressão do conteúdo} de uma saída de `git log -p` ou de um diff (`git patch-id`).
+
+    `--verbatim` não ignora espaço em branco. No Git sem ele (antes do 2.39) não há impressão: a branch continua à mostra."""
     if not diff.strip():
         return {}
-    return {line.split()[1]: line.split()[0] for line in _must(common, "patch-id", "--stable", feed=diff).splitlines()}
+    code, output = _run(common, "patch-id", "--verbatim", feed=diff)
+    if code == 129:
+        return {}
+    if code != 0:
+        raise GitFailure("patch-id")
+    return {line.split()[1]: line.split()[0] for line in output.splitlines()}
 
 
 def _same_merge(common, main, tip):
@@ -140,8 +148,10 @@ def _integrated(common, main, head, tip):
     return _verdicts[key]
 
 
-def branches(common, now=None):
-    """[{nomes, assunto, em}] do repositório, uma entrada por commit final."""
+def branches(common, now=None, skip=None):
+    """[{nomes, assunto, em}] do repositório, uma entrada por commit final.
+
+    `skip` descarta o que não interessa antes da comparação: uma branch descartada não esconde a que está contida nela."""
     now = now or time.time()
     main = _main(common)
     if not main:
@@ -165,6 +175,8 @@ def branches(common, now=None):
             continue
         if tip in covered and all(tip != other["ponta"] for other in shown):
             continue
+        if skip and skip(dict(nomes=[other["nome"] for other in heads if other["ponta"] == tip], em=head["em"])):
+            continue
         if head["pasta"] and _git(head["pasta"], "status", "--porcelain") != "":
             continue
         verdicts = []
@@ -184,7 +196,7 @@ def branches(common, now=None):
     return list(found.values())
 
 
-def overview(folders, wait=True, memory=None):
+def overview(folders, wait=True, memory=None, skip=None):
     """[{repositorio, nomes, assunto, em}] das pastas dadas; guarda por dois minutos, porque a tela consulta muito.
 
     Com `wait=False`, a primeira leitura também vai para segundo plano e a resposta é None até ela terminar."""
@@ -194,19 +206,23 @@ def overview(folders, wait=True, memory=None):
         return known[1]
     if known:  # a tela não espera o Git: fica o resultado anterior enquanto o novo é lido
         _last[key] = time.monotonic(), known[1]
-        threading.Thread(target=_read, args=(key, memory), daemon=True).start()
+        threading.Thread(target=_read, args=(key, memory, skip), daemon=True).start()
         return known[1]
+    lock = _locks.setdefault(key, threading.Lock())
     if wait:
-        return _read(key, memory)
-    if key not in _reading:
+        with lock:  # quem chegou durante uma leitura usa o resultado dela
+            return _last[key][1] if key in _last else _read(key, memory, skip)
+    if key not in _reading and not lock.locked():
         _reading.add(key)
-        threading.Thread(target=_first, args=(key, memory), daemon=True).start()
+        threading.Thread(target=_first, args=(key, memory, skip), daemon=True).start()
     return None
 
 
-def _first(key, memory=None):
+def _first(key, memory=None, skip=None):
     try:
-        _read(key, memory)
+        with _locks.setdefault(key, threading.Lock()):
+            if key not in _last:
+                _read(key, memory, skip)
     finally:
         _reading.discard(key)  # se falhou, a próxima consulta tenta de novo
 
@@ -215,19 +231,20 @@ def _remember(memory, save=False):
     """As entregas já reconhecidas ficam num arquivo deste PC, para não voltarem depois de reabrir o programa."""
     if not memory:
         return
-    try:
-        stored = {tuple(pair) for pair in json.loads(Path(memory).read_text(encoding="utf-8"))}
-    except (OSError, ValueError, TypeError):
+    try:  # a versão 1, uma lista, reconhecia como entregue a branch que só diferia em espaços
+        data = json.loads(Path(memory).read_text(encoding="utf-8"))
+        stored = {tuple(pair) for pair in data["entregues"]} if data["versao"] == 2 else set()
+    except (OSError, ValueError, TypeError, KeyError):
         stored = set()
     if save and _done - stored:
         try:
-            atomic_write(Path(memory), json.dumps(sorted(_done | stored)))
+            atomic_write(Path(memory), json.dumps(dict(versao=2, entregues=sorted(_done | stored))))
         except OSError:
             pass
     _done.update(stored)
 
 
-def _read(key, memory=None):
+def _read(key, memory=None, skip=None):
     _remember(memory)
     commons = sorted({common for common in map(_common, key) if common})
     found = []
@@ -235,7 +252,7 @@ def _read(key, memory=None):
         folder = Path(common).parent.name
         remote = (_git(common, "remote", "get-url", "origin") or "").strip().rstrip("/").removesuffix(".git")
         names = tuple(filter(None, {folder, remote.replace("\\", "/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]}))
-        found += [dict(item, repositorio=folder, repositorios=names) for item in branches(common)]
+        found += [dict(item, repositorio=folder, repositorios=names) for item in branches(common, skip=skip)]
     _remember(memory, save=True)
     _last.clear()
     _last[key] = time.monotonic(), found

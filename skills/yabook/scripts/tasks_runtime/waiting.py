@@ -12,8 +12,13 @@ import re
 import threading
 from pathlib import Path
 
-from . import agents, conversations, decisions, fronts, rounds
+from . import agents, conversations, decisions, rounds
 from .store import atomic_write
+
+try:
+    from . import fronts
+except ImportError:  # plugins separados: sem a parte de Agentes
+    fronts = None
 
 FOLDER = Path("local", "esperas")
 ANSWERED = Path("local", "esperas-respondidas.jsonl")  # quanto cada espera durou, para medir o efeito
@@ -58,11 +63,11 @@ def _coordinator(store, provider, conversation, task):
     agent = agents.find_chat(store, provider, conversation)
     if agent and agent.get("coordenador"):
         return agent["coordenador"]
-    front = fronts.of_agent(store, agent) if agent else None
+    front = fronts.of_agent(store, agent) if agent and fronts else None
     if front and front["agente"] and front["agente"] != agents.reference(agent):
         return "%s · %s" % (front["agente"], front["nome"])
     task = task or (agent or {}).get("frente")  # chat que ainda não escolheu card nesta sessão: o card do agente
-    face = fronts.identities(store)[1].get(task) if task else None
+    face = fronts.identities(store)[1].get(task) if task and fronts else None
     if face and not (agent and face["numero"] == agent["numero"]):
         return face["nome"]
     return "sem coordenador"
@@ -82,9 +87,7 @@ def _put(store, session, provider, conversation, field, value, when=None):
     old = item.get(field) or {}
     if old and all(old.get(key) == value[key] for key in value):
         return  # o mesmo aviso de novo não recomeça a contagem
-    task = _session(store, session).get("ativa")
-    item.update(conversa=conversation, provedor=provider, sessao=session, tarefa=task, atualizado=_now(when),
-                coordenador=_coordinator(store, provider, conversation, task))
+    item.update(conversa=conversation, provedor=provider, sessao=session, atualizado=_now(when))  # só o do evento: o hook não lê o quadro
     item[field] = dict(value, desde=_now(when))
     atomic_write(path, json.dumps(item, ensure_ascii=False))
 
@@ -170,10 +173,14 @@ def settle(store):
 
 
 def pending(store):
-    """(conversa, registro, tipo, dados) de cada chat parado; a parada vale mais que a pergunta guardada."""
+    """(conversa, registro, tipo, dados) de cada chat parado; a parada vale mais que a pergunta guardada.
+
+    O card e o coordenador são achados aqui, na leitura, pela conversa."""
     for conversation, item in records(store).items():
         found = item.get("parada") or item.get("pergunta")
         if found:
+            task = _session(store, item.get("sessao") or "").get("ativa")
+            item = dict(item, tarefa=task, coordenador=_coordinator(store, item.get("provedor"), conversation, task))
             yield conversation, item, found.get("tipo", "pergunta"), found
 
 
