@@ -403,7 +403,11 @@ def _record_changes(cfg, event, data, after, until):
         return 0
     env = _objects_env(before["objetos"], before["reais"], after["objetos"])
     if not before.get("tree"):
-        tree = _git(before["top"], "write-tree", env=dict(env, GIT_INDEX_FILE=before["arquivo"]), until=until)
+        # Numa cópia: o Git interrompido pelo prazo deixa a trava ao lado do índice, e ele precisa servir de novo.
+        copy = before["arquivo"] + "-" + uuid.uuid4().hex[:8]
+        if Path(before["arquivo"]).exists():
+            shutil.copy2(before["arquivo"], copy)
+        tree = _git(before["top"], "write-tree", env=dict(env, GIT_INDEX_FILE=copy), until=until)
         before["tree"] = _checked(tree).decode().strip()
     listing = _git(before["top"], "diff-index", "--cached", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"],
                    env=dict(env, GIT_INDEX_FILE=after["arquivo"]), until=until)

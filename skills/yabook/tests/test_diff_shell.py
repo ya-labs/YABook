@@ -528,6 +528,21 @@ class RetratoLentoTest(ProjetoTest):
         self.write("dois\n")
         self.assertEqual((self.tool("PostToolUse"), self.copies(), self.marks()), ("", {"a.txt": "um\n"}, []))
 
+    def test_record_stopped_in_the_middle_is_done_by_the_next_command(self):
+        """O Git encerrado pelo prazo deixa a trava do índice que estava usando."""
+        self.tool("PreToolUse"); self.write("dois\n")
+        original = process.run
+
+        def stopped(args, **options):
+            if "write-tree" in args:
+                Path(options["env"]["GIT_INDEX_FILE"] + ".lock").touch()
+                raise subprocess.TimeoutExpired("git", 1)
+            return original(args, **options)
+        with patch.object(process, "run", stopped), self.after_pause():
+            self.assertEqual(self.tool("PostToolUse"), capture.Postponed.notice)
+        self.tool("PreToolUse", "git checkout .")
+        self.assertEqual((self.copies(), self.marks()), ({"a.txt": "um\n"}, []))
+
     def test_tree_that_git_refuses_ends_with_a_warning(self):
         self.write("fora do commit\n"); self.tool("PreToolUse")
         [folder] = self.temporary.glob(capture.OBJECTS + "*")
