@@ -70,6 +70,21 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         self.assertEqual(labels, ["Pode seguir", "Não", "Depois"])
         self.assertEqual(said, ["Marcada: pode seguir", "Marcada: não", "Deixada para depois", "Marcada como decidida"])
 
+    def test_progress_becomes_one_bar_above_twenty_items(self):
+        result = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat(9).filter(Boolean) });
+            [[5, 20], [5, 21], [142, 175]].map(([done, total]) => {
+              const [text, bar] = segments(done, total).children;
+              return [text.children[0], bar.attrs.class, bar.children.length, bar.children[0].attrs.style || null, bar.attrs["aria-valuenow"], bar.attrs["aria-valuemax"]];
+            })
+        """, [])
+        self.assertEqual(result[0], ["5 / 20", "tracos-progresso", 20, None, "5", "20"])
+        self.assertEqual(result[1][:3] + result[1][4:], ["5 de 21", "barra-progresso", 1, "5", "21"])
+        self.assertTrue(result[2][3].startswith("width:81.14"))
+        self.assertEqual(result[2][:3], ["142 de 175", "barra-progresso", 1])
+        css = SITE.with_name("app.css").read_text(encoding="utf-8")
+        self.assertIn(".coluna, .card .progresso { min-width: 0; }", css)
+
     def test_nested_epic_ancestry_and_story_progress(self):
         tasks = [
             dict(id="raiz", nivel="epico", tipo="projeto"),

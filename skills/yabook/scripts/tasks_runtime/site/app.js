@@ -238,13 +238,18 @@ function waitingPill(task) {
 const NARROW = () => matchMedia("(max-width: 760px)").matches;
 function calendarMode() { return pref("prazos.modo", NARROW() ? "agenda" : "mes"); }
 
+const MAX_SEGMENTS = 20;
+
 // Fração "feitas / total" e uma linha tracejada com um traço por história; os concluídos ficam preenchidos.
+// Acima de MAX_SEGMENTS os traços não cabem no card: a barra fica contínua.
 function segments(done, total, kind = "histórias") {
+  const long = total > MAX_SEGMENTS;
   return h("div", { class: "progresso", title: `${done} de ${total} ${kind} concluídas` },
-    h("span", { class: "progresso-fracao" }, `${done} / ${total}`),
-    total ? h("div", { class: "tracos-progresso", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(done),
+    h("span", { class: "progresso-fracao" }, `${done} ${long ? "de" : "/"} ${total}`),
+    total ? h("div", { class: long ? "barra-progresso" : "tracos-progresso", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(done),
       "aria-label": `${done} de ${total} ${kind} concluídas` },
-      Array.from({ length: total }, (_, i) => h("i", { class: i < done ? "feito" : null }))) : null);
+      long ? h("i", { style: `width:${100 * done / total}%` })
+        : Array.from({ length: total }, (_, i) => h("i", { class: i < done ? "feito" : null }))) : null);
 }
 
 function epicProgress(task) {
