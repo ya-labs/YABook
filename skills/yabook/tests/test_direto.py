@@ -53,6 +53,9 @@ class DiretoTest(unittest.TestCase):
     def start(self, source="startup", **fields):
         return self.hook("SessionStart", source=source, **fields)
 
+    def ask(self, prompt="implemente a issue #1", **fields):
+        return self.hook("UserPromptSubmit", prompt=prompt, **fields)
+
     def answer(self, number, saida=10):
         message = dict(id="m%d" % number, model="claude-x", usage=dict(input_tokens=5, output_tokens=saida))
         with self.transcript.open("a", encoding="utf-8") as stream:
@@ -68,31 +71,73 @@ class DiretoTest(unittest.TestCase):
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
     def test_off_by_default_delivers_and_measures_nothing(self):
-        self.assertNotIn(MARK, self.start())
+        self.assertNotIn(MARK, self.start() + self.ask())
         self.reply(1)
         self.assertEqual(self.usage(), [])
         self.assertIn("desligado (padrão)", self.cli("ver", "--projeto", self.app))
 
     def test_on_delivers_once_and_again_only_after_compaction(self):
         self.cli("ligar", "--projeto", self.app)
-        self.assertEqual(self.start().count(MARK), 1)
-        self.assertNotIn(MARK, self.hook("UserPromptSubmit", prompt="implemente a issue #1"))
+        self.assertNotIn(MARK, self.start())
+        self.assertNotIn(MARK, self.hook("UserPromptSubmit", prompt="<task-notification>fim</task-notification>"))
+        self.assertEqual(self.ask().count(MARK), 1)
+        self.assertNotIn(MARK, self.ask())
         self.assertNotIn(MARK, self.start("resume"))
+        self.assertNotIn(MARK, self.ask())
         self.assertIn(MARK, self.start("compact"))
+        self.assertNotIn(MARK, self.ask())
+
+    def test_conversation_closed_before_the_first_message_still_gets_the_rules(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.assertNotIn(MARK, self.start("resume"))
+        self.assertIn(MARK, self.ask(cwd=self.other))
+
+    def test_late_opening_delivers_once(self):
+        self.cli("ligar", "--maquina")
+        start = dict(hook_event_name="SessionStart", source="startup", cwd=str(self.app), transcript_path=str(self.transcript))
+        ask = dict(start, hook_event_name="UserPromptSubmit", prompt="implemente a issue #1")
+        for session, opened in (("cancelada", False), ("sem-gravar", None), ("escolha-gravada", True)):
+            with self.subTest(session):
+                if opened is not False:
+                    event = dict(start, session_id=session)
+                    with patch.object(hook.SessionState, "save", return_value=False) if opened is None else contextlib.nullcontext():
+                        hook.respond(event, None)
+                    if opened:  # a escolha foi gravada, mas a abertura foi cancelada antes de sair
+                        hook.write_mark(hook.opening_mark(event), "startup", (), False)
+                texts = []
+                for _ in range(2):
+                    output, after = hook.respond(dict(ask, session_id=session), None)
+                    [action() for action in after]
+                    texts.append(output.get("hookSpecificOutput", {}).get("additionalContext", ""))
+                self.assertEqual([text.count(MARK) for text in texts], [1, 0])
+
+    def test_slow_search_does_not_lose_the_rules(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        ready = {}
+        with patch.object(hook, "tasks_capture", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                hook.run(dict(hook_event_name="UserPromptSubmit", session_id="s1", cwd=str(self.app), prompt="implemente",
+                              transcript_path=str(self.transcript)), ready)
+        self.assertIn(MARK, ready["pedido"])
 
     def test_rules_survive_the_limit_of_the_start_text(self):
         self.cli("ligar", "--maquina")
+        self.start()
+        self.assertIn("4. Resumo final", self.ask())
         with patch.object(hook, "CONTEXT_OTHER_LIMIT", 10):
-            self.assertIn("4. Resumo final", self.start())
+            self.assertIn("4. Resumo final", self.start("compact"))
 
     def test_open_conversation_keeps_its_choice(self):
         self.start()
         self.cli("ligar", "--projeto", self.app)
-        self.assertNotIn(MARK, self.start("compact"))
-        self.assertIn(MARK, self.start(session="s2"))
+        self.assertNotIn(MARK, self.ask() + self.start("compact"))
+        self.start(session="s2")
+        self.assertIn(MARK, self.ask(session="s2"))
         self.cli("desligar", "--projeto", self.app)
         self.assertIn(MARK, self.start("compact", session="s2"))
-        self.assertNotIn(MARK, self.start(session="s3"))
+        self.assertNotIn(MARK, self.start(session="s3") + self.ask(session="s3"))
 
     def test_project_wins_over_machine_and_machine_command_clears_it(self):
         self.cli("ligar", "--maquina")
@@ -131,7 +176,7 @@ class DiretoTest(unittest.TestCase):
         self.cli("ligar", "--maquina")
         path = self.home / "cfg/direto.json"
         path.write_text("{", encoding="utf-8")
-        self.assertNotIn(MARK, self.start())
+        self.assertNotIn(MARK, self.start() + self.ask())
         with patch.object(direto, "choice", side_effect=OSError("x")):
             self.assertIn("YABook ativo", self.start())
         self.assertEqual(direto.measure()["falhas"], 1)

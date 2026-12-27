@@ -1,7 +1,7 @@
 # Modo Direto
 
 Quatro regras curtas para o agente ler, implementar e testar em menos passos. Vem **desligado**.
-Ligado, o agente recebe as regras uma vez, ao abrir a conversa, e de novo só depois de uma compactação.
+Ligado, o agente recebe as regras junto da primeira mensagem da conversa, e de novo só depois de uma compactação.
 
 ## Ligar e desligar
 

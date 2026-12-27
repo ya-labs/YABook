@@ -1597,7 +1597,7 @@ def follow_project(state, event, root):
         return state
     step = state.get("proxima_etapa")
     # O Direto é da conversa: entrar numa worktree não o desliga.
-    state = {"project": root, **{key: state[key] for key in ("direto", "direto_turno") if key in state}}
+    state = {"project": root, **{key: state[key] for key in ("direto", "direto_junto", "direto_turno") if key in state}}
     if step and event["hook_event_name"] == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
         state["proxima_etapa"] = step
     return state
@@ -1920,9 +1920,9 @@ def finish_opening(event, pending, ready):
     session = session_of(event, state_path(event), root)
     state = session.load()
     state["startup_seen"] = True
-    if "direto" not in done:  # com a escolha já gravada, só faltam as regras dela
-        chosen = "compact" if source in ("startup", "clear") and "direto" in state else source
-        ready["direto"] = direto("session_start", state, chosen, cwd)
+    if "direto" not in done:  # com a escolha já gravada na abertura, as regras saíram com o pedido
+        chosen = source in ("startup", "clear") and "direto" in state
+        ready["direto"] = "" if chosen else direto("session_start", state, source, cwd, True)
     session.save(state)
     opening(dict(event, source=source, abertura_entregue=done), state, session, root, ready, done, apart=True)
 
@@ -2027,8 +2027,10 @@ def run(event, ready=None):
         if event.get("source") in ("startup", "clear"):
             state = {"project": root}
         state["startup_seen"] = True
-        ready["direto"] = direto("session_start", state, event.get("source", "startup"), cwd)
+        rules = direto("session_start", state, event.get("source", "startup"), cwd)
         ready["limpo"] = session.save(state)
+        if ready["limpo"]:  # sem a escolha gravada, o pedido seguinte a refaz e entrega as regras
+            ready["direto"] = rules
         opening(event, state, session, root, ready, apart=apart)
         return opening_output(ready, config())
     if event_name == "UserPromptSubmit":
@@ -2048,7 +2050,7 @@ def run(event, ready=None):
         state["turno_cobranca"] = bool(friction.CHALLENGE.search(friction.fold(friction.own_text(prompt))))
         state.pop("turno_reflexao_medida", None)
         state["turno_comandos"] = []
-        direto("turn_start", state, event.get("transcript_path", ""))
+        rules = direto("turn_start", state, event.get("transcript_path", ""))
         state.pop("turno_acoes", None)
         state.pop("turno_memoria", None)
         state.pop("turno_tarefas", None)
@@ -2056,9 +2058,12 @@ def run(event, ready=None):
         # Rodada do `$yabook diff`, com o nome do chat lido do histórico do agente (último conhecido).
         state["diff_titles"] = diff_capture.chat_titles(event.get("transcript_path"), state.get("diff_titles"))
         state["diff_round"] = diff_capture.new_round(event.get("prompt", ""), state["diff_titles"])
-        ready["pedido"] = go_notice  # antes de gravar: a etapa sai do estado junto com o aviso
+        # Antes de gravar: a etapa e a vez das regras saem do estado junto com o texto.
+        ready["pedido"] = "\n".join(filter(None, (rules, go_notice)))
         ready["limpo"] = session.save(state)
         lines = [] if ready["limpo"] else ["Estado da sessão YABook inacessível: o registro deste pedido não foi gravado."]
+        if rules:
+            lines.append(rules)
         if go_notice:
             lines.append(go_notice)
         cfg = config()
