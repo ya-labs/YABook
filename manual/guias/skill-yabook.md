@@ -682,11 +682,17 @@ quick_validate.py skills/yabook
 ### Verificações automáticas
 
 O workflow `Testes` (`.github/workflows/testes.yml`) roda em cada PR só as
-conferências rápidas, num job só: versão do pacote, prova real, avaliação do ranking da memória, orçamento de
+conferências rápidas, num job só: título e branch do PR, versão do pacote, prova real, avaliação do ranking da memória, orçamento de
 contexto e validação do plugin. A `main` e a `dev` exigem os checks `ubuntu-latest · Python 3.x` e
 `Validação do plugin`; o job publica o segundo com o resultado da validação. Em PR só de documentação
 fora de `skills/`, as conferências terminam em segundos. Com os checks verdes, `gh pr merge --auto --merge` integra o
 PR na `dev` sem acompanhamento.
+
+O PR é barrado se o título começar por tipo (`feat:`, `fix:`) ou se a branch não for `numero-descricao-curta`, com o
+número de uma issue deste repositório; número de card do Tasks ou de PR não serve. Os PRs entre `dev` e `main` não
+precisam de issue. Ajuste liberado com `bypass` também não: ponha no corpo do PR a linha
+`Ajuste pontual via YABook bypass, sem issue.` Título e corpo se corrigem no próprio PR; branch errada pede outra
+branch e outro PR.
 
 A suíte da skill e os testes da extensão (`.github/workflows/suite.yml`) rodam na release, no commit
 integrado na `main`, com Python 3.10 e o atual. O plugin só é publicado se eles passarem; veja a
