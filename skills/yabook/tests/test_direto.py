@@ -330,14 +330,9 @@ class DiretoTest(unittest.TestCase):
         self.hook("Stop", last_assistant_message="Pronto.")
         self.assertEqual([row["tarefa"] for row in self.usage()], [card])
 
-    # #1042: as regras chegam ao subagente que escreve código pelo SubagentStart, uma vez, só com o Direto ligado.
-    def call(self, number, **fields):
-        part = dict(type="tool_use", id="toolu_%d" % number, name="Agent", input=dict(dict(prompt="corrija o bug"), **fields))
-        with self.transcript.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(dict(type="assistant", message=dict(content=[part]))) + "\n")
-
-    def spawn(self, agent, kind="general-purpose"):
-        event = dict(hook_event_name="SubagentStart", session_id="s1", cwd=str(self.app),
+    # #1042: as regras chegam ao subagente pelo SubagentStart, decidido só pelo papel e só com o Direto ligado.
+    def spawn(self, agent="agent-a1", kind="general-purpose", cwd=None):
+        event = dict(hook_event_name="SubagentStart", session_id="s1", cwd=str(cwd or self.app),
                      transcript_path=str(self.transcript), agent_id=agent, agent_type=kind)
         out = io.StringIO()
         self.assertEqual(direto.subagent_hook(io.StringIO(json.dumps(event)), out), 0)
@@ -347,45 +342,42 @@ class DiretoTest(unittest.TestCase):
         path = self.home / "cfg" / direto.SUBAGENTES
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
-    def test_code_subagent_gets_the_rules_once(self):
-        self.call(1)
-        self.assertIn(MARK, self.spawn("a1"))
-        self.assertEqual(self.spawn("a1"), "")
-        self.call(2, subagent_type="fork")
-        self.assertIn(MARK, self.spawn("a2", "fork"))
-        self.assertEqual([(row["papel"], row["regras"], row["chamada"]) for row in self.logged()],
-                         [("general-purpose", True, "toolu_1"), ("fork", True, "toolu_2")])
-        self.assertNotIn("corrija", (self.home / "cfg" / direto.SUBAGENTES).read_text(encoding="utf-8"))
-        self.assertIn("Subagentes com as regras: 2, fork 1, general-purpose 1", direto.render(direto.measure()))
+    def test_every_role_but_the_reading_ones_gets_the_rules(self):
+        for number, kind in enumerate(("general-purpose", "claude", "fork", "yabook:leve")):
+            self.assertIn(MARK, self.spawn("agent-a%d" % number, kind))
+        for kind in direto.PAPEIS_LEITURA:
+            self.assertEqual(self.spawn("agent-r", kind), "")
+        self.assertEqual([(row["agente"], row["papel"]) for row in self.logged()],
+                         [("agent-a0", "general-purpose"), ("agent-a1", "claude"), ("agent-a2", "fork"),
+                          ("agent-a3", "yabook:leve")])
+        self.assertEqual(set(self.logged()[0]), {"ts", "sessao", "agente", "papel", "regras"})
+        self.assertIn("Subagentes com as regras: 4, claude 1", direto.render(direto.measure()))
 
-    def test_read_only_subagent_does_not_get_them(self):
-        self.assertEqual(self.spawn("a1", "Explore"), "")
-        self.call(2, prompt="so leitura: ache o arquivo")
-        self.assertEqual(self.spawn("a2"), "")
-        self.call(3, subagent_type="fork", prompt="fork read-only")
-        self.assertEqual(self.spawn("a3", "fork"), "")
-        self.assertEqual([(row["tipo"], row["regras"]) for row in self.logged()],
-                         [("papel", False), ("leitura", False), ("leitura", False)])
+    def test_delivers_every_time_but_logs_once(self):
+        self.assertIn(MARK, self.spawn("agent-a1"))
+        self.assertIn(MARK, self.spawn("agent-a1"))
+        self.assertEqual(len(self.logged()), 1)
 
     def test_mode_off_gives_nobody_the_rules(self):
+        self.cli("desligar", "--projeto", self.app)
+        self.assertEqual(self.spawn(), "")
+        self.assertIn(MARK, self.spawn("agent-a2", cwd=self.other))
         self.cli("desligar", "--maquina")
-        self.call(1)
-        self.assertEqual(self.spawn("a1"), "")
-        self.assertEqual(self.logged(), [])
+        self.assertEqual(self.spawn("agent-a3", cwd=self.other), "")
+        self.assertEqual([row["agente"] for row in self.logged()], ["agent-a2"])
 
-    def test_meta_of_the_subagent_points_to_its_own_call(self):
-        self.call(1, prompt="so leitura")
-        self.call(2)
-        meta = self.transcript.with_suffix("") / "subagents" / "agent-a2.meta.json"
-        meta.parent.mkdir(parents=True)
-        meta.write_text(json.dumps(dict(toolUseId="toolu_2")), encoding="utf-8")
-        self.assertIn(MARK, self.spawn("a2"))
+    def test_failure_gives_empty_output_and_exit_zero(self):
+        with patch.object(direto, "choice", side_effect=RuntimeError):
+            self.assertEqual(self.spawn(), "")
+
+    def test_log_failure_still_delivers(self):
+        with patch.object(direto, "_log_subagent", side_effect=OSError):
+            self.assertIn(MARK, self.spawn())
 
     def test_registered_for_subagent_start(self):
         groups = json.loads((Path(direto.__file__).resolve().parents[3] / "hooks/claude.json").read_text(
             encoding="utf-8"))["hooks"]["SubagentStart"]
         self.assertEqual(groups[0]["hooks"][0]["args"][1:], ["subagente"])
-
 
 if __name__ == "__main__":
     unittest.main()
