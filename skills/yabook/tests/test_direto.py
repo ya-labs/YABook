@@ -72,11 +72,18 @@ class DiretoTest(unittest.TestCase):
         path = self.home / "cfg/direto-uso.jsonl"
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
-    def test_off_by_default_delivers_and_measures_nothing(self):
-        self.assertNotIn(MARK, self.start() + self.ask())
+    def test_on_by_default_and_one_command_turns_it_off(self):
+        self.assertIn("ligado (padrão)", self.cli("ver", "--projeto", self.app))
+        self.start()
+        self.assertIn(MARK, self.ask())
         self.reply(1)
-        self.assertEqual(self.usage(), [])
-        self.assertIn("desligado (padrão)", self.cli("ver", "--projeto", self.app))
+        self.assertEqual([row["direto"] for row in self.usage()], [True])
+        self.assertNotIn("effort", self.cli("desligar", "--maquina") + self.cli("ver"))
+        self.assertNotIn(MARK, self.start(session="s2") + self.ask(session="s2"))
+
+    def test_turning_one_project_off_keeps_the_others_on(self):
+        self.cli("desligar", "--projeto", self.app)
+        self.assertEqual([direto.choice(path)[0] for path in (self.app, self.other)], [False, True])
 
     def test_on_delivers_once_and_again_only_after_compaction(self):
         self.cli("ligar", "--projeto", self.app)
@@ -123,6 +130,12 @@ class DiretoTest(unittest.TestCase):
                 self.start(session=name)
                 with broken:
                     self.assertEqual(self.ask(session=name).count(MARK), 1)
+                if name == "prazo":  # a thread que passou do prazo termina depois da saída
+                    event = self.event("UserPromptSubmit", name, prompt="implemente")
+                    hook.run(dict(event, direto_guardado="regras"), {})
+                    self.answer(1)
+                    self.hook("Stop", session=name, last_assistant_message="Pronto.")
+                    self.assertEqual([row["regras"] for row in self.usage()], ["pedido"])
                 self.assertNotIn(MARK, self.ask(session=name))
 
     def test_compaction_never_doubles_or_delays_the_rules(self):
@@ -154,6 +167,12 @@ class DiretoTest(unittest.TestCase):
         self.start()
         self.assertIn(MARK, self.ask(""))
         self.assertNotIn(MARK, self.ask())
+
+    def test_interrupted_reply_does_not_pass_its_rules_on(self):
+        self.start()
+        self.ask()  # interrompida: sem Stop
+        self.reply(1)
+        self.assertEqual([row["regras"] for row in self.usage()], [None])
 
     def test_measure_says_when_the_rules_came(self):
         self.cli("ligar", "--maquina")
@@ -189,6 +208,7 @@ class DiretoTest(unittest.TestCase):
             self.assertIn("4. Resumo final", self.start("compact"))
 
     def test_open_conversation_keeps_its_choice(self):
+        self.cli("desligar", "--maquina")
         self.start()
         self.cli("ligar", "--projeto", self.app)
         self.assertNotIn(MARK, self.ask() + self.start("compact"))
@@ -245,6 +265,7 @@ class DiretoTest(unittest.TestCase):
         scaffold(data)
         (self.home / "cfg").mkdir()
         hook.write_json(hook.config_path(), dict(tasks=dict(root=str(data), machine="casa")))
+        self.cli("desligar", "--maquina")
         self.cli("ligar", "--projeto", self.app)
         self.start()
         with patch.object(hook, "direto_task", return_value="card-1"):
@@ -262,7 +283,6 @@ class DiretoTest(unittest.TestCase):
         self.assertEqual(found["ligado"]["esforcos"], ["high", "low"])
         text = self.cli("medir")
         self.assertIn(direto.QUESTION, text)
-        self.assertIn("sem esforço low", text)
         self.assertNotIn("não era isso", (self.home / "cfg/direto-uso.jsonl").read_text(encoding="utf-8"))
 
     def test_task_comes_from_the_conversation(self):

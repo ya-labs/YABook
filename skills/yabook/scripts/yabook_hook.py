@@ -2032,7 +2032,7 @@ def answer_prompt(event, deadline):
     SESSION["id"] = session_key(path)
 
     def work():
-        ready["resposta"] = run(dict(event, limpar=clean), ready)
+        ready["resposta"] = run(dict(event, limpar=clean, direto_guardado=held), ready)
         if pending:
             finish_opening(event, pending, ready)
     try:
@@ -2211,7 +2211,7 @@ def run(event, ready=None):
         state.pop("turno_reflexao_medida", None)
         state["turno_comandos"] = []
         direto("turn_start", state, event.get("transcript_path", ""))
-        if held_direto(event):  # a abertura pode ter sido cancelada antes de gravar a escolha
+        if event.get("direto_guardado"):  # a abertura pode ter sido cancelada antes de gravar a escolha
             state.update(direto=True, direto_regras="pedido")
         state.pop("turno_acoes", None)
         state.pop("turno_memoria", None)
