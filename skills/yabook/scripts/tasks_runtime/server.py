@@ -233,7 +233,16 @@ class Board:
             filtros_salvos=saved_filters.listing(self.store),
             assuntos=[dict(id=item["id"], nome=item["nome"]) for item in subjects.listing(self.store)],
             frentes=fronts.board_plans(self.store, tasks) if fronts else [],
+            mapa=fronts.cover(self.store, self.docs()) if fronts else [],
         )
+
+    def docs(self):
+        """Pasta do Docs desta máquina, ou None; plugins separados: sem a parte, None."""
+        try:
+            from .card_docs import root_of
+        except ImportError:
+            return None
+        return root_of(self.cfg)
 
     def task(self, identifier):
         task = self.store.get(identifier)

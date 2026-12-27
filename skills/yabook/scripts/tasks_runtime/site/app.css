@@ -2273,6 +2273,41 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .decisoes-secao h2 { margin: 0; font-size: 16px; }
 .decisoes-secao > header p { flex-basis: 100%; margin: 0; color: var(--texto-2); font-size: 13px; }
 .decisoes-outras { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+/* Tela Mapa: um cartão por frente, o mesmo nome da tela Agentes, e as paradas no fim. Sem filtros, sem a barra. */
+:root[data-visao="mapa"] .barra-filtro:not(.editando) { display: none; }
+.mapa { display: grid; gap: 28px; }
+.mapa h2 { margin: 0 0 10px; font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--texto-2); }
+.mapa ul, .mapa ol { margin: 0; padding: 0; list-style: none; }
+.mapa .mapa-grade { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.mapa .mapa-frente { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; padding: 16px 18px; overflow-wrap: anywhere; }
+.mapa-frente h3 { margin: 0; font-size: 18px; }
+.mapa-frente .agc-nome > b { font-size: 20px; }
+.mapa-frente h4 { margin: 0 0 4px; font-size: 12px; font-weight: 700; color: var(--texto-2); }
+.mapa-frente p { margin: 0; }
+.mapa-para { font-size: 13px; line-height: 1.45; color: var(--texto-2); }
+.mapa-espera { border: 1px solid var(--link); border-radius: 10px; padding: 10px 12px; }
+.mapa-espera h4 { color: var(--link); }
+.mapa-espera > p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13.5px; }
+.mapa-espera > div { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.mapa-espera small { color: var(--texto-2); font-size: 12px; }
+.mapa-planos { display: grid; gap: 2px; }
+.mapa button.frente-card, .mapa button.plano-item { border: 0; background: transparent; color: var(--texto); font: inherit; text-align: left; cursor: pointer; }
+.mapa button.frente-card { display: flex; gap: 8px; width: calc(100% + 12px); margin: 0 -6px; padding: 5px 6px; border-radius: 7px; font-size: 13px; line-height: 1.4; }
+.mapa button.plano-item { display: flex; justify-content: space-between; gap: 12px; width: calc(100% + 12px); margin: 0 -6px; padding: 5px 6px; border-radius: 7px; font-size: 13px; }
+.mapa-planos small { flex: none; color: var(--texto-2); }
+.mapa button.frente-card:hover, .mapa button.plano-item:hover { background: var(--tema-hover, var(--bg-hover)); }
+.mapa button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.mapa-agora { border-radius: 10px; padding: 12px 14px; background: color-mix(in oklab, var(--tema-superficie, var(--bg)), var(--link) 16%); }
+.mapa-agora h4 { color: var(--link); text-transform: uppercase; letter-spacing: .08em; }
+.mapa-agora > p, .mapa .mapa-agora .frente-card { font-weight: 700; font-size: 15px; line-height: 1.4; }
+.mapa details { margin-top: auto; }
+.mapa details summary { cursor: pointer; font-size: 12px; color: var(--texto-2); }
+.mapa-paradas .mapa-grade { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.mapa-paradas .mapa-frente { gap: 8px; padding: 12px 14px; }
+.mapa-paradas .agc-nome > b { font-size: 16px; }
+@media (max-width: 1500px) { .mapa .mapa-grade { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .mapa .mapa-grade { grid-template-columns: minmax(0, 1fr); } }
+
 /* Tela Testes, pelo desenho aprovado: o que roda no alto, o que vem depois e quem ganhou. */
 .testes { position: relative; }
 .testes h2 { margin: 30px 0 10px; font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--texto-2); }

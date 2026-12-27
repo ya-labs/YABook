@@ -627,6 +627,26 @@ def _asked(index, roles):
             and (data.get("destinatario") or DEFAULT_RECIPIENT) == DEFAULT_RECIPIENT}
 
 
+def purposes(docs):
+    """{frente: para que ela serve}, de `docs/frentes.json` no Docs; sem o arquivo ou ilegível, nada."""
+    try:
+        rows = json.loads((Path(docs) / "docs" / "frentes.json").read_text(encoding="utf-8"))["frentes"] if docs else []
+        return {_plain(row["frente"]): str(row["serve"]).strip() for row in rows}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def cover(store, docs=None):
+    """Todas as frentes, mesmo sem plano, com o que o Mapa mostra no alto do cartão (#922)."""
+    found, said = [], purposes(docs)
+    for item in listing(store):
+        text = said.get(item["id"])
+        if text and find_terms(text, store.terms):
+            text = None
+        found.append(dict(face(item), id=item["id"], **({"para_que": text} if text else {})))
+    return sorted(found, key=lambda item: item["numero"] or 0)
+
+
 def board(store, tasks=None):
     """Planos para o Quadro: ordem, quem entrou depois e quem espera o ok. Card arquivado ou apagado não conta."""
     items = [item for item in listing(store) if item["cards"]]

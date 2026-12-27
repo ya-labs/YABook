@@ -2957,11 +2957,11 @@ function planStatus(plan) {
 
 // Plano com nome: título, frase e situação; o clique abre as tarefas dele, em ordem, e filtra o quadro (#1021).
 function namedPlan(plan) {
-  const chosen = pref("quadro.plano", "") === plan.id;
+  const chosen = (app.planoAberto || pref("quadro.plano", "")) === plan.id;
   const open = plan.itens.filter((item) => !item.feito), done = plan.itens.filter((item) => item.feito);
   return h("div", { class: "frente-item" },
     h("button", { type: "button", class: "plano-item", "data-focus": `plano:${plan.id}`, "aria-expanded": String(chosen),
-      onclick: () => applyBoardFilter("plano", chosen ? "" : plan.id) },
+      onclick: () => { app.planoAberto = null; applyBoardFilter("plano", chosen ? "" : plan.id); fillPlansPanel(); } },
       h("strong", {}, plan.titulo || `Plano ${plan.rotulo}`),
       plan.descricao ? h("span", {}, plan.descricao) : null,
       h("small", {}, [planStatus(plan), plan.rotulo].filter(Boolean).join(" · "))),
@@ -2986,6 +2986,77 @@ function frontPlans(plans) {
   });
 }
 
+// Tela Mapa (#922): um cartão por frente, com o que ela espera da pessoa e o que faz. Só o que as outras telas já leem.
+function mapFronts(estado, decisions, team = []) {
+  const plans = boardPlans(estado);
+  return (estado.mapa || []).map((front) => {
+    const own = plans.filter((plan) => plan.nome === front.nome), items = own.flatMap((plan) => plan.itens);
+    const open = items.filter((item) => !item.feito), doing = open.filter((item) => item.tarefa.papel === "ativo");
+    const asked = decisions.filter((entry) => ["chat", "card"].includes(entry.origem) && !entry.marca && entry.espera !== "interrompido"
+      && (entry.origem !== "chat" || entry.espera === "permissao" || entry.texto.includes("?"))  // chat só com pergunta clara
+      && (entry.frente?.nome === front.nome || items.some((item) => item.id === entry.tarefa)));
+    const waits = [...asked.map((entry) => ({ text: entry.resumo || entry.texto, key: entry.chave })),
+      ...open.filter((item) => item.espera && !asked.some((entry) => entry.tarefa === item.id))
+        .map(({ tarefa }) => ({ text: (tarefa.numero ? `@${tarefa.numero} ` : "") + tarefa.titulo, task: tarefa.id }))];
+    // sem card em andamento, vale o que a tela Agentes mostra de quem está trabalhando
+    const crew = team.find((item) => item.frente === front.nome);
+    const work = !doing.length && crew && [crew.agente, ...crew.desenvolvedores].some((person) => person?.turno) ? teamDoing(crew) || "" : "";
+    return { front, plans: own.filter((plan) => plan.titulo || plan.rotulo), waits, work, doing: doing.slice(0, 2),
+      next: open.filter((item) => !doing.includes(item)).slice(0, 3),
+      done: items.filter((item) => item.feito).sort((a, b) => String(b.tarefa.atualizada).localeCompare(String(a.tarefa.atualizada))).slice(0, 5) };
+  }).map((entry) => ({ ...entry, rank: entry.waits.length ? 0 : entry.doing.length || entry.work ? 1 : entry.next.length ? 2 : 3 }))
+    .sort((a, b) => a.rank - b.rank);
+}
+
+function mapWait([first, ...rest]) {
+  const open = () => {
+    if (first.task) return openTask(first.task);
+    (app.decisoesTexto = app.decisoesTexto || new Set()).add(first.key);
+    location.hash = "perguntas";
+  };
+  return h("div", { class: "mapa-espera" }, h("h4", {}, "Espera você"), h("p", { title: first.text }, first.text),
+    h("div", {}, h("button", { type: "button", class: "botao pequeno", "data-focus": "mapa-espera:" + (first.key || first.task), onclick: open },
+      first.task ? "Abrir o card" : "Ver a decisão"),
+      rest.length ? h("small", {}, `e mais ${rest.length}`) : null));
+}
+
+function mapCard({ front, plans, waits, work, doing, next, done }) {
+  const face = { ...front, papel: "coordenador" };
+  const part = (title, items, kind) => items.length ? h("div", { class: kind }, h("h4", {}, title), h("ol", {}, items.map(planRow))) : null;
+  return h("li", { class: "caixa mapa-frente", ...frontCard(face) }, h("h3", {}, teamName_(front.nome, front.numero, face)),
+    front.para_que ? h("p", { class: "mapa-para" }, front.para_que) : null,
+    waits.length ? mapWait(waits) : null,
+    work ? h("div", { class: "mapa-agora" }, h("h4", {}, "Agora"), h("p", {}, work)) : part("Agora", doing, "mapa-agora"),
+    plans.length ? h("ul", { class: "mapa-planos" }, plans.map((plan) => h("li", {},
+      h("button", { type: "button", class: "plano-item", "data-focus": "mapa-plano:" + plan.id, onclick: () => openPlans(plan.id) },
+        h("strong", {}, plan.titulo || plan.rotulo), h("small", {}, planStatus(plan)))))) : null,
+    part("Em seguida", next, "mapa-seguir"),
+    done.length ? h("details", { "data-plano": "mapa-" + front.id }, h("summary", {}, "Pronto"), h("ol", {}, done.map(planRow))) : null);
+}
+
+// Só os cartões da tela Agentes, sem as leituras pesadas dela.
+function mapTeam() {
+  if (!SNAPSHOT && !(Date.now() - app.mapaEquipe?.em < 15000)) {
+    app.mapaEquipe = { ...app.mapaEquipe, em: Date.now() };
+    chatRequest("/api/tela-agentes").then((data) => {
+      app.mapaEquipe.dados = data;
+      if (currentView() === "mapa") render();
+    }, () => {});
+  }
+  return (app.mapaEquipe?.dados || app.equipe?.dados)?.coordenadores || [];
+}
+
+function renderMap(estado) {
+  // as Decisões e os agentes chegam por trás: a tela não espera por eles
+  if (!app.decisoes) loadDecisions()?.then(() => { if (currentView() === "mapa") render(); });
+  const entries = mapFronts(estado, app.decisoes?.itens || [], mapTeam());
+  if (!entries.length) return emptyState("Nenhuma frente neste computador", "Quando uma frente for cadastrada, ela aparece aqui.");
+  const grid = (list) => h("ul", { class: "mapa-grade" }, list.map(mapCard));
+  const stopped = entries.filter((entry) => entry.rank === 3);
+  return h("div", { class: "mapa" }, grid(entries.filter((entry) => entry.rank < 3)),
+    stopped.length ? h("section", { class: "mapa-paradas", "aria-label": "Paradas" }, h("h2", {}, "Paradas"), grid(stopped)) : null);
+}
+
 function fillPlansPanel() {
   const body = document.querySelector("#painel .planos-painel");
   if (!body) return;
@@ -2994,13 +3065,16 @@ function fillPlansPanel() {
   for (const item of body.querySelectorAll("details")) item.open = open.has(item.getAttribute("data-plano"));
 }
 
-function openPlans() {
+// `chosen`: o plano que já abre expandido, sem filtrar o quadro.
+function openPlans(chosen) {
+  app.planoAberto = typeof chosen === "string" ? chosen : null;
   app.painelLembretes = false;
   beginPanel();
   const panel = document.getElementById("painel");
   panel.setAttribute("aria-busy", "false");
   fill(panel, panelHeader("Planos"), h("div", { class: "painel-corpo planos-painel" }, frontPlans(boardPlans(effectiveState()))));
   focusPanel();
+  if (app.planoAberto) panel.querySelector('.plano-item[aria-expanded="true"]')?.scrollIntoView({ block: "center" });
 }
 
 function fillPlans(estado, board) {
@@ -3301,16 +3375,21 @@ function teamName_(name, number, face) {
   return h("span", { class: "agc-nome" }, teamMark(face), h("b", {}, shortFront(name)), number ? h("small", {}, "%" + number) : null);
 }
 
+// O que a frente faz: o card em andamento; sem ele, o nome dado ao ajudante ou desenvolvedor que roda. Mensagem nunca.
+function teamDoing(item) {
+  const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
+  return teamCard(item.agente?.card) || teamCard(item.fila.find((card) => card.fazendo))
+    || team.filter((person) => person.turno).flatMap((person) => person.abertos || []).find(Boolean)
+    || item.desenvolvedores.find((person) => person.turno && person.titulo)?.titulo.replace(/^[$%]\d+[\s·:-]*/, "");
+}
+
 function coordinatorCard({ item, face, developers, waits, group }) {
   const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
   const main = (item.agente?.turno ? item.agente : team.find((person) => person.turno) || item.agente) || null;
   const hands = item.desenvolvedores.filter((person) => person.turno).length;
   const asked = group === "precisa" ? waits[0] : null;
   const since = asked ? asked.em : group === "trabalhando" ? main?.desde : main?.ultimo;
-  // o que faz: o card em andamento; sem ele, o nome dado ao ajudante ou desenvolvedor que roda. Mensagem nunca.
-  const doing = teamCard(item.agente?.card) || teamCard(item.fila.find((card) => card.fazendo))
-    || team.filter((person) => person.turno).flatMap((person) => person.abertos || []).find(Boolean)
-    || item.desenvolvedores.find((person) => person.turno && person.titulo)?.titulo.replace(/^[$%]\d+[\s·:-]*/, "");
+  const doing = teamDoing(item);
   const open = () => openTeamPanel(face, item.agente, waits, developers, item.fila);
   return h("li", { class: "caixa agc agc-" + group, ...frontCard(face) },
     h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:coord" + item.numero, onclick: open },
@@ -4777,6 +4856,12 @@ const VIEWS = {
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
   },
+  mapa: {
+    titulo: "Mapa",
+    descricao: "Para que serve cada frente, o que faz agora e o que espera por você.",
+    icone: "camadas",
+    render: (estado) => renderMap(estado),
+  },
   testes: {
     titulo: "Testes",
     descricao: "Duelos entre jeitos de trabalhar: quem entrega certo gastando menos.",
@@ -5291,7 +5376,7 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"];
+const ORDER = [...DEFAULT_PINNED, "mapa", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"];
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
@@ -6014,7 +6099,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;
@@ -6227,7 +6312,7 @@ function listen() {
   if (SNAPSHOT) { connection("", "Cópia estática: dados do momento da exportação"); return; }
   if (!window.EventSource) { connection("offline", "Atualização automática indisponível neste navegador"); return; }
   const source = new EventSource("/api/stream");
-  const refreshDecisions = () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); });
+  const refreshDecisions = () => loadDecisions().then(() => { if (["perguntas", "mapa"].includes(currentView())) render(); });
   Promise.resolve(app.refreshing).then(() => currentView() === "agentes" && app.equipe?.tudo).then(refreshDecisions);
   source.addEventListener("pronto", () => { connection("vivo", "Atualização automática ativa"); });
   source.addEventListener("sync", (event) => {
@@ -6790,7 +6875,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "mapa"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   bar.replaceChildren(...items.filter(Boolean));
 }
 

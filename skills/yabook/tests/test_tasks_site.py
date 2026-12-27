@@ -609,7 +609,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             [first, current, [menuShown().length, app.menu.sum.hidden]]
         """, [])
         pinned = ["quadro", "semana", "conversas", "ficha"]
-        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [13, True]])
+        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [14, True]])
 
     def test_menu_arrows_only_visit_visible_views(self):
         self.assertEqual(self.evaluate(self.MENU + """
@@ -643,8 +643,8 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
 
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
         self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
-                         [["quadro", "semana", "conversas", "ficha", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"], []])
-        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 3)
+                         [["quadro", "semana", "conversas", "ficha", "mapa", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"], []])
+        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 4)
         for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"), ("testes", "Testes"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
@@ -805,6 +805,25 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             ({ hidden, done, em: app.equipe.em })
         """, [])
         self.assertEqual(found, {"hidden": 0, "done": ["fila", "desenha"], "em": 0})
+
+    def test_map_orders_fronts_by_what_waits_then_what_runs(self):
+        found = self.evaluate("""
+            const task = (id, papel, atualizada) => ({ id, papel, atualizada, numero: 1, titulo: id });
+            const estado = { tarefas: [task("a", "ativo"), task("b", "todo"), task("c", "todo"), task("d", "todo"), task("e", "todo"),
+                task("f", "concluido", "2026-01-01"), task("g", "concluido", "2026-02-01")],
+              mapa: [{ nome: "+Parada", id: "p" }, { nome: "+Roda", id: "r" }, { nome: "+Um", id: "um" }],
+              frentes: [{ nome: "+Um", id: "um", cards: ["f", "a", "b", "c", "d", "e", "g"].map((id) => ({ id, espera: id === "b" || id === "c" })) }] };
+            const crew = [{ frente: "+Roda", agente: { turno: true, card: { numero: 7, titulo: "Guia" } }, desenvolvedores: [], fila: [] },
+              { frente: "+Parada", agente: { card: { numero: 8, titulo: "Velho" } }, desenvolvedores: [], fila: [] }];
+            const map = mapFronts(estado, [{ origem: "card", tarefa: "c", chave: "x", texto: "Ok" }, { origem: "chat", espera: "interrompido", frente: { nome: "+Um" } },
+              { origem: "chat", chave: "y", texto: "Sigo?", frente: { nome: "+Um" } },
+              { origem: "chat", chave: "z", texto: "Segue parado.", frente: { nome: "+Um" } }], crew);
+            const ids = (list) => list.map((item) => item.id);
+            ({ names: map.map((entry) => entry.front.nome), ranks: map.map((entry) => entry.rank), work: map.map((entry) => entry.work),
+               waits: map[0].waits.map((item) => item.key || item.task), doing: ids(map[0].doing), next: ids(map[0].next), done: ids(map[0].done) })
+        """, [])
+        self.assertEqual(found, {"names": ["+Um", "+Roda", "+Parada"], "ranks": [0, 1, 3], "work": ["", "@7 Guia", ""],
+                                 "waits": ["x", "y", "b"], "doing": ["a"], "next": ["b", "c", "d"], "done": ["g", "f"]})
 
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),
