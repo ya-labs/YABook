@@ -22,7 +22,7 @@ from background import launch, run_apart
 from repo_identity import identity
 from . import agents, events, rounds, tokens
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
-from .store import TaskStore, atomic_write, now
+from .store import TaskStore, atomic_write, local_only, now
 try:
     from . import front_queue, fronts
 except ImportError:  # plugins separados: sem a parte de Agentes
@@ -1232,7 +1232,8 @@ def stop(cfg, config_path=None, spawn=True, wait=None):
 
 def _mirror(cfg, config_path, changed):
     """Status e Size no GitHub Project, sem o turno esperar a rede."""
-    if not changed or (cfg.get("tasks") or {}).get("espelho", {}) is False:
+    tasks = cfg.get("tasks") or {}
+    if not changed or local_only(tasks) or tasks.get("espelho", {}) is False:
         return False
     script = Path(__file__).resolve().parents[1] / "yabook_tasks.py"
     command = [sys.executable, str(script)] + (["--config", str(config_path)] if config_path else []) + ["espelhar"]

@@ -2,11 +2,12 @@
 import hashlib
 import json
 import re
+import shutil
 import socket
 from pathlib import Path
 
-from . import remote
-from .store import is_data_repo, scaffold
+from . import processes, remote
+from .store import is_data_repo, local_only as is_local, scaffold
 
 DEFAULT_ROOT = Path.home() / ".local/share/yabook/tasks"
 _REPOSITORY = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
@@ -37,9 +38,29 @@ def _resolve(path):
     return str(Path(path).expanduser().resolve()) if path else None
 
 
+def _requirements():
+    """O que o commit do quadro precisa, conferido antes de criar qualquer coisa."""
+    if not shutil.which("git"):
+        raise ValueError("Instale o Git e rode de novo: https://git-scm.com/downloads")
+    found = (shutil.which(name) for name in ("python3", "python", "py"))  # os mesmos que o pre-commit procura
+    if not any(path and not processes.run([path, "-c", ""], timeout=30).returncode for path in found):
+        raise ValueError("Instale o Python 3 e deixe `python3`, `python` ou `py` no PATH: o commit do quadro precisa dele")
+
+
+def _has_commit(root):
+    return not remote.git(root, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode
+
+
+def _unused(root):
+    """Pasta que ainda não existe ou está vazia."""
+    if root.is_file():
+        raise ValueError("--root precisa ser uma pasta, não um arquivo: " + str(root))
+    return not root.exists() or not any(root.iterdir())
+
+
 def _local_state(root, repository):
     root = Path(root)
-    if not root.exists() or not any(root.iterdir()):
+    if _unused(root):
         return "absent"
     if not (root / ".git").exists():
         raise ValueError("Destino local ocupado por outro conteúdo: " + str(root))
@@ -49,9 +70,69 @@ def _local_state(root, repository):
     return "reuse"
 
 
-def init_plan(config_path, repository=None, root=None, machine=None, confidential=None, terms=None):
-    owner = remote.whoami()
+CONNECT = ("Ligar ao GitHub depois: crie um repositório privado vazio, rode "
+           "`git remote add origin https://github.com/dono/repo.git` e `git push -u origin main` na pasta e ponha "
+           '`"repository": "dono/repo"` em `tasks` na configuração. O quadro deixa de ser só local sozinho.')
+
+
+def _local_folder(root):
+    """Estado da pasta de um quadro só neste PC: nova ou um quadro sem remoto."""
+    root = Path(root)
+    if _unused(root):
+        return "absent"
+    if [item.name for item in root.iterdir()] == [".git"] and not _has_commit(root) and not remote.git(root, "remote").stdout.strip():
+        return "absent"  # só o `git init`: o que sobra de uma aplicação interrompida
+    if not (root / ".git").exists() or not is_data_repo(root):
+        raise ValueError("Destino local ocupado por outro conteúdo: " + str(root))
+    if remote.git(root, "remote").stdout.strip():
+        raise ValueError("A pasta já tem um remoto; rode sem --local: " + str(root))
+    return "reuse"
+
+
+def _plan(cfg, root, machine, confidential, terms, **fields):
+    confidential = _resolve(confidential or cfg.get("confidential"))
+    terms = _resolve(terms or cfg.get("terms"))
+    warnings = [w for w in (
+        None if terms else "Sem lista de termos proibidos: o pre-commit apenas avisa nesta máquina.",
+        None if not confidential or Path(confidential).is_dir() else "Base confidencial não existe nesta máquina.",
+        None if not terms or Path(terms).is_file() else "Lista de termos ainda não existe; crie o arquivo antes do primeiro commit.",
+    ) if w]
+    plan = dict(fields, root=root, machine=machine_name(machine or cfg.get("machine")), confidential=confidential,
+                terms=terms, warnings=warnings)
+    plan["operations"] = plan["operations"] + ["set-hooks-path", "set-terms" if terms else "warn-no-terms", "write-machine-config"]
+    return plan
+
+
+def _folder(cfg, root):
+    root = _resolve(root or cfg.get("root") or DEFAULT_ROOT)
+    if cfg.get("root") and cfg["root"] != root:
+        raise ValueError("Configuração já usa outra pasta local: " + cfg["root"])
+    return root
+
+
+def init_plan(config_path, repository=None, root=None, machine=None, confidential=None, terms=None, local_only=False):
     cfg = read_config(config_path).get("tasks", {})
+    _requirements()
+    if local_only:  # nada de GitHub: nem a conta é consultada
+        if repository or cfg.get("repository"):
+            raise ValueError("--local não vale com repositório do GitHub")
+        root = _folder(cfg, root)
+        local = _local_folder(root)
+        plan = _plan(cfg, root, machine, confidential, terms, local_only=True, owner=None, repository=None, existing=False,
+                     local=local, operations=["create-local-folder", "scaffold", "commit"] if local == "absent"
+                     else ["reuse-local", "scaffold-if-empty"])
+        plan["warnings"].append("Quadro só neste PC: sem cópia fora dele. " + CONNECT)
+        plan["approval_hash"] = digest(plan)
+        return plan
+    if is_local(cfg):
+        raise ValueError("Este quadro é só local. " + CONNECT)
+    try:
+        owner = remote.whoami()
+    except (OSError, ValueError) as error:
+        detail = "o `gh` não está instalado" if isinstance(error, FileNotFoundError) else str(error)
+        hint = "" if repository or cfg.get("repository") else " Para usar o Tasks só neste PC, sem conta: init-plan --local"
+        raise ValueError("Sem acesso ao GitHub (%s).%s" % (detail, hint)) from None
+    default = not repository and not cfg.get("repository")
     repository = repository or cfg.get("repository") or owner + "/YABook-task-" + owner
     if not _REPOSITORY.fullmatch(repository) or repository.split("/")[1] in (".", ".."):
         raise ValueError("Informe o repositório no formato proprietário/nome")
@@ -62,14 +143,10 @@ def init_plan(config_path, repository=None, root=None, machine=None, confidentia
         raise ValueError("Repositório de outra conta precisa existir e estar acessível")
     if found is not None and not found["private"]:
         raise ValueError("Repositório existente não é privado")
-    root = _resolve(root or cfg.get("root") or DEFAULT_ROOT)
-    if cfg.get("root") and cfg["root"] != root:
-        raise ValueError("Configuração já usa outra pasta local: " + cfg["root"])
+    root = _folder(cfg, root)
     local = _local_state(root, repository)
     if local == "reuse" and found is None:
         raise ValueError("Repositório local existe, mas o remoto não foi encontrado")
-    confidential = _resolve(confidential or cfg.get("confidential"))
-    terms = _resolve(terms or cfg.get("terms"))
     operations = []
     if found is None:
         operations += ["create-private-repository", "scaffold", "commit", "push"]
@@ -77,22 +154,18 @@ def init_plan(config_path, repository=None, root=None, machine=None, confidentia
         operations += ["clone-existing", "scaffold-if-empty"]
     else:
         operations += ["reuse-local", "scaffold-if-empty"]
-    operations += ["set-hooks-path", "set-terms" if terms else "warn-no-terms", "write-machine-config"]
-    plan = dict(owner=owner, repository=repository, existing=found is not None, local=local, root=root,
-                machine=machine_name(machine or cfg.get("machine")), confidential=confidential, terms=terms,
-                warnings=[w for w in (
-                    None if terms else "Sem lista de termos proibidos: o pre-commit apenas avisa nesta máquina.",
-                    None if not confidential or Path(confidential).is_dir() else "Base confidencial não existe nesta máquina.",
-                    None if not terms or Path(terms).is_file() else "Lista de termos ainda não existe; crie o arquivo antes do primeiro commit.",
-                ) if w],
-                operations=operations)
+    plan = _plan(cfg, root, machine, confidential, terms, owner=owner, repository=repository, existing=found is not None,
+                 local=local, operations=operations)
+    if found is not None and default:
+        plan["warnings"].insert(0, "ATENÇÃO: o quadro %s já existe no GitHub e não está na configuração. Aplicar conecta a "
+                                   "ele, não cria um novo. Para começar do zero neste PC: init-plan --local." % repository)
     plan["approval_hash"] = digest(plan)
     return plan
 
 
 def _commit_scaffold(root, message):
     created = scaffold(root)
-    if not created:
+    if not created and _has_commit(root):
         return None
     remote.git(root, "add", "-A")
     if not remote.git(root, "diff", "--cached", "--name-only").stdout.strip():
@@ -101,11 +174,55 @@ def _commit_scaffold(root, message):
     return remote.git(root, "rev-parse", "--short", "HEAD").stdout.strip()
 
 
+def _identity(root):
+    """PC sem `user.name` ou `user.email`: o quadro ganha os dele, só neste repositório, para o commit não falhar."""
+    for key, value in (("user.name", "YABook Tasks"), ("user.email", "tasks@localhost")):
+        if not remote.git(root, "config", key, check=False).stdout.strip():
+            remote.git(root, "config", key, value)
+
+
+def _write_machine(config_path, full, cfg, plan):
+    for key in ("confidential", "terms"):
+        if plan[key]:
+            cfg[key] = plan[key]
+        else:
+            cfg.pop(key, None)
+    cfg.setdefault("policy", "automatic")
+    full["tasks"] = cfg
+    write_config(config_path, full)
+
+
+def _apply_local(plan, config_path):
+    root = Path(plan["root"])
+    full = read_config(config_path)
+    cfg = full.get("tasks", {})
+    if cfg.get("repository"):
+        raise ValueError("Configuração já usa um repositório do GitHub")
+    if _local_folder(root) != plan["local"]:
+        raise ValueError("Pasta local mudou; refazer task init")
+    if plan["local"] == "absent":
+        root.mkdir(parents=True, exist_ok=True)
+        remote.git(root, "init", "-b", "main")
+    if not _has_commit(root):  # um `git init` anterior pode ter deixado outra branch; a sincronização pede `main`
+        remote.git(root, "symbolic-ref", "HEAD", "refs/heads/main")
+    _identity(root)
+    remote.git(root, "config", "core.hooksPath", ".githooks")
+    if plan["terms"]:
+        remote.git(root, "config", "yabook.terms", plan["terms"])
+    commit = _commit_scaffold(root, "chore: inicializa repositório do YABook Tasks")
+    _write_machine(config_path, full, dict(cfg, local_only=True, root=str(root), machine=plan["machine"]), plan)
+    return dict(repository=None, root=str(root), machine=plan["machine"], created=plan["local"] == "absent",
+                commit=commit, pushed=False, warnings=plan["warnings"])
+
+
 def init_apply(plan, approval_hash, config_path):
     expected = dict(plan)
     expected.pop("approval_hash", None)
     if digest(expected) != approval_hash or plan.get("approval_hash") != approval_hash:
         raise ValueError("Plano alterado; refazer task init")
+    _requirements()
+    if plan.get("local_only"):
+        return _apply_local(plan, config_path)
     if remote.whoami() != plan["owner"]:
         raise ValueError("Conta autenticada mudou; refazer task init")
     repository, root = plan["repository"], Path(plan["root"])
@@ -133,7 +250,8 @@ def init_apply(plan, approval_hash, config_path):
     remote.git(root, "config", "core.hooksPath", ".githooks")
     if plan["terms"]:
         remote.git(root, "config", "yabook.terms", plan["terms"])
-    if not is_data_repo(root):
+    _identity(root)
+    if not is_data_repo(root) or not _has_commit(root):
         commit = _commit_scaffold(root, message)
     elif not (root / ".githooks" / "pre-commit").exists():
         commit = _commit_scaffold(root, "chore: restaura trava de commit do YABook Tasks")
@@ -143,13 +261,7 @@ def init_apply(plan, approval_hash, config_path):
         remote.git(root, "push", "-u", "origin", branch)
         pushed = True
     cfg = dict(cfg, repository=repository, root=str(root), machine=plan["machine"])
-    for key in ("confidential", "terms"):
-        if plan[key]:
-            cfg[key] = plan[key]
-        else:
-            cfg.pop(key, None)
-    cfg.setdefault("policy", "automatic")
-    full["tasks"] = cfg
-    write_config(config_path, full)
+    cfg.pop("local_only", None)
+    _write_machine(config_path, full, cfg, plan)
     return dict(repository=repository, root=str(root), machine=plan["machine"], created=found is None,
                 commit=commit, pushed=pushed, warnings=plan["warnings"])

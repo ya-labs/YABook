@@ -34,7 +34,7 @@ Leia ao tratar do tema:
 - `do task init` roda `init-apply --plan <arquivo> --approval-hash <hash>` com o
   plano apresentado; plano, conta, remoto ou pasta alterados exigem novo plano.
 - Padrão: `YABook-task-<loginGitHub>`, o mesmo nas duas máquinas (a segunda
-  conecta o existente); outra conta exige repositório privado existente.
+  conecta e avisa); outra conta exige repositório privado; sem conta, `--local`.
 - A aplicação define `core.hooksPath` para `.githooks` e, com `--terms`, grava
   `yabook.terms` no Git local. Sem lista, o `pre-commit` apenas avisa.
 
