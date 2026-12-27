@@ -4,8 +4,9 @@ Edições por comando (ex.: script que preserva encoding) não informam o alvo d
 Para elas o hook compara os metadados dos backups no `PreToolUse` e no `PostToolUse`. O backup traz a versão anterior, então não há cópia extra.
 
 Em repositório Git, qualquer comando de shell também é comparado: o hook tira um retrato do worktree
-antes e depois (árvore gravada por um índice temporário, sem tocar no índice real nem no stash) e
-registra a versão anterior de cada arquivo que o comando alterou, criou ou removeu.
+antes e depois (um `git add -A` num índice temporário, sem tocar no índice real nem no stash) e
+registra a versão anterior de cada arquivo que o comando alterou, criou ou removeu. Índices iguais byte
+a byte encerram a comparação, sem abrir o Git de novo.
 
 Cada ação tem uma marca em disco, que guarda o retrato até o registro. A que sobra mostra ao próximo hook o que o
 aplicativo cancelou ou o que o Git lento deixou por registrar.
@@ -69,6 +70,19 @@ class Postponed(SnapshotFailed):
               "`$yabook diff`; um dos próximos comandos a registra.")
 
 
+class Incomplete(SnapshotFailed):
+    """O registro saiu, menos os arquivos cuja versão anterior sumiu."""
+    result = "perdido"
+
+    def __init__(self, paths):
+        super().__init__("%d sem a versão anterior" % len(paths))
+        self.paths = paths
+        names = ", ".join("`%s`" % " ".join(path.split())[:120] for path in paths[:3])
+        more = " e mais %d" % (len(paths) - 3) if len(paths) > 3 else ""
+        self.notice = ("YABook: a versão anterior de %s%s se perdeu e não está no `$yabook diff`; a dos outros arquivos que o "
+                       "comando mudou está. Pode acontecer de novo nesta rodada, sem outro aviso." % (names, more))
+
+
 def _git(cwd, *args, env=None, input=None, until=None):
     timeout = GIT_TIMEOUT if until is None else max(0.05, until - time.monotonic())
     # Arquivo em vez de pipe: no Windows, o prazo só valeria quando os processos que o Git abriu fechassem o pipe.
@@ -76,7 +90,8 @@ def _git(cwd, *args, env=None, input=None, until=None):
         if input:
             source.write(input)
             source.seek(0)
-        command = ["git", "-C", str(cwd), *args]
+        program, env = process.git(dict(os.environ if env is None else env))
+        command = [program, "-C", str(cwd), *args]
         code = process.run(command, stdin=source, stdout=output, timeout=timeout, env=env)
         output.seek(0)
         return subprocess.CompletedProcess(command, code, output.read())
@@ -88,25 +103,21 @@ def _checked(result):
     return result.stdout
 
 
-def _contents(top, tree, paths, env, until=None):
-    """Conteúdo de cada caminho na árvore, com um processo só para todos."""
-    paths = [path for path in paths if "\n" not in path]  # a quebra de linha separa os pedidos
-    if not paths:
+def _contents(top, objects, env, until=None):
+    """Conteúdo de {caminho: objeto} como o Git guarda, com um processo só para todos; o objeto que sumiu fica de fora."""
+    if not objects:
         return {}
-    request = "".join("%s:%s\n" % (tree, path) for path in paths).encode("utf-8", "surrogateescape")
-    output = _checked(_git(top, "cat-file", "--batch", env=env, input=request, until=until))
+    output = _checked(_git(top, "cat-file", "--batch", env=env, input="\n".join([*objects.values(), ""]).encode(), until=until))
     found, position = {}, 0
-    for path in paths:
-        end = output.find(b"\n", position)
-        if end < 0:
-            break
+    for path in objects:
+        end = output.index(b"\n", position)
         header = output[position:end].rsplit(b" ", 2)
-        position = end + 1
         if header[-1] == b"missing":
+            position = end + 1
             continue
-        size = int(header[-1])
-        found[path] = output[position:position + size]
-        position += size + 1
+        position = end + 1 + int(header[-1])
+        found[path] = output[end + 1:position]
+        position += 1
     return found
 
 
@@ -198,7 +209,7 @@ def _layout(root):
 
 
 def git_snapshot(root, objects=None, known=None, until=None):
-    """Árvore com o estado atual do worktree (rastreados e novos não ignorados); None fora do Git.
+    """Índice com o estado atual do worktree (rastreados e novos não ignorados); None fora do Git.
 
     No Git, sem conseguir até `until`, levanta SnapshotFailed.
 
@@ -223,14 +234,13 @@ def git_snapshot(root, objects=None, known=None, until=None):
         # Junto dos objetos: se o hook for encerrado no meio, sai com eles.
         temporary = Path(objects) / ("indice-" + uuid.uuid4().hex)
         if index.exists():
-            shutil.copy2(index, temporary)  # parte do índice real: o cache de stat deixa o add rápido
+            # Parte do índice real: o cache de stat deixa o add rápido. Do retrato anterior seria mais rápido, mas um arquivo
+            # já alterado que mude sem trocar tamanho nem data passaria por igual.
+            shutil.copy2(index, temporary)
         env = dict(_objects_env(objects, real), GIT_INDEX_FILE=str(temporary))
         if _git(top, "-c", "core.compression=0", "add", "-A", env=env, until=until).returncode:
             raise SnapshotFailed("git add recusou o worktree")
-        tree = _git(top, "write-tree", env=env, until=until)
-        if tree.returncode:
-            raise SnapshotFailed("git write-tree falhou")
-        result = dict(top=top, tree=tree.stdout.decode().strip(), objetos=str(objects), reais=str(real),
+        result = dict(top=top, arquivo=str(temporary), objetos=str(objects), reais=str(real),
                       indice=str(index))
         return result
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
@@ -362,9 +372,14 @@ def postpone(mark):
 
 def settle_pending(cfg, event, pending, after):
     """Registra o que ficou pendente, do mais antigo ao mais novo, com o retrato do comando atual se houver."""
-    until = time.monotonic() + RECORD_TIMEOUT
+    until, lost = time.monotonic() + RECORD_TIMEOUT, []
     for mark, data in pending:
-        _settle(cfg, event, mark, data, after, until)
+        try:
+            _settle(cfg, event, mark, data, after, until)
+        except Incomplete as error:  # não atrasa os seguintes
+            lost += error.paths
+    if lost:
+        raise Incomplete(lost)
 
 
 def _settle(cfg, event, mark, data, after, until):
@@ -373,6 +388,9 @@ def _settle(cfg, event, mark, data, after, until):
         if not after or after["top"] != before["top"]:
             after = git_snapshot(before["top"], before["objetos"], before, until)
         recorded = _record_changes(cfg, event, data, after, until)
+    except Incomplete:  # tentar de novo não traz o objeto de volta, e o resto já está registrado
+        finish(mark, data)
+        raise
     except Exception as error:
         # Demora, trava e retrato recusado passam; outro erro que se repete não pode ficar para sempre.
         if not isinstance(error, (SnapshotFailed, subprocess.TimeoutExpired, BlockingIOError)):
@@ -387,42 +405,61 @@ def _settle(cfg, event, mark, data, after, until):
     return recorded
 
 
+def _index(snapshot):
+    """Conteúdo do índice do retrato; None no retrato de uma versão anterior, que só tem a árvore."""
+    if not snapshot.get("arquivo"):
+        return None
+    path = Path(snapshot["arquivo"])
+    return path.read_bytes() if path.exists() else b""
+
+
+def _files(snapshot, env, until):
+    """{caminho: (modo, objeto)} do retrato."""
+    if snapshot.get("arquivo"):
+        args, env = ("ls-files", "--stage", "-z"), dict(env, GIT_INDEX_FILE=snapshot["arquivo"])
+    else:
+        args = ("ls-tree", "-r", "-z", "--full-tree", snapshot["tree"])
+    listing = _checked(_git(snapshot["top"], *args, env=env, until=until)).decode("utf-8", "surrogateescape")
+    found = {}
+    for line in listing.split("\0")[:-1]:
+        header, _, path = line.partition("\t")
+        fields = header.split(" ")
+        found[path] = fields[0], fields[1 if snapshot.get("arquivo") else 2]
+    return found
+
+
 def _record_changes(cfg, event, data, after, until):
     """Compara o retrato da marca com `after` e guarda as versões anteriores na rodada em que o comando rodou."""
     before = data["retrato"]
-    if after["tree"] == before["tree"]:
+    if _index(after) == _index(before):
         return 0
     env = _objects_env(before["objetos"], before["reais"], after["objetos"])
-    listing = _git(before["top"], "diff", "--raw", "--no-abbrev", "-z", "--no-renames", before["tree"], after["tree"],
-                   env=env, until=until)
-    fields = _checked(listing).decode("utf-8", "surrogateescape").split("\0")
-    changes, objects = [], {}
-    for header, rel in zip(fields[0::2], fields[1::2]):
-        old_mode, new_mode, old_object, _, status = header.lstrip(":").split(" ")
-        if GITLINK not in (old_mode, new_mode):  # worktree ou submódulo dentro do projeto é pasta, não arquivo
-            changes.append((status, rel))
-            objects[rel] = old_object
+    old, new = _files(before, env, until), _files(after, env, until)
+    # Worktree ou submódulo dentro do projeto é pasta, não arquivo.
+    changes = [path for path in sorted({*old, *new}) if old.get(path) != new.get(path)
+               and GITLINK not in (old.get(path, " ")[0], new.get(path, " ")[0])]
     if not changes:
         return 0
     current, options = session(cfg, data["raiz"], event, data["rodada"])
-    # Versão anterior vem da árvore do retrato; arquivo criado não tem.
-    previous = [rel for status, rel in changes if status != "A"]
-    contents = _contents(before["top"], before["tree"], previous, env, until)
-    # Com core.autocrlf, a árvore guarda LF: comparado ao arquivo em CRLF, o .patch marcaria todas as linhas.
-    windows = [rel for rel in previous if b"\r\n" not in contents.get(rel, b"") and _windows_lines(Path(before["top"]) / rel)]
-    contents.update(_disk_contents(before["top"], {rel: objects[rel] for rel in windows}, env, until))
+    objects = {path: old[path][1] for path in changes if path in old}  # arquivo criado não tem versão anterior
+    # Com core.autocrlf, o Git guarda LF: comparado ao arquivo em CRLF, o .patch marcaria todas as linhas.
+    windows = {path: name for path, name in objects.items() if _windows_lines(Path(before["top"]) / path)}
+    contents = _disk_contents(before["top"], windows, env, until)
+    contents.update(_contents(before["top"], {path: name for path, name in objects.items() if path not in contents}, env, until))
     pairs = []
     with tempfile.TemporaryDirectory(dir=before["objetos"]) as folder:
-        for number, (status, rel) in enumerate(changes):
+        for number, rel in enumerate(changes):
+            if rel in objects and rel not in contents:
+                continue  # sem a versão anterior, o registro diria que o arquivo é novo
             source = None
-            if status != "A":
-                if rel not in contents:
-                    continue  # sem a versão anterior, o registro diria que o arquivo é novo
+            if rel in objects:
                 source = Path(folder) / str(number)
                 source.write_bytes(contents[rel])
             pairs.append((Path(before["top"]) / rel, source))
         recorded = current.record_all(pairs, data["rodada"], origin="shell", since=data["quando"])
     _prune(current, options)
+    if lost := [rel for rel in objects if rel not in contents]:
+        raise Incomplete(lost)
     return recorded
 
 
