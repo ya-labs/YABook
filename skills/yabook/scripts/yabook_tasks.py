@@ -462,6 +462,7 @@ def build_parser():
     hours.add_argument("--data", required=True, help="AAAA-MM-DD, DD/MM ou hoje")
     hours.add_argument("--de", required=True, help="Tarefa de origem (id ou @n)")
     hours.add_argument("--para", required=True, help="Tarefa de destino (id ou @n)")
+    hours.add_argument("--conversa", help="Só as janelas que só esta conversa marcou (id da sessão do chat)")
     hours.add_argument("--janelas", help="Inícios separados por vírgula (ex.: 09:00,09:15); padrão: todas do dia")
     sub.add_parser("estimativa", help="Size das tarefas concluídas comparado às horas registradas")
     calibrar = sub.add_parser("calibrar", help="Consultar sugestões, aprender por escopo e propor mudança de contrato")
@@ -1182,7 +1183,8 @@ def run(args):
         from tasks_runtime.commands import parse_date
         starts = {s.strip() for s in args.janelas.split(",") if s.strip()} if args.janelas else None
         return sheet.move_windows(store, cfg.get("machine"), parse_date(args.data, past=True),
-                                  store.resolve(args.de), store.resolve(args.para), starts)
+                                  store.resolve(args.de), store.resolve(args.para), starts,
+                                  __import__("yabook_hook").state_path(dict(session_id=args.conversa)).stem if args.conversa else None)
     if args.command == "dividir-issues":
         return tasks.split_issues(args.apply)
     if args.command == "estimativa":

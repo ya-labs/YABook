@@ -61,6 +61,24 @@ def _turn_file(store, session):
     return store.root / "local" / "turnos" / (session + ".json")
 
 
+def _pending_file(store, session, kind):
+    return store.root / "local" / "pendentes" / ("%s-%s.json" % (session, kind))
+
+
+def _adopt(store, tasks_cfg, session, begun):
+    """O começo do turno que a base ocupada não deixou gravar passa a valer no evento seguinte (#979)."""
+    path = _session_file(store, session)
+    state = _read(path, {})
+    current = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
+    if not current or not store.exists(current):
+        return
+    state["turno_trabalho"] = begun["inicio"]
+    _write_session(path, state)
+    closed = {column["id"] for column in store.columns() if column["papel"] in ("concluido", "arquivado")}
+    if tasks_cfg.get("capturar_horas") is not False and store.get(current)["data"].get("coluna") not in closed:
+        mark(store, tasks_cfg.get("machine"), current, datetime.datetime.fromisoformat(begun["inicio"]), session=session)
+
+
 def open_store(cfg):
     tasks = (cfg or {}).get("tasks") or {}
     if not tasks.get("root") or not Path(tasks["root"], "quadro.yml").is_file():
@@ -533,8 +551,16 @@ def prompt(cfg, session, when=None, text="", agent="", conversation="", transcri
     if store is None:
         return ""
     when = when or datetime.datetime.now().astimezone()
+    begun = _pending_file(store, session, "inicio")
+    earlier = _read(begun, None)
+    if (text or "").strip() and not administrative(text):
+        atomic_write(begun, json.dumps(dict(inicio=when.isoformat())))  # sem trava: as horas não somem com a base ocupada
     with store.lock():
+        _late_round(store, tasks_cfg, session)
+        if earlier:
+            _adopt(store, tasks_cfg, session, earlier)
         reply = _prompt(store, tasks_cfg, session, when, text, agent, conversation, text if own is None else own)
+        begun.unlink(missing_ok=True)
         if notice := _subject_notice(store, session, text if own is None else own):
             reply = "\n".join(filter(None, (reply, notice)))
         # Marca o início do turno para a extensão mostrar a conversa como "trabalhando".
@@ -576,14 +602,40 @@ def record_round(cfg, session, agent="", conversation="", transcript="", message
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
-    with store.lock():
-        marker = _turn_file(store, session)
-        turn = _read(marker, {})
-        try:
-            marker.unlink()  # fim do turno, com ou sem tarefa ativa; o Stop repetido não conta de novo
-        except OSError:
-            pass
-        message = message or (rounds.last_assistant(transcript) if transcript else "")
+    marker = _turn_file(store, session)
+    message = message or (rounds.last_assistant(transcript) if transcript else "")
+    try:
+        with store.lock():
+            _late_round(store, tasks_cfg, session)
+            turn = _read(marker, {})
+            try:
+                marker.unlink()  # fim do turno, com ou sem tarefa ativa; o Stop repetido não conta de novo
+            except OSError:
+                pass
+            return _close_round(store, tasks_cfg, session, turn, agent, conversation, transcript, message, when, commands)
+    except BlockingIOError:
+        turn = _read(marker, None)
+        if turn is not None:  # guarda a rodada para gravar no evento seguinte (#979)
+            when = when or datetime.datetime.now().astimezone()
+            atomic_write(_pending_file(store, session, "rodada"), json.dumps(dict(
+                turn=turn, agent=agent, conversation=conversation, transcript=transcript, message=message,
+                when=when.isoformat(), commands=commands), ensure_ascii=False))
+            marker.unlink(missing_ok=True)
+        raise
+
+
+def _late_round(store, tasks_cfg, session):
+    """Grava a rodada que ficou guardada; pede a trava de quem chama."""
+    path = _pending_file(store, session, "rodada")
+    saved = _read(path, None)
+    if not saved:
+        return
+    path.unlink(missing_ok=True)
+    _close_round(store, tasks_cfg, session, saved["turn"], saved["agent"], saved["conversation"], saved["transcript"],
+                 saved["message"], datetime.datetime.fromisoformat(saved["when"]), saved["commands"])
+
+
+def _close_round(store, tasks_cfg, session, turn, agent, conversation, transcript, message, when, commands):
         counts = _turn_tokens(turn)
         found = {}
         try:
@@ -630,7 +682,8 @@ def _record_round(store, tasks_cfg, session, agent, conversation, transcript, me
     if not finished and roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
         return ""
     # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
-    key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
+    # A chave não leva o card: o Stop repetido depois da conclusão cairia no épico (#978).
+    key = hashlib.sha256((message or "").encode("utf-8")).hexdigest()[:16]
     if not message or state.get("ultima_rodada") == key:
         return ""
     rework = _rework(state, current, commands or [])
@@ -967,7 +1020,7 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
         if roles.get(task.get("coluna")) in ("concluido", "arquivado"):
             current = None
         elif not blocked and not admin and tasks_cfg.get("capturar_horas") is not False:
-            mark(store, tasks_cfg.get("machine"), current, when)
+            mark(store, tasks_cfg.get("machine"), current, when, session=session)
     else:
         current = None
     # Sem escolha na sessão, a tarefa sugerida da máquina também avisa: é a candidata a retomar.
@@ -1012,6 +1065,10 @@ def work(cfg, session, when=None, card=None):
         return False
     when = when or datetime.datetime.now().astimezone()
     with store.lock():
+        begun = _pending_file(store, session, "inicio")
+        if not card and (saved := _read(begun, None)):
+            _adopt(store, tasks_cfg, session, saved)
+            begun.unlink(missing_ok=True)
         state = _read(_session_file(store, session), {})
         target = card or state.get("ativa") or state.get("epico")
         started = state.get("turno_trabalho")
@@ -1024,7 +1081,7 @@ def work(cfg, session, when=None, card=None):
         closed = {c["id"] for c in store.columns() if c["papel"] in ("arquivado", "concluido")}
         if data["coluna"] in closed or data["tipo"] == "pergunta":
             return False
-        return mark(store, tasks_cfg.get("machine"), target, when)
+        return mark(store, tasks_cfg.get("machine"), target, when, session=session)
 
 
 def end_turn(cfg, session):
@@ -1043,7 +1100,7 @@ def window(when, minutes=WINDOW_MINUTES):
     return when.strftime("%Y-%m-%d"), "%02d:%02d" % (when.hour, minute)
 
 
-def mark(store, machine, identifier, when, *, minutes=WINDOW_MINUTES):
+def mark(store, machine, identifier, when, *, minutes=WINDOW_MINUTES, session=None):
     """Marca a janela uma vez por tarefa e duração."""
     day, start = window(when, minutes)
     cache = store.root / "local" / "janelas.json"
@@ -1054,19 +1111,26 @@ def mark(store, machine, identifier, when, *, minutes=WINDOW_MINUTES):
             seen = dict(data=day, marcas=[])
         legacy_key = start + " " + identifier
         key = f"{legacy_key} {minutes}"
-        if key in seen["marcas"] or (minutes == LEGACY_WINDOW_MINUTES and legacy_key in seen["marcas"]):
+        repeated = key in seen["marcas"] or (minutes == LEGACY_WINDOW_MINUTES and legacy_key in seen["marcas"])
+        # Outra conversa na mesma janela ganha a própria linha, para `horas mover` separar; o total não muda.
+        chats = seen.setdefault("conversas", {}).setdefault(key, [])
+        if repeated and (not session or session in chats):
             return False
         machine = events._machine(machine)
         path = store.root / "horas" / ("%s-%s.jsonl" % (day[:7], machine))
         path.parent.mkdir(exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write(json.dumps(dict(tipo="janela", data=day, janela=start, minutos=minutes, tarefa=identifier),
+            stream.write(json.dumps(dict(tipo="janela", data=day, janela=start, minutos=minutes, tarefa=identifier,
+                                         **({"conversa": session} if session else {})),
                                     ensure_ascii=False, separators=(",", ":")) + "\n")
         if past:
-            return True
-        seen["marcas"].append(key)
+            return not repeated
+        if session:
+            chats.append(session)
+        if not repeated:
+            seen["marcas"].append(key)
         atomic_write(cache, json.dumps(seen, ensure_ascii=False) + "\n")
-        return True
+        return not repeated
 
 
 def stop(cfg, config_path=None, spawn=True):

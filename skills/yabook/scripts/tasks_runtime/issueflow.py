@@ -207,21 +207,23 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
     if ("— " + note) in task["body"]:
         note = None  # mesma fase repetida não duplica o registro
     result = dict(id=data["id"], fase=fase, coluna=changes.get("coluna", data["coluna"]), movida=bool(changes.get("coluna")))
-    if changes or unset or note:
-        tasks.merge_confirmed = fase == "integrado"  # o merge já foi conferido no GitHub
-        updated = tasks.edit(data["id"], changes, unset, note, task["revision"])
-        if warning := updated.get("aviso_cobertura"):
-            result["aviso_cobertura"] = warning
-    if fase == "inicio" and activate:
-        if notice := start_notice(store.get(data["id"])["data"]):
-            result["aviso_estimativa"] = notice
-        atomic_write(store.root / "local" / "ativa.json",
-                     json.dumps(dict(id=data["id"], desde=now(), origem="issue"), ensure_ascii=False) + "\n")
-        if session:
-            from . import capture
-            notice = capture.set_active(store, session, data["id"], cfg)
-            if notice:
-                result["aviso_retroativo"] = notice
+    # Card e conversa mudam juntos: com a base ocupada, nenhum dos dois (#979).
+    with store.lock():
+        if changes or unset or note:
+            tasks.merge_confirmed = fase == "integrado"  # o merge já foi conferido no GitHub
+            updated = tasks.edit(data["id"], changes, unset, note, task["revision"])
+            if warning := updated.get("aviso_cobertura"):
+                result["aviso_cobertura"] = warning
+        if fase == "inicio" and activate:
+            if notice := start_notice(store.get(data["id"])["data"]):
+                result["aviso_estimativa"] = notice
+            atomic_write(store.root / "local" / "ativa.json",
+                         json.dumps(dict(id=data["id"], desde=now(), origem="issue"), ensure_ascii=False) + "\n")
+            if session:
+                from . import capture
+                notice = capture.set_active(store, session, data["id"], cfg)
+                if notice:
+                    result["aviso_retroativo"] = notice
     return result
 
 

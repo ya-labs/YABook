@@ -1148,7 +1148,8 @@ def subagent_card(event, command, session):
         kept = {key: value for key, value in kept.items() if now - value[1] < CARD_KEPT}
         capture._write_session(path, dict(kept, **{ref: [found, now]}))
         return found
-    except Exception:
+    except Exception as error:
+        record_stats("tasks.subagent_card", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return None
 
 
@@ -1201,7 +1202,41 @@ def same_tree(first, second):
     return bool(tops[0]) and tops[0] == tops[1]
 
 
-def tasks_issue_flow(event, session):
+def branch_at(event, command):
+    """(chave do comando, branch da pasta em que ele troca de branch); None quando o comando não é de troca."""
+    origin = event.get("cwd") or os.getcwd()
+    if not command or not switches_branch(command, branch_dir(command, origin)):
+        return None
+    folder = branch_dir(command, origin)
+    from tasks_runtime import issueflow
+    head = folder and Path(folder).is_dir() and issueflow._git(folder, "rev-parse", "--abbrev-ref", "HEAD")
+    return hashlib.sha256(command.encode("utf-8", "replace")).hexdigest()[:16], head or ""
+
+
+def remember_branch(event, command, state):
+    """Antes da ferramenta: a branch em que a pasta estava."""
+    if found := branch_at(event, command):
+        kept = state.get("branch_antes") or {}
+        state["branch_antes"] = dict(list(kept.items())[-9:], **{found[0]: found[1]})
+
+
+def same_branch(event, command, state, session):
+    """O comando parecia trocar de branch, mas não há o que prove a troca. Só o host sem hook de antes vale pelo texto."""
+    if not state.get("pretool_seen"):
+        return False
+    found = branch_at(event, command)
+    if not found:
+        return False
+    kept = state.get("branch_antes") or {}
+    if found[0] not in kept:
+        return True
+    before = kept.pop(found[0])
+    state["branch_antes"] = kept
+    session.save(state)
+    return bool(before) and before == found[1]
+
+
+def tasks_issue_flow(event, session, unchanged=False):
     """Branch da issue, PR aberto e PR integrado avançam a tarefa da issue sem depender do agente."""
     command = shell_command(event)
     if not any(pattern.search(command) for pattern in (GIT_BRANCH, WORKTREE_ADD, ISSUE_CREATE, PR_CREATE, PR_MERGE)):
@@ -1290,10 +1325,10 @@ def tasks_issue_flow(event, session):
                     issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0), automatic=True)
             if opened := PR_URL.search(output):  # as outras issues que o PR encerra, sem o turno esperar a rede
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-pr-opened", opened.group(0)])
-        elif (switches_branch(command, branch_dir(command, origin)) or worktree_branch(command, origin)[1]
+        elif (not unchanged and switches_branch(command, branch_dir(command, origin)) or worktree_branch(command, origin)[1]
               or (WORKTREE_ADD.search(command) and worktree_target(command, folder_of(WORKTREE_ADD)))):
             # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
-            switched = switches_branch(command, branch_dir(command, origin))
+            switched = not unchanged and switches_branch(command, branch_dir(command, origin))
             cwd = branch_dir(command, origin) if switched else worktree_target(command, folder_of(WORKTREE_ADD))
             branch = cwd and issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
             if not cwd and not switched:
@@ -1331,7 +1366,8 @@ def tasks_issue_flow(event, session):
                               "verifique o acesso à issue e execute task issue --criar após resolver." % ref)
         record_stats("tasks.issue", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))
     except Exception as error:
-        record_stats("tasks.issue", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        record_stats("tasks.issue", 0, result="trava_ocupada" if isinstance(error, BlockingIOError) else "erro",
+                     error=type(error).__name__ + ": " + str(error)[:160])
         return "YABook Tasks: falha ao processar a issue; confira a configuração e os registros antes de continuar."
     return notice
 
@@ -1546,7 +1582,8 @@ def tasks_bind(command, state, session):
             return "YABook Tasks: sessão segue sem tarefa; o trabalho não atribui horas."
         marker = json.loads((store.root / "local" / "ativa.json").read_text(encoding="utf-8"))
         # `npm start` não adota o card que outra conversa marcou: sem a CLI no comando, a marca tem de ser desta (#978).
-        if after[0] != before[0] and not TASK_START.search(command) and marker.get("sessao") != session:
+        owner = marker.get("sessao")
+        if after[0] != before[0] and (owner != session if owner else not TASK_START.search(command)):
             return ""
         identifier = marker.get("id") or marker.get("epico")
         if after[0] != before[0] and identifier and re.search(r"\bstart\b", command) and store.exists(identifier):
@@ -1869,6 +1906,7 @@ def run(event):
             if TASK_START.search(shell_command(event)):
                 tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event))
             track_turn_command(shell_command(event), state)
+            remember_branch(event, shell_command(event), state)
         session.save(state)
         # O agente só recebe texto antes da ferramenta quando ficou sem a cópia (#841, #998).
         return context(event_name, missing) if missing else {}
@@ -1901,7 +1939,7 @@ def run(event):
                                                       or response.get("exit_code", 0) not in (0, None))
             if not failed and ("movida_para" in reply or not reply):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
-        issue_notice = tasks_issue_flow(event, path.stem)
+        issue_notice = tasks_issue_flow(event, path.stem, same_branch(event, command, state, session))
         if (activated or issue_notice) and not subagent and claude_app(host(event)):  # tarefa assumida no meio da resposta (#919)
             if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", "")):
                 line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome), salvo se o nome já trouxer "

@@ -180,18 +180,39 @@ def correct_windows(store, machine, day, corrections):
 
 
 
-def move_windows(store, machine, day, source, target, starts=None):
-    """Move as janelas de um dia de uma tarefa para outra (todas ou as indicadas)."""
+def _chats_by_start(store, day, source):
+    """{início: conversas que marcaram a janela da tarefa}; janela antiga não diz a conversa."""
+    found = {}
+    for path in sorted((store.root / "horas").glob("%s-*.jsonl" % day[:7])):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("tipo") == "janela" and row.get("data") == day and row.get("tarefa") == source:
+                found.setdefault(row.get("janela"), set()).add(row.get("conversa"))
+    return found
+
+
+def move_windows(store, machine, day, source, target, starts=None, chat=None):
+    """Move as janelas de um dia de uma tarefa para outra (todas ou as indicadas). Com `chat`, só as que só essa conversa
+    marcou; as que outra também marcou ficam e voltam em `compartilhadas`."""
     if source == target:
         raise ValueError("Origem e destino são a mesma tarefa")
     store.get(target)
     selected = store.config().get("ficha", {}).get("maquina")
     rows = [r for r in window_records(store.root, day, selected)[0]
             if r["tarefa"] == source and (not starts or r["janela"] in starts)]
+    shared = []
+    if chat:
+        by_start = _chats_by_start(store, day, source)
+        shared = sorted(r["janela"] for r in rows if chat in by_start.get(r["janela"], ()) and len(by_start[r["janela"]]) > 1)
+        rows = [r for r in rows if by_start.get(r["janela"]) == {chat}]
     if not rows:
-        raise ValueError("Nenhuma janela de %s em %s" % (source, day))
+        raise ValueError("Nenhuma janela de %s em %s%s" % (source, day, " só desta conversa" if chat else ""))
     correct_windows(store, machine, day, [dict(janela=r["janela"], tarefa=source, para=target) for r in rows])
-    return dict(data=day, de=source, para=target, janelas=[r["janela"] for r in rows])
+    return dict(dict(data=day, de=source, para=target, janelas=[r["janela"] for r in rows]),
+                **(dict(compartilhadas=shared) if chat else {}))
 
 
 def _active_slots(windows):
