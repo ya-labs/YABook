@@ -86,6 +86,7 @@ const ICONS = {
   alvo: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.8" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   laptop: '<rect x="3" y="2.5" width="10" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1 13h14M5 10.5 4 13m7-2.5 1 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   livro: '<path d="M8 3.2C5 1.5 2 2.5 2 2.5v11s3-1 6 .7c3-1.7 6-.7 6-.7v-11s-3-1-6 .7zm0 0v11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  fixar: '<path d="M5.5 1.75h5l-.75 4.5 2.5 2.5v1.5h-8.5v-1.5l2.5-2.5zM8 10.25v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   filtro: '<path d="M2 3h12L9.5 8.5V13l-3-1.5v-3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
   salvar: '<path d="M2 2h10l2 2v10H2zM5 2v4h6V2M5 14V9h6v5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
   desfazer: '<path d="M5.5 3 2 6.5 5.5 10M2 6.5h7a4 4 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -298,6 +299,9 @@ function lastChange(task) {
 
 function refreshChangeTimes() {
   if (document.hidden) return;
+  if (app.view === "documentos" && app.docs?.dia && app.docs.dia !== docDay()) render(true);  // "hoje" virou "ontem"
+  // A página que mudou com a aba oculta só conta como vista agora, com a aba na frente.
+  if (app.view === "documentos" && app.docs?.aberta && app.docs.pagina?.caminho === app.docs.aberta) docSeen(app.docs.pagina);
   const now = Date.now();
   document.querySelectorAll("time.card-atualizada[data-updated]").forEach((node) => {
     const text = changeText(Number(node.dataset.updated), now);
@@ -912,8 +916,9 @@ function markdownInline(text, depth = 0) {
     if (/^(\*\*[^*]+\*\*|__[^_]+__)$/.test(part)) return h("strong", {}, markdownInline(part.slice(2, -2), depth + 1));
     if (part.startsWith("*") && part.endsWith("*")) return h("em", {}, markdownInline(part.slice(1, -1), depth + 1));
     const link = part.match(/^\[([^\]]+)\]\(([^\s)]+)\)$/);
+    if (link && docText) return docText.link(withDocText(null, () => markdownInline(link[1], depth + 1)), link[2]);
     if (link && /^https?:\/\//i.test(link[2])) return h("a", { href: link[2], target: "_blank", rel: "noopener noreferrer" }, link[1]);
-    return part;
+    return docText ? docText.cards(part) : part;
   });
 }
 
@@ -4116,6 +4121,423 @@ function progress(epic) {
     h("span", {}, `${epic.concluidas}/${epic.historias}`));
 }
 
+// Tela Documentos (#974): lê as páginas do Docs deste computador, sem editar. A lista vem sem texto; o texto, só da página aberta.
+// O que a pessoa abre e fixa fica neste navegador, só com caminho e data.
+const DOC_NAMES = { aprender: "Para aprender", desenvolvimento: "Desenvolvedor", organizacao: "Organização", "": "Mapa geral" };
+const DOC_ICONS = { agentes: "usuario", desenvolvimento: "laptop", design: "camadas", "fluxo-git": "relacoes", ia: "hoje", ideias: "bandeira",
+  memoria: "salvar", metricas: "grafico", organizacao: "lista", plugin: "corrente", produto: "alvo", tasks: "tarefa" };
+const DOC_FRESH = 30000, DAY_MS = 86400000;
+
+const docPlain = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const docSlug = (text) => docPlain(text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")).replace(/[^\w\s-]/g, "").trim().replace(/\s/g, "-");
+const docArea = (path) => path.includes("/") ? path.split("/")[0] : "";
+const docRecord = (path) => /\/registros\//.test(path);
+// A data no fim do título repete a data da página.
+const docShort = (title) => title.replace(/\s*[(,—]\s*(?:[^()]*?,\s*)?\d{1,2}\/\d{1,2}(?:\/\d{4})?\)?$/, "") || title;
+const docHref = (path, section) => "#documentos/pagina/" + encodeURIComponent(path) + (section ? "/" + encodeURIComponent(section) : "");
+
+function docRoute() {
+  try {
+    const [, type, target, section] = location.hash.slice(1).split("/").map(decodeURIComponent);
+    return ["pagina", "area"].includes(type) && target ? { type, target, section } : {};
+  } catch (error) { return {}; }  // endereço digitado com % solto
+}
+
+// Assunto da página, pelo nome do arquivo e pelo título: os mesmos grupos, na mesma ordem, em toda área.
+const DOC_REST = "Outros", DOC_GROUPS = ["Papéis e regras", "Trabalho e chamados", "Planos", "Estudos", "Testes e custos", "Anotações"];
+function docGroup({ caminho, titulo, grupo }) {
+  if (grupo) return grupo;  // escolhido no índice do Docs
+  const name = docPlain(caminho.slice(caminho.indexOf("/") + 1).replace(/\.md$/i, "").replace(/README$/, "")), title = docPlain(titulo);
+  if (/(^|\/)(rascunho|ideia-|registro|recado|relatorio|resumo|noite|conversa-de|caderno|feedback)|hipotese|observador|reuniao|reunioes/.test(name)) return "Anotações";
+  if (/(^|-)(trabalho|chamados?|central)(-|$)/.test(name) && !/^(plano|proposta|site|teste)/.test(name)) return "Trabalho e chamados";
+  if (/^(papel|papeis|regra|comportamento|cadastro|equipe|orquestrador|estrutura)/.test(name)) return "Papéis e regras";
+  if (/^plano\b/.test(title) || /^(plano|proposta|fila|semana|segunda|roteiro|planejamento|versao|checklist|pendencia|organizar|ajuste)/.test(name)) return "Planos";
+  if (/^(teste|prova|gasto|custo|placar|resultado|eficiencia|falha|entrega|por-que)/.test(name)) return "Testes e custos";
+  if (/estudo|pesquisa|analise|levantamento|referencia|critic|tendencia|leitura|parecer|revisao|sugest|expansao/.test(name)) return "Estudos";
+  return DOC_REST;
+}
+// Páginas de uma área só. Os grupos do índice do Docs vêm antes, na ordem dele; "Outros" fecha. Em cada um, o que mudou há menos tempo vem primeiro.
+function docGroups(pages) {
+  const names = new Set([...(app.docs.lista.grupos?.[docArea(pages[0]?.caminho || "")] || []), ...DOC_GROUPS]);
+  names.delete(DOC_REST);
+  return [...names, DOC_REST].map((group) => [group, pages.filter((page) => docGroup(page) === group).sort((a, b) => b.alterada - a.alterada)])
+    .filter(([, list]) => list.length);
+}
+
+// Frente da área: a de mesmo nome da pasta. A cor vem dela, sempre junto do nome; área sem frente fica neutra.
+function docFront(area) {
+  const fronts = app.docs.lista?.frentes || {};
+  return fronts[area] || (DOC_NAMES[area] && fronts[docSlug(DOC_NAMES[area])]) || null;
+}
+const docColor = (area) => { const front = docFront(area); return front ? frontColor(front) : {}; };
+function docAreaName(area) {
+  const name = area.replace(/-/g, " ");
+  return DOC_NAMES[area] ?? docFront(area)?.nome.replace(/^\+/, "") ?? name[0].toUpperCase() + name.slice(1);
+}
+const docAreaTag = (area, rest) => [h("b", { class: "doc-cor", ...docColor(area) }, docAreaName(area)), rest || null];
+// O título escolhido no índice do Docs vale no lugar do da página.
+const docTitle = (page) => page.nome || (/^[^/]+\/README\.md$/.test(page.caminho) ? "Início de " + docAreaName(docArea(page.caminho)) : page.titulo);
+
+// Uso neste navegador, por caminho: quando abriu, quando fixou e a data da mudança que a pessoa já viu.
+function docUse() {
+  try {
+    const saved = JSON.parse(pref("documentos.uso", "null"));
+    return { abertas: saved?.abertas || {}, fixas: saved?.fixas || {}, vistas: saved?.vistas || {} };
+  } catch (error) { return { abertas: {}, fixas: {}, vistas: {} }; }
+}
+const saveDocUse = (use) => setPref("documentos.uso", JSON.stringify(use));
+
+// Só depois de o texto aparecer a mudança conta como vista.
+function docSeen({ caminho, alterada }) {
+  const use = docUse();
+  if (use.vistas[caminho] === alterada) return;
+  use.vistas[caminho] = alterada;
+  saveDocUse(use);
+}
+
+function docOpened(path) {
+  const use = docUse();
+  use.abertas[path] = [...(use.abertas[path] || []), Date.now()].slice(-30);
+  saveDocUse(use);
+}
+
+function docPin(path) {
+  const use = docUse();
+  if (use.fixas[path]) delete use.fixas[path];
+  else use.fixas[path] = Date.now();
+  saveDocUse(use);
+  app.docs.versao += 1;
+  render();
+}
+
+const docDay = () => new Date().toDateString();
+function docWhen(ms) {
+  const date = new Date(ms), midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  const days = Math.ceil((midnight - ms) / DAY_MS);
+  if (days <= 0) return "hoje, " + date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  return days === 1 ? "ontem" : days < 7 ? `há ${days} dias` : date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
+// Abrir uma página encerra a busca, também quando ela é a que já estava aberta por trás dos resultados.
+function docLink(href, attrs, ...content) {
+  return h("a", { href, ...attrs, onclick: () => { if (app.busca) clearDocSearch(); if (href === location.hash) { app.docs.rota = null; render(); } } }, content);
+}
+
+function clearDocSearch() {
+  clearTimeout(app.buscaTimer);
+  app.busca = document.getElementById("filtro").value = "";
+}
+
+function docPinButton(page, text) {
+  const on = !!docUse().fixas[page.caminho];
+  return h("button", { type: "button", class: "doc-fixar" + (text ? " botao" : ""), "aria-pressed": String(on), title: on ? "Soltar" : "Fixar no topo",
+    "aria-label": (on ? "Soltar " : "Fixar ") + docTitle(page), "data-focus": "fixar:" + page.caminho, onclick: () => docPin(page.caminho) },
+    icon("fixar"), text ? (on ? "Fixado" : "Fixar") : null);
+}
+
+function docCard(page, detail, excerpt, mark) {
+  return h("article", { class: "doc-cartao" }, docLink(docHref(page.caminho, excerpt?.section), { class: "doc-abrir" }, h("strong", {}, docMarked(docShort(docTitle(page)), mark))),
+    excerpt?.node || null, h("footer", {}, h("span", {}, detail), docPinButton(page)));
+}
+
+function docBlock(title, cards, extra) {
+  return cards.length ? h("section", { class: "doc-bloco" }, h("h2", {}, title), h("div", { class: "doc-grade" }, cards), extra || null) : null;
+}
+
+function docHome(pages) {
+  const use = docUse(), byPath = new Map(pages.map((page) => [page.caminho, page]));
+  const known = (entries) => Object.keys(entries).filter((path) => byPath.has(path));
+  const last = (path) => use.abertas[path].at(-1), count = (path) => use.abertas[path].length;
+  const pinned = known(use.fixas).sort((a, b) => use.fixas[b] - use.fixas[a]), opened = known(use.abertas).filter((path) => !pinned.includes(path));
+  const often = opened.filter((path) => count(path) > 1).sort((a, b) => count(b) - count(a) || last(b) - last(a)).slice(0, 4);
+  const recent = opened.filter((path) => !often.includes(path)).sort((a, b) => last(b) - last(a)).slice(0, 4);
+  const item = (rest) => (path) => docCard(byPath.get(path), docAreaTag(docArea(path), rest?.(path)));
+  const areas = [...new Set(pages.map((page) => docArea(page.caminho)))].filter(Boolean)
+    .sort((a, b) => docAreaName(a).localeCompare(docAreaName(b), "pt-BR"));
+  return [
+    docBlock("Fixados", pinned.map(item())),
+    docBlock("Abro mais", often.map(item((path) => ` · ${count(path)} vezes`))),
+    docBlock("Abertos há pouco", recent.map(item((path) => ` · ${docWhen(last(path))}`))),
+    areas.length ? h("section", { class: "doc-bloco" }, h("h2", {}, "Áreas"), h("div", { class: "doc-grade" }, areas.map((area) => {
+      const front = docFront(area);
+      return docLink("#documentos/area/" + encodeURIComponent(area), { class: "doc-area", ...docColor(area) }, icon(DOC_ICONS[area] || "livro"),
+        h("strong", {}, front?.numero ? h("b", { class: "doc-num" }, "%" + front.numero) : null, docAreaName(area)),
+        h("span", {}, pages.filter((page) => docArea(page.caminho) === area).length + " pág."));
+    }))) : null,
+    docPending(byPath),
+    docChanged(pages, use.vistas),
+  ];
+}
+
+// Pontos em aberto dos planos e rascunhos, um cartão por página; o título e "ver os outros" levam à seção.
+function docPending(byPath) {
+  const items = (app.docs.lista.pendentes || []).filter((item) => byPath.has(item.caminho)), name = (path) => docAreaName(docArea(path));
+  const paths = [...new Set(items.map((item) => item.caminho))].sort((a, b) => name(a).localeCompare(name(b), "pt-BR"));
+  return paths.length ? h("section", { class: "doc-bloco" }, h("h2", {}, "Falta decidir"), h("div", { class: "doc-grade doc-achados" }, paths.map((path) => {
+    const own = items.filter((item) => item.caminho === path), rest = own.length - DOC_POINTS;
+    return h("article", { class: "doc-pendente" },
+      h("header", {}, h("b", { class: "doc-cor", ...docColor(docArea(path)) }, name(path)), h("span", {}, `${own.length} ${own.length === 1 ? "ponto" : "pontos"}`)),
+      docLink(docHref(path, docSlug(own[0].secao)), {}, docShort(docTitle(byPath.get(path)))),
+      h("ul", {}, own.slice(0, DOC_POINTS).map((item) => h("li", {}, docMentions(item.texto)))),
+      rest > 0 ? docLink(docHref(path, docSlug(own[DOC_POINTS].secao)), {}, rest === 1 ? "ver o outro" : `ver os outros ${rest}`) : null);
+  }))) : null;
+}
+
+// Só o que a pessoa já abriu e mudou depois; abrir de novo tira daqui.
+function docChanged(pages, seen) {
+  const changed = pages.filter((page) => page.alterada > (seen[page.caminho] ?? Infinity)).sort((a, b) => b.alterada - a.alterada);
+  const show = (page) => docCard(page, docAreaTag(docArea(page.caminho), ` · mudou ${docWhen(page.alterada * 1000)}`));
+  return docBlock("Mudou desde que você abriu", changed.slice(0, 8).map(show), changed.length > 8 ? h("details", { class: "doc-registros" },
+    h("summary", {}, docOthers(changed.length - 8)), h("div", { class: "doc-grade" }, changed.slice(8).map(show))) : null);
+}
+const DOC_POINTS = 3, DOC_OPEN = 12;
+const docOthers = (count) => count === 1 ? "Ver a outra" : `Ver as outras ${count}`;
+
+function docAreaPages(pages, area) {
+  const first = (page) => page.caminho === area + "/README.md";
+  return pages.filter((page) => docArea(page.caminho) === area).sort((a, b) => first(b) - first(a) || docTitle(a).localeCompare(docTitle(b), "pt-BR"));
+}
+
+// Início, plano e papel da área, quando existem, pelo nome do arquivo ou pelo título.
+function docStart(pages, area) {
+  const file = (page) => docPlain(page.caminho.slice(area.length + 1).replace(/\.md$/i, "")), name = docPlain(docAreaName(area));
+  const plan = (page) => new RegExp(`^plano-(d[aeo]-)?${area.replace(/[^\w-]/g, "")}$`).test(file(page)) || [`plano da ${name}`, `plano do ${name}`, `plano de ${name}`].includes(docPlain(docShort(page.titulo)));
+  const found = [["Início", (page) => page.caminho === area + "/README.md"], ["Plano", plan], ["Papel", (page) => /^(papel|papeis|comportamento)(-|$)/.test(file(page))]];
+  return found.map(([label, test]) => [label, pages.filter(test).sort((a, b) => a.caminho.length - b.caminho.length)[0]]).filter(([, page]) => page);
+}
+
+function docRow(page, label) {
+  return h("article", { class: "doc-linha" }, docLink(docHref(page.caminho), { class: "doc-abrir" }, label ? h("small", {}, label) : null, h("strong", {}, docShort(docTitle(page))),
+    page.resumo ? h("span", {}, page.resumo) : null), h("time", {}, docWhen(page.alterada * 1000)), docPinButton(page));
+}
+
+// As páginas da área: `filter` vale para o título e o resumo; sem ele, cada grupo mostra só as primeiras.
+function docAreaLists(pages, area, filter) {
+  const words = docPlain(filter).split(/\s+/).filter(Boolean);
+  const shown = pages.filter((page) => { const text = docPlain(docTitle(page) + " " + (page.resumo || "")); return words.every((word) => text.includes(word)); });
+  if (!shown.length) return [h("p", { class: "vazio" }, "Nenhuma página com essas palavras nesta área.")];
+  const start = words.length ? [] : docStart(shown, area), first = start.map(([, page]) => page);
+  const current = shown.filter((page) => !docRecord(page.caminho) && !first.includes(page)), records = shown.filter((page) => docRecord(page.caminho));
+  const grid = (list) => h("div", { class: "doc-lista" }, list.map((page) => docRow(page)));
+  const limited = (list, name) => words.length || list.length <= DOC_OPEN ? grid(list) : [grid(list.slice(0, DOC_OPEN)),
+    h("details", { class: "doc-registros" }, h("summary", { "aria-label": `${docOthers(list.length - DOC_OPEN)} de ${name}` }, docOthers(list.length - DOC_OPEN)), grid(list.slice(DOC_OPEN)))];
+  const latest = (list) => [...list].sort((a, b) => b.alterada - a.alterada);
+  return [
+    start.length ? h("section", { class: "doc-bloco doc-grupo doc-comece" }, h("h2", {}, "Comece por aqui"), h("div", { class: "doc-lista" }, start.map(([label, page]) => docRow(page, label)))) : null,
+    pref("documentos.ordem", "assunto") === "recentes" ? limited(latest(current), "Mudaram há pouco")
+      : docGroups(current).map(([group, list]) => h("section", { class: "doc-bloco doc-grupo" }, h("h2", {}, group, h("small", {}, list.length)), limited(list, group))),
+    records.length ? h("details", { class: "doc-registros", open: words.length > 0 }, h("summary", {}, `Registros com data (${records.length})`), grid(latest(records))) : null].flat().filter(Boolean);
+}
+
+function docAreaView(all, area) {
+  const recent = pref("documentos.ordem", "assunto") === "recentes", pages = docAreaPages(all, area), docs = app.docs;
+  if (docs.filtro?.area !== area) docs.filtro = { area, texto: "" };
+  const lists = h("div", {}, docAreaLists(pages, area, docs.filtro.texto)), label = `Filtrar em ${docAreaName(area)}…`;
+  const order = (text, value) => h("button", { type: "button", class: "contexto-opcao", "aria-pressed": String(recent === (value === "recentes")), "data-focus": "ordem-" + value,
+    onclick: () => { setPref("documentos.ordem", value); app.docs.versao += 1; render(); } }, text);
+  return [h("div", { class: "doc-barra" }, h("nav", { class: "doc-caminho", "aria-label": "Onde estou" }, docLink("#documentos", {}, "Documentos"), h("span", {}, "/"),
+    h("strong", { class: "doc-cor", ...docColor(area) }, docAreaName(area))),
+  h("input", { type: "text", class: "doc-filtro", placeholder: label, "aria-label": label, value: docs.filtro.texto, "data-focus": "filtro-area", autocomplete: "off",
+    oninput: (event) => { docs.filtro.texto = event.target.value; lists.replaceChildren(...docAreaLists(pages, area, event.target.value)); } }),
+  h("div", { class: "contexto", role: "group", "aria-label": "Ordem" }, order("Por assunto", "assunto"), order("Mudaram há pouco", "recentes"))), lists];
+}
+
+const docMarked = (text, mark) => mark ? text.split(mark).map((part, index) => index % 2 ? h("mark", {}, part) : part) : text;
+
+function docResults(result, pages) {
+  const byPath = new Map(pages.map((page) => [page.caminho, page]));
+  if (!result.titulo.total && !result.texto.total) return h("p", { class: "vazio" }, "Nenhuma página com essas palavras.");
+  const letters = { a: "[aáàâã]", e: "[eéê]", i: "[ií]", o: "[oóôõ]", u: "[uúü]", c: "[cç]" };
+  const words = result.palavras.map((word) => [...word].map((char) => letters[char] || char.replace(/[^\p{L}\p{N}]/gu, "\\$&")).join(""));
+  const mark = new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})`, "giu");
+  const part = (title, { total, itens }, inTitle) => total ? h("section", { class: "doc-bloco" }, h("h2", {}, `${title} (${total})`),
+    h("div", { class: "doc-grade doc-achados" }, itens.filter((item) => byPath.has(item.caminho)).map(({ caminho, trecho }) =>
+      docCard(byPath.get(caminho), docAreaTag(docArea(caminho)), trecho && { section: inTitle ? "" : docSlug(trecho.secao),
+        node: h("p", { class: "doc-trecho" }, docMarked(trecho.texto, mark)) }, mark))),
+    total > itens.length ? h("p", { class: "vazio" }, `Mostrando ${itens.length}. Escreva mais uma palavra para achar melhor.`) : null) : null;
+  return [part("No título", result.titulo, true), part("No texto", result.texto, false)];
+}
+
+// Enquanto uma página do Docs é montada, `markdownInline` entrega a ela os links e os cards citados.
+let docText = null;
+function withDocText(value, draw) {
+  const before = docText;
+  docText = value;
+  try { return draw(); } finally { docText = before; }
+}
+
+// `@N` com a situação de agora no Tasks; número que não é de um card continua como texto.
+function docMentions(text) {
+  return text.split(/(?<![\p{L}\p{N}_.@/])@(\d+)(?![\p{L}\p{N}_])/u).map((part, index) => {
+    if (index % 2 === 0) return part;
+    const task = app.estado.tarefas.find((item) => item.numero === Number(part));
+    return task ? docTask(task) : "@" + part;
+  });
+}
+
+function docTask(task) {
+  return h("button", { type: "button", class: "doc-card", "data-tarefa": task.id, title: task.titulo, onclick: () => openTask(task.id) }, "@" + task.numero, docTaskState(task));
+}
+const docTaskState = (task) => h("span", { class: "doc-card-situacao" }, h("span", { class: `status papel-${task.papel}` }), columnName(task.coluna));
+
+// Só abre o que existe dentro do Docs. O resto aparece como texto, com o motivo.
+function docInnerLink(content, href, from, paths) {
+  if (/^https?:\/\//i.test(href)) return h("a", { href, target: "_blank", rel: "noopener noreferrer" }, content);
+  const still = (reason) => h("span", { class: "doc-parado", title: reason }, content);
+  const local = href.match(/^(?:file:\/+)?[a-z]:[\\/].*?YABook-docs-[\w.-]+[\\/](.*)$/i);
+  if (local) href = "../".repeat(from.split("/").length - 1) + local[1].replace(/\\/g, "/");
+  if (/^[a-z][a-z0-9+.-]*:|^[/\\]/i.test(href)) return still("Fica fora do Docs");
+  let path, section;
+  try { [path, section] = href.replace(/^<|>$/g, "").split("#").map(decodeURIComponent); } catch (error) { return still("Endereço inválido"); }
+  const folders = from.split("/").slice(0, -1);
+  for (const part of path.split("/")) {
+    if (part === "..") { if (!folders.length) return still("Fica fora do Docs"); folders.pop(); } else if (part && part !== ".") folders.push(part);
+  }
+  let target = path ? folders.join("/") : from;
+  const index = (target ? target + "/" : "") + "README.md";
+  if (!paths.has(target) && paths.has(index)) target = index;
+  return paths.has(target) ? docLink(docHref(target, section && docSlug(section)), {}, content)
+    : still(/\.(?!md$)\w+$/i.test(target) ? "Este tipo de arquivo não abre nesta tela" : "Página não encontrada");
+}
+
+// Comentário sai, e a seção marcada à mão (<a id="...">) vira ponto de chegada; trecho de código fica como está. Nada é executado.
+const DOC_HTML = /(^[ \t>]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t>]*\2[^\n]*$|$(?![\s\S]))|`[^`\n]+`)|<!--[\s\S]*?-->|<a\s+(?:id|name)=["']([\w-]+)["']\s*>(?:<\/a>)?/gm;
+const docSource = (text) => text.replace(DOC_HTML, (_, code, fence, id) => code ?? (id ? `\u0001${id}\u0002` : "")).replace(/^\s*# .*(?:\n|$)/, "");
+
+function docBody(page, paths) {
+  const link = (content, href) => docInnerLink(content, href, page.caminho, paths);
+  const body = h("article", { class: "markdown doc-texto" }, withDocText({ link, cards: docMentions }, () => markdown(docSource(page.texto))));
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), marked = [];
+  while (walker.nextNode()) if (walker.currentNode.data.includes("\u0001")) marked.push(walker.currentNode);
+  for (const node of marked) node.replaceWith(...node.data.split(/\u0001([\w-]+)\u0002/).map((part, index) => index % 2 ? h("span", { id: "doc-s-" + docSlug(part) }) : part));
+  return body;
+}
+
+// Títulos da página com o endereço de cada um; a situação do card citado não entra no nome.
+function docSections(body) {
+  const seen = {};
+  return [...body.children].filter((node) => /^H[3-6]$/.test(node.tagName)).map((node) => {
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll(".doc-card-situacao").forEach((state) => state.remove());
+    const text = copy.textContent, slug = docSlug(text);
+    seen[slug] = (seen[slug] ?? -1) + 1;
+    node.id = "doc-s-" + slug + (seen[slug] ? "-" + seen[slug] : "");
+    return { id: node.id.slice(6), text, main: /^H[34]$/.test(node.tagName) };
+  });
+}
+
+function docReader(page, pages) {
+  const path = page.caminho, area = docArea(path), body = docBody(page, new Set([...pages.map((item) => item.caminho), ...(page.fora_da_lista || [])]));
+  const sections = docSections(body).filter((section) => section.main), own = docAreaPages(pages, area);
+  const links = (list) => list.map((item) => docLink(docHref(item.caminho), { "aria-current": item.caminho === path ? "page" : null }, docShort(docTitle(item))));
+  const records = own.filter((item) => docRecord(item.caminho));
+  return h("div", { class: "doc-leitor" },
+    h("nav", { class: "doc-lado", "aria-label": "Páginas da área" }, h("h2", { class: "doc-cor", ...docColor(area) }, docAreaName(area)),
+      docGroups(own.filter((item) => !docRecord(item.caminho))).map(([group, list]) => h("details", { open: list.some((item) => item.caminho === path), ...docColor(area) },
+        h("summary", {}, group, h("small", {}, list.length)), links(list))),
+      records.length ? h("details", { open: docRecord(path) }, h("summary", {}, "Registros com data", h("small", {}, records.length)), links(records)) : null),
+    h("div", { class: "doc-centro" },
+      h("div", { class: "doc-barra" }, h("nav", { class: "doc-caminho", "aria-label": "Onde estou" }, docLink("#documentos", {}, "Documentos"), h("span", {}, "/"),
+        area ? docLink("#documentos/area/" + encodeURIComponent(area), { class: "doc-cor", ...docColor(area) }, docAreaName(area)) : h("strong", {}, docAreaName(area))),
+      h("button", { type: "button", class: "botao", onclick: () => history.back() }, "Voltar"), docPinButton(page, true)),
+      h("h2", { class: "doc-titulo" }, docTitle(page)), h("p", { class: "doc-data" }, "Mudou " + docWhen(page.alterada * 1000)),
+      page.grande ? h("p", { class: "vazio" }, "Esta página é grande demais para abrir aqui.") : body),
+    sections.length > 2 ? h("nav", { class: "doc-lado doc-secoes", "aria-label": "Nesta página" }, h("h2", {}, "Nesta página"),
+      sections.map((section) => docLink(docHref(path, section.id), { "data-secao": section.id }, section.text))) : null);
+}
+
+// Depois de a tela entrar na página: seção pedida, ou o começo.
+function docScroll(section) {
+  setTimeout(() => {
+    const main = document.getElementById("conteudo");
+    main.querySelector(".doc-lado [aria-current=page]")?.scrollIntoView({ block: "nearest" });
+    const node = section && document.getElementById("doc-s-" + section);
+    if (node) { node.scrollIntoView(); node.classList.add("doc-alvo"); } else main.scrollTop = 0;
+    if (!app.docs.espia) main.addEventListener("scroll", docSpy, { passive: true });
+    app.docs.espia = true;
+    docSpy();
+  });
+}
+
+// No índice da página, destaca a seção que está sendo lida: a última que já passou do alto da tela.
+function docSpy() {
+  const links = [...document.querySelectorAll(".doc-secoes a")], main = document.getElementById("conteudo");
+  if (!links.length) return;
+  const top = main.getBoundingClientRect().top, place = (link) => (document.getElementById("doc-s-" + link.dataset.secao)?.getBoundingClientRect().top ?? Infinity) - top;
+  const end = main.scrollTop + main.clientHeight >= main.scrollHeight - 2, asked = docRoute().section;
+  // No fim da página, a seção pedida pode não chegar ao alto; vale ela ou a última.
+  const current = (end && main.scrollTop > 0 && (links.find((link) => link.dataset.secao === asked && place(link) >= 0) || links.at(-1)))
+    || links.filter((link) => place(link) < 120).at(-1) || links[0];
+  for (const link of links) {
+    if (link !== current) link.removeAttribute("aria-current");
+    else if (!link.hasAttribute("aria-current")) { link.setAttribute("aria-current", "location"); link.scrollIntoView({ block: "nearest" }); }
+  }
+}
+
+// Setas percorrem os resultados da busca, e Enter abre: o escolhido ou, ainda no campo, o primeiro.
+async function docKeys(event) {
+  if (currentView() !== "documentos" || !app.busca || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+  const field = document.getElementById("filtro"), typing = event.target === field;
+  if (!typing && (event.key === "Enter" || !event.target.closest?.(".doc-tela .doc-abrir"))) return;
+  event.preventDefault();
+  if (event.key === "Enter") { clearTimeout(app.buscaTimer); await render(); }  // o que foi digitado agora pode não ter resultado ainda
+  const results = [...document.querySelectorAll(".doc-tela .doc-abrir")], next = results.indexOf(event.target) + (event.key === "ArrowUp" ? -1 : 1);
+  if (event.key === "Enter") results[0]?.click();
+  else if (next < 0) field.focus();
+  else results[next]?.focus();
+}
+
+async function renderDocs() {
+  if (SNAPSHOT) return emptyState("Documentos indisponíveis", "Os documentos aparecem só no painel local do Tasks.");
+  const docs = app.docs ||= { versao: 0 }, hash = location.hash, route = docRoute(), moved = docs.rota !== hash;
+  // Outro endereço encerra a busca, também ao voltar no navegador. Ao entrar pelo início, a busca trazida de outra tela continua.
+  if (docs.endereco !== hash && app.busca && (docs.endereco || route.type)) clearDocSearch();
+  docs.endereco = hash;
+  // A resposta só troca o que está na tela quando o conteúdo mudou.
+  const load = async (name, path) => {
+    const data = await chatRequest(path), text = JSON.stringify(data);
+    if (docs[name + "Texto"] !== text) { docs[name + "Texto"] = text; docs[name] = data; docs.versao += 1; }
+  };
+  const query = (app.busca || "").trim(), searching = query.length > 1;
+  const stale = moved || !docs.lista || Date.now() - docs.lida > DOC_FRESH;
+  if (stale) await load("lista", "/api/docs");
+  if (!docs.lista.ligado) return h("p", { class: "vazio" }, "O Docs não está neste computador.");
+  const pages = docs.lista.paginas, page = !searching && route.type === "pagina" ? route.target : null;
+  if (page && (stale || docs.pagina?.caminho !== page)) {
+    try { await load("pagina", "/api/docs/pagina?" + new URLSearchParams({ caminho: page })); } catch (error) {
+      if (pages.some((item) => item.caminho === page)) throw error;
+      docs.pagina = docs.paginaTexto = null;
+    }
+  }
+  const exists = !!page && docs.pagina?.caminho === page;
+  if (searching) await load("achados", "/api/docs/busca?" + new URLSearchParams({ q: query }));
+  if (location.hash !== hash) return docs.node || loadingState();  // a pessoa já foi para outra página; a tela dela vem em seguida
+  if (stale) docs.lida = Date.now();
+  if (exists && docs.aberta !== page) docOpened(page);
+  docs.rota = hash;
+  docs.aberta = page;
+  app.contagem = searching ? docs.achados.titulo.total + docs.achados.texto.total : null;
+  const area = route.type === "area" && pages.some((item) => docArea(item.caminho) === route.target), day = docDay();
+  if (exists && !document.hidden) docSeen(docs.pagina);
+  docs.dia = day;
+  // Mudança só nos cards: a mesma tela continua, com rolagem e grupos abertos, e a situação é trocada no lugar.
+  const key = JSON.stringify([hash, query, docs.versao, exists, day]);
+  if (docs.node && docs.chave === key && !moved) {
+    for (const node of docs.node.querySelectorAll(".doc-card")) {
+      const task = app.estado.tarefas.find((item) => item.id === node.dataset.tarefa);
+      if (task) node.querySelector(".doc-card-situacao").replaceWith(docTaskState(task));
+    }
+    return docs.node;
+  }
+  docs.chave = key;
+  docs.node = h("section", { class: "doc-tela" }, searching ? docResults(docs.achados, pages)
+    : page ? exists ? docReader(docs.pagina, pages) : [h("p", { class: "vazio" }, "Página não encontrada."), docLink("#documentos", {}, "Voltar a Documentos")]
+      : area ? docAreaView(pages, route.target) : docHome(pages));
+  if (moved && !searching) docScroll(route.section);
+  return docs.node;
+}
+
 // Tela Materiais (#881): anexos, links e anotações de todos os cards. Só consulta; a edição fica no card.
 const MATERIAL_TABS = [["anexos", "Anexos"], ["links", "Links"], ["anotacoes", "Anotações dos cards"]];
 const MATERIAL_PRIVACY = [["", "Confidencialidade: todos"], ["confidencial", "Confidencial"], ["geral", "Geral"]];
@@ -4706,6 +5128,12 @@ const VIEWS = {
         narrowed ? "Tente outro termo ou use Limpar filtros." : "Inclua anexos, links e anotações pelo botão Editar do card.");
     },
   },
+  documentos: {
+    titulo: "Documentos",
+    descricao: "Páginas do Docs deste computador, só para leitura.",
+    icone: "livro",
+    render: () => renderDocs(),
+  },
   historico: {
     titulo: "Registro de alterações",
     descricao: "Ações do agente e do quadro, com as mudanças que ainda precisam de análise.",
@@ -5290,7 +5718,7 @@ async function removeNote() {
 }
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
-const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha"];
+const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
 const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"];
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
@@ -5798,7 +6226,7 @@ async function copy(text, button) {
 }
 
 function currentView() {
-  const name = location.hash.replace("#", "");
+  const name = location.hash.replace("#", "").split("/")[0];  // Documentos leva a página no endereço
   return VIEWS[name] ? name : ORDER[0];
 }
 
@@ -6011,12 +6439,13 @@ async function render(updating) {
   app.view = name;
   document.documentElement.dataset.visao = name;
   if (changedView) renderNavigation();
+  if (changedView && app.docs) Object.assign(app.docs, { rota: null, endereco: null, aberta: null });  // vir de outra tela é entrada nova
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
   filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila";
-  document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : "Filtrar tarefas");
-  document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
+  document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar documentos por título ou texto" : "Filtrar tarefas");
+  document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "Buscar por título ou texto…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;
   const options = VIEWS[name].opcoes ? VIEWS[name].opcoes(estado) : [];
   fill(document.getElementById("opcoes"), options);
@@ -6285,7 +6714,7 @@ function shortcutIconLegend() {
     ["busca", "Buscar"], ["filtro", "Filtros"], ["painel", "Abrir ou recolher a navegação"],
     ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
     ["desfazer", "Sair da edição ou descartar"], ["copiar", "Copiar"], ["check", "Aplicar ou confirmar"],
-    ["campos", "Campos e metadados"], ["camadas", "Agrupamento ou rateio"], ["alvo", "Saldo ou calibração"],
+    ["campos", "Campos e metadados"], ["camadas", "Agrupamento ou rateio"], ["fixar", "Fixar ou soltar um documento"], ["alvo", "Saldo ou calibração"],
     ["laptop", "Máquina ou horas extras"], ["mais", "Outras informações"], ["fechar", "Fechar"],
     [h("span", { class: "paleta-amostra" }), "Paleta de cores"],
     ...THEMES.map(([, title, symbol]) => [symbol, title]),
@@ -6386,6 +6815,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("alternar-filtros").prepend(icon("filtro"));
   document.getElementById("limpar-filtros")?.prepend(icon("desfazer"));
   filter.addEventListener("input", () => { app.busca = filter.value; clearTimeout(app.buscaTimer); app.buscaTimer = setTimeout(render, 150); });
+  document.addEventListener("keydown", docKeys);
   app.rascunho = loadDraft();
   window.addEventListener("beforeunload", event => {
     if (!Object.keys(app.anexosRascunho).length && !noteDirty()) return;
@@ -6790,7 +7220,7 @@ function renderToolbar() {
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "documentos"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
   bar.replaceChildren(...items.filter(Boolean));
 }
 
