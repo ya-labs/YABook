@@ -34,6 +34,8 @@ REVIEW_STEP = "Revisar e integrar o PR"
 _PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
 _GITEA_PR_URL = re.compile(r"(https?://[^/\s]+)/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/(\d+)")
 _BRANCH = re.compile(r"^(\d+)-")
+_CARD_BRANCH = re.compile(r"^card-?(\d+)-")
+REMAINING = "O que ainda falta"
 _REMOTE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
@@ -74,6 +76,8 @@ def _issue_info(ref, cache):
         match = _ISSUE_REF.fullmatch(ref)
         cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body,labels"])
                       if match else gitea.issue(ref))
+        if "/pull/" in str((cache[key] or {}).get("url")):
+            cache[key] = {}  # o gh responde o PR de mesmo número como se fosse issue
     return cache[key] or {}
 
 
@@ -541,9 +545,9 @@ def _branch_first(refs, branch_ref):
 
 
 def merged_pr(cwd, number):
-    """(issues, relatório, parcial) de um PR integrado; None se não integrado ou sem issue.
+    """(issues, relatório, parcial, PR) de um PR integrado; None se não integrado ou sem resposta.
 
-    `parcial`: o PR entrou na branch padrão sem encerrar issue, e a da branch continua aberta (#918)."""
+    `parcial`: o PR entrou sem encerrar issue, e a da branch continua aberta (#918)."""
     if not repo_of(cwd):
         forge = gitea.repo_from_remote(_git(cwd, "remote", "get-url", "origin"))
         if forge and str(number).isdigit():
@@ -558,10 +562,12 @@ def merged_pr(cwd, number):
             refs, base = _branch_first(closed, branch_ref), info.get("base") or {}
             default = base.get("ref") and base["ref"] == (base.get("repo") or {}).get("default_branch")
             partial = bool(default and branch_ref and not closed and (gitea.issue(branch_ref) or {}).get("state") != "closed")
-            report = dict(number=number, url=info.get("html_url"), title=info.get("title"), body=body)
-            return (refs, _report_from_pr(report), partial) if refs and report["url"] and report["title"] else None
+            head = (info.get("head") or {}).get("ref") or ""
+            report = dict(number=number, url=info.get("html_url"), title=info.get("title"), body=body,
+                          headRefName=head, baseRefName=base.get("ref"), closed=closed)
+            return (refs, _report_from_pr(report), partial, report) if report["url"] and report["title"] else None
     try:
-        result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,url,number,title,body"],
+        result = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,headRefName,baseRefName,url,number,title,body"],
                                 cwd=str(cwd), capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -574,14 +580,18 @@ def merged_pr(cwd, number):
     if closed is None:  # pode ser entrega parcial; na branch padrão, a conciliação decide quando a rede voltar
         return None
     branch_ref = ref_from_branch(cwd, info.get("headRefName"))
-    refs = _branch_first(closed, branch_ref)
-    partial = bool(known and branch_ref and not closed and _issue_state(branch_ref) != "CLOSED")
-    return (refs, _report_from_pr(info), partial) if refs else None
+    state = _issue_state(branch_ref) if branch_ref and identity(branch_ref) not in map(identity, closed) else None
+    if state == "PR":
+        branch_ref = None
+    info["closed"] = closed
+    partial = bool(known and branch_ref and not closed and state != "CLOSED")
+    return _branch_first(closed, branch_ref), _report_from_pr(info), partial, info
 
 
 def _issue_state(ref):
     repo, number = ref.rsplit("#", 1)
-    return (_gh_json(["issue", "view", number, "-R", repo, "--json", "state"]) or {}).get("state")
+    info = _gh_json(["issue", "view", number, "-R", repo, "--json", "state,url"]) or {}
+    return "PR" if "/pull/" in str(info.get("url")) else info.get("state")
 
 
 WAIT_STEP = 30  # segundos entre as consultas de um merge automático
@@ -593,12 +603,52 @@ def _register_partial(store, cfg, ref, pr):
     if task is None:
         return dict(id=None, ref=ref)
     note = "Entrega parcial: PR %s integrado sem encerrar a issue." % pr
+    _ask_remaining(store, cfg, task, pr)
     if ("— " + note) not in task["body"]:
         stale = task["data"].get("proximo_passo") == REVIEW_STEP
         Tasks(store, cfg).edit(task["data"]["id"], dict(proximo_passo="Continuar a issue: falta o que o PR %s não entregou" % pr)
                                if stale else None, append=note, expected_revision=task["revision"])
     return dict(id=task["data"]["id"], fase="integrado", coluna=task["data"]["coluna"], movida=False, ref=ref,
                 motivo="PR não encerra a issue, que continua aberta")
+
+
+def _ask_remaining(store, cfg, task, pr):
+    """Pergunta à pessoa o que falta na entrega parcial, uma vez por card."""
+    data = task["data"]
+    with store.lock():
+        if not any(item["data"].get("sobre") == data["id"] and item["data"].get("titulo", "").startswith(REMAINING)
+                   for item in store.list()):
+            Tasks(store, cfg).ask("%s em @%s? O PR %s entrou sem encerrar." % (REMAINING, data.get("numero"), pr), data["id"])
+
+
+def _card_of_branch(store, info, refs):
+    """(card, explícito) que a branch nomeia sem ser por issue: `card<N>-`, ou `<N>-` quando N não é issue em aberto."""
+    branch = info.get("headRefName") or ""
+    explicit = _CARD_BRANCH.match(branch)
+    match = explicit or _BRANCH.match(branch)
+    if not match:
+        return None, False
+    roles = {column["id"]: column["papel"] for column in store.columns()}
+    live = [task for task in store.list() if task["data"].get("tipo") != "pergunta"
+            and roles.get(task["data"].get("coluna")) != "arquivado"]
+    if not explicit:
+        issues = [task for task in (find(store, ref, offline=True) for ref in refs) if task]
+        if refs and (not issues or any(roles.get(task["data"]["coluna"]) != "concluido" for task in issues)):
+            return None, False  # a issue manda enquanto o card dela estiver aberto, ou ainda não existir
+        live = [task for task in live if roles.get(task["data"]["coluna"]) != "concluido"]
+    return next((task for task in live if task["data"].get("numero") == int(match[1])), None), bool(explicit)
+
+
+def _card_from_pr(store, cfg, info, refs):
+    """Card de um PR integrado que não tem nenhum, com o título e o resumo do próprio PR."""
+    with store.lock():
+        if any(info["url"] in item["body"] for item in store.list()):
+            return None
+        tasks = Tasks(store, cfg)
+        identifier = tasks.add("issue" if refs else "tarefa", info["title"], issue=refs,
+                               descricao=issue_description(info.get("body") or "", info["title"]))["id"]
+        tasks.edit(identifier, append="Criado pelo PR %s." % info["url"])
+        return store.get(identifier)
 
 
 def opened_pr(store, cfg, url):
@@ -633,10 +683,32 @@ def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, s
         merged = merged_pr(cwd, number)
     if not merged:
         return dict(id=None, motivo="PR não integrado, sem issue vinculada ou sem resposta do GitHub; se já foi integrado, rode de novo")
-    refs, report, partial = merged
-    if partial:
-        return _register_partial(store, cfg, refs[0], "#%s" % number)
+    refs, report, partial, info = merged
     pr, cache, found, results = "#%s" % number, {}, {}, {}
+    delivery = info.get("baseRefName") in ("main", "master", "dev") and info.get("headRefName") not in ("main", "master", "dev")
+    if not info["closed"]:
+        task, explicit = _card_of_branch(store, info, refs)
+        if task:
+            issues = task["data"].get("issue") or []
+            if explicit and delivery and not any(_issue_state(ref) != "CLOSED" for ref in issues if "#" in ref):
+                if _keep_reason(store, task, pr, True) is None:
+                    return _advance_task(store, cfg, task, "integrado", registro, pr, relatorio=report,
+                                         coverage=coverage, automatic=True)
+                return dict(id=task["data"]["id"], movida=False)
+            note = "Entrega parcial: PR %s integrado." % pr
+            if ("— " + note) not in task["body"]:
+                Tasks(store, cfg).edit(task["data"]["id"], append=note)
+                _ask_remaining(store, cfg, task, pr)
+            return dict(id=task["data"]["id"], movida=False, motivo="Confirme o que falta antes de concluir")
+    if delivery and not any(find(store, ref, cache=cache) for ref in refs):
+        task = _card_from_pr(store, cfg, info, refs)
+        if task and not partial:
+            return _advance_task(store, cfg, task, "integrado", registro, pr, relatorio=report,
+                                 coverage=coverage, automatic=True)
+    if partial:
+        return _register_partial(store, cfg, refs[0], pr)
+    if not refs:
+        return dict(id=None, motivo="PR sem issue e sem card")
     for ref in refs:
         task = find(store, ref, cache=cache)
         if task is None:

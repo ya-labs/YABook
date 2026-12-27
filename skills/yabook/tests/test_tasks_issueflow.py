@@ -560,7 +560,7 @@ class IssueFlowTest(unittest.TestCase):
                 state="MERGED", headRefName="12-agenda", url=url, number=30, title="Entregar agenda", body=body)), "")
             with patch("tasks_runtime.issueflow.repo_of", return_value="org/app"), \
                     patch("tasks_runtime.issueflow._closing_refs", return_value=([], False)):
-                (ref,), report, _ = issueflow.merged_pr(self.repo, 30)
+                (ref,), report, _, _ = issueflow.merged_pr(self.repo, 30)
             self.assertEqual(ref, "org/app#12")
             self.assertIn("## Informações para IA\n\nValidação realizada.", report)
             self.assertIn(f"[PR #30]({url})", report)
@@ -795,7 +795,7 @@ class IssueFlowTest(unittest.TestCase):
             self.run_hook("gh pr merge 30 --squash; echo --auto")
             self.assertNotIn("--aguardar-merge", spawn.call_args.args[0])
         waits = []
-        with patch.object(issueflow, "merged_pr", side_effect=[None, None, (["org/app#12"], "Relatório", False)]):
+        with patch.object(issueflow, "merged_pr", side_effect=[None, None, (["org/app#12"], "Relatório", False, dict(closed=["org/app#12"]))]):
             issueflow.conclude_pr(self.store, self.cfg, self.repo, 30, wait=90, sleep=waits.append)
         self.assertEqual((waits, self.column("org/app#12")), ([30, 30], "concluido"))
         with patch.object(issueflow, "merged_pr", return_value=None) as check:
@@ -848,7 +848,7 @@ class IssueFlowTest(unittest.TestCase):
                     head=dict(ref="5-ajuste"))
         with patch.object(issueflow.gitea, "repo_from_remote", return_value=("https://git.exemplo.local", "org/app")), \
                 patch.object(issueflow.gitea, "request", return_value=info):
-            refs, _, partial = issueflow.merged_pr(self.repo, 9)
+            refs, _, partial, _ = issueflow.merged_pr(self.repo, 9)
             self.assertEqual([ref.rsplit("/", 1)[1] for ref in refs], ["5", "4", "6"])
             info["body"] = "Trata a #7."
             self.assertEqual([ref.rsplit("/", 1)[1] for ref in issueflow.merged_pr(self.repo, 9)[0]], ["5"])
