@@ -440,8 +440,7 @@ def main():
         work(args.root)
         result = {}
     elif args.command == "bootstrap":
-        config = _config_path()
-        cfg = read_json(config) if config.exists() else {}
+        config, cfg = _config_path(), _config()
         configured = cfg.get("memory_root")
         if args.configurar and configured and Path(configured).expanduser().resolve() != vault.root:
             raise ValueError("Esta máquina já usa a base %s. Para trocar, edite memory_root em %s" % (configured, config))
