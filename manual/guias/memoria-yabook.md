@@ -153,6 +153,10 @@ A associação e a responsabilidade precisam de evidência antes de confirmaçã
 deu certo, sem busca, e entrega até quatro regras confirmadas por ação, da pessoa ou do projeto da pasta; as
 demais saem na próxima ação igual. Cada regra sai uma vez por conversa, também contando a entrega pela busca,
 e de novo após compactação. O aviso chega depois da ação, para conferi-la.
+`remind_on`, também em `records`, aceita `gravar-arquivo` e serve à regra que vale na resposta final, como a
+forma de citar um arquivo. Ela volta uma vez por mensagem da pessoa, na primeira gravação por ferramenta ou
+pelo terminal, mesmo que já tenha vindo na abertura; subagente não recebe. Só a primeira frase do registro é
+repetida, até 600 caracteres: ponha nela a regra e um exemplo.
 Em `episodes`, `actions` continua sendo o relato do que foi feito.
 
 Um resumo de grupo tem `summary_sources` com a revisão de cada membro. Se um

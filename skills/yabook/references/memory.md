@@ -130,6 +130,7 @@ e nomes curtos ficam de fora; para ligar o registro ao fonte, cite o nome do arq
 ou nos gatilhos.
 Regra ligada à ação: registro com `actions` (lista; valores em `learn --help`) chega quando o agente faz
 aquela ação, uma vez por conversa. Declare só em regra que muda como a ação é feita.
+Regra que vale na resposta final usa `remind_on`: a primeira frase volta a cada turno em que há gravação.
 Escreva conhecimento e procedimento a partir do sintoma: `content` em sintoma →
 causa → onde está → como verificar, e `triggers` (obrigatório no learn) com frases
 como a pessoa descreveria o problema, ex.: "checklist não chega no supervisor".

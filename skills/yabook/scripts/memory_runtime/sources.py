@@ -242,7 +242,7 @@ def all_entries(vault, includes=(), excludes=()):
                 (e.get("origin", {}).get("vault_id", vault_id), e.get("origin", {}).get("id", e["id"])) == identity), None)
             fields = ("content", "application", "state", "conditions", "evidence", "title", "summary",
                       "kind", "keywords", "aliases", "triggers", "parent", "members", "episodes",
-                      "objective", "context", "actions", "outcome", "validation", "learnings")
+                      "objective", "context", "actions", "outcome", "validation", "learnings", "remind_on")
             if existing and any(entry.get(k) != existing.get(k) for k in fields):
                 existing.setdefault("origin_updates", []).append(dict(source=entry["source"], id=entry["id"], revision=entry["revision"],state=entry.get("state")))
     return result
