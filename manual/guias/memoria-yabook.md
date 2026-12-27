@@ -738,21 +738,21 @@ pertinentes. Substitua os paths; `SCRIPT` aponta para a cópia instalada:
 SCRIPT="$HOME/.local/share/yabook/plugins/0.2.0/skills/yabook/scripts/yabook_memory.py"
 BASE="$HOME/.local/share/yabook/memory"
 
-python3 "$SCRIPT" --root "$BASE" list
-python3 "$SCRIPT" --root "$BASE" search "checklist supervisor" \
+python3 "$SCRIPT" list
+python3 "$SCRIPT" search "checklist supervisor" \
   --scope "Organização/Apps comerciais/App" --limit 8 --budget 6000
-python3 "$SCRIPT" --root "$BASE" show R-operacao-checklist
-python3 "$SCRIPT" --root "$BASE" review
-python3 "$SCRIPT" --root "$BASE" pending
-python3 "$SCRIPT" --root "$BASE" map --serve --port 8765
-python3 "$SCRIPT" --root "$BASE" map --output /CAMINHO/mapa-novo.html
+python3 "$SCRIPT" show R-operacao-checklist
+python3 "$SCRIPT" review
+python3 "$SCRIPT" pending
+python3 "$SCRIPT" map --serve --port 8765
+python3 "$SCRIPT" map --output /CAMINHO/mapa-novo.html
 ```
 
 Para busca híbrida, adicione `--model NOME-MODELO` à consulta; o endpoint padrão
 é `http://127.0.0.1:11434/api/embed`. Para exportar/importar vetores:
 
 ```bash
-python3 "$SCRIPT" --root "$BASE" vectors-export --output /CAMINHO/vetores.json
+python3 "$SCRIPT" vectors-export --output /CAMINHO/vetores.json
 python3 "$SCRIPT" --root "$BASE" vectors-import --input /CAMINHO/vetores.json
 ```
 
@@ -766,7 +766,7 @@ portanto fica pendente se enviado por `learn`.
 ```bash
 python3 "$SCRIPT" --root "$BASE" learn --input /CAMINHO/lote.json --actor meu-agente \
   --workspace /CAMINHO/raiz-do-projeto
-python3 "$SCRIPT" --root "$BASE" recent --limit 10
+python3 "$SCRIPT" recent --limit 10
 # Após autorizar a mudança de política uma vez:
 python3 "$SCRIPT" --root "$BASE" learning-policy --mode automatic
 ```
@@ -1076,7 +1076,7 @@ o estado operacional aplicável.
 | --- | --- |
 | `SessionStart` | Entrega método, política e contexto; início novo limpa o estado da sessão e compactação limpa o registro de conteúdo entregue |
 | `UserPromptSubmit` | Expande `go` e busca conteúdo relacionado ainda não entregue naquele nível/revisão; sem pista, `go` ou aviso, não injeta nada. Aviso automático (tarefa em segundo plano, subagente, outra sessão) não gera busca |
-| `PreToolUse` | Só registra (diff, métricas, tarefa); não injeta texto nem nega a ferramenta |
+| `PreToolUse` | Só registra (diff, métricas, tarefa) e nunca nega a ferramenta; avisa uma vez por rodada se o comando ficou sem cópia dos arquivos |
 | `PostToolUse` | Registra horas e vínculos; só informa o vínculo da tarefa ou da issue e o `learn` que falhou, ficou pendente ou achou registro parecido |
 | `Stop` | Registra a Próxima etapa, a rodada e o uso da memória; não pede continuação |
 
@@ -1315,10 +1315,10 @@ O hook registra, só nesta máquina, os ids e os tokens estimados de cada injeç
 e, no fim da resposta, quais registros aparecem nela (heurística por id e termos
 do título, que pode errar).
 
-- `yabook_memory.py --root <base> usage --dias 7`: taxa de uso, tokens injetados
+- `yabook_memory.py usage --dias 7`: taxa de uso, tokens injetados
   e tokens por registro útil; `aprendizado` conta propostas aplicadas por agente,
   gatilho, modo (automático ou pedido) e máquina, descartadas e pendentes.
-- `yabook_memory.py --root <base> eval --cases casos.json --k 3`: precisão@k,
+- `yabook_memory.py eval --cases casos.json --k 3`: precisão@k,
   recall@k, acerto no 1º lugar e em k, posição média do primeiro acerto (MRR),
   latência p50/p95 e tokens médios entregues, no geral e por tipo de registro e
   escopo. Cada caso é `{"prompt": "...", "esperados": ["id"], "proibidos": ["id"],

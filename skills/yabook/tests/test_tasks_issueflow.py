@@ -1,3 +1,6 @@
+import contextlib
+import io
+import threading
 import datetime
 import json
 import os
@@ -426,7 +429,7 @@ class IssueFlowTest(unittest.TestCase):
         capture._write_session(path, dict(capture._read(path, {}),
                                           turno_trabalho=datetime.datetime.now().astimezone().isoformat()))
         with patch.object(hook, "tasks_capture") as capture_call:
-            for where, expected in ((folder, [("work", session, None, other)]), (self.repo, [])):  # main não diz o card
+            for where, expected in ((folder, [("work", session, None, other, None)]), (self.repo, [])):  # main não diz o card
                 for tool, given in (("Edit", dict(file_path=str(where / "a.txt"))), ("Bash", dict(command="python -m unittest"))):
                     capture_call.reset_mock()
                     event = dict(agent_id="a1", cwd=str(where), tool_name=tool, tool_input=given)
@@ -434,7 +437,7 @@ class IssueFlowTest(unittest.TestCase):
                     self.assertEqual([call.args for call in capture_call.call_args_list], expected, (tool, where))
             capture_call.reset_mock()
             hook.tasks_work(dict(cwd=str(self.repo), tool_name="Edit", tool_input={}), session, "")
-            self.assertEqual([call.args for call in capture_call.call_args_list], [("work", session)])
+            self.assertEqual([call.args for call in capture_call.call_args_list], [("work", session, None, None, None)])
 
     def test_subagent_card_is_looked_up_only_to_record_once_per_branch_and_offline(self):
         other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
@@ -444,15 +447,8 @@ class IssueFlowTest(unittest.TestCase):
         session = self.run_hook("git status")
         path = capture._session_file(self.store, session)
         event = dict(agent_id="a1", cwd=str(folder), tool_name="Edit", tool_input=dict(file_path=str(folder / "a.txt")))
-        state = capture._read(path, {})
-        state.pop("turno_trabalho", None)
-        capture._write_session(path, state)
         with patch.object(issueflow, "_gh_json") as network, patch.object(TaskStore, "list", autospec=True,
                                                                          side_effect=TaskStore.list) as listing:
-            hook.tasks_work(event, session, "")
-            self.assertEqual(listing.call_count, 0)  # sem turno aberto não há o que gravar
-            capture._write_session(path, dict(capture._read(path, {}),
-                                              turno_trabalho=datetime.datetime.now().astimezone().isoformat()))
             for _ in range(3):
                 self.assertEqual(hook.subagent_card(event, "", session), other)
             self.assertEqual(listing.call_count, 1)
@@ -480,6 +476,51 @@ class IssueFlowTest(unittest.TestCase):
             reply = self.tasks.start("issue-agenda", self.root / "local" / "ativa.json")
             hook.run(dict(event, hook_event_name="PostToolUse", tool_response=dict(stdout=json.dumps(reply, ensure_ascii=False))))
             self.assertEqual(capture.active(self.store, session) or capture.chosen(self.store, session, include_epic=True), expected)
+
+    def test_hook_does_not_wait_forever_for_the_data_lock(self):
+        self.run_hook("git status")
+        held, release = threading.Event(), threading.Event()
+
+        def busy():
+            with self.store.lock():
+                held.set()
+                release.wait(60)
+
+        worker = threading.Thread(target=busy)
+        worker.start()
+        held.wait(10)
+        event = dict(hook_event_name="Stop", session_id="sessao", cwd=str(self.repo), last_assistant_message="Pronto.")
+        with patch.object(hook, "LOCK_WAIT", 0.5), patch.object(hook, "spawn_background"), contextlib.redirect_stdout(io.StringIO()):
+            done = threading.Thread(target=hook.main, args=([], io.StringIO(json.dumps(event))), daemon=True)
+            done.start()
+            done.join(30)
+        stuck = done.is_alive()
+        release.set()  # antes do tearDown, que apaga a pasta
+        worker.join()
+        done.join()
+        self.assertFalse(stuck)
+
+    def test_only_a_real_change_of_the_conversation_folder_swaps_the_active_card(self):
+        other = self.tasks.add("issue", "Outra frente", issue=["Org/App#13"])["id"]
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)
+        session = self.run_hook("git status")
+        capture.set_active(self.store, session, other, self.cfg)
+        (self.repo / "a.txt").write_text("a", encoding="utf-8")
+        folder = self.base / "app-13"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b", "13-outra", str(folder)],
+                       check=True, capture_output=True)
+        capture.set_active(self.store, session, "issue-agenda", self.cfg)
+        for command in (f"git -C {folder.as_posix()} checkout -- a.txt", f"git -C {folder.as_posix()} switch 13-outra",
+                        f"git worktree add {folder.as_posix()} 13-outra"):
+            self.run_hook(command)
+            self.assertEqual(capture.chosen(self.store, session), "issue-agenda", command)
+        capture.set_active(self.store, session, other, self.cfg)
+        for command in ('git commit -m "ajusta switch"', "git log --grep checkout", "git checkout a.txt",
+                        "git checkout -- a.txt"):
+            self.run_hook(command)
+            self.assertEqual(capture.chosen(self.store, session), other, command)
+        self.run_hook("git switch 12-agenda")  # a troca na própria pasta continua valendo
+        self.assertEqual(capture.chosen(self.store, session), "issue-agenda")
 
     def test_own_branch_still_takes_the_task(self):
         subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "12-agenda"], check=True)

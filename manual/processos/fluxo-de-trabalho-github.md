@@ -247,7 +247,7 @@ Depois do merge em `main`:
 2. Encerre a `dev` do ciclo.
 3. Crie uma nova `dev` a partir da `main` para o próximo ciclo, se houver novo desenvolvimento.
 
-Se o merge para `main` for feito com squash and merge, não continue usando a mesma `dev`. Como os commits originais não entram na `main` com os mesmos hashes, eles podem reaparecer em Pull Requests futuros.
+Se o merge para `main` for feito com squash and merge, não continue usando a mesma `dev`. Como os commits originais não entram na `main` com os mesmos hashes, eles podem reaparecer em Pull Requests futuros. Se o projeto mantém a `dev` permanente, atualize-a com a `main` por merge commit logo depois da publicação, antes de integrar outro PR.
 
 ### Mensagem de squash merge
 

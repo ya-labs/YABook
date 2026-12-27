@@ -24,6 +24,15 @@ class UsefulNoticeTest(unittest.TestCase):
                                 self.store.get("issue-agenda")["revision"], deliberate=False)
         self.assertEqual(events.pending(self.root), [])
 
+    def test_only_the_link_made_on_the_board_is_an_action_of_the_person(self):
+        def link(memory, **origin):
+            with patch.object(memory_links, "entries", return_value={memory}):
+                current = self.store.get("issue-agenda")
+                memory_links.update(self.store, str(self.base), "issue-agenda", memory, "vincular", current["revision"], **origin)
+            return len(events.pending(self.root))
+
+        self.assertEqual((link("kn-a", origem="agente"), link("kn-b")), (0, 1))
+
     def test_a_bare_number_suggests_the_card(self):
         number = self.store.get("issue-agenda")["data"]["numero"]
         with self.assertRaisesRegex(KeyError, "Repita com @%d" % number):

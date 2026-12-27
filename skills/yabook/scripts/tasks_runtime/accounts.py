@@ -533,7 +533,7 @@ def _publish(store, machine, state, calibration, force=False):
     state["publicado"] = totals
 
 
-def after_reply(cfg, transcript, limited=False):
+def after_reply(cfg, transcript, limited=False, wait=None):
     """Fim da resposta: conta o trecho novo, corrige pela leitura real e devolve o texto que não pôde ser notificado."""
     from .capture import open_store
     store, tasks_cfg = open_store(cfg)
@@ -541,7 +541,7 @@ def after_reply(cfg, transcript, limited=False):
     if not identity:
         return ""
     machine, now = tasks_cfg.get("machine"), time.time()
-    with store.lock():
+    with store.lock(wait):
         state = _state(store)
         limits = _collect(state, identity, transcript, now)
         for _ in range(3 if limited and not limits else 0):  # o registro da recusa pode chegar ao arquivo depois do hook

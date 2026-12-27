@@ -4,6 +4,7 @@ O arquivo é gravado e ligado ao card antes do envio: sem rede ou com conflito e
 mostra que falta enviar. Outros chats escrevem na mesma pasta do Docs, então o commit leva só o que esta aba gravou
 e nada do que estiver aberto é trocado.
 """
+import contextlib
 import hashlib
 import os
 import re
@@ -12,12 +13,14 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from memory_runtime.file_lock import file_lock
 import yabook_docs
 from . import doc_links, doc_transfer, materials, processes, subjects, tree
 from .commands import Tasks
 from .front_plan import _folders, docs_root
 
 TIMEOUT = 60
+LOCK_WAIT = 90
 
 
 def root_of(cfg):
@@ -39,6 +42,22 @@ def _git(root):
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(args, 1, "", "o Git não respondeu em %d segundos" % TIMEOUT)
     return run
+
+
+class DocsBusy(ValueError):
+    """Outro programa está gravando na pasta do Docs."""
+
+
+@contextlib.contextmanager
+def docs_lock(root, timeout):
+    """Uma gravação por vez na pasta do Docs, entre o quadro e os PCs iguais. O `git commit` direto não conhece esta trava."""
+    path = Path(root) / _git(root)("rev-parse", "--git-path", "yabook.lock").stdout.strip()
+    with path.open("a+", encoding="utf-8") as stream, contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(file_lock(stream, timeout=timeout))
+        except BlockingIOError:
+            raise DocsBusy("Docs em uso por outra gravação; tente de novo em instantes") from None
+        yield
 
 
 def _reason(result):
@@ -180,6 +199,11 @@ def add(store, cfg, card, name, content, folder=None, confirmed=False):
     if doubt and not confirmed and not (picture and doubt == doc_transfer.UNREAD):
         return dict(confirmar="%s: %s. O histórico do Docs guarda o que for enviado." % (name, doubt))
     root = Path(yabook_docs.git(root, "rev-parse", "--show-toplevel").strip())
+    with docs_lock(root, LOCK_WAIT):
+        return _add(store, cfg, card, name, raw, folder, root)
+
+
+def _add(store, cfg, card, name, raw, folder, root):
     late = _receive(_git(root))  # antes de gravar, para não mexer numa página antiga; sem rede, segue
     with store.lock():
         docs, data = doc_links._open(root), store.get(card)["data"]
@@ -215,7 +239,8 @@ def handle(store, cfg, body):
         return add(store, cfg, card, body.get("nome"), body.get("base64"), body.get("pasta"), body.get("conferido") is True)
     if action == "enviar":
         docs = _linked(store, cfg, card, body["pagina"])
-        failure = _send(docs.root, [body["pagina"]], doc_links._name(store.get(card)["data"]))
+        with docs_lock(docs.root, LOCK_WAIT):
+            failure = _send(docs.root, [body["pagina"]], doc_links._name(store.get(card)["data"]))
         if failure:
             raise ValueError("Ainda não enviado: %s. O arquivo continua no Docs desta máquina." % failure)
         return dict(enviado=True)
@@ -226,7 +251,8 @@ def handle(store, cfg, body):
         elif _git(root)("rev-parse", "--verify", "--quiet", "@{upstream}").returncode:
             failure = "a branch do Docs não acompanha um repositório remoto"
         else:
-            failure = _receive(_git(root))
+            with docs_lock(root, LOCK_WAIT):
+                failure = _receive(_git(root))
         if failure:
             raise ValueError("Não foi possível atualizar o Docs: %s." % failure)
         return dict(recebido=True)

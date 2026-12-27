@@ -848,7 +848,8 @@ def run(args):
         from tasks_runtime import memory_links
         if args.acao == "tarefas":
             return memory_links.origins(store).get(args.id, [])
-        return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
+        return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision,
+                                   origem="agente")
     if args.command == "show":
         result = tasks.show(args.id)
         if result["data"].get("documentos"):

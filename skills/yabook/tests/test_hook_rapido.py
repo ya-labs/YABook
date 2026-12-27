@@ -51,8 +51,9 @@ class RegistroTest(unittest.TestCase):
 
     def test_opening_has_time_to_deliver_the_rules_on_a_busy_machine(self):
         # O host cancela o hook que passa do limite e descarta o texto: a conversa inteira ficaria sem as regras.
-        for name in ("hooks.json", "claude.json", "codex.json"):
-            for group in registered(name).get("SessionStart", []):
+        for name in ("hooks/hooks.json", "hooks/claude.json", "hooks/codex.json", "plugins/separados/base/hooks/hooks.json",
+                     "plugins/yabook-memoria/hooks/hooks.json"):
+            for group in json.loads((ROOT / name).read_text(encoding="utf-8"))["hooks"].get("SessionStart", []):
                 self.assertGreaterEqual(group["hooks"][0]["timeout"], 60, name)
 
     def test_filter_keeps_every_tool_the_hook_acts_on(self):
@@ -131,9 +132,10 @@ class HookRapidoTest(unittest.TestCase):
             calls.append(args)
             return original(cwd, *args, **options)
         with patch.object(diff, "_git", spy):
-            diff.before_shell({}, self.repo / "", "gera", state)
+            mark = self.home / "marca-1.json"
+            diff.before_shell({}, self.repo / "", "gera", state, mark)
             (self.repo / "a.txt").write_text("dois\n", encoding="utf-8")
-            self.assertEqual(diff.after_shell({}, str(self.repo), event, state), 1)
+            self.assertEqual(diff.after_shell({}, event, mark), 1)
         self.assertEqual(sum("rev-parse" in args for args in calls), 0)
 
     def test_snapshot_paths_are_the_ones_git_gives(self):
