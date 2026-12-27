@@ -15,8 +15,8 @@ Não inclua tipo, área, `issue`, `#`, acentos ou espaços. Use o número da iss
 inequívoca e a base definida pelo fluxo local.
 
 Criação real exige `do branch` ou `dev`, `github/branches.md`,
-`git/checkpoint.md` e `git/mutacoes.md`. Prefira `createLinkedBranch` e confirme
-em `issue.linkedBranches`. Em `do branch`, valide o nome e a issue conforme
+`git/checkpoint.md` e `git/mutacoes.md`. Crie com `gh issue develop`, que já
+vincula à issue. Em `do branch`, valide o nome e a issue conforme
 `contratos.md` antes de criar ou publicar.
 
 ## Commit

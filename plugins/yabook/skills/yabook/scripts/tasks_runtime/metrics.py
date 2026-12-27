@@ -7,6 +7,7 @@ as métricas das outras. Só contagens: nunca texto de prompt, de resposta ou co
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -35,7 +36,11 @@ def _lines(path):
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
         return
-    for line in text.splitlines():
+    yield from _parse(text)
+
+
+def _parse(text):
+    for line in text.split("\n"):
         try:
             item = json.loads(line)
         except ValueError:
@@ -64,7 +69,6 @@ def _hook(records):
     latencia = defaultdict(list)
     componentes, sessoes = Counter(), set()
     memoria = Counter()
-    issues = Counter()
     issue_size_sync = defaultdict(Counter)
     origens = defaultdict(Counter)
     for item in records:
@@ -100,12 +104,10 @@ def _hook(records):
             memoria["usados"] += len(item.get("usados") or [])
             for signal, count in (item.get("sinais") or {}).items():
                 memoria["uso_" + signal] += count
-        elif name == "IssueCriada":  # #612: issues de funcionalidade com e sem Como medir; correção à parte
-            issues["correcao" if item.get("correcao") else "com_medir" if item.get("medir") else "sem_medir"] += 1
         elif name == "IssueSizeSync":
             issue_size_sync[item.get("source") or "?"][item.get("status") or "?"] += 1
     hook = dict(eventos=dict(eventos), erros=dict(erros), bloqueios=dict(bloqueios), liberados=dict(liberados),
-                comandos=dict(comandos), atritos=dict(atritos), issues=dict(issues), acoes_tasks={kind: dict(count) for kind, count in sorted(origens.items())},
+                comandos=dict(comandos), atritos=dict(atritos), acoes_tasks={kind: dict(count) for kind, count in sorted(origens.items())},
                 issue_size_sync={source: dict(counts) for source, counts in sorted(issue_size_sync.items())},
                 latencia_ms={name: dict(p50=_percentile(values, .5), p95=_percentile(values, .95), n=len(values))
                              for name, values in sorted(latencia.items())})
@@ -118,18 +120,25 @@ def _tasks(root, machine, day):
     acoes = Counter(item.get("acao") or "?" for item in day_events)
     # #739: recorte usado em cada abertura da visão Agentes.
     recortes = Counter(item.get("recorte") or "tudo" for item in day_events if item.get("acao") == "agente_lista")
-    minutos = sum(item.get("minutos") or 0 for item in _lines(root / "horas" / f"{day[:7]}-{machine}.jsonl")
-                  if item.get("data") == day)
+    # A mesma janela do card marcada por duas conversas conta uma vez, como na folha.
+    janelas = {}
+    for item in _lines(root / "horas" / f"{day[:7]}-{machine}.jsonl"):
+        if item.get("data") == day and item.get("minutos"):
+            key = item.get("janela"), item.get("tarefa")
+            janelas[key] = max(janelas.get(key, 0), item["minutos"])
+    minutos = sum(janelas.values())
     rodadas = sum(1 for path in (root / "rodadas").glob(f"*/{machine}.jsonl")
                   for item in _lines(path) if _day(item.get("ts")) == day)
     # O quadro só tem o estado atual: os épicos entram no resumo de hoje e os dias anteriores mantêm o que gravaram.
     epics = _epics(root, day) if day == date.today().isoformat() else None
-    from . import agents, reminders
+    from . import agents
+    try:
+        from . import reminders
+    except ImportError:  # plugins separados: sem a parte do Tasks
+        reminders = None
     result = dict(eventos=dict(acoes), minutos=minutos, rodadas=rodadas, epicos_contexto=epics)
-    if lembretes := reminders.counts(root, machine, day):
+    if reminders and (lembretes := reminders.counts(root, machine, day)):
         result["lembretes"] = lembretes
-    if achados := agents.finding_counts(root, machine, day):
-        result["achados"] = achados
     if recortes:
         result["visao_agentes"] = dict(recortes)
     return result
@@ -176,6 +185,10 @@ def summarize(root, machine, day, stats, memory_root=None):
     summary = dict(versao=VERSION, dia=day, maquina=machine, hook=hook, contexto=contexto, memoria=memoria,
                    tarefas=_tasks(Path(root), machine, day),
                    tokens=_tokens(Path(root), machine, day, contexto["tokens"]))
+    try:
+        from memory_runtime import maintenance  # noqa: F401
+    except ImportError:  # plugins separados: sem a parte da Memória
+        memory_root = None
     if memory_root and Path(memory_root).expanduser().is_dir():
         from memory_runtime.usage import learning, quality, stale_proposals
         summary["memoria"]["aprendizado"] = learning(Path(memory_root).expanduser(), day, machine=machine)
@@ -197,14 +210,41 @@ def _file(root, machine, day):
     return Path(root) / "metricas" / f"{day[:7]}-{events._machine(machine)}.jsonl"
 
 
+def _keep_counted(previous, summary):
+    """O registro do hook guarda cerca de um dia: refeito depois disso, um dia já contado volta menor ou zerado.
+
+    Vale o dia com mais eventos do hook, junto com tudo o que sai do mesmo registro. Limite: se o registro gira no meio
+    de um dia cheio, o que vier depois só entra quando passar do total já guardado."""
+    size = lambda item: sum((((item or {}).get("hook") or {}).get("eventos") or {}).values())
+    if size(previous) <= size(summary):
+        return
+    summary["hook"] = previous["hook"]
+    if "contexto" in previous:
+        summary["contexto"] = previous["contexto"]
+    counted = {key: value for key, value in (previous.get("memoria") or {}).items()
+               if key == "qualidade" or not isinstance(value, dict) and key != "propostas_antigas"}
+    summary["memoria"] = {**(summary.get("memoria") or {}), **counted}
+    share = (previous.get("tokens") or {}).get("contexto_injetado_pct")
+    if share is not None and summary.get("tokens"):
+        summary["tokens"]["contexto_injetado_pct"] = share
+
+
 def write(root, summary):
     """Substitui a linha do dia no arquivo do mês; gravar de novo o mesmo dia não duplica nada."""
     path = _file(root, summary["maquina"], summary["dia"])
-    rows = {item["dia"]: item for item in _lines(path) if item.get("dia")}
+    # Erro de leitura sobe: tratado como vazio, a regravação apagaria os outros dias do mês.
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    rows = {item["dia"]: item for item in _parse(text) if item.get("dia")}
     previous = rows.get(summary["dia"])
+    _keep_counted(previous, summary)
     if previous and summary.get("tarefas", {}).get("epicos_contexto") is None \
             and (previous.get("tarefas") or {}).get("epicos_contexto") is not None:
         summary["tarefas"]["epicos_contexto"] = previous["tarefas"]["epicos_contexto"]
+    # Sem a parte da Memória ou do Tasks, o que ela já tinha contado no dia continua gravado.
+    for group, keys in (("memoria", ("aprendizado", "faxina", "qualidade")), ("tarefas", ("lembretes",))):
+        kept = {key: value for key, value in ((previous or {}).get(group) or {}).items() if key in keys}
+        if kept:
+            summary[group] = {**kept, **(summary.get(group) or {})}
     if previous and {k: v for k, v in previous.items() if k != "custo_ms"} == \
             {k: v for k, v in summary.items() if k != "custo_ms"}:
         return False
@@ -215,28 +255,35 @@ def write(root, summary):
     return True
 
 
-def refresh(root, machine, stats_file, *, today=None, days=BACKFILL_DAYS, force=False, memory_root=None):
-    """Atualiza hoje e os dias recentes; no máximo uma vez a cada THROTTLE_SECONDS, salvo `force`."""
+def due(root):
+    """Passou o intervalo mínimo desde o último resumo."""
+    try:
+        marker = json.loads((Path(root) / "local" / "metricas.json").read_text(encoding="utf-8"))
+        return time.time() - marker.get("em", 0) >= THROTTLE_SECONDS
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def refresh(root, machine, stats_file, *, today=None, days=BACKFILL_DAYS, force=False, memory_root=None, lock=None):
+    """Atualiza hoje e os dias recentes; no máximo uma vez a cada THROTTLE_SECONDS, salvo `force`.
+
+    `lock` abre a trava dos dados só na gravação: a conta demora, e as conversas não podem esperar por ela."""
     root = Path(root)
     marker = root / "local" / "metricas.json"
     now = time.time()
-    if not force:
-        try:
-            if now - json.loads(marker.read_text(encoding="utf-8")).get("em", 0) < THROTTLE_SECONDS:
-                return []
-        except (OSError, ValueError, AttributeError):
-            pass
+    if not force and not due(root):
+        return []
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(marker, json.dumps(dict(em=now, dias=[])) + "\n")  # antes da conta: falha repetida também espera o intervalo
     today = today or date.today()
     stats_file = Path(stats_file)
     stats = list(_lines(stats_file.with_suffix(".jsonl.1"))) + list(_lines(stats_file))
-    written = []
-    for offset in range(days, -1, -1):
-        day = (today - timedelta(days=offset)).isoformat()
-        summary = summarize(root, machine, day, stats, memory_root)
-        if summary["hook"]["eventos"] or summary["tarefas"]["eventos"] or summary["tarefas"]["minutos"]:
-            if write(root, summary):
-                written.append(day)
-    marker.parent.mkdir(parents=True, exist_ok=True)
+    summaries = [summarize(root, machine, (today - timedelta(days=offset)).isoformat(), stats, memory_root)
+                 for offset in range(days, -1, -1)]
+    with lock() if lock else contextlib.nullcontext():  # a sincronização troca o arquivo do mês durante o rebase
+        written = [summary["dia"] for summary in summaries
+                   if (summary["hook"]["eventos"] or summary["tarefas"]["eventos"] or summary["tarefas"]["minutos"])
+                   and write(root, summary)]
     atomic_write(marker, json.dumps(dict(em=now, dias=written)) + "\n")
     return written
 

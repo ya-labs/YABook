@@ -20,9 +20,9 @@ from . import dependencies, events, fmt, materials, sheet, subjects
 from .commands import Tasks, _append_log, parse_date
 from .description import validate_title
 from .precommit_hook import find_terms
-from .store import NIVEIS, Conflict, atomic_write, validate_quadro
+from .store import NIVEIS, TIPOS_TRABALHO, Conflict, atomic_write, validate_quadro
 
-EDITABLE = ("titulo", "coluna", "ordem", "prazo", "proximo_passo", "projeto", "demanda", "issue", "nivel", "pai", "assunto", "pessoal", "ficha",
+EDITABLE = ("titulo", "coluna", "ordem", "prazo", "proximo_passo", "projeto", "demanda", "issue", "nivel", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "pessoal", "ficha",
             "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "links", "dependencias")
 TEXT_FIELDS = ("titulo", "descricao", "relatorio_conclusao", "proximo_passo", "ficha", "aguardando", "projeto", "demanda", "issue", "links")
 COMMIT_MESSAGE = "chore: salva alterações do quadro"
@@ -35,10 +35,9 @@ class TermsFound(ValueError):
 
 
 def agent_action(board, body):
-    """Ficha do agente (#738): `abrir` conta a abertura; `triar` registra a decisão da pessoa sobre um achado,
-    com a mesma regra de `task agente triar`. Os eventos entram analisados: são ações da própria pessoa."""
+    """Ficha do agente (#738): conta a abertura. Os eventos entram analisados: são ações da própria pessoa."""
     from . import agents, events
-    if not isinstance(body, dict) or body.get("acao") not in ("abrir", "triar", "lista"):
+    if not isinstance(body, dict) or body.get("acao") not in ("abrir", "lista"):
         raise ValueError("Ação de agente inválida")
     if body["acao"] == "lista":  # #739: abertura da visão Agentes e o recorte usado
         recorte = body.get("recorte") if body.get("recorte") in ("trabalho", "pessoal", "tudo", "epicos") else "tudo"
@@ -46,16 +45,9 @@ def agent_action(board, body):
         return dict(registrado=True)
     data = agents.by_key(board.store, body.get("agente"))
     machine = board.cfg.get("machine")
-    if body["acao"] == "abrir":
-        events.record(board.store.root, machine, "quadro", "agente_ficha", analisado=True,
-                      alvo=data["numero"], origem_abertura=body.get("origem") or None)
-        return dict(registrado=True)
-    task = board.store.resolve(body["tarefa"]) if body.get("tarefa") else None
-    with board.store.lock():
-        result = agents.triage(board.store, agents.reference(data), str(body.get("achado") or ""),
-                               body.get("resultado"), body.get("motivo"), task)
-    events.record(board.store.root, machine, "quadro", "agente_triar_quadro", analisado=True, alvo=data["numero"])
-    return result
+    events.record(board.store.root, machine, "quadro", "agente_ficha", analisado=True,
+                  alvo=data["numero"], origem_abertura=body.get("origem") or None)
+    return dict(registrado=True)
 
 
 def handle(board, path, body):
@@ -67,6 +59,12 @@ def handle(board, path, body):
                                          body["memoria"], body["acao"], body["revision"])
         except Conflict as error:
             return HTTPStatus.CONFLICT, dict(error=str(error))
+    if path == "/api/documentos":
+        try:
+            from . import card_docs
+        except ImportError:  # plugins separados
+            return HTTPStatus.NOT_FOUND, dict(error="Parte Docs não instalada")
+        return HTTPStatus.OK, card_docs.handle(board.store, board.cfg, body)
     if path == "/api/calibracao/regra":
         from .calibration import update_rule
         if not isinstance(body, dict) or body.get("acao") not in ("desativar", "reverter"):
@@ -87,9 +85,18 @@ def handle(board, path, body):
     if path == "/api/conversas":
         from . import conversations
         return HTTPStatus.OK, conversations.action(board, body)
+    if path == "/api/decisoes":
+        from . import decisions
+        return HTTPStatus.OK, decisions.handle(board.store, body)
+    if path == "/api/fila":
+        from . import work_queue
+        return HTTPStatus.OK, work_queue.request(work_queue.folder(board.cfg), body)
     if path == "/api/plano/contas":
         from . import plan
         return HTTPStatus.OK, plan.handle(board.store, board.cfg.get("machine"), body)
+    if path == "/api/rotinas":
+        from . import routines
+        return HTTPStatus.OK, routines.handle(board.store, board.cfg.get("machine"), body)
     if path == "/api/filtros":
         from . import saved_filters
         return HTTPStatus.OK, saved_filters.handle(board.store, body)
@@ -230,6 +237,10 @@ def _validate(store, cfg, tasks, changes, columns, complements):
             raise ValueError("%s: nível inválido" % identifier)
         if "assunto" in fields:
             fields["assunto"] = subjects.resolve(store, fields["assunto"])
+        if "assuntos_secundarios" in fields:
+            fields["assuntos_secundarios"] = subjects.resolve_many(store, fields["assuntos_secundarios"])
+        if "tipo_trabalho" in fields and fields["tipo_trabalho"] not in TIPOS_TRABALHO:
+            raise ValueError("%s: tipo de trabalho inválido" % identifier)
         if "pessoal" in fields and not isinstance(fields["pessoal"], bool):
             raise ValueError("%s: pessoal precisa ser verdadeiro ou falso" % identifier)
         if "size" in fields:
@@ -285,6 +296,8 @@ def _validate(store, cfg, tasks, changes, columns, complements):
                                       else "%s: não foi possível confirmar no GitHub o PR da issue %s; tente de novo com rede")
                                      % (identifier, ref))
         material_fields, blobs = materials.prepare(store, cfg, current, change.get("anotacoes", []), change.get("anexos", []))
+        final = dict(current["data"], **fields, **material_fields)
+        store.check_final({key: value for key, value in final.items() if key not in unset})
         plan_tasks.append(dict(id=identifier, revision=current["revision"], campos=dict(fields, **material_fields),
                                unset=sorted(set(unset)), registro=note or None, arquivar=reason, blobs=blobs,
                                renomeados=subjects.renames(current["data"], change.get("anexos", []))))

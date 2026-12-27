@@ -1,11 +1,18 @@
-#!/usr/bin/env python3
-"""Trava de commit do repositório de dados do YABook Tasks.
-
-Este arquivo é copiado como `.githooks/pre-commit` pelo `do task init` e também
-é importado pelo runtime, para que a regra exista num único lugar. A lista de
-termos proibidos fica fora do repositório; o caminho vem de `git config
-yabook.terms`. Sem lista, o commit segue com aviso.
-"""
+#!/bin/sh
+""":"
+for python in python3 python py; do
+    "$python" -c "" >/dev/null 2>&1 && exec "$python" "$0" "$@"
+done
+echo "YABook Tasks: Python 3 não encontrado no PATH; instale e repita o commit." >&2
+exit 1
+":"""
+# Trava de commit do repositório de dados do YABook Tasks.
+#
+# Este arquivo é copiado como `.githooks/pre-commit` pelo `do task init` e também é importado pelo runtime, para que a
+# regra exista num único lugar. A lista de termos proibidos fica fora do repositório; o caminho vem de
+# `git config yabook.terms`. Sem lista, o commit segue com aviso.
+#
+# O Git o abre pelo `sh`, que escolhe o Python: no Windows, `python3` pode ser só o atalho da loja.
 import os
 import re
 import subprocess
@@ -15,7 +22,7 @@ import sys
 def load_terms(path):
     if not path or not os.path.isfile(path):
         return None
-    with open(path, encoding="utf-8") as stream:
+    with open(path, encoding="utf-8-sig") as stream:  # editores do Windows gravam o BOM antes do primeiro termo
         return [line.strip() for line in stream if line.strip() and not line.lstrip().startswith("#")]
 
 
@@ -29,13 +36,13 @@ def find_terms(text, terms):
 
 
 def _git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True).stdout
+    return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
 
 
 def staged_hits(terms, git=_git):
     hits, current = [], None
     diff = git("diff", "--cached", "-U0", "--no-color", "--diff-filter=ACMR")
-    for line in diff.splitlines():
+    for line in diff.split("\n"):  # splitlines também quebra em U+2028, e o resto da linha ficaria sem conferir
         if line.startswith("+++ "):
             current = line[6:] if line.startswith("+++ b/") else line[4:]
             for term in find_terms(current, terms):

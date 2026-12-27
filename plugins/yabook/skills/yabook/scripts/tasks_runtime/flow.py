@@ -56,6 +56,28 @@ def repositories(snapshot):
             for name, group in result.items()}
 
 
+def merge(ours, theirs):
+    """Une os retratos de duas máquinas sem perder nem repetir PR ou commit.
+
+    Fica a consulta mais antiga: a próxima busca recomeça dela e não deixa período sem consultar."""
+    repos = {}
+    for snapshot in (ours, theirs):
+        for name, repo in (snapshot.get("repos") or {}).items():
+            repos.setdefault(identity(name), []).append((name, repo))
+    result = {}
+    for entries in repos.values():
+        dates = [repo["consultado"] for _, repo in entries if repo.get("consultado")]
+        prs, commits = {}, {}
+        for _, repo in sorted(entries, key=lambda entry: entry[1].get("consultado") or ""):  # vale a leitura mais nova
+            prs.update((row["numero"], row) for row in repo.get("prs") or [])
+            commits.update((row["oid"], row) for row in repo.get("diretos") or [])
+        result[entries[0][0]] = dict(dict(consultado=min(dates)) if dates else {},
+                                     prs=sorted(prs.values(), key=lambda row: row["numero"]),
+                                     diretos=sorted(commits.values(), key=lambda row: (row["data"], row["oid"])))
+    updated = max(filter(None, (ours.get("atualizado"), theirs.get("atualizado"))), default=None)
+    return dict(dict(ours, repos=result), **(dict(atualizado=updated) if updated else {}))
+
+
 def _graphql(query, **variables):
     args = ["gh", "api", "graphql", "-f", "query=" + query]
     for key, value in variables.items():
@@ -114,8 +136,8 @@ def _repos(store, days):
 def refresh(store, days=FIRST_DAYS, query=_graphql, today=None):
     """Atualiza o retrato desde a última consulta (ou `days` na primeira), mantendo `KEEP_DAYS` dias."""
     today = today or date.today()
-    snapshot = load(store.root)
-    repos, errors = snapshot.setdefault("repos", {}), {}
+    snapshot, before = load(store.root), load(store.root)
+    repos, errors, queried = snapshot.setdefault("repos", {}), {}, set()
     for repo in _repos(store, days):
         owner, name = repo.split("/")
         saved = next((key for key in repos if identity(key) == identity(repo)), repo)  # continua o retrato já gravado
@@ -144,12 +166,19 @@ def refresh(store, days=FIRST_DAYS, query=_graphql, today=None):
         commits = {row["oid"]: row for row in current["diretos"] + direct if row["data"] >= keep}
         repos[saved] = dict(consultado=today.isoformat(), prs=sorted(merged.values(), key=lambda r: r["numero"]),
                            diretos=sorted(commits.values(), key=lambda r: r["data"]))
+        queried.add(identity(saved))
     snapshot["atualizado"] = today.isoformat()
     path = _path(store.root)
     path.parent.mkdir(parents=True, exist_ok=True)
     with store.lock():
+        received = load(store.root)
+        if received != before:  # a sincronização trouxe o retrato da outra máquina durante a consulta
+            snapshot = merge(snapshot, received)
+            for name, repo in snapshot["repos"].items():
+                if identity(name) in queried:
+                    repo["consultado"] = today.isoformat()
         atomic_write(path, json.dumps(snapshot, ensure_ascii=False, indent=1) + "\n")
-    return dict(repos=sorted(repos), erros=errors)
+    return dict(repos=sorted(snapshot["repos"]), erros=errors)
 
 
 def _cards(store):

@@ -55,19 +55,13 @@ def _agent_line(data):
             + f", {data.get('sem_entrega_7_dias', 0)} sem entrega há mais de 7 dias")
 
 
-def _finding_line(data):
-    triaged = data.get("triados") or {}
-    if not (data.get("registrados") or triaged or data.get("fichas_abertas") or data.get("visao_agentes")):
-        return "nenhum"
-    hours = data.get("horas_ate_triagem")
-    return (f"{data.get('registrados', 0)} registrados; {sum(triaged.values())} triados "
-            f"({triaged.get('tarefa', 0)} viraram tarefa, {triaged.get('anexado', 0)} anexados, "
-            f"{triaged.get('descartado', 0)} descartados)"
-            + (f", mediana de {hours} h até a triagem" if hours is not None else "")
-            + (f"; ficha do agente aberta {data.get('fichas_abertas', 0)} vezes, "
-               f"{data.get('triados_pelo_quadro', 0)} triados pelo quadro" if data.get("fichas_abertas") or data.get("triados_pelo_quadro") else "")
-            + (f"; visão Agentes aberta {sum(view.values())} vezes ("
-               + ", ".join(f"{name} {count}" for name, count in sorted(view.items())) + ")" if (view := data.get("visao_agentes")) else ""))
+def _agents_line(data):
+    view = data.get("visao_agentes") or {}
+    parts = [f"ficha do agente aberta {data['fichas_abertas']} vezes"] if data.get("fichas_abertas") else []
+    if view:
+        parts.append(f"visão Agentes aberta {sum(view.values())} vezes ("
+                     + ", ".join(f"{name} {count}" for name, count in sorted(view.items())) + ")")
+    return "; ".join(parts) or "nenhum uso"
 
 
 def _conversation_line(events):
@@ -93,17 +87,17 @@ def build(rows):
     memory, learning, modes, triggers = Counter(), Counter(), Counter(), Counter()
     hook_events, errors, blocks, released = Counter(), Counter(), Counter(), Counter()
     frictions = Counter()
-    issues = Counter()
     cleanup = Counter()
     issue_size_sync = {}
     latency, context, reply = {}, Counter(), dict(n=0, mediana=0.0, p90=0.0)
     tokens, by_task, by_agent = Counter(), {}, {}
     commands = Counter()
     epics, epics_day = None, ""
+    undelivered = {}
     reminders, reminder_created, reminder_board = Counter(), Counter(), Counter()
-    reminder_agent, findings, finding_results = Counter(), Counter(), Counter()
+    reminder_agent, agent_sheets = Counter(), Counter()
     agent_view = Counter()
-    delivery_hours, triage_hours = [], []
+    delivery_hours = []
     quality, stale, stale_day = Counter(), None, ""
     for row in rows:
         tasks = row.get("tarefas") or {}
@@ -116,18 +110,13 @@ def build(rows):
         _sum(reminder_board, day_reminders.get("quadro"))
         day_agent = day_reminders.get("agente") or {}
         _sum(reminder_agent, {"entregues": day_agent.get("entregues")})
-        if day_agent.get("sem_entrega_7_dias") is not None and (row.get("dia") or "") >= epics_day:
-            reminder_agent["sem_entrega_7_dias"] = day_agent["sem_entrega_7_dias"]  # estado: vale o dia mais recente
+        # Estado: vale o dia mais recente de cada máquina; a linha sai sem `lembretes` quando a contagem é zero.
+        current = (row.get("dia") or "", day_agent.get("sem_entrega_7_dias") or 0)
+        undelivered[row.get("maquina")] = max(undelivered.get(row.get("maquina"), current), current, key=lambda item: item[0])
         if day_agent.get("horas_ate_entrega") is not None:
             delivery_hours.append(day_agent["horas_ate_entrega"])
-        day_findings = tasks.get("achados") or {}
         _sum(agent_view, tasks.get("visao_agentes"))  # #739: aberturas da visão Agentes por recorte
-        day_events = tasks.get("eventos") or {}  # #738: ficha aberta e triagem feita pelo quadro
-        _sum(findings, {"registrados": day_findings.get("registrados"), "fichas": day_events.get("agente_ficha"),
-                        "pelo_quadro": day_events.get("agente_triar_quadro")})
-        _sum(finding_results, day_findings.get("triados"))
-        if day_findings.get("horas_ate_triagem") is not None:
-            triage_hours.append(day_findings["horas_ate_triagem"])
+        _sum(agent_sheets, {"fichas": (tasks.get("eventos") or {}).get("agente_ficha")})  # #738
         minutes += tasks.get("minutos") or 0
         rounds += tasks.get("rodadas") or 0
         hook = row.get("hook") or {}
@@ -149,7 +138,6 @@ def build(rows):
         _sum(blocks, hook.get("bloqueios"))
         _sum(released, hook.get("liberados"))
         _sum(frictions, hook.get("atritos"))
-        _sum(issues, hook.get("issues"))
         for source, statuses in (hook.get("issue_size_sync") or {}).items():
             _sum(issue_size_sync.setdefault(source, Counter()), statuses)
         for name, values in (hook.get("latencia_ms") or {}).items():
@@ -183,12 +171,9 @@ def build(rows):
                                     concluidos_ate_2_dias=reminders["concluidos_ate_2_dias"],
                                     quadro=dict(reminder_board),
                                     agente=dict(entregues=reminder_agent["entregues"],
-                                                sem_entrega_7_dias=reminder_agent["sem_entrega_7_dias"],
+                                                sem_entrega_7_dias=sum(total for _, total in undelivered.values()),
                                                 horas_ate_entrega=_median(delivery_hours))),
-                     achados=dict(registrados=findings["registrados"], triados=dict(finding_results),
-                                  fichas_abertas=findings["fichas"], triados_pelo_quadro=findings["pelo_quadro"],
-                                  visao_agentes=dict(agent_view),
-                                  horas_ate_triagem=_median(triage_hours)),
+                     agentes=dict(fichas_abertas=agent_sheets["fichas"], visao_agentes=dict(agent_view)),
                      conversas={name: acts[name] for name in ("conversas_tela", "conversas_lida", "conversas_abrir") if acts[name]}),
         memoria=dict(prompts=memory["prompts"], prompts_com_memoria=memory["prompts_com_memoria"],
                      injetados=memory["injetados"], usados=memory["usados"],
@@ -219,8 +204,6 @@ def build(rows):
                                    if hook_events["UserPromptSubmit"] else None,
                                    agente_pct=_rate(frictions["autocorrecao"],
                                                     frictions["correcao"] + frictions["autocorrecao"])),
-                    issues=dict(com_medir=issues["com_medir"], sem_medir=issues["sem_medir"], correcao=issues["correcao"],
-                                taxa_medir=_rate(issues["com_medir"], issues["com_medir"] + issues["sem_medir"])),
                     issue_size_sync={source: dict(statuses) for source, statuses in sorted(issue_size_sync.items())},
                     latencia_ms={name: dict(n=v["n"], p50=round(v["p50"] / v["n"], 1), p95=round(v["p95"] / v["n"], 1))
                                  for name, v in sorted(latency.items()) if v["n"]},
@@ -299,7 +282,7 @@ def render(panel):
         f"- Anexos, anotações, links e reestimativas: {origin}.",
         f"- Épicos com contexto: {_epic_line(tasks['epicos_contexto'])}.",
         f"- Lembretes: {_reminder_line(tasks.get('lembretes') or {})}.",
-        f"- Achados dos agentes: {_finding_line(tasks.get('achados') or {})}.",
+        f"- Agentes: {_agents_line(tasks.get('agentes') or {})}.",
         *([f"- Conversas: {_conversation_line(tasks['conversas'])}."] if tasks.get("conversas") else []),
         "",
         "**Memória**",
@@ -325,8 +308,6 @@ def render(panel):
         f"({'—' if plugin['correcoes']['reincidencia_pct'] is None else str(round(plugin['correcoes']['reincidencia_pct'] * 100)) + '%'}).",
         f"- Reflexão em correções: {plugin['correcoes']['reflexoes']}/{plugin['correcoes']['pessoa']} turnos com causa e ajuste "
         f"({'—' if plugin['correcoes']['reflexao_pct'] is None else str(round(plugin['correcoes']['reflexao_pct'] * 100)) + '%'}).",
-        f"- Issues criadas: {plugin['issues']['com_medir']} com Como medir, {plugin['issues']['sem_medir']} sem, "
-        f"{plugin['issues']['correcao']} correções.",
         f"- Sincronização de Size por caminho: {_issue_size_sync_line(plugin.get('issue_size_sync') or {})}.",
         f"- Contexto injetado: {_number(plugin['contexto_tokens'])} tokens estimados ({_items(plugin['contexto'])}).",
         "",
@@ -348,6 +329,10 @@ def render(panel):
         lines += ["", "**Issues entregues**"] + issue_lines(panel["issues"])
     if panel.get("fluxo"):
         lines += ["", "**Aderência ao fluxo**"] + flow_lines(panel["fluxo"])
+    if panel.get("planos"):
+        done = panel["planos"]
+        lines += ["", "**Planos das frentes**",
+                  f"- Cards concluídos: {done['do_plano']} do plano e {done['fora_do_plano']} fora do plano."]
     if panel.get("retro"):
         from .reviews import trigger_line
         lines += ["", "**Próxima retro**", "- " + trigger_line(panel["retro"])]

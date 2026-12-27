@@ -11,7 +11,9 @@ import threading
 import time
 from pathlib import Path
 
-from . import fmt, materials
+from background import read_many
+from memory_runtime.file_lock import file_lock
+from . import fmt, materials, substeps
 from .precommit_hook import find_terms, load_terms
 
 FORMAT = 1
@@ -19,10 +21,11 @@ TIPOS = ("demanda", "projeto", "especificacao", "issue", "tarefa", "pergunta")
 MOTIVOS_CONCLUSAO = ("entregue", "repassada", "cancelada")
 PAPEIS = ("entrada", "pronto", "ativo", "validacao", "concluido", "arquivado")
 NIVEIS = ("epico", "historia", "tarefa")
+TIPOS_TRABALHO = ("ideia", "feature", "correcao", "estudo")  # `tipo` já diz se o card é issue, demanda ou tarefa
 CHILD_LEVEL = {"epico": "historia", "historia": "tarefa"}
-ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
-         "cobertura_estimativa", "reestimativas", "rodada", "pessoal",
-         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "criada", "atualizada")
+ORDER = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "relatorio_conclusao", "coluna", "ordem", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "projeto", "demanda", "issue", "prioridade", "size", "size_manual", "fatores_estimativa", "motivo_estimativa", "estimativa",
+         "cobertura_estimativa", "reestimativas", "rodada", "pessoal", "subetapas", "entrega", "conversas",
+         "prazo", "proximo_passo", "ficha", "aguardando", "aguardando_desde", "aguardando_em", "aguardando_pergunta", "sobre", "destinatario", "enviada_em", "resposta", "dependencias", "refs", "links", "anotacoes_seq", "anotacoes", "anexos", "documentos_gerais", "documentos", "documentos_desligados", "criada", "atualizada")
 REF_PREFIXES = ("confidencial", "yabook", "github")
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 _ISSUE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+#\d+")
@@ -41,7 +44,7 @@ ficha:
 
 DEFAULT_QUADRO = """colunas:
   - {id: backlog, nome: Backlog, papel: entrada}
-  - {id: pronto, nome: Pronto pra dev, papel: pronto}
+  - {id: pronto, nome: Pronto para dev, papel: pronto}
   - {id: andamento, nome: Em andamento, papel: ativo}
   - {id: testes, nome: Testes, papel: validacao}
   - {id: concluido, nome: Concluído, papel: concluido}
@@ -86,6 +89,20 @@ def slug(text, limit=48):
     return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:limit].strip("-") or "tarefa"
 
 
+def _patient(action):
+    """No Windows, trocar e ler o mesmo arquivo ao mesmo tempo é recusado por um instante: tenta de novo."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.3, 0.5):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(wait)
+    return action()
+
+
+def read_text(path):
+    return _patient(lambda: path.read_text(encoding="utf-8"))
+
+
 def atomic_write(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,10 +114,15 @@ def atomic_write(path, text):
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        _patient(lambda: os.replace(temporary, path))
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def local_only(tasks):
+    """Quadro só neste PC (#999). Com `repository` na configuração, deixa de ser sem mais nada."""
+    return bool(tasks.get("local_only")) and not tasks.get("repository")
 
 
 def is_data_repo(root):
@@ -138,7 +160,10 @@ def scaffold(root, hook_source=None):
     hook = root / ".githooks" / "pre-commit"
     if not hook.exists():
         hook.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(hook_source or Path(__file__).with_name("precommit_hook.py"), hook)
+        source = Path(hook_source or Path(__file__).with_name("precommit_hook.py"))
+        hook.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))  # o `sh` não aceita o fim de linha do Windows
+        rules = root / ".gitattributes"
+        rules.write_bytes(rules.read_bytes() + b".githooks/pre-commit text eol=lf\n")
         created.append(".githooks/pre-commit")
     hook.chmod(0o755)
     return created
@@ -219,50 +244,76 @@ def validate_quadro(quadro):
     return columns
 
 
+_LOCKS, _LOCKS_GUARD = {}, threading.Lock()
+
+
+@contextlib.contextmanager
+def data_lock(root, timeout=None):
+    """Trava dos dados, uma por pasta: vale entre processos e pode ser pedida de novo por quem já a tem.
+
+    Com `timeout`, esgotar a espera levanta BlockingIOError."""
+    root = Path(root).expanduser().resolve()
+    with _LOCKS_GUARD:
+        state = _LOCKS.setdefault(os.path.normcase(str(root)), dict(mutex=threading.RLock(), depth=0))
+    deadline = None if timeout is None else time.monotonic() + timeout
+    if not state["mutex"].acquire(timeout=-1 if timeout is None else timeout):
+        raise BlockingIOError("Dados do Tasks em uso")
+    try:
+        if state["depth"]:
+            state["depth"] += 1
+            try:
+                yield
+            finally:
+                state["depth"] -= 1
+            return
+        local = root / "local"
+        local.mkdir(parents=True, exist_ok=True)
+        with (local / "lock").open("a+", encoding="utf-8") as stream:
+            # Sem `timeout`, espera sem limite: o LK_LOCK do Windows desiste em 10 s.
+            with file_lock(stream, timeout=None if deadline is None else deadline - time.monotonic()):
+                state["depth"] = 1
+                try:
+                    yield
+                finally:
+                    state["depth"] = 0
+    finally:
+        state["mutex"].release()
+
+
+@contextlib.contextmanager
+def append_lock(root):
+    """Trava dos acréscimos feitos em hooks: depois de 8 s de espera grava assim mesmo, para o hook não estourar o tempo."""
+    with contextlib.ExitStack() as stack:
+        with contextlib.suppress(BlockingIOError):
+            stack.enter_context(data_lock(root, timeout=8))
+        yield
+
+
 class TaskStore:
     def __init__(self, root, terms=None):
         self.root = Path(root).expanduser().resolve()
         if not is_data_repo(self.root):
             raise ValueError("Repositório de dados do YABook Tasks não encontrado em " + str(self.root))
         self.terms = load_terms(terms) if isinstance(terms, (str, Path)) else terms
-        self._mutex = threading.RLock()
-        self._depth = 0
+
         self._parsed = {}
 
     # Configuração -------------------------------------------------------
     def config(self):
-        data = fmt.loads((self.root / "config.yml").read_text(encoding="utf-8"))
+        data = fmt.loads(read_text(self.root / "config.yml"))
         if data.get("formato") != FORMAT:
             raise ValueError("Formato do repositório de dados não suportado: %r" % data.get("formato"))
         return data
 
     def columns(self):
-        return validate_quadro(fmt.loads((self.root / "quadro.yml").read_text(encoding="utf-8")))
+        return validate_quadro(fmt.loads(read_text(self.root / "quadro.yml")))
 
     def column_ids(self, papel=None):
         return [c["id"] for c in self.columns() if papel is None or c["papel"] == papel]
 
     # Concorrência ------------------------------------------------------
-    @contextlib.contextmanager
-    def lock(self):
-        with self._mutex:
-            if self._depth:
-                self._depth += 1
-                try:
-                    yield
-                finally:
-                    self._depth -= 1
-                return
-            local = self.root / "local"
-            local.mkdir(exist_ok=True)
-            with (local / "lock").open("a+", encoding="utf-8") as stream:
-                _lock_file(stream)
-                self._depth = 1
-                try:
-                    yield
-                finally:
-                    self._depth = 0
-                    _unlock_file(stream)
+    def lock(self, timeout=None):
+        return data_lock(self.root, timeout)
 
     # Tarefas -----------------------------------------------------------
     def resolve(self, identifier):
@@ -276,6 +327,10 @@ class TaskStore:
                 raise ValueError("%s está repetido; use o id da tarefa: %s" % (
                     identifier, "; ".join("%s (%s)" % (data["id"], data["titulo"]) for data in found)))
             return found[0]["id"]
+        if isinstance(identifier, str) and identifier.isdigit() and not (self.root / "tarefas" / (identifier + ".md")).is_file():
+            titles = ["@%s «%s»" % (identifier, t["data"]["titulo"]) for t in self.list() if t["data"].get("numero") == int(identifier)]
+            if titles:
+                raise KeyError("Tarefa inexistente: %s. Você quis dizer %s? Repita com @%s" % (identifier, "; ".join(titles), identifier))
         return identifier
 
     def next_number(self):
@@ -326,21 +381,24 @@ class TaskStore:
         path = self.path(identifier)
         if not path.is_file():
             raise KeyError("Tarefa inexistente: " + identifier)
-        text = path.read_text(encoding="utf-8")
+        text = read_text(path)
         data, body = fmt.split_frontmatter(text)
         return dict(data=data, body=body, revision=revision(text))
 
     def list(self):
         """Todas as tarefas. Só relê o arquivo que mudou; cada chamada devolve cópias próprias."""
         tasks, known, parsed = [], self._parsed, {}
-        for path in sorted((self.root / "tarefas").glob("*.md")):
-            stat = path.stat()  # antes da leitura: se o arquivo mudar no meio, a próxima chamada relê
-            stamp, entry = (stat.st_mtime_ns, stat.st_size), known.get(path.name)
-            if entry and entry[0] == stamp:
-                parsed[path.name] = entry
+        paths = sorted((self.root / "tarefas").glob("*.md"))
+        stats = [_patient(path.stat) for path in paths]  # antes da leitura: se o arquivo mudar no meio, a próxima chamada relê
+        stamps = [(stat.st_mtime_ns, stat.st_size) for stat in stats]
+        same = [path.name in known and known[path.name][0] == stamp for path, stamp in zip(paths, stamps)]
+        texts = read_many([path for path, kept in zip(paths, same) if not kept], read_text)
+        for path, stat, stamp, kept in zip(paths, stats, stamps, same):
+            if kept:
+                parsed[path.name] = entry = known[path.name]
                 tasks.append(pickle.loads(entry[1]))
                 continue
-            text = path.read_text(encoding="utf-8")
+            text = next(texts)
             data, body = fmt.split_frontmatter(text)
             task = dict(data=data, body=body, revision=revision(text))
             if time.time_ns() - stat.st_mtime_ns > FRESH_NS:
@@ -376,14 +434,33 @@ class TaskStore:
                 data[key] = [data[key]]
         return data
 
+    def check_final(self, data):
+        """Valida como o `save` validaria, sem gravar: quem grava vários cards recusa tudo antes do primeiro."""
+        data = self.normalize(dict(data))
+        if data.get("coluna") not in self.column_ids("concluido"):
+            data.pop("motivo_conclusao", None)  # o `save` retira os dois ao reabrir
+            data.pop("repassada_para", None)
+        self.validate(data)
+
     def validate(self, data):
         materials.validate(data)
+        substeps.validate_card(data)
+        if "documentos" in data or "documentos_desligados" in data:
+            try:
+                from . import doc_links  # só o card ligado ao Docs paga este import; o hook grava a cada mensagem
+            except ImportError:  # sem a parte Docs, a ligação fica como está
+                doc_links = None
+            if doc_links:
+                doc_links.validate(data.get("documentos", []))
+                doc_links.validate(data.get("documentos_desligados", []))
         if "contexto_epico_decisao" in data and (data.get("nivel") != "epico"
                                                  or type(data["contexto_epico_decisao"]) is not bool):
             raise ValueError("A decisão de contexto deve ser um valor booleano em um épico")
-        if "memorias" in data:
-            from memory_runtime.core import ID
-            identifiers = data["memorias"]
+        for key in ("memorias", "memorias_proposito"):
+            if key not in data:
+                continue
+            from memory_runtime.padroes import ID
+            identifiers = data[key]
             if (not isinstance(identifiers, list)
                     or any(not isinstance(item, str) or not ID.fullmatch(item) for item in identifiers)
                     or len(identifiers) != len(set(identifiers))):
@@ -420,6 +497,15 @@ class TaskStore:
             raise ValueError("`prioridade` precisa ser inteiro de 1 (mais urgente) a 5")
         if "assunto" in data and (not isinstance(data["assunto"], str) or not _ID.fullmatch(data["assunto"])):
             raise ValueError("Assunto precisa ser o id de um assunto cadastrado")
+        others = data.get("assuntos_secundarios", [])
+        if not isinstance(others, list) or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in others):
+            raise ValueError("Assuntos secundários precisam ser uma lista de ids de assuntos cadastrados")
+        if "tipo_trabalho" in data and data["tipo_trabalho"] not in TIPOS_TRABALHO:
+            raise ValueError("Tipo de trabalho inválido: %r; use %s" % (data["tipo_trabalho"], ", ".join(TIPOS_TRABALHO)))
+        if "indicador" in data:
+            from .indicators import CATALOG, NONE
+            if data["indicador"] not in (*CATALOG, NONE):
+                raise ValueError("Indicador precisa ser um destes: " + ", ".join((*CATALOG, NONE)))
         if "fatores_estimativa" in data:
             from .calibration import FACTORS
             factors = data["fatores_estimativa"]
@@ -504,9 +590,10 @@ class TaskStore:
             if not data.get("aguardando") or data.get("coluna") in self.column_ids("validacao"):
                 data.pop("aguardando", None)
                 data.pop("aguardando_desde", None)
+                data.pop("aguardando_em", None)
                 data.pop("aguardando_pergunta", None)
             elif data["aguardando"] != previous.get("aguardando") or not data.get("aguardando_desde"):
-                data["aguardando_desde"] = stamp[:10]
+                data["aguardando_desde"], data["aguardando_em"] = stamp[:10], stamp
                 if data.get("aguardando_pergunta") == previous.get("aguardando_pergunta"):
                     data.pop("aguardando_pergunta", None)
             promotion = None
@@ -537,7 +624,8 @@ class TaskStore:
                                  % ", ".join(hits))
             from .calibration import record_estimate
             record_estimate(self, data, previous, stamp)
-            text = self.render(data, body)
+            # A revisão devolvida é a do arquivo relido, que só tem \n.
+            text = self.render(data, body).replace("\r\n", "\n").replace("\r", "\n")
             if promotion:
                 from .commands import _append_log
                 originals = {}
@@ -559,23 +647,3 @@ class TaskStore:
             else:
                 atomic_write(path, text)
             return revision(text)
-
-
-def _lock_file(stream):
-    try:
-        import fcntl
-        fcntl.flock(stream, fcntl.LOCK_EX)
-    except ImportError:  # Windows
-        import msvcrt
-        stream.seek(0)
-        msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-
-
-def _unlock_file(stream):
-    try:
-        import fcntl
-        fcntl.flock(stream, fcntl.LOCK_UN)
-    except ImportError:
-        import msvcrt
-        stream.seek(0)
-        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)

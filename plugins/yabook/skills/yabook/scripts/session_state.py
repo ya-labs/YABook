@@ -11,7 +11,7 @@ from pathlib import Path
 from memory_runtime.core import read_json, write_json
 from memory_runtime.file_lock import file_lock
 
-WAIT = 3.0  # espera total de um hook pela trava; o host encerra o hook em 15 s
+WAIT = 3.0  # espera total de um hook pela trava; o host cancela o hook em 15 s (a abertura, em 60 s)
 ACCESS_WAIT = 1.0  # erro de acesso no Windows (os.replace com leitor ou antivírus) costuma passar logo
 RETRY = 0.05
 # Listas e contagens que vários hooks acumulam; nas demais chaves vale o valor inteiro de quem mudou.
@@ -65,29 +65,33 @@ class SessionState:
         self.base = {}
 
     def load(self):
-        def read():
-            return read_json(self.path) if self.path.exists() else None
         try:
-            found = self._locked(read, "leitura", shared=True)
+            found = self._locked(self._read, "leitura", shared=True)
         except OSError:
             try:
-                found = read()
+                found = self._read()
             except OSError:
                 found = None  # sem estado legível o hook segue com estado vazio
         state = self.adjust(found if found is not None else {})
         self.base = plain(state)
         return state
 
+    def _read(self):
+        try:
+            return read_json(self.path) if self.path.exists() else None
+        except ValueError:
+            return None  # vazio ou cortado por uma queda: recomeça, senão todo hook da sessão pararia aqui
+
     def save(self, state):
         """Funde e grava; devolve False se a trava ou o arquivo seguiram inacessíveis."""
         mine = plain(state)
 
         def write():
-            found = read_json(self.path) if self.path.exists() else None
+            found = self._read()
             current = self.adjust(found if found is not None else {})
             merged = merge(self.base, mine, current, ACCUMULATED)
             if merged != found:
-                write_json(self.path, merged)
+                write_json(self.path, merged, durable=False)  # várias por hook; estado cortado recomeça em `_read`
             return merged
         try:
             merged = self._locked(write, "gravacao")

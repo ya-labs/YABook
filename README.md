@@ -1,6 +1,6 @@
 # Plugins do YABook
 
-Branch gerado a cada versão; não edite aqui. O código fica na `main`.
+Branch gerado a cada versão; não edite aqui. O código fica na `dev`.
 
 ```bash
 claude plugin marketplace add ya-labs/YABook#plugins

@@ -25,14 +25,16 @@ entre issues ordena a fila, mas não combina seus escopos. Aplique
 `do dev ship` separadamente a cada item, com a mesma autorização concedida à
 fila. Operações remotas, revisão exigida e proteções continuam valendo.
 
+No GitHub, `scripts/yabook_entregar.py` faz do PR ao passo 5 e para no que falta autorizar.
+
 1. Identifique demanda, issue, branch e PR. Confirme que pertencem ao mesmo
    escopo e retome na primeira etapa pendente. Se o PR já foi integrado e falta
    sincronizar, reutilize o commit integrado.
 2. Se falta desenvolvimento, siga [dev](dev.md) até a validação. Prepare os
    commits, publique a branch e abra ou atualize o PR conforme o
    [contrato](artefatos/contratos.md). Reuse o PR existente.
-3. Acompanhe os checks da revisão a integrar, sem espera inicial e consultando a
-   cada 10 segundos. PR sem checks disparados, como o só de documentação, segue
+3. Acompanhe os checks com `gh pr checks <n> --watch --fail-fast`, sem espera
+   inicial. PR sem checks disparados, como o só de documentação, segue
    para a integração. Corrija e revalide falhas da mudança. Depois de atualizar
    a branch com a base sem conflito, revalide só as áreas tocadas pelos dois
    lados. No PC, antes do PR e depois dele, rode só os testes da parte alterada,

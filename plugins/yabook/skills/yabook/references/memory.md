@@ -1,6 +1,6 @@
 # Memória própria do YABook
 
-Use para `memory`, `search|index|context|retrieve|show|add|edit|forget|review|recent|policy|init|source|sync|map|clean`
+Use para `memory`, `search|index|context|retrieve|show|add|edit|forget|review|recent|policy|gravacao|init|source|sync|map|clean`
 dentro da família `memory`, e `do memory`.
 `memory init` prepara a migração detalhada; `do memory init` aplica somente o
 plano aprovado. Use o mesmo repositório pessoal em casa e no trabalho. Aceite
@@ -64,7 +64,7 @@ pelo Claude. Compatibilidade com planos antigos não dispensa esse contrato nas
 novas migrações. Migração não configura colaboradores nem altera memória nativa.
 
 Em base Git configurada, `apply` inclui commit dos paths aprovados e push.
-Falha remota retorna `pending_push`; `publish` repete a publicação do commit
+Falha remota retorna `pending_push` e o motivo; `publish` repete a publicação do commit
 existente. Worktree sujo bloqueia nova escrita para preservar trabalho alheio.
 `do memory publish|recover|sync` autoriza a operação e o Git que ela exigir na
 base; `do memory source add` aprova a política da fonte, não um registro.
@@ -74,7 +74,8 @@ A base configurada pertence ao YABook, não à memória nativa do agente.
 
 ## Curadoria
 
-Antes de preparar uma escrita, procure somente conhecimento relacionado e avalie:
+Com `lembrar`, não consulte nem confira antes: ele já procura o parecido e recusa, mostrando id, revisão e
+texto atual. Em `learn` e `prepare`, procure antes somente conhecimento relacionado. Avalie:
 utilidade futura, evidência, novidade, conflito, escopo e situação. Escolha
 adicionar, atualizar, relacionar, arquivar, remover, manter ou rejeitar.
 Explique o veredito e quando o conhecimento será aplicado. Pedido de `add`,
@@ -89,16 +90,21 @@ Configurações antigas sem `learning` continuam manuais. `do memory policy auto
 ou `do memory policy manual` autoriza `learning-policy --mode <modo>` uma vez.
 A política é configuração local, separada do modo operacional `auto`.
 
-Após uma etapa relevante, faça curadoria compacta e envie um lote para
-`learn --input <json> --actor <agente> --workspace <raiz-projeto>`. O payload contém
-`assessment`, `changes` e `learning: {"source": "development|user_statement",
-"conflicts": []}`. A lista registra conflitos realmente encontrados;
-não declarar ausência sem consultar o conhecimento relacionado.
-Registro novo cujos título, gatilhos e palavras-chave repetem os de um registro
-vigente retorna `similar_found` sem gravar, com `similar` (ID e título de cada
-parecido). Mesmo assunto: refaça o lote com o ID existente e o conteúdo consolidado,
-somando gatilhos e evidências. Outro assunto, depois de ler o apontado: repita com
-`learning.distinct: ["<id>"]`, que fica no histórico do lote.
+`memory gravacao` mostra a gravação automática de conversas paradas (`gravacao ver`, com `--root`), desligada por padrão.
+`do memory gravacao ligar|desligar|apagar <id>` executa `gravacao <ação>`; ao ligar, `--agente claude|codex`,
+`--modelo`, `--limite <tokens por dia>` e `--dias <n>`; ao apagar, `--motivo`. Só a pessoa liga.
+
+Uma memória: `lembrar`, na pasta do projeto (opções em `lembrar --help`), em chamada separada: se o
+aplicativo bloquear a gravação, o trabalho segue e a permissão fica com a pessoa. Ele acha a base e
+o escopo, compara com os registros vigentes e responde o que fazer, com o texto do parecido.
+Trocar texto, título ou uso pede `--id` com a `--revisao` lida, que a própria resposta mostra. Em `manual`, o mesmo comando registra a
+proposta e a base não muda.
+
+Lote, relação, arquivamento, entidade ou experiência: `learn --input <json> --actor <agente>
+--workspace <raiz-projeto>`; exemplo e valores em `learn --help`. `learning.conflicts` lista os
+conflitos achados na comparação; não declare vazio sem consultar. `similar_found` não gravou:
+mesmo assunto, refaça com o ID existente e o conteúdo consolidado; outro assunto, depois de ler
+o apontado, repita com `learning.distinct: ["<id>"]`.
 
 O runtime aplica descobertas comprovadas no projeto configurado, complementos,
 relações e arquivamento/superação com evidência. Perfil e preferência exigem
@@ -132,7 +138,10 @@ cite a tecnologia e a versão no título e em `keywords` para outros projetos o 
 `learning.edit_commands` lista comandos de shell que contam como edição (ex.: script de encoding).
 Validação estrutural não confirma fatos; a responsabilidade semântica é do agente.
 
-Um lote gera uma transação e, em base Git, um commit/push pelos paths validados.
+Um lote gera uma transação e, em base Git, um commit; o envio sai em segundo plano (`scheduled`).
+`falha` é o motivo da tentativa anterior. **`conflict` e `refused` não se resolvem sozinhos e nada mais é enviado**:
+avise a pessoa e siga o `aviso`. `local_only`: só neste PC; se `situacao` disser que a base deixou de ser enviada, avise.
+Projeto não cadastrado: a resposta traz o comando em `proximo`.
 Não publicar a cada ferramenta/mensagem. `memory_updated` permite somente um aviso
 curto: `Memória atualizada: <assunto/arquivo>`. Sem novidade, não emitir aviso.
 Em `pending_review`, mantenha a proposta consultável sem perguntas intermediárias;
@@ -174,14 +183,14 @@ histórico da operação. Segredos e autorizações de sessão não são conheci
 
 ## Operações
 
-Execute `python3 scripts/yabook_memory.py --root <base> <serviço>` relativo à
-skill instalada. `list`, `show <id>` e `review` inspecionam a base; `prepare
+Execute `python3 scripts/yabook_memory.py <serviço>` relativo à
+skill instalada. `list`, `show <id ou título>` e `review` inspecionam a base; `prepare
 --input <json> --actor <agente>` prepara a avaliação e mudanças; `pending [id]`
 mostra a prévia; `discard <id>` descarta uma proposta sem alterar a base. `apply <id> --approval-hash <hash>` é o caminho manual, após aprovação
 do conteúdo exato. `learn` aplica pela política local após curadoria. Não trate
 o hash como prova independente de autorização:
 o agente deve obter `do memory` ou autorização aplicável na conversa atual.
-Comandos que gravam recusam `--root` diferente da `memory_root` configurada, e
+Gravar exige `--root` com a `memory_root` configurada, e
 `apply` recusa proposta inexistente ou alterada depois da prévia.
 
 O payload contém `assessment` (`verdict`, `reason`, `utility`, `application`,
@@ -204,7 +213,7 @@ frequência e `incorporate`. Proponha `incorporate: true` para compartilhar
 aprendizados úteis no escopo escolhido; a pessoa aprova a política uma vez, não
 cada registro. `false` ou ausência mantém somente consulta. Includes/excludes
 são listas de caminhos por componentes, por exemplo
-`[["Agrosys", "Apps comerciais"]]`. Sem include explícito, não cadastrar.
+`[["Exemplo", "Apps comerciais"]]`. Sem include explícito, não cadastrar.
 Colaboradores GitHub podem ler a base inteira; filtros controlam uso, não acesso.
 Perfil e preferências externos são excluídos, inclusive da incorporação.
 
@@ -275,7 +284,7 @@ nota de ao menos 50% da melhor), um
 vizinho por relação explícita; entidade vale pelos registros que a citam. Até
 dois registros de outros projetos disputam a mesma ordem, com `project` marcando
 a origem, quando contêm 75% dos termos ou o mesmo nome técnico. Um nome técnico
-sozinho (`lnws_gvintegra.p`, `wgv024c1`) basta para o hook buscar; confirmação
+sozinho (`meta_integrado.p`, `abc123d4`) basta para o hook buscar; confirmação
 curta (`1 - pode`) e aviso automático não buscam. Gatilho bom é
 a frase que a pessoa usaria, não uma palavra solta.
 Não considere hipóteses diagnósticos nem preferências inferidas regras obrigatórias.

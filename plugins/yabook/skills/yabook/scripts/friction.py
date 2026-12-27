@@ -6,6 +6,7 @@ Comparações usam hashes curtos guardados no estado da sessão.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import unicodedata
 
@@ -99,15 +100,29 @@ def from_correction(prompt, path, today=None):
     today = today or date.today()
     since = (today - timedelta(days=RECURRENCE_DAYS)).isoformat()
     try:
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (OSError, ValueError):
-        rows = []
-    rows = [row for row in rows if row.get("dia", "") >= since]
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        lines = []
+    except OSError:
+        return []  # sem ler, regravar apagaria o histórico
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue  # linha cortada não descarta as outras
+        if isinstance(row, dict) and isinstance(row.get("termos"), list) and row.get("dia", "") >= since:
+            rows.append(row)
     current = set(terms)
     repeated = any(len(current & set(row["termos"])) / len(current | set(row["termos"])) >= RECURRENCE for row in rows)
     rows.append(dict(dia=today.isoformat(), termos=terms))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows[-500:]), encoding="utf-8")
+    temporary = path.with_name(path.name + ".%d.tmp" % os.getpid())
+    temporary.write_text("".join(json.dumps(row) + "\n" for row in rows[-500:]), encoding="utf-8")
+    try:
+        temporary.replace(path)
+    except OSError:  # no Windows, outro hook pode estar lendo; esta correção fica fora da medição
+        temporary.unlink(missing_ok=True)
     return ["reincidencia"] if repeated else []
 
 

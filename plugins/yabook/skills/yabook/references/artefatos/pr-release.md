@@ -11,29 +11,9 @@ Antes da prévia, confira em `recent` o aprendizado da entrega inteira e registr
 o que faltar, por `memory.md` com `learning.trigger: pr`. Se o PR muda contrato
 (regra, comando, fluxo), rode `contract-review --repo <raiz> --base <base>` e
 atualize ou substitua os registros que o contradizem, no mesmo lote.
-Use texto e bullets simples para explicar entregas e validações, sem checklists
-ou caixas de progresso no corpo, inclusive em `Informações para IA`.
-
-```md
-## Resumo rápido
-
-- Objetivo:
-- Entrega:
-- Issue:
-
-Closes #numero
-
-## O que mudou
-
--
-
-## Observações
-
--
-```
-
-Inclua sempre o bloco `Informações para IA` de `contratos.md`, com contexto
-factual útil para revisão ou continuidade.
+Escreva o corpo com o mínimo de
+[Conteúdo de issue e PR](contratos.md#conteúdo-de-issue-e-pr), em formato livre e
+sem checklists ou caixas de progresso.
 
 PR de issue pacote consolida entregas e validações e usa merge commit para
 preservar commits e descrições. Leia assuntos e corpos dos commits da branch
@@ -41,7 +21,9 @@ contra a base, incluindo os dois autores em trabalho compartilhado, e confira
 o diff final. Não apresente como entrega algo removido ou revertido nem copie
 uma lista de demandas da issue como prova de implementação. Se merge commit
 estiver indisponível no repositório, informe o impedimento antes de escolher alternativa; não faça squash silenciosamente.
-No ajuste pontual autorizado sem issue, omita `Closes` e registre a exceção.
+Sem issue (ajuste autorizado), omita `Closes`; para encerrar card, uma linha só com
+`Conclui o card N`, sem arroba; se N também for issue de outro card,
+`Conclui o card N: <título>`.
 
 Quando houver `pr brief` válido, use-o antes de reler issue, diff ou histórico.
 Revalide a fonte somente se commits, diff, objetivo ou escopo mudarem.
@@ -61,11 +43,12 @@ Para conteúdo textual, use issue, diff e commits relevantes. Para criar,
 atualizar, validar ou integrar, carregue `github/pr-release.md`,
 `git/checkpoint.md` e `git/mutacoes.md`.
 
-Em `do pr`, valide título, corpo, vínculo com a issue e contexto de IA antes de
+Em `do pr`, valide título, corpo, vínculo com a issue e o mínimo do corpo antes de
 criar ou atualizar o Pull Request.
 
-No squash merge, defina o assunto do commit como `Título do PR (#PR)`.
-Inclua no corpo do commit o histórico da branch contra a base.
+Fora de pacote, o método de merge é o que o repositório define para a branch de destino.
+No squash merge, rode `scripts/yabook_squash.py gh pr merge <n> --squash [--auto]`:
+ele põe `Título do PR (#PR)` no assunto e o histórico da branch no corpo.
 
 Merge pedido antes de o CI terminar ("PR e auto-merge", "merge quando passar")
 usa `gh pr merge <n> --auto` com o mesmo método, assunto e corpo, se o

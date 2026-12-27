@@ -1,5 +1,7 @@
 # Aprender
 
+Uma memória: `lembrar`, sem arquivo. Aqui, o lote para várias mudanças, relações e arquivamento.
+
 `learn --input <lote.json> --actor <agente> --workspace <raiz-do-projeto>` grava pela política
 local (`learning.mode` da configuração): `automatic` aplica o que passa nas regras; `manual` ou
 caso duvidoso vira proposta em `review`.
@@ -36,5 +38,7 @@ Para atualizar, use o mesmo `id` com o conteúdo consolidado e `"verdict": "upda
 |---|---|
 | `memory_updated` | aviso curto: `Memória atualizada: <assunto>` |
 | `similar_found` | mesmo assunto: refaça com o ID apontado; outro assunto, depois de ler: `learning.distinct: ["<id>"]` |
-| `pending_review` | fica em `review`; explique só se afetar a tarefa |
-| `pending_commit` / `pending_push` | gravado; o envio sai em segundo plano ou com `publish` |
+| `pending_review` | fica em `review`; explique só se afetar a tarefa. Com `proximo`, rode o que ele diz |
+| `publication` `local_only` | salvo só neste PC. Se `situacao` disser que a base deixou de ser enviada, avise a pessoa |
+| `publication` `scheduled`, `pending_commit` ou `pending_push` | gravado; o envio sai em segundo plano ou com `publish`. `falha` é o motivo da tentativa anterior |
+| **`falha: conflict`** ou **`refused`** | não se resolve sozinho e nada mais é enviado: avise a pessoa e siga o `aviso` |

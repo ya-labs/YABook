@@ -1,12 +1,12 @@
 {
   "name": "yabook",
-  "version": "0.62.0",
+  "version": "0.63.0",
   "description": "Método YABook e memória própria rastreável para agentes de desenvolvimento.",
   "author": {
     "name": "Nícolas Machado Cardoso"
   },
   "skills": "./skills/",
-  "hooks": "./hooks/hooks.json",
+  "hooks": "./hooks/codex.json",
   "interface": {
     "displayName": "YABook",
     "shortDescription": "Método YABook e memória",

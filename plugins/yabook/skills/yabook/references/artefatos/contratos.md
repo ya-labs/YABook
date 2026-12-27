@@ -8,7 +8,7 @@ Contratos de saída e validação para `issue`, `branch`, `commit` e `pr`.
   autorização ou próximos passos no artefato.
 - Preserve decisões confirmadas na conversa, na issue, no diff e nas fontes
   aplicáveis. Não invente títulos, labels, caminhos, vínculos ou decisões.
-- O diff, não listas em issue, PR ou contexto de IA, é a fonte dos arquivos alterados.
+- O diff, não listas em issue ou PR, é a fonte dos arquivos alterados.
 - `Size` é sempre um campo do Project; nunca label, título ou conteúdo de
   branch, commit e PR.
 - Issue e PR usam texto e bullets documentais, sem checklists ou caixas de
@@ -35,30 +35,26 @@ Contratos de saída e validação para `issue`, `branch`, `commit` e `pr`.
 | `pr desc` | `Corpo` |
 | `pr` | `Título` e `Corpo` |
 
-## Contexto obrigatório para IA
+## Conteúdo de issue e PR
 
-Issues e PRs incluem este bloco com fatos de continuidade. Caminhos só aparecem
-quando explicam decisões, riscos ou pontos relevantes.
+Escreva para o agente que continua o trabalho. O mínimo é este; o formato é livre.
 
-```md
-<details>
-<summary>Informações para IA</summary>
+- **Issue:** o que se quer e por quê; o que fica fora; como saber que terminou; fatos e
+  decisões confirmados, separados de suposição.
+- **PR:** o que mudou e por quê; como foi provado e o que não foi testado; risco, limite
+  ou pendência para o próximo agente; a issue que fecha (`Closes #numero`) ou atende.
 
-- **Contexto confirmado e objetivo:**
-- **Decisões, limites e premissas:**
-- **Abordagem e pontos relevantes para continuidade:**
-- **Validações executadas ou esperadas:**
-- **Riscos, dependências e pendências:**
-</details>
-```
+A primeira frase resume o texto e vira o `Resumo rápido` do card e do relatório no Tasks.
+Sem bloco para IA nem repetição; diga o que falta definir. Seção exigida
+pelo repositório, como `## Prova real`, continua. Não reescreva texto antigo pela forma.
 
-Não liste arquivos ou histórico transitório. Em pacote, use contexto estável,
-sem demandas, pendências ou validações por entrega: estas ficam nos commits e PR.
+Não liste arquivos ou histórico. Em pacote, use contexto estável, sem
+demandas, pendências ou validações por entrega: estas ficam nos commits e PR.
 
 ## Descrição de tarefa
 
-O [contrato da descrição em YABook Tasks](../task/contratos.md#contrato-da-descrição)
-aplica os campos do corpo da issue à descrição atual do card.
+O card criado de uma issue guarda o texto dela. Para card criado direto no Tasks, siga o
+[contrato da descrição](../task/contratos.md#contrato-da-descrição).
 
 ## Validação antes de ações `do`
 
@@ -67,20 +63,20 @@ Issue ou pacote: aplique a conferência de responsável, Project e tarefa de
 
 | Ação | Campos e formato obrigatórios |
 | --- | --- |
-| `do issue` | título objetivo; corpo com `Resumo rápido`, `Escopo`, `Critérios de aceite` e `Informações para IA`; `Como medir` com indicador que oriente decisão ou motivo da omissão; labels do catálogo confirmado; `Size` de `1` a `5` no Project. |
-| `do issue package` | título objetivo; corpo estável com `Resumo rápido` e `Informações para IA`, sem lista de demandas; labels oficiais e `Size` de `1` a `5`. `do issue` após prévia de pacote usa este contrato. |
+| `do issue` | título objetivo; corpo com o mínimo acima; labels do catálogo confirmado; `Size` de `1` a `5` no Project. |
+| `do issue package` | título objetivo; corpo estável com o propósito do pacote, sem lista de demandas; labels oficiais e `Size` de `1` a `5`. `do issue` após prévia de pacote usa este contrato. |
 | `do branch` | uma issue inequívoca; nome no formato `numero-descricao-curta`; número igual ao da issue; sem tipo, `#`, acentos ou espaços. |
 | `do commit` | assunto `tipo: descrição curta`, com tipo aceito e descrição não vazia; corpo separado por linha em branco, obrigatório para pacotes e ajustes via `bypass`. |
-| `do pr` | título objetivo, sem prefixo de tipo; corpo com objetivo, entrega, vínculo `Closes #numero` e `Informações para IA`; número vinculado à issue confirmada. Aplique também ao atualizar um PR. |
+| `do pr` | título objetivo, sem prefixo de tipo; corpo com o mínimo acima e `Closes #numero`; número vinculado à issue confirmada. Aplique também ao atualizar um PR. |
 
 ## Cenários de contrato
 
 | Artefato | Aceitar | Rejeitar |
 | --- | --- | --- |
-| Issue | título, corpo, labels canônicas e `Size` no Project; corpo contém o bloco de IA. | `Size` em label ou título, label não confirmada, campo obrigatório ausente ou bloco de IA ausente. |
+| Issue | título, corpo, labels canônicas e `Size` no Project; corpo com o mínimo, em qualquer formato. | `Size` em label ou título, label não confirmada, mínimo incompleto ou suposição como fato. |
 | Branch | `92-reforcar-contratos` para a issue `#92`. | número diferente da issue, `docs/92-contratos`, `#92 contratos` ou nome com acentos/espaços. |
 | Commit | assunto válido, com corpo documentado quando aplicável. | assunto sem tipo ou descrição; corpo obrigatório ausente ou conteúdo não confirmado. |
-| PR | `Acompanhar perguntas por destinatário`, com vínculo confirmado e bloco de IA factual no corpo. | título com prefixo de tipo, como `feat:`, `fix:` ou `feat(tasks):`; `Closes` ausente ou divergente, contexto de IA ausente, listagem de arquivos como contexto ou decisão/vínculo inventado. |
+| PR | `Acompanhar perguntas por destinatário`, com vínculo confirmado e o mínimo no corpo. | título com prefixo de tipo, como `feat:`, `fix:` ou `feat(tasks):`; `Closes` ausente ou divergente, mínimo incompleto, listagem de arquivos ou decisão/vínculo inventado. |
 
 Pacotes usam `issue-package.md`: valide propósito geral e descrição estável,
 sem exigir `Escopo`, critérios por demanda, limites ou encerramento preenchidos.

@@ -11,7 +11,7 @@ Leia ao tratar do tema:
 
 - [contratos](task/contratos.md): ao preencher `descricao` ou `relatorio_conclusao`.
 - [captura](task/captura.md): em `task capture`, `task retroativo`, troca da
-  tarefa ativa, janelas do hook, sincronização e ações do quadro pendentes.
+  tarefa ativa, janelas do hook, sincronização e ações do quadro.
 - [horas](task/horas.md): em `task log`, `task horas mover`, `task sheet` e na Ficha.
 - [size](task/size.md): ao estimar Size, em `task estimativa` e
   `task calibrar`.
@@ -22,7 +22,8 @@ Leia ao tratar do tema:
 - [assuntos](task/assuntos.md), [frentes](task/frentes.md): `task assunto`,
   `task frente`.
 - [épicos](task/epicos.md): no contexto de épicos e nos avisos do review.
-- [semana](task/semana.md), [uso](task/uso.md): `task plano`, `task uso`.
+- [semana](task/semana.md), [uso](task/uso.md), [rotinas](task/rotinas.md): `task plano`,
+  `uso`, `rotina`.
 - [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
   `task retomar` e `task agente`.
 
@@ -33,7 +34,7 @@ Leia ao tratar do tema:
 - `do task init` roda `init-apply --plan <arquivo> --approval-hash <hash>` com o
   plano apresentado; plano, conta, remoto ou pasta alterados exigem novo plano.
 - Padrão: `YABook-task-<loginGitHub>`, o mesmo nas duas máquinas (a segunda
-  conecta o existente); outra conta exige repositório privado existente.
+  conecta e avisa); outra conta exige repositório privado; sem conta, `--local`.
 - A aplicação define `core.hooksPath` para `.githooks` e, com `--terms`, grava
   `yabook.terms` no Git local. Sem lista, o `pre-commit` apenas avisa.
 
@@ -109,20 +110,21 @@ Interprete o texto livre e passe campos estruturados.
 | Pedido | Serviço |
 | --- | --- |
 | `task` | `summary`: ativas, tarefa ativa, prazos, perguntas e colunas |
-| `task show <id>` | `show`; inclui o complemento confidencial quando existe |
+| `task show <id>` | `show [--campos a,b]`; inclui o complemento confidencial |
 | `task search <termo>` | `search [--tipo] [--coluna] [--projeto] [--nivel] [--pai] [--assunto]`; `--projeto` inclui herdados |
 | `task review` | `review`: perguntas abertas, atrasadas, próximas, sem prazo, sem `size`, sem `descricao` e paradas |
 | `task add <texto livre>` | `add --tipo --titulo --descricao --size [--nivel --pai --pessoal sim\|nao --assunto --demanda --projeto --issue --prazo --coluna --proximo-passo --ref --sobre --body]` |
 | `task edit <id> <mudança>` | `edit <id> [campos] [--unset] [--append <registro>] [--revision]` |
-| `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `documento-geral`, `memorias` | sintaxe em [card](task/card.md) |
-| `task metricas` | sintaxe em [métricas](task/metricas.md) |
+| `task anotacao`, `anexar`, `editar-anexo`, `baixar-anexo`, `documento-geral`, `documento`, `memorias` | [card](task/card.md) |
+| `task metricas` | [métricas](task/metricas.md) |
 | `task forget <id>` | `forget <id> [--motivo]`: arquiva sem apagar |
 | `task start <id>` | `start`: define a tarefa ativa e leva `entrada`/`pronto` ao papel `ativo`; `start --sem-tarefa` segue a sessão sem tarefa |
 | `task ask <pergunta>` | `ask [--sobre <id>] [--destinatario <nome>] [--enviada-em <data>]` |
 | `task answer <id> <resposta>` | `answer <id> <resposta> [--proximo-passo <ação>]` |
+| `task answer [<chave>] [--desfazer]` | lista decisões ou marca a chave |
 | `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; lote em [captura](task/captura.md) |
-| `task retroativo` | `retroativo --sessao <id-do-aviso>` mostra as janelas; após `do task retroativo`, `--apply --approval-hash <hash-da-previa>` |
-| `task log <id> <horas> [obs]` | `log [--data]`: duração manual sem horário; com horário, `--inicio HH:MM --fim HH:MM [--observacao]` calcula a duração do intervalo |
+| `task retroativo` | `retroativo --sessao <aviso>` mostra; com `do`, `--apply --approval-hash <hash>` |
+| `task log <id> <horas> [obs]` | `log [--data]`: duração sem horário; `--inicio HH:MM --fim HH:MM [--observacao]` calcula o intervalo |
 | `task board` | `board --serve [--port]`: site em `127.0.0.1` (porta `tasks.port` ou 8765), com modo Editar; `--output <arquivo>`: cópia estática |
 | `task issue` | `issue --fase inicio\|revisao\|integrado [--ref] [--registro] [--pr]`: tarefa da issue; o hook aplica na branch (copiando o `Size` por `--size-da-issue`), no PR e no merge |
 | `task issue criar` | cria a issue completa e o card; ver [issue](artefatos/issue.md) |
@@ -134,7 +136,7 @@ Interprete o texto livre e passe campos estruturados.
 | `task events` / `task analyze` | `events [--pending] [--limit]`; `analyze --id <evento> --resultado <texto>` |
 | `do task policy automatic\|manual` | `policy <modo>` |
 
-- Use `task start` na entrega ou no épico para trabalho geral. Veja [captura](task/captura.md).
+- Use `task start` na entrega ou no épico para trabalho geral.
 - Ao registrar decisão ou entrega, releia **Próximo passo**. Se o registro
   resolver a ação pendente, grave a próxima ação confirmada junto
   (`edit --append ... --proximo-passo ...` ou `answer --proximo-passo ...`).

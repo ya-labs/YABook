@@ -2,26 +2,31 @@
 from __future__ import annotations
 
 import contextlib
-import copy
 import errno
 import hashlib
 import json
 import os
+import pickle
 import re
 import tempfile
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from background import read_many
 from .file_lock import file_lock
+from .padroes import ID, SECRET
 
 COLLECTIONS = ("records", "entities", "groups", "episodes")
 SCHEMA_VERSION = 2
 RECORD_KINDS = ("profile", "preference", "procedure", "knowledge")
+WRITE_WAIT = 75  # segundos de espera por outra gravação; o terminal do agente corta o comando em 120
+BUSY = "Outra gravação da memória está em andamento. Nada foi alterado: repita o comando."
+INTERRUPTED = "Transação interrompida: uma gravação parou no meio. Rode `recover` para concluí-la e repita o comando."
 STATES = ("hypothesis", "confirmed", "superseded", "archived")
 # Leituras da base por raiz, válidas enquanto a assinatura dos arquivos não mudar.
 _SNAPSHOTS = {}
-ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$")
+_VALIDATED = {}  # por raiz, a assinatura da última base inteira validada: uma consulta validava a mesma leitura várias vezes
 EVIDENCE_TYPES = ("code", "commit", "test", "build", "system", "document", "conversation", "session")
 # Níveis não são equivalentes: inspeção estática não comprova execução em APK/ERP.
 EVIDENCE_LEVELS = ("static", "automated", "runtime", "manual", "statement", "reported")
@@ -30,7 +35,6 @@ HASH = re.compile(r"^[0-9a-f]{64}$")
 LINES = re.compile(r"^\d+(?:-\d+)?$")
 # Campos controlados pelo runtime; não contam como remoção em atualização.
 MANAGED = ("id", "revision", "origin")
-SECRET = re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{24,}|-----BEGIN .*PRIVATE KEY-----)")
 
 
 def machine_name():
@@ -57,7 +61,8 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def write_json(path, value):
+def write_json(path, value, durable=True):
+    """`durable` espera o disco confirmar; sem ele, uma queda de energia pode perder só a última gravação."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".writing-")
@@ -65,8 +70,9 @@ def write_json(path, value):
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
@@ -146,28 +152,156 @@ def snapshot_entries(snapshot):
             yield item
 
 
-def check_evidence(entry):
+def filled(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def texts(value):
+    return isinstance(value, list) and all(filled(item) for item in value)
+
+
+def evidence_problems(entry):
     """Evidência estruturada exigida em itens escritos; leitura aceita formato legado."""
-    for item in entry.get("evidence", []):
+    evidence = entry.get("evidence", [])
+    if not isinstance(evidence, list):
+        evidence = []  # entry_problems já aponta
+    for item in evidence:
         if not isinstance(item, dict) or item.get("type") not in EVIDENCE_TYPES or item.get("level") not in EVIDENCE_LEVELS:
-            raise ValueError("Evidência precisa de type e level válidos")
-        if not isinstance(item.get("ref"), str) or not item["ref"].strip():
-            raise ValueError("Evidência precisa de referência")
+            yield "Evidência (evidence) precisa de type e level válidos: type " + ", ".join(EVIDENCE_TYPES) + \
+                "; level " + ", ".join(EVIDENCE_LEVELS)
+        if not isinstance(item, dict):
+            continue
+        if not filled(item.get("ref")):
+            yield "Evidência precisa de referência em ref (arquivo e linha, commit ou conversa)"
         if "date" in item and not (isinstance(item["date"], str) and DATE.fullmatch(item["date"])):
-            raise ValueError("Data de evidência inválida (AAAA-MM-DD)")
+            yield "Data de evidência inválida em date (AAAA-MM-DD)"
         # Relato fora da base (sessão de agente) precisa de resumo portátil: verificado e o que faltou.
         if "summary" in item and not (isinstance(item["summary"], str) and 0 < len(item["summary"].strip()) <= 400):
-            raise ValueError("Resumo de evidência precisa de texto com até 400 caracteres")
+            yield "Resumo de evidência (summary) precisa de texto com até 400 caracteres"
     provenance = entry.get("provenance", [])
     if not isinstance(provenance, list):
-        raise ValueError("Procedência precisa ser lista")
+        yield "Procedência (provenance) precisa ser lista"
+        return
     for item in provenance:
-        if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item[k].strip() for k in ("agent", "file")):
-            raise ValueError("Procedência precisa de agent e file")
+        if not isinstance(item, dict) or not all(filled(item.get(k)) for k in ("agent", "file")):
+            yield "Procedência precisa de agent e file"
+        if not isinstance(item, dict):
+            continue
         if not isinstance(item.get("hash"), str) or not HASH.fullmatch(item["hash"]):
-            raise ValueError("Procedência precisa de hash SHA-256 do snapshot")
+            yield "Procedência precisa de hash SHA-256 do snapshot"
         if "lines" in item and not (isinstance(item["lines"], str) and LINES.fullmatch(item["lines"])):
-            raise ValueError("Intervalo de linhas inválido")
+            yield "Intervalo de linhas inválido em lines (ex.: 10-20)"
+
+
+def entry_problems(collection, identifier, entry, snapshot, ids):
+    """Tudo o que impede o registro de existir na base, uma frase por problema."""
+    # Só o identificador: resolver o caminho de cada arquivo custava segundos por consulta.
+    # path() continua conferindo o caminho canônico em toda leitura e escrita por ID.
+    if not isinstance(identifier, str) or not ID.fullmatch(identifier):
+        yield "Coleção ou identificador inválido"
+    if entry.get("id") != identifier:
+        yield "Registro com id diferente do arquivo"
+    if not filled(entry.get("title")):
+        yield "Falta o título em title"
+    scope = entry.get("scope")
+    located = bool(scope) and texts(scope)
+    if not located:
+        yield 'Escopo (scope) precisa ser lista de textos, ex.: ["Organização", "Projeto"]'
+    def inside(group):
+        # Escopo inválido já é apontado no próprio registro; aqui não vira um segundo erro.
+        place = group.get("scope")
+        return not located or not isinstance(place, list) or scope[:len(place)] == place
+    if SECRET.search(json.dumps(entry)):
+        yield "Possível credencial no conteúdo"
+    if any(k in entry for k in ("authorization", "permission_mode", "session_grant")):
+        yield "Autorização operacional não pertence à memória"
+    if entry.get("state", "confirmed") not in STATES:
+        yield "Situação inválida em state: use " + ", ".join(STATES)
+    if "priority" in entry and (type(entry["priority"]) is not int or not 0 <= entry["priority"] <= 100):
+        yield "Prioridade (priority) precisa ser inteiro entre 0 e 100"
+    if entry.get("project_id"):
+        project = snapshot["groups"].get(entry["project_id"]) if isinstance(entry["project_id"], str) else None
+        if not project or project.get("kind") != "project" or not inside(project):
+            yield "Projeto inválido ou fora do escopo em project_id"
+    for field in ("keywords", "aliases", "triggers", "errors"):
+        if field in entry and not texts(entry[field]):
+            yield "Termos de busca inválidos: %s precisa ser lista de textos" % field
+    if not isinstance(entry.get("evidence", []), list):
+        yield "Evidência (evidence) precisa ser lista de objetos com type, ref e level"
+    if collection == "records":
+        if entry.get("kind", "knowledge") not in RECORD_KINDS:
+            yield "Tipo de memória inválido em kind: use " + ", ".join(RECORD_KINDS)
+        if entry.get("authority", "inferred") not in ("explicit", "inferred"):
+            yield "Origem da preferência inválida em authority: use explicit ou inferred"
+        if entry.get("activation", "conditional") not in ("always", "conditional"):
+            yield "Ativação inválida em activation: use always ou conditional"
+        if entry.get("activation") == "always" and entry.get("kind") in ("preference", "procedure") and entry.get("authority") != "explicit":
+            yield "Aplicação permanente (activation always) exige preferência explícita (authority explicit)"
+        for field, meaning in (("content", "o conteúdo"), ("application", "quando e como aplicar")):
+            if not filled(entry.get(field)):
+                yield "Conhecimento precisa de texto em %s: %s" % (field, meaning)
+        if entry.get("state") == "confirmed" and not entry.get("evidence"):
+            yield "Conhecimento confirmado precisa de evidência em evidence"
+    elif isinstance(entry.get("kind"), (list, dict)):
+        yield "Tipo inválido em kind: precisa ser texto"
+    if collection == "episodes":
+        for field in ("objective", "context", "outcome"):
+            if not filled(entry.get(field)):
+                yield "Experiência incompleta: %s precisa de texto" % field
+        for field in ("actions", "validation"):
+            if not entry.get(field) or not texts(entry[field]):
+                yield "Experiência incompleta: %s precisa ser lista de textos" % field
+        if entry.get("state") == "confirmed" and not entry.get("evidence"):
+            yield "Experiência confirmada precisa de evidência em evidence"
+    links = {}
+    for field in ("members", "entities", "episodes", "learnings"):
+        links[field] = entry.get(field, [])
+        if not isinstance(links[field], list) or not all(isinstance(item, str) for item in links[field]):
+            yield "%s precisa ser lista de IDs" % field
+            links[field] = []
+        for reference in links[field]:
+            if reference not in ids:
+                yield "Referência inexistente em %s: %s" % (field, reference)
+    if any(i in ids and i not in snapshot["episodes"] for i in links["episodes"]):
+        yield "Experiência precisa referenciar episodes"
+    if any(i in ids and i not in snapshot["records"] for i in links["learnings"]):
+        yield "Aprendizado precisa referenciar records"
+    relations = entry.get("relations", [])
+    if not isinstance(relations, list) or not all(isinstance(r, dict) and isinstance(r.get("target"), str) and
+                                                  r["target"] in ids and r.get("type") for r in relations):
+        yield "Relação inválida em relations: cada item precisa de type e de target com ID existente"
+    if collection == "groups":
+        if not isinstance(entry.get("summary", ""), str):
+            yield "Resumo inválido em summary: precisa ser texto; sem resumo, retire o campo"
+        if entry.get("summary"):
+            sources = entry.get("summary_sources", {})
+            if not isinstance(sources, dict) or set(sources) != set(links["members"]):
+                yield "Resumo precisa referenciar todos os membros em summary_sources"
+        if entry.get("kind", "collection") not in ("project", "topic", "collection"):
+            yield "Tipo de grupo inválido em kind: use project, topic ou collection"
+        visited = {identifier}
+        parent, child = entry.get("parent"), entry
+        while parent:
+            if not isinstance(parent, str) or parent in visited or parent not in snapshot["groups"]:
+                yield "Hierarquia de grupos cíclica ou inexistente em parent"
+                break
+            ancestor = snapshot["groups"][parent]
+            places = child.get("scope"), ancestor.get("scope")
+            if all(isinstance(place, list) for place in places) and places[0][:len(places[1])] != places[1]:
+                yield "Grupo filho fora do escopo do pai"
+                break
+            visited.add(parent); parent = ancestor.get("parent"); child = ancestor
+
+
+def snapshot_problems(snapshot):
+    """(coleção, id, problema) de toda a base, na ordem da leitura."""
+    ids = {identifier for c in COLLECTIONS for identifier in snapshot[c]}
+    if len(ids) != sum(len(snapshot[c]) for c in COLLECTIONS):
+        yield None, None, "IDs devem ser únicos na base"
+    for collection in COLLECTIONS:
+        for identifier, entry in snapshot[collection].items():
+            for problem in entry_problems(collection, identifier, entry, snapshot, ids):
+                yield collection, identifier, problem
 
 
 def stale_groups(snapshot):
@@ -180,6 +314,7 @@ class Vault:
         self.local = self.root / ".yabook-local"
         self._mutex = threading.RLock()
         self._lock_depth = 0
+        self._writing = False
 
     def path(self, collection, identifier):
         if collection not in COLLECTIONS or not isinstance(identifier, str) or not ID.fullmatch(identifier):
@@ -194,19 +329,28 @@ class Vault:
             raise ValueError("Proprietário inválido")
         if (self.root / "memory.json").exists():
             metadata = read_json(self.root / "memory.json")
-            if metadata["owner"] != owner or metadata["schema_version"] not in (1, SCHEMA_VERSION):
-                raise ValueError("Base existente pertence a outro proprietário/formato")
+            if metadata["owner"] != owner:
+                raise ValueError("Esta base é de outro dono: repita com --owner %s, ou informe outra pasta em --root" % metadata["owner"])
+            if metadata["schema_version"] not in (1, SCHEMA_VERSION):
+                raise ValueError("Esta base está no formato %s, que esta versão não lê: atualize o YABook" % metadata["schema_version"])
+            self._complete()
             return metadata
-        if self.root.exists() and any(self.root.iterdir()):
-            raise ValueError("Destino não vazio; não sobrescrever uma base desconhecida")
+        # Sobra de um início interrompido antes do memory.json é nossa; qualquer outra coisa, não.
+        if self.root.exists() and any(p.name != ".yabook-local" and not p.name.startswith(".writing-") for p in self.root.iterdir()):
+            raise ValueError("Destino não vazio: a pasta já tem arquivos ou Git e não é uma base. Informe em --root uma pasta nova ou vazia")
         self.root.mkdir(parents=True, exist_ok=True)
         metadata = {"schema_version": SCHEMA_VERSION, "vault_id": str(uuid.uuid4()), "owner": owner,
                     "created_at": now()}
         write_json(self.root / "memory.json", metadata)
+        self._complete()
+        return metadata
+
+    def _complete(self):
+        """Pastas e .gitignore que faltarem, também quando o início anterior parou no meio."""
         for collection in COLLECTIONS + ("history",):
             (self.root / collection).mkdir(exist_ok=True)
-        (self.root / ".gitignore").write_text(".yabook-local/\n__pycache__/\n", encoding="utf-8")
-        return metadata
+        if not (self.root / ".gitignore").exists():
+            (self.root / ".gitignore").write_text(".yabook-local/\n__pycache__/\n", encoding="utf-8")
 
     @contextlib.contextmanager
     def lock(self):
@@ -221,6 +365,36 @@ class Vault:
                     yield
                 finally:
                     self._lock_depth -= 1
+
+    @contextlib.contextmanager
+    def writing(self, timeout=WRITE_WAIT):
+        """Uma gravação por vez, da conferência ao commit; quem só lê não espera por ela. Vem sempre antes de `lock`."""
+        with self._mutex:
+            if self._writing:
+                yield
+                return
+            try:
+                self.local.mkdir(parents=True, exist_ok=True)
+                stream = (self.local / "escrita.lock").open("a", encoding="utf-8")
+            except OSError as error:
+                if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+                    raise
+                stream = None  # sandbox somente leitura: a gravação falha adiante e vai para a fila
+            if stream is None:
+                yield
+                return
+            with stream:
+                held = file_lock(stream, timeout=timeout)
+                try:
+                    held.__enter__()
+                except BlockingIOError:
+                    raise ValueError(BUSY) from None
+                self._writing = True
+                try:
+                    yield
+                finally:
+                    self._writing = False
+                    held.__exit__(None, None, None)
 
     def snapshot(self, read_only=False):
         if read_only:
@@ -239,16 +413,16 @@ class Vault:
                 if lock.exists():
                     return self.snapshot(read_only=True)
                 if (self.local / "transaction.json").exists():
-                    raise ValueError("Transação interrompida; recuperar antes de consultar")
+                    raise ValueError(INTERRUPTED)
                 return data
             with stream, file_lock(stream, shared=True):
                 if (self.local / "transaction.json").exists():
-                    raise ValueError("Transação interrompida; recuperar antes de consultar")
+                    raise ValueError(INTERRUPTED)
                 return self._snapshot()
         try:
             with self.lock():
                 if (self.local / "transaction.json").exists():
-                    raise ValueError("Transação interrompida; recuperar antes de consultar")
+                    raise ValueError(INTERRUPTED)
                 return self._snapshot()
         except OSError as error:
             # Sandbox de agente monta a base como somente leitura: consulta sem trava.
@@ -256,7 +430,7 @@ class Vault:
             if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM) or self._lock_depth:
                 raise
             if (self.local / "transaction.json").exists():
-                raise ValueError("Transação interrompida; recuperar antes de consultar")
+                raise ValueError(INTERRUPTED)
             return self._snapshot()
 
     def _stamp(self):
@@ -280,15 +454,24 @@ class Vault:
             stamp = self._stamp()
         except OSError:
             stamp = None
+        if stamp is None:  # sem assinatura, a leitura não é a da cópia: `valid_snapshot` precisa conferir de novo
+            _SNAPSHOTS.pop(str(self.root), None)
         cached = _SNAPSHOTS.get(str(self.root))
         if stamp is not None and cached and cached[0] == stamp:
-            return copy.deepcopy(cached[1])
-        data = self._read_snapshot()
+            return pickle.loads(cached[1])  # cópia própria, bem mais rápida que `copy.deepcopy`
+        previous = (cached[0], pickle.loads(cached[1])) if stamp is not None and cached else None
+        data = self._read_snapshot(previous, stamp)
         if stamp is not None:
-            _SNAPSHOTS[str(self.root)] = (stamp, copy.deepcopy(data))
+            _SNAPSHOTS[str(self.root)] = (stamp, pickle.dumps(data, pickle.HIGHEST_PROTOCOL))
         return data
 
-    def _read_snapshot(self):
+    def _read_snapshot(self, cached=None, stamp=None):
+        """cached: (assinatura, dados) da leitura anterior; só o arquivo que mudou é lido de novo."""
+        same = {c: {} for c in COLLECTIONS}
+        if cached:
+            for (collection, _, old), (_, _, new) in zip(cached[0][1:], stamp[1:]):
+                known = set(old or ()) & set(new or ())
+                same[collection] = {name[:-5]: cached[1][collection].get(name[:-5]) for name, *_ in known}
         metadata = read_json(self.root / "memory.json")
         if metadata.get("schema_version") not in (1, SCHEMA_VERSION):
             raise ValueError("Formato de memória não suportado")
@@ -296,159 +479,54 @@ class Vault:
         for collection in COLLECTIONS:
             if (self.root / collection).is_symlink():
                 raise ValueError("Symlink em coleção canônica")
-            for path in sorted((self.root / collection).glob("*.json")):
-                if path.is_symlink():
-                    raise ValueError("Symlink em armazenamento canônico")
-                entry = read_json(path)
+            paths = sorted((self.root / collection).glob("*.json"))
+            if any(path.is_symlink() for path in paths):
+                raise ValueError("Symlink em armazenamento canônico")
+            entries = {path.stem: same[collection].get(path.stem) for path in paths}
+            changed = [path for path in paths if not entries[path.stem]]
+            entries.update(zip((path.stem for path in changed), read_many(changed, read_json)))
+            for path in paths:
+                entry = entries[path.stem]
                 if entry.get("id") != path.stem:
                     raise ValueError("ID e arquivo divergentes")
                 data[collection][path.stem] = entry
         return {"metadata": metadata, **data}
 
+    def valid_snapshot(self):
+        """Leitura validada; a partir da segunda leitura, a mesma base sem arquivo alterado não é conferida de novo."""
+        key = str(self.root)
+        before = _SNAPSHOTS.get(key)
+        data = self.snapshot()
+        current = _SNAPSHOTS.get(key)
+        # Só vale quando a leitura veio, sem troca no meio, da cópia que já foi conferida.
+        if current is None or current is not before or _VALIDATED.get(key) != current[0]:
+            self.validate(data)
+            if current is not None and current is before:
+                _VALIDATED[key] = current[0]
+        return data
+
     def validate(self, snapshot):
-        ids = {identifier for c in COLLECTIONS for identifier in snapshot[c]}
-        if len(ids) != sum(len(snapshot[c]) for c in COLLECTIONS):
-            raise ValueError("IDs devem ser únicos na base")
-        for collection in COLLECTIONS:
-            for identifier, entry in snapshot[collection].items():
-                # Só o identificador: resolver o caminho de cada arquivo custava segundos por consulta.
-                # path() continua conferindo o caminho canônico em toda leitura e escrita por ID.
-                if not isinstance(identifier, str) or not ID.fullmatch(identifier):
-                    raise ValueError("Coleção ou identificador inválido")
-                if entry.get("id") != identifier or not entry.get("title", "").strip():
-                    raise ValueError("Registro sem ID/título")
-                scope = entry.get("scope")
-                if not isinstance(scope, list) or not scope or not all(isinstance(s, str) and s.strip() for s in scope):
-                    raise ValueError("Escopo precisa de componentes explícitos")
-                if SECRET.search(json.dumps(entry)):
-                    raise ValueError("Possível credencial no conteúdo")
-                if any(k in entry for k in ("authorization", "permission_mode", "session_grant")):
-                    raise ValueError("Autorização operacional não pertence à memória")
-                if entry.get("state", "confirmed") not in STATES:
-                    raise ValueError("Situação inválida")
-                if "priority" in entry and (type(entry["priority"]) is not int or not 0 <= entry["priority"] <= 100):
-                    raise ValueError("Prioridade precisa ser inteiro entre 0 e 100")
-                if entry.get("project_id"):
-                    project = snapshot["groups"].get(entry["project_id"])
-                    if not project or project.get("kind") != "project" or entry["scope"][:len(project["scope"])] != project["scope"]:
-                        raise ValueError("Projeto inválido ou fora do escopo")
-                for field in ("keywords", "aliases", "triggers", "errors"):
-                    if field in entry and (not isinstance(entry[field], list) or
-                                          not all(isinstance(x, str) and x.strip() for x in entry[field])):
-                        raise ValueError("Termos de busca inválidos: " + field)
-                if not isinstance(entry.get("evidence", []), list):
-                    raise ValueError("Evidência precisa ser lista")
-                if collection == "records":
-                    if entry.get("kind", "knowledge") not in RECORD_KINDS:
-                        raise ValueError("Tipo de memória inválido")
-                    if entry.get("authority", "inferred") not in ("explicit", "inferred"):
-                        raise ValueError("Origem da preferência inválida")
-                    if entry.get("activation", "conditional") not in ("always", "conditional"):
-                        raise ValueError("Ativação inválida")
-                    if entry.get("activation") == "always" and entry.get("kind") in ("preference", "procedure") and entry.get("authority") != "explicit":
-                        raise ValueError("Aplicação permanente exige preferência explícita")
-                    if not entry.get("content", "").strip() or not entry.get("application", "").strip():
-                        raise ValueError("Conhecimento precisa de conteúdo e aplicação")
-                    if entry.get("state") == "confirmed" and not entry.get("evidence"):
-                        raise ValueError("Conhecimento confirmado precisa de evidência")
-                if collection == "episodes":
-                    for field in ("objective", "context", "outcome"):
-                        if not isinstance(entry.get(field), str) or not entry[field].strip():
-                            raise ValueError("Experiência incompleta: " + field)
-                    for field in ("actions", "validation"):
-                        if not isinstance(entry.get(field), list) or not entry[field] or not all(isinstance(x, str) and x.strip() for x in entry[field]):
-                            raise ValueError("Experiência incompleta: " + field)
-                    if entry.get("state") == "confirmed" and not entry.get("evidence"):
-                        raise ValueError("Experiência confirmada precisa de evidência")
-                for reference in entry.get("members", []) + entry.get("entities", []) + entry.get("episodes", []) + entry.get("learnings", []):
-                    if reference not in ids:
-                        raise ValueError("Referência inexistente: " + reference)
-                if any(i not in snapshot["episodes"] for i in entry.get("episodes", [])):
-                    raise ValueError("Experiência precisa referenciar episodes")
-                if any(i not in snapshot["records"] for i in entry.get("learnings", [])):
-                    raise ValueError("Aprendizado precisa referenciar records")
-                for relation in entry.get("relations", []):
-                    if relation.get("target") not in ids or not relation.get("type"):
-                        raise ValueError("Relação inválida")
-                if collection == "groups" and entry.get("summary"):
-                    if set(entry.get("summary_sources", {})) != set(entry.get("members", [])):
-                        raise ValueError("Resumo precisa referenciar todos os membros")
-                if collection == "groups":
-                    if entry.get("kind", "collection") not in ("project", "topic", "collection"):
-                        raise ValueError("Tipo de grupo inválido")
-                    visited = {identifier}
-                    parent = entry.get("parent")
-                    child = entry
-                    while parent:
-                        if parent in visited or parent not in snapshot["groups"]:
-                            raise ValueError("Hierarquia de grupos cíclica ou inexistente")
-                        ancestor = snapshot["groups"][parent]
-                        if child["scope"][:len(ancestor["scope"])] != ancestor["scope"]:
-                            raise ValueError("Grupo filho fora do escopo do pai")
-                        visited.add(parent); parent = ancestor.get("parent"); child = ancestor
+        for collection, identifier, problem in snapshot_problems(snapshot):
+            raise ValueError("%s/%s: %s" % (collection, identifier, problem) if identifier else problem)
 
     def prepare(self, changes, assessment, actor, expected_base_hash=None, dry_run=False):
-        required = ("verdict", "reason", "utility", "application", "evidence_status")
-        if not all(isinstance(assessment.get(k), str) and assessment[k].strip() for k in required):
-            raise ValueError("Avaliação do agente incompleta")
-        if assessment["verdict"] not in ("add", "update", "relate", "archive", "delete"):
-            raise ValueError("Veredito não executável; manter/rejeitar não gera proposta")
-        if not changes:
-            raise ValueError("Proposta vazia")
+        from .lote import LoteError, assessment_problems, plan
         # dry_run valida o resultado sem trava nem gravação (sandbox somente leitura).
         with (contextlib.nullcontext() if dry_run else self.lock()):
             before = self.snapshot()
             if expected_base_hash is not None and digest(before) != expected_base_hash:
                 raise ValueError("Base mudou durante a curadoria; reavaliar aprendizado")
-            proposed = json.loads(json.dumps(before))
-            touched = set()
-            previous = {}
+            proposed, previous, problems = plan(before, changes)
+            problems = assessment_problems(assessment) + problems
+            if problems:
+                raise LoteError(problems)
             for change in changes:
-                collection, identifier = change["collection"], change["id"]
-                if collection == "metadata":
-                    # Manutenção e ledger de incorporação compartilham o journal dos registros.
-                    value = change.get("value", {})
-                    if identifier != "memory" or not value or set(value) - {"maintenance", "source_sync"} \
-                            or ("metadata", identifier) in touched:
-                        raise ValueError("Metadados aceitam só maintenance/source_sync em metadata/memory")
-                    if "source_sync" in value and (not isinstance(value["source_sync"], dict) or
-                            value["source_sync"].get("version") != 1 or not isinstance(value["source_sync"].get("entries"), dict)):
-                        raise ValueError("Ledger de incorporação inválido")
-                    touched.add(("metadata", identifier))
-                    proposed["metadata"].update(value)
-                    continue
-                self.path(collection, identifier)
-                if (collection, identifier) in touched:
-                    raise ValueError("Registro repetido na proposta")
-                touched.add((collection, identifier))
-                previous[collection + "/" + identifier] = before[collection].get(identifier)
-                if change.get("delete"):
-                    if identifier not in proposed[collection]:
-                        raise ValueError("Não é possível remover registro ausente")
-                    del proposed[collection][identifier]
-                else:
-                    entry = dict(change["value"])
-                    old = before[collection].get(identifier, {})
-                    # Valor completo: omitir campo existente exige declaração explícita.
-                    removed = change.get("remove_fields", [])
-                    if not isinstance(removed, list) or not all(isinstance(f, str) for f in removed):
-                        raise ValueError("remove_fields precisa ser lista de campos")
-                    if set(removed) & (set(entry) | set(MANAGED)):
-                        raise ValueError("Campo declarado para remoção continua no valor ou é controlado pelo runtime")
-                    if set(removed) - set(old):
-                        raise ValueError("Campo declarado para remoção não existe: " + ", ".join(sorted(set(removed) - set(old))))
-                    omitted = set(old) - set(entry) - set(MANAGED) - set(removed)
-                    if omitted:
-                        raise ValueError("Atualização omite campos existentes sem remove_fields: " + ", ".join(sorted(omitted)))
-                    check_evidence(entry)
-                    entry.update(id=identifier, revision=old.get("revision", 0) + 1)
-                    entry.setdefault("origin", old.get("origin", {"vault_id": before["metadata"]["vault_id"], "id": identifier}))
-                    proposed[collection][identifier] = entry
+                if change["collection"] != "metadata":
+                    self.path(change["collection"], change["id"])
             # A atualização de formato é parte da proposta, nunca efeito de uma leitura.
-            if any(c["collection"] == "episodes" or any(k in c.get("value", {}) for k in
+            if any(c["collection"] == "episodes" or isinstance(c.get("value"), dict) and any(k in c["value"] for k in
                    ("kind", "parent", "keywords", "aliases", "triggers", "activation", "episodes")) for c in changes):
                 proposed["metadata"]["schema_version"] = SCHEMA_VERSION
-            self.validate(proposed)
             stale = sorted(stale_groups(proposed) - stale_groups(before))
             from .views import render_views
             derived = render_views(proposed)
@@ -499,7 +577,7 @@ class Vault:
     def apply(self, identifier, approval_hash):
         with self.lock():
             if (self.local / "transaction.json").exists():
-                raise ValueError("Transação interrompida; execute recover antes de continuar")
+                raise ValueError(INTERRUPTED)
             proposal = self.proposal(identifier)
             if approval_hash != proposal["approval_hash"]:
                 raise ValueError("Aprovação não corresponde ao conteúdo apresentado")
@@ -516,6 +594,10 @@ class Vault:
         if read_json(metadata_path) != proposal["result"]["metadata"]:
             write_json(metadata_path, proposal["result"]["metadata"])
             paths.append("memory.json")
+        try:
+            current = self._snapshot()  # uma leitura da base, em vez de conferir o caminho e abrir cada arquivo
+        except (OSError, ValueError):
+            current = {c: {} for c in COLLECTIONS}  # recuperação sobre base ilegível: confere um a um
         for collection in COLLECTIONS:
             expected = proposal["result"][collection]
             for path in (self.root / collection).glob("*.json"):
@@ -523,6 +605,8 @@ class Vault:
                     path.unlink()
                     paths.append(path.relative_to(self.root).as_posix())
             for identifier, value in expected.items():
+                if current[collection].get(identifier) == value:
+                    continue
                 path = self.path(collection, identifier)
                 if not path.exists() or read_json(path) != value:
                     write_json(path, value)
@@ -545,9 +629,13 @@ class Vault:
         paths.append(history.relative_to(self.root).as_posix())
         from .views import write_views
         paths.extend(write_views(self, proposal["result"]))
+        # No recover, o que a tentativa interrompida já gravou não difere mais, mas também precisa ser publicado.
+        paths.extend(proposal.get("derived_views", []))
+        if "previous_metadata" in proposal:
+            paths.append("memory.json")
         if (self.root / ".git").exists():
-            from .gitstore import publication_intent, git
-            if git(self.root, "rev-parse", "--verify", "HEAD", check=False).returncode:
+            from .gitstore import has_commit, publication_intent
+            if not has_commit(self.root):
                 paths += ["memory.json", ".gitignore"]
             automatic = proposal["assessment"].get("learning", {}).get("execution") == "automatic"
             publication_intent(self, paths, "docs: aplica memória " + proposal["id"], automatic)
@@ -559,6 +647,11 @@ class Vault:
 
     def recover(self):
         with self.lock():
+            if not (self.local / "transaction.json").exists():
+                return dict(status="unchanged", mensagem="Nada a recuperar: nenhuma gravação ficou pela metade.")
+            for folder in (self.root, *(self.root / name for name in (*COLLECTIONS, "history", "views", "views/topics"))):
+                for partial in folder.glob(".writing-*"):  # sobra de quem parou; sob a trava ninguém mais escreve
+                    partial.unlink()
             proposal = read_json(self.local / "transaction.json")
             value = dict(proposal)
             expected = value.pop("approval_hash")

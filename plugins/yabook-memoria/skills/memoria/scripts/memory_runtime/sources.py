@@ -3,7 +3,7 @@ import re
 import time
 from pathlib import Path
 from .core import Vault, COLLECTIONS, SCHEMA_VERSION, snapshot_entries, digest, read_json, scoped, write_json
-from .gitstore import git, run, publish, clean
+from .gitstore import git, run, publish, clean, ready, waiting_push
 
 
 def source_config(vault):
@@ -42,13 +42,15 @@ def _registry_apply(vault, config=None):
     """Journal cobre a janela entre gravar cadastro e registrar intenção de publicar."""
     journal = vault.local / "source-config.json"
     path = vault.root / "sources.json"
-    with vault.lock():
+    with vault.writing(), vault.lock():
         if config is None and not journal.exists(): return None
         publication = vault.local / "publication.json"
-        if publication.exists():
+        if not journal.exists():
+            ready(vault)
+        elif publication.exists() and not waiting_push(vault):
             receipt = read_json(publication)
-            if not journal.exists() or set(receipt.get("paths", [])) != {"sources.json"}:
-                raise ValueError("Concluir publicação pendente antes de configurar fontes")
+            if set(receipt.get("paths", [])) != {"sources.json"}:
+                raise ValueError("Publicação pendente: rode `publish` antes de configurar fontes")
         if journal.exists():
             pending = read_json(journal)
             if config is not None and pending["value"] != config:
@@ -146,6 +148,12 @@ def refresh(vault, force=False, deadline=None):
             ref = source.get("branch", "HEAD")
             if ref.startswith("-") or not re.fullmatch(r"[A-Za-z0-9_./-]+", ref):
                 raise ValueError("Referência da fonte inválida")
+            if ref == "HEAD" and git(mirror, "rev-parse", "--verify", "-q", "HEAD^{commit}", check=False,
+                                     timeout=remaining()).returncode:
+                # Primeira cópia interrompida: o Git deixa HEAD sem ramo, e só o fetch não o conserta.
+                head = re.match(r"ref: (refs/heads/\S+)\tHEAD", git(mirror, "ls-remote", "--symref", "origin", "HEAD",
+                                                                    timeout=remaining()).stdout)
+                if head: git(mirror, "symbolic-ref", "HEAD", head[1])
             revision = git(mirror, "rev-parse", "--verify", ref + "^{commit}", timeout=remaining()).stdout.strip()
             def document(filename):
                 import json
@@ -200,8 +208,7 @@ def external_entries(vault, includes=(), excludes=(), include_inactive=False):
 
 
 def all_entries(vault, includes=(), excludes=()):
-    snapshot = vault.snapshot()
-    vault.validate(snapshot)
+    snapshot = vault.valid_snapshot()
     complete = list(snapshot_entries(snapshot))
     own = sanitize([e for e in complete if e.get("state") not in ("archived", "superseded")], includes, excludes)
     result = list(own)
@@ -246,6 +253,8 @@ def sync(vault):
     # Publicação pendente presa por divergência é reconciliada e publicada aqui mesmo.
     publication = settle(vault) or dict(status="unchanged")
     own = reconcile(vault)
+    if own.get("status") == "refused":
+        return dict(publication=publication, own=own, sources=[], status="refused", motivo=own["hint"])
     if own.get("status") == "conflict":
         return dict(publication=publication, own=own, sources=[], status="pending_review")
     if own.get("status") == "rebased":

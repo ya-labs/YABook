@@ -7,6 +7,7 @@ ISO-8859-1). Nada aqui chama modelo: a captura roda no hook, sem custo de tokens
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -16,12 +17,18 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-try:
-    from zoneinfo import ZoneInfo
-    ZONE = ZoneInfo("America/Sao_Paulo")
-except Exception:
-    # Windows sem o pacote tzdata não tem base de fusos; o Brasil não tem horário de verão desde 2019.
-    ZONE = timezone(timedelta(hours=-3), "America/Sao_Paulo")
+from memory_runtime.file_lock import file_lock
+
+
+def zone():
+    """Fuso dos registros, carregado só por quem grava: o hook importa este módulo a cada ferramenta."""
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("America/Sao_Paulo")
+    except Exception:
+        # Windows sem o pacote tzdata não tem base de fusos; o Brasil não tem horário de verão desde 2019.
+        return timezone(timedelta(hours=-3), "America/Sao_Paulo")
+
 
 VERSION = 1
 RETENTION_DAYS = 14
@@ -30,7 +37,7 @@ OUTSIDE = "_externos"
 
 
 def now_iso(stamp=None):
-    moment = datetime.fromtimestamp(stamp if stamp is not None else time.time(), ZONE)
+    moment = datetime.fromtimestamp(stamp if stamp is not None else time.time(), zone())
     return moment.isoformat(timespec="seconds")
 
 
@@ -107,6 +114,13 @@ class Session:
         self.scripts = str(scripts or Path(__file__).resolve().parents[1])
         self.title = title or None  # nome do chat do agente, quando conhecido
 
+    @contextlib.contextmanager
+    def lock(self):
+        """Hooks simultâneos da sessão leem e gravam o mesmo manifesto: sem trava, a versão guardada por um some."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with (self.folder / ".lock").open("a", encoding="utf-8") as stream, file_lock(stream, timeout=5):
+            yield
+
     def manifest(self):
         current = read_manifest(self.folder)
         if current:
@@ -120,16 +134,54 @@ class Session:
             data["titulo"] = self.title
         return data
 
-    def has(self, rel):
-        current = read_manifest(self.folder)
-        return bool(current) and any(item["caminho"] == rel for item in current["arquivos"])
-
     def record(self, target, source=None, origin="copia"):
         """Guarda a versão anterior de `target` uma única vez; `source` ausente marca arquivo novo."""
-        rel = relative(target, self.root)
-        if self.has(rel):
+        return bool(self.record_all([(target, source)], None, origin))
+
+    def record_round(self, round_info, target, source=None, origin="copia"):
+        """Guarda a versão anterior na primeira edição do arquivo dentro da rodada (mensagem da pessoa)."""
+        with self.lock():
+            data = self.manifest()
+            added = self._add_round(data, round_info, target, source, origin)
+            if added:
+                self._write(data)
+        return added
+
+    def record_all(self, pairs, round_info=None, origin="copia", since=None):
+        """Vários arquivos de uma vez, na sessão e na rodada, com uma gravação só; devolve quantos entraram na sessão.
+
+        `since`: momento da versão em `pairs`; registrada com atraso, ela toma o lugar da cópia tirada depois."""
+        with self.lock():
+            data = self.manifest()
+            added = in_round = 0
+            for target, source in pairs:
+                added += self._add(data, target, source, origin, since)
+                in_round += self._add_round(data, round_info, target, source, origin, since)
+            if added or in_round:
+                self._write(data)
+        return added
+
+    def _write(self, data):
+        data["atualizada"] = now_iso()
+        write_manifest(self.folder, data)
+
+    def _same(self, item, source):
+        if source is None or not item["antes"]:
+            return source is None and not item["antes"]
+        return (self.folder / item["antes"]).read_bytes() == Path(source).read_bytes()
+
+    def _kept(self, items, rel, since, source):
+        """O arquivo já tem a versão mais antiga; uma cópia posterior a `since`, e diferente, sai para dar lugar a ela."""
+        item = next((item for item in items if item["caminho"] == rel), None)
+        if item and since and item.get("instante", 0) > since and not self._same(item, source):
+            items.remove(item)
             return False
-        data = self.manifest()
+        return bool(item)
+
+    def _add(self, data, target, source, origin, since=None):
+        rel = relative(target, self.root)
+        if self._kept(data["arquivos"], rel, since, source):
+            return False
         before = "antes/" + copy_name(rel)
         destination = self.folder / before
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -137,23 +189,26 @@ class Session:
         if not new:
             shutil.copy2(source, destination)
         data["arquivos"].append(dict(caminho=rel, antes=None if new else before, novo=new, origem=origin,
-                                     capturado=now_iso()))
-        data["atualizada"] = now_iso()
-        write_manifest(self.folder, data)
+                                     capturado=now_iso(since), instante=since or time.time()))
         return True
 
-    def record_round(self, round_info, target, source=None, origin="copia"):
-        """Guarda a versão anterior na primeira edição do arquivo dentro da rodada (mensagem da pessoa)."""
+    def _add_round(self, data, round_info, target, source, origin, since=None):
         if not round_info or not round_info.get("chave"):
             return False
         rel = relative(target, self.root)
-        data = self.manifest()
         rounds = data.setdefault("rodadas", [])
-        if not rounds or rounds[-1].get("chave") != round_info["chave"]:
-            rounds.append(dict(numero=len(rounds) + 1, chave=round_info["chave"], inicio=now_iso(),
-                               pedido=round_info.get("pedido", ""), arquivos=[]))
-        current = rounds[-1]
-        if any(item["caminho"] == rel for item in current["arquivos"]):
+        current = next((r for r in rounds if r.get("chave") == round_info["chave"]), None)
+        # Registro atrasado: a rodada dele pode não ser a última, e as seguintes ficam como estão.
+        position = rounds.index(current) if current else sum(1 for r in rounds if r["chave"] < round_info["chave"]) \
+            if since else len(rounds)
+        later = next((i for r in rounds[position + bool(current):] for i in r["arquivos"] if i["caminho"] == rel), None)
+        if since and later and self._same(later, source):
+            return False  # quem mudou o arquivo foi a rodada seguinte
+        if not current:
+            current = dict(numero=len(rounds) + 1, chave=round_info["chave"], inicio=now_iso(since),
+                           pedido=round_info.get("pedido", ""), arquivos=[])
+            rounds.insert(position, current)
+        if self._kept(current["arquivos"], rel, since, source):
             return False
         before = "rodadas/%d/antes/%s" % (current["numero"], copy_name(rel))
         new = source is None or not Path(source).exists()
@@ -162,9 +217,7 @@ class Session:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
         current["arquivos"].append(dict(caminho=rel, antes=None if new else before, novo=new, origem=origin,
-                                        capturado=now_iso()))
-        data["atualizada"] = now_iso()
-        write_manifest(self.folder, data)
+                                        capturado=now_iso(since), instante=since or time.time()))
         return True
 
 

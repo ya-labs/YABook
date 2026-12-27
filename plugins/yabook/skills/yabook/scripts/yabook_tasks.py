@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """CLI do YABook Tasks; o agente interpreta o pedido e chama os serviços."""
 import argparse
+import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 from tasks_runtime import epic_context, init as task_init
-from tasks_runtime.description import TITLE_RULE, description_help, description_model
-from tasks_runtime.store import TaskStore, atomic_write, now
+from tasks_runtime.description import SESSION_RULE, TITLE_RULE, description_help, description_model
+from tasks_runtime.indicators import CATALOG, NONE as NO_INDICATOR
+from tasks_runtime.store import TIPOS_TRABALHO, TaskStore, atomic_write, now
 
 CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
+
+
+def work_type(value):
+    from tasks_runtime.commands import _plain
+    return _plain(value.strip())  # aceita "correção"
 
 
 def machine_config(config_path):
@@ -21,14 +29,18 @@ def machine_config(config_path):
 
 
 def open_store(config_path):
-    cfg = dict(machine_config(config_path), memory_root=task_init.read_config(config_path).get("memory_root"))
+    config = task_init.read_config(config_path)
+    cfg = dict(
+        machine_config(config_path),
+        memory_root=config.get("memory_root"),
+        projetos=list(config.get("projects") or ()),
+        plano=config.get("plano") or {},
+    )
     return TaskStore(cfg["root"], cfg.get("terms")), cfg
 
 
 def new_issue(args, store, cfg, issueflow):
     from tasks_runtime import issue_new
-    from tasks_runtime.description import measure_missing
-    from yabook_hook import record_stats
     if args.fase or args.pr or args.criar or args.size_da_issue:
         raise ValueError("Use issue criar sem --fase, --pr, --criar nem --size-da-issue")
     try:
@@ -36,13 +48,10 @@ def new_issue(args, store, cfg, issueflow):
     except (OSError, UnicodeDecodeError) as error:
         raise ValueError("Não foi possível ler o arquivo de --corpo: " + args.corpo) from error
     labels = [label.strip() for value in args.label for label in value.split(",") if label.strip()]
-    result = issue_new.create(store, cfg, args.repo_dir, title=args.titulo, body=body, labels=labels, size=args.size,
-                              parent=args.pai, task=args.tarefa, repo=args.repo, project=args.projeto, status=args.status,
-                              assignee=args.responsavel, ref=args.ref,
-                              register=lambda _store, _cfg, ref: register_issue_with_size_retry(args, store, cfg, issueflow, ref))
-    if body:  # mesma contagem que o hook faz em gh issue create
-        record_stats("IssueCriada", 0, result="ok", correcao="bug" in labels, medir=not measure_missing(body))
-    return result
+    return issue_new.create(store, cfg, args.repo_dir, title=args.titulo, body=body, labels=labels, size=args.size,
+                            parent=args.pai, task=args.tarefa, repo=args.repo, project=args.projeto, status=args.status,
+                            assignee=args.responsavel, ref=args.ref,
+                            register=lambda _store, _cfg, ref: register_issue_with_size_retry(args, store, cfg, issueflow, ref))
 
 
 def register_issue_with_size_retry(args, store, cfg, issueflow, ref):
@@ -94,6 +103,7 @@ def build_parser():
     plan.add_argument("--machine", help="Nome desta máquina nos arquivos por máquina")
     plan.add_argument("--confidential", help="Pasta da base confidencial local")
     plan.add_argument("--terms", help="Arquivo local de termos proibidos")
+    plan.add_argument("--local", action="store_true", help="Quadro só neste PC, sem conta nem repositório no GitHub")
     plan.add_argument("--output", required=True)
     apply = sub.add_parser("init-apply", help="Aplica o plano aprovado (do task init)")
     apply.add_argument("--plan", required=True)
@@ -106,8 +116,12 @@ def build_parser():
     links.add_argument("id")
     links.add_argument("--memoria")
     links.add_argument("--revision")
-    show = sub.add_parser("show")
+    show = sub.add_parser("show", help="Card inteiro, ou só os --campos pedidos",
+                          epilog='Exemplo: show "@12" --campos numero,titulo,coluna,proximo_passo,revision '
+                                 '(no PowerShell, @12 sem aspas some)')
     show.add_argument("id")
+    show.add_argument("--campos", help="Só estes campos, separados por vírgula, em JSON de uma linha; campo vazio volta null. "
+                                       "Nome errado lista os válidos")
     chats = sub.add_parser("conversas", help="Conversas de agente recentes, com tarefa, última rodada e estado")
     chats.add_argument("--desta-maquina", action="store_true", help="Mostra só atividade desta máquina")
     chats.add_argument("--horas", type=int, default=12, help="Janela recente em horas; 0 inclui o histórico")
@@ -133,17 +147,32 @@ def build_parser():
     reminder.add_argument("--origem", choices=["agente", "pedido"], default="pedido",
                           help="agente quando criado sem pedido da pessoa")
     reminder.add_argument("--todos", action="store_true", help="Inclui concluídos e os de outras máquinas e datas")
-    plan = sub.add_parser("plano", help="Planejamento da semana: compromissos por dia, uso das contas e limites")
+    routine = sub.add_parser("rotina", help="Rotinas: o que se repete, com a próxima e a última vez; não agenda nem dispara")
+    routine.add_argument("acao", nargs="?", default="lista", choices=["lista", "definir", "registrar", "decidir", "itens"])
+    routine.add_argument("nome", nargs="?", help="Nome da rotina; em decidir, o id da vez ou do item; em itens, a frente ou pessoa")
+    routine.add_argument("--quando", help='"todo-dia 07:00", "qua 16:00", "seg,ter 22:30-06:30", "sab", "entregas", "sem-dia" ou "" com horário a definir')
+    routine.add_argument("--quem", choices=["pessoa", "pedido", "agente"], help="pedido: o agente, quando a pessoa pede")
+    routine.add_argument("--onde", help="Onde acontece, como casa ou trabalho")
+    routine.add_argument("--situacao", choices=["ativa", "desligada", "proposta", "encerrada"],
+                         help="desligada: existe, mas falta ligar; só a ativa entra na semana")
+    routine.add_argument("--nota", help="Observação curta")
+    routine.add_argument("--inicio", help="Primeiro dia em que a rotina vale: AAAA-MM-DD")
+    routine.add_argument("--marcada", help='Próxima data da rotina sem dia fixo: AAAA-MM-DD ou AAAA-MM-DD HH:MM; "" tira a data')
+    routine.add_argument("--resultado", help="O que saiu desta vez, em uma linha")
+    routine.add_argument("--falhou", action="store_true", help="A vez falhou; o motivo vai em --resultado")
+    routine.add_argument("--pendente", help="O que ficou para depois")
+    routine.add_argument("--decisao", help="O que a pessoa precisa decidir")
+    routine.add_argument("--tarefas", nargs="+", help="Cards que nasceram desta vez: @n ou id")
+    routine.add_argument("--documento", help="Endereço http(s) do documento; com --confidencial, o arquivo deste computador")
+    routine.add_argument("--confidencial", action="store_true", help="Guarda o arquivo só na base confidencial desta máquina")
+    routine.add_argument("--data", help="Quando aconteceu: AAAA-MM-DD ou AAAA-MM-DD HH:MM; padrão agora")
+    routine.add_argument("--resposta", help="O que a pessoa decidiu; em item: aceito, descartado ou depois")
+    routine.add_argument("--itens", help="Arquivo JSON com a lista do que a vez trouxe")
+    routine.add_argument("--rodada", help="Identificador da rodada; repetir a mesma não grava de novo")
+    plan = sub.add_parser("plano", help="Tela Semana: metas de uso por dia, próximo card de cada plano, contas e limites")
     plan.add_argument("acao", nargs="?", default="mostrar",
-                      choices=["mostrar", "dia", "feito", "nao-feito", "reabrir", "uso", "limites",
-                               "adicionar-conta", "remover-conta"])
-    plan.add_argument("numero", nargs="?", type=int, help="Posição do compromisso no dia")
-    plan.add_argument("--data", help="Dia do plano; padrão hoje")
-    plan.add_argument("--fazer", action="append", default=[], help="Texto livre ou \"@n [texto]\"; acrescenta, sem limite de quantidade")
-    plan.add_argument("--tirar", type=int, help="Posição do compromisso que sai do dia")
-    plan.add_argument("--limpar", action="store_true", help="Esvazia o dia antes de gravar")
-    plan.add_argument("--motivo", help="Por que não foi feito")
-    plan.add_argument("--para", help="Novo dia do compromisso não feito; sem ele, sai do plano")
+                      choices=["mostrar", "uso", "limites", "adicionar-conta", "remover-conta"])
+    plan.add_argument("--data", help="Primeiro dia mostrado; padrão hoje")
     plan.add_argument("--conta", help="Nome da conta, como aparece na tela")
     plan.add_argument("--usado", type=float, help="Percentual usado do limite semanal; sem ele, guarda só a renovação")
     plan.add_argument("--renova", help="Renovação semanal: AAAA-MM-DD HH:MM, no fuso desta máquina")
@@ -152,7 +181,7 @@ def build_parser():
     plan.add_argument("--desenvolver", type=float, help="Limite de desenvolvimento, em percentual usado")
     plan.add_argument("--maximo", type=float, help="Limite máximo, em percentual usado")
     usage = sub.add_parser("uso", help="Uso das contas do Claude: estimativa, leitura real, meta do dia e ordem de uso")
-    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "conta", "leitura", "calibrar", "erro"])
+    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "atualizar", "conta", "leitura", "calibrar", "erro"])
     usage.add_argument("--conta", help="Nome da conta; em `conta`, nomeia a que está conectada")
     usage.add_argument("--id", dest="identidade", help="Identificador mostrado em sem_nome, para nomear outra conta")
     order = usage.add_mutually_exclusive_group()
@@ -164,26 +193,56 @@ def build_parser():
     usage.add_argument("--renova-5h", help="Renovação do limite de 5 horas: AAAA-MM-DD HH:MM")
     usage.add_argument("--dias", type=int, default=7, help="Período de `erro`")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
-    agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente", "achado", "achados", "triar",
+    agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente",
                                         "concluir", "retomar"])
     agent.add_argument("numero", nargs="?", help="$n do agente; sem ele, o agente desta conversa")
-    agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente ou de origem do achado")
-    agent.add_argument("--texto", help="Achado fora do escopo da frente, curto")
-    agent.add_argument("--impacto", help="O que o achado afeta")
-    agent.add_argument("--destino", help="Destino sugerido: @n de tarefa ou épico, ou nova")
-    agent.add_argument("--achado", help="Número do achado a triar")
-    agent.add_argument("--resultado", choices=["tarefa", "anexado", "descartado"], help="Decisão da triagem")
-    agent.add_argument("--motivo", help="Motivo da triagem")
+    agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente")
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
-    front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "incluir", "retirar", "sem-plano", "excluir"])
+    front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
+                                       "sem-plano", "excluir", "restaurar", "fila", "pausar", "retomar", "caixa", "devolver", "rodar",
+                                       "planos", "plano-criar", "plano-mudar", "plano-descartar"])
+    front.add_argument("--numero", type=int, help="plano-mudar, plano-descartar, incluir e retirar: número do plano; incluir e retirar sem ele usam o 1")
+    front.add_argument("--titulo", help="plano-criar e plano-mudar: título do plano")
+    front.add_argument("--descricao", help="plano-criar e plano-mudar: descrição do plano")
+    front.add_argument("--situacao", help="plano-mudar: planejando, pausado ou - para tirar")
+    front.add_argument("--mover", action="store_true", default=None, help="incluir: aceita o card que está em outro plano e o muda de lugar")
+    front.add_argument("--continuo", action="store_true", help="rodar: não termina; olha a fila de novo a cada minuto")
     front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono")
-    front.add_argument("card", nargs="?", help="incluir e retirar: @n do card")
+    front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card")
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
     front.add_argument("--agente", help="definir: $n do agente dono")
-    front.add_argument("--assunto", help="definir: assunto dos cards da frente")
+    front.add_argument("--desenvolvedor", help="definir: liga o segundo papel, com $n ou novo; - volta a um agente só")
+    front.add_argument("--copia", help="restaurar: outra cópia guardada, pelo nome listado em `outras`")
+    front.add_argument("--substituir", action="store_true", help="restaurar: põe a cópia no lugar da frente atual")
+    front.add_argument("--cor", help="definir: cor do coordenador nas telas; sem ela, o programa escolhe uma livre")
+    front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
+    front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
+    front.add_argument("--texto", help="devolver: resumo da entrega, pergunta ou motivo")
+    front.add_argument("--repo-dir", help="devolver: pasta do repositório da entrega; padrão, a atual")
+    front.add_argument("--mensagem", help="devolver: mensagem do commit; padrão, o título do card")
+    front.add_argument("--assunto", help="definir: assunto dos cards da frente; escrever: pasta da frente no Docs")
     front.add_argument("--documento", action="append", help="definir: página do Docs que o chat novo lê, repetível")
     front.add_argument("--plano", metavar="ARQUIVO", help="definir: JSON do plano fechado; substitui os cards do anterior")
+    front.add_argument("--conversa", help="escrever: id da conversa do planejamento; padrão, esta")
+    front.add_argument("--desde", help="escrever: início do planejamento, em São Paulo (21:53, 21/12 21:53 ou 2026-12-21 21:53)")
+    front.add_argument("--ate", help="escrever: fim do planejamento; padrão, o fim da conversa")
+    substep = sub.add_parser("subetapa", help="Subetapas do card, com o estado de cada uma")
+    substep.add_argument("id")
+    substep.add_argument("acao", choices=["incluir", "marcar", "excluir"])
+    substep.add_argument("--titulo", action="append", help="incluir: título da subetapa, repetível")
+    substep.add_argument("--numero", type=int, help="marcar e excluir: número da subetapa")
+    substep.add_argument("--estado", choices=["pendente", "andamento", "feita"],
+                         help="marcar: estado novo; feita, com teste indicado, testa e faz o commit")
+    delivery = sub.add_parser("entrega", help="Teste, commit e conferência da task inteira, sem push nem PR")
+    delivery.add_argument("id")
+    delivery.add_argument("acao", choices=["definir", "fechar", "conferir"])
+    delivery.add_argument("--branch", help="definir: branch da task; padrão, a do primeiro commit")
+    for command in (substep, delivery):
+        command.add_argument("--teste", help="Comando que precisa passar, rodado na raiz do repositório")
+        command.add_argument("--arquivo", action="append", help="Arquivo ou pasta que entra no commit, repetível")
+        command.add_argument("--mensagem", help="Mensagem do commit; padrão, o título")
+        command.add_argument("--repo-dir", default=".")
     resume = sub.add_parser("retomar", help="Contexto das rodadas e conversas de outros agentes nesta tarefa, "
                                             "ou da frente de um agente com $n")
     resume.add_argument("id")
@@ -196,17 +255,18 @@ def build_parser():
     search.add_argument("--projeto", help="Inclui as tarefas que herdam o projeto pelo pai")
     search.add_argument("--nivel", choices=["epico", "historia", "tarefa"])
     search.add_argument("--pai")
-    search.add_argument("--assunto", help="Assunto próprio ou herdado; \"-\" traz os cards sem assunto")
+    search.add_argument("--assunto", help="Assunto próprio, herdado ou secundário; \"-\" traz os cards sem assunto")
+    search.add_argument("--tipo-trabalho", type=work_type, choices=[*TIPOS_TRABALHO, "-"], help="\"-\" traz os cards sem tipo")
     search.add_argument("--limit", type=int, default=20)
     recent = sub.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
     queue = sub.add_parser("fila", help="Próximas tarefas a começar: prioridade e última alteração")
-    queue.add_argument("--limit", type=int, default=5)
+    queue.add_argument("--limit", type=int, default=3)
     queue.add_argument("--recorte", choices=["trabalho", "pessoal"])
     review = sub.add_parser("review", help="Perguntas abertas por destinatário, prazos e tarefas paradas")
     review.add_argument("--sobre", help="Mostra as perguntas abertas ligadas à tarefa e à sua hierarquia")
     add = sub.add_parser("add", help="Cria tarefa com campos já interpretados pelo agente",
-                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + epic_context.GUIDANCE)
+                         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help() + "\n\n" + SESSION_RULE + "\n\n" + epic_context.GUIDANCE)
     add.add_argument("--tipo", required=True)
     add.add_argument("--titulo", required=True, help=TITLE_RULE)
     edit = sub.add_parser("edit", epilog=epic_context.GUIDANCE)
@@ -225,7 +285,7 @@ def build_parser():
                              help="Acrescenta dependência por id ou @n, repetível")
         command.add_argument("--coluna")
         command.add_argument("--prazo", help="AAAA-MM-DD, DD/MM, hoje, amanhã, +Nd ou dia da semana")
-        command.add_argument("--projeto", help="Código de projeto da empresa (ex.: 6549); tira a tarefa do trabalho pessoal. "
+        command.add_argument("--projeto", help="Código de projeto da empresa (ex.: 1234); tira a tarefa do trabalho pessoal. "
                              "Tarefas do YABook e outras pessoais não usam: o vínculo vem de --issue")
         command.add_argument("--demanda")
         command.add_argument("--issue", action="append", help="dono/repo#n, repetível")
@@ -246,6 +306,15 @@ def build_parser():
         command.add_argument("--pai", help="Id do épico ou da história acima")
         command.add_argument("--assunto", help="Assunto cadastrado (task assunto list); sem ele, segue o do pai"
                              + ("" if command is add else ". --unset assunto volta a seguir o pai"))
+        command.add_argument("--assunto-secundario", dest="assuntos_secundarios", action="append", metavar="ASSUNTO",
+                             help="Outro assunto em que o card também mexe, repetível"
+                             + ("" if command is add else "; a lista nova substitui a anterior. --unset assuntos_secundarios esvazia"))
+        command.add_argument("--tipo-trabalho", type=work_type, choices=TIPOS_TRABALHO,
+                             help="Sem a opção, card de issue recebe feature ou correcao pelas etiquetas feature e bug")
+        command.add_argument("--indicador", choices=[*CATALOG, NO_INDICATOR],
+                             help="Troca o indicador que o assunto daria à entrega na retro: "
+                             + "; ".join(f"{key} = {item.nome}" for key, item in CATALOG.items()).replace("%", "%%")
+                             + f"; {NO_INDICATOR} dispensa" + ("" if command is add else ". --unset indicador volta à regra"))
         command.add_argument("--pessoal", choices=["sim", "nao"], help="Sem a opção, vem calculado; --unset pessoal volta ao cálculo")
     add.add_argument("--body", default="")
     annotations = sub.add_parser("anotacao", help="Cria, edita ou exclui uma anotação numerada")
@@ -290,6 +359,16 @@ def build_parser():
     download.add_argument("id")
     download.add_argument("anexo")
     download.add_argument("--output", required=True)
+    paper = sub.add_parser("documento", help="Páginas do Docs ligadas ao card, e a passagem dos anexos para o Docs")
+    paper.add_argument("acao", choices=["ver", "ligar", "desligar", "transferir", "retirar"])
+    paper.add_argument("alvo", nargs="*", help="ver: card ou página; ligar e desligar: card e pagina.md[#secao]; "
+                                               "transferir e retirar: cards, ou nenhum para todos")
+    paper.add_argument("--assunto", help="transferir: pasta do Docs, quando o assunto do card não diz qual é")
+    paper.add_argument("--confidenciais", action="store_true", help="transferir: inclui os confidenciais, com o ok da pessoa")
+    paper.add_argument("--conferi", action="append", default=[], metavar="CHAVE",
+                       help="Anexo que a pessoa abriu e liberou, repetível")
+    paper.add_argument("--apply", action="store_true", help="Executa a lista que a pessoa aprovou")
+    paper.add_argument("--approval-hash")
     subject = sub.add_parser("assunto", help="Lista de assuntos dos cards e o documento principal de cada um")
     subject.add_argument("acao", choices=["list", "ler", "gravar", "definir", "excluir"])
     subject.add_argument("nome", nargs="?", help="Nome do assunto, ou uma palavra dele")
@@ -314,9 +393,10 @@ def build_parser():
     for command in (ask, edit):
         command.add_argument("--destinatario", help="Você (padrão) ou nome de quem deve responder")
         command.add_argument("--enviada-em", help="Data em que a pessoa enviou a pergunta")
-    answer = sub.add_parser("answer")
-    answer.add_argument("id")
-    answer.add_argument("resposta")
+    answer = sub.add_parser("answer", help="Responde uma pergunta, ou marca como respondida a decisão que a pessoa respondeu em outra conversa; sem nada, lista as decisões abertas")
+    answer.add_argument("id", nargs="?", help="Card da pergunta ou chave da decisão")
+    answer.add_argument("resposta", nargs="?")
+    answer.add_argument("--desfazer", action="store_true", help="Traz de volta a decisão marcada")
     answer.add_argument("--revision", help="Revisão lida; recusa se a pergunta mudou")
     answer.add_argument("--proximo-passo", help="Atualiza a próxima ação confirmada da tarefa vinculada")
     log = sub.add_parser("log", help="Lança horas manuais")
@@ -342,7 +422,8 @@ def build_parser():
     analyze.add_argument("--id", action="append", required=True)
     analyze.add_argument("--resultado", required=True)
     capture = sub.add_parser("capture", help="Cria ou atualiza em lote as tarefas levantadas de uma conversa",
-                             formatter_class=argparse.RawDescriptionHelpFormatter, epilog=description_help())
+                             formatter_class=argparse.RawDescriptionHelpFormatter,
+                             epilog=description_help() + "\n\n" + SESSION_RULE)
     capture.add_argument("--input", required=True, help="JSON com itens, perguntas, ativa e horas")
     capture.add_argument("--apply", action="store_true", help="Grava; na política manual exige --approval-hash")
     capture.add_argument("--approval-hash", help="Hash da prévia apresentada")
@@ -413,7 +494,7 @@ def build_parser():
     return parser
 
 
-FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
+FIELDS = ("coluna", "prazo", "projeto", "demanda", "sobre", "ordem", "nivel", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "indicador", "ficha", "aguardando", "descricao", "relatorio_conclusao", "prioridade", "size", "contexto_epico_decisao")
 
 
 def fields(args, existing=None):
@@ -463,14 +544,21 @@ def subject_command(args, store, cfg, tasks):
 
 def resume_agent(data, store, cfg):
     """Agente dono de frente retoma pelo plano; os outros, pela frente e pelas rodadas."""
-    from tasks_runtime import agents, fronts
+    from tasks_runtime import agents
+    ref = agents.reference(data)
+    try:
+        from tasks_runtime import front_queue, fronts
+    except ImportError:  # plugins separados: sem a parte de Agentes não há plano de frente
+        return agents.resume(store, ref)
     front = fronts.of_agent(store, data)
-    return fronts.resume(store, front["nome"], cfg.get("machine")) if front else agents.resume(store, agents.reference(data))
+    return front_queue.view(store, front["nome"], cfg.get("machine"), ref) if front else agents.resume(store, ref)
 
 
 def assume_agent(number, origin, store, cfg, tasks):
     """Liga a conversa que chamou ao agente `$n`; o card atual do plano, ou a frente dele, vira a tarefa ativa."""
     from tasks_runtime import agents
+    if origin.get("sub"):
+        raise ValueError("Subagente não troca o agente do chat; rode pelo chat principal")
     with store.lock():
         data, warning = agents.bind(store, number, origin["provedor"], cfg.get("machine"), origin["conversa"])
         resumed = resume_agent(data, store, cfg)
@@ -479,9 +567,14 @@ def assume_agent(number, origin, store, cfg, tasks):
             state = json.loads(session.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             state = {}
-        state["agente_id"] = data["numero"]
+        state.update(agente_id=data["numero"], agente_ref=agents.reference(data))
         active = (resumed.get("atual") or {}).get("id") or data.get("frente")
-        if active and store.exists(active) and not state.get("ativa"):
+        if resumed.get("papel") == "coordenador":
+            active = None  # o card atual é do desenvolvedor; as rodadas daqui não são dele
+        elif resumed.get("papel"):
+            active = (resumed["atual"] or {}).get("id")  # sem fila, não volta a uma task antiga
+        # O desenvolvedor troca de task a cada `continuar`; manter a anterior poria as rodadas no card errado.
+        if active and store.exists(active) and (resumed.get("papel") or not state.get("ativa")):
             state["ativa"] = active
         session.parent.mkdir(parents=True, exist_ok=True)
         session.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
@@ -497,8 +590,6 @@ def agent_command(args, store, cfg, tasks):
     from tasks_runtime import agents
     if args.acao == "lista":
         return agents.listing(store, args.todos)
-    if args.acao == "achados" and not args.numero:
-        return dict(pendentes=agents.pending_findings(store))
     origin = agents.caller(store)
     current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
     number = args.numero or (agents.reference(current) if current else origin.get("agente_id"))
@@ -518,8 +609,6 @@ def agent_command(args, store, cfg, tasks):
         raise ValueError("Informe o $n do agente")
     if args.acao == "mostrar":
         return agents.get(store, number)
-    if args.acao == "achados":
-        return dict(pendentes=agents.pending_findings(store, number))
     if args.acao == "retomar":
         tasks._event("retomar", alvo=agents.get(store, number)["numero"])
         return resume_agent(agents.get(store, number), store, cfg)
@@ -529,17 +618,6 @@ def agent_command(args, store, cfg, tasks):
             raise ValueError("Informe --tarefa com a nova frente")
         store.get(task)
         result = agents.update(store, number, front=task)
-    elif args.acao == "achado":
-        if not args.texto:
-            raise ValueError("Informe --texto com o achado")
-        target = args.destino if not args.destino or args.destino.casefold() == "nova" else store.resolve(args.destino)
-        author = origin.get("agente_id") or (current or {}).get("numero")
-        result = agents.update(store, number, finding=args.texto, task=task, impact=args.impacto, target=target,
-                               author=author if author and author != agents.get(store, number)["numero"] else None)
-    elif args.acao == "triar":
-        if not args.achado or not args.resultado:
-            raise ValueError("Informe --achado e --resultado")
-        result = agents.triage(store, number, args.achado, args.resultado, args.motivo, task)
     else:
         result = agents.update(store, number, conclude=True)
     tasks._event("agente_" + args.acao, alvo=result["numero"])
@@ -548,13 +626,20 @@ def agent_command(args, store, cfg, tasks):
 
 def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
-    from tasks_runtime import agents, fronts
-    allowed = dict(incluir=("posicao",), definir=("agente", "assunto", "documento", "plano"))
-    extra = [key for key in ("posicao", "agente", "assunto", "documento", "plano")
+    from tasks_runtime import agents, front_queue, fronts
+    texts = ("titulo", "descricao", "documento")
+    allowed = dict(incluir=("posicao", "numero", "mover"), retirar=("numero",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor"),
+                   **{"plano-criar": texts, "plano-mudar": texts + ("numero", "situacao"), "plano-descartar": ("numero",)},
+                   continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"),
+                   escrever=("assunto", "conversa", "desde", "ate"))
+    extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "repo_dir", "mensagem", "assunto", "documento", "plano",
+                             "cor", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
-        raise ValueError("--%s não vale em frente %s" % (extra[0], args.acao))
-    if bool(args.card) != (args.acao in ("incluir", "retirar")):
+        raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
+    if args.continuo and args.acao != "rodar":
+        raise ValueError("--continuo vale só em frente rodar")
+    if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver")):
         raise ValueError("Informe a frente e o card" if not args.card else "frente %s não recebe card" % args.acao)
     if args.acao == "list":
         return dict(frentes=fronts.listing(store))
@@ -565,38 +650,157 @@ def front_command(args, store, cfg, tasks):
                 plan = json.loads(Path(args.plano).expanduser().read_text(encoding="utf-8-sig"))
             except (OSError, ValueError) as error:
                 raise ValueError("Não foi possível ler o plano: %s" % error) from None
-        result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan)
+        result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan,
+                               developer=args.desenvolvedor, machine=cfg.get("machine"), color=args.cor)
+        if plan and "cards" in plan:
+            result = dict(result, **front_queue.release(tasks, result["nome"]))
     elif not args.nome:
         raise ValueError("Informe o nome da frente")
+    elif args.acao.startswith("plano"):
+        if args.acao != "planos" and args.acao != "plano-criar" and args.numero is None:
+            raise ValueError("Informe --numero do plano")
+        if args.acao == "planos":
+            return dict(planos=fronts.plans(store, args.nome))
+        if args.documento and len(args.documento) > 1:
+            raise ValueError("O plano tem um documento só")
+        document = args.documento[0] if args.documento else None
+        if args.acao == "plano-criar":
+            result = fronts.create_plan(store, args.nome, args.titulo, args.descricao, document)
+        elif args.acao == "plano-mudar":
+            result = fronts.change_plan(store, args.nome, args.numero, args.titulo, args.descricao, document, args.situacao)
+        else:
+            result = fronts.discard_plan(store, args.nome, args.numero)
     elif args.acao == "mostrar":
-        return fronts.resume(store, args.nome, cfg.get("machine"))
+        return front_queue.view(store, args.nome, cfg.get("machine"))
+    elif args.acao == "fila":
+        return front_queue.queue(store, args.nome)
+    elif args.acao == "caixa":
+        return front_queue.inbox(store, args.nome)
     elif args.acao == "sem-plano":
         return dict(cards=fronts.without_plan(store, args.nome))
     elif args.acao == "continuar":
         front = fronts.find(store, args.nome)
         if not front["agente"]:
             raise ValueError("A frente %s não tem agente; informe com task frente definir --agente" % front["nome"])
+        if args.papel and not front["desenvolvedor"]:
+            raise ValueError("A frente %s tem um agente só; ligue o outro com task frente definir --desenvolvedor" % front["nome"])
+        owner = front["agente"]
+        if front["desenvolvedor"] and (args.papel == "desenvolvedor" or not args.papel and agents.is_ref(args.nome)
+                                       and agents.reference(agents.get(store, args.nome)) == front["desenvolvedor"]):
+            owner = front["desenvolvedor"]
         origin = agents.caller(store)
         if origin.get("conversa"):
-            return assume_agent(front["agente"], origin, store, cfg, tasks)["retomar"]
-        result = fronts.resume(store, args.nome, cfg.get("machine"))
-        result["avisos"].append("Conversa não identificada: rode task agente vincular '%s' para assumir o número." % front["agente"])
+            return assume_agent(owner, origin, store, cfg, tasks)["retomar"]
+        result = front_queue.view(store, front["nome"], cfg.get("machine"), owner)
+        result["avisos"].append("Conversa não identificada: rode task agente vincular '%s' para assumir o número." % owner)
         return result
+    elif args.acao == "rodar":
+        return run_front(args, store, cfg, tasks)
+    elif args.acao == "escrever":
+        from tasks_runtime import front_plan
+        result = front_plan.write(store, args.nome, task_init.read_config(args.config).get("plano"), conversation=args.conversa,
+                                  since=args.desde, until=args.ate, subject=args.assunto)
     elif args.acao == "incluir":
-        result = fronts.include(store, args.nome, args.card, args.posicao)
+        if args.numero not in (None, 1):
+            if args.posicao:
+                raise ValueError("--posicao vale só no plano 1")
+            result = fronts.link(store, args.nome, args.numero, args.card, bool(args.mover))
+        else:
+            result = fronts.include(store, args.nome, args.card, args.posicao, bool(args.mover))
     elif args.acao == "retirar":
-        result = fronts.withdraw(tasks, args.nome, args.card)
+        result = (fronts.withdraw(tasks, args.nome, args.card) if args.numero in (None, 1)
+                  else fronts.unlink(store, args.nome, args.numero, args.card))
+    elif args.acao in ("pausar", "retomar"):
+        result = fronts.pause(store, args.nome, args.acao == "pausar")
+    elif args.acao == "devolver":
+        result = front_queue.give_back(tasks, args.nome, args.card, args.estado, args.texto, folder=args.repo_dir or ".",
+                                       message=args.mensagem, origin=agents.caller(store))
+    elif args.acao == "restaurar":
+        result = fronts.restore(store, args.nome, args.copia, args.substituir)
     else:
         result = fronts.delete(store, args.nome)
     tasks._event("frente_" + args.acao, alvo=result.get("nome") or result.get("excluida"))
     return result
 
 
+def run_front(args, store, cfg, tasks):
+    """O desenvolvedor sozinho: o programa decide sem modelo e liga cada sessão nova ao `$n` da frente."""
+    from tasks_runtime import front_runner, fronts, sync_worker
+    config = Path(args.config).expanduser().resolve()
+    owner = fronts.find(store, args.nome)["desenvolvedor"]
+
+    def assume(conversation):
+        session = hashlib.sha256(conversation.encode()).hexdigest()  # o nome que o hook dá à sessão
+        assume_agent(owner, dict(provedor="claude", conversa=conversation, sessao=session), store, cfg, tasks)
+
+    return front_runner.run(tasks, args.nome, continuous=args.continuo, assume=assume,
+                            command='"%s" "%s" --config "%s"' % tuple(
+                                Path(path).as_posix() for path in (sys.executable, Path(__file__).resolve(), config)),
+                            changed=lambda: sync_worker.schedule(machine_config(args.config), args.config))
+
+
+def docs_folder(args):
+    from tasks_runtime import front_plan
+    return front_plan.docs_root(task_init.read_config(args.config).get("plano") or {})
+
+
+def paper_command(args, store, tasks):
+    """Ligação entre card e página do Docs, e a passagem dos anexos (#973)."""
+    from tasks_runtime import doc_links, doc_transfer
+    root, moving = docs_folder(args), args.acao in ("transferir", "retirar")
+    if not moving and (args.apply or args.approval_hash or args.conferi or args.assunto or args.confidenciais):
+        raise ValueError("documento %s só recebe o card e a página" % args.acao)
+    if args.acao == "retirar" and (args.assunto or args.confidenciais):
+        raise ValueError("--assunto e --confidenciais são de documento transferir")
+    if args.acao == "transferir":
+        return doc_transfer.copy(tasks, root, args.alvo, subject=args.assunto, confidential=args.confidenciais,
+                                 seen=args.conferi, apply=args.apply, approval_hash=args.approval_hash)
+    if args.acao == "retirar":
+        return doc_transfer.withdraw(tasks, root, args.alvo, seen=args.conferi, apply=args.apply,
+                                     approval_hash=args.approval_hash)
+    if len(args.alvo) != (1 if args.acao == "ver" else 2):
+        raise ValueError("Informe o card ou a página" if args.acao == "ver" else "Informe o card e a página")
+    if args.acao == "ver":
+        if args.alvo[0].startswith("@") or re.fullmatch(r"[a-z0-9-]+", args.alvo[0]):
+            data = store.get(args.alvo[0])["data"]
+            return dict(card=data["id"], documentos=doc_links.of_card(data, root))
+        return doc_links.of_page(store, root, args.alvo[0])
+    return (doc_links.connect if args.acao == "ligar" else doc_links.disconnect)(tasks, root, *args.alvo)
+
+
+def delivery_command(args, store, tasks):
+    from tasks_runtime import agents, delivery
+    allowed = dict(definir=("teste", "arquivo", "branch"), fechar=("mensagem",), conferir=())[args.acao]
+    if extra := [key for key in ("teste", "arquivo", "branch", "mensagem") if getattr(args, key) and key not in allowed]:
+        raise ValueError("--%s não vale em entrega %s" % (extra[0], args.acao))
+    if args.acao == "definir":
+        return delivery.define(tasks, args.id, test=args.teste, paths=args.arquivo, branch=args.branch)
+    if args.acao == "fechar":
+        return delivery.close(tasks, args.id, args.repo_dir, message=args.mensagem, origin=agents.caller(store))
+    return delivery.check(store, args.id, args.repo_dir)
+
+
+def confirm_number(store, tasks, number):
+    """Número sem arroba que também é a issue de outro card aberto não muda nada; `@n` é sempre o card."""
+    found = [task["data"] for task in store.list()]
+    roles = tasks.roles()
+    cards = [data for data in found if str(data.get("numero")) == number]
+    if len(cards) != 1 or roles.get(cards[0].get("coluna")) not in ("entrada", "pronto"):
+        return
+    others = [data for data in found if data["id"] != cards[0]["id"] and roles.get(data.get("coluna")) not in ("concluido", "arquivado")
+              and any(str(ref).rpartition("#")[2] == number for ref in data.get("issue") or [])]
+    if others:
+        raise ValueError("%s é o card @%s «%s» (id %s) e também a issue #%s do card @%s «%s» (id %s). "
+                         "Nada mudou; repita com start @%s (o card) ou start <id>"
+                         % (number, number, cards[0]["titulo"], cards[0]["id"], number, others[0].get("numero"),
+                            others[0]["titulo"], others[0]["id"], number))
+
+
 def run(args):
     if args.command == "model":
         return dict(issue=description_model(), pacote=description_model(package=True))
     if args.command == "init-plan":
-        result = task_init.init_plan(args.config, args.repository, args.root, args.machine, args.confidential, args.terms)
+        result = task_init.init_plan(args.config, args.repository, args.root, args.machine, args.confidential, args.terms, args.local)
         task_init.write_config(args.output, result)
         return dict(result, output=str(Path(args.output).expanduser().resolve()))
     if args.command == "init-apply":
@@ -621,21 +825,34 @@ def run(args):
     if args.command == "sync-background":
         from tasks_runtime.sync_worker import work
         if cfg.get("repository") and cfg.get("sync_automatico") is not False:
-            work(store, cfg["repository"], cfg.get("confidential"))
+            from tasks_runtime import metrics
+            work(store, cfg["repository"], cfg.get("confidential"),
+                 lambda: metrics.refresh(store.root, cfg.get("machine"), metrics.stats_path(args.config),
+                                         memory_root=cfg.get("memory_root"), lock=store.lock))
         return {}
     tasks = Tasks(store, cfg)
-    if args.command == "retomar" and str(args.id).startswith("$"):
+    from tasks_runtime import agents
+    if args.command == "retomar" and agents.is_ref(args.id):
         args.command, args.acao, args.numero, args.tarefa, args.texto, args.todos = "agente", "retomar", args.id, None, None, False
     if args.command == "agente":
         return agent_command(args, store, cfg, tasks)
     if args.command == "frente":
         return front_command(args, store, cfg, tasks)
+    if args.command == "start" and args.id and args.id.isdigit():
+        confirm_number(store, tasks, args.id)
     for key in ("id", "sobre", "pai"):  # `@n` vira o id da tarefa antes de qualquer serviço
         if isinstance(getattr(args, key, None), str):
             setattr(args, key, store.resolve(getattr(args, key)))
     for key in ("depende_de", "remover_dependencia"):
         if hasattr(args, key):
             setattr(args, key, [store.resolve(ref) for ref in getattr(args, key)])
+    if args.command == "subetapa":
+        from tasks_runtime import agents, substeps
+        return substeps.change(tasks, args.id, args.acao, titles=args.titulo or (), number=args.numero, state=args.estado,
+                               test=args.teste, paths=args.arquivo, message=args.mensagem, folder=args.repo_dir,
+                               origin=agents.caller(store))
+    if args.command == "entrega":
+        return delivery_command(args, store, tasks)
     if args.command == "numerar":
         return dict(numeradas=store.number_all(args.corrigir, cfg))
     state = store.root / "local" / "ativa.json"
@@ -645,9 +862,20 @@ def run(args):
         from tasks_runtime import memory_links
         if args.acao == "tarefas":
             return memory_links.origins(store).get(args.id, [])
-        return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision)
+        return memory_links.update(store, cfg.get("memory_root"), args.id, args.memoria, args.acao, args.revision,
+                                   origem="agente")
     if args.command == "show":
-        return tasks.show(args.id)
+        result = tasks.show(args.id)
+        if result["data"].get("documentos"):
+            from tasks_runtime import doc_links
+            try:
+                result["documentos"] = doc_links.of_card(result["data"], docs_folder(args))
+            except ValueError:  # máquina sem o Docs: fica só o endereço, em `data`
+                pass
+        if args.campos is not None:
+            from tasks_runtime.commands import pick_fields
+            return pick_fields(result, args.campos)
+        return result
     if args.command == "conversas":
         from tasks_runtime import rounds
         if args.issue:
@@ -692,9 +920,25 @@ def run(args):
         return dict(maquina=machine, lembretes=sorted(items, key=lambda item: item["criado"]),
                     nesta_maquina=[item["id"] for item in reminders.for_machine(store.root, machine)],
                     nao_entregues=[item["id"] for item in items if not item["exibido"] and not item["concluido"]])
+    if args.command == "rotina":
+        from tasks_runtime import routines
+        from tasks_runtime.commands import parse_date
+        machine = cfg.get("machine")
+        if args.acao == "definir":
+            return routines.define(store, machine, args.nome, args.quando, args.quem, args.onde, args.situacao, args.nota,
+                                   parse_date(args.inicio) if args.inicio else args.inicio, args.marcada)
+        if args.acao == "registrar":
+            return routines.register(store, machine, args.nome, args.resultado, args.pendente, args.data, args.falhou,
+                                     args.tarefas, args.decisao, args.documento, args.confidencial, cfg,
+                                     json.loads(Path(args.itens).read_text(encoding="utf-8")) if args.itens else None, args.rodada)
+        if args.acao == "decidir":
+            return routines.decide(store, machine, args.nome, args.resposta, args.nota)
+        if args.acao == "itens":
+            return dict(itens=routines.items(store, args.nome))
+        return routines.listing(store, cfg)
     if args.command == "plano":
         from tasks_runtime import plan
-        from tasks_runtime.commands import parse_date, today
+        from tasks_runtime.commands import parse_date
         machine = cfg.get("machine")
         if args.acao == "uso":
             return plan.record_usage(store, machine, args.conta, args.usado, args.renova, args.usado_5h, args.renova_5h)
@@ -703,15 +947,8 @@ def run(args):
             return change(store, machine, args.conta)
         if args.acao == "limites":
             return plan.set_limits(store, machine, args.conta, args.desenvolver, args.maximo)
-        day = parse_date(args.data) if args.data else today().isoformat()
-        if args.acao == "dia":
-            return plan.edit_day(store, machine, day, args.fazer, args.tirar, args.limpar)
-        if args.acao != "mostrar":
-            state = {"feito": "feito", "nao-feito": "nao_feito", "reabrir": "pendente"}[args.acao]
-            return plan.close_item(store, machine, day, args.numero, state, args.motivo,
-                                   parse_date(args.para) if args.para else None)
         from tasks_runtime.server import Board
-        return Board(store, cfg).plan(day)
+        return Board(store, cfg).plan(parse_date(args.data) if args.data else None)
     if args.command == "uso":
         from tasks_runtime import accounts
         machine = cfg.get("machine")
@@ -719,6 +956,8 @@ def run(args):
             return accounts.name_account(store, machine, args.conta, args.identidade, args.reserva)
         if args.acao == "leitura":
             return accounts.record_reading(store, machine, args.conta, args.usado, args.renova, args.usado_5h, args.renova_5h)
+        if args.acao == "atualizar":
+            return accounts.update(store, machine)
         if args.acao == "calibrar":
             return accounts.calibrate_history(store, machine)
         return accounts.errors(store, machine, args.dias) if args.acao == "erro" else accounts.overview(store, machine)
@@ -729,11 +968,15 @@ def run(args):
         card = {key: data.get(key) for key in ("id", "numero", "titulo", "coluna", "proximo_passo", "aguardando", "issue")}
         return dict(tarefa=card, **rounds.resume(store, args.id, args.rodadas, args.mensagens))
     if args.command == "search":
-        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai, args.assunto)
+        return tasks.search(args.query, args.tipo, args.coluna, args.projeto, args.limit, args.nivel, args.pai, args.assunto,
+                            args.tipo_trabalho)
     if args.command == "recent":
         return tasks.recent(args.limit)
     if args.command == "fila":
-        return tasks.queue(args.limit, args.recorte)
+        from tasks_runtime import choice
+        result = tasks.queue(args.limit, args.recorte)
+        choice.offer(store, [item["id"] for item in result["tarefas"]])
+        return result
     if args.command == "review":
         from tasks_runtime import events
         from tasks_runtime.commands import group_questions
@@ -872,6 +1115,8 @@ def run(args):
         except FileExistsError as error:
             raise ValueError("O caminho de saída já existe") from error
         return dict(arquivo=str(path.resolve()), nome=item["nome"])
+    if args.command == "documento":
+        return paper_command(args, store, tasks)
     if args.command == "assunto":
         return subject_command(args, store, cfg, tasks)
     if args.command == "forget":
@@ -889,6 +1134,18 @@ def run(args):
         options = {"recipient": args.destinatario} if args.destinatario is not None else {}
         return tasks.ask(args.pergunta, args.sobre, sent=args.enviada_em, **options)
     if args.command == "answer":
+        if not args.id or re.fullmatch(r"[0-9a-f]{16}", args.id):
+            from tasks_runtime import agents, decisions
+            if not args.id:
+                return dict(decisoes=[{key: item.get(key) for key in ("chave", "resumo", "nome", "numero", "marca")}
+                                      for item in decisions.overview(store, cfg, entregas=False)["decisoes"]
+                                      if item["origem"] in ("chat", "card")])
+            origin = agents.caller(store) or {}
+            current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
+            who = agents.reference(current) if current else origin.get("conversa") or "linha de comando"
+            return decisions.handle(store, dict(chave=args.id, marca=None if args.desfazer else "resolvida"), by=who)
+        if args.resposta is None:
+            raise ValueError("Informe a resposta da pergunta")
         return tasks.answer(args.id, args.resposta, next_step=args.proximo_passo, expected_revision=args.revision)
     if args.command == "log":
         return tasks.log(args.id, args.horas, args.observacao or args.obs, args.data, inicio=args.inicio, fim=args.fim)
@@ -901,7 +1158,7 @@ def run(args):
     if args.command == "sheet":
         from tasks_runtime import sheet
         from tasks_runtime.commands import parse_date, today
-        day = parse_date(args.data) if args.data else today().isoformat()
+        day = parse_date(args.data, past=True) if args.data else today().isoformat()
         build = sheet.week_sheet if args.semana else sheet.day_sheet
         return build(store, day, tasks.complement)
     if args.command == "events":
@@ -969,7 +1226,7 @@ def run(args):
         from tasks_runtime import sheet
         from tasks_runtime.commands import parse_date
         starts = {s.strip() for s in args.janelas.split(",") if s.strip()} if args.janelas else None
-        return sheet.move_windows(store, cfg.get("machine"), parse_date(args.data),
+        return sheet.move_windows(store, cfg.get("machine"), parse_date(args.data, past=True),
                                   store.resolve(args.de), store.resolve(args.para), starts)
     if args.command == "dividir-issues":
         return tasks.split_issues(args.apply)
@@ -978,7 +1235,7 @@ def run(args):
         return estimate.compare(store)
     if args.command == "capture":
         from tasks_runtime.batch import Capture
-        batch = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        batch = json.loads(Path(args.input).read_text(encoding="utf-8-sig"))
         capture = Capture(store, cfg)
         if not args.apply:
             return dict(capture.plan(batch), politica=cfg.get("policy", "automatic"))
@@ -997,31 +1254,51 @@ def run(args):
     raise ValueError("Comando desconhecido: " + args.command)
 
 
+def parse(argv=None):
+    """Sobra no comando devolve o uso daquele comando e a forma certa do que sobrou."""
+    parser = build_parser()
+    args, extra = parser.parse_known_args(argv)
+    if extra:
+        commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+        command = commands.choices[args.command]
+        hint = ""
+        if args.command == "add" and not extra[0].startswith("-"):
+            hint = '. O título vai em --titulo: add --tipo %s --titulo "%s"' % (args.tipo, extra[0])
+        command.error("argumento não reconhecido: %s%s" % (" ".join(extra), hint))
+    return args
+
+
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    args = parse(argv)
     try:
         result = run(args)
     except (ValueError, KeyError) as exc:
         payload = dict(error=str(exc).strip("'\""))
         if args.command == "sync":
             payload["codigo"] = getattr(exc, "code", "indisponivel")
+            if files := getattr(exc, "files", None):
+                payload["arquivos"] = files
         print(json.dumps(payload, ensure_ascii=False))
         return 1
     writes = {"add", "edit", "forget", "start", "ask", "answer", "log", "anotacao",
-              "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar"}
-    previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral"}
+              "anexar", "editar-anexo", "analyze", "horas", "issue", "numerar", "retomar", "subetapa"}
+    previews = {"capture", "retroativo", "clean", "dividir-issues", "documento-geral", "documento"}
     rules_write = args.command == "calibrar" and args.acao in {"definir", "delegar", "desativar", "reverter"}
     links_write = (args.command == "memorias" and args.acao != "tarefas") or (args.command == "revisao" and args.acao == "gravar")
+    links_write = links_write or (args.command == "entrega" and args.acao != "conferir")
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
+    links_write = links_write or (args.command == "rotina" and args.acao not in ("lista", "itens"))
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
     links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
-    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano"})
-    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "achado", "triar", "concluir", "retomar"})
+    links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
+    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos"})
+    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar"})
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    short = args.command == "show" and args.campos is not None
+    print(json.dumps(result, ensure_ascii=False, indent=None if short else 2))
     return 0
 
 

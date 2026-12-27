@@ -247,8 +247,21 @@ def conversations(args):
         iso.close()
 
 
+def whole_memory(text):
+    """A memória saiu até o aviso final, sem corte no meio; versão antiga do código entrega JSON."""
+    memory = re.search(r"^Memória(?: de [^\n]*)?:(.*)\nUse index", text, re.S | re.M)
+    if not memory:
+        return False
+    if memory.group(1).startswith(" {"):
+        try:
+            json.loads(memory.group(1))
+        except ValueError:
+            return False
+    return True
+
+
 def session_start(args):
-    """Início da conversa por pasta cadastrada: memória inteira (JSON válido), escopo e preferências entregues."""
+    """Início da conversa por pasta cadastrada: se a memória saiu inteira e o tamanho do texto."""
     config, _ = records()
     iso = Isolated(args.codigo)
     out = []
@@ -256,17 +269,9 @@ def session_start(args):
         for index, folder in enumerate(sorted(config.get("projects", {}))):
             output, rows = iso.call(dict(hook_event_name="SessionStart", session_id=f"inicio-{index}", cwd=folder, source="startup"))
             text = (output.get("hookSpecificOutput") or {}).get("additionalContext", "")
-            memory = re.search(r"Memória: (\{.*\})\nUse index", text, re.S)
-            valid = False
-            if memory:
-                try:
-                    json.loads(memory.group(1))
-                    valid = True
-                except ValueError:
-                    pass
-            out.append(dict(texto=len(text), memoria_json_valido=valid))
+            out.append(dict(texto=len(text), memoria_inteira=whole_memory(text)))
         return dict(medida="inicio", codigo=str(args.codigo), versao=version(args.codigo), pastas=len(out),
-                    json_valido=sum(o["memoria_json_valido"] for o in out), texto_maximo=max((o["texto"] for o in out), default=0))
+                    memoria_inteira=sum(o["memoria_inteira"] for o in out), texto_maximo=max((o["texto"] for o in out), default=0))
     finally:
         iso.close()
 

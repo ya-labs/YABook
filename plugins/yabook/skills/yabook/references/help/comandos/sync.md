@@ -34,7 +34,7 @@ $yabook do sync [local|remote]
 
 - `sync`: usa o checkout local do YABook, se válido; senão, o GitHub.
 - `sync local`: compara com o checkout local.
-- `sync remote`: compara com a branch principal de `YA-LABS/YABook`.
+- `sync remote`: compara com a versão publicada, no branch `plugins` de `YA-LABS/YABook`.
 - `do sync`: aplica a atualização a partir da mesma origem.
 
 ## Exemplos

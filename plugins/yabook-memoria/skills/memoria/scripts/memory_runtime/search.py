@@ -2,11 +2,7 @@
 import json
 import math
 import re
-import sqlite3
-import urllib.request
-from urllib.parse import urlparse
 from .core import digest, read_json, write_json
-from .sources import all_entries
 
 PIPELINE = "yabook-text-v1"
 # Palavras comuns não indicam assunto; sem elas, prompts genéricos não casam com tudo.
@@ -35,7 +31,7 @@ IDENTIFIER = re.compile(r"(?=[\w./-]*[A-Za-z])(?:[\w-]+[._/][\w./-]+|(?=[\w-]*\d
 
 def identifiers(text_value):
     """Nomes técnicos (fonte, tabela, serviço): com ponto, sublinhado ou barra, ou letras com
-    números (ex.: lnws_gvintegra.p, wgv024c1). Palavra comum sozinha não conta."""
+    números (ex.: meta_integrado.p, abc123d4). Palavra comum sozinha não conta."""
     return [m.group(0).strip("./-") for m in IDENTIFIER.finditer(text_value) if len(m.group(0)) >= 4]
 
 
@@ -63,6 +59,8 @@ def valid_vector(value):
 
 
 def embed(texts, model, endpoint):
+    import urllib.request  # rede e SQLite só carregam na busca: o hook usa daqui apenas o vocabulário
+    from urllib.parse import urlparse
     parsed = urlparse(endpoint)
     if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "::1") or parsed.username or parsed.password:
         raise ValueError("Esta versão usa embeddings locais Ollama, sem enviar conhecimento a serviços externos")
@@ -85,6 +83,8 @@ def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=N
            authority=0.0, usage=None):
     if not 1 <= limit <= 50 or budget < 256 or budget > 100000:
         raise ValueError("Limite/orçamento inválido")
+    import sqlite3
+    from .sources import all_entries
     entries = all_entries(vault, includes, excludes)
     from .views import kind, references
     levels = {"index": {"groups"}, "knowledge": {"records", "entities"}, "experience": {"episodes"},
@@ -105,7 +105,7 @@ def search(vault, query, includes=(), excludes=(), limit=8, budget=6000, model=N
         # Um termo solto (ex.: "app") não torna o registro relevante: exige dois termos casados.
         wanted = {fold(t) for t in terms}
         needed = min(2, len(wanted))
-        # Nome técnico exato vale por si: "explique wgv024c1" não pode perder o registro do wgv024c1.
+        # Nome técnico exato vale por si: "explique abc123d4" não pode perder o registro do abc123d4.
         names = [fold(n) for n in identifiers(query)]
         def relevant(identifier):
             body = fold(text(by_id[identifier]))
@@ -211,6 +211,7 @@ def export_vectors(vault, destination):
 def import_vectors(vault, package):
     if package.get("schema_version") != 1 or package.get("pipeline") != PIPELINE:
         raise ValueError("Pacote vetorial incompatível")
+    from .sources import all_entries
     entries = all_entries(vault); valid = {}
     for key, value in package["vectors"].items():
         match = next((e for e in entries if uid(e) == value.get("id")), None)

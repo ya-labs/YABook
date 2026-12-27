@@ -64,6 +64,7 @@ function snapshotTask(id) {
 const ICONS = {
   conversa: '<path d="M2 3h12v8H7l-3 2.5V11H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   lista: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  fila: '<path d="M2 3.5h7M2 8h4.5M2 12.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="m9.5 7 4.5 3-4.5 3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   bandeira: '<path d="M3.5 14.5v-13M3.5 2.5h8.2l-1.8 3 1.8 3H3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>',
   sino: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   busca: '<circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
@@ -495,7 +496,7 @@ function card(task, options = {}) {
     // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
     h("header", { class: "card-rodape card-topo" },
       h("span", { class: "card-identificadores" },
-        h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand))),
+        h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand)), inheritedRepository(task, tasks)),
       h("span", { class: "card-sinais" },
         task.pessoal ? signal("usuario", "Pessoal") : null,
         task.confidencial ? signal("cadeado", task.confidencial === "disponivel" ? "Referência confidencial disponível nesta máquina" : "Base confidencial ausente nesta máquina") : null,
@@ -551,7 +552,25 @@ function cardSubject(task, tasks) {
   return null;
 }
 
-// Rótulo do assunto; o clique abre a lista para trocar. Sem assuntos cadastrados, nada aparece.
+// Outros assuntos em que o próprio card mexe, como em tree.py: sem herança e sem repetir o principal.
+function secondarySubjects(task, tasks) {
+  if (!task.assuntos_secundarios?.length) return [];
+  const main = cardSubject(task, tasks)?.id;
+  return task.assuntos_secundarios.filter((id) => id !== main)
+    .map((id) => (app.estado?.assuntos || []).find((item) => item.id === id)).filter(Boolean);
+}
+
+// Rótulo que filtra o quadro pelo próprio valor; com o filtro ativo, o clique limpa.
+function boardFilterBadge(className, title, name, value, content) {
+  const active = pref("quadro." + name, "") === value;
+  const button = boardCardAction(className, `${title} · ${active ? "Remover filtro" : "Filtrar"}`,
+    () => applyBoardFilter(name, active ? "" : value), content);
+  button.setAttribute("aria-pressed", String(active));
+  return button;
+}
+
+// Rótulo do assunto: no quadro, o clique filtra; no modo Editar, abre a lista para trocar; no painel, só mostra.
+// Sem assuntos cadastrados, nada aparece.
 function subjectBadge(task, tasks, className = "card-assunto") {
   if (!app.estado?.assuntos?.length || task.tipo === "pergunta") return null;
   const current = cardSubject(task, tasks), owner = current?.dono;
@@ -559,49 +578,67 @@ function subjectBadge(task, tasks, className = "card-assunto") {
     + (owner.id === task.id ? "" : `, herdado de ${[owner.numero ? `@${owner.numero}` : "", owner.titulo].filter(Boolean).join(" ")}`);
   const content = [icon("etiqueta"), h("span", { class: "card-pai-numero" }, current?.nome || "Sem assunto")];
   const cls = className + (current ? "" : " sem-assunto");
-  // No painel em edição, a troca é pelo campo do formulário.
-  if (SNAPSHOT || !TOKEN || (app.editando && className !== "card-assunto")) return h("span", { class: cls, role: "img", title, "aria-label": title }, content);
+  if (className !== "card-assunto") return h("span", { class: cls, role: "img", title, "aria-label": title }, content);
+  if (!app.editando) return boardFilterBadge(cls, title, "assunto", current?.id || "-", content);
   const button = boardCardAction(cls, `${title} · Trocar`, () => openSubjectMenu(button, task, tasks), content);
   button.setAttribute("aria-haspopup", "true");
   return button;
 }
 
+function secondaryBadges(task, tasks, className = "card-assunto") {
+  if (task.tipo === "pergunta") return [];
+  return secondarySubjects(task, tasks).map((item) => {
+    const title = `Também mexe em: ${item.nome}`, cls = className + " secundario";
+    const content = h("span", { class: "card-pai-numero" }, `+ ${item.nome}`);
+    return app.editando || className !== "card-assunto" ? h("span", { class: cls, role: "img", title, "aria-label": title }, content)
+      : boardFilterBadge(cls, title, "assunto", item.id, content);
+  });
+}
+
+const WORK_TYPES = [["ideia", "Ideia"], ["feature", "Feature"], ["correcao", "Correção"], ["estudo", "Estudo"]];
+const workTypeName = (value) => WORK_TYPES.find(([key]) => key === value)?.[1];
+
+function workTypeBadge(task, className = "card-trabalho") {
+  const name = workTypeName(task.tipo_trabalho);
+  if (!name) return null;
+  const title = `Tipo de trabalho: ${name}`;
+  return app.editando || className !== "card-trabalho" ? h("span", { class: className, role: "img", title, "aria-label": title }, name)
+    : boardFilterBadge(className, title, "tipoTrabalho", task.tipo_trabalho, name);
+}
+
+// Card sem issue que o filtro de repositório trouxe por um ancestral: mostra de onde vem.
+function inheritedRepository(task, tasks) {
+  const wanted = app.view === "quadro" && !task.issue?.length && pref("quadro.repositorio", "");
+  if (!wanted) return null;
+  const index = taskIndex(tasks), seen = new Set([task.id]);
+  for (let owner = index.get(task.pai); owner && !seen.has(owner.id); owner = index.get(owner.pai)) {
+    const ref = (owner.issue || []).find((item) => taskRepositories({ issue: [item] }).includes(wanted));
+    if (ref) {
+      const from = { epico: "pelo épico", historia: "pela história" }[owner.nivel] || "pelo pai";
+      const { repo, name } = issueRef({ issue: [ref] });
+      const title = `${name}, ${from} ${[owner.numero ? `@${owner.numero}` : "", owner.titulo].filter(Boolean).join(" ")}`;
+      return h("span", { class: "card-repositorio-herdado", title }, `${repo}, ${from}`);
+    }
+    seen.add(owner.id);
+  }
+  return null;
+}
+
 function openSubjectMenu(anchor, task, tasks) {
   const parent = taskIndex(tasks).get(task.pai), inherited = parent && cardSubject(parent, tasks);
-  const inPanel = Boolean(anchor.closest("#painel"));
   const own = cardSubject(task, tasks)?.dono.id === task.id ? task.assunto : null;
   const option = (value, text) => h("button", { type: "button", class: "botao", "aria-pressed": String(value === own),
-    onclick: () => { menu.remove(); if (value !== own) setSubject(task.id, value, inPanel); } },
+    onclick: () => { menu.remove(); if (value !== own) setSubject(task.id, value); } },
     value === own ? icon("check") : null, text);
   const menu = openCardMenu(anchor, {}, "menu-assunto", app.estado.assuntos.map((item) => option(item.id, item.nome)),
     option(null, inherited ? `Seguir o pai: ${inherited.nome}` : "Sem assunto"));
 }
 
-// No modo Editar a troca entra no rascunho; fora dele, grava na hora.
-async function setSubject(id, value, inPanel) {
+async function setSubject(id, value) {
   if (app.salvando) return;
-  if (app.editando) {
-    draftField(id, "assunto", value);
-    await render();
-  } else {
-    const task = app.estado.tarefas.find((item) => item.id === id);
-    app.salvando = true;
-    announce("Salvando o assunto…");
-    try {
-      const response = await fetch("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
-        body: JSON.stringify({ tarefas: [{ id, revision: task.revision, campos: { assunto: value } }] }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || response.statusText);
-      announce(value ? `Assunto: ${app.estado.assuntos.find((item) => item.id === value)?.nome}.` : "O card ficou sem assunto próprio.");
-    } catch (error) {
-      announce("O assunto não foi gravado: " + error.message);
-    } finally {
-      app.salvando = false;
-    }
-    await refresh();
-  }
-  if (inPanel) openTask(id);
-  else document.querySelector(`.card[data-id="${id}"] .card-assunto`)?.focus({ preventScroll: true });
+  draftField(id, "assunto", value);
+  await render();
+  document.querySelector(`.card[data-id="${id}"] .card-assunto`)?.focus({ preventScroll: true });
 }
 
 function codeBadge(kind, code, task, tasks) {
@@ -704,11 +741,14 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
   // Card encerrado sem assunto não ganha o rótulo: não há o que organizar nele.
   const subject = !CLOSED.includes(task.papel) || cardSubject(task, tasks) ? subjectBadge(task, tasks) : null;
   if (subject) selos.push(subject);
+  selos.push(...secondaryBadges(task, tasks));
+  const workType = workTypeBadge(task);
+  if (workType) selos.push(workType);
   selos.unshift(...planBadges(task));
   const completion = completionBadge(task);
   if (completion) selos.push(completion);
   for (const [amount, label, symbol] of [
-    [task.anexos_total, "anexo", "clipe"], [task.links_total, "link", "corrente"],
+    [task.documentos_total, "documento", "clipe"], [task.anexos_total, "anexo", "clipe"], [task.links_total, "link", "corrente"],
   ]) {
     if (amount > 0) {
       const title = `${amount} ${label}${amount === 1 ? "" : "s"}`;
@@ -782,12 +822,22 @@ function priorityTitle(value) {
   return `Prioridade ${value}` + ({ 1: ", mais urgente", 5: ", menos urgente" }[value] || "");
 }
 
-function priorityBadge(task) {
-  if (!task.prioridade) return null;
-  const title = priorityTitle(task.prioridade);
-  return h("span", { class: `card-prioridade prioridade-${task.prioridade}`, role: "img", title, "aria-label": title },
-    icon("bandeira"), `P${task.prioridade}`);
+// A do card prevalece; sem ela, a calculada pelo servidor (`tree.priority`): defeito ou herança do épico.
+const effectivePriority = (task) => task.prioridade || task.prioridade_regra?.valor || null;
+
+function priorityReason(task) {
+  return priorityTitle(effectivePriority(task)) + (task.prioridade ? "" : ` · pela regra: ${task.prioridade_regra.motivo}`);
 }
+
+function priorityBadge(task) {
+  const value = effectivePriority(task);
+  if (!value) return null;
+  const title = priorityReason(task);
+  return h("span", { class: `card-prioridade prioridade-${value}` + (task.prioridade ? "" : " pela-regra"), role: "img", title, "aria-label": title },
+    icon("bandeira"), `P${value}`);
+}
+
+const noPriorityLabel = (task, fallback) => task.prioridade_regra ? `P${task.prioridade_regra.valor} pela regra` : fallback;
 
 // Modo Editar: marca vários cards sem abrir a tarefa. O arraste do card pausa sobre o seletor.
 function prioritySelect(task) {
@@ -803,7 +853,7 @@ function prioritySelect(task) {
       // Na ordem por prioridade o card muda de lugar; o foco acompanha e a coluna não rola.
       document.querySelector(`.card[data-id="${task.id}"] .card-prioridade-editar`)?.focus({ preventScroll: true });
     } },
-    h("option", { value: "" }, "Prioridade"),
+    h("option", { value: "" }, noPriorityLabel(task, "Prioridade")),
     PRIORITIES.map((n) => h("option", { value: String(n), selected: task.prioridade === n }, `P${n}`)));
 }
 
@@ -959,7 +1009,7 @@ function stateLabel(task) {
 
 function sideSection(title, ...content) {
   const body = content.flat(Infinity).filter(Boolean);
-  const symbols = { "Campos": "campos", "Relacionamentos": "relacoes", "Anexos": "clipe", "Links": "corrente", "Anotações": "livro" };
+  const symbols = { "Campos": "campos", "Relacionamentos": "relacoes", "Documentos": "clipe", "Links": "corrente", "Anotações": "livro" };
   return h("section", { class: "lateral-secao" }, h("h4", {}, icon(symbols[title] || "mais"), title), body.length ? body : h("p", { class: "vazio" }, "Nenhum"));
 }
 
@@ -1119,16 +1169,23 @@ function previewContent(kind, buffer, url, name) {
   return h("pre", { class: "visualizador-texto", tabindex: "0" }, text);
 }
 
-// entries: [{ nome, tamanho, nota, load: () => Promise<Blob> }]; abre em `index`.
+// Rola até o título `position` do Markdown aberto: é a parte da página ligada ao card.
+function showHeading(body, position) {
+  const heading = body.querySelectorAll(".visualizador-markdown > :is(h3, h4, h5, h6)")[position];
+  heading?.classList.add("parte-ligada");
+  heading?.scrollIntoView({ block: "start" });
+}
+
+// entries: [{ nome, tamanho, nota, posicao, load: () => Promise<Blob> }]; abre em `index`.
 function openPreview(entries, index) {
   closePreview();
   const body = h("div", { class: "visualizador-corpo" });
   const title = h("h2", {}), info = h("span", { class: "visualizador-info" });
-  const prev = h("button", { type: "button", class: "botao pequeno", title: "Anterior (←)", "aria-label": "Anexo anterior" }, "‹");
-  const next = h("button", { type: "button", class: "botao pequeno", title: "Próximo (→)", "aria-label": "Próximo anexo" }, "›");
+  const prev = h("button", { type: "button", class: "botao pequeno", title: "Anterior (←)", "aria-label": "Arquivo anterior" }, "‹");
+  const next = h("button", { type: "button", class: "botao pequeno", title: "Próximo (→)", "aria-label": "Próximo arquivo" }, "›");
   const download = h("button", { type: "button", class: "botao pequeno" }, "Baixar");
   const close = h("button", { type: "button", class: "botao pequeno", "aria-label": "Fechar visualizador", title: "Fechar (Esc)" }, icon("fechar"));
-  const dialog = h("dialog", { class: "visualizador", "aria-label": "Visualizar anexo" },
+  const dialog = h("dialog", { class: "visualizador", "aria-label": "Visualizar arquivo" },
     h("header", { class: "visualizador-topo" }, h("div", { class: "visualizador-titulo" }, title, info),
       h("div", { class: "visualizador-acoes" }, entries.length > 1 ? [prev, next] : null, download, close)),
     body);
@@ -1152,8 +1209,9 @@ function openPreview(entries, index) {
       fill(body, kind ? previewContent(kind, kind === "pdf" || kind === "imagem" ? null : await blob.arrayBuffer(), state.url, entry.nome)
         : h("div", { class: "visualizador-vazio" }, h("p", {}, "Este formato não tem visualização no navegador."),
           h("button", { type: "button", class: "botao pequeno", onclick: () => saveBlob(blob, entry.nome) }, "Baixar arquivo")));
+      if (entry.posicao != null) showHeading(body, entry.posicao);
     } catch (error) {
-      if (generation === state.generation) fill(body, h("p", { class: "aviso erro" }, "Não foi possível abrir o anexo: " + error.message));
+      if (generation === state.generation) fill(body, h("p", { class: "aviso erro" }, "Não foi possível abrir o arquivo: " + error.message));
     }
   };
   prev.addEventListener("click", () => show(state.index - 1));
@@ -1161,7 +1219,7 @@ function openPreview(entries, index) {
   close.addEventListener("click", () => dialog.close());
   download.addEventListener("click", async () => {
     const entry = entries[state.index];
-    try { saveBlob(state.blob || await entry.load(), entry.nome); } catch (error) { announce("Falha ao baixar anexo: " + error.message); }
+    try { saveBlob(state.blob || await entry.load(), entry.nome); } catch (error) { announce("Falha ao baixar o arquivo: " + error.message); }
   });
   dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener("keydown", event => {
@@ -1216,7 +1274,7 @@ function taskLinks(detail, editable) {
     : h("p", { class: "vazio" }, "Nenhum link."));
   function stageLinks(next) {
     if (!app.editando || app.salvando) return;
-    draftTask(id, { links: next }, { revision: app.rascunho.tarefas[id]?.revision || detail.revision });
+    draftTask(id, { links: next }, {}, detail.base);
     links = next;
     showLinks();
     renderToolbar();
@@ -1255,6 +1313,90 @@ function taskLinks(detail, editable) {
   return sideSection("Links", list, editable ? linkForm() : null);
 }
 
+async function cardDocuments(body) {
+  const response = await fetch("/api/documentos", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Não foi possível falar com o Docs.");
+  return result;
+}
+
+async function fetchDocument(id, page) {
+  const response = await fetch("/api/documento?" + new URLSearchParams({ tarefa: id, pagina: page }), { headers: { "X-YABook-Token": TOKEN } });
+  if (!response.ok) throw new Error((await response.json()).error);
+  return response.blob();
+}
+
+// Documentos do Docs ligados ao card (#967). Guardar vale na hora, sem passar pelo rascunho.
+function docsPages(detail, editable) {
+  const id = detail.data.id, docs = detail.docs || {}, items = docs.documentos || [];
+  const status = h("p", { class: "vazio", role: "status" }, app.docsAviso?.id === id ? app.docsAviso.texto : docs.aviso || "");
+  app.docsAviso = null;
+  const run = async (button, body, waiting) => {
+    button.disabled = true;
+    status.textContent = waiting;
+    try {
+      const result = await cardDocuments({ tarefa: id, ...body });
+      if (result.confirmar) return result;
+      app.docsAviso = { id, texto: result.aviso || "" };
+      // Quem já abriu outro card não é trazido de volta.
+      if (status.isConnected) await openTask(id);
+      announce(result.aviso || "Docs atualizado.");
+      return result;
+    } catch (error) {
+      status.textContent = error.message;
+      if (!status.isConnected) announce(error.message);
+    } finally { button.disabled = false; }
+  };
+  const viewable = items.filter(item => item.disponivel && previewKind(item.nome)).map(item => ({ item, nome: item.nome, tamanho: item.tamanho,
+    nota: [item.titulo_secao ? "Parte: " + item.titulo_secao : null, item.pagina].filter(Boolean).join(" · "), posicao: item.posicao,
+    load: () => fetchDocument(id, item.pagina) }));
+  const row = item => {
+    const index = viewable.findIndex(entry => entry.item === item);
+    const action = (text, acao, waiting) => h("button", { type: "button", class: "botao pequeno",
+      onclick: event => run(event.currentTarget, { acao, pagina: item.pagina }, waiting) }, text);
+    return h("div", { class: "material-anexo" },
+      h("div", { class: "material-arquivo" },
+        h("span", { title: item.pagina }, item.nome, item.titulo_secao || item.secao ? h("small", { class: "sub" }, "Parte: " + (item.titulo_secao || item.secao)) : null),
+        index < 0 ? null : h("button", { type: "button", class: "botao pequeno", onclick: () => openPreview(viewable, index) }, "Visualizar"),
+        item.disponivel ? h("button", { type: "button", class: "botao pequeno", onclick: async () => {
+          try { saveBlob(await fetchDocument(id, item.pagina), item.nome); } catch (error) { announce("Falha ao baixar o arquivo: " + error.message); }
+        } }, "Baixar") : null,
+        item.disponivel && !item.enviado ? action("Enviar", "enviar", "Enviando ao Docs…") : null,
+        !item.disponivel && docs.ligado ? action("Atualizar o Docs", "receber", "Atualizando o Docs…") : null),
+      item.disponivel && !item.enviado ? h("p", { class: "vazio" }, "Só nesta máquina: falta enviar ao Docs.") : null,
+      !item.disponivel ? h("p", { class: "vazio" }, docs.ligado ? "Ainda não está no Docs desta máquina." : "O Docs não está nesta máquina.")
+        : item.aviso ? h("p", { class: "vazio" }, "Aviso: " + item.aviso + ".") : null);
+  };
+  const form = () => {
+    const file = h("input", { type: "file", required: true, accept: ATTACHMENT_ACCEPT });
+    const folder = h("select", { required: true }, h("option", { value: "" }, "Escolha a pasta"),
+      docs.pastas.map(name => h("option", { value: name, selected: name === docs.pasta }, name)));
+    const confirm = h("div", {}), submit = h("button", { type: "submit", class: "botao pequeno" }, "Guardar no Docs");
+    let blob = null;
+    const send = async (button, conferido) => {
+      const selected = file.files[0];
+      confirm.replaceChildren();
+      if (!selected) return;
+      if (!selected.size || selected.size > 1000000) { status.textContent = "Cada arquivo deve ter entre 1 byte e 1 MB."; return; }
+      blob = selected;
+      const base64 = await fileBase64(selected);
+      const result = await run(button, { acao: "adicionar", nome: selected.name, base64, pasta: folder.value, conferido }, "Guardando no Docs…");
+      if (!result?.confirmar || blob !== selected) return;
+      status.textContent = result.confirmar;
+      confirm.replaceChildren(h("button", { type: "button", class: "botao pequeno", onclick: event => send(event.currentTarget, true) }, "Guardar assim mesmo"));
+    };
+    file.addEventListener("change", () => { blob = null; confirm.replaceChildren(); status.textContent = ""; });
+    return h("details", { class: "material-item" }, h("summary", {}, "Adicionar arquivo"),
+      h("form", { class: "material-form", onsubmit: event => { event.preventDefault(); send(submit, false); } },
+        h("label", { class: "campo" }, h("span", {}, "Arquivo, até 1 MB"), file),
+        h("label", { class: "campo" }, h("span", {}, docs.pasta ? "Pasta no Docs" : "Este card não tem assunto com pasta no Docs. Onde guardar?"), folder),
+        submit, confirm));
+  };
+  const empty = docs.ligado && !items.length && !(detail.data.anexos || []).length;
+  return h("div", { class: "material-lista" }, items.map(row), empty ? h("p", { class: "vazio" }, "Nenhum documento.") : null, docs.ligado && !editable ? form() : null, status);
+}
+
 function taskMaterials(detail, editable) {
   const data = detail.data, id = data.id;
   const notesPanel = h("div", { class: "material-lista" });
@@ -1266,9 +1408,8 @@ function taskMaterials(detail, editable) {
     if (!app.editando || app.salvando) return;
     const entry = app.rascunho.tarefas[id];
     draftTask(id, {}, {
-      revision: entry?.revision || detail.revision,
       anotacoes: [...(entry?.anotacoes || []), op],
-    });
+    }, detail.base);
     renderNotes();
     renderToolbar();
     announce("Anotação atualizada no rascunho.");
@@ -1306,7 +1447,7 @@ function taskMaterials(detail, editable) {
     const name = h("input", { maxlength: 145 });
     const storage = h("select", { required: true }, h("option", { value: "" }, "Escolha onde guardar"),
       h("option", { value: "local", disabled: !app.estado.base_confidencial }, "Base confidencial local"),
-      h("option", { value: "compartilhado" }, "Repositório privado de tarefas"));
+      detail.docs?.ligado ? null : h("option", { value: "compartilhado" }, "Repositório privado de tarefas"));
     const error = h("p", { class: "vazio", role: "status" });
     return h("form", { class: "material-form", onsubmit: event => {
       event.preventDefault();
@@ -1364,6 +1505,7 @@ function taskMaterials(detail, editable) {
       try {
         baseline = decodeText(await (edit.file || await fetchAttachment(id, item)).arrayBuffer());
         text.value = baseline;
+        baseline = text.value; // o campo troca \r\n por \n; comparar com o original marcaria edição sem ter havido
         text.disabled = false;
         text.placeholder = "";
       } catch (err) {
@@ -1513,14 +1655,17 @@ function taskMaterials(detail, editable) {
         }) : null)),
       documents.filter(doc => doc.original === "sem_vinculo").map(doc => generalDocument(doc, { nota: "sem anexo",
         original: `O anexo deste documento foi trocado por uma versão antiga do plugin. Peça ao agente para vincular ${doc.id}.` })),
-      !files.length && !staged.length ? h("p", { class: "vazio" }, "Nenhum anexo.") : null,
-      editable ? h("details", { class: "material-item" }, h("summary", {}, "Anexar arquivo"),
-        h("p", { class: "vazio" }, "Até 1 MB por arquivo. Use a base local para material interno. Salve antes de recarregar."),
+      !files.length && !staged.length && !detail.docs?.ligado && !detail.docs?.documentos?.length ? h("p", { class: "vazio" }, "Nenhum documento.") : null,
+      editable ? h("details", { class: "material-item" }, h("summary", {}, detail.docs?.ligado ? "Anexar confidencial" : "Anexar arquivo"),
+        h("p", { class: "vazio" }, detail.docs?.ligado
+          ? "Até 1 MB. Fica só nesta máquina. Para guardar no Docs, saia da edição e use Adicionar arquivo."
+          : "Até 1 MB por arquivo. Use a base local para material interno. Salve antes de recarregar."),
         fileForm()) : null);
   }
   renderNotes();
   renderFiles();
-  return [sideSection("Anexos", filesPanel), taskLinks(detail, editable), sideSection("Anotações", notesPanel)];
+  const attached = (data.anexos || []).length && detail.docs?.ligado;
+  return [sideSection("Documentos", docsPages(detail, editable), attached ? h("p", { class: "vazio" }, "Anexos guardados no card") : null, filesPanel), taskLinks(detail, editable), sideSection("Anotações", notesPanel)];
 }
 
 // Bytes pendentes no rascunho de anexos (envios novos e substituições), limitados por salvamento.
@@ -1609,9 +1754,13 @@ function taskMemories(detail) {
     }
   } }, "Vincular memória");
   return sideSection("Memórias relacionadas",
-    records.length ? records.map((item) => h("div", { class: "relacao" },
+    records.length ? records.map((item) => h("div", { class: item.disponivel && !item.proposital ? "relacao duas-acoes" : "relacao" },
       item.disponivel ? h("a", { href: "/memoria?id=" + encodeURIComponent(item.id) }, item.titulo)
         : h("span", {}, item.titulo + " · indisponível"),
+      item.disponivel && !item.proposital ? h("button", { type: "button", class: "botao",
+        "aria-label": "Levar à pista " + item.titulo,
+        title: "Vinculada pelo uso. Leve à pista para o agente receber esta tarefa junto com a memória.",
+        onclick: () => write("vincular", item.id) }, "Levar à pista") : null,
       h("button", { type: "button", class: "botao", "aria-label": "Desvincular " + item.titulo,
         onclick: () => write("desvincular", item.id) }, "Desvincular")))
       : h("p", { class: "vazio" }, "Nenhuma memória vinculada."),
@@ -1627,9 +1776,13 @@ async function openTask(id, detail = null) {
     fill(panel, panelHeader("Carregando tarefa…"), h("div", { class: "painel-corpo" }, loadingState()));
     focusPanel();
   }
+  const revisionNow = () => app.estado.tarefas.find((t) => t.id === id)?.revision;
+  const before = revisionNow();
   try {
     detail ??= await api("/api/tarefa/" + encodeURIComponent(id));
     if (request !== app.painelRequest) return;
+    // Revisão do que está na tela: o rascunho feito aqui sai com ela, mesmo que o quadro se atualize depois.
+    detail.base = !detail.revision || detail.revision === revisionNow() ? revisionNow() : before;
     const task = effectiveState().tarefas.find((t) => t.id === id) || detail.resumo;
     const data = { ...detail.data, ...task };
     const canEdit = !SNAPSHOT && !!TOKEN && data.tipo !== "pergunta";
@@ -1661,7 +1814,7 @@ async function openTask(id, detail = null) {
     } else if (canEdit) {
       editAction = h("button", { class: "botao pequeno", type: "button", onclick: () => {
         startEditing();
-        openTask(id, detail);
+        openTask(id);  // lê de novo: o card pode ter mudado desde que o painel foi aberto
       } }, icon("editar"), "Editar");
     }
     fill(panel,
@@ -1682,9 +1835,12 @@ async function openTask(id, detail = null) {
           stateIcon(parent), `Faz parte de: ${parent.titulo}${parentRef ? " #" + parentRef.number : ""}`) : null,
         task.codigo && (!ref || task.codigo !== ref.full) ? h("span", { class: "selo neutro forte grande" }, icon("repo"), task.codigo) : null,
         ref ? h("span", { class: "selo neutro forte grande" }, icon("repo"), ref.name) : null,
-        task.prioridade ? h("span", { class: "selo neutro forte grande", title: priorityTitle(task.prioridade) }, icon("bandeira"), `Prioridade ${task.prioridade}`) : null,
+        effectivePriority(task) ? h("span", { class: "selo neutro forte grande", title: priorityReason(task) }, icon("bandeira"),
+          `Prioridade ${effectivePriority(task)}` + (task.prioridade ? "" : ` · ${task.prioridade_regra.motivo}`)) : null,
         task.size ? h("span", { class: "selo neutro forte grande" }, "Tamanho ", sizeNumber(task)) : null,
         subjectBadge(task, effectiveState().tarefas, "selo neutro forte grande"),
+        secondaryBadges(task, effectiveState().tarefas, "selo neutro grande"),
+        workTypeBadge(task, "selo neutro forte grande"),
         task.pessoal ? h("span", { class: "selo cor-pink grande" }, "pessoal") : null),
       h("div", { class: "painel-colunas" },
         h("div", { class: "painel-principal" },
@@ -1722,7 +1878,7 @@ async function openTask(id, detail = null) {
           detail.confidencial === "bloqueado" && !Object.keys(detail.referencias || {}).length
             ? h("p", { class: "vazio" }, "Complemento confidencial só na máquina que possui a base.") : null,
           editing ? h("div", { class: "comentario" },
-            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao), archiveAction(data))) : null),
+            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao, detail.base), archiveAction(data, detail.base))) : null),
         h("aside", { class: "painel-lateral" },
           sideSection("Campos",
             field("Status", h("span", { class: "selo neutro forte" }, h("span", { class: `status papel-${roleOf(data.coluna)}` }), columnName(data.coluna))),
@@ -1744,8 +1900,8 @@ async function openTask(id, detail = null) {
             (() => {  // perguntas abertas desta tarefa, com acesso direto
               const asked = (effectiveState().tarefas || []).filter((t) => t.tipo === "pergunta" && t.sobre === data.id && !t.resposta);
               return asked.length ? [h("span", { class: "vazio" }, "Perguntas abertas"),
-                asked.map((q) => h("div", { class: "relacao" }, icon("pergunta"), goTo(q),
-                  h("span", { class: "vazio" }, questionStatus(q))))] : null;
+                asked.map((q) => h("div", { class: "relacao-pergunta", title: q.titulo }, icon("pergunta"),
+                  h("div", {}, goTo(q), h("span", { class: "vazio" }, questionStatus(q)))))] : null;
             })()),
           !SNAPSHOT && !editing && task.tipo !== "pergunta" ? taskMemories(detail) : null,
           !SNAPSHOT && task.tipo !== "pergunta" ? taskMaterials(detail, editing) : null)));
@@ -1958,7 +2114,7 @@ function openReminders(fromBell) {
   if (fromBell) focusPanel();
 }
 
-// Ficha do agente (#738): frente, tarefas recentes, chats, achados pendentes com triagem e lembretes.
+// Ficha do agente (#738): frente, tarefas recentes, chats e lembretes.
 async function openAgent(key, origin = "") {
   app.painelLembretes = false;
   app.painelTarefa = null;
@@ -1994,9 +2150,6 @@ async function openAgent(key, origin = "") {
         (data.chats || []).length ? h("ul", {}, data.chats.map((chat) => h("li", {}, h("strong", {}, agentName(chat.provedor)),
           ` · ${chat.maquina || "?"}`, chat.ultimo || chat.desde ? h("span", { class: "vazio", title: when(chat.ultimo || chat.desde) }, " · " + agentAgo(chat.ultimo || chat.desde)) : null)))
           : h("p", { class: "vazio" }, "Nenhum chat vinculado.")),
-      h("section", { class: "caixa" }, h("header", {}, icon("alerta"), h("h3", {}, `Achados pendentes (${(data.achados || []).length})`)),
-        (data.achados || []).length ? h("ul", { class: "agente-achados" }, data.achados.map((item) => findingEntry(data.chave || key, item)))
-          : h("p", { class: "vazio" }, "Nenhum achado esperando triagem.")),
       h("section", { class: "caixa" }, h("header", {}, icon("sino"), h("h3", {}, `Lembretes (${reminders.length})`)),
         reminders.length ? h("ul", { class: "lembretes-lista" }, reminders.map((item) => reminderEntry(item, { compact: true })))
           : h("p", { class: "vazio" }, "Nenhum lembrete para este agente."))));
@@ -2008,31 +2161,6 @@ async function postAgent(body) {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || response.statusText);
   return data;
-}
-
-// Achado com a triagem da pessoa: resultado e motivo; tarefa e anexado pedem o item (@n).
-function findingEntry(key, item) {
-  const meta = [item.impacto ? "impacto: " + item.impacto : null, item.destino ? "destino: " + item.destino : null,
-    item.por ? `por $${item.por}` : null, item.ts ? when(item.ts) : null].filter(Boolean).join(" · ");
-  const result = h("select", { "aria-label": "Resultado da triagem" },
-    h("option", { value: "tarefa" }, "virou tarefa"), h("option", { value: "anexado" }, "anexado a um item"), h("option", { value: "descartado" }, "descartado"));
-  const target = h("input", { type: "text", placeholder: "@n", "aria-label": "Item que recebeu o achado", size: "6" });
-  const reason = h("input", { type: "text", placeholder: "Motivo", "aria-label": "Motivo da triagem" });
-  const triage = async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      await postAgent({ acao: "triar", agente: key, achado: item.id, resultado: result.value, motivo: reason.value, tarefa: target.value || null });
-      announce("Achado triado");
-      openAgent(key);
-    } catch (error) {
-      button.disabled = false;
-      announce("Falha na triagem: " + error.message);
-    }
-  };
-  return h("li", { class: "agente-achado" }, h("p", {}, `#${item.id} `, item.texto), meta ? h("p", { class: "vazio" }, meta) : null,
-    SNAPSHOT || !TOKEN ? null : h("div", { class: "agente-triagem" }, result, target, reason,
-      h("button", { class: "botao pequeno", type: "button", onclick: triage }, "Triar")));
 }
 
 // Tela Conversas (#859): só leitura. Barra com as conversas recentes, colunas com as últimas mensagens
@@ -2308,13 +2436,13 @@ function usageCard(account, connected) {
       account.usar_agora ? h("span", { class: "selo cor-green" }, "usar agora") : null,
       account.reserva ? h("span", { class: "selo neutro" }, "reserva") : null,
       connected ? h("span", { class: "selo neutro" }, "conectada") : null),
-    h("p", {}, known ? `${share(account.usado)} da semana · ${account.estado}` : "Sem dados"),
+    h("p", {}, !known ? "Sem dados" : account.estado === "real" ? `${share(account.usado)} da semana` : `Estimativa: ${share(account.usado)} da semana`),
     known ? h("div", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, account.usado)}%` })) : null,
     account.meta ? h("p", {}, `Hoje: ${share(account.meta.usado_hoje)} de ${share(account.meta.pontos)} da meta`) : null,
-    h("p", { class: "vazio" }, short ? `5 horas: ${share(short.usado)}, lido ${agentAgo(short.lido)}` : "5 horas: sem dados"),
+    h("p", { class: "vazio" }, short ? ["5 horas: ", share(short.usado), " · ", readAt(short)] : "5 horas: sem dados"),
     h("p", { class: "vazio" }, [
       account.renova ? `Renova ${new Date(account.renova).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${account.renova_aproximada ? " (aproximado)" : ""}` : "Renovação desconhecida",
-      account.lido ? `leitura real ${agentAgo(account.lido)}` : known ? "sem leitura real depois da renovação" : null,
+      account.leitura ? `${account.leitura.antiga ? "leitura antiga" : "leitura"}: ${share(account.leitura.usado)} às ${clockTime(account.lido)}, ${agentAgo(account.lido)}` : known ? "sem leitura real depois da renovação" : null,
       account.sem_calibragem ? "gasto novo ainda sem calibração" : null].filter(Boolean).join(" · ")));
 }
 
@@ -2392,7 +2520,10 @@ function closePanel(restoreFocus = true) {
   panel.classList.remove("aberto");
   panel.classList.add("fechando");
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
-  app.painelFechando = setTimeout(() => { panel.hidden = true; panel.classList.remove("fechando"); }, duration);
+  app.painelFechando = setTimeout(() => {
+    panel.hidden = true; panel.classList.remove("fechando");
+    if (app.rascunhoDigitado) { app.rascunhoDigitado = false; render(); }  // só agora: refazer a tela antes perderia o clique em Salvar
+  }, duration);
   if (restoreFocus !== false) {
     const target = app.painelOrigem && app.painelOrigem.isConnected ? app.painelOrigem : document.getElementById("conteudo");
     target.focus({ preventScroll: true });
@@ -2444,7 +2575,7 @@ function byRecent(a, b) {
 
 // Mesma ordem de `priority_key` (commands.py): prioridade e última alteração; sem prioridade vai para o fim.
 function byPriority(a, b) {
-  return (a.prioridade || 9) - (b.prioridade || 9) || byRecent(a, b);
+  return (effectivePriority(a) || 9) - (effectivePriority(b) || 9) || byRecent(a, b);
 }
 
 const BOARD_ORDERS = [["recentes", "Ordenar: última alteração"], ["prioridade", "Ordenar: prioridade"], ["manual", "Ordenar: manual"]];
@@ -2541,6 +2672,38 @@ function closedPreview(column, cards) {
   return cards.filter((t) => recent.has(t.id));
 }
 
+// Espera (#966): o card com Aguardando que ainda não começou aparece no grupo do fim do Backlog, mesmo estando em Pronto.
+// Só a apresentação muda: sem a marcação, ele volta sozinho para a coluna em que está gravado.
+function inWaitingGroup(task, columns) {
+  return !!task.aguardando && columns.some((c) => c.papel === "entrada")
+    && ["entrada", "pronto"].includes(columns.find((c) => c.id === task.coluna)?.papel);
+}
+
+function waitingHome(task, columns) {
+  const own = columns.find((c) => c.id === task.coluna);
+  return own.papel === "entrada" ? own.id : columns.find((c) => c.papel === "entrada").id;
+}
+
+function waitingGroup(columnId, cards) {
+  if (!cards.length) return null;
+  // Na busca e em "Só aguardando" a pessoa já pediu esses cards: o grupo não os esconde.
+  const forced = !!(app.busca || "").trim() || pref("quadro.aguardando", "0") === "1";
+  const open = forced || !!app.esperaAberta?.[columnId];
+  const days = (task) => waitingDays(task) ? ` · ${waitingDays(task)}d` : "";
+  return h("section", { class: "grupo-espera", "aria-label": "Em espera" },
+    h("button", { class: "grupo-espera-titulo", type: "button", "aria-expanded": String(open), disabled: forced,
+      onclick: () => { app.esperaAberta = { ...(app.esperaAberta || {}), [columnId]: !open }; render(); } },
+      h("span", { class: "grupo-espera-seta", "aria-hidden": "true" }, open ? "▾" : "▸"),
+      h("span", { class: "nome" }, "Em espera"), h("span", { class: "contador" }, String(cards.length))),
+    open ? cards.map((task) => h("div", { class: "espera-item" },
+      h("p", { class: "espera-motivo" }, `Aguardando: ${task.aguardando}${days(task)}`), card(task))) : null);
+}
+
+// Cards da coluna na ordem mostrada, sem os do grupo de espera, que tem ordem própria.
+function columnCardNodes(column, exceptId) {
+  return [...column.querySelectorAll(".card")].filter((n) => n.dataset.id !== exceptId && !n.closest(".grupo-espera"));
+}
+
 function boardMachines(estado) {
   return [...new Set(work(estado).map((task) => task.maquina).filter(Boolean))].sort();
 }
@@ -2551,7 +2714,7 @@ function boardMachineFilter(machines) {
 }
 
 const BOARD_FILTER_DEFAULTS = {
-  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "", plano: "",
+  maquina: "", epico: "", nivel: "", repositorio: "", pai: "", arquivadas: "0", chamados: "0", aguardando: "0", prioridade: "", assunto: "", tipoTrabalho: "", plano: "", fila: "",
   ocultas: "[]", repositoriosOcultos: "[]",
 };
 
@@ -2696,6 +2859,10 @@ function activeBoardFilters(estado) {
   if (value("prioridade")) add(value("prioridade") === "-" ? "Sem prioridade" : `Prioridade: P${value("prioridade")}`, reset("prioridade"));
   if (value("assunto")) add(value("assunto") === "-" ? "Sem assunto"
     : `Assunto: ${(estado.assuntos || []).find((item) => item.id === value("assunto"))?.nome || value("assunto")}`, reset("assunto"));
+  if (value("tipoTrabalho")) add(value("tipoTrabalho") === "-" ? "Sem tipo"
+    : `Tipo: ${workTypeName(value("tipoTrabalho")) || value("tipoTrabalho")}`, reset("tipoTrabalho"));
+  if (value("fila")) add(`Fila: ${value("fila") === "*" ? "qualquer situação" : QUEUE_STATES[value("fila")]?.[0] || value("fila")}`
+    + (["desligado", "sem sinal"].includes(app.fila?.data?.programa) ? ` (programa ${app.fila.data.programa})` : ""), reset("fila"));
   if (value("arquivadas") === "1") add("Com arquivadas", reset("arquivadas"));
   const modes = { 1: "Só", ocultar: "Sem" };
   if (modes[value("chamados")]) add(`${modes[value("chamados")]} chamados`, reset("chamados"));
@@ -2710,7 +2877,7 @@ function activeBoardFilters(estado) {
 
 function activeFilterChips(estado) {
   return activeBoardFilters(estado).map(({ label, remove }) => h("span", { class: "filtro-ativo-chip", title: label },
-    h("span", { class: "filtro-ativo-rotulo" }, label),
+    h("span", { class: "filtro-ativo-rotulo", onclick: remove }, label),
     h("button", { type: "button", class: "filtro-ativo-remover", title: `Remover ${label}`, "aria-label": `Remover filtro ${label}`,
       onclick: remove }, "×")));
 }
@@ -2730,9 +2897,20 @@ function readPlans(estado) {
     const itens = front.cards.map((entry) => ({ ...entry, tarefa: index.get(entry.id) }))
       .filter((entry) => entry.tarefa && entry.tarefa.papel !== "arquivado")
       .map((entry, position) => ({ ...entry, posicao: position + 1, feito: entry.tarefa.papel === "concluido" }));
-    return { id: front.id, nome: front.nome, itens, feitos: itens.filter((item) => item.feito).length,
+    return { ...front, itens, feitos: itens.filter((item) => item.feito).length,
       espera: itens.filter((item) => item.espera && !item.feito).length };
-  }).filter((plan) => plan.itens.length);
+  }).filter((plan) => plan.itens.length || plan.rotulo);  // frente com vários planos mostra também o vazio
+}
+
+// Frente com um plano só aparece pelo coordenador; com vários, cada um pelo identificador (#901).
+function planTag(plan) {
+  if (!plan.rotulo) return frontTag(plan);
+  return h("span", { class: "frente-tag", "data-papel": plan.papel, ...frontColor(plan) }, h("b", {}, plan.rotulo));
+}
+
+function planName(plan) {
+  const name = plan.rotulo || frontName(plan);
+  return plan.titulo ? `${name}: ${plan.titulo}` : name;
 }
 
 function selectedPlan(estado) {
@@ -2744,22 +2922,24 @@ function planBadges(task) {
   return boardPlans(effectiveState()).flatMap((plan) => {
     const item = plan.itens.find((entry) => entry.id === task.id);
     if (!item) return [];
-    const title = `Plano ${plan.nome}: ${item.posicao} de ${plan.itens.length}`;
+    const title = `Plano ${planName(plan)}, ${item.posicao} de ${plan.itens.length}`;
     return [h("span", { class: "card-plano", role: "img", title, "aria-label": title },
-      h("strong", {}, plan.nome), ` · ${item.posicao} de ${plan.itens.length}`)];
+      planTag(plan), ` · ${item.posicao} de ${plan.itens.length}`)];
   });
 }
 
 // O nome filtra o quadro; a seta abre e fecha a lista, com ou sem o filtro.
 function planControl(plan) {
   const active = pref("quadro.plano", "") === plan.id, open = pref("quadro.planoAberto", "") === plan.id;
-  const listTitle = `${open ? "Fechar" : "Abrir"} a lista do plano ${plan.nome}`;
-  return h("span", { class: "plano" + (active ? " ativo" : "") },
+  const listTitle = `${open ? "Fechar" : "Abrir"} a lista do plano ${plan.rotulo || plan.nome}`;
+  return h("span", { class: "plano" + (active ? " ativo" : ""), ...frontColor(plan) },
     h("button", { type: "button", class: "plano-filtrar", "aria-pressed": String(active), "data-focus": `plano:${plan.id}`,
-      title: active ? "Mostrar todos os cards" : `Mostrar só os cards do plano ${plan.nome}`,
+      title: `${planName(plan)}. ${active ? "Mostrar todos os cards" : "Mostrar só os cards deste plano"}`,
       onclick: () => applyBoardFilter("plano", active ? "" : plan.id) },
-      h("strong", {}, plan.nome),
-      h("span", { class: "plano-progresso", "aria-hidden": "true" }, h("i", { style: `width:${plan.feitos / plan.itens.length * 100}%` })),
+      planTag(plan),
+      // No toque não há passagem do mouse: o título aparece no plano escolhido.
+      active && plan.titulo ? h("span", { class: "plano-nome" }, plan.titulo) : null,
+      h("span", { class: "plano-progresso", "aria-hidden": "true" }, h("i", { style: `width:${plan.feitos / (plan.itens.length || 1) * 100}%` })),
       h("span", { class: "plano-conta" }, `${plan.feitos} de ${plan.itens.length}`),
       plan.espera ? h("span", { class: "plano-espera" }, `${plan.espera} espera${plan.espera > 1 ? "m" : ""} você`) : null,
       active ? h("span", { class: "plano-limpar", "aria-hidden": "true" }, "×") : null),
@@ -2781,12 +2961,14 @@ function planList(plan) {
       depois ? h("span", { class: "plano-depois" }, "entrou depois") : null,
       h("span", { class: "plano-etapa" }, waits ? "Espera seu ok" : columnName(tarefa.coluna))));
   };
-  return [h("header", {}, h("strong", {}, `Plano do ${plan.nome}`),
+  return [h("header", {}, h("strong", {}, plan.rotulo ? `Plano ${plan.rotulo}` : `Plano do ${plan.nome}`),
+    plan.titulo ? h("span", { class: "plano-nome" }, plan.titulo) : null,
     h("span", {}, `${plan.feitos} de ${plan.itens.length} pronto${plan.feitos === 1 ? "" : "s"}`),
     plan.feitos ? h("button", { type: "button", class: "link", "aria-expanded": String(all), "data-focus": "plano-concluidos",
       onclick: () => { app.planoConcluidos = !all; render(); } },
       all ? "Recolher concluídos" : `Mostrar ${plan.feitos} concluído${plan.feitos > 1 ? "s" : ""}`) : null),
-  shown.length ? h("ol", { style: `--linhas:${Math.ceil(shown.length / 2)}` }, shown.map(row)) : null];
+  shown.length ? h("ol", { style: `--linhas:${Math.ceil(shown.length / 2)}` }, shown.map(row))
+    : plan.itens.length ? null : h("p", { class: "vazio" }, "Nenhuma tarefa neste plano.")];
 }
 
 function fillPlans(estado, board) {
@@ -2803,7 +2985,7 @@ function fillPlans(estado, board) {
 const ANALYSIS_TABS = [["metricas", "Métricas"], ["revisoes", "Revisões"]];
 
 function analysisTabsControl() {
-  const current = pref("analises.aba", "metricas");
+  const current = pref("analises.aba", "metricas") === "revisoes" ? "revisoes" : "metricas";
   return ANALYSIS_TABS.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao",
     "aria-pressed": String(key === current),
     onclick: () => { setPref("analises.aba", key); render(); } }, label));
@@ -2861,6 +3043,176 @@ async function renderReviews() {
     linkTaskMentions(h("article", { class: "metrica-cartao markdown revisao-documento" }, markdown(review.documento))));
 }
 
+// Aba Testes: os duelos deste computador, ao vivo. Só leitura; quem roda, julga e faz a conta é o programa dos duelos.
+const DUEL_STATES = { rodando: ["Rodando", "blue"], parado: ["Parado", "yellow"], interrompido: ["Parou no meio", "yellow"], pronto: ["Não começou", "gray"],
+  "inválido": ["Não vale", "red"], terminado: ["Terminado", "green"] };
+const dollars = (value) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function duelSpend(duel) {
+  const left = duel.pares - duel.prontos;
+  if (!left) return `Gasto: ${dollars(duel.gasto)}${duel.concluido ? ` · ${when(duel.concluido)}` : ""}`;
+  return `Gasto até agora: ${dollars(duel.gasto)} · ${duel.falta_gastar == null ? "sem previsão para terminar ainda" : `faltam cerca de ${dollars(duel.falta_gastar)} para terminar`}`;
+}
+
+function duelCard(duel) {
+  const [label, color] = DUEL_STATES[duel.situacao], left = duel.pares - duel.prontos, opened = app.duelosAbertos = app.duelosAbertos || new Set();
+  const row = (name, value) => h("tr", {}, h("th", { scope: "row" }, name), duel.lados.map((side) => h("td", {}, value(side))));
+  const measured = duel.lados.some((side) => side.custo != null), sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
+  return h("li", { class: "caixa duelo", "data-situacao": duel.situacao, ...frontCard(duel.frente) },
+    h("header", {}, h("h3", {}, duel.nome), pill(label, color)),
+    h("div", { class: "corpo" },
+      duel.frente ? frontTag(duel.frente) : null,
+      duel.resultado ? h("p", { class: "duelo-resultado" }, duel.resultado) : null,
+      duel.motivo ? h("p", {}, sentence(duel.motivo)) : null,
+      left || !duel.resultado ? h("div", { class: "duelo-pares" },
+        h("progress", { max: duel.pares || 1, value: duel.prontos, "aria-label": `Pares prontos: ${duel.prontos} de ${duel.pares}` }),
+        h("strong", {}, `${duel.prontos} de ${duel.pares} pares prontos`), left ? h("span", {}, left === 1 ? "falta 1" : `faltam ${left}`) : null,
+        duel.prontos ? h("small", {}, "Aprovadas: " + duel.lados.map((side) => `${side.nome} ${side.aprovadas} de ${side.julgadas}`).join(" · ")) : null) : null,
+      h("small", {}, duelSpend(duel)),
+      h("details", { open: opened.has(duel.id), ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
+        h("summary", {}, "Ver os números"),
+        h("p", {}, duel.pergunta),
+        h("div", { class: "teste-tabela" }, h("table", {},
+          h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
+          h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
+            measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
+            measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
+        [...duel.porque, duel.aviso].filter(Boolean).map((text) => h("p", {}, sentence(text))),
+        h("small", {}, [`${duel.pares} pares`, duel.concluido ? `terminou em ${when(duel.concluido)}` : null, duel.atual ? `agora: tarefa ${duel.atual.tarefa}, rodada ${duel.atual.rodada}` : null,
+          `nome no programa: ${duel.id}`].filter(Boolean).join(" · ")))));
+}
+
+async function renderTests() {
+  if (SNAPSHOT) return emptyState("Testes indisponíveis", "Os testes aparecem só no painel local do Tasks.");
+  let data;
+  try {
+    data = await chatRequest("/api/testes");
+  } catch (error) {
+    return emptyState("Testes indisponíveis", error.message);
+  }
+  if (!data.duelos.length && !data.ilegiveis?.length) return emptyState("Nenhum duelo neste computador", "Quando um duelo for preparado, ele aparece aqui.");
+  const running = data.duelos.find((duel) => duel.situacao === "rodando");
+  return h("section", { class: "fila testes", "aria-label": "Duelos" },
+    h("div", { class: "fila-topo" }, h("div", { class: "fila-estado" },
+      h("strong", {}, running ? `Rodando agora: ${running.nome}` : "Nenhum duelo rodando agora"),
+      h("small", {}, "Dois jeitos de trabalhar fazem as mesmas tarefas, e um juiz confere cada entrega."))),
+    data.ilegiveis.length ? h("p", { class: "aviso", role: "status" }, "Não foi possível ler: " + data.ilegiveis.join(", ")) : null,
+    h("ul", { class: "duelos" }, data.duelos.map(duelCard)));
+}
+
+// Caixa de decisões: o que espera pela pessoa em todos os chats, nos cards e na fila. "Já resolvi" vale neste navegador.
+// `marca`: "depois", "resolvida" ou null, que traz de volta. Fica no Tasks desta máquina e vale em qualquer navegador.
+async function markDecision(item, marca) {
+  const before = item.marca, texts = { depois: "Deixada para depois.", resolvida: "Marcada como resolvida." };
+  item.marca = marca;
+  render();
+  try {
+    await chatRequest("/api/decisoes", { chave: item.chave, marca });
+    announce(texts[marca] || "Trazida de volta.");
+  } catch (error) {
+    item.marca = before;
+    render();
+    announce("Não foi possível gravar: " + error.message);
+  }
+}
+
+async function loadDecisions() {
+  if (SNAPSHOT || app.decisoesCarregando) return app.decisoesCarregando;
+  app.decisoesCarregando = chatRequest("/api/decisoes").then((data) => {
+    app.decisoes = { itens: data.decisoes, conferindo: data.conferindo };
+    if (data.conferindo) setTimeout(() => loadDecisions().then(() => { if (currentView() === "perguntas") render(); }), 3000);  // as entregas chegam depois
+  },
+    (error) => { app.decisoes = { itens: app.decisoes?.itens || [], erro: error.message }; }).finally(() => { app.decisoesCarregando = null; });
+  await app.decisoesCarregando;
+  if (app.estado) renderTabs();
+}
+
+function decisionsWaiting() {
+  return app.decisoes ? app.decisoes.itens.filter((item) => ["chat", "card"].includes(item.origem) && !item.marca).length : SNAPSHOT ? app.estado.perguntas.length : 0;
+}
+
+// A cor é da frente; o CSS a lê pelo nome. `-quadrado`: da décima frente em diante, com traço interrompido.
+function frontColor(front) {
+  return { "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null };
+}
+
+// Card de um coordenador: linha da cor no topo.
+function frontCard(front) {
+  return front?.papel === "coordenador" ? { "data-frente-linha": "", ...frontColor(front) } : {};
+}
+
+// Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
+function frontTag(front, text) {
+  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? "Desenvolvedor do " + front.nome : null, ...frontColor(front) },
+    h("b", {}, front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero : front.nome.replace(/^\+/, "")[0]),
+    h("span", {}, text?.replace(/^[$%]\d+[\s·]*/, "") || front.nome));
+}
+
+function frontName(front) {
+  return (front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero + " · " : "") + front.nome;
+}
+
+function decisionCard(item) {
+  const opened = app.decisoesTexto = app.decisoesTexto || new Set(), open = opened.has(item.chave), name = item.nome;
+  const toggle = () => { if (open) opened.delete(item.chave); else opened.add(item.chave); render(); };
+  const late = item.prazo && item.prazo < app.estado.hoje, action = (label, marca) => h("button", { class: "botao pequeno", type: "button", onclick: () => markDecision(item, marca) }, label);
+  const local = item.origem === "entrega", card = local && item.tarefa_titulo ? `@${item.numero} ${item.tarefa_titulo}` : name;
+  return h("li", { class: "caixa decisao" + (item.marca ? " marcada" : "") + (open ? " aberta" : ""), ...frontCard(item.frente) },
+    h("button", { class: "decisao-corpo", type: "button", "aria-expanded": String(open), "data-focus": "decisao" + item.chave,
+      title: open ? "Recolher" : "Ver o texto inteiro", onclick: toggle },
+      item.frente ? frontTag(item.frente, item.chat && !local ? name : null) : null, item.frente && item.chat && !(local && item.tarefa_titulo) ? null : h("small", {}, card), item.coordenador && item.coordenador !== "sem coordenador" ? h("small", {}, "Responde: " + item.coordenador) : null, h("strong", {}, open ? item.texto : item.resumo),
+      item.recomendacao ? h("span", {}, item.recomendacao) : null),
+    h("div", { class: "decisao-datas" }, item.em ? h("small", {}, (local ? "Terminado em " : "Criada em ") + when(item.em)) : null,
+      item.prazo ? h("small", { class: late ? "atrasado" : null }, `Prazo ${fmtDate(item.prazo)}${late ? " · atrasado" : ""}`) : null),
+    h("div", { class: "decisao-acoes" },
+      item.link ? h("a", { class: "botao pequeno", href: item.link, "aria-label": "Abrir o chat " + name }, "Abrir o chat")
+        : item.chat ? h("button", { class: "botao pequeno", type: "button", "aria-label": "Abrir o chat " + name, onclick: (event) => openChat(item.chat, event.currentTarget) }, "Abrir o chat")
+          : null,
+      // Sem endereço do chat (pergunta de outro PC), o card é o caminho.
+      !item.link && item.tarefa ? h("button", { class: "botao pequeno", type: "button", title: item.tarefa_titulo, onclick: () => openTask(item.tarefa) }, "Abrir o card") : null,
+      item.marca ? action("Trazer de volta", null) : action("Deixar para depois", "depois"),
+      open && !item.marca ? action("Já resolvi", "resolvida") : null));
+}
+
+// Clique no aviso do sistema: a decisão chega pelo endereço e abre uma vez só.
+function openLinkedDecision() {
+  const url = new URL(location.href), key = url.searchParams.get("decisao");
+  if (key === null) return;
+  url.searchParams.delete("decisao");
+  history.replaceState(null, "", url);
+  if (!key) return;
+  if (!app.decisoes.itens.some((item) => item.chave === key)) { announce("Essa decisão já não espera por você."); return; }
+  (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
+  setTimeout(() => {
+    const card = document.querySelector(`[data-focus="decisao${key}"]`);
+    card?.scrollIntoView({ block: "center" });
+    card?.focus({ preventScroll: true });
+  }, 100);
+}
+
+async function renderDecisions() {
+  if (!app.decisoes) await loadDecisions();
+  openLinkedDecision();
+  const { itens, erro } = app.decisoes, text = (app.busca || "").trim().toLowerCase();
+  const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
+  const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
+  const now = open.filter((item) => ["chat", "card"].includes(item.origem)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
+  const groups = [["fila", "Da fila", from("fila")], ["resolvidas", "Já resolvi", items.filter((item) => item.marca === "resolvida")]].filter(([, , list]) => list.length);
+  const cards = (list) => h("ul", { class: "decisoes" }, list.map(decisionCard));
+  const section = (title, note, list) => list.length ? h("section", { class: "decisoes-secao", "aria-label": title },
+    h("header", {}, h("h2", {}, title), h("span", { class: "contador" }, list.length), note ? h("p", {}, note) : null), cards(list)) : null;
+  app.contagem = now.length;
+  return h("section", { "aria-label": "Decisões" },
+    erro ? h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar: " + erro) : null,
+    now.length ? cards(now) : emptyState(text ? "Nenhuma decisão com esse filtro" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
+    section("Deixadas para depois", null, later),
+    app.decisoes.conferindo ? h("p", { class: "vazio", role: "status" }, "Conferindo entregas") : null,
+    section("Trabalhos locais", "Código que um agente terminou e que ainda não entrou na branch principal.", local),
+    groups.length ? h("div", { class: "decisoes-outras" }, groups.map(([key, label, list]) => h("button", { class: "botao pequeno", type: "button", "aria-expanded": String(app.decisoesGrupo === key),
+      "data-focus": "grupo" + key, onclick: () => { app.decisoesGrupo = app.decisoesGrupo === key ? null : key; render(); } }, `${label}: ${list.length}`))) : null,
+    groups.filter(([key]) => key === app.decisoesGrupo).map(([, , list]) => cards(list)));
+}
+
 // Menções `@N` a tarefas existentes viram botões que abrem o card; o resto do texto fica igual.
 function linkTaskMentions(root) {
   const byNumber = new Map((app.estado?.tarefas || []).map((task) => [String(task.numero), task]));
@@ -2897,10 +3249,11 @@ function savedFilterChips() {
 
 function saveFilterForm() {
   const input = h("input", { type: "text", name: "nome", maxlength: "40", placeholder: "Nome do filtro", "aria-label": "Nome do filtro salvo",
-    value: savedBoardFilters().find((saved) => sameBoardFilter(saved, currentBoardFilter()))?.nome || "" });
+    value: app.filtroNome ?? (savedBoardFilters().find((saved) => sameBoardFilter(saved, currentBoardFilter()))?.nome || ""),
+    oninput: (event) => { app.filtroNome = event.target.value; } });
   return h("form", { class: "salvar-filtro", onsubmit: async (event) => {
     event.preventDefault();
-    if (await saveBoardFilter(input.value)) render(); else input.focus();
+    if (await saveBoardFilter(input.value)) { app.filtroNome = null; render(); } else input.focus();
   } }, input, h("button", { type: "submit", class: "botao pequeno" }, "Salvar filtro"));
 }
 
@@ -3069,6 +3422,7 @@ function setFiltersOpen(open, focus = false) {
     const left = Math.max(0, Math.min(toggle.offsetLeft, bar.clientWidth - panel.offsetWidth));
     panel.style.setProperty("--filtros-esquerda", left + "px");
   }
+  if (!open) app.filtroNome = null;  // o nome digitado resiste à atualização da tela, não ao painel fechado
   if (!open && focus) toggle.focus();
 }
 
@@ -3159,6 +3513,8 @@ function boardSearch(tasks) {
   const query = (app.busca || "").trim().toLowerCase();
   if (!query) return tasks;
   const matches = /^@\d+$/.test(query) ? tasks.filter((t) => `@${t.numero}` === query) : filtered(tasks, true);
+  // `#n` mostra só os cards da issue: as filhas podem ter outro número.
+  if (ISSUE_QUERY.test(query)) return matches;
   const ids = descendantIds(tasks, matches.map((task) => task.id));
   return tasks.filter((task) => ids.has(task.id));
 }
@@ -3217,9 +3573,15 @@ function boardColumnShortcuts(board) {
   return observer;
 }
 
+// `#n` na busca é o número inteiro da issue, em qualquer repositório.
+const ISSUE_QUERY = /^#\d+$/;
+
 function filtered(tasks, includeBoardCodes = false) {
   const text = (app.busca || "").trim().toLowerCase();
   if (!text) return tasks;
+  if (ISSUE_QUERY.test(text)) {
+    return tasks.filter((t) => (t.issue || []).some((ref) => "#" + issueRef({ issue: [ref] }).number === text));
+  }
   return tasks.filter((t) => [t.numero ? "@" + t.numero : "", t.titulo, t.codigo, t.id, t.proximo_passo,
     (t.issue || []).join(" "), ...(includeBoardCodes ? [t.demanda, t.projeto] : [])].join(" ").toLowerCase().includes(text));
 }
@@ -3419,9 +3781,10 @@ const VIEWS = {
           return node;
         })(),
         boardSelect("prioridade", "Prioridade", [["", "Prioridade: todas"], ...PRIORITIES.map((n) => [String(n), `P${n}`]), ["-", "Sem prioridade"]]),
-        estado.assuntos?.length || pref("quadro.assunto", "") ? boardSelect("assunto", "Assunto", [["", "Assunto: todos"],
-          ...(estado.assuntos || []).map((item) => [item.id, item.nome]), ["-", "Sem assunto"]]) : null,
+        boardSelect("tipoTrabalho", "Tipo de trabalho", [["", "Tipo: todos"], ...WORK_TYPES, ["-", "Sem tipo"]]),
         boardSelect("chamados", "Chamados", [["0", "Incluir chamados"], ["1", "Só chamados"], ["ocultar", "Ocultar chamados"]]),
+        app.fila?.data?.trabalhos.length || pref("quadro.fila", "") ? boardSelect("fila", "Fila", [["", "Fila: todos"], ["*", "Na fila, qualquer situação"],
+          ...Object.entries(QUEUE_STATES).map(([key, [name]]) => [key, name])]) : null,
         h("select", { "aria-label": "Tarefas aguardando", class: activeFilterClass(waitingFilter !== "0"), onchange: (e) => { setPref("quadro.aguardando", e.target.value); render(); } },
           [["0", "Incluir aguardando"], ["1", "Só aguardando"], ["ocultar", "Ocultar aguardando"]]
             .map(([value, text]) => h("option", { value, selected: value === waitingFilter }, text))),
@@ -3449,9 +3812,16 @@ const VIEWS = {
       const parent = pref("quadro.pai", "");
       const priorityFilter = pref("quadro.prioridade", "");
       const subjectFilter = pref("quadro.assunto", "");
+      const typeFilter = pref("quadro.tipoTrabalho", "");
+      const queueFilter = pref("quadro.fila", "");
       const plan = selectedPlan(estado);
       const planOrder = plan && new Map(plan.itens.map((item, index) => [item.id, index]));
-      const order = planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id) : boardOrder;
+      // No filtro por assunto, o card que só mexe nele vem depois dos que são dele.
+      // Ao arrastar na ordem manual, vale só a posição gravada.
+      const dragging = app.editando && pref("quadro.ordem", "recentes") === "manual";
+      const secondary = (t) => Boolean(subjectFilter) && !dragging && subjectFilter !== "-" && cardSubject(t, estado.tarefas)?.id !== subjectFilter;
+      const bySubject = (next) => (a, b) => secondary(a) - secondary(b) || next(a, b);
+      const order = bySubject(planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id) : boardOrder);
       const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
@@ -3469,13 +3839,16 @@ const VIEWS = {
         (!family || family.has(t.id)) &&
         (!machineFilter || t.maquina === machineFilter) &&
         (!epicFilter || (epicFilter === "-" ? !epicOf(t, map) : epicAncestors(t, map).includes(epicFilter))) &&
-        (!priorityFilter || (priorityFilter === "-" ? !t.prioridade : String(t.prioridade) === priorityFilter)) &&
-        (!subjectFilter || (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter) &&
+        inQueueFilter(t, queueFilter) &&
+        (!priorityFilter || (priorityFilter === "-" ? !effectivePriority(t) : String(effectivePriority(t)) === priorityFilter)) &&
+        (!subjectFilter || (cardSubject(t, estado.tarefas)?.id || "-") === subjectFilter
+          || secondarySubjects(t, estado.tarefas).some((item) => item.id === subjectFilter)) &&
+        (!typeFilter || (t.tipo_trabalho || "-") === typeFilter) &&
         (!levelFilter || (levelFilter === "-" ? !t.nivel : t.nivel === levelFilter)));
       const columns = estado.colunas.filter((c) => showArchived || c.papel !== "arquivado");
       // Épicos ficam numa coluna própria no fim (ativos primeiro), com o status do fluxo em cada card.
       const epics = visible.filter((t) => t.nivel === "epico" && columns.some((c) => c.id === t.coluna))
-        .sort((a, b) => CLOSED.includes(a.papel) - CLOSED.includes(b.papel) || boardOrder(a, b));
+        .sort((a, b) => CLOSED.includes(a.papel) - CLOSED.includes(b.papel) || bySubject(boardOrder)(a, b));
       const items = visible.filter((t) => t.nivel !== "epico");
       app.contagem = items.filter((t) => columns.some((c) => c.id === t.coluna)).length + epics.length;
       const epicCards = () => epics.length ? epics.map((t) => card(t, { status: true, semNivel: true }))
@@ -3484,9 +3857,10 @@ const VIEWS = {
         h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
         h("div", { class: "itens" }, epicCards()));
       return h("div", { class: "quadro" }, columns.map((column) => {
-        const cards = items.filter((t) => t.coluna === column.id).sort(order);
+        const cards = items.filter((t) => t.coluna === column.id && !inWaitingGroup(t, columns)).sort(order);
+        const waiting = items.filter((t) => inWaitingGroup(t, columns) && waitingHome(t, columns) === column.id).sort(order);
         const shown = closedPreview(column, cards);
-        if (!cards.length && !app.editando) {  // coluna vazia vira faixa estreita com nome e quantidade
+        if (!cards.length && !waiting.length && !app.editando) {  // coluna vazia vira faixa estreita com nome e quantidade
           return h("div", { class: `coluna coluna-vazia papel-${column.papel}`, "data-coluna": column.id, title: `${column.nome}: nenhum item` },
             h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, "0")));
         }
@@ -3494,20 +3868,21 @@ const VIEWS = {
           ondragover: app.editando ? indicateDrop : null,
           ondragleave: app.editando ? (e) => { if (!e.currentTarget.contains(e.relatedTarget)) clearDrop(); } : null,
           ondrop: app.editando ? (e) => { e.currentTarget.classList.remove("alvo"); dropCard(e, column.id, cards); } : null },
-          h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, String(cards.length)),
+          h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, String(cards.length + waiting.length)),
             h("span", { class: "acoes" }, app.editando
               ? h("button", { class: "botao-icone discreto", type: "button", title: "Renomear coluna", "aria-label": "Renomear coluna " + column.nome, onclick: () => renameColumn(column) }, icon("editar"))
               : null)),
-          h("div", { class: "itens" }, cards.length ? shown.map((t) => card(t)) : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
+          h("div", { class: "itens" }, cards.length ? shown.map((t) => card(t)) : waiting.length ? null : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
             shown.length < cards.length ? h("button", { class: "botao exibir-todas", type: "button",
               onclick: () => { app.colunasAbertas = { ...(app.colunasAbertas || {}), [column.id]: true }; render(); } },
-              `Exibir todas (${cards.length})`) : null));
+              `Exibir todas (${cards.length})`) : null,
+            waitingGroup(column.id, waiting)));
       }), epicColumn);
     },
   },
   agentes: {
     titulo: "Agentes",
-    descricao: "Agentes $n com frente, provedores, achados e lembretes, pelo recorte escolhido.",
+    descricao: "Agentes $n com frente, provedores e lembretes, pelo recorte escolhido.",
     icone: "usuario",
     opcoes() {
       const recorte = agentScope();
@@ -3538,17 +3913,17 @@ const VIEWS = {
       const rows = filterAgents(data.agentes || [], recorte, agentScopeEpics());
       app.contagem = rows.length;
       if (!rows.length) return h("div", {}, usage, emptyState("Nenhum agente neste recorte", "Os agentes aparecem aqui quando um chat trabalha numa tarefa."));
-      return h("div", {}, usage, h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item" },
+      return h("div", {}, usage, h("ul", { class: "agentes-lista" }, rows.map((agent) => h("li", { class: "caixa agente-item", ...frontCard(agent.identidade) },
         h("div", { class: "agente-item-topo" },
           h("button", { class: "link agente-numero", type: "button", title: "Abrir a ficha do agente",
-            onclick: () => openAgent(agent.chave, "lista") }, agent.referencia),
+            onclick: () => openAgent(agent.chave, "lista") }, agent.identidade ? frontTag(agent.identidade) : agent.referencia),
           h("span", {}, agent.provedores.map(agentName).join(" + ") || "—"),
           agent.estado && agent.estado !== "ativo" ? h("span", { class: "selo neutro" }, agent.estado) : null,
           agent.ultima_atividade ? h("span", { class: "vazio", title: when(agent.ultima_atividade) }, agentAgo(agent.ultima_atividade)) : null,
           agent.frente?.pessoal ? h("span", { class: "selo cor-pink" }, "pessoal") : null),
         h("p", {}, agent.frente ? h("button", { class: "link", type: "button", onclick: () => openTask(agent.frente.id) },
           (agent.frente.numero ? `@${agent.frente.numero} ` : "") + (agent.frente.titulo || agent.frente.id)) : h("span", { class: "vazio" }, "Sem frente")),
-        h("p", { class: "vazio" }, `${agent.achados_pendentes} achado(s) pendente(s) · ${agent.lembretes_aguardando} lembrete(s) aguardando entrega`)))));
+        h("p", { class: "vazio" }, `${agent.lembretes_aguardando} lembrete(s) aguardando entrega`)))));
     },
   },
   conversas: {
@@ -3561,6 +3936,19 @@ const VIEWS = {
       if (!app.chats) createChats();
       loadChats();
       return app.chats.node;
+    },
+  },
+  fila: {
+    titulo: "Fila de trabalhos",
+    descricao: "Trabalhos que rodam sozinhos neste computador.",
+    icone: "fila",
+    // Devolve sempre o mesmo nó: a atualização não perde o foco nem o número em edição.
+    render() {
+      if (SNAPSHOT) return emptyState("Fila indisponível", "A fila aparece só no painel local do Tasks.");
+      if (!app.fila?.node) createQueue();
+      drawQueue();
+      loadQueue();
+      return app.fila.node;
     },
   },
   anotacoes: {
@@ -3624,10 +4012,11 @@ const VIEWS = {
     },
   },
   perguntas: {
-    titulo: "Perguntas",
-    descricao: "Decisões pendentes e respostas recentes para continuar o trabalho.",
+    titulo: "Decisões",
+    descricao: "O que espera por você em todos os chats, nos cards e na fila.",
     icone: "pergunta",
     render(estado) {
+      if (!SNAPSHOT) return renderDecisions();
       const questions = filtered(estado.tarefas.filter((t) => t.tipo === "pergunta"));
       app.contagem = questions.length;
       const open = questions.filter((t) => !t.resposta && !CLOSED.includes(t.papel));
@@ -3669,12 +4058,17 @@ const VIEWS = {
   },
   semana: {
     titulo: "Semana",
-    descricao: "Atividade por dia, totais da ficha e planejamento da semana.",
+    descricao: "Limites de uso, atividade e rotinas da semana.",
     icone: "semana",
     async render(estado) {
-      if (!SNAPSHOT && pref("semana.aba", "atividade") === "planejamento") {
+      const tab = SNAPSHOT ? "atividade" : pref("semana.aba", "limites");  // a cópia estática só leva a atividade
+      if (tab === "rotinas") {
+        const day = app.rotinas || estado.hoje;
+        return h("section", { class: "rotinas" }, weekTabs("rotinas"), weekRoutines(await api("/api/rotinas?data=" + day), day));
+      }
+      if (tab !== "atividade") {
         const first = app.plano || estado.hoje;  // período próprio: abre em hoje e não muda o da Atividade
-        return h("section", {}, weekTabs("planejamento"), weekPlan(await api("/api/plano?data=" + first), first));
+        return h("section", {}, weekTabs("limites"), weekLimits(await api("/api/plano?data=" + first), first));
       }
       const ref = app.semana || estado.hoje;
       const [week, sheetWeek] = await Promise.all([api("/api/semana?data=" + ref), api("/api/ficha?semana=1&data=" + ref)]);
@@ -3897,6 +4291,10 @@ const VIEWS = {
         responder: ["pergunta", "Pergunta respondida"], arquivar: ["arquivado", "Tarefa arquivada"],
         coluna: ["quadro", "Coluna atualizada"], ficha: ["ficha", "Ficha atualizada"],
         complemento: ["cadeado", "Complemento atualizado"],
+        "renomear-coluna": ["quadro", "Coluna renomeada"], "corrigir-janelas": ["ficha", "Janelas corrigidas"],
+        conversas_tela: ["conversa", "Tela Conversas aberta"], conversas_lida: ["check", "Resposta marcada como lida"],
+        conversas_abrir: ["conversa", "Conversa aberta"], agente_lista: ["usuario", "Tela Agentes aberta"],
+        agente_ficha: ["usuario", "Ficha do agente aberta"],
       };
       app.contagem = rows.length;
       return h("section", {},
@@ -3942,6 +4340,12 @@ const VIEWS = {
           : emptyState("Nenhuma ação com esses filtros", "Tente outra origem ou desmarque o filtro de ações não analisadas."),
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
+  },
+  testes: {
+    titulo: "Testes",
+    descricao: "Duelos entre jeitos de trabalhar: quem entrega certo gastando menos.",
+    icone: "alvo",
+    render: () => renderTests(),
   },
   metricas: {
     titulo: "Análises",
@@ -3997,13 +4401,10 @@ const VIEWS = {
             card("Tarefas", "tarefa",
               h("div", { class: "metrica-numeros" }, stat("horas capturadas", fmtNum(tarefas.horas)), stat("rodadas", num(tarefas.rodadas))),
               bars("Ações no quadro", tarefas.acoes),
-              tarefas.lembretes?.agente && tarefas.achados ? h("div", { class: "metrica-numeros" },
+              tarefas.lembretes?.agente ? h("div", { class: "metrica-numeros" },
                 stat("lembretes entregues ao $n", num(tarefas.lembretes.agente.entregues),
                   tarefas.lembretes.agente.horas_ate_entrega == null ? "" : `mediana de ${fmtNum(tarefas.lembretes.agente.horas_ate_entrega)} h até a entrega`),
-                stat("sem entrega há 7 dias", num(tarefas.lembretes.agente.sem_entrega_7_dias)),
-                stat("achados registrados", num(tarefas.achados.registrados)),
-                stat("achados triados", num(Object.values(tarefas.achados.triados || {}).reduce((a, b) => a + b, 0)),
-                  `${tarefas.achados.triados?.tarefa || 0} viraram tarefa · ${tarefas.achados.triados?.anexado || 0} anexados · ${tarefas.achados.triados?.descartado || 0} descartados`)) : null,
+                stat("sem entrega há 7 dias", num(tarefas.lembretes.agente.sem_entrega_7_dias))) : null,
               h("div", { class: "metrica-lista" }, h("h3", {}, "Pedidas × espontâneas"), origins.length
                 ? h("ul", {}, origins.map(([kind, values]) => h("li", {}, h("span", { class: "metrica-nome" }, kind),
                   h("span", { class: "metrica-valor" }, `${values.pedida || 0} pedidas · ${values.espontanea || 0} espontâneas`))))
@@ -4037,10 +4438,6 @@ const VIEWS = {
                     `${num(plugin.correcoes.reflexoes ?? 0)} de ${num(plugin.correcoes.pessoa)} turnos com causa e ajuste`),
                 stat("reincidências", num(plugin.correcoes.reincidencias ?? 0), "Correções parecidas com outra dos últimos 30 dias"),
                 stat("taxa de reincidência", pct(plugin.correcoes.reincidencia_pct))) : null,
-              plugin.issues ? h("div", { class: "metrica-numeros" },
-                stat("issues com Como medir", `${num(plugin.issues.com_medir)}/${num(plugin.issues.com_medir + plugin.issues.sem_medir)}`,
-                  "Issues de funcionalidade criadas com a seção Como medir; correções ficam à parte"),
-                stat("correções", num(plugin.issues.correcao))) : null,
               bars("Sincronização de Size por caminho", sizeSync, "Nenhuma sincronização registrada.")),
             card("Tokens", "alvo",
               h("div", { class: "metrica-numeros" }, stat("turnos", num(tokens.turnos)), stat("requisições", num(tokens.requisicoes)),
@@ -4081,6 +4478,232 @@ const VIEWS = {
     },
   },
 };
+// Fila de trabalhos que rodam sozinhos: a tela grava pedidos e o programa da fila confirma (`work_queue.py`).
+// Nada aparece como feito antes da confirmação.
+const QUEUE_STATES = { rodando: ["Rodando", "blue"], parado: ["Parado", "yellow"], "espera ok": ["Espera ok", "orange"], falhou: ["Falhou", "red"],
+  agendado: ["Agendado", "gray"], segurado: ["Segurado", "purple"], terminado: ["Terminado", "green"] };
+const QUEUE_GROUPS = [["Rodando", ["rodando", "parado"]], ["Esperando o seu ok", ["espera ok"]], ["Falharam", ["falhou"]],
+  ["Esperando a vez", ["agendado", "segurado"]], ["Terminados", ["terminado"]]];
+const QUEUE_ACTIONS = { ligar: "Ligar", terminar: "Terminar os atuais e pausar", "parar tudo": "Parar tudo agora", vagas: "Trabalhos ao mesmo tempo",
+  parar: "Parar", continuar: "Continuar", "rodar agora": "Rodar agora", subir: "Subir", segurar: "Segurar", soltar: "Soltar" };
+const QUEUE_MODES = { ligada: "Ligada", terminando: "Terminando os atuais, sem abrir novos", parada: "Parada. Cada trabalho continua de onde estava" };
+
+function queueClock(iso) {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} ${time}`;
+}
+
+function queueActions(job, jobs) {
+  if (job.situacao === "rodando") return ["parar"];
+  if (job.situacao === "parado") return ["continuar"];
+  if (job.situacao === "segurado") return ["soltar"];
+  if (job.situacao !== "agendado") return [];
+  const first = jobs.find((item) => item.situacao === "agendado" && (item.grupo || "") === (job.grupo || "")) === job;
+  return ["rodar agora", ...(first ? [] : ["subir"]), "segurar"];
+}
+
+// O último pedido de um trabalho, das vagas ou da fila inteira (sem alvo).
+function queueRequest(data, target) {
+  return data.pedidos.filter((item) => (item.trabalho || (item.acao === "vagas" ? "vagas" : "")) === target).pop() || null;
+}
+
+function queueWaiting(request) {
+  return Boolean(request) && !["cumprido", "recusado"].includes(request.situacao);
+}
+
+function queueRequestText(request, program) {
+  const detail = request.detalhe ? `: ${request.detalhe}` : "";
+  const state = request.situacao === "cumprido" ? `cumprido às ${queueClock(request.respondido_em)}${detail}`
+    : request.situacao === "recusado" ? `recusado${detail || " pelo programa"}`
+    : request.situacao === "recebido" ? `recebido, ainda não cumprido${detail}`
+    : program === "ligado" ? "enviado, o programa ainda não leu"
+    : `enviado, mas o programa está ${program === "desligado" ? "desligado" : "sem sinal"} e só lê quando voltar`;
+  return `${QUEUE_ACTIONS[request.acao] || request.acao}: ${state}`;
+}
+
+function queueProgramText(data) {
+  if (data.programa === "desligado") return `Programa desligado. Última situação: ${queueClock(data.gravada)}`;
+  if (data.programa === "sem sinal") return data.gravada ? `Sem sinal do programa desde ${queueClock(data.gravada)}. Esta é a última situação recebida`
+    : "Sem sinal do programa, e a última situação não pôde ser lida";
+  return QUEUE_MODES[data.modo] || "Ligada";
+}
+
+function queueUsage(name, window) {
+  const renews = window?.renova ? new Date(typeof window.renova === "number" ? window.renova * 1000 : window.renova) : null;
+  const expired = renews && renews <= new Date(), known = typeof window?.pct === "number" && !expired;
+  return h("div", { class: "fila-numero" }, h("span", {}, name),
+    h("strong", {}, known ? percent(window.pct) : expired ? "Já renovou" : "Sem dados"),
+    known ? h("div", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, window.pct)}%` })) : null,
+    h("small", {}, known && renews ? `usado · renova ${queueClock(renews.toISOString())}` : known ? "usado" : expired ? "sem leitura nova" : ""));
+}
+
+function queueTask(job) {
+  return job.card ? app.estado?.tarefas.find((task) => task.id === job.card || (task.numero && `@${task.numero}` === job.card)) : null;
+}
+
+// Situações dos trabalhos ligados a um card, para o filtro do Quadro.
+function queueStates(task) {
+  return (app.fila?.data?.trabalhos || []).filter((job) => job.card && (job.card === task.id || job.card === `@${task.numero}`)).map((job) => job.situacao);
+}
+
+function inQueueFilter(task, value) {
+  const states = value ? queueStates(task) : [];
+  return !value || (value === "*" ? states.length > 0 : states.includes(value));
+}
+
+function createQueue() {
+  const head = h("div", { class: "fila-topo" }), usage = h("div", { class: "fila-usos" }), lists = h("div", { class: "fila-listas" });
+  const slots = h("input", { id: "fila-vagas", type: "number", min: "1", step: "1", required: true, inputmode: "numeric" });
+  const slotsNow = h("small", {});
+  // Formulário fixo: a atualização automática não apaga o número que a pessoa está digitando.
+  const form = h("form", { class: "fila-numero", onsubmit: (event) => { event.preventDefault(); sendQueue("vagas", { vagas: Number(slots.value) }); } },
+    h("label", { for: "fila-vagas" }, "Trabalhos ao mesmo tempo"),
+    h("div", { class: "fila-vagas" }, slots, h("button", { class: "botao", type: "submit" }, "Aplicar")), slotsNow);
+  const now = h("div", {}), empty = h("div", {}), body = h("div", { hidden: true }, head, h("div", { class: "fila-numeros" }, usage, form), lists);
+  app.fila = { ...(app.fila || {}), node: h("section", { class: "fila", "aria-label": "Fila de trabalhos" }, now, empty, body), now, head, usage, lists, slots, slotsNow, empty, body };
+}
+
+async function loadQueue(redraw = true) {
+  if (SNAPSHOT) return;
+  const state = app.fila = app.fila || {}, request = state.request = (state.request || 0) + 1;
+  try {
+    const data = await chatRequest("/api/fila");
+    if (request !== state.request) return;
+    for (const item of data.pedidos) {
+      const known = state.data?.pedidos.find((old) => old.id === item.id);
+      if (known && known.situacao !== item.situacao && currentView() === "fila") announce(queueRequestText(item, data.programa));
+    }
+    state.data = data;
+    state.error = null;
+  } catch (error) {
+    if (request !== state.request) return;
+    state.error = error.message;
+  }
+  const mark = JSON.stringify((state.data?.trabalhos || []).map((job) => [job.card, job.situacao]).concat([[state.data?.programa]]));
+  const changed = mark !== state.mark;
+  state.mark = mark;
+  if (!redraw || !app.estado) return;
+  if (currentView() === "fila") drawQueue();
+  else if (currentView() === "quadro" && changed && !app.editando) await render();
+}
+
+async function sendQueue(action, extra = {}) {
+  try {
+    const item = await chatRequest("/api/fila", { id: crypto.randomUUID(), acao: action, ...extra });
+    announce(queueRequestText(item, app.fila.data?.programa));
+  } catch (error) {
+    announce("O pedido não foi enviado: " + error.message);
+  }
+  await loadQueue();
+}
+
+function queueButton(action, request, { target = "", name = "", primary = false } = {}) {
+  const waiting = queueWaiting(request) && request.acao === action;
+  // aria-disabled no lugar de disabled: o foco do teclado continua no botão enquanto o pedido espera.
+  return h("button", { type: "button", class: "botao" + (primary ? " primario" : ""), "data-focus": `${action}:${target}`, "aria-disabled": waiting ? "true" : null,
+    "aria-label": name ? `${QUEUE_ACTIONS[action]}: ${name}` : null,
+    onclick: () => { if (!waiting) sendQueue(action, target ? { trabalho: target } : {}); } }, QUEUE_ACTIONS[action]);
+}
+
+function queueRow(job, data) {
+  const [label, color] = QUEUE_STATES[job.situacao] || [job.situacao, "gray"];
+  const task = queueTask(job), request = queueRequest(data, job.id), name = job.titulo || job.id;
+  const waiting = ["agendado", "segurado"].includes(job.situacao);
+  // Um pedido posterior para a fila inteira pode desfazer este: o botão volta a aceitar o clique.
+  const whole = queueRequest(data, ""), replaced = queueWaiting(whole) && data.pedidos.indexOf(whole) > data.pedidos.indexOf(request);
+  const facts = [job.grupo, job.etapa, job.desde ? `começou às ${queueClock(job.desde)}` : null, job.fim ? `terminou às ${queueClock(job.fim)}` : null].filter(Boolean).join(" · ");
+  return h("li", { class: "fila-linha" },
+    h("div", { class: "fila-nome" },
+      h("div", { class: "fila-titulo" }, task ? h("button", { class: "link", type: "button", "data-focus": "card:" + job.id, "aria-label": `Abrir o card de ${name}`,
+        onclick: () => openTask(task.id) }, task.numero ? `@${task.numero}` : "Card") : null, h("span", {}, name)),
+      facts || job.sinal ? h("small", {}, facts, job.sinal && !waiting && job.situacao !== "terminado" ? [facts ? " · " : "", "último sinal ",
+        h("span", { "data-agente-ts": job.sinal, title: when(job.sinal) }, agentAgo(job.sinal))] : null) : null,
+      job.detalhe ? h("small", {}, job.detalhe) : null,
+      request ? h("small", { class: "fila-pedido " + request.situacao }, queueRequestText(request, data.programa)) : null),
+    pill(label, color),
+    h("div", { class: "fila-botoes" }, queueActions(job, data.trabalhos).map((action) => queueButton(action, replaced ? null : request, { target: job.id, name })),
+      job.conversa ? h("button", { type: "button", class: "botao", "data-focus": "conversa:" + job.id, "aria-label": `Ver conversa: ${name}`,
+        onclick: () => openQueueChat(job) }, "Ver conversa") : null));
+}
+
+// O mesmo retrato do comando `yabook_estado.py`: quem trabalha agora e quantos agentes ainda cabem, com a conta à vista.
+function workingFacts(agent) {
+  const minutes = agent.minutos, hours = Math.floor(minutes / 60);
+  return [agent.etapa, minutes == null ? "sem hora de início" : minutes < 60 ? `há ${minutes} min` : `há ${hours} h ${String(minutes % 60).padStart(2, "0")}`,
+    agent.origem === "fila" ? `fila ${agent.fila}` : agentName(agent.origem), agent.sinal_min >= 5 ? `sem sinal há ${agent.sinal_min} min` : null].filter(Boolean).join(" · ");
+}
+
+function drawWorking(data, absent) {
+  const now = data.agora;
+  if (!now.ligado) return null;
+  if (now.erro) return h("div", { class: "aviso erro", role: "alert" }, "Não foi possível ler quem trabalha agora: " + now.erro);
+  // Os trabalhos da fila desta tela já aparecem em Rodando, com os botões.
+  const others = now.agentes.filter((agent) => !agent.na_tela);
+  const box = (name, value, note) => h("div", { class: "fila-numero" }, h("span", {}, name), h("strong", {}, value), note ? h("small", {}, note) : null);
+  const silent = now.filas.filter((queue) => queue.programa === "sem sinal").map((queue) => queue.nome);
+  return [h("div", { class: "fila-agora" },
+      box("Trabalhando agora", String(now.agentes.length), silent.length ? `sem sinal da fila ${silent.join(", ")}` : null),
+      box("Ainda cabem", now.cabem == null ? "Não sei" : String(now.cabem), now.conta),
+      box("Memória livre", now.memoria_livre_gb == null ? "Sem dados" : `${String(now.memoria_livre_gb).replace(".", ",")} GB`),
+      absent ? [queueUsage("Limite de 5 horas", now.uso.five_hour), queueUsage("Limite da semana", now.uso.seven_day)] : null),
+    others.length ? h("section", { class: "caixa", "aria-label": "Trabalhando agora" },
+      h("header", {}, h("h2", {}, absent ? "Trabalhando agora" : "Trabalhando fora desta fila"), h("span", { class: "contador" }, String(others.length))),
+      h("ul", {}, others.map((agent) => h("li", { class: "fila-linha" }, h("div", { class: "fila-nome" },
+        h("div", { class: "fila-titulo" }, h("span", {}, agent.titulo)), h("small", {}, workingFacts(agent))))))) : null];
+}
+
+function drawQueue() {
+  const state = app.fila, data = state.data;
+  if (!state.node) return;
+  const absent = !data || (data.programa === "ausente" && !data.trabalhos.length);
+  state.body.hidden = absent;
+  fill(state.now, data?.agora ? drawWorking(data, absent) : null);
+  fill(state.empty, state.error ? h("div", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar a fila: " + state.error) : null,
+    !data && !state.error ? loadingState() : absent && data ? (data.agora?.filas?.length
+      ? h("p", { class: "vazio" }, "A fila desta máquina ainda não aceita pedidos por aqui: a tela só mostra o que ela está fazendo.")
+      : emptyState("Nenhuma fila neste computador", "Os trabalhos aparecem aqui quando o programa da fila rodar nesta máquina.")) : null);
+  if (absent) return;
+  const focused = state.node.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const request = queueRequest(data, ""), alive = data.programa === "ligado";
+  fill(state.head, h("div", { class: "fila-estado" }, h("strong", { class: alive ? null : "fila-sem-sinal" }, alive ? null : icon("alerta"), queueProgramText(data)),
+      request ? h("small", { class: "fila-pedido " + request.situacao }, queueRequestText(request, data.programa)) : null),
+    h("div", { class: "fila-botoes" }, queueButton("ligar", request, { primary: !alive || data.modo !== "ligada" }), queueButton("terminar", request), queueButton("parar tudo", request)));
+  fill(state.usage, queueUsage("Limite de 5 horas", data.uso?.five_hour), queueUsage("Limite da semana", data.uso?.seven_day));
+  if (!state.slots.value && data.vagas && document.activeElement !== state.slots) state.slots.value = data.vagas;
+  const slots = queueRequest(data, "vagas");
+  state.slotsNow.textContent = (data.vagas ? `Agora: ${data.vagas}` : "Agora: sem número definido") + (slots ? ` · ${queueRequestText(slots, data.programa)}` : "");
+  const opened = state.lists.querySelector("details")?.open;
+  const known = QUEUE_GROUPS.flatMap(([, states]) => states);
+  fill(state.lists, QUEUE_GROUPS.map(([title, states]) => {
+    const jobs = data.trabalhos.filter((job) => states.includes(job.situacao) || (title === "Esperando a vez" && !known.includes(job.situacao)));
+    if (!jobs.length && !["Rodando", "Esperando a vez"].includes(title)) return null;
+    const rows = jobs.length ? h("ul", {}, jobs.map((job) => queueRow(job, data))) : h("p", { class: "vazio" }, "Nenhum trabalho");
+    const count = h("span", { class: "contador" }, String(jobs.length));
+    return title === "Terminados" ? h("details", { class: "caixa", open: opened }, h("summary", { "data-focus": "terminados" }, h("h2", {}, title), count), rows)
+      : h("section", { class: "caixa", "aria-label": title }, h("header", {}, h("h2", {}, title), count), rows);
+  }));
+  // O botão usado pode ter saído da linha: o foco fica no trabalho, e não volta ao começo da página.
+  if (focused && !document.activeElement?.dataset?.focus) {
+    const nodes = [...state.node.querySelectorAll("[data-focus]")], target = focused.slice(focused.indexOf(":") + 1);
+    (nodes.find((node) => node.dataset.focus === focused) || (target && nodes.find((node) => node.dataset.focus.endsWith(":" + target) && !node.dataset.focus.startsWith("card:"))))?.focus({ preventScroll: true });
+  }
+  const chat = state.chat;
+  if (chat?.body.isConnected && !document.getElementById("painel").hidden) {
+    chat.chat.estado = data.trabalhos.find((job) => job.id === chat.key)?.situacao === "rodando" ? "trabalhando" : "terminou";
+    loadChatMessages(chat);
+  }
+}
+
+function openQueueChat(job) {
+  const view = createChatColumn(job.id);
+  view.chat = { agente: job.agente || "claude", conversa: job.conversa, estado: job.situacao === "rodando" ? "trabalhando" : "terminou" };
+  app.fila.chat = view;
+  showPanel(h("h2", {}, "Conversa: " + (job.titulo || job.id)), h("div", { class: "fila-conversa" }, view.body));
+  loadChatMessages(view);
+}
+
 // Anotações (#778): lista à esquerda e uma anotação aberta; cada salvamento vira uma versão na base (`anotacoes/`).
 function createNotes() {
   const list = h("ul", { class: "anotacoes-itens" });
@@ -4229,14 +4852,25 @@ async function removeNote() {
   loadNotes().catch(() => {});
 }
 
-const NAV_GROUPS = [
-  { titulo: "Trabalho", visoes: ["quadro", "agentes", "conversas", "anotacoes"] },
-  { titulo: "Planejamento", visoes: ["prazos", "perguntas"] },
-  { titulo: "Horas e registros", visoes: ["semana", "ficha", "historico", "metricas", "materiais"] },
-];
-const ORDER = NAV_GROUPS.flatMap((group) => group.visoes);
+// Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
+const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"];
 
-// Alt+1 a Alt+0 cobrem as dez primeiras visões do menu; tela nova entra no fim para não mudar as teclas em uso.
+// As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
+function pinnedViews() {
+  try {
+    const saved = JSON.parse(pref("menu.fixas", "null"));
+    if (Array.isArray(saved)) return [...new Set(saved)].filter((name) => ORDER.includes(name));
+  } catch (error) { /* preferência ilegível: usa o padrão */ }
+  return DEFAULT_PINNED;
+}
+
+function menuOrder() {
+  const pinned = pinnedViews();
+  return [...pinned, ...ORDER.filter((name) => !pinned.includes(name))];
+}
+
+// Alt+1 a Alt+0 seguem as dez primeiras telas do menu, na ordem que a pessoa escolheu.
 function viewShortcut(index) {
   return index < 10 ? `Alt+${(index + 1) % 10}` : null;
 }
@@ -4320,7 +4954,7 @@ function weekday(iso) {
   return ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(iso + "T12:00:00").getDay()];
 }
 
-// Semana (#927): abas e planejamento. O plano muda pela conversa; a tela só mostra.
+// Semana (#927, #965): abas e limites de uso. A tela mostra e avisa; nada trava.
 const LONG_DAYS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
 function longDay(iso) {
@@ -4331,7 +4965,7 @@ function weekTabs(current) {
   const tab = (key, name) => h("button", { type: "button", "data-focus": "semana-" + key, "aria-pressed": String(key === current),
     onclick: () => { setPref("semana.aba", key); render(); } }, name);
   return h("div", { class: "semana-abas", role: "group", "aria-label": "Abas da semana" },
-    tab("atividade", "Atividade"), tab("planejamento", "Planejamento"));
+    tab("limites", "Limites"), tab("atividade", "Atividade"), tab("rotinas", "Rotinas"));
 }
 
 function percent(value) {
@@ -4357,9 +4991,9 @@ function renewalText(iso, dateless) {
 }
 
 function usageWindow(account, name, data, marks) {
-  const current = data.estado === "atual" && Date.parse(data.renova) > Date.now();
+  const current = isCurrent(data);
   const expired = data.estado !== "sem_dados" && !current;
-  const renews = data.renova && Date.parse(data.renova) > Date.now() ? (marks ? renewalText(data.renova, data.sem_hora) : `Renova às ${data.renova.slice(11, 16).replace(":", "h")}`)
+  const renews = data.renova && Date.parse(data.renova) > Date.now() ? (marks ? renewalText(data.renova, data.sem_hora) : `Renova às ${shortHour(data.renova.slice(11, 16))}`)
     : expired ? "Já renovou" : null;
   return h("div", { class: "plano-janela" },
     h("div", { class: "plano-conta-topo" }, h("span", {}, name),
@@ -4368,8 +5002,24 @@ function usageWindow(account, name, data, marks) {
     h("div", { class: "plano-barra " + ((current && data.aviso) || ""), "aria-hidden": "true" },
       current ? h("i", { style: `width:${Math.min(100, shown(account, data.usado))}%` }) : null,
       marks ? [data.desenvolver, data.maximo].map((mark) => h("b", { style: `left:${shown(account, mark)}%` })) : null),
-    h("p", {}, renews, renews && data.lido ? " · " : null,
-      data.lido ? ["lido ", h("span", { "data-agente-ts": data.lido, title: when(data.lido) }, agentAgo(data.lido))] : null));
+    h("p", {}, renews, renews && data.lido ? " · " : null, readAt(data)));
+}
+
+function isCurrent(data) {
+  return data.estado === "atual" && Date.parse(data.renova) > Date.now();
+}
+
+// Hora da leitura. Passada meia hora ela aparece como antiga, também com a página aberta.
+function readAt(data) {
+  if (!data.lido) return null;
+  const old = data.antiga || Date.now() - Date.parse(data.lido) > 1800000;
+  return h("span", { class: old ? "leitura-antiga" : null }, old ? "leitura antiga, de " : "lido às ", clockTime(data.lido), " (",
+    h("span", { "data-agente-ts": data.lido, title: when(data.lido) }, agentAgo(data.lido)), ")");
+}
+
+function clockTime(iso) {
+  const moment = new Date(iso);
+  return shortHour(`${moment.getHours()}:${String(moment.getMinutes()).padStart(2, "0")}`);
 }
 
 async function changeAccounts(acao, conta) {
@@ -4394,9 +5044,8 @@ function accountCard(account) {
 }
 
 function accountsPanel(accounts) {
-  const current = (data) => data.estado === "atual" && Date.parse(data.renova) > Date.now();
   const same = new Set(accounts.map((item) => `${item.desenvolver}/${item.maximo}`)).size === 1;
-  const summary = accounts.map((item) => `${item.nome} ${current(item) ? percent(shown(item, item.usado)) + (countsDown(item) ? " restante" : " usado") : "sem dados"}`).join(" · ");
+  const summary = accounts.map((item) => `${item.nome} ${isCurrent(item) ? percent(shown(item, item.usado)) + (countsDown(item) ? " restante" : " usado") : "sem dados"}`).join(" · ");
   const marks = (item) => `${percent(shown(item, item.desenvolver))} para de desenvolver, ${percent(shown(item, item.maximo))} troca de conta`;
   const down = accounts.find(countsDown), up = accounts.find((item) => !countsDown(item));
   const form = h("form", { class: "plano-conta-nova", onsubmit: (event) => { event.preventDefault(); changeAccounts("adicionar", app.contaNova || ""); } },
@@ -4421,167 +5070,246 @@ function accountWarning(account) {
     : `${crossed(account.desenvolver)}: só planejamento, conversa e trabalho urgente.`);
 }
 
-const COMMITMENT_STATES = { pendente: ["", "A fazer"], feito: ["✓", "Feito"], nao_feito: ["×", "Não feito"] };
-const DAY_STATES = { hoje: "Hoje", planejado: "Planejado", a_fechar: "A fechar", fechado: "Fechado", livre: "Dia livre" };
+// O topo da tela: quanto usou, até quanto pode ir hoje e quando renova.
+function limitCard(account) {
+  const current = isCurrent(account), goal = account.meta || {}, down = countsDown(account);
+  const today = goal.primeiro ? "usar primeiro" : goal.limite === undefined ? "sem leitura para calcular"
+    : `${down ? "restar" : "até"} ${percent(shown(account, Math.round(goal.limite)))}`;
+  return h("section", { class: "limite-conta" }, h("h3", {}, account.nome),
+    h("div", { class: "limite-numeros" },
+      h("p", {}, h("strong", {}, current ? percent(shown(account, account.usado)) : "—"), h("span", {}, down ? "restante na semana" : "usado na semana")),
+      h("p", { class: "limite-hoje" }, h("strong", {}, today), h("span", {}, goal.limite_final ? `hoje de manhã; depois, ${down ? "restar" : "até"} ${percent(shown(account, goal.limite_final))}` : "hoje"))),
+    h("div", { class: "plano-barra " + ((current && account.aviso) || ""), "aria-hidden": "true" },
+      current ? h("i", { style: `width:${Math.min(100, shown(account, account.usado))}%` }) : null,
+      goal.limite === undefined ? null : h("b", { style: `left:${shown(account, goal.limite)}%`, title: "Meta de hoje" })),
+    h("p", {}, account.renova && Date.parse(account.renova) > Date.now() ? renewalText(account.renova, account.sem_hora) : account.lido ? "Já renovou; sem leitura nova" : "Sem leitura"),
+    account.lido && current ? h("p", {}, readAt(account)) : null,
+    usageWindow(account, "5 horas", account.curta, false));
+}
 
-function commitment(item) {
-  const [mark, name] = COMMITMENT_STATES[item.estado];
-  const text = (item.numero ? `@${item.numero} ` : "") + item.texto;
-  const note = [item.de ? `Veio de ${longDay(item.de)}, ${fmtDate(item.de)}.` : null,
-    item.motivo ? item.motivo.replace(/[.\s]*$/, ".") : null,
-    item.estado === "nao_feito" ? (item.para ? `Foi para ${longDay(item.para)}, ${fmtDate(item.para)}.` : "Saiu do plano.") : null].filter(Boolean);
-  return h("li", { class: "plano-item " + item.estado },
-    h("span", { class: "plano-marca", role: "img", "aria-label": name, title: name }, mark),
-    h("div", {}, item.tarefa ? h("button", { class: "link", type: "button", onclick: () => openTask(item.tarefa) }, text) : text,
-      note.length ? h("p", {}, note.join(" ")) : null,
-      item.tarefa && item.estado !== "nao_feito" ? cardDetails(item.tarefa, item.pr) : null));
+// O próximo card de cada plano, por prioridade. É recomendação: sem dia marcado.
+function pickNow(items) {
+  const link = (card) => h("button", { class: "link", type: "button", onclick: () => openTask(card.id) }, (card.numero ? `@${card.numero} ` : "") + card.titulo);
+  return h("section", { class: "pegar-agora" }, h("h2", {}, "Pegar agora"),
+    items.length ? h("ul", {}, items.map((item) => h("li", {}, h("span", { class: "selo neutro" }, item.plano), link(item.card),
+      item.card.prioridade ? h("span", { class: "vazio" }, `P${item.card.prioridade}, ${item.card.prioridade_motivo}`) : null,
+      item.andamento.length ? h("span", { class: "vazio" }, "em andamento: ", item.andamento.map((card, index) => [index ? ", " : null,
+        h("button", { class: "link", type: "button", title: card.titulo, onclick: () => openTask(card.id) }, card.numero ? `@${card.numero}` : card.titulo)])) : null)))
+      : h("p", { class: "vazio" }, "Nenhum plano com card pronto para começar."));
 }
 
 // Meta do dia por conta: até onde ir, de hoje em diante, ou a última leitura de um dia passado.
-function dayUsage(day, today, open = false) {
-  const past = day.data < today, known = day.uso.filter((item) => item.primeiro || (past ? item.usado : item.limite) !== undefined);
-  const renewals = day.uso.filter((item) => item.renova !== undefined);
-  const real = new Map(day.data === today ? (app.planoContas || []).filter((item) => item.estado === "atual").map((item) => [item.conta, item.usado]) : []);
-  return [known.length || !day.uso.length ? null : h("span", { class: "plano-uso" }, "Uso sem dados"),
-    known.length ? day.uso.map((item) => {
-      const value = past ? item.usado : item.limite;
-      const used = real.get(item.conta), down = countsDown(item);
-      const amount = (number) => percent(shown(item, number)), goal = down ? "restar " : "até ";
+function dayUsage(day, today) {
+  const past = day.data < today, value = (item) => past ? item.usado : item.limite;
+  const known = day.uso.some((item) => (item.primeiro && !past) || value(item) !== undefined);
+  return [known || !day.uso.length ? null : h("span", { class: "plano-uso" }, past ? "Sem leitura neste dia" : "Uso sem dados"),
+    known ? day.uso.map((item) => {
+      const amount = (number) => percent(shown(item, number)), goal = countsDown(item) ? "restar " : "até ";
       return h("span", { class: "plano-uso" }, h("span", {}, item.nome),
-        h("b", {}, item.primeiro ? "usar primeiro" : value === undefined ? "sem dados" : (past ? "" : goal) + amount(past ? value : Math.round(value)) + (item.limite_final ? " de manhã" : ""),
-          item.limite_final ? h("span", {}, `${goal}${amount(item.limite_final)} às ${shortHour(item.renova)}`) : null,
-          open && value !== undefined ? (past ? (down ? " restante" : " usado") : used !== undefined ? ` · ${down ? "resta" : "usado"} ${amount(used)}` : day.data === today ? " · sem leitura" : "") : null));
+        h("b", {}, value(item) === undefined ? (item.primeiro ? "usar primeiro" : "sem dados")
+          : past ? amount(item.usado) + (countsDown(item) ? " restante" : " usado") : goal + amount(Math.round(item.limite)) + (item.limite_final ? " de manhã" : ""),
+          item.limite_final ? h("span", {}, `${goal}${amount(item.limite_final)}${item.renova ? ` às ${shortHour(item.renova)}` : " no resto do dia"}`) : null));
     }) : null,
-    renewals.map((item) => h("span", { class: "plano-renova" }, `${item.nome} renova` + (item.renova ? ` às ${shortHour(item.renova)}` : "")))];
+    day.uso.filter((item) => item.renova !== undefined).map((item) => h("span", { class: "plano-renova" }, `${item.nome} renova` + (item.renova ? ` às ${shortHour(item.renova)}` : "")))];
 }
 
-// Cards com prazo no dia que ainda não viraram compromisso.
+// Prazos do dia, dos mesmos cards da tela Calendário.
 function dueCards(day) {
-  const planned = new Set(day.itens.map((item) => item.tarefa));
-  return app.estado.tarefas.filter((task) => task.prazo === day.data && !planned.has(task.id) && !["concluido", "arquivado"].includes(task.papel));
+  return app.estado.tarefas.filter((task) => task.prazo === day.data && !["concluido", "arquivado"].includes(task.papel));
 }
 
-// O que falta, situação, tamanho, agente, issue e PR de um card, no dia aberto.
-function cardDetails(id, pull) {
-  const task = app.estado.tarefas.find((item) => item.id === id);
-  if (!task) return null;
-  const link = (href, text) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
-  const issue = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec([].concat(task.issue || [])[0] || "");
-  return [task.proximo_passo ? h("p", {}, "Falta: " + task.proximo_passo) : null,
-    h("div", { class: "plano-dados" }, h("span", {}, columnName(task.coluna)), task.size ? h("span", {}, "Tamanho " + task.size) : null,
-      issue ? link(`https://github.com/${issue[1]}/issues/${issue[2]}`, "Issue #" + issue[2]) : null, pull ? link(pull.url, "PR #" + pull.numero) : null,
-      agentBadge(task))];
-}
-
-// Lembretes do dia; hoje também traz os atrasados.
-function dayReminders(day, today) {
-  const due = remindersHere().filter((item) => item.data && (item.data.slice(0, 10) === day.data || (day.data === today && item.data.slice(0, 10) < today)));
-  return due.length ? h("section", {}, h("h4", {}, "Lembretes"), h("ul", {}, due.map((item) => h("li", {},
-    item.tarefa ? h("button", { class: "link", type: "button", onclick: () => openTask(item.tarefa.id) }, item.texto) : item.texto)))) : null;
-}
-
-// Conversas que esperam a pessoa agora.
-function dayWaiting(day, today) {
-  if (day.data !== today) return null;
-  const waiting = app.estado.tarefas.filter((task) => taskChats(task).some((chat) => chat.estado === "precisa de voce"));
-  return waiting.length ? h("section", {}, h("h4", {}, "Espera resposta sua"), h("ul", {}, waiting.map((task) => h("li", {},
-    h("button", { class: "link", type: "button", onclick: () => openTask(task.id) }, (task.numero ? `@${task.numero} ` : "") + task.titulo), agentBadge(task))))) : null;
-}
-
-// Um dia na grade, no formato da Atividade; o clique expande o dia e leva os outros para baixo dele.
-function planCard(day, today, show) {
-  const free = day.livre.reduce((sum, task) => sum + task.horas, 0);
-  return h("button", { class: "dia-card plano-card" + (day.data === today ? " hoje" : ""), type: "button", "data-focus": "dia-" + day.data, "data-dia": day.data, "aria-expanded": "false",
-    "aria-label": `Abrir ${longDay(day.data)}, ${fmtDate(day.data)}: ${DAY_STATES[day.situacao]}`,
-    onclick: () => show(day) },
-    h("span", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
-    h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao]),
-    day.itens.slice(0, 3).map((item) => h("span", { class: "plano-item " + item.estado },
-      h("span", { class: "plano-marca", "aria-hidden": "true" }, COMMITMENT_STATES[item.estado][0]), h("span", { class: "plano-resumo" }, item.texto))),
-    day.itens.length > 3 ? h("span", { class: "dia-vazio" }, `+${day.itens.length - 3} a ver`) : null,
-    dueCards(day).map((task) => h("span", { class: "plano-prazo" }, "Prazo: " + task.titulo)),
-    free ? h("span", { class: "dia-vazio" }, `Fora do plano: ${summaryTime(free)}`) : null,
-    h("span", { class: "plano-usos" }, dayUsage(day, today)));
-}
-
-function planDay(day, today, show) {
+function limitDay(day, today) {
   const due = dueCards(day);
-  const name = longDay(day.data), shown = day.livre.slice(0, 10), rest = day.livre.length - shown.length;
-  return h("article", { class: "plano-dia" + (day.data === today ? " hoje" : ""), "data-dia": day.data },
-    h("header", {}, h("h3", {}, `${name[0].toUpperCase()}${name.slice(1)}, ${fmtDate(day.data)}`),
-      h("span", { class: "plano-situacao " + day.situacao }, DAY_STATES[day.situacao]),
-      h("button", { class: "botao", type: "button", "data-focus": "plano-fechar", "aria-expanded": "true", onclick: () => show(null) }, "Fechar")),
-    h("div", { class: "plano-usos" }, dayUsage(day, today, true)),
-    h("div", { class: "plano-colunas" },
-      h("section", {}, h("h4", {}, "Preciso fazer"), day.itens.length ? h("ul", {}, day.itens.map(commitment))
-        : h("p", { class: "vazio" }, "Nenhum compromisso")),
-      due.length ? h("section", {}, h("h4", {}, "Com prazo neste dia"), h("ul", {}, due.map((task) => h("li", {},
-        h("button", { class: "link", type: "button", onclick: () => openTask(task.id) }, `@${task.numero} ${task.titulo}`), cardDetails(task.id))))) : null,
-      dayWaiting(day, today), dayReminders(day, today),
-      day.data > today ? null : h("section", {}, h("h4", { title: "Trabalho capturado que não estava nos compromissos" }, "Trabalhado fora do plano"), shown.length ? h("ul", {}, shown.map((task) => h("li", { class: "plano-livre" },
-          h("button", { class: "link", type: "button", onclick: () => openTask(task.tarefa) }, task.titulo), h("span", { title: recordedTime(task.horas) }, summaryTime(task.horas)))))
-        : h("p", { class: "vazio" }, day.data < today ? "Nada fora do plano" : "Aparece conforme você trabalha"),
-        rest > 0 ? h("button", { class: "link dia-mais", type: "button",
-          onclick: () => { app.ficha = day.data; location.hash = "ficha"; } }, `+${rest} na ficha`) : null)));
+  return h("article", { class: "dia-card plano-card" + (day.data === today ? " hoje" : ""), "aria-label": `${longDay(day.data)}, ${fmtDate(day.data)}` },
+    h("div", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
+    day.lembretes.map((item) => h("p", { class: "plano-lembrete" }, item.hora ? h("b", {}, shortHour(item.hora) + " ") : null, item.texto)),
+    due.map((task) => h("button", { class: "link plano-prazo", type: "button", onclick: () => openTask(task.id) }, "Prazo: " + (task.numero ? `@${task.numero} ` : "") + task.titulo)),
+    h("div", { class: "plano-usos" }, dayUsage(day, today)));
 }
 
-// Anima cada dia da posição antiga para a nova; o que abriu ou fechou também muda de tamanho.
-function animateDays(area, change) {
-  const boxes = () => new Map([...area.querySelectorAll("[data-dia]")].map((node) => [node.dataset.dia, { node, box: node.getBoundingClientRect() }]));
-  const before = boxes();
-  change();
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const timing = { duration: 260, easing: "cubic-bezier(.2, .8, .2, 1)" };
-  for (const [key, { node, box }] of boxes()) {
-    const old = before.get(key);
-    if (!old || !box.width || !box.height) continue;
-    const resized = old.node.tagName !== node.tagName;
-    const scale = resized ? ` scale(${old.box.width / box.width}, ${old.box.height / box.height})` : "";
-    const layer = resized ? { zIndex: 1 } : {};  // o dia que abre ou fecha passa por cima dos outros
-    node.animate([{ ...layer, transformOrigin: "0 0", transform: `translate(${old.box.left - box.left}px, ${old.box.top - box.top}px)${scale}` },
-      { ...layer, transformOrigin: "0 0", transform: "none" }], timing);
-    if (resized) for (const child of node.children) child.animate([{ opacity: 0 }, { opacity: 0, offset: .35 }, { opacity: 1 }], timing);
-  }
-}
-
-const CYCLES = { anterior: "Ciclo anterior", atual: "Ciclo atual", a_planejar: "Ciclo a planejar" };
-
-// Dias passados com compromisso sem resposta: só avisa e leva até o dia.
-function openDays(dates) {
-  if (!dates.length) return null;
-  const last = dates.slice(-3).reverse();
-  return h("p", { class: "plano-aviso desenvolver", role: "status" },
-    dates.length === 1 ? "1 dia a fechar: " : `${dates.length} dias a fechar: `,
-    last.map((date, index) => [index ? ", " : null, h("button", { class: "link", type: "button",
-      onclick: () => { app.plano = app.planoDia = date; render(); } }, `${longDay(date)}, ${fmtDate(date)}`)]),
-    dates.length > last.length ? " e anteriores" : null);
-}
-
-function weekPlan(plan, ref) {
-  const open = plan.dias.find((day) => day.data === app.planoDia);
-  const area = h("div", {}), cycles = new Map();
-  for (const day of plan.dias) cycles.set(day.ciclo.fim, [...(cycles.get(day.ciclo.fim) || []), day]);
-  // Todos os dias numa linha só; o nome do ciclo ocupa a largura dos dias dele.
-  const draw = (day) => fill(area, day ? planDay(day, plan.hoje, show) : null,
-    h("div", { class: "plano-linha", style: `--dias:${plan.dias.length - (day ? 1 : 0)}` }, [...cycles.values()].map((all) => {
-      const days = all.filter((item) => item !== day), cycle = all[0].ciclo;
-      return days.length ? [h("h3", { class: "plano-ciclo", style: `--largura:${days.length}` }, CYCLES[cycle.situacao],
-        h("span", {}, `${longDay(cycle.inicio)}, ${fmtDate(cycle.inicio)}, a ${longDay(cycle.fim)}, ${fmtDate(cycle.fim)}`)),
-        days.map((item) => planCard(item, plan.hoje, show))] : null;
-    })));
-  const show = (day) => {  // troca só esta área, sem recarregar a página
-    const previous = app.planoDia;
-    app.planoDia = day?.data || null;
-    animateDays(area, () => draw(day));
-    area.querySelector(day ? '[data-focus="plano-fechar"]' : `[data-focus="dia-${previous}"]`)?.focus();
-  };
-  app.planoContas = plan.contas;  // o dia aberto compara o uso real com a meta
-  draw(open);
-  return [accountsPanel(plan.contas), plan.contas.map(accountWarning),
-    openDays(plan.a_fechar),
+function weekLimits(plan, ref) {
+  const done = plan.concluidos;
+  app.planoContas = plan.contas;  // o painel de contas volta a esta lista se uma alteração falhar
+  return [h("div", { class: "limites-topo" }, plan.contas.map(limitCard)),
+    plan.contas.map(accountWarning),
+    pickNow(plan.pegar),
     dayNav("plano", ref, 7, `${fmtDate(plan.inicio)} a ${fmtDate(plan.dias[plan.dias.length - 1].data)}`),
-    area,
-    h("p", { class: "plano-marcas" }, "As metas são uma referência e nada trava. Para tirar ou incluir uma conta, abra Contas e limites.")];
+    h("div", { class: "plano-linha", style: `--dias:${plan.dias.length}` }, plan.dias.map((day) => limitDay(day, plan.hoje))),
+    done && h("p", { class: "plano-marcas" }, `Concluídos nos últimos ${done.dias} dias: ${done.do_plano} do plano e ${done.fora_do_plano} fora do plano. As metas são uma referência e nada trava.`),
+    accountsPanel(plan.contas)];
+}
+
+// Aba Rotinas (#926): hoje, semana e o que ainda não funciona. Só mostra e registra; nada é agendado aqui.
+const ROUTINE_DAYS = { seg: "segunda", ter: "terça", qua: "quarta", qui: "quinta", sex: "sexta", sab: "sábado", dom: "domingo" };
+const ROUTINE_STATES = { vai: ["→", "Vai rodar"], agora: ["→", "No horário"], rodou: ["✓", "Rodou"], falhou: ["✕", "Falhou"], sem_registro: ["!", "Sem registro"] };
+
+function routineRule(item) {
+  const rule = item.quando;
+  if (!rule) return "Horário a definir";
+  if (rule === "entregas") return "Por quantidade de entregas";
+  if (rule === "sem-dia") return "Sem dia fixo";
+  const [days, time] = rule.split(" ");
+  const names = days === "todo-dia" ? "Todo dia" : days === "seg,ter,qua,qui,sex" ? "Segunda a sexta"
+    : days.split(",").map((day) => ROUTINE_DAYS[day]).join(", ").replace(/^./, (letter) => letter.toUpperCase());
+  if (!time) return names;
+  const [from, to] = time.split("-");
+  return `${names}, ${to ? `das ${shortHour(from)} às ${shortHour(to)}` : `às ${shortHour(from)}`}`;
+}
+
+function routineTag(item) {
+  const days = item.quando.split(" ")[0];
+  const [kind, name] = !days ? ["definir", "horário a definir"] : days === "entregas" ? ["entregas", "por entregas"] : days === "sem-dia" ? ["so", "só neste dia"]
+    : days === "todo-dia" || days === "seg,ter,qua,qui,sex" ? ["diaria", "diária"] : ["semanal", "semanal"];
+  return h("span", { class: "selo neutro rotina-tipo", "data-tipo": kind }, name);
+}
+
+function routineState(state) {
+  const [mark, name] = ROUTINE_STATES[state];
+  return h("span", { class: "rotina-estado", "data-estado": state }, h("b", { "aria-hidden": "true" }, mark), name);
+}
+
+function routineMoment(value) {
+  const [date, time] = value.split(" ");
+  const distance = daysUntil(date);
+  const day = { "-1": "ontem", 0: "hoje", 1: "amanhã" }[distance] || `${longDay(date)}, ${fmtDate(date)}`;
+  return day + (time && time !== "00:00" ? ", às " + shortHour(time) : "");
+}
+
+function routineCounter(item) {
+  if (!item.contador) return "Ainda sem revisão gravada para contar";
+  const { entregas, dias, minimo_entregas: deliveries, minimo_dias: days, pronta } = item.contador;
+  const count = `${entregas} de ${deliveries} entregas`;
+  if (pronta) return `${count}. Pronta para rodar`;
+  const missing = [entregas < deliveries ? `${deliveries - entregas} entrega(s)` : "", dias < days ? `${days - dias} dia(s)` : ""].filter(Boolean);
+  return `${count}. Falta: ${missing.join(" e ")}`;
+}
+
+function routineNext(item) {
+  if (item.situacao === "encerrada") return "Encerrada";
+  if (item.situacao !== "ativa") return item.situacao === "proposta" ? "Depois de aprovada" : "Depois de ligada";
+  if (item.quando === "entregas") return routineCounter(item);
+  return item.proxima ? routineMoment(item.proxima) : "Sem data marcada";
+}
+
+function routineName(item) {
+  return h("button", { class: "link rotina-nome", type: "button", "data-focus": "rotina-" + item.id, title: "Ver o histórico", onclick: () => openRoutine(item) }, item.nome);
+}
+
+function routineCards(run) {
+  return run.tarefas.length ? h("span", { class: "rotina-cards" }, "Cards: ", run.tarefas.map((task, index) => [index ? ", " : null,
+    h("button", { class: "link", type: "button", title: task.titulo, onclick: () => { closePreview(); openTask(task.id); } }, task.numero ? `@${task.numero}` : task.titulo)])) : null;
+}
+
+function routineDocument(run) {
+  if (run.confidencial) {
+    if (!run.disponivel) return h("span", { class: "vazio" }, run.nesta_maquina ? "Original confidencial não encontrado nesta máquina" : `Original confidencial em outra máquina: ${run.maquina}`);
+    return h("button", { class: "link", type: "button", onclick: () => openRoutineOriginal(run) }, "Abrir o original, só nesta máquina");
+  }
+  const url = taskLinkUrl(run.documento);
+  return url ? h("a", { href: url.href, target: "_blank", rel: "noopener noreferrer" }, "Abrir o documento") : null;
+}
+
+async function openRoutineOriginal(run) {
+  try {
+    const response = await fetch("/api/rotinas/documento?vez=" + encodeURIComponent(run.id), { headers: { "X-YABook-Token": TOKEN } });
+    if (!response.ok) throw new Error((await response.json()).error);
+    const name = decodeURIComponent((response.headers.get("Content-Disposition") || "").split("UTF-8''")[1] || "documento");
+    const blob = await response.blob();
+    openPreview([{ nome: name, tamanho: blob.size, nota: "só nesta máquina", load: async () => blob }], 0);
+  } catch (error) { announce("Não foi possível abrir o documento: " + error.message); }
+}
+
+async function decideRoutine(run, button, answer) {
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/rotinas", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ vez: run.id, resposta: answer }) });
+    if (!response.ok) throw new Error((await response.json()).error || response.statusText);
+    announce({ aceito: "Marcada: pode seguir", descartado: "Marcada: não", depois: "Deixada para depois" }[answer] || "Marcada como decidida");
+    render();
+  } catch (error) { button.disabled = false; announce("Não foi possível marcar: " + error.message); }
+}
+
+// Histórico, cards que nasceram e quantas vezes a rotina deu em alguma coisa.
+function openRoutine(item) {
+  closePreview();
+  const close = h("button", { type: "button", class: "botao pequeno", "aria-label": "Fechar", title: "Fechar (Esc)" }, icon("fechar"));
+  const dialog = h("dialog", { class: "rotina-detalhe", "aria-label": "Rotina: " + item.nome },
+    h("header", {}, h("h2", {}, item.nome), close),
+    h("p", { class: "vazio" }, [routineRule(item), item.onde, item.quem_nome].filter(Boolean).join(" · ")),
+    item.nota ? h("p", {}, item.nota) : null,
+    h("p", {}, h("strong", {}, "Próxima: "), routineNext(item)),
+    item.atrasada ? h("p", { class: "rotina-atraso" }, "Atrasada: sem registro desde " + routineMoment(item.atrasada)) : null,
+    h("p", {}, `${item.vezes} ${item.vezes === 1 ? "vez registrada" : "vezes registradas"}; ${item.geraram} ${item.geraram === 1 ? "gerou" : "geraram"} tarefa ou decisão.`),
+    h("h3", {}, "Histórico"),
+    item.historico.length ? h("ul", {}, item.historico.map((run) => h("li", {},
+      h("div", { class: "rotina-vez" }, h("strong", {}, routineMoment(run.data)), routineState(run.situacao)),
+      h("span", {}, run.resultado),
+      run.pendente ? h("span", {}, "Ficou pendente: " + run.pendente) : null,
+      run.decisao ? h("span", {}, (run.decidida ? "Decidido: " : "Para decidir: ") + run.decisao + (run.resposta ? ` (${run.resposta})` : "")) : null,
+      routineCards(run), routineDocument(run))))
+      : h("p", { class: "vazio" }, "Nenhuma vez registrada."));
+  const state = { dialog };
+  app.visualizador = state;
+  close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", () => { dialog.remove(); if (app.visualizador === state) app.visualizador = null; });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function routineToday(entry, item) {
+  const run = entry.vez;
+  return h("li", { "data-estado": entry.estado }, h("span", { class: "rotina-hora" }, entry.hora ? shortHour(entry.hora) : "—"),
+    h("div", {}, routineName(item),
+      run ? [h("span", { class: "rotina-trouxe" }, run.resultado), run.pendente ? h("span", { class: "vazio" }, "Ficou pendente: " + run.pendente) : null, routineCards(run), routineDocument(run)]
+        : item.nota ? h("span", { class: "vazio" }, item.nota) : null),
+    routineTag(item), routineState(entry.estado));
+}
+
+function routineGroup(title, rows, hint) {
+  return h("section", {}, h("h3", {}, `${title} (${rows.length})`), h("p", { class: "vazio" }, hint),
+    rows.length ? h("ul", {}, rows.map((item) => h("li", {}, routineName(item), routineTag(item),
+      h("span", { class: "vazio" }, [routineRule(item), item.nota].filter(Boolean).join(". "))))) : null);
+}
+
+function routineDecisions(title, entries, byId) {
+  return entries.length ? h("section", { class: "rotinas-decidir" }, h("h2", {}, `${title} (${entries.length})`),
+    h("ul", {}, entries.map(({ rotina, vez }) => h("li", {}, h("div", {}, h("strong", {}, vez.decisao),
+      h("span", { class: "vazio" }, routineName(byId[rotina]), " · ", routineMoment(vez.data)), routineCards(vez), routineDocument(vez),
+      vez.item ? h("span", {}, "Recomendação: " + vez.item.recomendacao) : null),
+      vez.item ? [["Pode seguir", "aceito"], ["Não", "descartado"], ["Depois", "depois"]].map(([label, answer]) =>
+        h("button", { class: "botao", type: "button", "data-focus": answer + "-" + vez.id, "aria-label": label + ": " + vez.decisao,
+          onclick: (event) => decideRoutine(vez, event.currentTarget, answer) }, label))
+      : h("button", { class: "botao", type: "button", "data-focus": "decidir-" + vez.id, "aria-label": "Já decidi: " + vez.decisao,
+        onclick: (event) => decideRoutine(vez, event.currentTarget) }, "Já decidi"))))) : null;
+}
+
+function weekRoutines(data, ref) {
+  if (!data.rotinas.length) return emptyState("Nenhuma rotina ainda", "Peça ao agente para criar uma rotina, dizendo o nome e quando ela acontece.");
+  const byId = Object.fromEntries(data.rotinas.map((item) => [item.id, item]));
+  const active = data.rotinas.filter((item) => item.situacao === "ativa");
+  const next = active.filter((item) => item.proxima).sort((a, b) => a.proxima.localeCompare(b.proxima))[0];
+  const late = active.filter((item) => item.atrasada), counted = active.filter((item) => item.quando === "entregas");
+  const undated = active.filter((item) => !item.quando || (item.quando === "sem-dia" && !item.proxima));
+  return [
+    routineDecisions("Precisa de você", data.decisoes, byId),
+    routineDecisions("Para depois", data.para_depois || [], byId),
+    h("section", {}, h("h2", {}, `Hoje, ${longDay(data.hoje)}, ${fmtDate(data.hoje)}`),
+      data.itens_hoje.length ? h("ul", { class: "rotinas-hoje" }, data.itens_hoje.map((entry) => routineToday(entry, byId[entry.rotina])))
+        : h("p", { class: "rotinas-nada" }, "Nenhuma rotina roda hoje.", next ? h("span", { class: "vazio" }, `Próxima: ${next.nome}, ${routineMoment(next.proxima)}.`) : null),
+      late.length ? h("p", { class: "rotina-atraso" }, "Atrasadas, sem registro: ", late.map((item, index) => [index ? "; " : null, routineName(item), ` desde ${routineMoment(item.atrasada)}`])) : null),
+    h("section", {}, h("h2", {}, "Semana"), dayNav("rotinas", ref, 7, `${fmtDate(data.dias[0].data)} a ${fmtDate(data.dias[6].data)}`),
+      h("div", { class: "plano-linha rotinas-semana", style: "--dias:7" }, data.dias.map((day) =>
+        h("article", { class: "dia-card" + (day.data === data.hoje ? " hoje" : ""), "aria-label": `${longDay(day.data)}, ${fmtDate(day.data)}` },
+          h("div", { class: "dia-topo" }, h("span", {}, weekday(day.data)), h("strong", {}, day.data.slice(8, 10))),
+          day.itens.length ? h("ul", {}, day.itens.map((entry) => h("li", {}, entry.hora ? h("span", { class: "rotina-hora" }, shortHour(entry.hora)) : null,
+            routineName(byId[entry.rotina]), routineTag(byId[entry.rotina]), routineState(entry.estado)))) : h("p", { class: "vazio" }, "Nada roda")))),
+      counted.map((item) => h("p", { class: "rotinas-nada" }, h("span", {}, routineName(item), " ", routineTag(item)), h("span", { class: "vazio" }, "Sem dia: " + routineCounter(item)))),
+      undated.map((item) => h("p", { class: "rotinas-nada" }, routineName(item), h("span", { class: "vazio" }, item.quando ? "Sem dia fixo e sem data marcada" : "Horário a definir")))),
+    h("section", {}, h("h2", {}, "Ainda não funcionam"), h("div", { class: "rotinas-faltam" },
+      routineGroup("Falta ligar", data.rotinas.filter((item) => item.situacao === "desligada"), "Já existem, mas não rodam sozinhas."),
+      routineGroup("Só proposta", data.rotinas.filter((item) => item.situacao === "proposta"), "Ainda são ideia ou desenho.")))];
 }
 
 function shiftDate(iso, days) {
@@ -4605,8 +5333,8 @@ function when(ts) {
   return `${fmtDate(date)} ${time.slice(0, 5)}`;
 }
 
-const FIELD_LABELS = { documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
-  aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", assunto: "assunto", size: "size", pai: "faz parte de",
+const FIELD_LABELS = { documentos: "documentos", documentos_gerais: "documento geral", anexos: "anexos", proximo_passo: "próximo passo", descricao: "descrição", coluna: "coluna", prazo: "prazo", titulo: "título",
+  aguardando: "aguardando", aguardando_desde: "aguardando desde", ficha: "texto da ficha", prioridade: "prioridade", assunto: "assunto", assuntos_secundarios: "assuntos secundários", tipo_trabalho: "tipo de trabalho", size: "size", pai: "faz parte de",
   nivel: "nível", issue: "issue", demanda: "demanda", projeto: "projeto", pessoal: "pessoal", ordem: "ordem", resposta: "resposta" };
 
 function eventDetail(e, titles) {
@@ -4635,11 +5363,19 @@ function currentView() {
   return VIEWS[name] ? name : ORDER[0];
 }
 
+function decisionsLabel(count) {
+  return count === 1 ? "1 decisão espera por você" : count ? `${count} decisões esperam por você` : "";
+}
+
+function renderTitle() {
+  document.title = VIEWS[currentView()].titulo + " · YABook Tasks";
+}
+
 function renderViewHeader(name) {
   if (app.headerView !== name) {
     document.getElementById("visao-titulo").textContent = VIEWS[name].titulo;
     fill(document.getElementById("visao-icone"), icon(VIEWS[name].icone));
-    document.title = VIEWS[name].titulo + " · YABook Tasks";
+    renderTitle();
     app.headerView = name;
   }
   const date = document.getElementById("hoje-data");
@@ -4649,45 +5385,110 @@ function renderViewHeader(name) {
   }
 }
 
+function buildMenu(nav) {
+  const button = (name) => h("button", {
+    type: "button", class: "nav-item", "data-view": name,
+    onclick: () => { setMenuOpen(false); location.hash = name; document.getElementById("conteudo").focus({ preventScroll: true }); },
+    onkeydown: (event) => {
+      const visible = menuOrder().filter((item) => !app.menu.buttons[item].hidden), index = visible.indexOf(name);
+      let target;
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") target = (index + 1) % visible.length;
+      else if (event.key === "ArrowLeft" || event.key === "ArrowUp") target = (index - 1 + visible.length) % visible.length;
+      else if (event.key === "Home") target = 0;
+      else if (event.key === "End") target = visible.length - 1;
+      else return;
+      event.preventDefault();
+      app.menu.buttons[visible[target]].focus();
+      location.hash = visible[target];
+    },
+  }, icon(VIEWS[name].icone), h("span", { class: "nav-texto" }, VIEWS[name].titulo), h("span", { class: "contador", "data-count": name }));
+  const sum = h("span", { class: "contador" });
+  const menu = app.menu = {
+    buttons: Object.fromEntries(ORDER.map((name) => [name, button(name)])), sum,
+    toggle: h("button", { type: "button", class: "nav-mais", title: "Mais telas", onclick: () => { app.maisTelas = !app.maisTelas; renderTabs(); } },
+      icon("mais"), h("span", { class: "nav-texto" }, "Mais telas"), sum, h("i", { "aria-hidden": "true" })),
+    // No celular o menu fecha e esconde este botão: o foco passa ao botão Menu, para onde o painel devolve ao fechar.
+    organize: h("button", { type: "button", class: "nav-organizar", title: "Organizar menu", onclick: () => { setMenuOpen(false, true); showMenuOrganizer(); } },
+      icon("editar"), h("span", { class: "nav-texto" }, "Organizar menu")),
+    pinned: h("div", { class: "nav-grupo", role: "group", "aria-label": "Telas fixas" }),
+    more: h("div", { class: "nav-grupo", role: "group", "aria-label": "Mais telas" }),
+  };
+  fill(nav, menu.pinned, menu.more);
+}
+
 function renderTabs() {
   const nav = document.getElementById("abas");
   const current = currentView();
-  const counts = { perguntas: app.estado.perguntas.length, prazos: app.estado.prazos.length, historico: app.estado.eventos_pendentes };
-  if (!nav.children.length) {
-    fill(nav, NAV_GROUPS.map((group) => h("div", { class: "nav-grupo", role: "group", "aria-label": group.titulo },
-      h("span", { class: "nav-grupo-titulo", "aria-hidden": "true" }, group.titulo),
-      group.visoes.map((name) => {
-        const index = ORDER.indexOf(name);
-        return h("button", {
-          type: "button", class: "nav-item", title: VIEWS[name].titulo + (viewShortcut(index) ? ` (${viewShortcut(index)})` : ""), "data-view": name, "aria-keyshortcuts": viewShortcut(index),
-          onclick: () => { setMenuOpen(false); location.hash = name; document.getElementById("conteudo").focus({ preventScroll: true }); },
-          onkeydown: (event) => {
-            let target = index;
-            if (event.key === "ArrowRight" || event.key === "ArrowDown") target = (index + 1) % ORDER.length;
-            else if (event.key === "ArrowLeft" || event.key === "ArrowUp") target = (index - 1 + ORDER.length) % ORDER.length;
-            else if (event.key === "Home") target = 0;
-            else if (event.key === "End") target = ORDER.length - 1;
-            else return;
-            event.preventDefault();
-            nav.querySelectorAll("button[data-view]")[target].focus();
-            location.hash = ORDER[target];
-          },
-        }, icon(VIEWS[name].icone), h("span", { class: "nav-texto" }, VIEWS[name].titulo), h("span", { class: "contador", "data-count": name }));
-      }))));
+  const counts = { perguntas: decisionsWaiting(), prazos: app.estado.prazos.length, historico: app.estado.eventos_pendentes };
+  if (!app.menu) buildMenu(nav);
+  const { buttons, toggle, organize, sum } = app.menu;
+  const pinned = pinnedViews(), order = menuOrder(), open = !!app.maisTelas;
+  if (app.menu.order !== pinned.join()) {
+    // Move os mesmos botões, sem recriar: o foco volta para "Organizar menu" ao fechar o painel.
+    app.menu.pinned.append(...pinned.map((name) => buttons[name]));
+    app.menu.more.append(toggle, ...order.slice(pinned.length).map((name) => buttons[name]), organize);
+    app.menu.order = pinned.join();
   }
-  for (const button of nav.querySelectorAll("button[data-view]")) {
-    const name = button.dataset.view;
+  app.menu.pinned.hidden = !pinned.length;
+  toggle.setAttribute("aria-expanded", String(open));
+  organize.hidden = !open;
+  let hidden = 0;
+  order.forEach((name, index) => {
+    const button = buttons[name], count = button.querySelector(".contador"), shortcut = viewShortcut(index);
+    button.title = VIEWS[name].titulo + (shortcut ? ` (${shortcut})` : "");
+    if (shortcut) button.setAttribute("aria-keyshortcuts", shortcut);
+    else button.removeAttribute("aria-keyshortcuts");
     if (name === current) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
     button.tabIndex = name === current ? 0 : -1;
-    const count = button.querySelector(".contador");
     count.textContent = counts[name] || "";
     count.hidden = !counts[name];
-  }
+    // Com o grupo fechado, a tela recolhida que está aberta continua à vista, com o próprio aviso.
+    // Decisões com algo pendente nunca se recolhe: o número aparece em qualquer tela.
+    button.hidden = !open && index >= pinned.length && name !== current && !(name === "perguntas" && counts.perguntas);
+    if (button.hidden) hidden += counts[name] || 0;
+  });
+  renderTitle();
+  const waiting = document.getElementById("menu-decisoes");
+  if (waiting) { waiting.textContent = counts.perguntas || ""; waiting.title = decisionsLabel(counts.perguntas); }
+  sum.textContent = hidden || "";
+  sum.hidden = !hidden;
+  sum.title = hidden ? "Avisos das telas recolhidas" : "";
   if (app.tabsView !== current) {
-    nav.querySelector('[aria-current="page"]').scrollIntoView({ block: "nearest", inline: "nearest" });
+    buttons[current].scrollIntoView({ block: "nearest", inline: "nearest" });
     app.tabsView = current;
   }
+}
+
+// Fixar, soltar e reordenar por botões: vale igual no teclado e no celular.
+function showMenuOrganizer() {
+  const list = h("div", { class: "menu-organizar" });
+  const save = (names, focus) => {
+    setPref("menu.fixas", JSON.stringify(names));
+    renderTabs();
+    draw();
+    const target = [...list.querySelectorAll("button")].filter((button) => !button.disabled && button.dataset.focus?.startsWith(focus + ":"));
+    (target.find((button) => button.dataset.focus === app.menuFoco) || target[0])?.focus();
+  };
+  const action = (name, key, text, names, disabled = false) => h("button", { type: "button", class: "botao pequeno", disabled,
+    "data-focus": `${name}:${key}`, "aria-label": `${text}: ${VIEWS[name].titulo}`,
+    onclick: () => { app.menuFoco = `${name}:${key}`; save(names, name); } }, text);
+  const swap = (names, from, to) => names.map((name, index) => index === from ? names[to] : index === to ? names[from] : name);
+  const row = (name, ...actions) => h("li", {}, icon(VIEWS[name].icone), h("span", {}, VIEWS[name].titulo), actions);
+  const draw = () => {
+    const pinned = pinnedViews(), others = menuOrder().slice(pinned.length);
+    fill(list,
+      h("h3", {}, "Fixas"),
+      pinned.length ? h("ul", {}, pinned.map((name, index) => row(name,
+        action(name, "subir", "Subir", swap(pinned, index, index - 1), index === 0),
+        action(name, "descer", "Descer", swap(pinned, index, index + 1), index === pinned.length - 1),
+        action(name, "fixar", "Soltar", pinned.filter((item) => item !== name))))) : h("p", { class: "vazio" }, "Nenhuma tela fixa."),
+      h("h3", {}, "Mais telas"),
+      others.length ? h("ul", {}, others.map((name) => row(name, action(name, "fixar", "Fixar", [...pinned, name])))) : h("p", { class: "vazio" }, "Todas as telas estão fixas."),
+      h("button", { type: "button", class: "botao pequeno", onclick: () => save(DEFAULT_PINNED, DEFAULT_PINNED[0]) }, "Voltar ao menu inicial"));
+  };
+  draw();
+  showPanel(h("h2", {}, "Organizar menu"), h("p", { class: "vazio" }, "A escolha vale só neste computador. As teclas Alt+número seguem a ordem do menu."), list);
 }
 
 function announce(message) {
@@ -4708,13 +5509,16 @@ function loadingState() {
     h("div", { class: "esqueleto-pilha", "aria-hidden": "true" }, Array.from({ length: 3 }, () => h("div", { class: "esqueleto" }))));
 }
 
+const CONTROLS = "button, input, select, .card";
+
 function rememberControl() {
   const focused = document.activeElement;
   for (const group of ["opcoes", "edicao", "conteudo"]) {
     const container = document.getElementById(group);
     if (!container.contains(focused)) continue;
-    const controls = [...container.querySelectorAll("button, input, select")];
-    return { node: focused, group, key: focused.dataset.focus, id: focused.id, index: controls.indexOf(focused) };
+    const controls = [...container.querySelectorAll(CONTROLS)];
+    return { node: focused, group, key: focused.dataset.focus || focused.dataset.id, id: focused.id, index: controls.indexOf(focused),
+      cursor: focused.type === "text" ? [focused.selectionStart, focused.selectionEnd] : null };
   }
   return null;
 }
@@ -4722,9 +5526,11 @@ function rememberControl() {
 function restoreControl(saved) {
   if (!saved || saved.node.isConnected || document.activeElement !== document.body) return;
   const container = document.getElementById(saved.group);
-  const controls = [...container.querySelectorAll("button, input, select")];
-  const target = controls.find((node) => (saved.id && node.id === saved.id) || (saved.key && node.dataset.focus === saved.key)) || controls[saved.index];
-  if (target && !target.disabled) target.focus({ preventScroll: true });
+  const controls = [...container.querySelectorAll(CONTROLS)];
+  const target = controls.find((node) => (saved.id && node.id === saved.id) || (saved.key && (node.dataset.focus || node.dataset.id) === saved.key)) || controls[saved.index];
+  if (!target || target.disabled) return;
+  target.focus({ preventScroll: true });
+  if (saved.cursor && target.type === "text") target.setSelectionRange(...saved.cursor);
 }
 
 function prepareTables(node, name) {
@@ -4740,7 +5546,13 @@ function prepareTables(node, name) {
   return node;
 }
 
-async function render() {
+// Detalhes abertos pela pessoa, pelo título e pelo item da lista ou linha da tabela. Os números do título mudam com os dados.
+function detailKey(node) {
+  return [node.querySelector("summary")?.textContent.replace(/\d+/g, ""), (node.closest("li") || node.closest("tr")?.cells[0])?.textContent].join("|");
+}
+
+// `updating`: os dados mudaram com a pessoa na tela; o que ela lê ou abriu continua no lugar.
+async function render(updating) {
   if (!app.estado) return;
   const request = app.renderRequest = (app.renderRequest || 0) + 1;
   const savedFocus = rememberControl();
@@ -4754,13 +5566,15 @@ async function render() {
   const scroll = oldBoard ? { x: oldBoard.scrollLeft, mainX: main.scrollLeft, mainY: main.scrollTop,
     // Coluna vazia recolhida não tem área de itens: guarda só as que rolam.
     columns: [...oldBoard.querySelectorAll(".coluna")].map((n) => [n.dataset.coluna, n.querySelector(".itens")?.scrollTop || 0]) } : null;
+  const opened = new Set(changedView ? [] : [...main.querySelectorAll("details[open]")].map(detailKey));
+  const quiet = updating === true && app.viewPronta === name;
   app.view = name;
   document.documentElement.dataset.visao = name;
   if (changedView) renderNavigation();
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = effectiveState();
@@ -4807,7 +5621,7 @@ async function render() {
     restoreControl(savedFocus);
     const result = VIEWS[name].render(estado);
     const asynchronous = result && typeof result.then === "function";
-    if (asynchronous) loading = setTimeout(() => {
+    if (asynchronous && !quiet) loading = setTimeout(() => {
       if (request === app.renderRequest) main.replaceChildren(loadingState());
     }, 120);
     let node = asynchronous ? await result : result;
@@ -4817,7 +5631,11 @@ async function render() {
     boardShortcutObserver?.disconnect();
     boardShortcutObserver = null;
     document.getElementById("menu-codigo-tarefa")?.remove();
-    if (main.childNodes.length !== 1 || main.firstChild !== node) fill(main, node);  // mesmo nó: preserva foco e seleção
+    if (main.childNodes.length !== 1 || main.firstChild !== node) {  // mesmo nó: preserva foco e seleção
+      if (opened.size) for (const details of node.querySelectorAll("details")) if (opened.has(detailKey(details))) details.open = true;
+      fill(main, node);
+    }
+    app.viewPronta = name;
     const board = main.querySelector(".quadro");
     if (scroll) {
       if (board) {
@@ -4857,7 +5675,7 @@ function setMenuOpen(open, restoreFocus = false) {
   document.querySelector(".navegacao").classList.toggle("menu-aberto", open);
   button.setAttribute("aria-expanded", String(open));
   button.setAttribute("aria-label", open ? "Fechar menu de navegação" : "Abrir menu de navegação");
-  fill(button, icon(open ? "fechar" : "painel"), h("span", {}, "Menu"));
+  fill(button, icon(open ? "fechar" : "painel"), h("span", {}, "Menu"), h("span", { class: "contador", id: "menu-decisoes" }, (app.estado && decisionsWaiting()) || ""));
   if (open) document.querySelector('#abas [aria-current="page"]')?.focus({ preventScroll: true });
   if (restoreFocus) button.focus();
 }
@@ -4931,15 +5749,15 @@ function refresh() {
 async function readState() {
   const request = app.refreshRequest = (app.refreshRequest || 0) + 1;
   try {
-    const [state] = await Promise.all([api("/api/estado"), loadActivity(false)]);
+    const [state] = await Promise.all([api("/api/estado"), loadActivity(false), loadQueue(false)]);
     if (request !== app.refreshRequest) return app.refreshing;
     app.estado = state;
     app.cache = {};
     document.getElementById("maquina").textContent = app.estado.maquina || "local";
     const open = app.estado.tarefas.filter((t) => t.tipo !== "pergunta" && !["concluido", "arquivado"].includes(t.papel)).length;
-    document.getElementById("resumo").textContent = `${open} abertas · ${app.estado.epicos.length} épicos`;
+    document.getElementById("resumo").textContent = `${open} aberta${open === 1 ? "" : "s"} · ${app.estado.epicos.length} épico${app.estado.epicos.length === 1 ? "" : "s"}`;
     document.getElementById("resumo").title = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
-    await render();
+    await render(true);
     loadReminders();
     importLocalBoardFilters();
   } catch (error) {
@@ -4962,6 +5780,8 @@ function listen() {
   if (SNAPSHOT) { connection("", "Cópia estática: dados do momento da exportação"); return; }
   if (!window.EventSource) { connection("offline", "Atualização automática indisponível neste navegador"); return; }
   const source = new EventSource("/api/stream");
+  const refreshDecisions = () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); });
+  refreshDecisions();
   source.addEventListener("pronto", () => { connection("vivo", "Atualização automática ativa"); });
   source.addEventListener("sync", (event) => {
     const labels = { local: "Salvo neste PC", sincronizando: "Sincronizando",
@@ -4971,12 +5791,22 @@ function listen() {
     status.textContent = label;
     status.title = label;
   });
-  source.addEventListener("conversas", () => { loadActivity(); if (currentView() === "conversas") loadChats(); });
+  source.addEventListener("pcs", (event) => {
+    const { linhas, alerta } = JSON.parse(event.data), text = document.getElementById("pcs-texto");
+    text.hidden = !linhas.length;
+    text.textContent = linhas.join("\n");
+    text.classList.toggle("alerta", alerta);
+  });
+  source.addEventListener("conversas", () => { loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
+  source.addEventListener("decisoes", refreshDecisions);
+  source.addEventListener("fila", () => loadQueue());
+  source.addEventListener("testes", () => { if (currentView() === "testes") render(); });
   source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }
 
-window.addEventListener("hashchange", render);
+// O botão Voltar do navegador também troca de tela: o card aberto não fica por cima dela.
+window.addEventListener("hashchange", () => { closePanel(false); render(); });
 
 // `?tarefa=<id>` abre o painel da tarefa na carga (link da extensão do VS Code); o hash continua das visões.
 function openFromLink() {
@@ -4987,7 +5817,7 @@ function openFromLink() {
 function shortcutIconLegend() {
   const cards = [
     ["usuario", "Pessoal"], ["bandeira", "Prioridade, P1 é a mais urgente"], ["escala", "Tamanho"], ["etiqueta", "Código do chamado"], ["camadas", "Código do projeto"],
-    ["clipe", "Anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
+    ["clipe", "Documentos ou anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
     [LEVEL.historia[2], "História, descrição ou anotação"], [LEVEL.tarefa[2], "Tarefa"],
     ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],
     ["cadeado", "Informação confidencial"], ["pergunta", "Pergunta ou pendência"],
@@ -5003,7 +5833,7 @@ function shortcutIconLegend() {
     [h("span", { class: "ponto vivo" }), "Conexão ativa"],
     [h("span", { class: "ponto offline" }), "Reconectando"],
   ];
-  const views = ORDER.map(name => [VIEWS[name].icone, VIEWS[name].titulo]);
+  const views = menuOrder().map(name => [VIEWS[name].icone, VIEWS[name].titulo]);
   const actions = [
     ["busca", "Buscar"], ["filtro", "Filtros"], ["painel", "Abrir ou recolher a navegação"],
     ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
@@ -5029,9 +5859,10 @@ function showShortcuts() {
   showPanel(h("h2", {}, "Atalhos de teclado"), h("p", { class: "vazio" }, "Disponíveis quando você não estiver preenchendo um campo."),
     h("dl", { class: "atalhos" },
       h("dt", {}, h("kbd", {}, "/")), h("dd", {}, "Focar o filtro da visão"),
-      h("dt", {}, h("kbd", {}, "Alt"), " + ", h("kbd", {}, "1–9")), h("dd", {}, "Trocar de visão na ordem do menu"),
+      h("dt", {}, h("kbd", {}, "Alt"), " + ", h("kbd", {}, "número")), h("dd", {}, "Abrir a tela, na ordem do menu: "
+        + menuOrder().slice(0, 10).map((name, index) => `${(index + 1) % 10} ${VIEWS[name].titulo}`).join(" · ")),
       h("dt", {}, h("kbd", {}, "←"), " / ", h("kbd", {}, "→"), " / ", h("kbd", {}, "↑"), " / ", h("kbd", {}, "↓")), h("dd", {}, "Trocar de visão com o foco na navegação"),
-      h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última visão"),
+      h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última tela visível no menu"),
       h("dt", {}, h("kbd", {}, "Enter"), " / ", h("kbd", {}, "Espaço")), h("dd", {}, "Abrir o card em foco"),
       h("dt", {}, h("kbd", {}, "Esc")), h("dd", {}, "Fechar o painel e voltar ao item de origem"),
       h("dt", {}, h("kbd", {}, "?")), h("dd", {}, "Mostrar esta ajuda")),
@@ -5049,7 +5880,7 @@ document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey) return;
   if (event.altKey) {
     if (!event.shiftKey && /^[0-9]$/.test(event.key)) {
-      event.preventDefault(); setMenuOpen(false); closePanel(false); location.hash = ORDER[(Number(event.key) + 9) % 10] || ORDER[0];
+      event.preventDefault(); setMenuOpen(false); closePanel(false); location.hash = menuOrder()[(Number(event.key) + 9) % 10];
     }
     return;
   }
@@ -5170,10 +6001,10 @@ function effectiveState() {
   return value;
 }
 
-function draftTask(id, campos, extra = {}) {
+function draftTask(id, campos, extra = {}, base = null) {
   if (app.salvando) return;
   const original = app.estado.tarefas.find((t) => t.id === id);
-  const entry = app.rascunho.tarefas[id] || { revision: original.revision, campos: {}, unset: [] };
+  const entry = app.rascunho.tarefas[id] || { revision: base || original.revision, campos: {}, unset: [] };
   Object.assign(entry.campos, campos);
   Object.assign(entry, extra);
   app.rascunho.tarefas[id] = entry;
@@ -5191,7 +6022,7 @@ function indicateDrop(event) {
   event.preventDefault();
   event.dataTransfer.dropEffect = "move";
   const column = event.currentTarget;
-  const nodes = [...column.querySelectorAll(".card")].filter((n) => n.dataset.id !== app.dragId);
+  const nodes = columnCardNodes(column, app.dragId);
   const before = nodes.find((n) => { const rect = n.getBoundingClientRect(); return event.clientY < rect.top + rect.height / 2; });
   const marker = before || nodes[nodes.length - 1];
   const cls = before ? "inserir-antes" : "inserir-depois";
@@ -5217,10 +6048,12 @@ function dropCard(event, columnId, cards) {
     announce("Use Arquivar no card e informe o motivo.");
     return;
   }
+  // Card do grupo Em espera solto na coluna em que está gravado: nada muda na tela, então a ordem também não.
+  if (moving.coluna === columnId && !cards.some((t) => t.id === id)) return;
   const target = event.currentTarget;
   const others = cards.filter((t) => t.id !== id);
   let position = others.length;
-  [...target.querySelectorAll(".card")].filter((n) => n.dataset.id !== id).forEach((node, index) => {
+  columnCardNodes(target, id).forEach((node, index) => {
     const box = node.getBoundingClientRect();
     if (position === others.length && event.clientY < box.top + box.height / 2) position = index;
   });
@@ -5232,7 +6065,7 @@ function dropCard(event, columnId, cards) {
     }
     draftTask(id, { coluna: columnId });
     render();
-    announce("Tarefa movida no rascunho. Salve para gravar.");
+    announce(movedNotice(moving, columnId));
     return;
   }
   if (moving.nivel === "epico") {
@@ -5266,7 +6099,12 @@ function dropCard(event, columnId, cards) {
     if (Object.keys(campos).length) draftTask(current.id, campos);
   });
   render();
-  announce("Tarefa movida no rascunho. Salve para gravar.");
+  announce(movedNotice(moving, columnId));
+}
+
+function movedNotice(task, columnId) {
+  return "Tarefa movida no rascunho. Salve para gravar." + (task.aguardando && roleOf(columnId) === "pronto"
+    ? " Ela segue em Em espera, no Backlog, até você retirar o Aguardando." : "");
 }
 
 function renameColumn(column) {
@@ -5294,7 +6132,7 @@ function renameColumn(column) {
   input.select();
 }
 
-function archiveAction(task) {
+function archiveAction(task, base) {
   const reason = app.rascunho.tarefas[task.id]?.arquivar;
   if (reason) return h("p", { class: "aviso" }, "Arquivamento no rascunho. Use Salvar para gravar.");
   if (roleOf(task.coluna) === "arquivado" || !effectiveState().colunas.some(c => c.papel === "arquivado")) return null;
@@ -5308,7 +6146,7 @@ function archiveAction(task) {
       e.preventDefault();
       const reason = input.value.trim();
       if (!reason || !app.editando || app.salvando) return;
-      draftTask(task.id, {}, { arquivar: reason });
+      draftTask(task.id, {}, { arquivar: reason }, base);
       closePanel();
       render();
       announce("Arquivamento no rascunho. Use Salvar para gravar.");
@@ -5316,23 +6154,22 @@ function archiveAction(task) {
     h("label", { class: "campo" }, h("span", {}, "Motivo"), input), confirm));
 }
 
-function editForm(task, originalReport) {
+function editForm(task, originalReport, base) {
   const id = task.id;
   const original = app.estado.tarefas.find((t) => t.id === id);
   const parents = app.estado.tarefas.filter((t) => t.id !== id && ["epico", "historia"].includes(t.nivel));
   const marked = "pessoal_marcado" in task ? (task.pessoal_marcado ? "sim" : "nao") : "auto";
   const field = (name, labelText, input) => h("label", { class: "campo" }, h("span", {}, labelText), input);
-  const form = h("form", { class: "formulario", onsubmit: (e) => {
-    e.preventDefault();
-    if (app.salvando) return;
-    const values = Object.fromEntries(new FormData(e.target).entries());
+  const stage = (target) => {
+    const values = Object.fromEntries(new FormData(target).entries());
     const campos = {};
     const compare = (key, value, before) => { if ((value ?? "") !== (before ?? "")) campos[key] = value === "" ? null : value; };
     compare("titulo", values.titulo.trim(), original.titulo);
     compare("descricao", values.descricao.trim(), original.descricao);
     compare("relatorio_conclusao", values.relatorio_conclusao.trim(), originalReport);
     compare("coluna", values.coluna, original.coluna);
-    compare("prazo", values.prazo, original.prazo);
+    // Data pela metade chega vazia: vale o prazo que o card tinha ao abrir, para não apagar o gravado.
+    compare("prazo", target.elements.prazo.validity.badInput ? task.prazo : values.prazo, original.prazo);
     if ((Number(values.prioridade) || null) !== (original.prioridade || null)) campos.prioridade = Number(values.prioridade) || null;
     compare("size", values.size, original.size ? String(original.size) : "");
     compare("proximo_passo", values.proximo_passo.trim(), original.proximo_passo);
@@ -5342,8 +6179,14 @@ function editForm(task, originalReport) {
     compare("demanda", values.demanda.trim(), original.demanda);
     compare("nivel", values.nivel, original.nivel);
     compare("pai", values.pai, original.pai);
-    if ("assunto" in values) compare("assunto", values.assunto, original.assunto);
-    const refs = new FormData(e.target).getAll("dependencias");
+    compare("tipo_trabalho", values.tipo_trabalho, original.tipo_trabalho);
+    if ("assunto" in values) {
+      compare("assunto", values.assunto, original.assunto);
+      const others = new FormData(target).getAll("assuntos_secundarios");
+      const known = (original.assuntos_secundarios || []).filter((ref) => app.estado.assuntos.some((item) => item.id === ref));
+      if (JSON.stringify([...others].sort()) !== JSON.stringify(known.sort())) campos.assuntos_secundarios = others.length ? others : null;
+    }
+    const refs = new FormData(target).getAll("dependencias");
     if (JSON.stringify([...refs].sort()) !== JSON.stringify([...(original.dependencias || [])].sort())) {
       campos.dependencias = refs.length ? refs : null;
     }
@@ -5362,15 +6205,26 @@ function editForm(task, originalReport) {
       if (entry) { delete app.rascunho.tarefas[id]; persistDraft(); }
     } else {
       const keep = entry && entry.campos.ordem !== undefined && !("coluna" in campos && campos.coluna !== entry.campos.coluna) ? { ordem: entry.campos.ordem } : {};
-      app.rascunho.tarefas[id] = { revision: entry?.revision || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}), ...(arquivar ? { arquivar } : {}) };
+      app.rascunho.tarefas[id] = { revision: entry?.revision || base || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}), ...(arquivar ? { arquivar } : {}) };
       persistDraft();
     }
+  };
+  const form = h("form", { class: "formulario", oninput: (e) => {
+    // O que a pessoa digita já fica no rascunho: Esc, clique fora ou outra tela não apagam o texto.
+    if (app.salvando) return;
+    stage(e.currentTarget);
+    app.rascunhoDigitado = true;
+    renderToolbar();
+  }, onsubmit: (e) => {
+    e.preventDefault();
+    if (app.salvando) return;
+    stage(e.target);
     closePanel();
     render();
     announce("Rascunho atualizado. Use Salvar para gravar as alterações.");
   } },
     h("h2", { style: "margin:0" }, "Editar tarefa"),
-    h("p", { class: "vazio", style: "margin:0" }, "Aplique as mudanças ao rascunho e depois use Salvar na barra de filtros."),
+    h("p", { class: "vazio", style: "margin:0" }, "O que você digita fica no rascunho, mesmo se fechar o card. Para gravar, use Salvar na barra de filtros."),
     field("titulo", "Título", h("input", { name: "titulo", value: task.titulo, required: true })),
     field("descricao", "Descrição (objetivo e escopo em Markdown)", h("textarea", { name: "descricao", rows: 5 }, task.descricao || "")),
     field("relatorio_conclusao", "Relatório de conclusão", h("textarea", { name: "relatorio_conclusao", rows: 6,
@@ -5381,7 +6235,7 @@ function editForm(task, originalReport) {
           ? app.rascunho.tarefas[id]?.campos.coluna || original.coluna : task.coluna) }, c.nome)))),
     h("div", { class: "campos-linha" },
       field("prazo", "Prazo", h("input", { name: "prazo", type: "date", value: task.prazo || "" })),
-      field("prioridade", "Prioridade", h("select", { name: "prioridade" }, h("option", { value: "" }, "Sem prioridade"),
+      field("prioridade", "Prioridade", h("select", { name: "prioridade" }, h("option", { value: "" }, noPriorityLabel(task, "Sem prioridade")),
         PRIORITIES.map((n) => h("option", { value: String(n), selected: task.prioridade === n }, `P${n}` + ({ 1: " · mais urgente", 5: " · menos urgente" }[n] || ""))))),
       field("size", "Tamanho (entrega com agentes)", h("select", { name: "size" }, h("option", { value: "" }, "Sem tamanho"),
         [1, 2, 3, 4, 5].map((n) => h("option", { value: String(n), selected: task.size === n }, String(n)))))),
@@ -5400,8 +6254,13 @@ function editForm(task, originalReport) {
       app.estado.assuntos?.length ? field("assunto", "Assunto", h("select", { name: "assunto" },
         h("option", { value: "" }, task.pai ? "O mesmo do pai" : "Sem assunto"),
         app.estado.assuntos.map((item) => h("option", { value: item.id, selected: item.id === task.assunto }, item.nome)))) : null,
+      field("tipo_trabalho", "Tipo de trabalho", h("select", { name: "tipo_trabalho" }, h("option", { value: "" }, "Sem tipo"),
+        WORK_TYPES.map(([value, name]) => h("option", { value, selected: value === task.tipo_trabalho }, name)))),
       field("pessoal", "Pessoal", h("select", { name: "pessoal" }, [["auto", "Automático"], ["sim", "Sim"], ["nao", "Não"]]
         .map(([v, n]) => h("option", { value: v, selected: marked === v }, n))))),
+    app.estado.assuntos?.length ? h("fieldset", { class: "campo campo-marcar" }, h("legend", {}, "Também mexe em (opcional)"),
+      app.estado.assuntos.map((item) => h("label", {}, h("input", { type: "checkbox", name: "assuntos_secundarios", value: item.id,
+        checked: Boolean(task.assuntos_secundarios?.includes(item.id)) }), item.nome))) : null,
     field("dependencias", "Dependências (selecione com Ctrl ou ⌘ para múltiplas tarefas)", h("select",
       { name: "dependencias", multiple: true, size: 5 },
       [...new Set([...(task.dependencias || []), ...effectiveState().tarefas

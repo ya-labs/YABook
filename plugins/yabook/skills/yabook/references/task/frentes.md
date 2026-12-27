@@ -9,7 +9,10 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | "continue a +Tasks" | `frente continuar +Tasks`: assume o número da frente neste chat e devolve o necessário |
 | Ver o plano | `frente mostrar +Tasks`, sem assumir |
 | Criar ou mudar | `frente definir +Tasks [--agente '$n'] [--assunto <nome>] [--documento <página>]` |
-| Gravar o plano fechado | `frente definir +Tasks --plano <arquivo.json>`; substitui os cards do anterior |
+| Escolher a cor | `frente definir +Tasks --cor <nome>`: `azul`, `verde` (verde-água), `laranja` (rosa), `roxo`, `marrom` (roxo acinzentado), `amarelo` (azul-claro), `vermelho`, `preto` (cinza), `branco` (lilás-claro) ou o mesmo com `-quadrado` (linha tracejada); duas frentes não usam a mesma |
+| "Fechado": escrever o plano no Docs | `frente escrever +Tasks [--desde "21/12 21:53"]`, em segundo plano (leva minutos); confira as páginas e `avisos` e crie os cards que faltam. Sem a fala que fecha, sai como rascunho, que o `definir` recusa |
+| Conferir o Docs | `yabook_docs.py conferir [--corrigir]`: links, índice e repetidos; `ligar` corrige a cada commit |
+| Gravar o plano fechado | `frente definir +Tasks --plano <arquivo.json>`; substitui os cards do anterior e leva os prontos para a coluna Pronto; `ficaram_no_backlog` traz o motivo dos outros |
 | Pôr ou mover um card | `frente incluir +Tasks @n --posicao <número\|agora\|seguida\|fim>` |
 | Tirar um card | `frente retirar +Tasks @n`; ele volta ao Backlog |
 | Cards do assunto fora do plano | `frente sem-plano +Tasks` |
@@ -17,6 +20,9 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 
 Formato do arquivo: `{"frente": "+Tasks", "agente": "$58", "assunto": "tasks",
 "documentos": ["tasks/README.md"], "cards": [{"card": 679}]}`.
+
+O modelo do `escrever` é `{"plano": {"modelo": "<nome>"}}` na configuração do YABook;
+sem ele, vale o padrão do programa Codex. `plano.docs` informa a pasta do Docs.
 
 ## Continuar em outro chat
 
@@ -33,3 +39,63 @@ O quadro mostra o plano ao lado dos filtros: o nome filtra, a seta abre a lista.
 primeira coluna de validação. O início, o PR e o merge chegam ao card pelo fluxo
 da issue. Ao fim de cada resposta, o hook anota se o card do plano tem código
 que ainda não saiu do computador.
+
+## Vários planos
+
+Uma frente pode ter mais de um plano, identificado pelo nome sem `+` e o número
+(`Agentes-2`). O plano 1 é a lista de cards da própria frente: a fila, `continuar`
+e `mostrar` seguem só ele. Uma tarefa fica em um plano só.
+
+| Pedido | Serviço |
+| --- | --- |
+| Ver os planos | `frente planos +Agentes` |
+| Criar | `frente plano-criar +Agentes --titulo "..." [--descricao "..."] [--documento <página>]` |
+| Renomear ou pausar | `frente plano-mudar +Agentes --numero 2 [--titulo "..."] [--situacao planejando\|pausado\|-]`; o plano 1 também ganha título assim |
+| Ligar uma tarefa | `frente incluir +Agentes @n --numero 2`; se ela já está em outro plano, só com `--mover` |
+| Tirar uma tarefa | `frente retirar +Agentes @n --numero 2`; a tarefa não muda |
+| Descartar | `frente plano-descartar +Agentes --numero 2`; o arquivo fica e o número não volta. O plano 1 não é descartado |
+
+Cada plano é um arquivo em `frentes/planos/`. Dois PCs que criam plano sem se falar
+repetem o número; a sincronização deixa o mais antigo e renumera o outro.
+`frente excluir` descarta os planos 2 em diante e apaga o título do plano 1. A resposta diz o que saiu; `frente restaurar +Tasks` traz a frente e os planos de volta.
+
+## Dois papéis
+
+Desligado por padrão. `frente definir +Tasks --desenvolvedor novo` liga: o agente
+dono vira o coordenador e o desenvolvedor ganha um `$n` com a cor dele (`--cor` troca). `--desenvolvedor -` desliga.
+
+| Pedido | Serviço |
+| --- | --- |
+| Assumir um papel | `frente continuar +Tasks --papel coordenador\|desenvolvedor`; o desenvolvedor recebe só a task atual e o resumo |
+| Ver a fila e por que uma task foi pulada | `frente fila +Tasks` |
+| Pausar ou liberar a fila | `frente pausar +Tasks`; `frente retomar +Tasks` |
+| Devolver um card | `frente devolver +Tasks @n --estado conferir\|bloqueada\|plano --texto "..."` |
+| Caixa de entrada | `frente caixa +Tasks` |
+| Subetapas | `subetapa @n incluir --titulo "..." [--teste "<comando>" --arquivo <caminho>]`; `subetapa @n marcar --numero 1 --estado feita` |
+| Entrega num commit só | `entrega @n definir --teste "<comando>" --arquivo <caminho>`; `entrega @n fechar` |
+| Conferir sem devolver | `entrega @n conferir` |
+
+Com teste indicado, `marcar --estado feita` e `entrega fechar` testam e fazem o commit
+só dos arquivos indicados. Sem teste em nenhuma subetapa, o commit é um só, com o teste
+da task; `devolver --estado conferir` o faz se faltar e confere antes da caixa.
+Fora da raiz do repositório, use `--repo-dir`.
+
+### Desenvolvedor sozinho
+
+`frente rodar +Tasks [--continuo]` olha a fila sem modelo e abre uma sessão nova por
+task, numa worktree dela. Desligado até a configuração desta máquina ter o horário e a frente:
+
+```json
+{"tasks": {"desenvolvedor": {"horario": "22:00-06:30", "abre_ate": 70, "suspende_em": 75,
+  "frentes": {"+Tasks": {"repositorio": "C:/repo", "base": "dev"}}, "entregar": false}}}
+```
+
+- `frente pausar` deixa a task atual terminar e não abre outra.
+- Em `suspende_em`, tudo para e o card guarda onde parou; só `frente retomar`, em cada
+  frente, continua a mesma conversa. Fora do horário também para, mas volta sozinho.
+- `entregar` abre o PR e faz o merge na base, com a conferência feita e os testes do
+  GitHub verdes. PR sem teste nenhum não entra.
+- O que aconteceu fica em `local/desenvolvedor/<frente>.log`, na base de tarefas.
+
+O item sai da caixa quando o card muda: `conferir` ao deixar a primeira validação,
+`bloqueada` com `task answer` e `plano` com `task edit @n --unset aguardando`.

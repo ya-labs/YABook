@@ -1,0 +1,116 @@
+"""Liga e desliga um comando a cada 5 minutos no agendador do sistema: Windows, systemd do usuário ou cron.
+
+Sem administrador e sem senha: roda só com a pessoa conectada. Os programas ficam em constantes para os testes trocarem.
+"""
+import os
+import shlex
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from tasks_runtime import processes
+from tasks_runtime.store import atomic_write
+
+NAME = "yabook-pcs-iguais"
+MINUTES = 5
+SCHTASKS, SYSTEMCTL, CRONTAB = ["schtasks"], ["systemctl", "--user"], ["crontab"]
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# O padrão do `schtasks` não roda na bateria; só o XML muda isso.
+TASK = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><TimeTrigger>
+    <Repetition><Interval>PT%dM</Interval></Repetition>
+    <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+  </TimeTrigger></Triggers>
+  <Principals><Principal id="Author">%s<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT20M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>%s</Command><Arguments>%s</Arguments></Exec></Actions>
+</Task>
+"""
+SERVICE = "[Unit]\nDescription=YABook: PCs iguais\n\n[Service]\nType=oneshot\nTimeoutStartSec=20min\nExecStart=%s\n"
+TIMER = ("[Unit]\nDescription=YABook: PCs iguais\n\n[Timer]\nOnCalendar=*:0/%d\nPersistent=true\n\n"
+         "[Install]\nWantedBy=timers.target\n") % MINUTES
+
+
+def _run(command, text=None, check=True):
+    result = processes.run(command, timeout=60, text=text, creationflags=NO_WINDOW)
+    if check and result.returncode:
+        raise ValueError("O agendador recusou: " + (result.stderr or result.stdout).strip()[-300:])
+    return result
+
+
+def kind():
+    if os.name == "nt":
+        return "windows"
+    if shutil.which(SYSTEMCTL[0]) and not _run([*SYSTEMCTL, "show-environment"], check=False).returncode:
+        return "systemd"
+    if shutil.which(CRONTAB[0]):
+        return "cron"
+    raise ValueError("Este PC não tem systemd de usuário nem cron")
+
+
+def task_xml(command):
+    user = "\\".join(filter(None, (os.environ.get("USERDOMAIN"), os.environ.get("USERNAME"))))
+    return TASK % (MINUTES, "<UserId>%s</UserId>" % escape(user) if user else "", escape(command[0]),
+                   escape(subprocess.list2cmdline(command[1:])))
+
+
+def _units():
+    folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd/user"
+    return folder / (NAME + ".service"), folder / (NAME + ".timer")
+
+
+def _cron():
+    """Linhas de outros programas. Só a resposta "no crontab" vale como tabela vazia: outra falha não pode apagá-la."""
+    shown = _run([*CRONTAB, "-l"], check=False)
+    if shown.returncode and "no crontab" not in shown.stderr:
+        raise ValueError("Não foi possível ler o cron: " + shown.stderr.strip()[-300:])
+    lines = [] if shown.returncode else shown.stdout.splitlines()
+    return [line for line in lines if not line.endswith("# " + NAME)]
+
+
+def on(command):
+    """Registra ou troca o agendamento. No Windows, `command` precisa ser do `pythonw`, que não abre janela."""
+    command, system = [str(part) for part in command], kind()
+    if system == "windows":
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tarefa.xml"
+            path.write_bytes(task_xml(command).encode("utf-16"))
+            _run([*SCHTASKS, "/Create", "/TN", NAME, "/XML", str(path), "/F"])
+    elif system == "systemd":
+        service, timer = _units()
+        quoted = ('"%s"' % part.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") for part in command)
+        atomic_write(service, SERVICE % " ".join(quoted))
+        atomic_write(timer, TIMER)
+        _run([*SYSTEMCTL, "daemon-reload"])
+        _run([*SYSTEMCTL, "enable", "--now", timer.name])
+    else:
+        line = "*/%d * * * * %s # %s" % (MINUTES, shlex.join(command).replace("%", "\\%"), NAME)
+        _run([*CRONTAB, "-"], "\n".join([*_cron(), line]) + "\n")
+    return system
+
+
+def off():
+    """Retira o agendamento; sem nenhum, não faz nada."""
+    system = kind()
+    if system == "windows":
+        if not _run([*SCHTASKS, "/Query", "/TN", NAME], check=False).returncode:
+            _run([*SCHTASKS, "/Delete", "/TN", NAME, "/F"])
+    elif system == "systemd":
+        service, timer = _units()
+        if timer.exists():
+            _run([*SYSTEMCTL, "disable", "--now", timer.name])
+        for path in (timer, service):
+            path.unlink(missing_ok=True)
+        _run([*SYSTEMCTL, "daemon-reload"])
+    else:
+        _run([*CRONTAB, "-"], "".join(line + "\n" for line in _cron()))
+    return system
