@@ -84,7 +84,7 @@ def _resolve_root(args):
         args.root = _configured_root()
         if args.root is None:
             raise ValueError("Sem base de memória configurada: " + usage)
-    if args.command not in NO_BASE:
+    if args.command not in NO_BASE | BASE_READS:  # consulta com --root não depende da configuração
         _config(getattr(args, "config", None))
     _check_destination(args)
     if args.command not in NO_BASE and not (Path(args.root).expanduser() / "memory.json").is_file():
@@ -342,8 +342,7 @@ def main():
                           args.experiences, args.evidence, args.model, **_authority(vault, args.autoridade))
     elif args.command in ("clean-check", "clean-done"):
         from memory_runtime import maintenance
-        config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json")))
-        cfg = read_json(config) if config.exists() else {}
+        cfg = _config()
         if args.command == "clean-check":
             result = maintenance.check(vault, cfg, save_before=args.save_before)
         else:

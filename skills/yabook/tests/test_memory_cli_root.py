@@ -111,7 +111,8 @@ class MemoryCliRootTest(unittest.TestCase):
             with self.subTest(config=text):
                 self.config.write_text(text, encoding="utf-8")
                 self.assertIn(str(self.config), self.refused("retrieve", "fila"))
-        for args in (["publish"], ["learn", "--input", batch, "--actor", "a"], ["retrieve", "fila"]):
+        self.assertEqual(self.cli("--root", self.memory, "show", "R")[0], 0)  # a pasta informada basta para ler
+        for args in (["publish"], ["learn", "--input", batch, "--actor", "a"], ["clean-check"]):
             with self.subTest(args=args):
                 self.config.write_text("[]", encoding="utf-8")
                 self.assertIn(str(self.config), self.refused("--root", self.memory, *args))
