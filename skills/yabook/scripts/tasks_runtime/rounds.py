@@ -386,6 +386,74 @@ def subagents(transcript, now):
     return working + [item for item in found if item["estado"] != "trabalhando"][:SUBAGENT_LIMIT]
 
 
+RUNNING_SILENCE = 600  # segundos sem escrever em que um histórico sem fim de turno ainda conta como trabalhando
+RUNNING_TAIL = 512 * 1024
+
+
+def _turn_of(path):
+    """(turno sem fim, quando começou, o que o agente está fazendo) pelo fim do histórico do Claude."""
+    since, step, last = None, "", None
+    for line in reversed(_lines(path, RUNNING_TAIL)):
+        if '"type":"assistant"' not in line and '"type":"user"' not in line:
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("isSidechain") or item.get("type") not in ("assistant", "user"):
+            continue
+        message = item.get("message") or {}
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        blocks = content if isinstance(content, list) else [dict(type="text", text=content or "")]
+        ended = item["type"] == "assistant" and message.get("stop_reason") == "end_turn"
+        if last is None:
+            said = " ".join(str(block.get("text") or "") for block in blocks if isinstance(block, dict))
+            last = "fim" if ended or said.startswith("[Request interrupted") else "aberto"
+        elif ended:
+            break  # daqui para trás é o turno anterior
+        for block in reversed(blocks):
+            if step or item["type"] != "assistant" or not isinstance(block, dict):
+                continue
+            # Só o que o agente escreveu: a descrição do comando sai em qualquer língua e não diz o que ele faz.
+            step = (block.get("text") or "").strip() if block.get("type") == "text" else ""
+        if item["type"] == "user" and not any(isinstance(block, dict) and block.get("type") == "tool_result" for block in blocks):
+            since = item.get("timestamp") or since
+    return last == "aberto", since, step
+
+
+def running(store, now, files, machine=None):
+    """{conversa: {desde, passo, subagentes}} de quem trabalha agora. Fonte única da tela Agentes e da Fila.
+
+    O turno aberto pelo gancho não basta: o chat acordado por recado de outro não grava um. Por isso vale também o
+    histórico que ainda está sendo escrito e não fechou o turno, e o subagente que a conversa abriu."""
+    found = {}
+    opened = {str(turn.get("conversa", "")).lower(): turn for turn in open_turns(store, now, machine)}
+    for conversation, path in files.items():
+        try:
+            fresh = now.timestamp() - path.stat().st_mtime < RUNNING_SILENCE
+        except OSError:
+            continue
+        inside = path.with_suffix("").is_dir()
+        if not fresh and conversation not in opened and not inside:
+            continue
+        helpers = [item for item in subagents(path, now) if item["estado"] == "trabalhando"] if inside else []
+        working, since, step = _turn_of(path) if fresh or conversation in opened else (False, None, "")
+        # parado por limite não grava fim de turno: a mesma regra de open_turns
+        if working and _usage_limit("claude", path, _moment(since) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)):
+            working = False
+        if working and (fresh or conversation in opened) or helpers:
+            since = since or (opened.get(conversation) or {}).get("desde") or (helpers[0]["desde"] if helpers else None)
+            found[conversation] = dict(desde=since, passo=step, subagentes=helpers, transcricao=str(path),
+                                       tarefa=(opened.get(conversation) or {}).get("tarefa"))
+    for conversation, turn in opened.items():  # Codex e histórico fora das pastas lidas
+        if conversation not in files:
+            found[conversation] = dict(desde=turn.get("desde"), passo="", subagentes=[], transcricao=turn.get("transcricao"),
+                                       tarefa=turn.get("tarefa"), agente=turn.get("agente"))
+    return found
+
+
 def chats(store, now=None, hours=12, *, machine=None):
     """Última rodada de cada conversa e turno em andamento. Com hours=0, inclui todo o histórico.
 

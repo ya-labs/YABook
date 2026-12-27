@@ -87,7 +87,9 @@ def handle(board, path, body):
         return HTTPStatus.OK, conversations.action(board, body)
     if path == "/api/decisoes":
         from . import decisions
-        return HTTPStatus.OK, decisions.handle(board.store, body)
+        answer = decisions.handle(board.store, body)
+        board.screens.drop("decisoes")  # a próxima leitura é nova: o guardado ainda mostraria o que ela marcou
+        return HTTPStatus.OK, answer
     if path == "/api/fila":
         from . import work_queue
         return HTTPStatus.OK, work_queue.request(work_queue.folder(board.cfg), body)
