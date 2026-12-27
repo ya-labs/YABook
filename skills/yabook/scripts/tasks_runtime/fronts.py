@@ -22,7 +22,7 @@ MAX_NAME = 40
 MAX_CARDS = 200
 CLOSED = ("concluido", "arquivado")
 # Cor da frente, na ordem em que o programa entrega; o tom de cada nome está em `site/app.css`. A décima frente em diante usa as mesmas em um quadrado.
-COLORS = ("azul", "verde", "laranja", "roxo", "marrom", "amarelo", "vermelho", "preto", "branco")
+COLORS = ("azul", "verde", "laranja", "roxo", "marrom", "amarelo", "vermelho", "preto", "branco", "rosa", "ciano", "cinza")
 COLORS += tuple(color + "-quadrado" for color in COLORS)
 POSITIONS = ("agora", "seguida", "fim")
 # Vários planos por frente (#901): só se grava a situação que os cards não dizem.

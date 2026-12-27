@@ -232,6 +232,14 @@ class DecisionsTest(unittest.TestCase):
         self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "O: mude a cor", "Mudei.\n\nPosso publicar agora?")
         self.assertEqual([item["texto"] for item in self.found()], ["Posso publicar agora?"])
 
+    def test_a_reminder_keeps_the_question_that_was_first_asked(self):
+        self.chat(1, "P: arrume", "Posso publicar?", "O: e a\u00ed?", "**Espera voc\u00ea:** a publica\u00e7\u00e3o de antes.")
+        self.app(1)
+        item, = self.found()
+        self.assertEqual((item["texto"], item["original"]["texto"]), ("A publica\u00e7\u00e3o de antes.", "Posso publicar?"))
+        self.chat(1, "P: arrume", "Posso publicar?", "P: depois", "**Espera voc\u00ea:** escolher a cor.")
+        self.assertNotIn("original", self.found()[0])
+
     def test_automatic_archived_fork_and_old_chats_stay_out(self):
         self.chat(1, "P: rode", "Posso seguir?", entry="sdk-cli")
         self.chat(2, "P: rode", "Posso seguir?")

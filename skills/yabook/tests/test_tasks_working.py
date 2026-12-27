@@ -33,6 +33,10 @@ class WorkingTest(unittest.TestCase):
             mock = patch("tasks_runtime.working." + target, return_value=value)
             mock.start()
             self.addCleanup(mock.stop)
+        for target, value in (("conversations._files", {}),):  # sem os históricos reais deste PC
+            mock = patch("tasks_runtime." + target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
 
     def publish(self, usage=None, **extra):
         work_queue.publish(self.contract, "ligada", [

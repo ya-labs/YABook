@@ -13,6 +13,7 @@ import json
 import mimetypes
 import os
 import secrets
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -20,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import agents, events, materials, notes, rounds, saved_filters, sheet, subjects, tree
+from . import agents, events, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
 from .commands import Tasks, today
 try:
     from . import fronts
@@ -39,12 +40,54 @@ MAX_BODY = 2_000_000
 SHELL = ("index.html", "app.css", "app.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
+SCREENS = ("agentes", "agentes-esperas", "testes", "decisoes", "agentes-conversas", "agentes-entregas")
+
+
 class Board:
     """Leitura do repositório de dados para o site; a escrita entra pelo mesmo `Tasks` do agente."""
 
     def __init__(self, store, cfg=None):
         self.store, self.cfg = store, cfg or {}
         self.tasks = Tasks(store, self.cfg)
+        self.screens = screen_cache.ScreenCache(store.root / "local" / "telas",
+                                                json.dumps(self.cfg, sort_keys=True, default=str))
+
+    def reading(self, name):
+        """O que lê cada tela guardada. Plugins separados: sem a parte, ImportError."""
+        store, cfg = self.store, self.cfg
+        if name == "decisoes":
+            from . import decisions
+            return lambda: decisions.overview(store, cfg, wait=False)
+        if name == "testes":
+            from . import authors, duels
+
+            def tests():
+                data = duels.overview(cfg)
+                authors.sign(store, data["duelos"])
+                return data
+            return tests
+        if name == "agentes-conversas":
+            from . import agents_talks
+            return lambda: agents_talks.listing(store, cfg)
+        from . import agents_screen
+        read = {"agentes": agents_screen.cards, "agentes-esperas": agents_screen.waiting_for_you,
+                "agentes-entregas": agents_screen.deliveries}[name]
+        return lambda: read(store, cfg)
+
+    def screen(self, name):
+        """Leitura de tela guardada; a marca junta o quadro, os turnos e os testes."""
+        def mark():
+            from . import duels
+            return "%s %s %s" % (self.fingerprint(), rounds.signature(self.store), duels.signature(self.cfg))
+        return self.screens.get(name, mark, self.reading(name))
+
+    def warm(self):
+        """Ao ligar, prepara o guardado de cada tela, uma leitura por vez."""
+        for name in SCREENS:
+            try:
+                self.screen(name)
+            except Exception as error:  # a tela pede de novo e mostra o erro
+                print("tela %s: %s" % (name, error), file=sys.stderr, flush=True)
 
     # Mudanças ---------------------------------------------------------------
     def fingerprint(self):
@@ -470,15 +513,26 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/decisoes":
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                from . import decisions
-                return self._send(HTTPStatus.OK, decisions.overview(self.board.store, self.board.cfg, wait=False))
+                return self._send(HTTPStatus.OK, self.board.screen("decisoes"))
+            if url.path == "/api/tela-agentes" or url.path.startswith("/api/tela-agentes/"):
+                if not self._valid_token():  # traz trechos das conversas locais
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                try:
+                    from . import agents_screen
+                except ImportError:  # plugins separados: sem a parte de Agentes
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Agents não instalada")
+                part = url.path[len("/api/tela-agentes"):].strip("/")
+                if part.startswith("conversa/"):
+                    from . import agents_talks
+                    return self._send(HTTPStatus.OK, agents_talks.exchange(self.board.store, self.board.cfg, part.split("/", 1)[1]))
+                name = "agentes-" + part if part else "agentes"
+                if name in SCREENS:
+                    return self._send(HTTPStatus.OK, self.board.screen(name))
+                return self._send(HTTPStatus.OK, agents_screen.detail(self.board.store, self.board.cfg, unquote(part)))
             if url.path == "/api/testes":
                 if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                from . import authors, duels
-                data = duels.overview(self.board.cfg)
-                authors.sign(self.board.store, data["duelos"])
-                return self._send(HTTPStatus.OK, data)
+                return self._send(HTTPStatus.OK, self.board.screen("testes"))
             if url.path.startswith("/api/retomar/"):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -661,6 +715,7 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
     from . import decision_alert
     server.decisions = decision_alert.Watch(store, cfg, url)
     threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
+    threading.Thread(target=server.RequestHandlerClass.board.warm, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

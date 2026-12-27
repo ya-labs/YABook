@@ -26,6 +26,7 @@ ORDER = ("rodando", "parado", "interrompido", "pronto", "inválido", "terminado"
 # O motivo do programa fala de faixa e desafiante; a tela diz o mesmo sem os termos da conta.
 PLAIN = {"custo ou tempo do modelo maior, com a faixa inteira acima de zero": "custou mais ou demorou mais, e a diferença não parece sorte",
          "a faixa de custo ou de tempo do modelo inclui zero ou piora": "a diferença de custo ou de tempo pode ser sorte"}
+_quick = {}  # {pasta do duelo: (marca dos arquivos, resumo sem placar)}
 _scores = {}  # {pasta do duelo: (marca dos arquivos, placar ou None, horário)}
 _lock = threading.Lock()
 
@@ -141,7 +142,7 @@ def _state(data, path, running, reasons, done):
     return ("interrompido", "o programa fechou no meio") if done else ("pronto", None)
 
 
-def _duel(root, path, labels, running, reasons):
+def _duel(root, path, labels, running, reasons, scored=True):
     data = _json(path / "duelo.json")
     pairs, ways = data.get("grupos") or [], data.get("jeitos") or []
     contract, names = data.get("contrato") or {}, {way: (labels.get(way) or {}).get("nome") or way for way in ways}
@@ -167,7 +168,7 @@ def _duel(root, path, labels, running, reasons):
         if not complete and current is None:
             current = pair
     state, reason = _state(data, path, running, reasons, any(side["entregas"] for side in sides.values()))
-    score = _score(root, path) if done else None
+    score = _score(root, path) if done and scored else None
     left = sum(sides[way]["gasto"] / sides[way]["entregas"] * count for way, count in missing.items() if count and sides[way]["entregas"])
     known = all(sides[way]["entregas"] for way, count in missing.items() if count)
     measures = (score or {}).get("medidas") or {}
@@ -188,6 +189,49 @@ def _duel(root, path, labels, running, reasons):
                 gasto=round(sum(side["gasto"] for side in sides.values()), 2),
                 falta_gastar=None if state in ("terminado", "inválido") or not known else round(left, 2),
                 resultado=result, porque=why, aviso=_plain(score["aviso"], "") if state == "terminado" and score and score.get("aviso") else None)
+
+
+def folders(cfg=None):
+    """A pasta configurada ou, sem ela, todas as `duelo*` que têm o programa e os duelos."""
+    if (cfg or {}).get("duelos"):
+        return [folder(cfg)]
+    base = folder(cfg)
+    return [path for path in sorted(base.parent.glob("duelo*")) if (path / PROGRAM).is_file() and (path / "duelos").is_dir()]
+
+
+def _reasons(root):
+    try:
+        with open(root / "registro.log", "rb") as handle:
+            handle.seek(max(0, os.fstat(handle.fileno()).st_size - LOG_TAIL))
+            log = handle.read().decode("utf-8", "replace").replace("\r\n", "\n")
+    except OSError:
+        log = ""
+    return {name: (moment, reason) for moment, reason, name in STOPPED.findall(log)}
+
+
+def _running(root, paths):
+    """O duelo que roda agora nesta pasta: o programa roda um por vez."""
+    open_ones = [path for path in paths if not (data := _json(path / "duelo.json")).get("concluido") and not data.get("invalido")]
+    return max(open_ones, key=_changed) if open_ones and _busy(root) else None
+
+
+def quick(cfg=None):
+    """Os duelos de todas as pastas só com o que está nos arquivos, sem esperar o placar."""
+    found = []
+    for root in folders(cfg):
+        paths = _duels(root)
+        running, reasons, labels = _running(root, paths), _reasons(root), _json(root / "jeitos" / "jeitos.json")
+        for path in paths:
+            mark = _mark(path), path == running, (path / "PARADO").exists()
+            if path not in _quick or _quick[path][0] != mark:  # ler centenas de resultados a cada pedido custa segundos
+                try:
+                    _quick[path] = mark, _duel(root, path, labels, path == running, reasons, scored=False)
+                except (KeyError, TypeError, AttributeError, ValueError):
+                    continue
+            item = dict(_quick[path][1])
+            item["mudou"] = _changed(path) // 1_000_000_000
+            found.append(item)
+    return found
 
 
 def overview(cfg=None):

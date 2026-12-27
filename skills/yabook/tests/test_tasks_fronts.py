@@ -166,13 +166,14 @@ class FrontsTest(unittest.TestCase):
 
     # Cor
     def test_each_front_has_its_own_color_and_the_developer_inherits_it(self):
-        colors = [fronts.define(self.store, "+F%d" % number)["cor"] for number in range(9)]
+        base = len(fronts.COLORS) // 2
+        colors = [fronts.define(self.store, "+F%d" % number)["cor"] for number in range(base)]
         used = [item["cor"] for item in fronts.listing(self.store)]
-        self.assertEqual(len(set(used)), 10)
-        self.assertTrue(colors[-1].endswith("-quadrado"), colors)  # a décima frente
+        self.assertEqual(len(set(used)), base + 1)
+        self.assertTrue(colors[-1].endswith("-quadrado"), colors)  # depois das cores cheias
         code, result, _ = self.run_cli("frente", "definir", "+F0", "--cor", "azul")
         self.assertIn("já é da frente +Tasks", json.dumps(result, ensure_ascii=False))
-        for color in ("rosa", used[1]):
+        for color in ("dourado", used[1]):
             with self.assertRaises(ValueError):
                 fronts.define(self.store, "+Tasks", color=color)
         code, result, _ = self.run_cli("frente", "definir", "+Tasks", "--cor", "branco-quadrado")

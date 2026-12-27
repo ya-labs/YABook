@@ -31,6 +31,68 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
                                 check=True, capture_output=True, text=True, encoding="utf-8")
         return json.loads(result.stdout)
 
+    def test_each_coordinator_is_in_exactly_one_group_and_the_twelve_add_up(self):
+        groups = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(Infinity).filter(Boolean) });
+            icon = () => null; clearTimeout = () => {}; setTimeout = () => 0; teamSection = (key, title, content, options) => h("section", { key, count: options.count }, content);
+            const person = (turno, numero) => ({ turno, numero, referencia: "$" + numero, ultimo: "2026-12-27T08:00:00-03:00", abertos: [] });
+            const data = { orquestradores: [], outros: [], coordenadores: Array.from({ length: 12 }, (_, n) => ({
+              frente: "+F" + n, numero: 50 + n, cor: "azul", fila: [], agente: person(n % 3 === 0, 50 + n),
+              desenvolvedores: n === 4 ? [person(true, 97)] : [] })) };
+            const waits = [{ frente: "+F0", texto: "Posso?", em: "2026-12-27T09:00:00-03:00" }, { frente: "+F5", texto: "Instalo?", em: "2026-12-27T09:00:00-03:00" }];
+            const found = [];
+            const walk = (node) => { if (node?.tag === "section" && ["precisa", "trabalhando", "parados"].includes(node.attrs.key)) found.push([node.attrs.key, node.attrs.count, node.children]); else (node?.children || []).forEach(walk); };
+            walk(teamPage(data, waits, null, {}));
+            found.map(([key, count, children]) => [key, count]);
+        """, [])
+        self.assertEqual(groups, [["precisa", 2], ["trabalhando", 4], ["parados", 6]])
+
+    def test_every_agent_panel_opens_and_a_long_talk_starts_at_the_newest(self):
+        shown = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            let drawn = [];
+            fill = (node, ...children) => { node.children = children.flat(Infinity).filter(Boolean); drawn = node.children; return node; };
+            const words = (node) => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) + " " : node ?? "";
+            const find = (node, test) => Array.isArray(node) ? node.map((n) => find(n, test)).find(Boolean) : node?.children ? (test(node) ? node : find(node.children, test)) : null;
+            const panel = {};
+            document.getElementById = () => panel;
+            beginPanel = () => (app.painelRequest = 1);
+            focusPanel = () => {};
+            icon = () => null; markdown = (text) => text; loadingState = () => "Lendo"; panelHeader = (title) => h("header", {}, title);
+            const person = { nome: "Orquestrador", referencia: "$1@casa", numero: 1, turno: true, abertos: [], mensagem: { texto: "tudo certo", em: "2026-12-27T10:00:00-03:00" }, campos: [] };
+            const job = { id: "c", numero: 7, titulo: "Busca", etapa: "Pronto para dev", fazendo: true };
+            const texts = [];
+            openTeamPanel({ nome: "Orquestrador", numero: 1, papel: "orquestrador", cor: "" }, person, []);
+            texts.push(words(panel.children));
+            openTeamPanel({ nome: "Tasks", numero: 58, papel: "coordenador", cor: "" }, { ...person, card: job }, [{ texto: "Posso?", em: person.mensagem.em, chave: "k" }],
+              [{ person: { ...person, numero: 97, card: job }, waits: [] }], [job]);
+            texts.push(words(panel.children));
+            openTeamPanel({ nome: "Sem frente", numero: 45, papel: "desenvolvedor", cor: "" }, person, []);
+            texts.push(words(panel.children));
+            const sent = (n) => ({ quem: { nome: "Tasks", numero: 58, papel: "coordenador" }, em: `2026-12-27T10:${String(n).padStart(2, "0")}:00-03:00`, texto: `recado ${n}.` });
+            chatRequest = () => Promise.resolve({ assuntos: [{ card: null, mensagens: Array.from({ length: 12 }, (_, n) => sent(n)) }] });
+            openTalk({ chave: "x", entre: [{ nome: "Tasks" }, { nome: "Agentes" }] });
+            Promise.resolve().then(() => {
+              const first = words(drawn);
+              find(drawn, (node) => node.tag === "button" && node.attrs["data-focus"] === "eq-anteriores").attrs.onclick();
+              return [...texts, first, words(drawn)];
+            });
+        """, [])
+        orchestrator, coordinator, other, talk, older = shown
+        self.assertIn("tudo certo", orchestrator)
+        for expected in ("Espera você", "Posso?", "@7", "Busca", "Na fila", "fazendo", "Desenvolvedores", "$97"):
+            self.assertIn(expected, coordinator)
+        self.assertIn("tudo certo", other)
+        self.assertLess(talk.index("recado 11."), talk.index("recado 2."))
+        self.assertNotIn("recado 1.", talk)
+        self.assertIn("Ver anteriores (2)", talk)
+        self.assertIn("recado 0.", older)
+
+    def test_a_time_with_a_zone_is_shown_in_sao_paulo(self):
+        shown = self.evaluate("""[when("2026-12-27T17:51:00.123Z"), when("2026-12-28T01:30:00+00:00"), when("2026-12-27T14:51:00-03:00"), when("2026-12-27T14:51:00")]""", [])
+        self.assertEqual([text.split(" ")[1] for text in shown], ["14:51", "22:30", "14:51", "14:51"])
+        self.assertEqual(shown[1].split(" ")[0], shown[0].split(" ")[0])
+
     def test_routines_show_today_the_week_what_is_off_and_what_waits_for_the_person(self):
         text = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs, children });
@@ -905,19 +967,6 @@ process.stdout.write(JSON.stringify(result));
         """, [])
         self.assertEqual(result, [None, [60000, 60000, 30000], "2026-12-17T21:00:00.000Z", 60000, 2])
 
-    def test_agent_scope_filters_by_front_personal_flag_and_epic_chain(self):
-        # #739: recorte da visão Agentes; sem frente conta como pessoal.
-        result = self.evaluate("""
-            const items = [
-              {numero: 1, frente: {pessoal: false, cadeia: ["t1", "epico-a"]}},
-              {numero: 2, frente: {pessoal: true, cadeia: ["t2"]}},
-              {numero: 3, frente: null}];
-            const ids = (list) => list.map((item) => item.numero);
-            [ids(filterAgents(items, "trabalho")), ids(filterAgents(items, "pessoal")),
-             ids(filterAgents(items, "tudo")), ids(filterAgents(items, "epicos", ["epico-a"])), ids(filterAgents(items, "epicos", []))]
-        """, [])
-        self.assertEqual(result, [[1], [2, 3], [1, 2, 3], [1], []])
-
     def test_status_age_badge_uses_column_entry_and_skips_closed_cards(self):
         rows = self.evaluate("""
             h = (tag, attrs, ...children) => ({tag, attrs, children});
@@ -1386,6 +1435,85 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
         self.assertEqual(len(sent), 2)
         for change in sent:
             self.assertIn(change, [["r1", "Original e a minha linha"], ["r2", "Texto do agente e a minha linha"]])
+
+    def test_a_stopped_chat_is_not_a_question_and_a_loose_agent_with_one_needs_the_person(self):
+        groups = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(Infinity).filter(Boolean) });
+            icon = () => null; clearTimeout = () => {}; setTimeout = () => 0; teamSection = (key, title, content, options) => h("section", { key, count: options.count }, content);
+            const person = (numero) => ({ turno: false, numero, referencia: "$" + numero, ultimo: "2026-12-19T08:00:00-03:00", abertos: [] });
+            const count = (waits) => {
+              const data = { orquestradores: [], outros: [person(45)], coordenadores: [{ frente: "+Fluxo Git", numero: 89, cor: "vermelho", fila: [], agente: person(89), desenvolvedores: [] }] };
+              const found = [];
+              const walk = (node) => { if (node?.tag === "section" && node.attrs.count) found.push([node.attrs.key, node.attrs.count]); else (node?.children || []).forEach(walk); };
+              walk(teamPage(data, waits, null, {}));
+              return found;
+            };
+            const wait = (agente, frente, parou, texto = "Posso?") => ({ agente, frente, parou, texto, em: "2026-12-27T09:00:00-03:00" });
+            [count([wait("$89", "+Fluxo Git", true), wait("$45", null, true)]), count([wait("$45", null, false)]),
+             count([wait("$45", null, false, "O pedido anterior segue parado.")])];
+        """, [])
+        self.assertEqual(groups, [[["parados", 1], ["outros", 1]], [["precisa", 1], ["parados", 1]], [["parados", 1], ["outros", 1]]])
+
+    def test_the_working_card_names_the_card_or_the_helper_and_never_a_message(self):
+        shown = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(Infinity).filter(Boolean) });
+            const text = (node) => typeof node !== "object" ? String(node) : node.children.map(text).join("");
+            const find = (node) => typeof node !== "object" ? null : String(node.attrs.class).startsWith("agc-faz") ? text(node) : node.children.map(find).find(Boolean);
+            const person = (extra) => ({ turno: true, abertos: [], frase: "Sim", passo: "Peça pro time", ...extra });
+            const does = (agente, desenvolvedores = []) => find(coordinatorCard({ item: { frente: "+Guia", numero: 9, agente, desenvolvedores, fila: [] },
+              face: { nome: "+Guia", cor: "azul", papel: "coordenador" }, developers: [], waits: [], group: "trabalhando" }));
+            [does(person({ card: { id: "a", numero: 7, titulo: "Escrever o guia" } })), does(person({ abertos: ["Revisar os testes"] })),
+             does(person({}), [person({ titulo: "$12 Medir o tempo" })]), does(person({}))];
+        """, [])
+        self.assertEqual(shown, ["@7 Escrever o guia", "Revisar os testes", "Medir o tempo", "Sem descrição do trabalho"])
+
+    def test_the_coordinator_panel_names_the_front_first_and_shows_five_of_the_queue(self):
+        shown = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(Infinity).filter((c) => c !== null && c !== false && c !== undefined) });
+            icon = () => null; beginPanel = () => 1; focusPanel = () => {}; panelHeader = (title) => h("header", {}, title);
+            let drawn; fill = (node, ...content) => { if (!drawn) drawn = content; }; document.getElementById = () => ({});
+            const queue = Array.from({ length: 7 }, (_, n) => ({ id: "c" + n, numero: n + 1, titulo: "Card " + n, etapa: "a fazer" }));
+            openTeamPanel({ nome: "+Tasks", numero: 58, papel: "coordenador", cor: "azul" }, null, [], [], queue);
+            const all = []; const walk = (node) => { if (typeof node !== "object") return; all.push(node); (node.children || []).forEach(walk); };
+            drawn.forEach(walk);
+            const tag = all.find((node) => node.attrs.class === "frente-tag");
+            [tag.children.map((child) => child.children[0]), all.filter((node) => node.tag === "li").length,
+             all.filter((node) => node.tag === "button" && String(node.children[0]).startsWith("Ver todas")).map((node) => node.children[0])];
+        """, [])
+        self.assertEqual(shown, [["Tasks", "%58"], 5, ["Ver todas (7)"]])
+
+    def test_the_agents_screen_only_groups_once_it_knows_who_waits_and_the_usage(self):
+        seen = self.draft_page(r"""
+Object.assign(ctx, {setImmediate});
+vm.runInContext(`const answers = {}; const later = (path) => new Promise((done) => { answers[path] = done; });
+  globalThis.location = {hash: "#agentes"}; chatRequest = later; api = later; postAgent = () => Promise.resolve(); app.equipe = null; app.equipeContada = true;
+  teamPage = (data, waits, usage) => ["desenhou", waits.length, usage.contas.length];
+  globalThis.__run = async () => {
+    let drawn = null; const tick = () => new Promise((done) => setImmediate(done));
+    VIEWS.agentes.render().then((value) => { drawn = value; });
+    answers["/api/tela-agentes"]({ coordenadores: [] }); await tick(); await tick(); const early = drawn;
+    answers["/api/tela-agentes/esperas"]({ esperas: [{}] }); answers["/api/uso"]({ contas: [1, 2] }); await tick(); await tick();
+    return [early, drawn];
+  };`, ctx);
+(async () => { process.stdout.write(JSON.stringify(await vm.runInContext("__run()", ctx))); })().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual(seen, [None, ["desenhou", 1, 2]])
+
+    def test_a_drawn_screen_never_goes_back_to_loading_and_draws_before_the_board_state(self):
+        loads = self.draft_page(r"""
+vm.runInContext(`globalThis.location = {hash: "#testes"}; app.estado = null; let loads = 0; loadingState = () => { loads++; return h("p", {}); };
+  VIEWS.testes.render = () => new Promise(done => setTimeout(() => done(h("div", {})), 200));
+  const box = () => Object.assign(h("div", {}), { dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, remove() {}, querySelector: () => null, querySelectorAll: () => [], childNodes: [], replaceChildren(...all) { this.textContent = all.map(n => n.textContent || "").join(""); } });
+  const nodes = {}; document.getElementById = id => (id === "filtros-salvos" || id === "contexto" || id === "filtros-ativos" || id === "alternar-filtros" || id === "limpar-filtros") ? null : (nodes[id] = nodes[id] || box());
+  document.querySelector = () => box(); document.documentElement = box(); requestAnimationFrame = () => {};
+  renderTabs = renderViewHeader = renderNavigation = fillPlans = () => {}; prepareTables = node => node; rememberControl = () => null; restoreControl = () => {};
+  globalThis.__run = async () => { await render(); await render(); await render(true); return [loads, app.viewPronta]; };`, ctx);
+Object.assign(ctx, {setTimeout, clearTimeout});  // o "Carregando" é por tempo
+// o arranjo da página troca `render` por nada: aqui vale o de verdade
+vm.runInContext("render = " + fs.readFileSync(process.argv[1], "utf8").replace(/\r/g, "").match(/async function render\(updating\) \{[\s\S]*?\n\}/)[0], ctx);
+(async () => { process.stdout.write(JSON.stringify(await vm.runInContext("__run()", ctx))); })().catch(e => { console.error(e); process.exit(1); });
+""")
+        self.assertEqual(loads, [1, "testes"])
 
     def test_card_changed_while_the_panel_was_open_is_read_again_or_conflicts(self):
         """O quadro se atualiza sozinho, e o painel aberto não: a lista antiga não pode sair com a revisão nova."""

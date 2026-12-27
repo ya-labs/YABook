@@ -33,7 +33,7 @@ TAIL = 4 * 1024 * 1024
 FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*(?:Você decide|Espera você)\s*:?\s*\*\*\s*:?\s*", re.M | re.I)
 NEXT_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}:\s*\*\*|^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}\*\*\s*:|^#{1,4} ", re.M)
 # Vazio só quando é o campo inteiro: lista fechada, sem prefixo.
-NOTHING = re.compile(r"^(?:nada(?: por (?:agora|enquanto))?|nenhum|nenhuma(?: decisão)?|sem decisão|ninguém|não|-|—)\s*\.?\s*$", re.I)
+NOTHING = re.compile(r"^(?:nada(?: (?:por )?(?:agora|enquanto))?|nenhum|nenhuma(?: decisão)?|sem decisão|ninguém|não|-|—)\s*\.?\s*$", re.I)
 ADVICE = re.compile(r"\brecomend|\bsugiro\b|\bminha sugestão\b", re.I)
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 STAGE = re.compile(r"^([^·\n]{2,30}) · (?:aguardando você|em andamento)$", re.I)  # próximo passo que só diz a fase do chamado
@@ -153,7 +153,7 @@ def _chat(path):
     known = _found.get(path)
     if known and known[0] == mark:
         return known[1]
-    found, asking, stopped = None, None, None
+    found, asking, stopped, first = None, None, None, None  # first: a pergunta com "?" ainda sem resposta
     rows = list(rounds._lines(path, TAIL))
     marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
     for row in rows:
@@ -179,8 +179,14 @@ def _chat(path):
                 left = decision(text)
                 if text:  # o raciocínio da mesma resposta vem em outra linha, sem texto
                     found = dict(left, ts=item.get("timestamp")) if left else None if FIELD.search(text) else found
+                    if not found:
+                        first = None
         elif conversations._person(item) and (not marked or _typed(item)) or any(asking and block.get("tool_use_id") == asking for block in blocks):
-            found = asking = None
+            found = asking = first = None
+        if found and "?" in found["texto"]:
+            first = first or dict(texto=found["texto"], ts=found["ts"])
+        elif found and first:  # o agente só lembrou: a tela pode mostrar o que foi perguntado
+            found["original"] = first
     if stopped:
         found = dict(texto=STOPPED_CHAT, recomendacao="", ts=stopped, espera="interrompido")
     _found[path] = mark, found
@@ -210,6 +216,9 @@ def _app_folders():
     return [Path.home() / "Library/Application Support/Claude", Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Claude"]
 
 
+_records = {}  # {caminho: último registro lido}
+
+
 def app_chats():
     """{conversa: registro} dos chats do aplicativo Claude: título, id que abre o chat e se fica de fora.
 
@@ -219,14 +228,21 @@ def app_chats():
     for folder in _app_folders():
         for path in folder.glob("claude-code-sessions/*/*/local_*.json"):
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = _records[path] = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                continue
+                data = _records.get(path)  # o aplicativo regravando o registro: o chat não some da tela
             if isinstance(data, dict) and data.get("cliSessionId"):
-                found[str(data["cliSessionId"]).lower()] = dict(id=path.stem, titulo=data.get("title"), ativo=data.get("lastActivityAt") or 0,
+                conversation = str(data["cliSessionId"]).lower()
+                known = found.get(conversation) or {}
+                ids = (*known.get("ids", ()), path.stem)
+                if known and not known.get("fora") and (known.get("ativo") or 0) > (data.get("lastActivityAt") or 0):
+                    known["ids"] = ids  # o mesmo chat em dois registros: vale o usado por último
+                    continue
+                found[conversation] = dict(ids=ids, id=path.stem, titulo=data.get("title"), ativo=data.get("lastActivityAt") or 0,
                                                                 pasta=data.get("originCwd") or data.get("cwd"), branches=data.get("workedBranches") or (),
                                                                 fora=bool(data.get("isArchived") or data.get("forkedFromSessionId")),
-                                                                fork=bool(data.get("forkedFromSessionId")))
+                                                                fork=bool(data.get("forkedFromSessionId")),
+                                                                pai=(data.get("spawnedFrom") or {}).get("sessionId") or data.get("displayParentSessionId"))
                 for old in data.get("priorCliSessionIds") or ():
                     if isinstance(old, str) and (old.lower() not in found or found[old.lower()].get("fork") and not data.get("forkedFromSessionId")):
                         found[old.lower()] = dict(fora=True, fork=bool(data.get("forkedFromSessionId")), atual=str(data["cliSessionId"]).lower())
@@ -275,6 +291,8 @@ def _chats(store, index, since, app, owners, files):
         titles = chat_titles(path)
         kind = left.get("espera")  # a interrupção tem sempre o mesmo texto: a hora separa uma da outra
         extra = dict(espera=kind) if kind else {}
+        if original := left.get("original"):
+            extra["original"] = dict(texto=original["texto"], em=rounds._moment(original["ts"]).astimezone().isoformat(timespec="seconds"))
         yield dict(**extra, espera_desde=left["ts"], chave=_key("chat", conversation, left.get("antes") or left["texto"], *([left["ts"]] if kind else [])), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
                    em=moment.astimezone().isoformat(timespec="seconds"), chat=dict(agente="claude", conversa=conversation),
                    nome=titles.get("custom") or record.get("titulo") or titles.get("ai") or "Conversa sem nome",

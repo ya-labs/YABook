@@ -1,0 +1,427 @@
+"""Tela Agentes (@903): Orquestrador, coordenadores, desenvolvedores e quem mais trabalha. Só lê.
+
+`cards` é a parte rápida, que a tela desenha primeiro; `waiting_for_you` lê as decisões e chega depois; `detail` é o
+painel de um agente. Fora do PC do trabalho, o que é da empresa não sai daqui, nem o texto.
+"""
+import datetime
+import json
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from . import agents, authors, conversations, decisions, rounds, tree, waiting
+from .precommit_hook import find_terms
+
+try:
+    from . import fronts
+except ImportError:  # plugins separados: sem a parte de Agentes
+    fronts = None
+CLOSED = ("concluido", "arquivado")
+ACTIVE_ROLES = ("ativo", "validacao")
+WORK_MACHINE = "trabalho"
+FIELDS = ("Resultado", "Mudou", "Prevenção", "Você decide", "Desde a sua última mensagem", "Andando", "Próxima etapa")
+_messages = {}  # {caminho: (marca do arquivo, última resposta)}
+_lists = {}  # {(quadro, o quê): (quando, lista)}: varrer as pastas do aplicativo é a maior parte do tempo
+LISTS_AGE = 30  # segundos até um chat novo aparecer
+
+
+class _Company:
+    """O que é da empresa: card com demanda ou projeto na cadeia e texto que cita um código deles ou um termo restrito.
+
+    Os nomes vêm da lista de termos restritos deste PC (`tasks.terms`): o código não cita empresa nem projeto."""
+
+    def __init__(self, index, terms, machine):
+        self.index, self.hide = index, machine != WORK_MACHINE
+        codes = {str(card.get(key)) for card in index.values() for key in ("demanda", "projeto")
+                 if self.hide and card.get(key) and len(str(card.get(key))) >= 4 and not tree.personal(card, index)}
+        self.terms = sorted(codes | set(terms or ())) if self.hide else []
+
+    def card(self, identifier):
+        data = self.index.get(identifier)
+        return bool(self.hide and data and (not tree.personal(data, self.index) or self.text(data.get("titulo"))))
+
+    def text(self, *values):
+        return any(value and find_terms(str(value), self.terms) for value in values)
+
+
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]+[ \t]*")
+# "Do %57:" e parecidos: quem mandou já aparece na tela.
+FROM = re.compile(r"^\s*(?:(?:Do|Da|De) (?:Orquestrador|[%$]\d+)[^:,]{0,40}|\+[^():]{1,30} \([%$]\d+\)|[%$]\d+[^:,]{0,30})[:,]\s*")
+TAG = re.compile(r"^(?:\[[^\]\n]{1,20}\]\s*)+")  # "[recado]", "[junta]"
+PATH = re.compile(r"`?(?:[A-Za-z]:\\\S+|(?<![\w:/.])(?:[\w.~-]*[\\/])+[\w.-]+\.[A-Za-z]{1,5}\b)`?")
+BULLET = re.compile(r"(?:^|\n)\s*(?:[\u2022\u25aa\u25e6*-]|\d+[.)])\s+|\s*[\u2022\u25aa\u25e6]\s*")
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[\"\u201cA-Z\u00c0-\u00dd@%$+])")
+
+
+def capital(text):
+    return text[:1].upper() + text[1:]
+
+
+def headline(text):
+    """A primeira frase de um recado ou pedido, sem etiqueta, remetente, emoji nem caminho de arquivo."""
+    found = FROM.sub("", TAG.sub("", _plain(EMOJI.sub("", text or "")).strip()).strip().split("\n")[0])
+    found = re.sub(r"\(\s*[,;:]?\s*\)", "", re.sub(r"\(\s*[,;:]\s*", "(", PATH.sub("", found)))
+    return capital(SENTENCE.split(" ".join(found.split()))[0])[:200]
+
+
+def asked(text):
+    """(o que se pergunta, quantos pedidos a mais): o primeiro item, na frase que termina em "?" quando houver."""
+    items = [part.strip(" ;") for part in BULLET.split(text) if part.strip(" ;")]
+    items = [part for part in items if not part.endswith(":")] or items or [text]
+    first = " ".join(items[0].split())
+    question = next((part for part in SENTENCE.split(first) if part.rstrip("\"\u201d)").endswith("?")), None)
+    return capital(question or first), len(items) - 1
+
+
+def _read(path):
+    """{texto, em} da última resposta do histórico; relido só quando o arquivo muda."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    mark = info.st_mtime_ns, info.st_size
+    cached = _messages.get(str(path))
+    if not cached or cached[0] != mark:
+        message = None
+        for limit in (128 * 1024, 2 * 1024 * 1024):
+            for row in reversed(list(rounds._lines(path, limit))):
+                if '"type":"assistant"' not in row:
+                    continue
+                try:
+                    item = json.loads(row)
+                except ValueError:
+                    continue
+                content = (item.get("message") or {}).get("content")
+                if item.get("isSidechain") or item.get("type") != "assistant" or not isinstance(content, list):
+                    continue
+                text = "\n\n".join(block["text"].strip() for block in content if isinstance(block, dict)
+                                   and block.get("type") == "text" and block.get("text"))
+                if text:
+                    message = dict(texto=text, em=item.get("timestamp") or "")
+                    break
+            if message:
+                break
+        cached = _messages[str(path)] = mark, message or cached and cached[1]  # falhou a leitura: vale a anterior
+    return cached[1]
+
+
+def _yabook(folder):
+    """A pasta do chat é do próprio YABook."""
+    return bool(folder) and ("yabook" in str(folder).lower() or (Path(folder) / "skills/yabook").is_dir())
+
+
+def _plain(text):
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    return re.sub(r"[*`#]", "", text).strip()
+
+
+def summary(text):
+    """Os campos que o agente escreve no fim da resposta, copiados: nada é resumido."""
+    found, current = {}, None
+    for line in (text or "").splitlines():
+        clean = re.sub(r"^\s*(?:[-*•]\s+|#{1,4}\s*)?", "", line).replace("**", "").strip()
+        match = re.match(r"(%s)\s*(?::\s*(.*))?$" % "|".join(FIELDS), clean)
+        if match:
+            current = match.group(1)
+            found[current] = [match.group(2)] if match.group(2) else []
+        elif current and clean:
+            found[current].append(clean)
+        elif current and found[current]:
+            current = None
+    return [[name, _plain(" ".join(found[name]))[:300]] for name in FIELDS if found.get(name)]
+
+
+def _sentence(text):
+    """A primeira frase da resposta, para o cartão de quem não escreveu os campos."""
+    fields = summary(text)
+    line = fields[0][1] if fields else _plain((text.strip().splitlines() or [""])[0])
+    return re.split(r"(?<=[.?!])\s", line)[0][:200]
+
+
+def _listed(root, read):
+    key, now = (str(root), read.__name__), time.monotonic()
+    if key not in _lists:
+        _lists[key] = now, read()
+    elif now - _lists[key][0] > LISTS_AGE:  # responde com a lista que tem e relê por trás: o pedido não espera
+        _lists[key] = now, _lists[key][1]
+        threading.Thread(target=lambda: _lists.__setitem__(key, (time.monotonic(), read())), daemon=True).start()
+    return _lists[key][1]
+
+
+class _Board:
+    """Leitura única dos agentes, das frentes e dos chats para um pedido da tela."""
+
+    def __init__(self, store, cfg, now=None):
+        self.store, self.machine = store, cfg.get("machine")
+        self.now = now or datetime.datetime.now().astimezone()
+        self.index = tree.index_of(store.list())
+        self.roles = {column["id"]: column["papel"] for column in store.columns()}
+        self.company = _Company(self.index, store.terms, self.machine)
+        self.fronts = fronts.listing(store) if fronts else []
+        self.files, self.app = _listed(store.root, conversations._files), _listed(store.root, decisions.app_chats)
+        self.agents = {agents.reference(data): data for data in agents.all_agents(store) if data.get("estado") != "mesclado"}
+        self.running = rounds.running(store, self.now, self.files, self.machine)
+
+    def card(self, data):
+        """O card em que o agente está agora; concluído, arquivado ou da empresa não aparece."""
+        found = self.index.get((data.get("tarefas") or [data.get("frente")])[-1])
+        if not found or found.get("arquivada") or self.roles.get(found.get("coluna")) not in ACTIVE_ROLES:
+            return None
+        return dict(id=found["id"], numero=found.get("numero"), titulo=found.get("titulo"))
+
+    def person(self, ref):
+        """O agente como a tela mostra; None quando o trabalho dele é da empresa."""
+        data = self.agents.get(ref)
+        if not data or self.company.card((data.get("tarefas") or [data.get("frente")])[-1]):
+            return None
+        chats = [(str(chat.get("conversa", "")).lower(), chat.get("ultimo") or chat.get("desde") or "") for chat in data.get("chats", [])]
+        card = self.card(data)
+        person = self.speaking(chats, data.get("atualizado") or "", bool(card), card and card["titulo"])
+        return person and dict(person, chave=data.get("_arquivo"), numero=data["numero"], referencia=ref, card=card,
+                               coordena=data.get("coordenador"))
+
+    def speaking(self, chats, last, known, *about):
+        """O que os chats dizem: em turno e desde quando, o passo de agora, a última resposta e o link.
+
+        None se o título é da empresa. Chat sem card, aberto fora da pasta do YABook, não dá para classificar:
+        fora do PC do trabalho, saem só a situação e o tempo."""
+        turn, message, title, link, ours = None, None, "", None, True
+        for conversation, stamp in chats:
+            record = self.app.get(conversation) or {}
+            path = self.files.get(conversation)
+            last = max(last, stamp)
+            if record.get("fora"):
+                continue
+            if path and not last:
+                try:
+                    last = datetime.datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+                except OSError:
+                    pass
+            title = record.get("titulo") or title
+            link = decisions._link(record) or link
+            if not known and self.company.hide and not _yabook(record.get("pasta")):
+                ours = False
+            said = _read(path) if path else None
+            turn = self.running.get(conversation) or turn
+            if said and (not message or said["em"] > message["em"]):
+                message = said
+        if self.company.text(title, *about):
+            return None
+        if message and (moment := rounds._moment(message["em"])):  # a hora vale mesmo quando o texto não sai
+            last = max(last, moment.astimezone().isoformat(timespec="seconds"))
+        step = turn["passo"] if turn else ""
+        helpers = turn["subagentes"] if turn else []
+        if not ours or message and self.company.text(message["texto"]):
+            message = None
+        if not ours or self.company.text(step):
+            step = ""
+        return dict(turno=bool(turn), desde=turn["desde"] if turn else None, passo=_sentence(step) if step else "",
+                    ultimo=last or None, frase=_sentence(message["texto"]) if message else "", titulo=title if ours else "",
+                    link=link, mensagem=message,
+                    abertos=[item["descricao"] if ours and not self.company.text(item["descricao"]) else "" for item in helpers])
+
+    def bosses(self):
+        """O Orquestrador é o chat com a bússola no nome; não precisa estar ligado a um agente."""
+        owners = {str(chat.get("conversa", "")).lower(): ref for ref, data in self.agents.items() for chat in data.get("chats", [])}
+        found = {}
+        for conversation, record in sorted(self.app.items(), key=lambda item: item[1].get("ativo") or 0, reverse=True):
+            if record.get("fora") or not (face := authors.identity({}, None, record)):
+                continue
+            name = re.sub(r"^[^\w$%]*(?:[$%]\d+\s*·\s*)?", "", record.get("titulo") or "")
+            if name in found or conversation not in self.files:
+                continue
+            person = self.speaking([(conversation, "")], "", False)
+            if person:
+                found[name] = dict(person, numero=face["numero"], nome=name, referencia=owners.get(conversation))
+        return list(found.values())
+
+
+def _public(person):
+    return {key: value for key, value in person.items() if key not in ("mensagem", "coordena")} if person else None
+
+
+def _opened(board, identities):
+    """{agente: coordenador que abriu a conversa dele}, pelo registro do aplicativo."""
+    owners = {str(chat.get("conversa", "")).lower(): ref for ref, data in board.agents.items() for chat in data.get("chats", [])}
+    by_record = {identifier: owners.get(conversation) for conversation, record in board.app.items() for identifier in record.get("ids", ())}
+    coordinators = {front["agente"] for front in board.fronts if front["agente"]}
+    return {owners[conversation]: by_record[record["pai"]] for conversation, record in board.app.items()
+            if record.get("pai") and conversation in owners and by_record.get(record["pai"]) in coordinators}
+
+
+def _queue(board, front):
+    """Os cards abertos do plano da frente, na ordem do plano."""
+    found, names = [], {column["id"]: column.get("nome") or column["id"] for column in board.store.columns()}
+    for entry in front["cards"]:
+        data = board.index.get(entry["tarefa"])
+        if (not data or data.get("arquivada") or data.get("coluna") in CLOSED or board.roles.get(data.get("coluna")) in CLOSED
+                or board.company.card(data["id"]) or board.company.text(data.get("titulo"))):
+            continue
+        found.append(dict(id=data["id"], numero=data.get("numero"), titulo=data.get("titulo"),
+                          etapa=names.get(data.get("coluna"), data.get("coluna")), fazendo=board.roles.get(data.get("coluna")) == "ativo"))
+    return found
+
+
+def _away_bosses(store, board, here):
+    """O Orquestrador do outro PC: o agente com o mesmo número do daqui. Só o nome e quando foi visto: o texto
+    dele não sai, e o resto só existe lá."""
+    numbers = {person["numero"] for person in here}
+    found = {}
+    for data in agents.all_agents(store):
+        machine = data.get("maquina")
+        if data["numero"] not in numbers or not machine or machine == board.machine or data.get("estado") == "mesclado":
+            continue
+        seen = max([data.get("atualizado") or "", *[chat.get("ultimo") or "" for chat in data.get("chats", [])]])
+        found[machine] = dict(numero=data["numero"], nome="Orquestrador do trabalho" if machine == WORK_MACHINE else "Orquestrador de " + machine,
+                              referencia=agents.reference(data), ultimo=seen or None, turno=False, desde=None, passo="", frase="",
+                              titulo="", link=None, abertos=[], campos=[], mensagem=None, fora=True)
+    return list(found.values())
+
+
+def _version(root=Path(__file__).resolve().parents[4]):
+    """A versão do plugin que serve a tela; fora de uma instalação publicada, nada."""
+    try:
+        found = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError):
+        return None
+    return found if found != "0.0.0" else None
+
+
+def cards(store, cfg, now=None):
+    """Orquestrador, coordenadores com os desenvolvedores e os demais agentes que estão em turno."""
+    board = _Board(store, cfg, now)
+    identities = fronts.identities(store)[0] if fronts else {}
+    coordinators, bosses = [], [dict(_public(person), mensagem=person["mensagem"], campos=summary((person["mensagem"] or {}).get("texto")))
+                                for person in board.bosses()]
+    bosses += _away_bosses(store, board, bosses)
+    used = {person["referencia"] for person in bosses}
+    opened = _opened(board, identities)
+    for front in board.fronts:
+        owner = front["agente"]
+        if not owner:
+            continue
+        crew = [ref for ref in board.agents if ref != owner and ref not in used
+                and ((identities.get(ref) or {}).get("nome") == front["nome"] or opened.get(ref) == owner)]
+        used.update([owner, *crew])
+        developers = [_public(person) for person in map(board.person, crew) if person and person["ultimo"]]
+        developers.sort(key=lambda person: (person["turno"], bool(person["card"]), person["ultimo"]), reverse=True)
+        face = fronts.face(front)
+        coordinators.append(dict(frente=front["nome"], cor=face["cor"], numero=face["numero"], pausada=front["pausada"],
+                                 agente=_public(board.person(owner)), desenvolvedores=developers, fila=_queue(board, front)))
+    others = [_public(person) for ref in board.agents if ref not in used
+              for person in [board.person(ref)] if person and person["ultimo"]]
+    others.sort(key=lambda person: (person["turno"], person["ultimo"]), reverse=True)
+    working = {person["card"]["id"] for item in coordinators for person in [item["agente"], *item["desenvolvedores"]]
+               if person and person["turno"] and person["card"]}
+    for item in coordinators:
+        for card in item["fila"]:
+            card["fazendo"] = card["fazendo"] or card["id"] in working
+    return dict(aqui=board.machine, versao=_version(), orquestradores=bosses,
+                coordenadores=sorted(coordinators, key=lambda item: item["numero"] or 0), outros=others)
+
+
+def waiting_for_you(store, cfg, now=None):
+    """O que espera a pessoa, pela mesma leitura das Decisões. Pergunta que um coordenador responde fica com ele."""
+    board = _Board(store, cfg, now)
+    owners, found, relayed = decisions._owners(store), [], 0
+    for item in decisions.overview(store, cfg, now, wait=False, entregas=False)["decisoes"]:
+        if item.get("marca") or item["origem"] not in ("chat", "card"):
+            continue
+        if board.company.card(item["tarefa"]) or board.company.text(item["texto"], item.get("nome"), item.get("tarefa_titulo")):
+            continue
+        if waiting.relayed(item):  # quem responde é o coordenador: conta à parte, para o total bater com as Decisões
+            relayed += 1
+            continue
+        chat = item.get("chat") or {}
+        agent = owners.get((chat.get("agente"), chat.get("conversa")))
+        face = item.get("frente") or {}
+        question, more, when = *asked(item["texto"]), item["em"]
+        if (original := item.get("original")) and "?" not in question:  # lembrete: vale a pergunta gravada, com a hora dela
+            (question, more), when = asked(original["texto"]), original["em"]
+        found.append(dict(pergunta=question, mais=more, parou=item.get("espera") == "interrompido", chave=item["chave"], texto=item["texto"], resumo=item["resumo"], recomendacao=item["recomendacao"],
+                          em=when, link=item.get("link"), permissao=item.get("espera") == "permissao", conversa=chat.get("conversa"),
+                          card=dict(id=item["tarefa"], numero=item.get("numero"), titulo=item.get("tarefa_titulo")) if item["tarefa"] else None,
+                          frente=face.get("nome"), agente=agents.reference(agent) if agent else None, nome=item.get("nome")))
+    return dict(esperas=_one_per_chat(found), com_coordenadores=relayed)
+
+
+def _one_per_chat(waits):
+    """Uma pergunta por chat, a mais recente; o mesmo texto sai uma vez só, com a hora da primeira."""
+    same = lambda item: " ".join(item["texto"].lower().split())
+    first = {}
+    for item in waits:
+        first[same(item)] = min(filter(None, (first.get(same(item)), item["em"])), default=None)
+    latest = {}
+    for item in sorted(waits, key=lambda item: item["em"] or "", reverse=True):
+        latest.setdefault(item.pop("conversa") or item["chave"], item)
+    return list({same(item): dict(item, em=first[same(item)]) for item in latest.values()}.values())
+
+
+def detail(store, cfg, ref, now=None):
+    """Painel de um agente: a última resposta e os campos dela. Agente da empresa não tem painel."""
+    person = _Board(store, cfg, now).person(ref)
+    if not person:
+        raise KeyError("Agente inexistente: %s" % ref)
+    message = person["mensagem"]
+    return dict(mensagem=message, campos=summary(message["texto"]) if message else [], coordenador=person["coordena"])
+
+
+# Entregas: o que já entrou na dev e ainda não chegou ao Tasks instalado ------------------------
+PACKAGE = ("skills/yabook/scripts", "skills/yabook/references", "skills/yabook/SKILL.md")
+TYPE = re.compile(r"^(?:feat|fix|docs|chore|refactor|ci|test|perf)(?:\([^)]*\))?!?:\s*", re.I)
+
+
+def _git(folder, *args, stdin=None):
+    done = subprocess.run(["git", "-C", str(folder), *args], input=stdin, capture_output=True, encoding="utf-8",
+                          errors="replace", timeout=20)
+    if done.returncode:
+        raise ValueError(done.stderr[:200])
+    return done.stdout
+
+
+def _source(board):
+    """O repositório do YABook neste PC, pelas pastas em que os chats foram abertos."""
+    folders = sorted({record.get("pasta") for record in board.app.values() if _yabook(record.get("pasta"))}, key=len)
+    for folder in folders:
+        if (Path(folder) / "skills/yabook/scripts").is_dir():
+            return folder
+    return None
+
+
+def deliveries(store, cfg, now=None):
+    """{entregas: [...]} das integradas na dev depois do que está instalado; `None` quando não dá para saber o
+    que está instalado. O pacote publicado não guarda o commit da dev: vale o commit que tem os mesmos arquivos."""
+    board = _Board(store, cfg, now)
+    folder = _source(board)
+    try:
+        marker = json.loads((Path.home() / ".local/share/yabook/plugin-sync-state.json").read_text(encoding="utf-8"))
+        published = [_git(folder, "rev-parse", "%s:plugins/yabook/%s" % (marker["revision"], path)).strip() for path in PACKAGE]
+        log = _git(folder, "log", "origin/dev", "--first-parent", "-120", "--format=%H%x00%cI%x00%s%x00%b%x01")
+        commits = [entry.strip("\n").split("\0") for entry in log.split("\x01") if entry.strip()]
+        asked = "".join("%s:%s\n" % (commit[0], path) for commit in commits for path in PACKAGE)
+        trees = [line.split()[0] for line in _git(folder, "cat-file", "--batch-check", stdin=asked).splitlines()]
+        installed = next(at for at in range(len(commits)) if trees[at * len(PACKAGE):(at + 1) * len(PACKAGE)] == published)
+        changed = set(_git(folder, "log", "%s..origin/dev" % commits[installed][0], "--first-parent", "--format=%H", "--", *PACKAGE).split())
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.TimeoutExpired):
+        return dict(entregas=None)
+    cards_by_title = {str(card.get("titulo", "")).lower(): card for card in board.index.values()}
+    fronts_of = {entry["tarefa"]: front for front in board.fronts for entry in front["cards"]}
+    found = []
+    for sha, when, subject, body in commits[:installed]:
+        if sha not in changed:
+            continue
+        title = body.strip().split("\n")[0] if subject.startswith("Merge pull request") and body.strip() else subject
+        number = re.search(r"#(\d+)", subject)
+        title = TYPE.sub("", re.sub(r"\s*\(#\d+\)\s*$", "", title)).strip()
+        title = title[:1].upper() + title[1:]
+        card = cards_by_title.get(title.lower())
+        if title.startswith("Merge ") or board.company.text(title) or card and board.company.card(card["id"]):
+            continue
+        front = fronts_of.get(card["id"]) if card else None
+        face = fronts.face(front) if front else None
+        found.append(dict(pr=int(number.group(1)) if number else None, titulo=title, em=when,
+                          frente=dict(nome=front["nome"], cor=face["cor"], numero=face["numero"]) if front else None,
+                          card=dict(id=card["id"], numero=card.get("numero")) if card else None))
+    return dict(entregas=found)

@@ -156,19 +156,22 @@ def marks(cfg=None):
 
 # Conversas -------------------------------------------------------------------
 def chats(store, machine, now):
+    from . import conversations
     moment = datetime.datetime.fromtimestamp(now).astimezone()
     found = []
-    for turn in rounds.open_turns(store, moment, machine):
+    for conversation, turn in rounds.running(store, moment, conversations._files(), machine).items():
         try:
             data = store.get(turn["tarefa"])["data"] if turn.get("tarefa") else {}
         except (KeyError, ValueError, OSError):
             data = {}
         title = "@%s %s" % (data["numero"], data["titulo"]) if data.get("numero") else data.get("titulo")
         if not title:
-            names = chat_titles(turn.get("transcricao")) if turn.get("agente") == "claude" else {}
+            names = chat_titles(turn.get("transcricao")) if turn.get("agente", "claude") == "claude" else {}
             title = plain_title(names.get("custom") or names.get("ai"))
         found.append(dict(titulo=title or "Conversa sem tarefa", etapa=None, minutos=_minutes(turn["desde"], now), sinal_min=None,
-                          conversa=turn.get("conversa"), origem=turn.get("agente") or "conversa"))
+                          conversa=conversation, origem=turn.get("agente") or "claude"))
+        found += [dict(titulo=item["descricao"] or "Agente aberto pela conversa", etapa=None, minutos=_minutes(item["desde"], now),
+                       sinal_min=None, conversa=None, origem="subagente") for item in turn["subagentes"]]
     return found
 
 

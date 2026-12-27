@@ -1,0 +1,221 @@
+"""Tela Agentes: frentes, quem trabalha, recados e planos, com histórico, aplicativo e Docs inventados."""
+import datetime
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from tasks_runtime import agents, agents_screen, agents_talks, decisions, fronts, server
+from tasks_runtime.commands import Tasks
+from tasks_runtime.store import TaskStore, scaffold
+
+CHAT = "11111111-2222-4333-8444-%012d"
+NOW = datetime.datetime.now().astimezone()
+
+
+class AgentsScreenTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        for item in (patch.object(Path, "home", return_value=self.home),
+                     patch.dict(os.environ, dict(CLAUDE_CONFIG_DIR=str(self.home / ".claude"), CODEX_HOME=str(self.home / ".codex"))),
+                     patch.object(decisions, "_app_folders", return_value=[self.home / "app"])):
+            item.start()
+            self.addCleanup(item.stop)
+        for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
+            os.environ.pop(name, None)
+        scaffold(self.home / "dados")
+        self.store = TaskStore(self.home / "dados")
+        self.cfg = dict(machine="casa", fila=str(self.home / "fila"), plano=dict(docs=str(self.home / "docs")))
+        self.tasks = Tasks(self.store, self.cfg)
+        decisions._found.clear()
+        decisions._kinds.clear()
+        agents_screen._lists.clear()
+
+    def card(self, title, **extra):
+        identifier = self.tasks.add("tarefa", title)["id"]
+        if extra:
+            self.tasks.edit(identifier, extra)
+        return identifier
+
+    def chat(self, number, *answers, title=None, task=None, folder="YABook", stop="end_turn"):
+        """Um chat do aplicativo, ligado ao agente `$number`, com as respostas dele."""
+        conversation = CHAT % number
+        rows = [json.dumps(dict(type="assistant", timestamp=(NOW - datetime.timedelta(minutes=5)).isoformat(),
+                                message=dict(role="assistant", stop_reason=stop, content=content if isinstance(content, list)
+                                             else [dict(type="text", text=content)])), separators=(",", ":"), ensure_ascii=False)
+                for content in answers]
+        path = self.home / ".claude/projects/p" / (conversation + ".jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        record = self.home / ("app/claude-code-sessions/a/b/local_%d.json" % number)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps(dict(cliSessionId=conversation, title=title or "Chat %d" % number,
+                                          originCwd=str(self.home / folder)), ensure_ascii=False), encoding="utf-8")
+        agents.save(self.store, dict(numero=number, maquina="casa", estado="ativo", frente=task, tarefas=[task] if task else [],
+                                     atualizado=NOW.isoformat(timespec="seconds"),
+                                     chats=[dict(provedor="claude", conversa=conversation, ultimo=NOW.isoformat(timespec="seconds"))]))
+
+    def send(self, to, text, identifier="t1"):
+        return [dict(type="tool_use", id=identifier, name="SendMessage", input=dict(to=to, message=text))]
+
+    def test_every_front_has_a_card_even_without_a_task_and_the_orchestrator_is_found_by_its_chat(self):
+        self.chat(1, "Organizei o dia.\n\n**Resultado:** ordem pronta.", title="\U0001F9ED $1 · Orquestrador de casa")
+        self.chat(2, "Terminei o rascunho.")
+        fronts.define(self.store, "+Guia", agent="$2")
+        found = agents_screen.cards(self.store, self.cfg)
+        self.assertEqual([(boss["nome"], boss["numero"], boss["frase"]) for boss in found["orquestradores"]],
+                         [("Orquestrador de casa", 1, "ordem pronta.")])
+        self.assertEqual([(item["frente"], item["numero"], item["agente"]["frase"]) for item in found["coordenadores"]],
+                         [("+Guia", 2, "Terminei o rascunho.")])
+
+    def test_company_work_stays_out_of_the_home_screen(self):
+        company = self.card("Ajustar o relatório da Loja Alfa", demanda="998877")
+        self.chat(3, "Conferi o relatório.", task=company)
+        self.chat(4, "A demanda 998877 já passou nos testes.")
+        self.chat(5, "Revisei o guia.")
+        home = agents_screen.cards(self.store, self.cfg)
+        self.assertEqual({person["numero"]: person["frase"] for person in home["outros"]}, {4: "", 5: "Revisei o guia."})
+        self.assertNotIn("998877", json.dumps(home, ensure_ascii=False))
+        with self.assertRaises(KeyError):
+            agents_screen.detail(self.store, self.cfg, "$3")
+        work = agents_screen.cards(self.store, dict(self.cfg, machine="trabalho"))
+        self.assertIn(3, [person["numero"] for person in work["outros"]])
+
+    def test_a_restricted_term_hides_the_card_and_the_text_that_cite_it(self):
+        hidden = self.card("Ligar o fluxo no loja-beta")
+        self.chat(3, "Comecei.", task=hidden)
+        self.chat(5, "Revisei o loja-beta.")
+        self.store.terms = ["loja-beta"]  # o card é anterior à lista
+        home = agents_screen.cards(self.store, self.cfg)
+        self.assertNotIn("loja-beta", json.dumps(home, ensure_ascii=False))
+        self.assertEqual([person["numero"] for person in home["outros"]], [5])
+
+    def test_a_chat_without_card_outside_the_yabook_folder_shows_no_text(self):
+        self.chat(5, "Revisei o relatório.", folder="outra-pasta")
+        found = agents_screen.cards(self.store, self.cfg)["outros"]
+        self.assertEqual([(person["numero"], person["frase"], person["titulo"]) for person in found], [(5, "", "")])
+
+    def test_a_chat_woken_by_another_counts_as_working_without_an_open_turn(self):
+        self.chat(2, "Começo pelo guia.", stop="tool_use")
+        fronts.define(self.store, "+Guia", agent="$2")
+        person = agents_screen.cards(self.store, self.cfg)["coordenadores"][0]["agente"]
+        self.assertEqual((person["turno"], person["passo"]), (True, "Começo pelo guia."))
+
+    def test_the_summary_copies_the_fields_the_agent_wrote(self):
+        text = "Feito.\n\n- **Resultado:** tela no ar, ver [aqui](x.md).\n- **Próxima etapa:** testar."
+        self.assertEqual(agents_screen.summary(text), [["Resultado", "tela no ar, ver aqui."], ["Próxima etapa", "testar."]])
+
+    def test_messages_between_chats_are_one_card_per_pair_and_the_count_closes(self):
+        card = self.card("Escrever o guia")
+        number = self.store.get(card)["data"]["numero"]
+        self.chat(6, self.send("local_7", "@%d: pode revisar?" % number, "a"), self.send("local_7", "Outro assunto.", "b"),
+                  self.send("a0123456789abcdef", "recado para um subagente", "c"), self.send("Recados", "segue o aviso", "e"))
+        self.chat(7, self.send("local_6", "@%d: revisado." % number, "d"))
+        found = agents_talks.listing(self.store, self.cfg)
+        self.assertEqual(found["contagem"], dict(enviados=5, na_tela=4, empresa=0, subagentes=1, si_mesmo=0, arquivados=0))
+        self.assertEqual(sorted(talk["recados"] for talk in found["conversas"]), [1, 3])
+        self.assertIn("Recados", [face["nome"] for talk in found["conversas"] for face in talk["entre"]])
+        pair = next(talk for talk in found["conversas"] if talk["recados"] == 3)
+        subjects = agents_talks.exchange(self.store, self.cfg, pair["chave"])["assuntos"]
+        self.assertEqual(sorted((subject["card"] or {}).get("numero", 0) for subject in subjects), [0, number])
+
+    def test_a_talk_with_an_archived_chat_is_left_out_by_its_mark(self):
+        self.chat(6, self.send("local_7", "Pode testar?", "a"))
+        self.chat(7, "Certo.")
+        record = self.home / "app/claude-code-sessions/a/b/local_7.json"
+        record.write_text(json.dumps(dict(json.loads(record.read_text(encoding="utf-8")), isArchived=True)), encoding="utf-8")
+        found = agents_talks.listing(self.store, self.cfg)
+        self.assertEqual((found["conversas"], found["contagem"]["arquivados"]), ([], 1))
+
+    def test_the_orchestrator_of_the_other_computer_shows_only_its_name_and_when_it_was_seen(self):
+        self.chat(1, "Ordem pronta.", title="🧭 $1 · Orquestrador de casa")
+        agents.save(self.store, dict(numero=1, maquina="trabalho", estado="ativo", chats=[],
+                                     atualizado=NOW.isoformat(timespec="seconds")))
+        found = agents_screen.cards(self.store, self.cfg)["orquestradores"]
+        self.assertEqual([(boss["nome"], boss["frase"]) for boss in found],
+                         [("Orquestrador de casa", "Ordem pronta."), ("Orquestrador do trabalho", "")])
+
+    def test_deliveries_stay_hidden_when_the_installed_version_is_unknown(self):
+        self.assertEqual(agents_screen.deliveries(self.store, self.cfg), dict(entregas=None))
+
+    def test_a_message_that_quotes_company_work_is_not_listed(self):
+        self.card("Ajustar o relatório", demanda="998877")
+        self.chat(6, self.send("local_7", "A demanda 998877 entrou.", "a"))
+        self.chat(7, "Certo.")
+        self.assertEqual(agents_talks.listing(self.store, self.cfg)["conversas"], [])
+
+    def test_one_open_question_per_chat_and_the_same_text_once_with_the_first_time(self):
+        def ask(text, moment, chat, key):
+            return dict(chave=key, texto=text, em=moment, conversa=chat)
+        found = agents_screen._one_per_chat([ask("Posso?", "10:00", "a", 1), ask("Instalo agora?", "11:00", "a", 2),
+                                             ask("Junto na dev?", "12:00", "b", 3), ask("junto na  dev?", "09:00", "c", 4)])
+        self.assertEqual([(item["texto"], item["em"]) for item in found], [("junto na  dev?", "09:00"), ("Instalo agora?", "11:00")])
+
+    def test_talk_lines_drop_emoji_and_the_sender_prefix(self):
+        self.assertEqual(agents_talks._line("\U0001F499 %96, bloqueio: falta o ok"), "Bloqueio: falta o ok")
+        self.assertEqual(agents_talks._line("Do %57: \u2705 pronto"), "Pronto")
+
+    def test_the_card_shows_only_the_question_and_counts_the_other_requests(self):
+        cases = {
+            "Falta: s\u00f3 o %96. A decis\u00e3o dela continua a mesma: posso montar a tabela das 10 regras?":
+                ("A decis\u00e3o dela continua a mesma: posso montar a tabela das 10 regras?", 0),
+            "\u2022 aprovar no chat do +Plugin a instala\u00e7\u00e3o da 0.64.1;\n\u2022 depois de quarta, decidir se desliga o navegador.":
+                ("Aprovar no chat do +Plugin a instala\u00e7\u00e3o da 0.64.1", 1),
+            "Se o resumo semanal vale tamb\u00e9m para a Ana. Entendi o seu \"sim\" s\u00f3 para o item 6.":
+                ("Se o resumo semanal vale tamb\u00e9m para a Ana. Entendi o seu \"sim\" s\u00f3 para o item 6.", 0),
+        }
+        for text, expected in cases.items():
+            self.assertEqual(agents_screen.asked(text), expected)
+
+    def test_a_talk_without_card_is_named_by_its_first_sentence_without_file_paths(self):
+        self.assertEqual(agents_screen.headline("Resumo do estudo (metricas/estudo-da-area.md, hip\u00f3teses). Nada muda."),
+                         "Resumo do estudo (hip\u00f3teses).")
+        self.assertEqual(agents_screen.headline("Do %57: uma decis\u00e3o dela, com c\u00f3pia para voc\u00ea. O resto segue."),
+                         "Uma decis\u00e3o dela, com c\u00f3pia para voc\u00ea.")
+
+    def test_a_talk_line_drops_the_bracket_tags(self):
+        self.assertEqual(agents_screen.headline("[recado] [junta] Pode subir. Depois aviso."), "Pode subir.")
+
+    def test_a_record_being_rewritten_keeps_the_chat_on_the_screen(self):
+        self.chat(1, "Ordem pronta.", title="\U0001F9ED $1 \u00b7 Orquestrador de casa")
+        self.assertEqual(len(decisions.app_chats()), 1)
+        (self.home / "app/claude-code-sessions/a/b/local_1.json").write_text("{", encoding="utf-8")
+        self.assertEqual(len(decisions.app_chats()), 1)
+
+    def test_a_web_address_is_not_taken_for_a_file_path(self):
+        self.assertEqual(agents_screen.headline("Conferido em https://exemplo.test/a/pull/1.html"), "Conferido em https://exemplo.test/a/pull/1.html")
+
+    def test_the_server_prepares_every_screen_once_when_it_starts(self):
+        board = server.Board(self.store, self.cfg)
+        with patch.object(board, "reading", side_effect=lambda name: lambda: dict(tela=name)) as reading:
+            board.warm()
+        self.assertEqual([call.args[0] for call in reading.call_args_list], list(server.SCREENS))
+        self.assertEqual(sorted(path.stem for path in (self.store.root / "local" / "telas").glob("*.json")), sorted(server.SCREENS))
+
+    def test_the_routes_need_the_page_token(self):
+        board = server.make_server(self.store, self.cfg, port=0)
+        threading.Thread(target=board.serve_forever, daemon=True).start()
+        self.addCleanup(board.server_close)
+        self.addCleanup(board.shutdown)
+        base = "http://127.0.0.1:%d/api/tela-agentes" % board.server_address[1]
+        for path in ("", "/esperas", "/conversas", "/%241"):
+            with self.assertRaises(urllib.error.HTTPError) as refused:
+                urllib.request.urlopen(base + path)
+            self.assertEqual(refused.exception.code, 403, path)
+        token = board.RequestHandlerClass.token
+        for path in ("", "/esperas", "/conversas"):
+            with urllib.request.urlopen(urllib.request.Request(base + path, headers={"X-YABook-Token": token})) as answer:
+                self.assertEqual(answer.status, 200, path)
+
+
+if __name__ == "__main__":
+    unittest.main()
