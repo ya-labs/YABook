@@ -26,10 +26,11 @@ class Watch:
             quiet = first or self.cfg.get("avisar_decisoes") is False
             # Espera de chat só avisa depois de 10 minutos parado (#995); até lá não conta como vista.
             new = [item for item in items if item["chave"] not in (known or {}) and not waiting.young(item.get("espera_desde"))]
-            asked = [item for item in new if item["origem"] != "entrega"]  # trabalho local tem seção própria e não avisa
+            # Trabalho local tem seção própria, e pergunta com coordenador é dele: nenhum dos dois avisa.
+            asked = [item for item in new if item["origem"] != "entrega" and not waiting.relayed(item)]
             ready = any(item["chave"] in self.waiting for item in asked)
             self.waiting = {item["chave"] for item in asked}
-            saved = new if quiet or ready else [item for item in new if item["origem"] == "entrega"]
+            saved = new if quiet or ready else [item for item in new if item not in asked]
             if saved or first:  # gravado antes de avisar: na dúvida, um aviso a menos em vez de um repetido
                 seen = {key: value for key, value in (known or {}).items() if key != decisions.EARLY}
                 for item in saved:

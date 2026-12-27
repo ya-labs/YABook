@@ -481,6 +481,7 @@ def _waiting(store, index, app, chats):
 
 def overview(store, cfg, now=None, wait=True):
     from chat_title import plain_title
+    from . import waiting
     now = now or datetime.datetime.now().astimezone()
     index = tree.index_of(store.list())
     found, seen = [], {}
@@ -502,6 +503,8 @@ def overview(store, cfg, now=None, wait=True):
         # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
         front = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
         front = front or (None if agent else cards.get(item["tarefa"]))  # com autor sem frente, não empresta a do card
+        if item["origem"] == "chat" and not item.get("coordenador") and item["chat"]:  # quem responde a pergunta do chat
+            item["coordenador"] = waiting._coordinator(store, item["chat"]["agente"], conversation, item["tarefa"])
         item["nome"] = plain_title(item["nome"])
         entry = known.get(item["chave"]) or {}
         # Card: a espera recomeçou depois da marca. Os outros: resposta, commit ou trabalho mais novo que ela.

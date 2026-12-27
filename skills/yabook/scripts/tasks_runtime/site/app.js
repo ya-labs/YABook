@@ -3160,7 +3160,7 @@ function decisionCard(item) {
   return h("li", { class: "caixa decisao" + (item.marca ? " marcada" : "") + (open ? " aberta" : ""), ...frontCard(item.frente) },
     h("button", { class: "decisao-corpo", type: "button", "aria-expanded": String(open), "data-focus": "decisao" + item.chave,
       title: open ? "Recolher" : "Ver o texto inteiro", onclick: toggle },
-      item.frente ? frontTag(item.frente, item.chat && !local ? name : null) : null, item.frente && item.chat && !(local && item.tarefa_titulo) ? null : h("small", {}, card), h("strong", {}, open ? item.texto : item.resumo),
+      item.frente ? frontTag(item.frente, item.chat && !local ? name : null) : null, item.frente && item.chat && !(local && item.tarefa_titulo) ? null : h("small", {}, card), item.coordenador && item.coordenador !== "sem coordenador" ? h("small", {}, "Responde: " + item.coordenador) : null, h("strong", {}, open ? item.texto : item.resumo),
       item.recomendacao ? h("span", {}, item.recomendacao) : null),
     h("div", { class: "decisao-datas" }, item.em ? h("small", {}, (local ? "Terminado em " : "Criada em ") + when(item.em)) : null,
       item.prazo ? h("small", { class: late ? "atrasado" : null }, `Prazo ${fmtDate(item.prazo)}${late ? " · atrasado" : ""}`) : null),
