@@ -70,6 +70,29 @@ class TestarTest(unittest.TestCase):
         event, = self.stats()
         self.assertEqual((event["event"], event["result"], event["testes"], event["falhas"]), ("Testes", "falhou", 4, 1))
 
+    def test_failure_is_told_before_the_other_files_finish(self):
+        bad = self.write("test_a.py", CASE + "    def test(self): self.fail('x')\n")
+        late = self.write("test_b.py", CASE + "    def test(self): pass\n")
+        told = []
+        real = testar.Runner.run
+
+        def run(runner, name, *rest):
+            if name == "test_b":
+                told.append(output.getvalue())
+            return real(runner, name, *rest)
+
+        with contextlib.redirect_stdout(io.StringIO()) as output, patch.object(testar, "workers", return_value=1), \
+                patch.object(testar.Runner, "run", autospec=True, side_effect=run):
+            self.assertEqual(testar.main([bad, late], self.root), testar.FAILED)
+        line = next(line for line in told[0].splitlines() if line.startswith("Falhou agora: test_a,"))
+        self.assertTrue(Path(line.split("Registro: ")[1]).is_file())
+        self.assertNotIn("Falhou agora: test_b", output.getvalue())
+
+    def test_changes_are_compared_with_dev(self):
+        with patch.object(testar.escolha, "changed_files", return_value=[]) as changed:
+            self.run_it("--listar")
+        changed.assert_called_once_with("origin/dev", self.root)
+
     def test_unstable_is_named_with_the_first_error_and_never_exits_zero(self):
         code, output = self.run_it(self.write("test_a.py", CASE + UNSTABLE))
         self.assertEqual(code, testar.UNSTABLE)

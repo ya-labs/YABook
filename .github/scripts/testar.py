@@ -1,6 +1,7 @@
 """Roda os testes do que mudou, espera e mostra só o total, o que falhou e o trecho útil do erro.
 
-A escolha é a de `testes_da_mudanca.py`. Cada arquivo de teste roda num processo, com a saída inteira num registro.
+A escolha é a de `testes_da_mudanca.py`, com os testes mais prováveis de quebrar primeiro. Cada arquivo de teste roda num
+processo, com a saída inteira num registro. A falha é avisada na hora, com o registro dela; o resumo sai no fim.
 O que falha é repetido uma vez, sozinho: se passar, sai como INSTÁVEL, com o nome e o erro da primeira vez.
 Termina com 0 (passou), 1 (falhou), 4 (só instável) ou 3 (arquivo sem teste conhecido, ou desligado).
 
@@ -8,7 +9,7 @@ Desligar: `"testes": {"ligado": false}` no config do YABook.
 Medição: evento `Testes` no log local do hook. Pergunta: em duas semanas, caem pela metade os turnos gastos em
 esperar teste e ler registro (eram 462 chamadas em 7 dias)? Se não, ou se passar defeito que a suíte pega, remover.
 
-Uso: python .github/scripts/testar.py [--listar] [--base origin/main] [--limite segundos] [arquivo ...]
+Uso: python .github/scripts/testar.py [--listar] [--base origin/dev] [--limite segundos] [arquivo ...]
 """
 import argparse
 import ctypes
@@ -87,9 +88,12 @@ class Runner:
         self.root, self.folder, self.limit = Path(root), folder, limit
         self.running, self.lock, self.stopped = set(), threading.Lock(), False
 
+    def log(self, name, suffix=""):
+        return self.folder / (re.sub(r"\W+", "-", name) + suffix + ".log")
+
     def run(self, name, command, cwd, suffix=""):
         """Código de saída e saída completa. Vai direto ao arquivo: um filho esquecido não prende a leitura."""
-        log = self.folder / (re.sub(r"\W+", "-", name) + suffix + ".log")
+        log = self.log(name, suffix)
         # Grupo próprio no Linux, para encerrar também os filhos; no Windows, o taskkill segue a árvore.
         options = {} if os.name == "nt" else dict(start_new_session=True)
         with log.open("w", encoding="utf-8") as stream:
@@ -115,6 +119,13 @@ class Runner:
                 stream.write("Não consegui iniciar %s: %s\n" % (command[0], error))
         return code, log.read_text(encoding="utf-8", errors="replace")
 
+    def first(self, name, command, cwd):
+        """Primeira vez de um arquivo: avisa a falha na hora, sem esperar os outros."""
+        code, output = self.run(name, command, cwd)
+        if code and not self.stopped:
+            print("Falhou agora: %s, que será repetido no fim. Registro: %s" % (name, self.log(name)), flush=True)
+        return code, output
+
     @staticmethod
     def kill(process):
         if os.name == "nt":
@@ -139,14 +150,14 @@ class Runner:
             with ThreadPoolExecutor(workers()) as pool:
                 try:
                     done = {job[0]: future for job, future in
-                            [(job, pool.submit(self.run, *job)) for job in together]}
+                            [(job, pool.submit(self.first, *job)) for job in together]}
                     results = {name: future.result() for name, future in done.items()}
                 except BaseException:
                     self.stop()
                     raise
             for job in jobs:
                 if job[0] in ALONE:
-                    results[job[0]] = self.run(*job)
+                    results[job[0]] = self.first(*job)
         except BaseException:
             self.stop()
             raise
@@ -231,13 +242,13 @@ def main(argv=None, root=escolha.ROOT):
     import yabook_hook as hook
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("arquivos", nargs="*", help="arquivos a considerar; padrão: os alterados na branch")
-    parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--base", default="origin/dev")
     parser.add_argument("--listar", action="store_true", help="só mostra a escolha, sem rodar")
     parser.add_argument("--limite", type=float, default=LIMIT, help="segundos por arquivo de teste (padrão: %d)" % LIMIT)
     args = parser.parse_args(argv)
     files = [name.replace("\\", "/") for name in args.arquivos] or escolha.changed_files(args.base, root)
     tests, extras, unknown, docs, later = escolha.plan(files, escolha.Selector(root))
-    jobs = commands(tests, extras)
+    jobs = commands(escolha.likely_first(tests, files, root), extras)
     on = enabled(hook)
     if args.listar or not on:
         print("%d arquivo(s) alterado(s); %d arquivo(s) de teste escolhido(s)." % (len(files), len(tests)))

@@ -3,11 +3,14 @@
 O teste de um arquivo é o que o importa ou cita pelo nome. Sem nenhum, vale o teste de quem importa o arquivo.
 Módulo muito usado (mais de HUB testes) fica com os testes que levam o nome dele; os outros ficam para a suíte.
 Arquivo sem teste conhecido volta separado, para o comando avisar em vez de passar em silêncio.
+O histórico do Git só decide a ordem (#1045): nos commits que quebraram testes, acrescentar testes por ele quase não ajudou.
 """
 import ast
+import math
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +19,7 @@ SCRIPTS = ("skills/yabook/scripts/", ".github/scripts/", "apps/vscode/scripts/",
            "plugins/yabook-memoria/skills/memoria/scripts/", TESTS)
 GUARD = "test_0_isolamento"  # vem primeiro em cada processo: impede gravar na configuração real
 HUB = 8
+PAST, WIDE = 600, 60  # entregas lidas no histórico; a que mexe em mais arquivos que isso não diz o que anda junto
 EXTENSION, BUDGET, SCREENS = "extensão do VS Code", "orçamento de contexto", "telas do Tasks no navegador"
 SCREEN_TESTS, SITE = TESTS + "telas/", "skills/yabook/scripts/tasks_runtime/site/"
 UNKNOWN = 3
@@ -113,6 +117,29 @@ def plan(files, selector):
         (docs if removed_test or name.endswith(".md") and not name.startswith(("skills/", "plugins/"))
          else unknown).append(name)
     return sorted(tests), sorted(extras), unknown, docs, later
+
+
+def likely_first(tests, files, root=ROOT):
+    """Os mesmos testes, em outra ordem: os alterados, depois os que mais mudaram junto com `files` e os demais por nome."""
+    try:
+        log = git(root, "-c", "core.quotepath=off", "log", "--first-parent", "-m", "--no-renames", "--name-only",
+                  "--format=%x01", "-n", str(PAST))
+    except (OSError, subprocess.CalledProcessError):  # sem Git ou sem commit, vale a ordem por nome
+        log = ""
+    files, known, seen, together = set(files), set(tests), Counter(), Counter()
+    for block in log.split("\x01"):
+        names = set(filter(None, block.split("\n")))
+        if not files & names or len(names) > WIDE:
+            continue
+        weight = 1 / math.log(2 + len(names))  # entrega pequena liga mais os arquivos dela
+        for name in files & names:
+            seen[name] += weight
+            for test in known & names - {name}:
+                together[name, test] += weight
+    score = Counter()
+    for (name, test), value in together.items():
+        score[test] += value / (seen[name] + 3)  # o 3 segura o arquivo com pouco histórico
+    return sorted(tests, key=lambda test: (test not in files, -score[test], test))
 
 
 if __name__ == "__main__":  # endereço antigo do comando
