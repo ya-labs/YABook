@@ -46,12 +46,17 @@ class DiretoTest(unittest.TestCase):
         return out.getvalue()
 
     def hook(self, name, cwd=None, session="s1", **fields):
-        output = hook.run(dict(hook_event_name=name, session_id=session, cwd=str(cwd or self.app),
-                               transcript_path=str(self.transcript), **fields))
+        output, after = hook.respond(dict(hook_event_name=name, session_id=session, cwd=str(cwd or self.app),
+                                          transcript_path=str(self.transcript), **fields), None)
+        for action in after:
+            action()
         return output.get("hookSpecificOutput", {}).get("additionalContext", "")
 
     def start(self, source="startup", **fields):
         return self.hook("SessionStart", source=source, **fields)
+
+    def ask(self, prompt="implemente a issue #1", **fields):
+        return self.hook("UserPromptSubmit", prompt=prompt, **fields)
 
     def answer(self, number, saida=10):
         message = dict(id="m%d" % number, model="claude-x", usage=dict(input_tokens=5, output_tokens=saida))
@@ -67,32 +72,164 @@ class DiretoTest(unittest.TestCase):
         path = self.home / "cfg/direto-uso.jsonl"
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
-    def test_off_by_default_delivers_and_measures_nothing(self):
-        self.assertNotIn(MARK, self.start())
+    def test_on_by_default_and_one_command_turns_it_off(self):
+        self.assertIn("ligado (padrão)", self.cli("ver", "--projeto", self.app))
+        self.start()
+        self.assertIn(MARK, self.ask())
         self.reply(1)
-        self.assertEqual(self.usage(), [])
-        self.assertIn("desligado (padrão)", self.cli("ver", "--projeto", self.app))
+        self.assertEqual([row["direto"] for row in self.usage()], [True])
+        self.assertNotIn("effort", self.cli("desligar", "--maquina") + self.cli("ver"))
+        self.assertNotIn(MARK, self.start(session="s2") + self.ask(session="s2"))
+
+    def test_turning_one_project_off_keeps_the_others_on(self):
+        self.cli("desligar", "--projeto", self.app)
+        self.assertEqual([direto.choice(path)[0] for path in (self.app, self.other)], [False, True])
 
     def test_on_delivers_once_and_again_only_after_compaction(self):
         self.cli("ligar", "--projeto", self.app)
-        self.assertEqual(self.start().count(MARK), 1)
-        self.assertNotIn(MARK, self.hook("UserPromptSubmit", prompt="implemente a issue #1"))
+        self.assertNotIn(MARK, self.start())
+        self.assertNotIn(MARK, self.hook("UserPromptSubmit", prompt="<task-notification>fim</task-notification>"))
+        self.assertEqual(self.ask().count(MARK), 1)
+        self.assertNotIn(MARK, self.ask())
         self.assertNotIn(MARK, self.start("resume"))
+        self.assertNotIn(MARK, self.ask())
         self.assertIn(MARK, self.start("compact"))
+        self.assertNotIn(MARK, self.ask())
+
+    def test_conversation_closed_before_the_first_message_still_gets_the_rules(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.assertNotIn(MARK, self.start("resume"))
+        self.assertIn(MARK, self.ask(cwd=self.other))
+
+    def event(self, name, session, **fields):
+        return dict(hook_event_name=name, session_id=session, cwd=str(self.app), transcript_path=str(self.transcript), **fields)
+
+    def lose(self, event):
+        """O hook roda, mas o aplicativo o cancela antes de receber a saída."""
+        with contextlib.suppress(TimeoutError):
+            hook.respond(event, None)
+
+    def test_cancelled_opening_delivers_with_the_first_message(self):
+        self.cli("ligar", "--maquina")
+        for name, broken in (("antes-de-tudo", None), ("depois-da-escolha", contextlib.nullcontext()),
+                             ("estado-sem-gravar", patch.object(hook.SessionState, "save", return_value=False)),
+                             ("sem-sinal", patch.object(hook, "hold_direto", side_effect=TimeoutError))):
+            with self.subTest(name):
+                if broken:
+                    with broken:
+                        self.lose(self.event("SessionStart", name, source="startup"))
+                    self.lose(self.event("UserPromptSubmit", name, prompt="primeira, cancelada"))
+                self.assertEqual([self.ask(session=name).count(MARK) for _ in range(3)], [1, 0, 0])
+
+    def test_late_or_unsaved_prompt_delivers_once(self):
+        self.cli("ligar", "--maquina")
+        for name, broken in (("prazo", patch.object(hook, "within", lambda deadline, work, ready, **more: dict(ready))),
+                             ("sem-gravar", patch.object(hook.SessionState, "save", return_value=False))):
+            with self.subTest(name):
+                self.start(session=name)
+                with broken:
+                    self.assertEqual(self.ask(session=name).count(MARK), 1)
+                if name == "prazo":  # a thread que passou do prazo termina depois da saída
+                    event = self.event("UserPromptSubmit", name, prompt="implemente")
+                    hook.run(dict(event, direto_guardado="regras"), {})
+                    self.answer(1)
+                    self.hook("Stop", session=name, last_assistant_message="Pronto.")
+                    self.assertEqual([row["regras"] for row in self.usage()], ["pedido"])
+                self.assertNotIn(MARK, self.ask(session=name))
+
+    def test_compaction_never_doubles_or_delays_the_rules(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.assertNotIn(MARK, self.start("compact"))  # antes da primeira mensagem, saem com ela
+        self.assertEqual(self.ask().count(MARK), 1)
+        with patch.object(hook.SessionState, "save", return_value=False):
+            self.assertIn(MARK, self.start("compact"))
+        self.start(session="s2")
+        self.lose(self.event("SessionStart", "s2", source="compact"))
+        self.assertEqual([self.ask(session="s2").count(MARK) for _ in range(2)], [1, 0])
+
+    def test_choice_not_saved_still_survives_the_compaction(self):
+        self.cli("ligar", "--maquina")
+        with patch.object(hook.SessionState, "save", side_effect=TimeoutError):
+            self.lose(self.event("SessionStart", "s1", source="startup"))
+        self.assertEqual([self.ask().count(MARK), self.ask().count(MARK), self.start("compact").count(MARK)], [1, 0, 1])
+
+    def test_notice_after_a_cancelled_opening_does_not_double_the_rules(self):
+        self.cli("ligar", "--maquina")
+        self.lose(self.event("SessionStart", "s1", source="startup"))
+        hook.write_mark(hook.opening_mark(dict(session_id="s1")), "startup", (), False)
+        texts = [self.ask("<task-notification>fim</task-notification>"), self.ask(), self.ask()]
+        self.assertEqual([text.count(MARK) for text in texts], [0, 1, 0])
+
+    def test_first_message_with_only_an_image_brings_the_rules(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.assertIn(MARK, self.ask(""))
+        self.assertNotIn(MARK, self.ask())
+
+    def test_interrupted_reply_does_not_pass_its_rules_on(self):
+        self.start()
+        self.ask()  # interrompida: sem Stop
+        self.reply(1)
+        self.ask()  # interrompida, e a pessoa compacta em seguida
+        self.start("compact")
+        self.reply(2)
+        self.assertEqual([row["regras"] for row in self.usage()], [None, "abertura"])
+
+    def test_file_from_when_the_mode_came_off(self):
+        path = self.home / "cfg/direto.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(dict(maquina=False, projetos={direto.project_key(self.app): False})), encoding="utf-8")
+        self.assertEqual([direto.choice(folder)[0] for folder in (self.app, self.other)], [False, True])
+        path.write_text(json.dumps(dict(maquina=False, projetos={})), encoding="utf-8")  # desligado de propósito
+        self.assertFalse(direto.choice(self.other)[0])
+        self.cli("ligar", "--projeto", self.app)
+        self.assertEqual([direto.choice(folder)[0] for folder in (self.app, self.other)], [True, False])
+
+    def test_measure_says_when_the_rules_came(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.reply(1)
+        self.reply(2)
+        self.start("compact")
+        self.reply(3)
+        self.lose(self.event("SessionStart", "s2", source="startup"))
+        hook.direto_mark(dict(session_id="s2")).unlink()  # abertura cancelada antes de guardar as regras
+        hook.write_mark(hook.opening_mark(dict(session_id="s2")), "startup", (), False)
+        self.reply(4, session="s2")
+        self.assertEqual([row["regras"] for row in self.usage()], ["pedido", None, "abertura", "pedido"])
+
+    def test_subagent_does_not_take_the_turn_of_the_conversation(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.assertNotIn(MARK, self.ask(agent_id="a1"))
+        self.assertIn(MARK, self.ask())
+
+    def test_new_conversation_with_the_mode_off_clears_the_waiting_rules(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.cli("desligar", "--maquina")
+        self.start("clear")
+        self.assertNotIn(MARK, self.ask())
 
     def test_rules_survive_the_limit_of_the_start_text(self):
         self.cli("ligar", "--maquina")
+        self.start()
+        self.assertIn("4. Resumo final", self.ask())
         with patch.object(hook, "CONTEXT_OTHER_LIMIT", 10):
-            self.assertIn("4. Resumo final", self.start())
+            self.assertIn("4. Resumo final", self.start("compact"))
 
     def test_open_conversation_keeps_its_choice(self):
+        self.cli("desligar", "--maquina")
         self.start()
         self.cli("ligar", "--projeto", self.app)
-        self.assertNotIn(MARK, self.start("compact"))
-        self.assertIn(MARK, self.start(session="s2"))
+        self.assertNotIn(MARK, self.ask() + self.start("compact"))
+        self.start(session="s2")
+        self.assertIn(MARK, self.ask(session="s2"))
         self.cli("desligar", "--projeto", self.app)
         self.assertIn(MARK, self.start("compact", session="s2"))
-        self.assertNotIn(MARK, self.start(session="s3"))
+        self.assertNotIn(MARK, self.start(session="s3") + self.ask(session="s3"))
 
     def test_project_wins_over_machine_and_machine_command_clears_it(self):
         self.cli("ligar", "--maquina")
@@ -127,11 +264,12 @@ class DiretoTest(unittest.TestCase):
         self.hook("Stop", cwd=self.other, last_assistant_message="Pronto.")
         self.assertEqual([row["correcao"] for row in self.usage()], [True])
 
-    def test_broken_setting_is_off_and_failure_is_recorded(self):
-        self.cli("ligar", "--maquina")
+    def test_broken_setting_keeps_the_default_and_failure_is_recorded(self):
+        self.cli("desligar", "--maquina")
         path = self.home / "cfg/direto.json"
         path.write_text("{", encoding="utf-8")
-        self.assertNotIn(MARK, self.start())
+        self.start()
+        self.assertIn(MARK, self.ask())
         with patch.object(direto, "choice", side_effect=OSError("x")):
             self.assertIn("YABook ativo", self.start())
         self.assertEqual(direto.measure()["falhas"], 1)
@@ -141,6 +279,7 @@ class DiretoTest(unittest.TestCase):
         scaffold(data)
         (self.home / "cfg").mkdir()
         hook.write_json(hook.config_path(), dict(tasks=dict(root=str(data), machine="casa")))
+        self.cli("desligar", "--maquina")
         self.cli("ligar", "--projeto", self.app)
         self.start()
         with patch.object(hook, "direto_task", return_value="card-1"):
@@ -158,7 +297,6 @@ class DiretoTest(unittest.TestCase):
         self.assertEqual(found["ligado"]["esforcos"], ["high", "low"])
         text = self.cli("medir")
         self.assertIn(direto.QUESTION, text)
-        self.assertIn("sem esforço low", text)
         self.assertNotIn("não era isso", (self.home / "cfg/direto-uso.jsonl").read_text(encoding="utf-8"))
 
     def test_task_comes_from_the_conversation(self):

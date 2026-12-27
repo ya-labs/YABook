@@ -90,6 +90,7 @@ class AberturaTest(unittest.TestCase):
         self.assertEqual(self.main(self.start()), hook.run(self.start(session="outra")))
         self.assertFalse(self.mark().exists())
         self.assertNotIn("abertura", self.stats("SessionStart")[0])
+        self.assertTrue(self.text(self.prompt()).startswith("Modo Direto ligado"))  # só a primeira mensagem as leva
         self.assertEqual(self.text(self.prompt()), hook.run(self.prompt(session="outra")).get(
             "hookSpecificOutput", {}).get("additionalContext", ""))
         self.assertEqual(self.stats("Abertura"), [])

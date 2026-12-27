@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Modo Direto: regras curtas de implementação, entregues uma vez por conversa. Desligado por padrão.
+"""Modo Direto: regras curtas de implementação, entregues com a primeira mensagem da conversa. Ligado por padrão.
 
 ligar | desligar [--maquina | --projeto PASTA]   vale para as conversas abertas depois
 ver [--projeto PASTA]                            como está neste projeto e de onde vem a escolha
 medir [--dias N] [--json]                        entregas com e sem o Direto: tempo, tokens e correções
 
 O ajuste fica em `direto.json` e a medição em `direto-uso.jsonl`, ao lado do config.json desta máquina. Sem o
-ajuste, nada é entregue nem medido.
+ajuste, vale ligado.
 """
 import argparse
 import datetime
@@ -25,9 +25,6 @@ Modo Direto ligado. Ao implementar nesta conversa:
 2. Escreva código e testes de uma vez, num só passo, e rode os testes no mesmo passo.
 3. Se falhar, corrija só o que falhou. Não releia arquivos que acabou de alterar nem repita teste que já passou.
 4. Resumo final com até 8 linhas."""
-EFFORT = "low"
-EFFORT_HELP = ("O plugin não muda o esforço do modelo, e o Direto foi medido com esforço baixo. Em cada conversa, "
-               "digite /effort e escolha low (a tecla s vale só para a conversa), ou abra com: claude --effort low")
 QUESTION = "O Direto gasta menos por entrega sem aumentar as correções?"
 ANSWER = "Se sim, deixe ligado. Se as correções subirem, desligue: yabook_direto.py desligar --maquina"
 
@@ -37,7 +34,7 @@ def folder():
 
 
 def settings():
-    """{maquina: bool, projetos: {pasta: bool}}; None sem ajuste. Arquivo ilegível vale como desligado."""
+    """{maquina: bool, projetos: {pasta: bool}}; None sem ajuste. Arquivo ilegível vale ligado, como sem ajuste."""
     try:
         found = json.loads((folder() / "direto.json").read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
@@ -46,7 +43,10 @@ def settings():
         found = {}
     found = found if isinstance(found, dict) else {}
     projects = found.get("projetos")
-    return dict(maquina=found.get("maquina") is True, projetos=projects if isinstance(projects, dict) else {})
+    projects = projects if isinstance(projects, dict) else {}
+    # Sem "padrao", o arquivo é de quando o modo vinha desligado: ligar um projeto gravava a máquina desligada.
+    old = bool(projects) and "padrao" not in found
+    return dict(padrao="ligado", maquina=old or found.get("maquina") is not False, projetos=projects)
 
 
 def project_key(cwd):
@@ -65,7 +65,7 @@ def choice(cwd):
     """(ligado, origem): a pasta mais próxima com ajuste próprio vence a máquina."""
     found = settings()
     if found is None:
-        return False, "padrão"
+        return True, "padrão"
     if found["projetos"]:
         key = Path(project_key(cwd))
         for path in (key, *key.parents):
@@ -76,9 +76,9 @@ def choice(cwd):
 
 def change(enabled, project=None):
     """Grava a escolha. Sem projeto, vale para a máquina toda e apaga as escolhas por projeto."""
-    found = settings() or dict(maquina=False, projetos={})
+    found = settings() or dict(padrao="ligado", maquina=True, projetos={})
     if project is None:
-        found = dict(maquina=enabled, projetos={})
+        found = dict(padrao="ligado", maquina=enabled, projetos={})
     else:
         found["projetos"][project_key(project)] = enabled
     path = folder() / "direto.json"
@@ -89,7 +89,8 @@ def change(enabled, project=None):
 
 
 def session_start(state, source, cwd):
-    """Regras para o início da conversa. A escolha é feita só na abertura: mudar o ajuste não afeta conversa aberta."""
+    """Regras para o início da conversa. A escolha é feita só na abertura: mudar o ajuste não afeta conversa aberta.
+    Na conversa nova, o hook as guarda para a primeira mensagem (`hold_direto`)."""
     if source in ("startup", "clear"):
         state["direto"] = choice(cwd)[0]
     # Na retomada as regras já estão no histórico; a compactação as descarta.
@@ -98,14 +99,16 @@ def session_start(state, source, cwd):
 
 def turn_start(state, transcript):
     state.pop("direto_turno", None)
-    if (folder() / "direto.json").exists():
+    if state.get("direto_regras") == "pedido":  # a resposta anterior foi interrompida: a entrega dela não conta nesta
+        del state["direto_regras"]
+    if state.get("direto") or (folder() / "direto.json").exists():
         state["direto_turno"] = dict(desde=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                                      inicio=tokens.offset(transcript), correcao=bool(state.get("turno_correcao")))
 
 
 def turn_end(state, session, transcript, effort=None, task=None):
     """Mede a resposta: só contagens, nunca texto. O Stop repetido não conta de novo."""
-    turn = state.pop("direto_turno", None)
+    turn, rules = state.pop("direto_turno", None), state.pop("direto_regras", None)
     if not turn or not transcript:
         return
     now = datetime.datetime.now().astimezone()
@@ -113,7 +116,7 @@ def turn_end(state, session, transcript, effort=None, task=None):
     if not counts["requisicoes"]:
         return
     row = dict(ts=now.isoformat(timespec="seconds"), sessao=session, tarefa=turn.get("tarefa") or task,
-               direto=bool(state.get("direto")),
+               direto=bool(state.get("direto")), regras=rules,  # "pedido" ou "abertura" quando saíram para esta resposta
                segundos=round((now - datetime.datetime.fromisoformat(turn["desde"])).total_seconds()),
                correcao=turn.get("correcao", False), esforco=effort, **counts)
     with (folder() / "direto-uso.jsonl").open("a", encoding="utf-8", newline="\n") as stream:
@@ -168,8 +171,6 @@ def render(data):
                                      total("entrada", "cache_leitura", "cache_escrita"), total("cache_leitura"),
                                      mean(lambda item: item["correcoes"]),
                                      "/".join(sorted({level for item in items for level in item["esforcos"]}))))
-    if any(item["modo"] == "ligado" and item["esforcos"] != [EFFORT] for item in data["entregas"]):
-        lines.append("Há entregas com o Direto sem esforço low em todas as respostas. " + EFFORT_HELP)
     lines += ["Falhas do Direto no hook: %d" % data["falhas"], "Pergunta: " + data["pergunta"], data["resposta"]]
     return "\n".join(lines)
 
@@ -198,8 +199,6 @@ def main(argv=None):
     print("Direto %s (%s)." % ("ligado" if enabled else "desligado", origin))
     if args.acao != "ver":
         print("Vale para as conversas abertas a partir de agora.")
-    if enabled:
-        print(EFFORT_HELP)
     return 0
 
 

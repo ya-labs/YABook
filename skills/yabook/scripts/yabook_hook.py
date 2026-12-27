@@ -1684,6 +1684,49 @@ def direto(name, *args):
         return ""
 
 
+def direto_mark(event):
+    """Existe enquanto as regras do Direto esperam a primeira mensagem; some só depois que elas saem."""
+    return state_path(event).with_suffix(".direto")
+
+
+def hold_direto(event, rules):
+    """Na conversa nova, deixa as regras para a primeira mensagem e devolve o que sai já na abertura. A compactação
+    pode vir no meio da resposta: ali saem na hora, a não ser que a primeira mensagem ainda não tenha chegado."""
+    if by_subagent(event):
+        return rules
+    path = direto_mark(event)
+    try:
+        if event.get("source", "startup") not in ("startup", "clear"):
+            return "" if path.exists() else rules
+        if rules:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(path.name + ".%d.tmp" % os.getpid())
+            temporary.write_text(rules, encoding="utf-8")
+            os.replace(temporary, path)
+        else:
+            path.unlink(missing_ok=True)
+        return ""
+    except OSError:
+        return rules
+
+
+def held_direto(event):
+    """Regras que saem com este pedido; o aviso automático não conta como mensagem, e a mensagem só com imagem conta."""
+    prompt = event.get("prompt") or ""
+    try:
+        waiting = not by_subagent(event) and (own_prompt(prompt) or not prompt.strip())
+        return direto_mark(event).read_text(encoding="utf-8").strip("\n") if waiting else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def drop_direto(event):
+    try:
+        direto_mark(event).unlink(missing_ok=True)
+    except OSError:
+        pass  # sai de novo no pedido seguinte: repetir é melhor que perder
+
+
 def direto_task(session):
     """Card da conversa, para medir por entrega; None sem Tasks ou sem card."""
     try:
@@ -1702,7 +1745,7 @@ def follow_project(state, event, root):
         return state
     step = state.get("proxima_etapa")
     # O Direto é da conversa: entrar numa worktree não o desliga.
-    state = {"project": root, **{key: state[key] for key in ("direto", "direto_turno") if key in state}}
+    state = {"project": root, **{key: state[key] for key in ("direto", "direto_turno", "direto_regras") if key in state}}
     if step and event["hook_event_name"] == "UserPromptSubmit" and GO.match(event.get("prompt", "")):
         state["proxima_etapa"] = step
     return state
@@ -1983,10 +2026,13 @@ def answer_prompt(event, deadline):
     event = with_time(event)  # a mesma hora no registro da thread e no adiado: é ela que evita registrar duas vezes
     pending = None if by_subagent(event) else pending_opening(event)
     ready, clean = dict(regras=opening_rules(cfg)) if pending else {}, bool(pending and pending["limpar"])
+    held = held_direto(event)
+    if held:  # saem com este pedido, fora da thread: nem o prazo nem o estado as seguram
+        ready["direto"] = ""
     SESSION["id"] = session_key(path)
 
     def work():
-        ready["resposta"] = run(dict(event, limpar=clean), ready)
+        ready["resposta"] = run(dict(event, limpar=clean, direto_guardado=held), ready)
         if pending:
             finish_opening(event, pending, ready)
     try:
@@ -1999,9 +2045,13 @@ def answer_prompt(event, deadline):
     if output is None:
         output = context("UserPromptSubmit", "\n".join(filter(None, (found.get("pedido"), LATE_PROMPT))), result="prazo")
     after = []
+    if held:
+        output = with_text(output, held)
     if pending:
         output, delivered = add_opening(output, pending, found, cfg, details)
         after.append(lambda: write_mark(path, pending["fonte"], delivered, clean and not found.get("limpo")))
+    if held:  # depois da marca da abertura: sem ela, as regras sairiam de novo
+        after.append(lambda: drop_direto(event))
     prompt = own_prompt(event.get("prompt"))
     if prompt and not found.get("limpo"):  # o estado não foi gravado: as cópias iriam para a rodada anterior
         after.append(lambda: new_diff_round(event, prompt))
@@ -2024,9 +2074,12 @@ def finish_opening(event, pending, ready):
     session = session_of(event, state_path(event), root)
     state = session.load()
     state["startup_seen"] = True
-    if "direto" not in done:  # com a escolha já gravada, só faltam as regras dela
+    if "direto" not in done and "direto" not in ready:  # com a escolha já gravada, só faltam as regras dela
         chosen = "compact" if source in ("startup", "clear") and "direto" in state else source
-        ready["direto"] = direto("session_start", state, chosen, cwd)
+        rules = direto("session_start", state, chosen, cwd)
+        ready["direto"] = "" if direto_mark(event).exists() else rules  # guardadas, saem com a primeira mensagem
+        if ready["direto"]:  # a abertura atrasada sai com o pedido
+            state["direto_regras"] = "pedido"
     session.save(state)
     opening(dict(event, source=source, abertura_entregue=done), state, session, root, ready, done, apart=True)
 
@@ -2134,7 +2187,9 @@ def run(event, ready=None):
         if event.get("source") in ("startup", "clear"):
             state = {"project": root}
         state["startup_seen"] = True
-        ready["direto"] = direto("session_start", state, event.get("source", "startup"), cwd)
+        ready["direto"] = hold_direto(event, direto("session_start", state, event.get("source", "startup"), cwd))
+        if ready["direto"]:
+            state["direto_regras"] = "abertura"
         ready["limpo"] = session.save(state)
         opening(event, state, session, root, ready, apart=apart)
         return opening_output(ready, config())
@@ -2156,6 +2211,8 @@ def run(event, ready=None):
         state.pop("turno_reflexao_medida", None)
         state["turno_comandos"] = []
         direto("turn_start", state, event.get("transcript_path", ""))
+        if event.get("direto_guardado"):  # a abertura pode ter sido cancelada antes de gravar a escolha
+            state.update(direto=True, direto_regras="pedido")
         state.pop("turno_acoes", None)
         state.pop("turno_memoria", None)
         state.pop("turno_tarefas", None)
