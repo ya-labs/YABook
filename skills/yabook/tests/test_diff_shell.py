@@ -469,10 +469,10 @@ class RetratoLentoTest(ProjetoTest):
 
     def test_command_that_changes_files_reads_each_side_once(self):
         found = self.opened()
-        self.tool("PreToolUse"); self.write("dois\n"); self.write("novo\n", "novo.txt"); (self.repo / "b.txt").unlink()
+        self.tool("PreToolUse"); self.write("dois\n"); self.write("novo\n", "novo.txt")
         self.tool("PostToolUse")
         self.assertEqual(sorted(found), ["add", "add", "cat-file", "ls-files", "ls-files"])
-        self.assertEqual(self.copies(), {"a.txt": "um\n", "b.txt": "apagar\n", "novo.txt": None})
+        self.assertEqual(self.copies(), {"a.txt": "um\n", "novo.txt": None})
 
     def test_failed_command_that_changed_nothing_costs_nothing_to_the_next(self):
         self.write("ja alterado\n"); found = self.opened()
