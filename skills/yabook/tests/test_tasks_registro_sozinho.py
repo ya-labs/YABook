@@ -48,6 +48,13 @@ class RegistroSozinhoTest(base.IssueFlowTest):
                           return_value=dict(title="Pista", url="https://github.com/org/app/pull/995", id="P")):
             self.assertIsNone(issueflow.create_from_issue(self.store, self.cfg, "org/app#995"))
         self.assertEqual(len(self.store.list()), before)
+        subprocess.run(["git", "-C", str(self.repo), "switch", "-q", "-c", "995-aviso"], check=True)
+        with patch.object(issueflow, "_gh_json",
+                          return_value=dict(title="Pista", url="https://github.com/org/app/pull/995", id="P")), \
+                patch.object(base.hook, "spawn_background"):
+            reply = base.hook.run(dict(session_id="s", cwd=str(self.repo), hook_event_name="PostToolUse", tool_name="Bash",
+                                       tool_input=dict(command="git switch -c 995-aviso"), tool_response=dict(stdout="")))
+        self.assertNotIn("995", json.dumps(reply or {}))
 
     def test_a_merged_pr_without_card_gets_one_with_its_title_and_summary(self):  # casos 986, 987 e 991
         self.merge("docs/nomes", number=31)
@@ -84,7 +91,7 @@ class RegistroSozinhoTest(base.IssueFlowTest):
 
 for name in [n for n in dir(base.IssueFlowTest) if n.startswith("test_") and n not in RegistroSozinhoTest.__dict__]:
     setattr(RegistroSozinhoTest, name, None)  # os da classe base já rodam no arquivo deles
-del base
+del name
 
 if __name__ == "__main__":
     unittest.main()

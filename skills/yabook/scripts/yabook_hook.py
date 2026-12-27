@@ -1372,7 +1372,7 @@ def tasks_issue_flow(event, session, unchanged=False):
                         notice = (notice + " YABook Tasks: tarefa %s é filha de %s." % (result["id"], parent)).strip()
                     spawn_background([sys.executable, str(Path(__file__)), "--tasks-created", ref,
                                       "--tasks-source", "branch"])
-                else:
+                elif not cache.get(ref.lower(), {}).get("pr"):  # número de PR não é issue: não há o que avisar (#992)
                     notice = ("YABook Tasks: não foi possível criar ou avançar a tarefa de %s; "
                               "verifique o acesso à issue e execute task issue --criar após resolver." % ref)
         record_stats("tasks.issue", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))

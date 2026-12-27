@@ -77,7 +77,7 @@ def _issue_info(ref, cache):
         cache[key] = (_gh_json(["issue", "view", match[2], "-R", match[1], "--json", "id,url,title,body,labels"])
                       if match else gitea.issue(ref))
         if "/pull/" in str((cache[key] or {}).get("url")):
-            cache[key] = {}  # o gh responde o PR de mesmo número como se fosse issue
+            cache[key] = dict(pr=True)  # o gh responde o PR de mesmo número como se fosse issue
     return cache[key] or {}
 
 
