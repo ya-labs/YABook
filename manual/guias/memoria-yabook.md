@@ -1404,3 +1404,11 @@ do título, que pode errar).
   ("cada", "tipo"), se sobrarem quatro termos ou mais. Não promete menos memória
   à toa: no estudo, essa queda só apareceu numa conversa longa de coordenação, e
   nas outras quase nada mudou. O `eval` não mede esta opção.
+- `memory_whole: true`, na configuração, entrega a regra inteira quando ela cabe;
+  vem desligado. Usa a busca de `memory_focus`, leva até quatro registros e não
+  entrega nada quando a pista é fraca. As pistas têm 1.900 caracteres por mensagem:
+  o registro curto vai inteiro e cede a sobra; o longo vai do começo até um fim de
+  frase, com as quebras de linha, e leva `[cortado]` onde parou. `conditions` tem
+  espaço reservado e, se não couber, diz o `show` que abre o registro. Uma frase
+  única maior que o espaço perde o fim. A lista `others` não vai, e `memory_limit` e
+  `memory_floor` não valem com ela. O `eval` não mede esta opção.
