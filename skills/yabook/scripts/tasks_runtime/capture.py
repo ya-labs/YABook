@@ -1146,6 +1146,14 @@ def work(cfg, session, when=None, card=None, wait=None):
         return mark(store, tasks_cfg.get("machine"), target, when)
 
 
+def waiting(cfg, provider, conversation, tool):
+    """Pedido de permissão aberto (#995), em `tasks_runtime/waiting.py`."""
+    from . import waiting as records
+    store, _ = open_store(cfg)
+    if store:
+        records.halted(store, provider, conversation, tool)
+
+
 def end_turn(cfg, session, wait=None):
     store, _ = open_store(cfg)
     if store:

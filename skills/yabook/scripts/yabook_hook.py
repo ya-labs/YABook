@@ -1146,6 +1146,15 @@ def tasks_work(event, session, command):
             tasks_capture("work", session, None, card, lock_wait())
 
 
+def waiting_event(event):
+    """Botão de permissão aberto; o subagente não registra espera. A interrupção o servidor lê da conversa."""
+    if by_subagent(event) or event.get("notification_type") != "permission_prompt":
+        return
+    asked = re.search(r"permission to use (\S+)", event.get("message") or "")
+    tool = event.get("tool_name") or (asked.group(1) if asked else "")
+    tasks_capture("waiting", host(event), event.get("session_id", ""), tool)
+
+
 CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
 
 
@@ -2099,6 +2108,9 @@ def run(event, ready=None):
         except (OSError, ValueError):  # evento sem sessão ou marca em uso
             pass
         return failure_clue(event)
+    if event_name == "Notification":  # o chat parou esperando a pessoa (#995)
+        waiting_event(event)
+        return {}
     if event_name == "UserPromptSubmit":
         prompt = own_prompt(event.get("prompt"))
         if not prompt and (event.get("prompt") or "").strip():

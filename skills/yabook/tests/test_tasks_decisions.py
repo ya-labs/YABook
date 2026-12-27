@@ -265,10 +265,11 @@ class DecisionsTest(unittest.TestCase):
         self.assertEqual(self.found(), [])
 
     def watch(self):
-        from tasks_runtime import accounts, decision_alert
+        from tasks_runtime import accounts, decision_alert, waiting
         shown = []
         overview = decisions.overview
         for item in (patch.object(accounts, "notify", lambda text, title, link: shown.append((title, text, link)) or True),
+                     patch.object(waiting, "young", return_value=False),  # os 10 minutos são provados em test_tasks_waiting
                      patch.object(decisions, "overview", lambda store, cfg: overview(store, cfg, NOW))):
             item.start()
             self.addCleanup(item.stop)
