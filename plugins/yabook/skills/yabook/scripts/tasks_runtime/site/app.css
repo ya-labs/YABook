@@ -2272,23 +2272,42 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .decisoes-secao h2 { margin: 0; font-size: 16px; }
 .decisoes-secao > header p { flex-basis: 100%; margin: 0; color: var(--texto-2); font-size: 13px; }
 .decisoes-outras { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
-/* Tela Testes: um cartão por duelo. */
-.duelos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; align-items: start; margin: 0; padding: 0; list-style: none; }
-.testes .duelo { margin: 0; }
-.duelo > header { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.duelo > header > .selo { flex: none; }
-.testes .duelo .tabela-rolagem { margin: 0; }
-.testes .duelo table { min-width: 0; }
-.duelo .corpo { display: grid; gap: 12px; }
-.duelo .corpo > p { margin: 0; line-height: 1.5; }
-.duelo .duelo-resultado { font-size: 14px; font-weight: 600; }
-.duelo-pares { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; }
-.duelo-pares progress { flex: 1 0 100%; height: 6px; accent-color: rgb(var(--c-green)); }
-.duelo-pares small { flex-basis: 100%; }
-.duelo small, .duelo summary, .duelo-pares span { color: var(--texto-2); font-size: 12px; }
-.testes .duelo summary { width: fit-content; padding: 0; border: 0; cursor: pointer; }
-.testes .duelo details > * + * { margin: 10px 0 0; }
-.duelo details > small { display: block; }
+/* Tela Testes, pelo desenho aprovado: o que roda no alto, o que vem depois e quem ganhou. */
+.testes { position: relative; }
+.testes h2 { margin: 30px 0 10px; font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--texto-2); }
+.testes-alvo { margin: 0; color: var(--texto-2); }
+.decisoes-lido { display: block; margin: 0 0 10px; font-size: 12px; color: var(--texto-2); }
+.testes-lido { position: absolute; top: -46px; right: 112px; font-size: 12px; color: var(--texto-2); }  /* na linha do "Editar" */
+.testes-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; margin: 0; padding: 0; list-style: none; }
+.testes-grade[data-grade="a-seguir"] { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-items: stretch; }
+.testes-grade[data-grade="rodando"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.teste { margin: 0; border: 1px solid var(--borda-suave); border-radius: var(--raio-painel, 12px); background: var(--tema-card, var(--bg)); }
+.teste summary, .teste-face { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px 16px 14px; font-size: 13px; overflow-wrap: anywhere; }
+.teste summary { border-radius: inherit; cursor: pointer; list-style: none; }
+.teste summary::-webkit-details-marker { display: none; }
+.teste summary:focus-visible { outline: 2px solid var(--link); outline-offset: -3px; }
+.teste strong { font-size: 15.5px; line-height: 1.3; }
+.teste-selo { color: var(--texto-2); font-size: 12.5px; font-weight: 700; }
+.teste.proximo { border-color: var(--link); }
+.teste.proximo .teste-selo { color: var(--link); }
+[data-grade="rodando"] .teste { border: 2px solid rgb(var(--c-green)); border-radius: 16px; background: color-mix(in oklab, var(--tema-card, var(--bg)), rgb(var(--c-green)) 9%); }
+[data-grade="rodando"] summary { gap: 6px; padding: 22px 26px; font-size: 14px; }
+[data-grade="rodando"] strong { font-size: 30px; line-height: 1.2; }
+.teste-pulso { display: inline-flex; align-items: center; gap: 8px; color: rgb(var(--c-green)); font-size: 12.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.teste-pulso i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; animation: teste-pulso 1.4s ease-in-out infinite; }
+.duelo-blocos { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
+.duelo-blocos i { width: 32px; height: 14px; border-radius: 4px; background: var(--borda); }
+.duelo-blocos i[data-bloco] { background: rgb(var(--c-green)); }
+.duelo-blocos i[data-bloco="agora"] { animation: teste-pulso 1.4s ease-in-out infinite; }
+@keyframes teste-pulso { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .teste-pulso i, .duelo-blocos i[data-bloco="agora"] { animation: none; } }
+.duelo-ganho { color: rgb(var(--c-green)); font-size: 28px; font-weight: 800; line-height: 1.2; }
+.teste-mais { display: grid; gap: 10px; padding: 0 16px 14px; font-size: 13px; }
+.teste-mais p { margin: 0; line-height: 1.5; }
+.teste-mais > small { color: var(--texto-2); font-size: 12px; }
+.testes-grade:has(details[open]) { align-items: start; }
+.testes-resto { margin-top: 30px; }
+@media (max-width: 900px) { .testes-grade[data-grade="rodando"] { grid-template-columns: minmax(0, 1fr); } }
 .teste-tabela { overflow-x: auto; }
 .teste-tabela table { border-collapse: collapse; }
 .testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 10px; text-align: right; text-transform: none; white-space: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
