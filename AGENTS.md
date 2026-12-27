@@ -60,6 +60,11 @@ responsabilidade, atualize status, diffs e último commit e proponha checkpoint
 
 ## Padrões deste repositório
 
+Toda entrega deste repositório tem issue, mesmo a pequena. O CI recusa PR com tipo no
+título ou de branch fora de `numero-descricao-curta`; a exceção é o ajuste com `bypass`,
+declarado no corpo do PR com a linha `Ajuste pontual via YABook bypass, sem issue.`
+Em `auto`, também: ajuste sem `bypass` da pessoa abre issue.
+
 PR que altera `skills/yabook/scripts/` inclui a seção `## Prova real`: o comando
 rodado na máquina, com a configuração e os dados reais, e o resultado observado.
 O CI recusa a seção ausente ou vazia.

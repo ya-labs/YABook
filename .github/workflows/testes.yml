@@ -1,14 +1,16 @@
 name: Testes
 
 on:
-  # Todo PR roda, porque a main e a dev exigem os checks; sem código, só o filtro roda e os checks passam em segundos.
+  # Todo PR roda, porque a main e a dev exigem os checks; sem código, só título e branch
+  # são conferidos, em segundos.
   pull_request:
     branches: [main, dev]
-    # `edited`: corrigir só o corpo do PR roda de novo a conferência da Prova real.
+    # `edited`: corrigir só o título ou o corpo do PR roda de novo as conferências que os leem.
     types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
+  issues: read  # o número da branch precisa ser de uma issue (#1038)
   pull-requests: read
   statuses: write  # o check `Validação do plugin` sai do job exigido, sem job próprio (#992)
 
@@ -26,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # PR só de documentação não tem o que conferir; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
+      # PR só de documentação pula as conferências de código; Markdown de skills/ e plugins/ conta como código (orçamento de contexto).
       - id: filtro
         name: Mudanças de código
         env:
@@ -50,7 +52,7 @@ jobs:
           echo "SCRIPTS=$scripts" >> "$GITHUB_ENV"
           echo "Mudança de código: $codigo ($(wc -l < "$RUNNER_TEMP/arquivos.txt") arquivo(s))" >> "$GITHUB_STEP_SUMMARY"
 
-      - if: env.CODIGO == 'true'
+      - id: codigo
         uses: actions/checkout@v7
         with:
           fetch-depth: 2  # o merge do PR e a main, para comparar a versão
@@ -75,6 +77,13 @@ jobs:
         name: Orçamento de contexto
         working-directory: skills/yabook
         run: python3 tests/check_context_budget.py --verbose
+
+      # Vale para todo PR, inclusive só de documentação (#1038). Roda mesmo com outra conferência reprovada.
+      - name: Título e branch do PR
+        if: ${{ !cancelled() && steps.codigo.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/padrao_do_pr.py
 
       # Barra o PR com o pacote inválido (#959). Roda mesmo com outra conferência reprovada, para as falhas
       # aparecerem no mesmo push.
