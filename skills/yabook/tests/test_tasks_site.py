@@ -546,15 +546,15 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             app.menu.toggle.onclick();
             [first, current, [menuShown().length, app.menu.sum.hidden]]
         """, [])
-        pinned = ["quadro", "semana", "conversas", "ficha"]
-        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [13, True]])
+        pinned = ["quadro", "semana", "conversas", "ficha", "documentos"]
+        self.assertEqual(result, [[[*pinned, "perguntas"], 7, "false"], [[*pinned, "prazos", "perguntas"], 4, "page"], [14, True]])
 
     def test_menu_arrows_only_visit_visible_views(self):
         self.assertEqual(self.evaluate(self.MENU + """
             menuShown();
             const press = (name, key) => { app.menu.buttons[name].onkeydown({ key, preventDefault() {} }); return location.hash; };
             [press("ficha", "ArrowDown"), press("quadro", "ArrowUp"), press("quadro", "End"), press("ficha", "Home")]
-        """, []), ["perguntas", "perguntas", "perguntas", "quadro"])
+        """, []), ["documentos", "perguntas", "perguntas", "quadro"])
 
     def test_organizer_hands_focus_to_the_menu_button_before_opening(self):
         self.assertEqual(self.evaluate(self.MENU + """
@@ -575,15 +575,82 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             [broken, empty, unknown, visible, menuOrder().slice(0, 3), app.menu.buttons.perguntas["aria-keyshortcuts"],
              app.menu.sum.textContent, app.menu.pinned.children.map(n => n["data-view"])]
         """, [])
-        default = ["quadro", "semana", "conversas", "ficha"]
+        default = ["quadro", "semana", "conversas", "ficha", "documentos"]
         self.assertEqual(result, [[default, default], [], ["perguntas"], ["quadro", "perguntas"],
                                   ["perguntas", "quadro", "semana"], "Alt+1", 7, ["perguntas"]])
 
+    DOCS = """
+        h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(9).filter(item => item !== null && item !== undefined && item !== false) });
+        icon = name => null;
+        const words = node => Array.isArray(node) ? node.map(words).join("") : node?.children ? words(node.children) : String(node ?? "");
+        const all = (node, test) => Array.isArray(node) ? node.flatMap(item => all(item, test)) : node?.children ? [...(test(node) ? [node] : []), ...all(node.children, test)] : [];
+        const saved = {};
+        globalThis.localStorage = { getItem: key => saved[key] ?? null, setItem(key, value) { saved[key] = value; } };
+        globalThis.location = { hash: "#documentos" };
+        const DAY = 86400000, now = Date.now(), at = days => Math.floor((now - days * DAY) / 1000);
+        const pages = [["README.md", "Mapa", 40, 40], ["loja/README.md", "Loja", 30, 30], ["loja/plano-da-vitrine.md", "Plano da vitrine (20/12/2026)", 20, 1],
+          ["loja/estudo-de-cores.md", "Cores", 2, 2], ["loja/registros/visita.md", "Visita", 9, 9]]
+          .map(([caminho, titulo, criada, alterada]) => ({ caminho, titulo, criada: at(criada), alterada: at(alterada) }));
+        app.docs = { versao: 0, lista: { ligado: true, paginas: pages, pendentes: [], frentes: { loja: { nome: "+Loja", cor: "verde-quadrado", numero: 7 } } } };
+        app.estado = { colunas: [{ id: "andamento", nome: "Em andamento", papel: "ativo" }], tarefas: [{ id: "t1", numero: 12, titulo: "Trocar", papel: "ativo", coluna: "andamento" }] };
+    """
+
+    def test_docs_home_shows_use_changes_and_open_points_only_when_there_are_any(self):
+        result = self.evaluate("(() => {" + self.DOCS + """
+            const titles = () => all(docHome(pages), node => node.tag === "h2").map(words);
+            const first = titles();
+            app.docs.lista.pendentes = [{ caminho: "loja/plano-da-vitrine.md", secao: "2. Em aberto", texto: "Qual cor? Ver @12 e @99" }];
+            for (const path of ["loja/README.md", "loja/README.md", "README.md", "sumiu.md"]) docOpened(path);
+            docVisit(now - 3 * DAY); docVisit(now);
+            const second = titles(), home = docHome(pages), area = all(home, node => node.attrs.class === "doc-area")[0];
+            const point = all(home, node => node.attrs.class === "doc-pendente")[0];
+            docVisit(now + 60000);
+            const kept = docUse().visita.antes === now - 3 * DAY;
+            docVisit(now + 3 * DAY); const quiet = titles();
+            return { first, second, quiet, kept, area: [words(area), area.attrs["data-cor"], area.attrs["data-forma"]], point: words(point),
+              links: all(point, node => node.tag === "a").map(node => node.attrs.href), uso: Object.values(docUse().abertas).flat().every(Number.isInteger) };
+        })()""", [])
+        self.assertEqual(result["first"], ["Áreas", "Mudou (2)"])
+        self.assertEqual(result["second"], ["Abro mais", "Abertos há pouco", "Áreas", "Falta decidir (1)", "Mudou (2)"])
+        self.assertEqual(result["quiet"], ["Abro mais", "Abertos há pouco", "Áreas", "Falta decidir (1)"])
+        self.assertEqual(result["area"], ["%7Loja4 pág.", "verde", "quadrado"])
+        self.assertEqual(result["point"], "LojaPlano da vitrineQual cor? Ver @12Em andamento e @99")
+        self.assertEqual(result["links"], ["#documentos/pagina/loja%2Fplano-da-vitrine.md/2-em-aberto"])
+        self.assertTrue(result["kept"] and result["uso"])
+
+    def test_docs_text_opens_inner_links_and_cards_and_never_runs_html(self):
+        result = self.evaluate("(() => {" + self.DOCS + """
+            const paths = new Set(pages.map(page => page.caminho));
+            const read = text => withDocText({ cards: docMentions, link: (content, href) => docInnerLink(content, href, "loja/plano-da-vitrine.md", paths) }, () => markdown(docSource(text)));
+            const where = text => { const node = read(text)[0].children[0]; return node.attrs.href || node.attrs.title; };
+            const links = ["[a](estudo-de-cores.md#Tons-frios)", "[a](../README.md)", "[a](../loja)", "[a](#ordem)", "[a](../../fora.md)", "[a](/etc/passwd.md)",
+              "[a](javascript:alert)", "[a](sumiu.md)", "[a](planta.png)", "[a](https://exemplo.com)", "[a](%E0%A4%A)", "[a](C:/x/YABook-docs-teste/loja/README.md)"].map(where);
+            const page = read("# Título\\n\\n<!-- nota -->**Card @12** e `@12`, a@12, @34\\n\\n<script>alert(1)</script>\\n\\n<img src=x onerror=alert(1)>\\n\\n```\\n<!-- fica -->\\n```\\n\\n[ver @12](README.md)");
+            const outside = markdown("@12 [a](README.md)");
+            return { links, text: words(page), tags: [...new Set(all(page, () => true).map(node => node.tag))].sort(),
+              cards: all(page, node => node.attrs.class === "doc-card").length, outside: [words(outside), all(outside, node => node.tag !== "p").length] };
+        })()""", [])
+        self.assertEqual(result["links"], ["#documentos/pagina/loja%2Festudo-de-cores.md/tons-frios", "#documentos/pagina/README.md", "#documentos/pagina/loja%2FREADME.md",
+                                           "#documentos/pagina/loja%2Fplano-da-vitrine.md/ordem", "Fica fora do Docs", "Fica fora do Docs", "Fica fora do Docs",
+                                           "Esta página não existe mais", "Este tipo de arquivo não abre nesta tela", "https://exemplo.com", "Endereço inválido", "#documentos/pagina/loja%2FREADME.md"])
+        self.assertEqual(result["text"], "Card @12Em andamento e @12, a@12, @34<script>alert(1)</script><img src=x onerror=alert(1)><!-- fica -->ver @12")
+        self.assertEqual((result["tags"], result["cards"]), (["a", "button", "code", "p", "pre", "span", "strong"], 1))
+        self.assertEqual(result["outside"], ["@12 [a](README.md)", 0])  # fora do Docs nada muda
+
+    def test_docs_groups_pages_and_route_survives_a_bad_address(self):
+        result = self.evaluate("(() => {" + self.DOCS + """
+            const groups = docGroups(docAreaPages(pages, "loja").filter(page => !docRecord(page.caminho))).map(([name, list]) => [name, list.map(docTitle)]);
+            const route = hash => { location.hash = hash; return docRoute(); };
+            return [groups, route("#documentos/pagina/loja%2FREADME.md"), route("#documentos/pagina/%"), route("#documentos/outra/x")];
+        })()""", [])
+        self.assertEqual(result[0], [["Como funciona", ["Início de Loja"]], ["Planos", ["Plano da vitrine (20/12/2026)"]], ["Estudos", ["Cores"]]])
+        self.assertEqual(result[1:], [dict(type="pagina", target="loja/README.md"), {}, {}])
+
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
         self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
-                         [["quadro", "semana", "conversas", "ficha", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"], []])
-        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 3)
-        for route, title in [("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"), ("testes", "Testes"),
+                         [["quadro", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila"], []])
+        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 4)
+        for route, title in [("documentos", "Documentos"), ("documentos/pagina/tasks%2Fplano.md/em-aberto", "Documentos"), ("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"), ("testes", "Testes"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
                 expression = 'globalThis.location = {hash: ' + json.dumps("#" + route) + '}; VIEWS[currentView()].titulo'

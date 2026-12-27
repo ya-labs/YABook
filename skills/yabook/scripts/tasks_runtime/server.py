@@ -443,6 +443,14 @@ class Handler(BaseHTTPRequestHandler):
                 name, data = card_docs.read(self.board.store, self.board.cfg, query["tarefa"], query["pagina"])
                 return self._send(HTTPStatus.OK, data, "application/octet-stream", extra={
                     "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")})
+            if url.path == "/api/docs" or url.path.startswith("/api/docs/"):
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                try:
+                    from . import docs_screen
+                except ImportError:  # plugins separados
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Docs não instalada")
+                return self._send(HTTPStatus.OK, docs_screen.answer(self.board.store, self.board.cfg, url.path, query))
             if url.path == "/api/estado":
                 return self._send(HTTPStatus.OK, self.board.state())
             if url.path == "/api/materiais":
