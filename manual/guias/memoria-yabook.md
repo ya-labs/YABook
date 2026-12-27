@@ -738,21 +738,21 @@ pertinentes. Substitua os paths; `SCRIPT` aponta para a cópia instalada:
 SCRIPT="$HOME/.local/share/yabook/plugins/0.2.0/skills/yabook/scripts/yabook_memory.py"
 BASE="$HOME/.local/share/yabook/memory"
 
-python3 "$SCRIPT" --root "$BASE" list
-python3 "$SCRIPT" --root "$BASE" search "checklist supervisor" \
+python3 "$SCRIPT" list
+python3 "$SCRIPT" search "checklist supervisor" \
   --scope "Organização/Apps comerciais/App" --limit 8 --budget 6000
-python3 "$SCRIPT" --root "$BASE" show R-operacao-checklist
-python3 "$SCRIPT" --root "$BASE" review
-python3 "$SCRIPT" --root "$BASE" pending
-python3 "$SCRIPT" --root "$BASE" map --serve --port 8765
-python3 "$SCRIPT" --root "$BASE" map --output /CAMINHO/mapa-novo.html
+python3 "$SCRIPT" show R-operacao-checklist
+python3 "$SCRIPT" review
+python3 "$SCRIPT" pending
+python3 "$SCRIPT" map --serve --port 8765
+python3 "$SCRIPT" map --output /CAMINHO/mapa-novo.html
 ```
 
 Para busca híbrida, adicione `--model NOME-MODELO` à consulta; o endpoint padrão
 é `http://127.0.0.1:11434/api/embed`. Para exportar/importar vetores:
 
 ```bash
-python3 "$SCRIPT" --root "$BASE" vectors-export --output /CAMINHO/vetores.json
+python3 "$SCRIPT" vectors-export --output /CAMINHO/vetores.json
 python3 "$SCRIPT" --root "$BASE" vectors-import --input /CAMINHO/vetores.json
 ```
 
@@ -766,7 +766,7 @@ portanto fica pendente se enviado por `learn`.
 ```bash
 python3 "$SCRIPT" --root "$BASE" learn --input /CAMINHO/lote.json --actor meu-agente \
   --workspace /CAMINHO/raiz-do-projeto
-python3 "$SCRIPT" --root "$BASE" recent --limit 10
+python3 "$SCRIPT" recent --limit 10
 # Após autorizar a mudança de política uma vez:
 python3 "$SCRIPT" --root "$BASE" learning-policy --mode automatic
 ```

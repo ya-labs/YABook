@@ -178,14 +178,14 @@ histórico da operação. Segredos e autorizações de sessão não são conheci
 
 ## Operações
 
-Execute `python3 scripts/yabook_memory.py --root <base> <serviço>` relativo à
+Execute `python3 scripts/yabook_memory.py <serviço>` relativo à
 skill instalada. `list`, `show <id ou título>` e `review` inspecionam a base; `prepare
 --input <json> --actor <agente>` prepara a avaliação e mudanças; `pending [id]`
 mostra a prévia; `discard <id>` descarta uma proposta sem alterar a base. `apply <id> --approval-hash <hash>` é o caminho manual, após aprovação
 do conteúdo exato. `learn` aplica pela política local após curadoria. Não trate
 o hash como prova independente de autorização:
 o agente deve obter `do memory` ou autorização aplicável na conversa atual.
-Comandos que gravam recusam `--root` diferente da `memory_root` configurada, e
+Gravar exige `--root` com a `memory_root` configurada, e
 `apply` recusa proposta inexistente ou alterada depois da prévia.
 
 O payload contém `assessment` (`verdict`, `reason`, `utility`, `application`,

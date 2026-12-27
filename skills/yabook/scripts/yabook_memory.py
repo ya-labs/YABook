@@ -29,6 +29,46 @@ BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "syn
                "vectors-import", "casos-aprovar", "casos-descartar", "gravacao"}
 
 
+# Consultam a base e, sem --root, usam a configurada. Os demais comandos continuam pedindo a pasta.
+BASE_READS = {"list", "show", "search", "retrieve", "index", "context", "recent", "pending", "review", "clean-check",
+              "casos", "eval", "importancia", "usage", "contract-review", "map", "vectors-export"}
+# Não leem uma base existente: criam uma, preparam a criação ou trabalham só com os arquivos indicados.
+NO_BASE = {"bootstrap", "inventory", "init-plan", "init-apply", "eval-compare",
+           "migration-start", "migration-block", "migration-checkpoint", "migration-report"}
+
+
+def _configured_root():
+    """`memory_root` da configuração que os hooks leem; None quando não há."""
+    config = _config_path()
+    return (read_json(config) if config.exists() else {}).get("memory_root") or None
+
+
+def _arguments(argv):
+    """`retrieve --query "x"` vale como `retrieve "x"`: é a forma que os agentes tentam primeiro."""
+    if not {"retrieve", "search"} & set(argv):
+        return argv
+    return [x[len("--query="):] if x.startswith("--query=") else x for x in argv if x != "--query"]
+
+
+def _scopes(values):
+    """Escopos de "A/B"; aceita espaço em volta da barra."""
+    return [[part.strip() for part in value.split("/")] for value in values]
+
+
+def _resolve_root(args):
+    """Preenche a base das consultas e recusa pasta que não é base antes que a leitura a crie."""
+    usage = 'use yabook_memory.py --root <memory_root> %s ..., com a pasta em `memory_root` de %s' % (args.command, _config_path())
+    if not args.root:
+        if args.command not in BASE_READS or getattr(args, "save_before", False):
+            raise ValueError("Este comando exige a pasta da base: " + usage)
+        args.root = _configured_root()
+        if not args.root:
+            raise ValueError("Sem base de memória configurada: " + usage)
+    _check_destination(args)
+    if args.command not in NO_BASE and not (Path(args.root).expanduser() / "memory.json").is_file():
+        raise ValueError("A pasta %s não é uma base de memória: %s" % (args.root, usage))
+
+
 def find(entries, wanted):
     """Registro pelo id ou pelo título: o texto da abertura traz só o título."""
     from memory_runtime.search import fold
@@ -59,11 +99,10 @@ def _check_destination(args):
         return
     if args.command not in BASE_WRITES and not (args.command == "clean-check" and args.save_before):
         return
-    config = _config_path()
-    configured = (read_json(config) if config.exists() else {}).get("memory_root")
+    configured = _configured_root()
     if not configured or Path(configured).expanduser().resolve() != target:
         raise ValueError("Destino de memória diferente da base configurada em %s: informe --root <memory_root>; "
-                         "--workspace identifica o projeto e não substitui --root." % config)
+                         "--workspace identifica o projeto e não substitui --root." % _config_path())
 
 
 def _authority(vault, weight=None):
@@ -78,7 +117,7 @@ def _authority(vault, weight=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", required=True, help="Base local da memória")
+    parser.add_argument("--root", help="Base local da memória; as consultas usam a configurada quando falta")
     sub = parser.add_subparsers(dest="command", required=True)
     bootstrap = sub.add_parser("bootstrap")
     bootstrap.add_argument("--owner", required=True)
@@ -230,15 +269,15 @@ def main():
     visual.add_argument("--serve", action="store_true")
     visual.add_argument("--port", type=int, default=8765)
     visual.add_argument("--scope", action="append", default=[])
-    args = parser.parse_args()
-    _check_destination(args)
+    args = parser.parse_args(_arguments(sys.argv[1:]))
+    _resolve_root(args)
     vault = Vault(args.root)
     if args.command == "index":
         from memory_runtime.views import overview
-        result = overview(all_entries(vault, [s.split("/") for s in args.scope]))
+        result = overview(all_entries(vault, _scopes(args.scope)))
     elif args.command == "context":
         from memory_runtime.views import session_context
-        result = session_context(vault, args.scope.split("/") if args.scope else [], args.budget)
+        result = session_context(vault, _scopes([args.scope])[0] if args.scope else [], args.budget)
     elif args.command == "eval":
         from memory_runtime import usage
         from memory_runtime import cases as harvested
@@ -278,7 +317,7 @@ def main():
                                                date.today().isoformat())
     elif args.command == "retrieve":
         from memory_runtime.retrieval import retrieve
-        result = retrieve(vault, args.query, [s.split("/") for s in args.scope], args.budget,
+        result = retrieve(vault, args.query, _scopes(args.scope), args.budget,
                           args.experiences, args.evidence, args.model, **_authority(vault, args.autoridade))
     elif args.command in ("clean-check", "clean-done"):
         from memory_runtime import maintenance
@@ -299,7 +338,7 @@ def main():
         if not terms["gone"] + terms["changed"]: raise ValueError("Nenhum termo removido; informe --term")
         result = review(vault, terms["gone"], terms["changed"])
     elif args.command == "map":
-        scopes=[s.split("/") for s in args.scope]
+        scopes=_scopes(args.scope)
         if args.serve:
             try:  # o plugin só da memória vem sem o Tasks: o mapa sai sem os cards
                 from tasks_runtime.memory_links import map_links
@@ -310,7 +349,7 @@ def main():
         if not args.output: raise ValueError("Informe --output ou --serve")
         result=export_map(vault,args.output,scopes)
     elif args.command == "search":
-        result = search(vault, args.query, includes=[s.split("/") for s in args.scope], limit=args.limit,
+        result = search(vault, args.query, includes=_scopes(args.scope), limit=args.limit,
                         budget=args.budget, model=args.model, endpoint=args.embedding_url,
                         kinds=args.kind, level=args.level, explain=args.explain, **_authority(vault, args.autoridade))
     elif args.command == "vectors-export":
@@ -418,7 +457,11 @@ if __name__ == "__main__":
         report = {"error": str(exc)}
         if isinstance(exc, LoteError):
             report["ajuda"] = "Exemplo completo e valores aceitos: learn --help ou prepare --help"
-        if is_read_only(exc) and "--root" in sys.argv:
-            report["sandbox"] = hint(sys.argv[sys.argv.index("--root") + 1])
+        if is_read_only(exc):
+            option = argparse.ArgumentParser(add_help=False)
+            option.add_argument("--root")
+            root = option.parse_known_args()[0].root or _configured_root()
+            if root:
+                report["sandbox"] = hint(root)
         print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
         sys.exit(1)
