@@ -259,12 +259,12 @@ def pending_return(store, session):
     return finished, _epic_to_return(store, state) if finished else None
 
 
-def return_to_epic(cfg, session):
+def return_to_epic(cfg, session, wait=None):
     """Retoma o épico em que a conversa estava quando a tarefa ativa dela foi concluída."""
     store, _ = open_store(cfg)
     if store is None:
         return ""
-    with store.lock():
+    with store.lock(wait):
         return _return_to_epic(store, session)
 
 
@@ -296,8 +296,7 @@ def _return_to_epic(store, session):
     for key in ("ativa", "epico_anterior"):
         state.pop(key, None)
     state.update(epico=epic["id"], desde=now(), terminou=current)
-    _write_session(path, state)
-    _update_turn_focus(store, session, state)
+    _write_session(path, state)  # o turno em curso continua no card concluído: o custo da entrega é dele (#978)
     ref = "@%s" % epic["numero"] if epic.get("numero") else epic["id"]
     return "YABook Tasks: sessão de volta ao épico %s." % ref
 
@@ -572,16 +571,19 @@ def _register(store, tasks_cfg, session, when, text, agent, conversation, transc
     # Arquivo próprio e escrita simples (sem fsync): este caminho roda a cada prompt.
     state = _read(path, {})
     selected = None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico")
+    _open_turn(store, tasks_cfg, session, state, when, agent, conversation, transcript,
+               start if late else tokens.offset(transcript), selected)
+    return reply
+
+
+def _open_turn(store, tasks_cfg, session, state, when, agent, conversation, transcript, start, task, **extra):
     turn = dict(desde=when.isoformat(timespec="seconds"), agente=agent or "desconhecido", conversa=conversation or "",
-                tarefa=selected, epico=state.get("epico") if selected else None, transcricao=transcript,
-                maquina=tasks_cfg.get("machine", ""), inicio=start if late else tokens.offset(transcript))
-    try:
+                tarefa=task, epico=state.get("epico") if task else None, transcricao=transcript,
+                maquina=tasks_cfg.get("machine", ""), inicio=start, **extra)
+    with contextlib.suppress(OSError):
         marker = _turn_file(store, session)
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(json.dumps(turn, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
-    return reply
 
 
 LATE_DAYS = 1  # pedido adiado de conversa que não voltou é apagado na abertura de outra
@@ -589,7 +591,7 @@ LATE_DAYS = 1  # pedido adiado de conversa que não voltou é apagado na abertur
 
 def postpone(cfg, session, when, text="", agent="", conversation="", transcript="", own=""):
     """Guarda, sem a trava, o pedido que não coube no prazo do hook. Do texto ficam só as referências a cards."""
-    store, _ = open_store(cfg)
+    store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
 
@@ -597,13 +599,23 @@ def postpone(cfg, session, when, text="", agent="", conversation="", transcript=
         return " ".join(match.group(0) for match in FOCUS_REF.finditer(_plain(value)))
     kind = ("task show" if administrative(text) else "corrija " + refs(text) if FOCUS_REQUEST.search(_plain(text))
             else "pedido" if text.strip() else "")
+    _defer(store, session, quando=when.isoformat(), text=kind, agent=agent, conversation=conversation,
+           transcript=transcript, own=refs(own), start=tokens.offset(transcript),
+           card=chosen(store, session, include_epic=True))
+    # O turno fica legível sem a trava: o Stop monta a rodada mesmo com o pedido ainda na fila.
+    state = _read(_session_file(store, session), {})
+    task = None if state.get("sem_tarefa") else prompt_focus(store, text)[0] or chosen(store, session, include_epic=True)
+    _open_turn(store, tasks_cfg, session, state, when, agent, conversation, transcript, tokens.offset(transcript), task,
+               adiado=True)
+    return ""
+
+
+def _defer(store, session, **item):
+    """Acrescenta, sem a trava, um pedido ou uma rodada à fila da conversa."""
     path = _late_file(store, session)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(dict(quando=when.isoformat(), text=kind, agent=agent, conversation=conversation,
-                                     transcript=transcript, own=refs(own), start=tokens.offset(transcript),
-                                     card=chosen(store, session, include_epic=True))) + "\n")
-    return ""
+        stream.write("\n" + json.dumps(item) + "\n")  # linha cortada por queda não leva a seguinte
 
 
 def catch_up(cfg, session, wait):
@@ -616,7 +628,7 @@ def catch_up(cfg, session, wait):
 
 
 def _catch_up(store, tasks_cfg, session):
-    """Registra os pedidos adiados da conversa, em ordem e sob a trava de quem chamou."""
+    """Registra os pedidos e as rodadas adiados da conversa, em ordem e sob a trava de quem chamou."""
     path = _late_file(store, session)
     taken = path.with_suffix(".lendo" + path.suffix)  # outro nome: o pedido guardado durante a leitura não se perde
     with contextlib.suppress(OSError):  # arquivo preso: tenta no próximo hook; o que já foi registrado não se repete
@@ -628,8 +640,24 @@ def _catch_up(store, tasks_cfg, session):
             for line in taken.read_bytes().splitlines():
                 with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):  # linha danificada ou card que sumiu
                     item = json.loads(line)
-                    _register(store, tasks_cfg, session, datetime.datetime.fromisoformat(item.pop("quando")), **item)
+                    if ready := item.get("rodada"):
+                        _write_round(store, tasks_cfg, session, ready)
+                        _end_of(store, session, ready["inicio"])
+                    else:
+                        _register(store, tasks_cfg, session, datetime.datetime.fromisoformat(item.pop("quando")), **item)
             taken.unlink()
+
+
+def _end_of(store, session, start):
+    """O pedido relido reabre o turno que a rodada relida já tinha encerrado: fecha de novo."""
+    marker, path = _turn_file(store, session), _session_file(store, session)
+    if start and _read(marker, {}).get("desde") == start:
+        with contextlib.suppress(OSError):
+            marker.unlink()
+    state = _read(path, {})
+    if start and str(state.get("turno_trabalho", "")).startswith(start[:19]):
+        del state["turno_trabalho"]
+        _write_session(path, state)
 
 
 def _subject_notice(store, session, text):
@@ -649,45 +677,105 @@ def _subject_notice(store, session, text):
     return line
 
 
-def record_round(cfg, session, agent="", conversation="", transcript="", message="", when=None, commands=None):
+def record_round(cfg, session, agent="", conversation="", transcript="", message="", when=None, commands=None, wait=None):
     """Fim de resposta: grava resultado e próxima etapa na tarefa ativa, sem gastar tokens.
 
     `commands` são hashes curtos dos comandos do turno, nunca o texto. Devolve quantos deles repetem os
-    da rodada de outro agente logo depois de uma troca (retrabalho após troca)."""
+    da rodada de outro agente logo depois de uma troca (retrabalho após troca). Com a base ocupada, a linha
+    pronta vai para a fila e entra no evento seguinte (#979)."""
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return ""
-    with store.lock():
-        _catch_up(store, tasks_cfg, session)  # antes do fim do turno, para o pedido adiado não o reabrir
-        marker = _turn_file(store, session)
-        turn = _read(marker, {})
-        try:
-            marker.unlink()  # fim do turno, com ou sem tarefa ativa; o Stop repetido não conta de novo
-        except OSError:
-            pass
-        message = message or (rounds.last_assistant(transcript) if transcript else "")
-        counts = _turn_tokens(turn)
-        found = {}
-        try:
-            return _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands,
-                                 counts or {}, found)
-        finally:
-            # Os tokens do turno são gravados mesmo sem rodada, com o `$n` da conversa (#949).
-            if counts:
-                state = _read(_session_file(store, session), {})
-                number = found.get("agente_id") or state.get("agente_id")
-                if number is None:
-                    try:
-                        chat = agents.find_chat(store, agent, conversation)
-                    except (OSError, ValueError):
-                        chat = None
-                    number = chat["numero"] if chat else None
-                task = turn.get("tarefa") or (None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico"))
-                _record_tokens(store, tasks_cfg, session, dict(turn, tarefa=task), when, reply=message,
-                               agent_id=number, counts=counts)
+    marker = _turn_file(store, session)
+    message = message or (rounds.last_assistant(transcript) if transcript else "")
+    when = when or datetime.datetime.now().astimezone()
+
+    def line():
+        return _round_line(store, tasks_cfg, session, _read(marker, {}), agent, conversation, transcript, message,
+                           when, commands)
+
+    def close():  # fim do turno, com ou sem tarefa ativa
+        with contextlib.suppress(OSError):
+            marker.unlink()
+    try:
+        with store.lock(wait):
+            _catch_up(store, tasks_cfg, session)  # antes do fim do turno, para o pedido adiado não o reabrir
+            ready = line()
+            close()
+            return _write_round(store, tasks_cfg, session, ready)
+    except BlockingIOError:
+        _defer(store, session, rodada=line())
+        close()
+        raise
 
 
-def front_checkpoint(cfg, session, cwd):
+def _round_line(store, tasks_cfg, session, turn, agent, conversation, transcript, message, when, commands):
+    """Rodada e tokens do turno prontos para gravar, calculados sem a trava: nada é refeito na releitura."""
+    state = _read(_session_file(store, session), {})
+    focus = turn.get("tarefa")
+    finished = focus if focus and focus == state.get("terminou") else None  # concluído neste turno, não no épico
+    pending = focus if turn.get("adiado") else None  # o pedido ainda na fila já diz o card
+    card = finished or pending or state.get("ativa") or state.get("epico")
+    if state.get("sem_tarefa") or not card or not store.exists(card):
+        card = None
+    elif not finished:  # tarefa já integrada não recebe os turnos seguintes da conversa (#597)
+        roles = {column["id"]: column["papel"] for column in store.columns()}
+        if roles.get(store.get(card)["data"].get("coluna")) in ("concluido", "arquivado"):
+            card = None
+    counts = _turn_tokens(turn)
+    number = state.get("agente_id")
+    if number is None and conversation:
+        with contextlib.suppress(OSError, ValueError):
+            chat = agents.find_chat(store, agent, conversation)
+            number = chat["numero"] if chat else None
+    # Identificador: conversa e início do turno; sem turno aberto, a própria resposta.
+    start = "%s|%s" % (turn.get("desde"), turn.get("inicio")) if turn.get("desde") else message
+    ident = hashlib.sha256(("%s|%s" % (conversation or session, start)).encode("utf-8")).hexdigest()[:16]
+    entry = None
+    if card and message:
+        entry = rounds.entry(tasks_cfg.get("machine"), agent, conversation, transcript, message, when,
+                             epic=state.get("epico"), commands=commands, agent_id=number,
+                             model=(counts or {}).get("modelo") or tokens.last_model(transcript),
+                             models=(counts or {}).get("modelos"), usage=counts or {})
+    if entry:
+        entry["id"] = ident
+    spent = None
+    if counts:
+        task = focus or (None if state.get("sem_tarefa") else state.get("ativa") or state.get("epico"))
+        spent = dict(turn=dict(turn, tarefa=task), counts=counts, reply=len(message or ""))
+    return dict(id=ident, inicio=turn.get("desde"), quando=when.isoformat(), tarefa=card, rodada=entry, tokens=spent,
+                resposta=hashlib.sha256((message or "").encode("utf-8")).hexdigest()[:16],
+                agente=agent, conversa=conversation, comandos=list(commands or []))
+
+
+def _write_round(store, tasks_cfg, session, line):
+    """Grava a linha pronta; a que já entrou é pulada. Pede a trava de quem chama."""
+    path = _session_file(store, session)
+    state = _read(path, {})
+    machine, card, entry = tasks_cfg.get("machine"), line["tarefa"], line["rodada"]
+    number = (entry or {}).get("agente_id") or state.get("agente_id")
+    rework = None
+    repeated = state.get("ultima_rodada") == line["id"] or (
+        not line["inicio"] and state.get("ultima_resposta") == line["resposta"])  # o Stop dispara de novo no mesmo turno
+    if entry and card and store.exists(card) and not repeated and not rounds.has(store, card, machine, line["id"]):
+        rework = _rework(state, card, line["comandos"])
+        # A primeira rodada da conversa cria o agente `$n`, com a tarefa como frente (#693).
+        with contextlib.suppress(OSError, ValueError):
+            number = agents.ensure(store, line["agente"], machine, line["conversa"], card,
+                                   datetime.datetime.fromisoformat(line["quando"]))["numero"]
+            entry["agente_id"] = state["agente_id"] = number
+        rounds.append(store, machine, card, entry)
+        state.update(ultima_rodada=line["id"], ultima_resposta=line["resposta"])
+        # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
+        state.setdefault("rodada_vista", {})[card] = _round_key(rounds.latest(store, card))
+        _write_session(path, state)
+    if spent := line["tokens"]:  # os tokens do turno são gravados mesmo sem rodada, com o `$n` da conversa (#949)
+        _record_tokens(store, tasks_cfg, session, spent["turn"], datetime.datetime.fromisoformat(line["quando"]),
+                       reply=spent["reply"], agent_id=number, counts=spent["counts"], ident=line["id"])
+    return rework or ""
+
+
+def front_checkpoint(cfg, session, cwd, wait=None):
     """Fim de resposta: código do card do plano que ainda não saiu deste computador (#964)."""
     from . import fronts
     store, tasks_cfg = open_store(cfg)
@@ -695,46 +783,8 @@ def front_checkpoint(cfg, session, cwd):
     task = None if state.get("sem_tarefa") else state.get("ativa")
     if not task or not store.exists(task):
         return ""
-    fronts.checkpoint(store, tasks_cfg.get("machine"), task, cwd)
+    fronts.checkpoint(store, tasks_cfg.get("machine"), task, cwd, wait=wait)
     return ""
-
-
-def _record_round(store, tasks_cfg, session, agent, conversation, transcript, message, when, commands, counts, found):
-    """Rodada da tarefa ativa; `found` recebe o `$n` criado ou tocado nesta rodada."""
-    path = _session_file(store, session)
-    state = _read(path, {})
-    current = state.get("ativa") or state.get("epico")
-    if state.get("sem_tarefa") or not current or not store.exists(current):
-        return ""
-    # Tarefa já integrada não recebe os turnos seguintes da conversa (#597).
-    roles = {column["id"]: column["papel"] for column in store.columns()}
-    if roles.get(store.get(current)["data"].get("coluna")) in ("concluido", "arquivado"):
-        return ""
-    # O Stop pode disparar mais de uma vez no mesmo turno; a mesma resposta não vira nova rodada.
-    key = hashlib.sha256((current + "\0" + (message or "")).encode("utf-8")).hexdigest()[:16]
-    if not message or state.get("ultima_rodada") == key:
-        return ""
-    rework = _rework(state, current, commands or [])
-    if rework is not None:
-        _write_session(path, state)
-    when = when or datetime.datetime.now().astimezone()
-    agent_id = None
-    if any(rounds.summarize(message)):
-        # A primeira rodada da conversa cria o agente `$n`, com a tarefa como frente (#693).
-        try:
-            agent_id = agents.ensure(store, agent, tasks_cfg.get("machine"), conversation, current, when)["numero"]
-            state["agente_id"] = found["agente_id"] = agent_id
-        except (OSError, ValueError):
-            agent_id = None
-    if rounds.record(store, tasks_cfg.get("machine"), current, agent, conversation, transcript, message, when,
-                     epic=state.get("epico"), commands=commands, agent_id=agent_id,
-                     model=counts.get("modelo") or tokens.last_model(transcript), models=counts.get("modelos"),
-                     usage=counts):
-        state["ultima_rodada"] = key
-        # A própria rodada passa a ser a referência: não gera aviso nesta conversa.
-        state.setdefault("rodada_vista", {})[current] = _round_key(rounds.latest(store, current))
-        _write_session(path, state)
-    return rework or ""
 
 
 def _app_agent(store, tasks_cfg, state, agent, conversation, text=""):
@@ -768,12 +818,12 @@ def _app_title(store, path, state, data, automatic, current):
     return desired
 
 
-def app_number(cfg, session, agent="", conversation=""):
+def app_number(cfg, session, agent="", conversation="", wait=None):
     """Número da conversa que assumiu uma tarefa no meio da resposta; vazio se o `$n` já foi pedido."""
     store, tasks_cfg = open_store(cfg)
     if store is None or not conversation:
         return ""
-    with store.lock():
+    with store.lock(wait):
         path = _session_file(store, session)
         state = _read(path, {})
         if state.get("titulo_pedido") or state.get("numero_pedido"):
@@ -829,12 +879,12 @@ def chat_title(cfg, session, agent="", conversation="", current="", app=False, t
         return desired
 
 
-def mark_call(cfg, session, agent="", conversation="", subagent=False):
+def mark_call(cfg, session, agent="", conversation="", subagent=False, wait=None):
     """Antes de um comando do Tasks: registra a conversa que chamou, para a autoria dos eventos (#693)."""
     store, _ = open_store(cfg)
     if store is None or not conversation:
         return ""
-    with store.lock():
+    with store.lock(wait):
         number = _read(_session_file(store, session), {}).get("agente_id")
         if number is None:
             found = agents.find_chat(store, agent, conversation)
@@ -866,7 +916,7 @@ def _turn_tokens(turn):
     return counts if counts["requisicoes"] else None
 
 
-def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_id=None, counts=None):
+def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_id=None, counts=None, ident=None):
     """Tokens reais e modelo do turno em `tokens/AAAA-MM-<maquina>.jsonl`, atribuídos à tarefa e ao agente `$n`.
 
     Da resposta final grava só o número de caracteres, nunca o texto. Devolve as contagens gravadas."""
@@ -876,11 +926,16 @@ def _record_tokens(store, tasks_cfg, session, turn, when=None, reply="", agent_i
             return
         when = when or datetime.datetime.now().astimezone()
         entry = dict(ts=when.isoformat(timespec="seconds"), desde=turn.get("desde"), sessao=session,
-                     agente=turn.get("agente"), tarefa=turn.get("tarefa"), resposta_chars=len(reply or ""), **counts)
+                     agente=turn.get("agente"), tarefa=turn.get("tarefa"),
+                     resposta_chars=reply if isinstance(reply, int) else len(reply or ""), **counts)
         if agent_id is not None:
             entry["agente_id"] = agent_id
         path = store.root / "tokens" / ("%s-%s.jsonl" % (when.strftime("%Y-%m"), events._machine(tasks_cfg.get("machine"))))
         path.parent.mkdir(parents=True, exist_ok=True)
+        if ident:
+            entry["rodada"] = ident
+            if path.exists() and ('"rodada":"%s"' % ident).encode() in path.read_bytes():
+                return counts
         with path.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
         return counts
@@ -1095,22 +1150,22 @@ def _prompt(store, tasks_cfg, session, when, text, agent="", conversation="", ow
     return reply
 
 
-def work(cfg, session, when=None, card=None):
+def work(cfg, session, when=None, card=None, wait=None):
     """Registra edição ou teste do turno na tarefa que estava ativa durante a ação."""
     store, tasks_cfg = open_store(cfg)
     if not store or tasks_cfg.get("capturar_horas") is False:
         return False
     when = when or datetime.datetime.now().astimezone()
-    with store.lock():
+    with store.lock(wait):
         _catch_up(store, tasks_cfg, session)  # é o pedido adiado que abre o turno e escolhe o card
         state = _read(_session_file(store, session), {})
         target = card or state.get("ativa") or state.get("epico")
         started = state.get("turno_trabalho")
-        if not started or not target or state.get("sem_tarefa") and not card or not store.exists(target):
+        if not target or state.get("sem_tarefa") and not card or not store.exists(target):
             return False
-        elapsed = (when - datetime.datetime.fromisoformat(started)).total_seconds()
-        if not 0 <= elapsed < 4 * 3600:
-            return False
+        if not card:  # o subagente em segundo plano trabalha depois do Stop, sem turno aberto
+            if not started or not 0 <= (when - datetime.datetime.fromisoformat(started)).total_seconds() < 4 * 3600:
+                return False
         data = store.get(target)["data"]
         closed = {c["id"] for c in store.columns() if c["papel"] in ("arquivado", "concluido")}
         if data["coluna"] in closed or data["tipo"] == "pergunta":
@@ -1118,10 +1173,10 @@ def work(cfg, session, when=None, card=None):
         return mark(store, tasks_cfg.get("machine"), target, when)
 
 
-def end_turn(cfg, session):
+def end_turn(cfg, session, wait=None):
     store, _ = open_store(cfg)
     if store:
-        with store.lock():
+        with store.lock(wait):
             path = _session_file(store, session)
             state = _read(path, {})
             if "turno_trabalho" in state:
@@ -1160,7 +1215,7 @@ def mark(store, machine, identifier, when, *, minutes=WINDOW_MINUTES):
         return True
 
 
-def stop(cfg, config_path=None, spawn=True):
+def stop(cfg, config_path=None, spawn=True, wait=None):
     store, tasks_cfg = open_store(cfg)
     if store is None:
         return dict(commit=None, push=False)
@@ -1170,7 +1225,7 @@ def stop(cfg, config_path=None, spawn=True):
     queued = bool(spawn and tasks_cfg.get("repository") and tasks_cfg.get("sync_automatico") is not False)
     if queued:
         return _queue_sync(store, cfg, config_path)
-    with store.lock():
+    with store.lock(wait):
         if _git(store.root, "rev-parse", "--is-inside-work-tree").returncode:
             return dict(commit=None, push=False)
         if config_path:  # resumo diário de métricas no mesmo commit; falha nunca atrasa o turno

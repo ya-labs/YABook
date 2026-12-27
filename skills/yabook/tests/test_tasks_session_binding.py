@@ -22,7 +22,8 @@ class TasksSessionBindingTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.env = patch.dict(os.environ, dict(GIT_ENV, YABOOK_CONFIG=str(self.base / "config.json"),
-                                               YABOOK_STATE=str(self.base / "sessions"), YABOOK_QUEUE=str(self.base / "queue")))
+                                               YABOOK_STATE=str(self.base / "sessions"), YABOOK_QUEUE=str(self.base / "queue"),
+                                               CLAUDE_CODE_SESSION_ID="s1"))
         self.env.start(); self.addCleanup(self.env.stop)
         self.data_root = self.base / "dados"
         scaffold(self.data_root)

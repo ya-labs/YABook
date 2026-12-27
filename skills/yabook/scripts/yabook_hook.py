@@ -211,16 +211,17 @@ def link_used_memories(found, items, session):
         store, _ = capture.open_store(cfg)
         if store is None:
             return 0
-        task = capture.active(store, session)
+        task = capture.chosen(store, session)  # só a escolha desta conversa, nunca a sugestão da máquina (#978)
         if not task or not store.exists(task):
             return 0
         linked = 0
         for identifier in found:
             if not any(item.get("id") == identifier for item in items if isinstance(item, dict)):
                 continue
-            current = store.get(task)
-            memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
-                                deliberate=False)
+            with store.lock(lock_wait()):
+                current = store.get(task)
+                memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
+                                    deliberate=False)
             linked += 1
         return linked
     except Exception as error:
@@ -882,7 +883,9 @@ def tasks_capture(name, *args):
                      ms=round((time.monotonic() - started) * 1000, 1))
         return result
     except Exception as error:
-        record_stats("tasks." + name, 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        # `trava_ocupada`: o que deixou de ser gravado é o próprio nome do registro (#979).
+        record_stats("tasks." + name, 0, result="trava_ocupada" if isinstance(error, BlockingIOError) else "erro",
+                     error=type(error).__name__ + ": " + str(error)[:160])
         return None if isinstance(error, BlockingIOError) else ""  # None: dados em uso, dá para tentar de novo
 
 
@@ -900,6 +903,33 @@ PR_MERGE = re.compile(r"\b(?:gh\s+pr|tea\s+(?:pr|pulls?))\s+merge\s+(?:--(?:auto
                       r"(?:\S*/pull/)?(\d+)")
 PR_URL = re.compile(r"https?://[^/\s]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls?/\d+")
 AUTO_MERGE_WAIT = 1800  # segundos que o segundo plano espera os checks de um `gh pr merge --auto`
+
+
+def switches_branch(command, folder):
+    """O comando troca de branch: `switch` ou `checkout` como subcomando do git, e não num texto, numa busca ou num arquivo."""
+    if not GIT_BRANCH.search(command):
+        return False
+    for _, part in shell_segments(command):
+        try:
+            words = shlex.split(part, posix="\\" not in part)  # caminho do Windows guarda a barra
+        except ValueError:
+            words = part.split()
+        if "develop" in words and "gh" in words and {"--checkout", "-c"} & set(words):
+            return True
+        for index, word in enumerate(words):
+            if Path(word.strip("\"'")).stem != "git":
+                if re.search(r"\bgit\s.*\b(?:switch|checkout)\b", word) and words[0] in ("bash", "sh", "pwsh", "powershell", "cmd"):
+                    return True  # `bash -lc "git switch x"`
+                continue
+            rest = words[index + 1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[2 if rest[0] in ("-C", "-c", "--git-dir", "--work-tree") else 1:]
+            if not rest or rest[0] not in ("switch", "checkout") or "--" in rest:
+                continue
+            targets = [item for item in rest[1:] if item == "-" or not item.startswith("-")]
+            if targets and not (rest[0] == "checkout" and folder and Path(folder, targets[-1].strip("\"'")).is_file()):
+                return True
+    return False
 
 
 def other_repository(command, merge, cwd):
@@ -1094,11 +1124,11 @@ def tasks_work(event, session, command):
             command and not TASK_START.search(command) and
             (TASK_WORK_COMMAND.search(command) or diff_capture.edit_command(config(), command))):
         if not by_subagent(event):
-            tasks_capture("work", session)
+            tasks_capture("work", session, None, None, lock_wait())
             return
         card = subagent_card(event, command, session)  # as horas do subagente não vão para o card do chat (#978)
         if card:
-            tasks_capture("work", session, None, card)
+            tasks_capture("work", session, None, card, lock_wait())
 
 
 CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
@@ -1115,8 +1145,7 @@ def subagent_card(event, command, session):
         target = given.get("file_path") if isinstance(given, dict) else None
         folder = str(Path(origin, target).parent) if target else command_dir(command, origin) if command else origin
         store, tasks_cfg = capture.open_store(config())
-        if not store or tasks_cfg.get("capturar_horas") is False \
-                or not capture._read(capture._session_file(store, session), {}).get("turno_trabalho"):
+        if not store or tasks_cfg.get("capturar_horas") is False:
             return None
         ref = folder and issueflow.ref_from_branch(folder)
         if not ref:
@@ -1130,7 +1159,8 @@ def subagent_card(event, command, session):
         kept = {key: value for key, value in kept.items() if now - value[1] < CARD_KEPT}
         capture._write_session(path, dict(kept, **{ref: [found, now]}))
         return found
-    except Exception:
+    except Exception as error:
+        record_stats("tasks.subagent_card", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
         return None
 
 
@@ -1176,7 +1206,48 @@ def by_subagent(event):
     return bool(event.get("agent_id"))
 
 
-def tasks_issue_flow(event, session):
+def same_tree(first, second):
+    """As duas pastas são do mesmo worktree."""
+    from tasks_runtime import issueflow
+    tops = [issueflow._git(folder, "rev-parse", "--show-toplevel") for folder in (first, second)]
+    return bool(tops[0]) and tops[0] == tops[1]
+
+
+def branch_at(event, command):
+    """(chave do comando, branch da pasta em que ele troca de branch); None quando o comando não é de troca."""
+    origin = event.get("cwd") or os.getcwd()
+    if not command or not switches_branch(command, branch_dir(command, origin)):
+        return None
+    folder = branch_dir(command, origin)
+    from tasks_runtime import issueflow
+    head = folder and Path(folder).is_dir() and issueflow._git(folder, "rev-parse", "--abbrev-ref", "HEAD")
+    return hashlib.sha256(command.encode("utf-8", "replace")).hexdigest()[:16], head or ""
+
+
+def remember_branch(event, command, state):
+    """Antes da ferramenta: a branch em que a pasta estava."""
+    if found := branch_at(event, command):
+        kept = state.get("branch_antes") or {}
+        state["branch_antes"] = dict(list(kept.items())[-9:], **{found[0]: found[1]})
+
+
+def same_branch(event, command, state, session):
+    """O comando parecia trocar de branch, mas não há o que prove a troca. Só o host sem hook de antes vale pelo texto."""
+    if not state.get("pretool_seen"):
+        return False
+    found = branch_at(event, command)
+    if not found:
+        return False
+    kept = state.get("branch_antes") or {}
+    if found[0] not in kept:
+        return True
+    before = kept.pop(found[0])
+    state["branch_antes"] = kept
+    session.save(state)
+    return bool(before) and before == found[1]
+
+
+def tasks_issue_flow(event, session, unchanged=False):
     """Branch da issue, PR aberto e PR integrado avançam a tarefa da issue sem depender do agente."""
     command = shell_command(event)
     if not any(pattern.search(command) for pattern in (GIT_BRANCH, WORKTREE_ADD, ISSUE_CREATE, PR_CREATE, PR_MERGE)):
@@ -1265,26 +1336,28 @@ def tasks_issue_flow(event, session):
                     issueflow.advance(store, tasks_cfg, ref, "revisao", pr=url.group(0), automatic=True)
             if opened := PR_URL.search(output):  # as outras issues que o PR encerra, sem o turno esperar a rede
                 spawn_background([sys.executable, str(Path(__file__)), "--tasks-pr-opened", opened.group(0)])
-        elif (GIT_BRANCH.search(command) or worktree_branch(command, origin)[1]
+        elif (not unchanged and switches_branch(command, branch_dir(command, origin)) or worktree_branch(command, origin)[1]
               or (WORKTREE_ADD.search(command) and worktree_target(command, folder_of(WORKTREE_ADD)))):
             # Sem saber onde a branch mudou, não avança tarefa pela branch de outra pasta (#657).
-            cwd = branch_dir(command, origin) if GIT_BRANCH.search(command) else worktree_target(command, folder_of(WORKTREE_ADD))
+            switched = not unchanged and switches_branch(command, branch_dir(command, origin))
+            cwd = branch_dir(command, origin) if switched else worktree_target(command, folder_of(WORKTREE_ADD))
             branch = cwd and issueflow._git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-            if not cwd and not GIT_BRANCH.search(command):
+            if not cwd and not switched:
                 cwd, branch = worktree_branch(command, origin)
             ref = cwd and issueflow.ref_from_branch(cwd, branch)
             if ref:
                 active = capture.chosen(store, session)
                 context = active or capture.chosen(store, session, include_epic=True)
-                own = not by_subagent(event)
+                # Só a troca na própria pasta muda o card da conversa; sem card ativo, não há o que trocar (#978).
+                own = not by_subagent(event) and (not context or switched and same_tree(cwd, origin))
                 result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
-                                           automatic=True, activate=own)
+                                           automatic=True, activate=own, wait=lock_wait())
                 created, cache = None, {}
                 if result is None:  # issue sem tarefa: cria a partir do GitHub e a deixa ativa
                     created = issueflow.create_from_issue(store, tasks_cfg, ref, cache=cache, active=active if own else None,
                                                          session_context=context)
                     result = issueflow.advance(store, tasks_cfg, ref, "inicio", branch=branch, session=session,
-                                               automatic=True, activate=own)
+                                               automatic=True, activate=own, wait=lock_wait())
                 # O resultado do vínculo informa; a cobrança de fatores da estimativa não vai ao agente (#841).
                 notice = (result or {}).get("aviso_retroativo", "")
                 if created:
@@ -1304,7 +1377,8 @@ def tasks_issue_flow(event, session):
                               "verifique o acesso à issue e execute task issue --criar após resolver." % ref)
         record_stats("tasks.issue", 0, result="ok", ms=round((time.monotonic() - started) * 1000, 1))
     except Exception as error:
-        record_stats("tasks.issue", 0, result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+        record_stats("tasks.issue", 0, result="trava_ocupada" if isinstance(error, BlockingIOError) else "erro",
+                     error=type(error).__name__ + ": " + str(error)[:160])
         return "YABook Tasks: falha ao processar a issue; confira a configuração e os registros antes de continuar."
     return notice
 
@@ -1497,7 +1571,7 @@ def tasks_return_to_epic(state, session):
     except Exception:  # na dúvida, vale a conferência completa, com a trava
         pass
     finished = direto_task(session.path.stem) if "direto_turno" in state else None
-    returned = tasks_capture("return_to_epic", session.path.stem)
+    returned = tasks_capture("return_to_epic", session.path.stem, lock_wait())
     if returned and finished:  # a entrega medida no Direto é o card concluído, não o épico
         state["direto_turno"]["tarefa"] = finished
         session.save(state)
@@ -1518,6 +1592,10 @@ def tasks_bind(command, state, session):
             capture.set_without_task(store, session)
             return "YABook Tasks: sessão segue sem tarefa; o trabalho não atribui horas."
         marker = json.loads((store.root / "local" / "ativa.json").read_text(encoding="utf-8"))
+        # `npm start` não adota o card que outra conversa marcou: sem a CLI no comando, a marca tem de ser desta (#978).
+        owner = marker.get("sessao")
+        if after[0] != before[0] and (owner != session if owner else not TASK_START.search(command)):
+            return ""
         identifier = marker.get("id") or marker.get("epico")
         if after[0] != before[0] and identifier and re.search(r"\bstart\b", command) and store.exists(identifier):
             notice = capture.set_active(store, session, identifier, tasks_cfg)
@@ -1593,7 +1671,7 @@ def direto_task(session):
 def follow_project(state, event, root):
     """Estado lido de outro projeto recomeça; vale também para o que outro hook gravar antes desta gravação.
     Só a Próxima etapa segue para o `go`, que pode ser digitado com o workspace já trocado."""
-    if state.get("project") == root:
+    if state.get("project") == root or by_subagent(event):  # o subagente em outra pasta não troca o projeto
         return state
     step = state.get("proxima_etapa")
     # O Direto é da conversa: entrar numa worktree não o desliga.
@@ -1625,7 +1703,7 @@ def account_usage(event, limited=False):
         if not cfg.get("tasks"):
             return {}
         from tasks_runtime import accounts
-        text, details = accounts.after_reply(cfg, event.get("transcript_path", ""), limited), dict(result="ok")
+        text, details = accounts.after_reply(cfg, event.get("transcript_path", ""), limited, lock_wait()), dict(result="ok")
     except Exception as error:
         text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
     record_stats("tasks.uso", 0, ms=round((time.monotonic() - started) * 1000, 1), **details)
@@ -2139,8 +2217,9 @@ def run(event, ready=None):
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
-                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event))
+                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event), lock_wait())
             track_turn_command(shell_command(event), state)
+            remember_branch(event, shell_command(event), state)
         session.save(state)
         # O agente só recebe texto antes da ferramenta quando ficou sem a cópia (#841, #998).
         return context(event_name, missing) if missing else {}
@@ -2174,9 +2253,9 @@ def run(event, ready=None):
                                                       or response.get("exit_code", 0) not in (0, None))
             if not failed and ("movida_para" in reply or not reply):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
-        issue_notice = tasks_issue_flow(event, path.stem)
+        issue_notice = tasks_issue_flow(event, path.stem, same_branch(event, command, state, session))
         if (activated or issue_notice) and not subagent and claude_app(host(event)):  # tarefa assumida no meio da resposta (#919)
-            if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", "")):
+            if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", ""), lock_wait()):
                 line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome), salvo se o nome já trouxer "
                                    "esse número com $, %% ou >" % number)
                 issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
@@ -2212,7 +2291,7 @@ def run(event, ready=None):
         # Fim de resposta vira rodada da tarefa ativa, para outra conversa ou agente retomar.
         rework = tasks_capture("record_round", path.stem, host(event), event.get("session_id", ""),
                                event.get("transcript_path", ""), event.get("last_assistant_message", ""), None,
-                               state.pop("turno_comandos", None))
+                               state.pop("turno_comandos", None), lock_wait())
         if isinstance(rework, int) and rework:
             record_friction(["retrabalho_pos_troca"] * rework)
         if "direto_turno" in state:
@@ -2222,10 +2301,10 @@ def run(event, ready=None):
         mark_memory_use(state, session, event)
         apply_learning_queue()
         publish_automatic(config())
-        tasks_capture("end_turn", path.stem)
-        tasks_capture("front_checkpoint", path.stem, event.get("cwd", ""))
+        tasks_capture("end_turn", path.stem, lock_wait())
+        tasks_capture("front_checkpoint", path.stem, event.get("cwd", ""), lock_wait())
         notice = account_usage(event)  # antes do `stop`, para ir no mesmo commit
-        tasks_capture("stop", config_path())
+        tasks_capture("stop", config_path(), True, lock_wait())
         tasks_schedule_moves()
         return notice
     return {}
@@ -2245,10 +2324,19 @@ def options(argv):
     return parser.parse_args(argv)
 
 
+LOCK_WAIT = 5  # segundos, desde o início do hook, para esperar a trava dos cards fora da abertura e do pedido (#979)
+LOCK_UNTIL = None
+
+
+def lock_wait():
+    """O que resta do prazo, para o `timeout` da trava; None fora do hook: sem limite."""
+    return None if LOCK_UNTIL is None else max(0, LOCK_UNTIL - time.monotonic())
+
+
 def main(argv=None, stream=None, age=None):
     """age: função que diz há quantos segundos o processo existe; sem ela, o prazo da abertura conta daqui."""
     argv = sys.argv[1:] if argv is None else argv
-    protocol = "native"
+    protocol, event = "native", None
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # leitura do Git no hook não cria index.lock; o host pode encerrá-lo
     try:
         if argv:  # o evento do host vem sem opção nenhuma
@@ -2269,7 +2357,14 @@ def main(argv=None, stream=None, age=None):
                 return 0
         event = normalize_event(json.load(stream or sys.stdin), protocol)
         started = time.monotonic()
-        output, after = respond(event, age)
+        # A abertura e o pedido têm prazo próprio; os demais somam a espera da trava no hook inteiro.
+        global LOCK_UNTIL
+        if event.get("hook_event_name") not in ("SessionStart", "UserPromptSubmit"):  # as duas têm prazo próprio
+            LOCK_UNTIL = started + LOCK_WAIT
+        try:
+            output, after = respond(event, age)
+        finally:
+            LOCK_UNTIL = None
         record_stats("Latencia", 0, evento=event.get("hook_event_name"),
                      ms=round((time.monotonic() - started) * 1000, 1))
         print(json.dumps(event_response(output, protocol), ensure_ascii=False), flush=True)
@@ -2281,6 +2376,8 @@ def main(argv=None, stream=None, age=None):
         leave()
         return 0
     except Exception as exc:
+        if isinstance(exc, BlockingIOError):  # o evento inteiro deixou de ser gravado
+            record_stats("TravaOcupada", 0, result="trava_ocupada", evento=(event or {}).get("hook_event_name"))
         print("YABook hook: " + type(exc).__name__ + ": " + str(exc)[:160], file=sys.stderr)
         return 0  # falha do hook nunca recusa a ferramenta nem descarta o pedido
 

@@ -133,7 +133,7 @@ def find(store, ref, *, cache=None, offline=False):
 
 
 def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=None, relatorio=None, *, factors=None,
-            reason=None, coverage=None, automatic=False, activate=True):
+            reason=None, coverage=None, automatic=False, activate=True, wait=None):
     """Aplica a fase à tarefa da issue; devolve None quando não há tarefa para a referência.
 
     Sem `activate`, o início só move o card: a tarefa ativa da conversa e a da máquina ficam como estão.
@@ -144,7 +144,7 @@ def advance(store, cfg, ref, fase, registro=None, pr=None, branch=None, session=
     if task is None:
         return None
     return _advance_task(store, cfg, task, fase, registro, pr, branch, session, relatorio,
-                         factors=factors, reason=reason, coverage=coverage, automatic=automatic, activate=activate)
+                         factors=factors, reason=reason, coverage=coverage, automatic=automatic, activate=activate, wait=wait)
 
 
 def _pass_stages(tasks, task, role, target):
@@ -159,7 +159,7 @@ def _pass_stages(tasks, task, role, target):
 
 
 def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, session=None, relatorio=None,
-                  *, factors=None, reason=None, coverage=None, automatic=False, activate=True):
+                  *, factors=None, reason=None, coverage=None, automatic=False, activate=True, wait=None):
     tasks = Tasks(store, cfg)
     roles = tasks.roles()
     data, role = task["data"], roles.get(task["data"].get("coluna"))
@@ -207,21 +207,23 @@ def _advance_task(store, cfg, task, fase, registro=None, pr=None, branch=None, s
     if ("— " + note) in task["body"]:
         note = None  # mesma fase repetida não duplica o registro
     result = dict(id=data["id"], fase=fase, coluna=changes.get("coluna", data["coluna"]), movida=bool(changes.get("coluna")))
-    if changes or unset or note:
-        tasks.merge_confirmed = fase == "integrado"  # o merge já foi conferido no GitHub
-        updated = tasks.edit(data["id"], changes, unset, note, task["revision"])
-        if warning := updated.get("aviso_cobertura"):
-            result["aviso_cobertura"] = warning
-    if fase == "inicio" and activate:
-        if notice := start_notice(store.get(data["id"])["data"]):
-            result["aviso_estimativa"] = notice
-        atomic_write(store.root / "local" / "ativa.json",
-                     json.dumps(dict(id=data["id"], desde=now(), origem="issue"), ensure_ascii=False) + "\n")
-        if session:
-            from . import capture
-            notice = capture.set_active(store, session, data["id"], cfg)
-            if notice:
-                result["aviso_retroativo"] = notice
+    # Card e conversa mudam juntos: com a base ocupada, nenhum dos dois (#979).
+    with store.lock(wait):
+        if changes or unset or note:
+            tasks.merge_confirmed = fase == "integrado"  # o merge já foi conferido no GitHub
+            updated = tasks.edit(data["id"], changes, unset, note, task["revision"])
+            if warning := updated.get("aviso_cobertura"):
+                result["aviso_cobertura"] = warning
+        if fase == "inicio" and activate:
+            if notice := start_notice(store.get(data["id"])["data"]):
+                result["aviso_estimativa"] = notice
+            atomic_write(store.root / "local" / "ativa.json",
+                         json.dumps(dict(id=data["id"], desde=now(), origem="issue"), ensure_ascii=False) + "\n")
+            if session:
+                from . import capture
+                notice = capture.set_active(store, session, data["id"], cfg)
+                if notice:
+                    result["aviso_retroativo"] = notice
     return result
 
 

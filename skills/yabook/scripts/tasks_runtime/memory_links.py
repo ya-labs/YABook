@@ -58,6 +58,6 @@ def update(store, root, task, memory, action, revision, deliberate=True):
     else:
         ids.discard(memory)
         chosen.discard(memory)
-    return Tasks(store, origem="quadro").edit(current["data"]["id"],
+    return Tasks(store, origem="quadro" if deliberate else "agente").edit(current["data"]["id"],
                                               {"memorias": sorted(ids), "memorias_proposito": sorted(chosen)},
                                               expected_revision=revision)

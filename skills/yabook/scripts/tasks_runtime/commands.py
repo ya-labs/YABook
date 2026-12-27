@@ -678,6 +678,12 @@ class Tasks:
             self._event("arquivar", tarefa=result["id"], motivo=reason)
         return result
 
+    def _session(self):
+        """Conversa que pediu o start, para o hook não ligar a marca a outra (#978)."""
+        from . import agents
+        found = agents.caller(self.store).get("sessao")
+        return dict(sessao=found) if found else {}
+
     def start(self, identifier, state_path, *, factors=None, reason=None):
         from .calibration import start_fields, start_notice
         fields = start_fields(factors, reason)
@@ -690,7 +696,7 @@ class Tasks:
                 raise ValueError("Épico fechado não pode receber trabalho geral")
             if fields:
                 raise ValueError("Registre fatores de estimativa na história ou tarefa de entrega")
-            atomic_write(state_path, json.dumps(dict(epico=identifier, desde=now()), ensure_ascii=False) + "\n")
+            atomic_write(state_path, json.dumps(dict(epico=identifier, desde=now(), **self._session()), ensure_ascii=False) + "\n")
             result = dict(id=identifier, epico=identifier, movida_para=None)
             self._reminders(result, identifier)
             return result
@@ -702,7 +708,7 @@ class Tasks:
             raise ValueError("Registre os fatores antes de iniciar a tarefa")
         elif role in CLOSED:
             raise ValueError("Tarefa fechada não pode ser ativa; reabra movendo de coluna")
-        atomic_write(state_path, json.dumps(dict(id=identifier, desde=now()), ensure_ascii=False) + "\n")
+        atomic_write(state_path, json.dumps(dict(id=identifier, desde=now(), **self._session()), ensure_ascii=False) + "\n")
         self._event("iniciar", tarefa=identifier)
         result = dict(id=identifier, movida_para=moved)
         if notice := start_notice(self.store.get(identifier)["data"]):
