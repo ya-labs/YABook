@@ -218,9 +218,10 @@ def link_used_memories(found, items, session):
         for identifier in found:
             if not any(item.get("id") == identifier for item in items if isinstance(item, dict)):
                 continue
-            current = store.get(task)
-            memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
-                                deliberate=False)
+            with store.lock(lock_wait()):
+                current = store.get(task)
+                memory_links.update(store, cfg["memory_root"], task, identifier, "vincular", current["revision"],
+                                    deliberate=False)
             linked += 1
         return linked
     except Exception as error:
@@ -1702,7 +1703,7 @@ def account_usage(event, limited=False):
         if not cfg.get("tasks"):
             return {}
         from tasks_runtime import accounts
-        text, details = accounts.after_reply(cfg, event.get("transcript_path", ""), limited), dict(result="ok")
+        text, details = accounts.after_reply(cfg, event.get("transcript_path", ""), limited, lock_wait()), dict(result="ok")
     except Exception as error:
         text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
     record_stats("tasks.uso", 0, ms=round((time.monotonic() - started) * 1000, 1), **details)
@@ -2216,7 +2217,7 @@ def run(event, ready=None):
         if shell_command(event):
             state["tasks_marks"] = tasks_marks()
             if TASK_START.search(shell_command(event)):
-                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event))
+                tasks_capture("mark_call", path.stem, host(event), event.get("session_id", ""), by_subagent(event), lock_wait())
             track_turn_command(shell_command(event), state)
             remember_branch(event, shell_command(event), state)
         session.save(state)
@@ -2254,7 +2255,7 @@ def run(event, ready=None):
                 activated = "YABook Tasks: não foi possível confirmar o vínculo do start nesta sessão."
         issue_notice = tasks_issue_flow(event, path.stem, same_branch(event, command, state, session))
         if (activated or issue_notice) and not subagent and claude_app(host(event)):  # tarefa assumida no meio da resposta (#919)
-            if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", "")):
+            if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", ""), lock_wait()):
                 line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome), salvo se o nome já trouxer "
                                    "esse número com $, %% ou >" % number)
                 issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
@@ -2301,7 +2302,7 @@ def run(event, ready=None):
         apply_learning_queue()
         publish_automatic(config())
         tasks_capture("end_turn", path.stem, lock_wait())
-        tasks_capture("front_checkpoint", path.stem, event.get("cwd", ""))
+        tasks_capture("front_checkpoint", path.stem, event.get("cwd", ""), lock_wait())
         notice = account_usage(event)  # antes do `stop`, para ir no mesmo commit
         tasks_capture("stop", config_path(), True, lock_wait())
         tasks_schedule_moves()
