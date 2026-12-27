@@ -38,7 +38,7 @@ class DuelsTest(unittest.TestCase):
 
     def test_a_failing_program_is_not_run_again_at_every_query(self):
         (self.root / "duelo.py").write_text("open('n', 'a').write('x')\nraise SystemExit(1)\n", encoding="utf-8")
-        self.duel("um", pairs=1, done=("1A", "1B"))
+        self.duel("um", pairs=1, done=("1A", "1B"), concluido="2026-12-02T10:00:00-03:00")
         for _ in range(3):
             duels.overview(self.cfg)
         self.assertEqual((self.root / "n").read_text(), "x")
@@ -118,6 +118,42 @@ class DuelsTest(unittest.TestCase):
         self.only()
         self.assertEqual(files(), before)
         self.assertEqual((self.root.parent / "chamadas").read_text(), "x")
+
+    def test_the_screen_draws_before_the_score_and_keeps_it_on_disk(self):
+        cfg = dict(self.cfg, placar_duelos=str(self.root.parent / "guardado.json"))
+        self.duel("um", done=("1A", "1B", "2A", "2B"), concluido="2026-12-02T10:00:00-03:00")
+        first = duels.overview(cfg, wait=False)
+        self.assertEqual((first["calculando"], first["duelos"][0]["ganho"]), (1, None))
+        with duels._computing:  # o cálculo por trás terminou
+            pass
+        duels._scores.clear()  # outra abertura do Tasks: vale o que está no disco
+        second = duels.overview(cfg, wait=False)
+        self.assertEqual((second["calculando"], second["duelos"][0]["ganho"]),
+                         (0, dict(vencedor="Atual", contra="Novo", destaque="12% mais barato", tambem=None)))
+        self.assertEqual((self.root.parent / "chamadas").read_text(), "x")
+
+    def test_no_clear_difference_is_never_a_victory(self):
+        self.duel("um", done=("1A", "1B", "2A", "2B"), concluido="2026-12-02T10:00:00-03:00")
+        for counted, expected in (((2, 2), "Sem diferença clara"), ((1, 2), "Sem diferença clara")):
+            self.write("placar.json", score("inconclusivo", -0.15, [], (2, 2), counted))
+            duels._scores.clear()
+            gain = self.only()["ganho"]
+            self.assertEqual((gain["vencedor"], gain["destaque"]), (None, expected))
+        self.write("placar.json", score("inconclusivo", 0.0, []))
+        duels._scores.clear()
+        self.assertEqual(self.only()["ganho"]["destaque"], "Empate")
+        self.write("placar.json", score("venceu", -0.34, []))
+        duels._scores.clear()
+        self.assertEqual(self.only()["ganho"], dict(vencedor="Novo", contra="Atual", destaque="34% mais barato", tambem=None))
+
+    def test_winning_by_approving_more_never_shows_the_extra_cost_as_the_gain(self):
+        def card(verdict, cost, approved):
+            sides = dict(A=dict(aprovadas=approved[0], julgadas=8), B=dict(aprovadas=approved[1], julgadas=8))
+            return duels._gain(dict(veredito=verdict, base="A", des="B", lados=sides, medidas=dict(equivalente_usd=dict(dif=cost))),
+                               dict(A="Puro", B="Novo"))
+        gain = card("perdeu", -0.2, (8, 3))  # o Puro venceu o Novo custando 25% mais
+        self.assertEqual((gain["vencedor"], gain["destaque"], gain["tambem"]), ("Puro", "Aprovou mais (8 de 8 contra 3 de 8)", "e 25% mais caro"))
+        self.assertEqual(card("perdeu", -1, (8, 3))["destaque"], "Aprovou mais (8 de 8 contra 3 de 8)")  # o outro lado custou zero
 
     def test_missing_folder_and_unreadable_duel_do_not_break_the_screen(self):
         self.assertEqual(duels.overview(dict(duelos=str(self.root / "nada"))), dict(disponivel=False, duelos=[]))
