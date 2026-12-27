@@ -37,10 +37,25 @@ NO_BASE = {"bootstrap", "inventory", "init-plan", "init-apply", "eval-compare",
            "migration-start", "migration-block", "migration-checkpoint", "migration-report"}
 
 
+def _config(path=None):
+    """Configuração que os hooks leem; vazia quando o arquivo não existe, erro com o caminho quando não serve."""
+    path = Path(path).expanduser() if path else _config_path()
+    try:
+        if not path.exists():
+            return {}
+        cfg = read_json(path)
+    except (OSError, ValueError):
+        raise ValueError("Configuração ilegível em %s: precisa ser um arquivo JSON em UTF-8" % path) from None
+    if not isinstance(cfg, dict):
+        raise ValueError("Configuração inválida em %s: precisa ser um objeto JSON" % path)
+    if not isinstance(cfg.get("memory_root"), (str, type(None))):
+        raise ValueError("Configuração inválida em %s: `memory_root` precisa ser o texto do caminho da base" % path)
+    return cfg
+
+
 def _configured_root():
-    """`memory_root` da configuração que os hooks leem; None quando não há."""
-    config = _config_path()
-    return (read_json(config) if config.exists() else {}).get("memory_root") or None
+    """`memory_root` da configuração; None quando não há."""
+    return (_config().get("memory_root") or "").strip() or None
 
 
 def _arguments(argv):
@@ -57,13 +72,20 @@ def _scopes(values):
 
 def _resolve_root(args):
     """Preenche a base das consultas e recusa pasta que não é base antes que a leitura a crie."""
-    usage = 'use yabook_memory.py --root <memory_root> %s ..., com a pasta em `memory_root` de %s' % (args.command, _config_path())
-    if not args.root:
-        if args.command not in BASE_READS or getattr(args, "save_before", False):
+    # Com --model, a busca guarda os vetores na base: conta como gravação.
+    model = " --model" if args.command in ("search", "retrieve") and args.model else ""
+    usage = "use yabook_memory.py --root <memory_root> %s ...%s, com a pasta em `memory_root` de %s" % (
+        args.command, model, _config_path())
+    if args.root is not None and not args.root.strip():
+        raise ValueError("--root está vazio: " + usage)
+    if args.root is None:
+        if args.command not in BASE_READS or model or getattr(args, "save_before", False):
             raise ValueError("Este comando exige a pasta da base: " + usage)
         args.root = _configured_root()
-        if not args.root:
+        if args.root is None:
             raise ValueError("Sem base de memória configurada: " + usage)
+    if args.command not in NO_BASE:
+        _config(getattr(args, "config", None))
     _check_destination(args)
     if args.command not in NO_BASE and not (Path(args.root).expanduser() / "memory.json").is_file():
         raise ValueError("A pasta %s não é uma base de memória: %s" % (args.root, usage))
@@ -109,9 +131,8 @@ def _authority(vault, weight=None):
     """Peso do multiplicador de autoridade (#599): argumento, senão `memory_authority` da configuração; 0 é neutro.
     O fator de uso vem da importância de cada registro (#600)."""
     from memory_runtime import importance
-    config = _stats_path().parent / "config.json"
     if weight is None:
-        weight = (read_json(config) if config.exists() else {}).get("memory_authority", 0.0)
+        weight = _config(_stats_path().parent / "config.json").get("memory_authority", 0.0)
     return dict(authority=float(weight or 0), usage=importance.values(vault, _stats_path()) if weight else None)
 
 
@@ -460,8 +481,7 @@ if __name__ == "__main__":
         if is_read_only(exc):
             option = argparse.ArgumentParser(add_help=False)
             option.add_argument("--root")
-            root = option.parse_known_args()[0].root or _configured_root()
-            if root:
-                report["sandbox"] = hint(root)
+            root = option.parse_known_args()[0].root
+            report["sandbox"] = hint(_configured_root() if root is None else root)
         print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
         sys.exit(1)

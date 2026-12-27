@@ -89,7 +89,7 @@ Configurações antigas sem `learning` continuam manuais. `do memory policy auto
 ou `do memory policy manual` autoriza `learning-policy --mode <modo>` uma vez.
 A política é configuração local, separada do modo operacional `auto`.
 
-`memory gravacao` mostra a gravação automática de conversas paradas (`gravacao ver`), desligada por padrão.
+`memory gravacao` mostra a gravação automática de conversas paradas (`gravacao ver`, com `--root`), desligada por padrão.
 `do memory gravacao ligar|desligar|apagar <id>` executa `gravacao <ação>`; ao ligar, `--agente claude|codex`,
 `--modelo`, `--limite <tokens por dia>` e `--dias <n>`; ao apagar, `--motivo`. Só a pessoa liga.
 

@@ -98,6 +98,33 @@ class MemoryCliRootTest(unittest.TestCase):
         write_json(self.config, {"memory_root": str(self.home / "sumiu")})
         self.assertIn("não é uma base", self.refused("--root", self.home / "sumiu", "recover"))
 
+    def test_empty_root_is_refused(self):
+        for args in (["--root", "", "retrieve", "fila"], ["--root=", "show", "R"], ["--root", " ", "list"],
+                     ["--root=", "publish"]):
+            with self.subTest(args=args):
+                self.assertIn("--root está vazio", self.refused(*args))
+
+    def test_broken_config_is_one_line_with_the_file(self):
+        batch = self.home / "lote.json"
+        write_json(batch, {})
+        for text in ("[]", "null", "{quebrado", '{"memory_root": 7}', '{"memory_root": ["a"]}'):
+            with self.subTest(config=text):
+                self.config.write_text(text, encoding="utf-8")
+                self.assertIn(str(self.config), self.refused("retrieve", "fila"))
+        for args in (["publish"], ["learn", "--input", batch, "--actor", "a"], ["retrieve", "fila"]):
+            with self.subTest(args=args):
+                self.config.write_text("[]", encoding="utf-8")
+                self.assertIn(str(self.config), self.refused("--root", self.memory, *args))
+        self.config.unlink()
+        self.config.mkdir()
+        self.assertIn(str(self.config), self.refused("retrieve", "fila"))
+
+    def test_model_writes_vectors_and_needs_the_root(self):
+        for command in ("search", "retrieve"):
+            with self.subTest(command=command):
+                message = self.refused(command, "fila", "--model", "exemplo")
+                self.assertIn("--root <memory_root> %s ... --model" % command, message)
+
 
 if __name__ == "__main__":
     unittest.main()

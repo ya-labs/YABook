@@ -1315,10 +1315,10 @@ O hook registra, só nesta máquina, os ids e os tokens estimados de cada injeç
 e, no fim da resposta, quais registros aparecem nela (heurística por id e termos
 do título, que pode errar).
 
-- `yabook_memory.py --root <base> usage --dias 7`: taxa de uso, tokens injetados
+- `yabook_memory.py usage --dias 7`: taxa de uso, tokens injetados
   e tokens por registro útil; `aprendizado` conta propostas aplicadas por agente,
   gatilho, modo (automático ou pedido) e máquina, descartadas e pendentes.
-- `yabook_memory.py --root <base> eval --cases casos.json --k 3`: precisão@k,
+- `yabook_memory.py eval --cases casos.json --k 3`: precisão@k,
   recall@k, acerto no 1º lugar e em k, posição média do primeiro acerto (MRR),
   latência p50/p95 e tokens médios entregues, no geral e por tipo de registro e
   escopo. Cada caso é `{"prompt": "...", "esperados": ["id"], "proibidos": ["id"],
