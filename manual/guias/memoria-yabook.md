@@ -1076,7 +1076,7 @@ o estado operacional aplicável.
 | --- | --- |
 | `SessionStart` | Entrega método, política e contexto; início novo limpa o estado da sessão e compactação limpa o registro de conteúdo entregue |
 | `UserPromptSubmit` | Expande `go` e busca conteúdo relacionado ainda não entregue naquele nível/revisão; sem pista, `go` ou aviso, não injeta nada. Aviso automático (tarefa em segundo plano, subagente, outra sessão) não gera busca |
-| `PreToolUse` | Só registra (diff, métricas, tarefa); não injeta texto nem nega a ferramenta |
+| `PreToolUse` | Só registra (diff, métricas, tarefa) e nunca nega a ferramenta; avisa uma vez por rodada se o comando ficou sem cópia dos arquivos |
 | `PostToolUse` | Registra horas e vínculos; só informa o vínculo da tarefa ou da issue e o `learn` que falhou, ficou pendente ou achou registro parecido |
 | `Stop` | Registra a Próxima etapa, a rodada e o uso da memória; não pede continuação |
 

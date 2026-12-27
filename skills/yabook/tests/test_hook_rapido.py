@@ -131,9 +131,10 @@ class HookRapidoTest(unittest.TestCase):
             calls.append(args)
             return original(cwd, *args, **options)
         with patch.object(diff, "_git", spy):
-            diff.before_shell({}, self.repo / "", "gera", state)
+            mark = self.home / "marca-1.json"
+            diff.before_shell({}, self.repo / "", "gera", state, mark)
             (self.repo / "a.txt").write_text("dois\n", encoding="utf-8")
-            self.assertEqual(diff.after_shell({}, str(self.repo), event, state), 1)
+            self.assertEqual(diff.after_shell({}, event, mark), 1)
         self.assertEqual(sum("rev-parse" in args for args in calls), 0)
 
     def test_snapshot_paths_are_the_ones_git_gives(self):
