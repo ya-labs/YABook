@@ -30,7 +30,7 @@ PARTS = {
            *("tasks_runtime/%s.py" % name for name in (
                "__init__", "accounts", "agents", "batch", "calibration", "capture", "choice", "commands", "conversations",
                "dependencies", "description", "epic_context", "estimate", "events", "flow", "fmt", "general_docs",
-               "gitea", "indicators", "init", "materials", "merge_check", "metrics", "model_usage", "precommit_hook",
+               "gitea", "indicators", "init", "materials", "merge_check", "metrics", "model_usage", "pc_situation", "precommit_hook",
                "remote", "rounds", "sheet", "store", "subjects", "substeps", "sync_data", "sync_worker", "tokens",
                "tree", "work_queue", "working"))),
     "fluxo-git": ("diff_runtime/", "yabook_diff.py", "yabook_entregar.py", "yabook_worktree.py",
@@ -38,8 +38,8 @@ PARTS = {
     "agentes": tuple("tasks_runtime/%s.py" % name for name in ("delivery", "front_queue", "front_runner", "fronts")),
     "tasks": ("friction.py", "yabook_metricas.py", "yabook_observador.py", "yabook_plan_retro.py", "tasks_runtime/site/",
               *("tasks_runtime/%s.py" % name for name in (
-                  "editing", "loose_hours", "notes", "observer", "observer_read", "panel", "plan", "reminders", "reviews",
-                  "routines", "saved_filters", "server"))),
+                  "authors", "decision_alert", "decisions", "duels", "editing", "loose_hours", "notes", "observer", "observer_read", "panel", "plan", "reminders", "reviews",
+                  "routines", "saved_filters", "server", "unpublished"))),
     "memoria": ("memory_runtime/", "yabook_memory.py", "tasks_runtime/memory_clue.py", "tasks_runtime/memory_links.py"),
     "docs": ("yabook_docs.py", *("tasks_runtime/%s.py" % name for name in ("card_docs", "doc_links", "doc_transfer", "front_plan"))),
 }

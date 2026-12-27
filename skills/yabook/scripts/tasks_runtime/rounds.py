@@ -76,8 +76,14 @@ def _records(path, tail=TAIL_BYTES):
     return found
 
 
-def record(store, machine, task_id, agent, conversation, transcript, message, when, *, epic=None, commands=None,
-           agent_id=None, model=None, models=None, usage=None):
+def record(store, machine, task_id, agent, conversation, transcript, message, when, **details):
+    made = entry(machine, agent, conversation, transcript, message, when, **details)
+    return append(store, machine, task_id, made) if made else None
+
+
+def entry(machine, agent, conversation, transcript, message, when, *, epic=None, commands=None,
+          agent_id=None, model=None, models=None, usage=None):
+    """A linha da rodada, sem gravar; None quando a resposta não tem resultado nem próxima etapa."""
     result, step = summarize(message)
     if not (result or step):
         return None
@@ -96,6 +102,14 @@ def record(store, machine, task_id, agent, conversation, transcript, message, wh
         entry["tokens"] = {field: usage[field] for field in USAGE if field in usage} or None
     if commands:
         entry["comandos"] = list(dict.fromkeys(commands))[-40:]  # hashes curtos, para medir retrabalho após troca
+    return entry
+
+
+def has(store, task_id, machine, ident):
+    return any(item.get("id") == ident for item in _records(_folder(store, task_id) / ((machine or "local") + ".jsonl")))
+
+
+def append(store, machine, task_id, entry):
     folder = _folder(store, task_id)
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / ((machine or "local") + ".jsonl"), "a", encoding="utf-8", newline="\n") as handle:
@@ -420,7 +434,7 @@ def chats(store, now=None, hours=12, *, machine=None):
         else:
             working.add(key)
             entry["turno_desde"] = turn["desde"]
-    from chat_title import chat_titles
+    from chat_title import chat_titles, plain_title
     from . import tree
     from .commands import CLOSED, DEFAULT_RECIPIENT
     index = tree.index_of(store.list())
@@ -489,7 +503,7 @@ def chats(store, now=None, hours=12, *, machine=None):
         state = ("trabalhando" if key in working else "aguardando" if limited
                  else "precisa de voce" if DEFAULT_RECIPIENT in pending else "aguardando" if waiting else "terminou")
         titles = chat_titles(entry.get("transcricao")) if key[0] == "claude" else {}
-        title = titles.get("custom") or titles.get("ai") or (codex_titles.get(key[1]) if key[0] == "codex" else None)
+        title = plain_title(titles.get("custom") or titles.get("ai")) or (codex_titles.get(key[1]) if key[0] == "codex" else None)
         owner = owners.get(key, {})
         number = owner.get("numero") or entry.get("agente_id")
         label = reference(owner) if owner and counts[number] > 1 else None

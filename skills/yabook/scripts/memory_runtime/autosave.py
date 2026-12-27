@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .core import Vault, digest, project_scope, read_json, write_json
 from .file_lock import file_lock
-from .gitstore import apply_and_publish, clean, git, pending_automatic, settle
+from .gitstore import apply_and_publish, clean, git, pending_automatic, settle, waiting_push
 from .learning import learn, policy
 from .secrets_filter import HIDDEN, Filter
 
@@ -333,11 +333,13 @@ def _record(lesson, chunk, scope, key, secrets):
 def _pending(vault):
     """Motivo por que a base não aceita gravação agora, ou None. Envio que ficou preso é tentado de novo."""
     try:
-        if (vault.local / "publication.json").exists() and not pending_automatic(vault):
+        if (vault.local / "publication.json").exists() and not pending_automatic(vault) and not waiting_push(vault):
             settle(vault)
         accumulated = pending_automatic(vault)
-        if (vault.local / "transaction.json").exists() or (vault.local / "publication.json").exists() and not accumulated:
-            return "há uma gravação ou um envio da memória por concluir"
+        if (vault.local / "transaction.json").exists():
+            return "uma gravação da memória parou no meio; rode `recover`"
+        if (vault.local / "publication.json").exists() and not accumulated and not waiting_push(vault):
+            return "há um envio da memória por concluir; rode `publish`"
         clean(vault, accumulated["paths"] if accumulated else ())
     except (OSError, ValueError) as error:
         return "a memória não aceita gravação agora: " + _brief(error)
@@ -347,7 +349,7 @@ def _pending(vault):
 def _publish(vault):
     """Um envio só, no fim: sem rede, as lições da passada já estão gravadas e o hook envia depois."""
     try:
-        if pending_automatic(vault):
+        if (vault.local / "publication.json").exists():
             settle(vault)
     except (OSError, ValueError):
         pass
@@ -535,14 +537,18 @@ def schedule(cfg, config_path, current=None):
     return True
 
 
-def take_notice(cfg):
-    """Uma linha com o que foi gravado ou o motivo da parada, mostrada uma vez."""
-    if not cfg.get("memory_root") or not settings(cfg)["ligada"]:
-        return None
-    vault = Vault(cfg["memory_root"])
-    if not _state(vault)["aviso"]:
-        return None
-    notice = _update(vault, lambda state: (state["aviso"], state.update(aviso=None))[0]) or {}
+def discard_notice(cfg, shown):
+    """O aviso foi entregue; um mais novo, gravado nesse meio-tempo, fica."""
+    _update(Vault(cfg["memory_root"]), lambda state: state["aviso"] == shown and state.update(aviso=None))
+
+
+def read_notice(cfg):
+    """(linha com o que foi gravado ou o motivo da parada, aviso a descartar depois da entrega)."""
+    notice = _state(Vault(cfg["memory_root"]))["aviso"] if cfg.get("memory_root") and settings(cfg)["ligada"] else None
+    return _notice_line(notice or {}), notice
+
+
+def _notice_line(notice):
     parts = []
     if notice.get("novas"):
         parts.append("%d %s de conversas anteriores" % (notice["novas"], "lição nova" if notice["novas"] == 1 else "lições novas"))
@@ -631,7 +637,9 @@ def erase(vault, identifier, reason=None):
         entry = snapshot["records"].get(identifier)
         if not entry or not _automatic(entry):
             raise ValueError("Registro automático não encontrado: " + identifier)
-        if waiting := _pending(vault):  # antes de preparar: a recusa depois deixaria uma proposta sem dono
+        with vault.writing():
+            waiting = _pending(vault)
+        if waiting:  # antes de preparar: a recusa depois deixaria uma proposta sem dono
             raise ValueError("Não apaguei: " + waiting + ". Tente de novo quando a rede voltar.")
         proposal = vault.prepare(
             [dict(collection="records", id=identifier, delete=True), *_without(snapshot, identifier)],

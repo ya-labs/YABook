@@ -10,13 +10,14 @@ import os
 import re
 import subprocess
 import time
+import uuid
 import unicodedata
 from pathlib import Path
 
 from repo_identity import identity
 
 from . import dependencies, epic_context, events, remote, subjects, tree
-from .description import MODEL_COMMANDS, description_issues
+from .description import SHORT_TEXT, description_issues, description_template
 from .materials import SAO_PAULO
 from .precommit_hook import find_terms
 from .store import Conflict, ORDER, TIPOS, atomic_write, now
@@ -32,22 +33,27 @@ DEFAULT_RECIPIENT = "Você"
 
 def validate_task_details(fields, *, required=False, location=""):
     prefix = location + "." if location else ""
-    errors = []
+    errors, template = [], None
     if required or "descricao" in fields:
         description = fields.get("descricao")
         if not isinstance(description, str) or not description.strip():
             errors.append(prefix + "descricao: informe o objetivo e o escopo da tarefa"
-                          + (" no contrato Markdown. " + MODEL_COMMANDS if required else ""))
+                          + (" no contrato Markdown" if required else ""))
+            template = description_template("") if required else None
         elif required and (missing := description_issues(description)):
-            errors.append(prefix + "descricao: fora do contrato. " + ". ".join(missing) + ". " + MODEL_COMMANDS)
+            errors.append(prefix + "descricao: fora do contrato. " + ". ".join(missing))
+            template = description_template(description)
     if required or "size" in fields:
         size = fields.get("size")
         if type(size) is not int or not 1 <= size <= 5:
             errors.append(prefix + "size: informe um inteiro de 1 a 5")
     if "prioridade" in fields and (type(fields["prioridade"]) is not int or not 1 <= fields["prioridade"] <= 5):
         errors.append(prefix + "prioridade: informe um inteiro de 1 (mais urgente) a 5")
-    if errors:
-        raise ValueError(". ".join(errors))
+    if errors:  # uma recusa só, com tudo o que falta e o modelo para completar e repetir
+        head = ("Acrescente ao seu texto só o que segue (troque cada comentário); o resto está certo e deve ser mantido"
+                if len(str(fields.get("descricao") or "")) > SHORT_TEXT else "Modelo para completar (troque cada comentário pelo texto)")
+        tail = f"\n\n{head}:\n\n{template}" if template else ""
+        raise ValueError(". ".join(errors) + tail)
 
 
 def pick_fields(shown, names):
@@ -172,7 +178,7 @@ class Tasks:
     def brief(self, task, index=None):
         data = task["data"]
         keys = ("id", "numero", "tipo", "nivel", "titulo", "descricao", "coluna", "pai", "assunto", "assuntos_secundarios", "tipo_trabalho", "projeto", "demanda", "issue", "prioridade", "size", "rodada", "prazo", "proximo_passo", "ficha",
-                "aguardando", "aguardando_desde", "dependencias", "motivo_conclusao", "repassada_para")
+                "aguardando", "aguardando_desde", "aguardando_em", "dependencias", "motivo_conclusao", "repassada_para")
         result = {k: data[k] for k in keys if k in data}
         result["maquina"] = data.get("maquina", "trabalho")
         if data.get("tipo") == "pergunta":
@@ -460,6 +466,30 @@ class Tasks:
         )]
 
     # Escrita ----------------------------------------------------------------
+    def _asker(self, data, before=None):
+        """Guarda quem fez a pergunta do card quando o agente cria uma ou muda a espera dele."""
+        before = before or {}
+        step = data.get("proximo_passo")
+        if not (data.get("tipo") == "pergunta" and not before
+                or data.get("aguardando") and data.get("aguardando") != before.get("aguardando")
+                or step != before.get("proximo_passo") and (data.get("aguardando") or "?" in str(step or ""))):
+            return
+        if self.origem != "agente":
+            if data.get("aguardando") and not before.get("aguardando"):
+                data.pop("perguntado_por", None)  # espera nova, escrita pela pessoa; só reescrever o texto mantém o chat
+            return
+        from . import agents
+        try:
+            origin = agents.caller(self.store)
+            found = agents.find_chat(self.store, origin.get("provedor"), origin.get("conversa")) if origin else None
+        except (OSError, ValueError):
+            origin = found = None
+        if not origin or not origin.get("conversa"):
+            data.pop("perguntado_por", None)  # a pergunta é nova: quem fez a anterior não responde por ela
+            return
+        who = dict(provedor=origin["provedor"], conversa=origin["conversa"])
+        data["perguntado_por"] = dict(who, agente=agents.reference(found)) if found else who
+
     def add(self, tipo, titulo, coluna=None, prazo=None, body="", **fields):
         if tipo not in TIPOS:
             raise ValueError("Tipo inválido: %r" % (tipo,))
@@ -475,6 +505,7 @@ class Tasks:
         data.setdefault("maquina", events._machine(self.cfg.get("machine")))
         if prazo:
             data["prazo"] = parse_date(prazo)
+        self._asker(data)
         with self.store.lock():
             if data.get("dependencias"):
                 dependencies.validate(tree.index_of(self.store.list()), data)
@@ -572,6 +603,7 @@ class Tasks:
                 body = _append_log(body, append)
             if round_note:
                 body = _append_log(body, round_note)
+            self._asker(data, task["data"])
             before = task["data"].get("coluna")
             if chosen:
                 revision, choice = self.save_start(before, data, body, task["revision"])
@@ -672,6 +704,12 @@ class Tasks:
             self._event("arquivar", tarefa=result["id"], motivo=reason)
         return result
 
+    def _session(self):
+        """Conversa que pediu o start, para o hook não ligar a marca a outra (#978)."""
+        from . import agents
+        found = agents.caller(self.store).get("sessao")
+        return dict(sessao=found) if found else {}
+
     def start(self, identifier, state_path, *, factors=None, reason=None):
         from .calibration import start_fields, start_notice
         fields = start_fields(factors, reason)
@@ -684,7 +722,7 @@ class Tasks:
                 raise ValueError("Épico fechado não pode receber trabalho geral")
             if fields:
                 raise ValueError("Registre fatores de estimativa na história ou tarefa de entrega")
-            atomic_write(state_path, json.dumps(dict(epico=identifier, desde=now()), ensure_ascii=False) + "\n")
+            atomic_write(state_path, json.dumps(dict(epico=identifier, desde=now(), **self._session()), ensure_ascii=False) + "\n")
             result = dict(id=identifier, epico=identifier, movida_para=None)
             self._reminders(result, identifier)
             return result
@@ -696,7 +734,7 @@ class Tasks:
             raise ValueError("Registre os fatores antes de iniciar a tarefa")
         elif role in CLOSED:
             raise ValueError("Tarefa fechada não pode ser ativa; reabra movendo de coluna")
-        atomic_write(state_path, json.dumps(dict(id=identifier, desde=now()), ensure_ascii=False) + "\n")
+        atomic_write(state_path, json.dumps(dict(id=identifier, desde=now(), **self._session()), ensure_ascii=False) + "\n")
         self._event("iniciar", tarefa=identifier)
         result = dict(id=identifier, movida_para=moved)
         if notice := start_notice(self.store.get(identifier)["data"]):
@@ -948,10 +986,62 @@ def _fix_numbers(store, git, confidential=None):
     return changed
 
 
+def _fix_plan_numbers(store, git):
+    """Como os `@n`: dois PCs que criaram plano sem se ver repetem o número; corrige antes de publicar."""
+    try:
+        from . import fronts
+    except ImportError:  # plugins separados: sem a parte de agentes não há planos
+        return []
+    changed = fronts.renumber_plans(store)
+    if changed:
+        git("add", "--", *["frentes/planos/%s.json" % item["id"] for item in changed])
+        git("commit", "-q", "-m", "chore: renumera planos com número repetido")
+    return changed
+
+
+STOPPED = ("Há uma integração Git em andamento no Tasks, e nada foi desfeito. Primeiro, guarde uma cópia da pasta do Tasks em outro lugar. "
+           "Depois, termine com `git rebase --continue`; `git rebase --abort` também encerra, mas apaga o que foi gravado depois da parada. "
+           "Se for uma junção, os comandos são os de `git merge`")
+
+
+def _git_paths(root, git, *names):
+    found = git("rev-parse", *(part for name in names for part in ("--git-path", name))).stdout.splitlines()
+    return [Path(root) / path for path in found]
+
+
+def _check_idle(root, git):
+    if any(path.exists() for path in _git_paths(root, git, "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD",
+                                                "REVERT_HEAD")):
+        raise SyncConflict(STOPPED)
+
+
+def _own_rebase(root, git, mark):
+    """Se o rebase em andamento é o desta chamada: a marca está na lista de passos que o Git guarda."""
+    return any(path.is_file() and mark in path.read_text(encoding="utf-8", errors="replace")
+               for path in _git_paths(root, git, "rebase-merge/done", "rebase-merge/git-rebase-todo"))
+
+
+def _undo_rebase(root, git, mark, merged):
+    """Desfaz o rebase desta chamada; com edição ou commit de outra pessoa no meio, nada é desfeito: o `--abort` apagaria.
+
+    `merged` é a árvore que `merge_conflicts` montou. Sem ela, os arquivos têm de estar como o Git os deixou."""
+    if not _own_rebase(root, git, mark):
+        return
+    onto, before = (path.read_text(encoding="utf-8").strip() for path in _git_paths(root, git, "rebase-merge/onto", "rebase-merge/orig-head"))
+    commits = lambda tip: set(git("log", "--format=%at %ae %s", onto + ".." + tip).stdout.splitlines())
+    conflicts = git("diff", "--name-only", "--diff-filter=U").stdout.strip()
+    trees = [merged, "AUTO_MERGE" if conflicts else "HEAD"]
+    untouched = any(not found.returncode and not found.stdout.strip()
+                    for found in (git("diff", "--name-only", tree, "--", check=False) for tree in trees if tree))
+    if not untouched or commits("HEAD") - commits(before) or git("rebase", "--abort", check=False).returncode:
+        raise SyncConflict(STOPPED)
+
+
 def _sync(store, root, message, *, repository=None, confidential=None):
     from . import precommit_hook, sync_data
     from .store import ensure_attributes
     git = lambda *a, check=True: remote.git(root, *a, check=check)
+    _check_idle(root, git)  # antes da branch: no meio de um rebase não há branch, e o aviso seria outro
     if repository:
         expected = remote.url(repository)
         fetch_url = git("remote", "get-url", "origin", check=False).stdout.strip()
@@ -965,10 +1055,6 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         if (git("ls-files", "--", "local/").stdout.strip() or
                 git("check-ignore", "-q", "local/", check=False).returncode):
             raise SyncConflict("A pasta local do Tasks precisa estar excluída do Git")
-    for operation in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
-        location = Path(git("rev-parse", "--git-path", operation).stdout.strip())
-        if (Path(root) / location).exists():
-            raise SyncConflict("Há uma integração Git em andamento no Tasks")
     ensure_attributes(root)
     terms = precommit_hook.load_terms(git("config", "--get", "yabook.terms", check=False).stdout.strip())
     held = sync_data.protect_rounds(root, git, confidential, terms)
@@ -988,17 +1074,25 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         return dict(commit=committed, pulled=False, pushed=True)
     if repository:
         git("fetch", "-q", "origin")
-        pulled = git("rebase", "-q", "origin/main", check=False)
-    else:
-        pulled = git("pull", "--rebase", "-q", check=False)
-    held = []
-    while pulled.returncode:
-        merged, held = sync_data.merge_conflicts(root, git)
-        if not merged or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
-            break
-        pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
+        _check_idle(root, git)  # outra pessoa pode ter começado um rebase enquanto a rede respondia
+    held, merged, mark = [], "", "yabook-" + uuid.uuid4().hex
+    marked = ("-c", "rebase.backend=merge", "-c", "rebase.instructionFormat=%s " + mark)
+    try:
+        pulled = (git(*marked, "rebase", "-q", "origin/main", check=False) if repository
+                  else git(*marked, "pull", "--rebase", "-q", check=False))
+        while pulled.returncode and _own_rebase(root, git, mark):
+            joined, held = sync_data.merge_conflicts(root, git)
+            if joined:
+                merged = git("write-tree").stdout.strip()
+            if not joined or (terms and precommit_hook.staged_hits(terms, lambda *args: git(*args).stdout)):
+                break
+            pulled = git("-c", "core.editor=true", "rebase", "--continue", check=False)
+    except ValueError:  # prazo esgotado no meio: um rebase pela metade pararia todas as próximas sincronizações
+        _undo_rebase(root, git, mark, merged)
+        raise
     if pulled.returncode:
-        git("rebase", "--abort", check=False)
+        _undo_rebase(root, git, mark, merged)
+        _check_idle(root, git)
         if not held and git("status", "--porcelain").stdout.strip():
             # Um hook gravou sem a trava durante a rede: não há conflito, e a próxima tentativa inclui a gravação.
             raise ValueError("Os dados mudaram durante a sincronização; tente de novo")
@@ -1007,11 +1101,13 @@ def _sync(store, root, message, *, repository=None, confidential=None):
         raise SyncConflict("Conflito ao integrar o remoto em %s. Alterações locais preservadas." % ", ".join(held),
                            "conflito", held)
     renumbered = _fix_numbers(store, git, confidential)
+    plans = _fix_plan_numbers(store, git)
     ahead = git("rev-list", "--count", "@{upstream}..HEAD").stdout.strip()
     if ahead != "0":
         target = ("origin", "HEAD:refs/heads/main") if repository else ()
         git("push", "-q", *target)
     result = dict(commit=committed, pulled=True, pushed=ahead != "0")
+    result = dict(result, planos_renumerados=plans) if plans else result
     return dict(result, renumeradas=renumbered) if renumbered else result
 
 

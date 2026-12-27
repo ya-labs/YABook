@@ -652,6 +652,11 @@ button.selo { cursor: pointer; text-align: left; }
 .relacao.duas-acoes { flex-wrap: wrap; }
 .relacao.duas-acoes > :first-child { flex-basis: 100%; }
 .relacao .link { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Pergunta aberta: duas linhas do texto e, abaixo, de quem é a resposta; o resto aparece ao passar o mouse ou abrir. */
+.relacao-pergunta { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.relacao-pergunta > .icone { flex: none; margin-top: 2px; }
+.relacao-pergunta > div { flex: 1; display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.relacao-pergunta .link { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.45; overflow-wrap: anywhere; }
 .comentario { overflow: hidden; }
 .comentario > header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 15px; color: var(--texto-2); font-size: 11px; }
 .comentario > header > .vazio { overflow-wrap: anywhere; }
@@ -1234,7 +1239,9 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
 
 /* Cabeçalho e rodapé da navegação: ações alinhadas em cada tamanho. */
 .controle-rotulo { display: none; }
-.navegacao-conexao { display: flex; align-items: center; gap: 7px; }
+.navegacao-conexao { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+#pcs-texto { flex-basis: 100%; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+#pcs-texto.alerta { color: rgb(var(--c-orange)); }
 .navegacao-conexao .ponto, .navegacao-conexao .conexao-texto { margin-left: 0; }
 @media (min-width: 761px) {
   :root[data-nav="expandida"] .navegacao-topo { flex-direction: row; align-items: center; gap: 12px; }
@@ -1290,7 +1297,7 @@ button.numero:hover { border-color: transparent; background: var(--bg-hover); }
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
   overflow: visible;
 }
-.card-selos > :is(.card-prioridade, .size-numero, .card-documentos, .card-anexos, .card-links, .card-pai, .card-demanda, .card-projeto, .card-assunto, .card-trabalho, .card-dependencia, .card-espera, .card-idade, .card-rodada) {
+.card-selos > :is(.card-prioridade, .size-numero, .card-documentos, .card-anexos, .card-links, .card-pai, .card-plano, .card-demanda, .card-projeto, .card-assunto, .card-trabalho, .card-dependencia, .card-espera, .card-idade, .card-rodada) {
   display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; min-width: 0;
   min-height: 24px; padding: 2px 6px; border: 0; border-radius: 4px; color: var(--texto);
   background: color-mix(in srgb, var(--cor-selo) 9%, transparent);
@@ -1378,7 +1385,7 @@ h1, h2, h3, h4, th, strong, b, .card-titulo, .coluna > header .nome, .painel-top
 .prazos-visao.so-agenda { display: block; max-width: 760px; }
 .prazo-item.mesma-data .prazo-data { visibility: hidden; }
 /* Perguntas: largura de leitura e no máximo duas colunas. */
-.perguntas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: var(--esp-3); max-width: 1080px; }
+.perguntas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--esp-3); max-width: 1080px; }
 .indicador-respondida { margin-left: auto; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: rgb(var(--c-green)); background: color-mix(in srgb, rgb(var(--c-green)) 14%, var(--bg)); }
 .pergunta-card.respondida { background: var(--bg); }
 .pergunta-resposta > summary { display: flex; gap: 6px; align-items: baseline; cursor: pointer; color: var(--texto-2); }
@@ -1926,7 +1933,6 @@ button.metrica-nome { text-align: left; }
 .card-selos > .card-agente.clicavel:hover, .card-selos > .card-agente.clicavel:focus-visible { outline: 1px solid var(--cor-agente, var(--borda)); }
 .ficha-agente .caixa { margin-bottom: 12px; }
 .ficha-agente .caixa > p, .ficha-agente .caixa > ul { margin: 8px 16px; }
-.agente-achado { padding: 8px 0; border-top: 1px solid var(--borda-suave); }
 .agentes-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .uso-contas { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .uso-conta { padding: 10px 16px; }
@@ -1936,9 +1942,6 @@ button.metrica-nome { text-align: left; }
 .agente-item { padding: 10px 16px; }
 .agente-item p { margin: 4px 0 0; }
 .agente-item-topo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.agente-achado p { margin: 0 0 4px; overflow-wrap: anywhere; }
-.agente-triagem { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.agente-triagem input[type="text"] { min-width: 0; flex: 1 1 120px; }
 .ficha-agente .aviso { color: var(--texto); background: color-mix(in srgb, var(--amarelo, #d9a400) 14%, transparent); padding: 6px 8px; border-radius: 6px; }
 .conversas-agente .conversa-agente { padding: 10px 16px; }
 .conversas-agente > header + .conversa-agente, .conversa-agente + .conversa-agente { border-top: 1px solid var(--borda); }
@@ -2156,9 +2159,15 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .plano button:focus-visible { outline: 2px solid var(--link); outline-offset: -3px; }
 .plano-filtrar { display: inline-flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 13px; font-size: 12.5px; }
 .plano.ativo .plano-filtrar { background: var(--acento-suave); }
-.plano-progresso { width: 64px; height: 6px; overflow: hidden; border-radius: 9px; background: color-mix(in oklab, var(--texto) 18%, transparent); }
-.plano-progresso i { display: block; height: 100%; background: rgb(var(--c-green)); }
+.plano-progresso { position: absolute; right: 13px; bottom: 2px; left: 13px; height: 2px; overflow: hidden; border-radius: 2px; background: color-mix(in oklab, var(--texto) 18%, transparent); }
+.plano-progresso i { display: block; height: 100%; background: var(--frente, var(--tema-texto-2)); }
 .plano-conta { color: var(--texto-2); font-variant-numeric: tabular-nums; }
+.planos .plano-nome { max-width: 260px; overflow: hidden; color: var(--texto); text-overflow: ellipsis; white-space: nowrap; }
+.plano-lista header .plano-nome { color: var(--texto); }
+.plano-lista > .vazio { margin: 0 4px; }
+.plano-filtrar > * { flex: none; white-space: nowrap; }
+/* No celular a tela tem altura fixa: os planos empilhados cobriam a lista aberta, então rolam de lado numa linha. */
+@media (max-width: 760px) { .planos { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; } .plano { flex: none; } .planos .plano-nome { max-width: 150px; } }
 .plano-espera { color: rgb(var(--c-yellow)); font-weight: 700; }
 .plano-limpar { color: var(--texto-2); font-size: 15px; }
 .plano .plano-expandir { display: grid; place-items: center; width: 36px; min-height: 32px; border-left: 1px solid var(--borda-suave); }
@@ -2184,7 +2193,6 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .plano-linha.feito .plano-posicao { color: rgb(var(--c-green)); }
 .plano-lista .plano-linha.espera { background: rgba(var(--c-yellow), .16); }
 .plano-linha.espera .plano-etapa { color: rgb(var(--c-yellow)); font-weight: 700; }
-.card-plano { padding: 0 7px; border-radius: 6px; background: var(--acento-suave); color: var(--texto); font-size: 11.5px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) {
   .plano-lista ol { grid-template-rows: none; grid-auto-flow: row; max-height: 34vh; overflow: auto; }
 }
@@ -2237,19 +2245,71 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .menu-organizar li > span:nth-child(2) { flex: 1 1 130px; }
 @media (min-width: 761px) { :root[data-nav="compacta"] .nav-mais i { display: none; } }
 @media (max-width: 760px) { .nav-mais, .nav-organizar { grid-column: 1 / -1; } }
-/* Aba Testes (#915): usa as linhas da fila. */
-.teste-linha + .teste-linha { border-top: 1px solid var(--borda-suave); }
-.teste-linha > .fila-linha { border-top: 0; }
-.teste-linha > :is(details, .teste-defeito) { margin: 0; padding: 0 16px 12px; font-size: 12px; }
-.teste-linha summary { width: fit-content; color: var(--texto-2); cursor: pointer; }
-.teste-falha { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0 16px 12px; padding: 10px 12px; border-left: 3px solid rgb(var(--c-red)); background: var(--bg-subtle); font-size: 12.5px; }
-.teste-falha dt { color: var(--texto-2); }
-.teste-falha dd { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.testes .teste-historico { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0; padding: 0; list-style: none; }
-.teste-historico [data-resultado="falhou"] { font-weight: 700; text-decoration: underline; }
+/* Cor da frente: só o número e uma linha. O papel se lê sem a cor: o coordenador tem a linha no topo do card e o nome em
+   texto normal; o desenvolvedor, texto cinza e nenhuma linha; o Orquestrador, neutro. No claro, o mesmo matiz mais escuro. */
+.frente-tag { --frente: var(--tema-texto-2); display: inline-flex; align-items: baseline; gap: 6px; align-self: flex-start; justify-self: start; max-width: 100%;
+  color: var(--texto); font-size: 13px; font-weight: 500; line-height: 1.5; }
+.frente-tag > b { flex: none; color: var(--frente); font-weight: 700; font-variant-numeric: tabular-nums; }
+.frente-tag > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frente-tag[data-forma="quadrado"] > b { text-decoration: underline dotted; text-underline-offset: 3px; }
+[data-cor="azul"] { --frente: light-dark(oklch(.50 .09 250), oklch(.76 .09 250)); }
+[data-cor="verde"] { --frente: light-dark(oklch(.50 .1 160), oklch(.78 .1 160)); }
+[data-cor="laranja"] { --frente: light-dark(oklch(.50 .09 345), oklch(.76 .09 345)); }
+[data-cor="roxo"] { --frente: light-dark(oklch(.48 .1 305), oklch(.74 .1 305)); }
+[data-cor="marrom"] { --frente: light-dark(oklch(.45 .07 325), oklch(.66 .07 325)); }
+[data-cor="amarelo"] { --frente: light-dark(oklch(.50 .07 215), oklch(.82 .07 215)); }
+[data-cor="vermelho"] { --frente: light-dark(oklch(.48 .13 20), oklch(.68 .13 20)); }
+[data-cor="preto"] { --frente: light-dark(oklch(.50 .025 290), oklch(.76 .025 290)); }
+[data-cor="branco"] { --frente: light-dark(oklch(.38 .03 285), oklch(.92 .03 285)); }
+:root [data-frente-linha][data-cor] { border-top: 2px solid var(--frente, var(--tema-texto-2)); }
+:root [data-frente-linha][data-forma="quadrado"] { border-top-style: dashed; }
+.frente-tag[data-papel="desenvolvedor"] { color: var(--texto-2); font-weight: 400; }
+.frente-tag[data-papel="orquestrador"] { --frente: var(--tema-texto-2); }
+/* No rótulo do card e no filtro do plano, acompanha o texto em volta. */
+:is(.card-plano, .plano-filtrar) > .frente-tag { align-self: center; font-size: inherit; line-height: inherit; }
+.plano-filtrar { position: relative; }
+
+/* Caixa de decisões: cartões curtos lado a lado; o texto inteiro abre no clique. */
+.decisoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; margin: 0 0 20px; padding: 0; list-style: none; }
+.decisao { display: flex; flex-direction: column; margin: 0; }
+.decisao.aberta { grid-column: 1 / -1; }
+.decisao.marcada .decisao-corpo { opacity: .7; }
+.decisao-corpo { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 10px; border: 0; background: transparent; color: var(--texto); font: inherit; text-align: left; cursor: pointer; }
+.decisao-corpo:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.decisao-corpo strong { font-size: 14px; font-weight: 600; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.decisao-corpo > span:not(.frente-tag) { color: var(--texto-2); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.decisao:not(.aberta) .decisao-corpo > span:not(.frente-tag) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.decisao small { color: var(--texto-2); font-size: 12px; }
+.decisao.aberta .decisao-corpo > * { max-width: 80ch; }
+.decisao-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 16px 14px; }
+.decisao-acoes a { text-decoration: none; }
+.decisao-datas { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 0 16px 10px; }
+.decisao-datas .atrasado { color: rgb(var(--c-red)); font-weight: 600; }
+.decisoes-secao { margin-top: 28px; }
+.decisoes-secao > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 12px; }
+.decisoes-secao h2 { margin: 0; font-size: 16px; }
+.decisoes-secao > header p { flex-basis: 100%; margin: 0; color: var(--texto-2); font-size: 13px; }
+.decisoes-outras { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+/* Tela Testes: um cartão por duelo. */
+.duelos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; align-items: start; margin: 0; padding: 0; list-style: none; }
+.testes .duelo { margin: 0; }
+.duelo > header { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.duelo > header > .selo { flex: none; }
+.testes .duelo .tabela-rolagem { margin: 0; }
+.testes .duelo table { min-width: 0; }
+.duelo .corpo { display: grid; gap: 12px; }
+.duelo .corpo > p { margin: 0; line-height: 1.5; }
+.duelo .duelo-resultado { font-size: 14px; font-weight: 600; }
+.duelo-pares { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; }
+.duelo-pares progress { flex: 1 0 100%; height: 6px; accent-color: rgb(var(--c-green)); }
+.duelo-pares small { flex-basis: 100%; }
+.duelo small, .duelo summary, .duelo-pares span { color: var(--texto-2); font-size: 12px; }
+.testes .duelo summary { width: fit-content; padding: 0; border: 0; cursor: pointer; }
+.testes .duelo details > * + * { margin: 10px 0 0; }
+.duelo details > small { display: block; }
 .teste-tabela { overflow-x: auto; }
 .teste-tabela table { border-collapse: collapse; }
-.testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 12px; text-align: right; text-transform: none; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums; }
+.testes .teste-tabela :is(th, td) { min-width: 0; padding: 6px 10px; text-align: right; text-transform: none; white-space: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
+.testes .teste-tabela td { white-space: nowrap; }
 .testes .teste-tabela th:first-child { text-align: left; }
 .teste-tabela thead th { color: var(--texto-2); }
-.testes .aviso pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

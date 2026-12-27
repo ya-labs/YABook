@@ -11,7 +11,7 @@ from pathlib import Path
 from memory_runtime.core import read_json, write_json
 from memory_runtime.file_lock import file_lock
 
-WAIT = 3.0  # espera total de um hook pela trava; o host encerra o hook em 15 s
+WAIT = 3.0  # espera total de um hook pela trava; o host cancela o hook em 15 s (a abertura, em 60 s)
 ACCESS_WAIT = 1.0  # erro de acesso no Windows (os.replace com leitor ou antivírus) costuma passar logo
 RETRY = 0.05
 # Listas e contagens que vários hooks acumulam; nas demais chaves vale o valor inteiro de quem mudou.
