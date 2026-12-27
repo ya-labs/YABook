@@ -201,7 +201,7 @@ def build_parser():
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
     front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
                                        "sem-plano", "excluir", "restaurar", "fila", "pausar", "retomar", "caixa", "devolver", "rodar",
-                                       "planos", "plano-criar", "plano-mudar", "plano-descartar"])
+                                       "planos", "plano-criar", "plano-mudar", "plano-descartar", "renomear"])
     front.add_argument("--numero", type=int, help="plano-mudar, plano-descartar, incluir e retirar: número do plano; incluir e retirar sem ele usam o 1")
     front.add_argument("--titulo", help="plano-criar e plano-mudar: título do plano")
     front.add_argument("--descricao", help="plano-criar e plano-mudar: descrição do plano")
@@ -209,7 +209,8 @@ def build_parser():
     front.add_argument("--mover", action="store_true", default=None, help="incluir: aceita o card que está em outro plano e o muda de lugar")
     front.add_argument("--continuo", action="store_true", help="rodar: não termina; olha a fila de novo a cada minuto")
     front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono")
-    front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card")
+    front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card; renomear: o nome novo")
+    front.add_argument("--previa", action="store_true", default=None, help="renomear: mostra o que muda, sem gravar")
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
     front.add_argument("--agente", help="definir: $n do agente dono")
     front.add_argument("--desenvolvedor", help="definir: liga o segundo papel, com $n ou novo; - volta a um agente só")
@@ -631,15 +632,17 @@ def front_command(args, store, cfg, tasks):
     allowed = dict(incluir=("posicao", "numero", "mover"), retirar=("numero",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor"),
                    **{"plano-criar": texts, "plano-mudar": texts + ("numero", "situacao"), "plano-descartar": ("numero",)},
                    continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"),
-                   escrever=("assunto", "conversa", "desde", "ate"))
+                   escrever=("assunto", "conversa", "desde", "ate"), renomear=("previa",))
     extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "repo_dir", "mensagem", "assunto", "documento", "plano",
-                             "cor", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover")
+                             "cor", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover", "previa")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
     if args.continuo and args.acao != "rodar":
         raise ValueError("--continuo vale só em frente rodar")
-    if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver")):
+    if args.acao == "renomear" and not args.card:
+        raise ValueError("Informe o nome atual e o novo: frente renomear +Antigo +Novo")
+    if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver", "renomear")):
         raise ValueError("Informe a frente e o card" if not args.card else "frente %s não recebe card" % args.acao)
     if args.acao == "list":
         return dict(frentes=fronts.listing(store))
@@ -656,6 +659,10 @@ def front_command(args, store, cfg, tasks):
             result = dict(result, **front_queue.release(tasks, result["nome"]))
     elif not args.nome:
         raise ValueError("Informe o nome da frente")
+    elif args.acao == "renomear":
+        result = fronts.rename(store, args.nome, args.card, bool(args.previa))
+        if args.previa:
+            return result
     elif args.acao.startswith("plano"):
         if args.acao != "planos" and args.acao != "plano-criar" and args.numero is None:
             raise ValueError("Informe --numero do plano")
