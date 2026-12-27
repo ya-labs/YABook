@@ -205,12 +205,14 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".contexto-opcao", "Trabalho")
         self.esperar_titulos(["Corrigir o caixa", "Trocar a vitrine", "Ajustar o relatório"])
         self.web.clicar(".contexto-opcao", "Tudo")
-        self.web.clicar("[data-coluna=pronto] .card-assunto", "Loja")
+        self.web.clicar("#alternar-filtros")
+        self.web.escolher("select[aria-label=Assunto]", "Loja")
         self.esperar_titulos(["Corrigir o caixa", "Trocar a vitrine"])
         self.web.ver("Assunto: Loja", "#filtros-ativos")
         self.web.clicar(".filtro-ativo-remover")
         self.esperar_titulos(todos)
-        self.web.clicar(".plano-filtrar", "Loja")
+        self.web.clicar("#abrir-planos")
+        self.web.clicar(".frente-nome", "Loja")
         self.esperar_titulos(["Corrigir o caixa", "Trocar a vitrine", "Revisar o cadastro"])
 
     def test_filtro_salvo_volta_com_um_clique_e_depois_de_recarregar(self):

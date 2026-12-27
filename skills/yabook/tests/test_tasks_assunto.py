@@ -254,7 +254,8 @@ class SubjectSiteTest(unittest.TestCase):
             const options = VIEWS.quadro.opcoes(app.estado).filter(Boolean).map(node => node.attrs?.["aria-label"]);
             [clicks, panel, before, changed, options.includes("Assunto"), options.includes("Tipo de trabalho")]
         """)
-        self.assertEqual(result, [["memoria", "", "-", ""], "span", 0, 1, False, True])
+        # "Assunto" está no painel desde o card enxuto (#1022): no Quadro o card não mostra mais o assunto.
+        self.assertEqual(result, [["memoria", "", "-", ""], "span", 0, 1, True, True])
 
     def test_filter_brings_secondary_after_main_and_combines_with_type(self):
         tasks = [dict(id="outro", titulo="Outro", assunto="plugin", assuntos_secundarios=["memoria"], tipo_trabalho="feature"),

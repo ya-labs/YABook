@@ -489,6 +489,7 @@ function card(task, options = {}) {
   const demand = cardCode(task, tasks, "demanda");
   const deadline = CLOSED.includes(task.papel) ? null : task.prazo;
   const remaining = deadline ? daysUntil(deadline) : null;
+  const lean = Boolean(options.enxuto);  // no Quadro: número, frente, prioridade, dependência, prazo e tamanho (#1022)
   return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
     title: [task.titulo, task.descricao, changeText(changeStamp(task))].filter(Boolean).join("\n\n"),
     draggable: editable ? "true" : null,
@@ -501,8 +502,8 @@ function card(task, options = {}) {
     // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
     h("header", { class: "card-rodape card-topo" },
       h("span", { class: "card-identificadores" },
-        h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand)), inheritedRepository(task, tasks)),
-      h("span", { class: "card-sinais" },
+        h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand)), lean ? null : inheritedRepository(task, tasks)),
+      lean ? null : h("span", { class: "card-sinais" },
         task.pessoal ? signal("usuario", "Pessoal") : null,
         task.confidencial ? signal("cadeado", task.confidencial === "disponivel" ? "Referência confidencial disponível nesta máquina" : "Base confidencial ausente nesta máquina") : null,
         task.perguntas_abertas ? signal("pergunta", `${task.perguntas_abertas} perguntas abertas`, String(task.perguntas_abertas)) : null),
@@ -510,8 +511,8 @@ function card(task, options = {}) {
         datetime: deadline, title: "Prazo: " + fullDate(deadline) },
         icon("ficha"), `${deadline.slice(8, 10)}/${deadline.slice(5, 7)}`) : null),
     h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
-    cardMeta(task, parent, options, demand, tasks),
-    epicProgress(task));
+    lean ? leanMeta(task, tasks) : cardMeta(task, parent, options, demand, tasks),
+    lean ? null : epicProgress(task));
 }
 
 const CARD_DATE = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: "UTC" });
@@ -738,9 +739,31 @@ function completionBadge(task) {
   return label ? h("span", { class: "selo neutro" }, label) : null;
 }
 
+function dependencyBadge(task, tasks) {
+  const pending = pendingDependencies(task, tasks);
+  if (!pending.length) return null;
+  const target = pending[0];
+  const title = "Depende de " + pending.map(dependencyLabel).join(", ");
+  const content = [icon("relacoes"),
+    h("span", { class: "card-pai-numero" }, pending.length === 1 ? "Depende de " + dependencyLabel(target) : "Depende de " + pending.length)];
+  return pending.length === 1 && target.papel && target.papel !== "arquivado"
+    ? h("button", { class: "card-dependencia", type: "button", title,
+      onclick: (e) => { e.stopPropagation(); openTask(target.id); }, onkeydown: (e) => e.stopPropagation() }, content)
+    : h("span", { class: "card-dependencia", title }, content);
+}
+
+function prioritySeal(task) {
+  return app.editando && task.tipo !== "pergunta" && !CLOSED.includes(task.papel) ? prioritySelect(task) : priorityBadge(task);
+}
+
+function leanMeta(task, tasks) {
+  const seals = [...planBadges(task), prioritySeal(task), task.size ? sizeNumber(task, true) : null, dependencyBadge(task, tasks)].filter(Boolean);
+  return seals.length ? h("div", { class: "card-meta" }, h("div", { class: "card-selos" }, seals)) : null;
+}
+
 function cardMeta(task, parent, options, demand = null, tasks = []) {
   const lines = [], selos = [], avisos = [];
-  const priority = app.editando && task.tipo !== "pergunta" && !CLOSED.includes(task.papel) ? prioritySelect(task) : priorityBadge(task);
+  const priority = prioritySeal(task);
   if (priority) selos.push(priority);
   if (task.size) selos.push(sizeNumber(task, true));
   // Card encerrado sem assunto não ganha o rótulo: não há o que organizar nele.
@@ -792,17 +815,8 @@ function cardMeta(task, parent, options, demand = null, tasks = []) {
     && (issueRef(task) || String(task.codigo) !== String(project))))) {
     selos.push(codeBadge("projeto", project, task, tasks));
   }
-  const pending = pendingDependencies(task, tasks);
-  if (pending.length) {
-    const target = pending[0];
-    const title = "Depende de " + pending.map(dependencyLabel).join(", ");
-    const content = [icon("relacoes"),
-      h("span", { class: "card-pai-numero" }, pending.length === 1 ? "Depende de " + dependencyLabel(target) : "Depende de " + pending.length)];
-    selos.push(pending.length === 1 && target.papel && target.papel !== "arquivado"
-      ? h("button", { class: "card-dependencia", type: "button", title,
-        onclick: (e) => { e.stopPropagation(); openTask(target.id); }, onkeydown: (e) => e.stopPropagation() }, content)
-      : h("span", { class: "card-dependencia", title }, content));
-  }
+  const dependency = dependencyBadge(task, tasks);
+  if (dependency) selos.push(dependency);
   if (task.aguardando && !CLOSED.includes(task.papel)) {
     const days = waitingDays(task);
     const waitTitle = `Aguardando: ${task.aguardando} (desde ${fmtDate(task.aguardando_desde || app.estado.hoje)}${days ? ` · ${days}d` : ""})`;
@@ -1896,6 +1910,12 @@ async function openTask(id, detail = null) {
             field("Horas", taskHours),
             field("Rodada", data.rodada > 1 ? `${data.rodada} (${data.rodada - 1} retorno${data.rodada > 2 ? "s" : ""} da validação)` : null),
             field("Concluída", task.papel === "concluido" && data.atualizada ? fmtDate(data.atualizada) : null),
+            field("Desfecho", completionBadge(task)),
+            field("Frente", planBadges(task).length ? planBadges(task) : null),
+            field("Aguardando", task.aguardando && !CLOSED.includes(task.papel) ? `${task.aguardando} desde ${fmtDate(task.aguardando_desde || app.estado.hoje)}` : null),
+            field("No status há", !CLOSED.includes(task.papel) && statusAge(task) >= 1 ? `${statusAge(task)} dia${statusAge(task) === 1 ? "" : "s"}` : null),
+            field("Demanda", cardCode(task, effectiveState().tarefas, "demanda")),
+            field("Projeto", cardCode(task, effectiveState().tarefas, "projeto")),
             field("Pessoal", task.pessoal ? (("pessoal_marcado" in task) ? "sim (marcado)" : "sim (calculado)") : (("pessoal_marcado" in task) ? "não (marcado)" : null))),
           sideSection("Relacionamentos",
             dependencyRows(data, effectiveState().tarefas, goTo),
@@ -2854,6 +2874,8 @@ function activeBoardFilters(estado) {
   const reset = (name) => () => applyBoardFilter(name, BOARD_FILTER_DEFAULTS[name]);
   const chips = [];
   const add = (label, remove) => chips.push({ label, remove });
+  const plan = selectedPlan(estado);
+  if (plan) add(`Frente: ${planName(plan)}`, reset("plano"));
   const machine = boardMachineFilter(boardMachines(estado));
   if (machine) add(`Máquina: ${machine}`, reset("maquina"));
   if (value("epico")) add(value("epico") === "-" ? "Sem épico" : `Épico: ${named(value("epico"))}`, reset("epico"));
@@ -2904,7 +2926,7 @@ function readPlans(estado) {
       .map((entry, position) => ({ ...entry, posicao: position + 1, feito: entry.tarefa.papel === "concluido" }));
     return { ...front, itens, feitos: itens.filter((item) => item.feito).length,
       espera: itens.filter((item) => item.espera && !item.feito).length };
-  }).filter((plan) => plan.itens.length || plan.rotulo);  // frente com vários planos mostra também o vazio
+  }).filter((plan) => plan.itens.length || plan.rotulo || plan.titulo);  // plano com nome aparece mesmo vazio
 }
 
 // Frente com um plano só aparece pelo coordenador; com vários, cada um pelo identificador (#901).
@@ -2927,64 +2949,92 @@ function planBadges(task) {
   return boardPlans(effectiveState()).flatMap((plan) => {
     const item = plan.itens.find((entry) => entry.id === task.id);
     if (!item) return [];
-    const title = `Plano ${planName(plan)}, ${item.posicao} de ${plan.itens.length}`;
-    return [h("span", { class: "card-plano", role: "img", title, "aria-label": title },
-      planTag(plan), ` · ${item.posicao} de ${plan.itens.length}`)];
+    const title = `Plano ${planName(plan)}`;
+    return [h("span", { class: "card-plano", role: "img", title, "aria-label": title }, planTag(plan))];
   });
 }
 
-// O nome filtra o quadro; a seta abre e fecha a lista, com ou sem o filtro.
-function planControl(plan) {
-  const active = pref("quadro.plano", "") === plan.id, open = pref("quadro.planoAberto", "") === plan.id;
-  const listTitle = `${open ? "Fechar" : "Abrir"} a lista do plano ${plan.rotulo || plan.nome}`;
-  return h("span", { class: "plano" + (active ? " ativo" : ""), ...frontColor(plan) },
-    h("button", { type: "button", class: "plano-filtrar", "aria-pressed": String(active), "data-focus": `plano:${plan.id}`,
-      title: `${planName(plan)}. ${active ? "Mostrar todos os cards" : "Mostrar só os cards deste plano"}`,
-      onclick: () => applyBoardFilter("plano", active ? "" : plan.id) },
-      planTag(plan),
-      // No toque não há passagem do mouse: o título aparece no plano escolhido.
-      active && plan.titulo ? h("span", { class: "plano-nome" }, plan.titulo) : null,
-      h("span", { class: "plano-progresso", "aria-hidden": "true" }, h("i", { style: `width:${plan.feitos / (plan.itens.length || 1) * 100}%` })),
-      h("span", { class: "plano-conta" }, `${plan.feitos} de ${plan.itens.length}`),
-      plan.espera ? h("span", { class: "plano-espera" }, `${plan.espera} espera${plan.espera > 1 ? "m" : ""} você`) : null,
-      active ? h("span", { class: "plano-limpar", "aria-hidden": "true" }, "×") : null),
-    h("button", { type: "button", class: "plano-expandir", "aria-expanded": String(open), "aria-controls": "plano-lista",
-      title: listTitle, "aria-label": listTitle, "data-focus": `plano-lista:${plan.id}`,
-      onclick: () => { setPref("quadro.planoAberto", open ? "" : plan.id); render(); } }, h("i", { "aria-hidden": "true" })));
+// Painel "Planos" (#1021): um cartão por frente, com o que ela faz agora e os três próximos cards, em ordem.
+function filterByPlan(id) {
+  applyBoardFilter("plano", pref("quadro.plano", "") === id ? "" : id);
+  closePanel(false);
 }
 
-function planList(plan) {
-  const all = Boolean(app.planoConcluidos), shown = all ? plan.itens : plan.itens.filter((item) => !item.feito);
-  const row = ({ tarefa, posicao, feito, espera, depois }) => {
-    const waits = espera && !feito;
-    return h("li", {}, h("button", { type: "button",
-      class: "plano-linha" + (feito ? " feito" : waits ? " espera" : tarefa.papel === "ativo" ? " atual" : ""),
-      title: `Abrir ${[tarefa.numero ? `@${tarefa.numero}` : "", tarefa.titulo].filter(Boolean).join(" ")}`,
-      onclick: () => openTask(tarefa.id) },
-      h("span", { class: "plano-posicao" }, feito ? icon("check") : String(posicao)),
-      h("span", { class: "plano-titulo" }, tarefa.titulo),
-      depois ? h("span", { class: "plano-depois" }, "entrou depois") : null,
-      h("span", { class: "plano-etapa" }, waits ? "Espera seu ok" : columnName(tarefa.coluna))));
-  };
-  return [h("header", {}, h("strong", {}, plan.rotulo ? `Plano ${plan.rotulo}` : `Plano do ${plan.nome}`),
-    plan.titulo ? h("span", { class: "plano-nome" }, plan.titulo) : null,
-    h("span", {}, `${plan.feitos} de ${plan.itens.length} pronto${plan.feitos === 1 ? "" : "s"}`),
-    plan.feitos ? h("button", { type: "button", class: "link", "aria-expanded": String(all), "data-focus": "plano-concluidos",
-      onclick: () => { app.planoConcluidos = !all; render(); } },
-      all ? "Recolher concluídos" : `Mostrar ${plan.feitos} concluído${plan.feitos > 1 ? "s" : ""}`) : null),
-  shown.length ? h("ol", { style: `--linhas:${Math.ceil(shown.length / 2)}` }, shown.map(row))
-    : plan.itens.length ? null : h("p", { class: "vazio" }, "Nenhuma tarefa neste plano.")];
+function planRow({ tarefa, espera, feito }) {
+  return h("li", {}, h("button", { type: "button", class: "frente-card", "data-focus": `plano-card:${tarefa.id}`, onclick: () => openTask(tarefa.id) },
+    tarefa.numero ? h("b", {}, `@${tarefa.numero}`) : null,
+    h("span", {}, tarefa.titulo, espera && !feito ? h("em", {}, "Espera você") : null)));
+}
+
+function planQueue(plan) {
+  const open = plan.itens.filter((item) => !item.feito), doing = open.filter((item) => item.tarefa.papel === "ativo");
+  const next = open.filter((item) => !doing.includes(item)).slice(0, 3), done = plan.itens.filter((item) => item.feito);
+  const list = (title, items) => items.length ? [h("h4", {}, title), h("ol", {}, items.map(planRow))] : null;
+  return [list("Fazendo", doing), list("Próximos", next), open.length ? null : h("p", { class: "vazio" }, "Nada na fila."),
+    done.length ? h("details", { "data-plano": plan.id }, h("summary", {}, "Concluídos"), h("ol", {}, done.map(planRow))) : null];
+}
+
+function planStatus(plan) {
+  if (plan.situacao === "planejando") return "Planejando";
+  if (plan.situacao === "pausado") return "Pausado";
+  if (!plan.itens.length) return "Sem tarefas";
+  return plan.feitos === plan.itens.length ? "Concluído" : "Em andamento";
+}
+
+// Plano com nome: título, frase e situação; o clique abre as tarefas dele, em ordem, e filtra o quadro (#1021).
+function namedPlan(plan) {
+  const chosen = pref("quadro.plano", "") === plan.id;
+  const open = plan.itens.filter((item) => !item.feito), done = plan.itens.filter((item) => item.feito);
+  return h("div", { class: "frente-item" },
+    h("button", { type: "button", class: "plano-item", "data-focus": `plano:${plan.id}`, "aria-expanded": String(chosen),
+      onclick: () => applyBoardFilter("plano", chosen ? "" : plan.id) },
+      h("strong", {}, plan.titulo || `Plano ${plan.rotulo}`),
+      plan.descricao ? h("span", {}, plan.descricao) : null,
+      h("small", {}, [planStatus(plan), plan.rotulo].filter(Boolean).join(" · "))),
+    chosen ? [open.length ? h("ol", {}, open.map(planRow)) : h("p", { class: "vazio" }, plan.itens.length ? "Nada na fila." : "Nenhuma tarefa ainda."),
+      done.length ? h("details", { "data-plano": plan.id }, h("summary", {}, "Concluídos"), h("ol", {}, done.map(planRow))) : null] : null);
+}
+
+function frontPlans(plans) {
+  const fronts = new Map();
+  for (const plan of plans) fronts.set(plan.nome, [...(fronts.get(plan.nome) || []), plan]);
+  return [...fronts.values()].map((list) => {
+    if (list.some((plan) => plan.titulo)) {
+      return h("section", { class: "frente-plano", ...frontColor(list[0]) }, h("h3", {}, frontTag(list[0])), list.map(namedPlan));
+    }
+    const single = list.length === 1 && !list[0].rotulo;
+    const pick = (plan, content) => h("button", { type: "button", class: "frente-nome", "data-focus": `plano:${plan.id}`,
+      "aria-pressed": String(pref("quadro.plano", "") === plan.id), title: `${planName(plan)}. Mostrar só os cards deste plano`,
+      onclick: () => filterByPlan(plan.id) }, content);
+    return h("section", { class: "frente-plano", ...frontColor(list[0]) },
+      h("h3", {}, single ? pick(list[0], frontTag(list[0])) : frontTag(list[0])),
+      list.map((plan) => [single ? null : pick(plan, planName(plan)), planQueue(plan)]));
+  });
+}
+
+function fillPlansPanel() {
+  const body = document.querySelector("#painel .planos-painel");
+  if (!body) return;
+  const open = new Set([...body.querySelectorAll("details[open]")].map((item) => item.getAttribute("data-plano")));
+  fill(body, frontPlans(boardPlans(effectiveState())));
+  for (const item of body.querySelectorAll("details")) item.open = open.has(item.getAttribute("data-plano"));
+}
+
+function openPlans() {
+  app.painelLembretes = false;
+  beginPanel();
+  const panel = document.getElementById("painel");
+  panel.setAttribute("aria-busy", "false");
+  fill(panel, panelHeader("Planos"), h("div", { class: "painel-corpo planos-painel" }, frontPlans(boardPlans(effectiveState()))));
+  focusPanel();
 }
 
 function fillPlans(estado, board) {
-  const bar = document.getElementById("planos"), list = document.getElementById("plano-lista");
-  if (!bar || !list) return;
-  const plans = board ? boardPlans(estado) : [];
-  const open = plans.find((plan) => plan.id === pref("quadro.planoAberto", ""));
-  bar.hidden = !plans.length;
-  fill(bar, plans.map(planControl));
-  list.hidden = !open;
-  fill(list, open ? planList(open) : []);
+  const button = document.getElementById("abrir-planos");
+  if (!button) return;
+  button.hidden = !board || !boardPlans(estado).length;
+  button.onclick = openPlans;
+  fillPlansPanel();
 }
 
 const ANALYSIS_TABS = [["metricas", "Métricas"], ["revisoes", "Revisões"]];
@@ -3815,6 +3865,9 @@ const VIEWS = {
         boardSelect("pai", "Pai", [["", "Pai: todos"], ...parents.map((task) =>
           [task.id, [task.numero ? `@${task.numero}` : "", task.titulo].filter(Boolean).join(" · ")])]),
         hiddenBoardSelect(tasks, repositories),
+        // O card do Quadro não mostra mais o assunto (#1022): o filtro por ele fica aqui.
+        estado.assuntos?.length ? boardSelect("assunto", "Assunto", [["", "Assunto: todos"],
+          ...estado.assuntos.map((item) => [item.id, item.nome]), ["-", "Sem assunto"]]) : null,
         h("select", { title: "Nível", class: activeFilterClass(levelFilter), onchange: (e) => { setPref("quadro.nivel", e.target.value); render(); } },
           [["", "Nível: todos"], ["epico", "Épicos"], ["historia", "Histórias"], ["tarefa", "Tarefas"], ["-", "Sem nível"]]
             .map(([v, n]) => h("option", { value: v, selected: v === levelFilter }, n))),
@@ -3894,7 +3947,7 @@ const VIEWS = {
         .sort((a, b) => CLOSED.includes(a.papel) - CLOSED.includes(b.papel) || bySubject(boardOrder)(a, b));
       const items = visible.filter((t) => t.nivel !== "epico");
       app.contagem = items.filter((t) => columns.some((c) => c.id === t.coluna)).length + epics.length;
-      const epicCards = () => epics.length ? epics.map((t) => card(t, { status: true, semNivel: true }))
+      const epicCards = () => epics.length ? epics.map((t) => card(t, { status: true, semNivel: true, enxuto: true }))
         : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum épico");
       const epicColumn = h("div", { class: "coluna coluna-epicos", "data-coluna": "epicos" },
         h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
@@ -3915,7 +3968,7 @@ const VIEWS = {
             h("span", { class: "acoes" }, app.editando
               ? h("button", { class: "botao-icone discreto", type: "button", title: "Renomear coluna", "aria-label": "Renomear coluna " + column.nome, onclick: () => renameColumn(column) }, icon("editar"))
               : null)),
-          h("div", { class: "itens" }, cards.length ? shown.map((t) => card(t)) : waiting.length ? null : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
+          h("div", { class: "itens" }, cards.length ? shown.map((t) => card(t, { enxuto: true })) : waiting.length ? null : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
             shown.length < cards.length ? h("button", { class: "botao exibir-todas", type: "button",
               onclick: () => { app.colunasAbertas = { ...(app.colunasAbertas || {}), [column.id]: true }; render(); } },
               `Exibir todas (${cards.length})`) : null,
