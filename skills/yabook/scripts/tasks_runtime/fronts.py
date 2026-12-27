@@ -663,7 +663,9 @@ def board_plans(store, tasks=None):
         plans = [plan for plan in groups.get(item["id"], ()) if plan.get("situacao") != "descartado"]
         extras = [plan for plan in plans if plan["numero"] > 1]
         own = next((plan for plan in plans if plan["numero"] == 1), {})
-        if entry := first.get(item["id"]):
+        # Plano com título aparece mesmo sem nenhuma tarefa.
+        entry = first.get(item["id"]) or (dict(face(item), id=item["id"], cards=[]) if own.get("titulo") else None)
+        if entry:
             result.append(dict(entry, **_heading(item, own or dict(numero=1), bool(extras))))
         for plan in extras:
             cards = []
@@ -682,7 +684,7 @@ def _heading(item, plan, several):
     """Identificador (`Agentes-2`) só quando a frente tem mais de um plano; título e descrição, quando houver."""
     return {key: value for key, value in dict(
         rotulo=_label(item, plan["numero"]) if several or plan["numero"] > 1 else None,
-        titulo=plan.get("titulo"), situacao=plan.get("situacao")).items() if value}
+        titulo=plan.get("titulo"), descricao=plan.get("descricao"), situacao=plan.get("situacao")).items() if value}
 
 
 def without_plan(store, name):

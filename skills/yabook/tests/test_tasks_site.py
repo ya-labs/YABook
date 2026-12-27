@@ -739,6 +739,73 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         self.assertEqual(result, [[["span", "Projeto 2468"]], [], [], [],
                                   [["button", "Projeto 2468 · Abrir epico"]], []])
 
+    def test_tests_screen_groups_by_result_and_names_the_winner(self):
+        found = self.evaluate("""
+            const duel = (id, judged, winner, situacao = "terminado") => ({ id, situacao, concluido: id,
+              lados: [{ nome: "Puro", julgadas: judged }, { nome: "Novo", julgadas: judged }],
+              ganho: situacao === "terminado" ? { vencedor: winner, destaque: "x" } : null });
+            const g = groupDuels([duel("1", 8, "Novo"), duel("2", 8, null), duel("3", 1, "Novo"), duel("4", 0, null, "parado"), duel("5", 8, null, "rodando")]);
+            const ids = (list) => list.map((item) => item.id);
+            const named = { ...duel("6", 8, "Novo"), texto: { nome: "Curto", contra: "Claude puro" } };
+            ({ groups: [ids(g.running), ids(g.won), ids(g.tied), ids(g.small), ids(g.rest)],
+               won: duelWinner(named), lost: duelWinner({ ...named, ganho: { vencedor: "Puro" } }) })
+        """, [])
+        self.assertEqual(found["groups"], [["5"], ["1"], ["2"], ["3"], ["4"]])
+        self.assertEqual(found["won"], {"nome": "Curto", "contra": "Claude puro"})
+        self.assertEqual(found["lost"], {"nome": "Claude puro", "contra": "Curto"})
+
+    def test_screens_being_reread_are_asked_again_with_a_growing_wait(self):
+        waits = self.evaluate("""
+            const asked = [];
+            setTimeout = (run, wait) => { asked.push(wait); return 0; }; clearTimeout = () => {};
+            for (let i = 0; i < 6; i++) retryLater("testes", true, () => {});
+            retryLater("testes", false, () => {}); retryLater("testes", true, () => {});
+            asked
+        """, [])
+        self.assertEqual(waits, [2000, 4000, 8000, 16000, 30000, 30000, 2000])
+
+    def test_board_card_shows_only_the_approved_fields(self):
+        tasks = [self.task("a", numero=7, size=2, prioridade=1, prazo="2026-12-30", dependencias=["b"], pessoal=True,
+                           documentos_total=2, rodada=3, aguardando="cliente", tipo_trabalho="bug"),
+                 self.task("b", numero=8)]
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            icon = () => null; stateIcon = () => null; completedTitleIcon = () => null; boardCodeAction = (task, cls) => h("button", { class: cls });
+            const all = (node, out = []) => { [node].flat(9).forEach((n) => { if (n && typeof n === "object") { out.push(n.attrs?.class || ""); all(n.children, out); } }); return out; };
+            app.view = "quadro";
+            app.estado = { hoje: "2026-12-27", colunas: [], tarefas: tasks };
+            all(card(tasks[0], { enxuto: true })).join(" ")
+        """, tasks)
+        for kept in ("card-codigo", "card-prazo", "card-dependencia", "size"):
+            self.assertIn(kept, found)
+        for gone in ("card-sinais", "card-documentos", "card-rodada", "card-espera", "card-idade", "card-pai "):
+            self.assertNotIn(gone, found)
+
+    def test_agents_screen_says_how_old_the_usage_and_the_failed_read_are(self):
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, children: children.flat(Infinity).filter(Boolean) });
+            const words = (node) => typeof node === "string" ? node : Array.isArray(node) ? node.map(words).join(" ") : node?.children ? words(node.children) : "";
+            const usage = words(teamUsage({ contas: [{ nome: "Um", estado: "estimado", usado: 40, renova: "2026-12-29T12:00:00-03:00", renova_aproximada: true,
+              lido: "2026-12-26T09:00:00-03:00", leitura: { antiga: true }, sem_calibragem: true }] }));
+            ({ usage, ok: teamNote({ falhas: { dados: false } }), bad: words(teamNote({ falhas: { esperas: true }, lidos: { dados: "2026-12-27T10:00:00-03:00" } })) })
+        """, [])
+        for part in ("estimado", "(aproximado)", "leitura antiga", "sem calibração"):
+            self.assertIn(part, found["usage"])
+        self.assertIsNone(found["ok"])
+        self.assertIn("Não foi possível atualizar. Na tela, o que foi lido", found["bad"])
+
+    def test_agents_screen_rereads_and_rearms_when_the_tab_comes_back(self):
+        found = self.evaluate("""
+            const done = [];
+            currentView = () => "agentes"; render = () => done.push("desenha"); loadQueue = () => ({ finally: (then) => { done.push("fila"); then(); } });
+            app.equipe = { em: Date.now() };
+            document.hidden = true; teamAgain(); teamBack();
+            const hidden = done.length;
+            document.hidden = false; teamBack();
+            ({ hidden, done, em: app.equipe.em })
+        """, [])
+        self.assertEqual(found, {"hidden": 0, "done": ["fila", "desenha"], "em": 0})
+
     def test_sheet_code_opens_owner_instead_of_child_with_inherited_code(self):
         tasks = [dict(id="epico", tipo="projeto", projeto="1001"),
                  dict(id="historia", tipo="issue", pai="epico", projeto="1001", demanda="2001"),

@@ -22,6 +22,8 @@ SOCKET = re.compile(r'from="(uds:[^"]+)"[^>]*?from-name="([^"]+)"')  # de onde o
 # Recado a um subagente do próprio chat não é conversa entre chats.
 HELPER = re.compile(r"a[0-9a-f]{12,}(?:-.*)?")
 SUBJECT = re.compile(r"@(\d+)\b|^\W*(\d{3,4})\s*:")
+SENT_CAP = 64 * 1024 * 1024  # do trecho novo, só o fim: recado antigo já saiu da janela de horas
+LINE_CAP = 8 * 1024 * 1024  # linha maior que isto (imagem, arquivo colado) não é recado
 _sent = {}  # {caminho: (bytes já lidos, envios, ids que falharam, {endereço: nome})}: o histórico só cresce no fim
 
 
@@ -33,12 +35,8 @@ def _envios(path):
         if size < offset:
             offset, sent, failed, names = 0, [], set(), {}
         if size > offset:
-            with path.open("rb") as handle:
-                handle.seek(offset)
-                data = handle.read(size - offset)
-            data = data[:data.rfind(b"\n") + 1]  # a linha que ainda está sendo escrita fica para depois
             sent, failed, names = list(sent), set(failed), dict(names)
-            for row in data.split(b"\n"):
+            for offset, row in _rows(path, offset, size):
                 named = b"uds:" in row and b"from-name=" in row
                 if SENT not in row and FAILED not in row and not named:
                     continue
@@ -46,7 +44,10 @@ def _envios(path):
                     item = json.loads(row)
                 except ValueError:
                     continue
-                content = (item.get("message") or {}).get("content")
+                message = item.get("message") if isinstance(item, dict) else None
+                if not isinstance(message, dict):
+                    continue
+                content = message.get("content")
                 if named:
                     names.update(SOCKET.findall(content if isinstance(content, str) else
                                                 " ".join(str(part.get("text") or "") for part in content or () if isinstance(part, dict))))
@@ -60,10 +61,28 @@ def _envios(path):
                         to, text = str(body.get("to") or ""), body.get("message")
                         if to and isinstance(text, str) and text.strip():
                             sent.append((block.get("id"), item.get("timestamp") or "", to, text.strip()))
-            _sent[str(path)] = offset + len(data), sent, failed, names
+            _sent[str(path)] = offset, sent, failed, names
     except OSError:
         return [], {}
     return [entry for entry in sent if entry[0] not in failed], names
+
+
+def _rows(path, offset, size):
+    """(onde a próxima leitura começa, linha) do trecho novo, uma linha por vez; a que ainda está sendo escrita fica."""
+    start = max(offset, size - SENT_CAP)
+    with path.open("rb") as handle:
+        handle.seek(start)
+        skipping = start > offset  # caiu no meio de uma linha
+        while handle.tell() < size:
+            row = handle.readline(LINE_CAP)
+            if not row:
+                break
+            whole = row.endswith(b"\n")
+            if not whole and len(row) < LINE_CAP:
+                break
+            if whole:
+                yield handle.tell(), b"" if skipping else row
+            skipping = not whole
 
 
 def _plain_name(title):
@@ -100,7 +119,8 @@ def _collect(store, cfg, now=None):
     by_chat = {identifier: conversation for conversation, record in board.app.items() for identifier in record.get("ids", ())}
     latest = sorted(board.app.items(), key=lambda item: item[1].get("ativo") or 0)
     by_title = {_plain_name(record.get("titulo")): conversation for conversation, record in latest if record.get("titulo")}
-    by_number = {ref: conversation for conversation, ref in owners.items() if conversation in board.app}
+    # a referência traz o PC ("$12@casa") e o recado cita só o número
+    by_number = {ref.split("@")[0]: conversation for conversation, ref in owners.items() if conversation in board.app}
     numbers = {card["numero"]: card for card in board.index.values() if card.get("numero")}
     since = board.now - datetime.timedelta(hours=HOURS)
     faces, talks, count = {}, {}, dict(enviados=0, na_tela=0, empresa=0, subagentes=0, si_mesmo=0, arquivados=0)
@@ -136,8 +156,9 @@ def _collect(store, cfg, now=None):
             continue
         name = names.get(target, target)
         number = re.search(r"[$%](\d+)", name)
-        receiver = (by_chat.get(target) or by_title.get(_plain_name(name))
-                    or number and by_number.get("$" + number.group(1)))
+        plain = _plain_name(name)  # "%12" não tem nome: vazio não casa com chat nenhum
+        receiver = (by_chat.get(target) or number and by_number.get("$" + number.group(1))
+                    or plain and by_title.get(plain))
         if archived(sender) or receiver and archived(receiver):
             count["arquivados"] += 1
             continue
@@ -179,8 +200,10 @@ _line = agents_screen.headline
 _listed = {}  # {quadro: pares da última lista}: o painel abre com o que a seção já leu
 
 
+@agents_screen.confidential
 def listing(store, cfg, now=None):
     talks, count = _collect(store, cfg, now)
+    talks = agents_screen.clean(agents_screen.company_of(store, cfg), talks)[0]  # o que vai para local/telas já vai limpo
     _listed[str(store.root)] = {talk["chave"]: talk for talk in talks}
     try:  # o painel abre também logo depois de religar
         saved = Path(store.root) / "local" / "telas" / "pares.json"
@@ -201,6 +224,7 @@ def listing(store, cfg, now=None):
     return dict(horas=HOURS, conversas=found, contagem=count)
 
 
+@agents_screen.confidential
 def exchange(store, cfg, key, now=None):
     """A troca completa de um par, agrupada por assunto; o assunto mais recente primeiro."""
     if str(store.root) not in _listed:

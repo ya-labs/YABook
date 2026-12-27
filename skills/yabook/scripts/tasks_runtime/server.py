@@ -40,7 +40,18 @@ MAX_BODY = 2_000_000
 SHELL = ("index.html", "app.css", "app.js", "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
-SCREENS = ("agentes", "agentes-esperas", "testes", "decisoes", "agentes-conversas", "agentes-entregas")
+SCREENS = ("agentes", "agentes-esperas", "testes", "decisoes", "agentes-conversas", "agentes-entregas")  # telas caras: a última leitura sai na hora e a nova é feita por trás
+
+
+def duel_texts(cfg):
+    """{id: nome, frase, contra, situacao, card} de `metricas/testes.json` no Docs. Sem o Docs ou o arquivo, vazio."""
+    try:
+        from .card_docs import root_of
+        root = root_of(cfg)
+        found = json.loads((Path(root) / "metricas" / "testes.json").read_text(encoding="utf-8"))["testes"] if root else []
+        return {item["id"]: item for item in found if isinstance(item, dict) and item.get("id")}
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        return {}
 
 
 class Board:
@@ -49,8 +60,22 @@ class Board:
     def __init__(self, store, cfg=None):
         self.store, self.cfg = store, cfg or {}
         self.tasks = Tasks(store, self.cfg)
-        self.screens = screen_cache.ScreenCache(store.root / "local" / "telas",
-                                                json.dumps(self.cfg, sort_keys=True, default=str))
+        self.screens = screen_cache.ScreenCache(store.root / "local" / "telas", self.stamp())
+
+    def stamp(self):
+        """Só o que muda o conteúdo: o resto da configuração não descarta o guardado."""
+        return json.dumps([self.cfg.get("machine"), sorted(self.store.terms or []), str(self.cfg.get("placar_duelos"))])
+
+    def fresh_terms(self):
+        """Termo novo na lista vale já, sem religar o Tasks: relê o arquivo e descarta o guardado."""
+        path = self.cfg.get("terms")
+        if not isinstance(path, str):
+            return
+        from .precommit_hook import load_terms
+        terms = load_terms(path)
+        if terms is not None and terms != self.store.terms:
+            self.store.terms = terms
+            self.screens.restamp(self.stamp())
 
     def reading(self, name):
         """O que lê cada tela guardada. Plugins separados: sem a parte, ImportError."""
@@ -62,7 +87,7 @@ class Board:
             from . import authors, duels
 
             def tests():
-                data = duels.overview(cfg)
+                data = duels.overview(cfg, wait=False)
                 authors.sign(store, data["duelos"])
                 return data
             return tests
@@ -75,11 +100,27 @@ class Board:
         return lambda: read(store, cfg)
 
     def screen(self, name):
-        """Leitura de tela guardada; a marca junta o quadro, os turnos e os testes."""
+        """Leitura de tela guardada; a marca junta o quadro, os turnos, os testes e o que ela marcou nas Decisões."""
+        if name.startswith("agentes"):
+            self.fresh_terms()
+        store, cfg = self.store, self.cfg
+
         def mark():
-            from . import duels
-            return "%s %s %s" % (self.fingerprint(), rounds.signature(self.store), duels.signature(self.cfg))
+            from . import decisions, duels
+            try:  # o `task answer` do terminal só grava aqui; pelo conteúdo, para uma regravação igual não contar
+                marked = hashlib.sha256((store.root / decisions.STATE).read_bytes()).hexdigest()
+            except OSError:
+                marked = ""
+            return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
         return self.screens.get(name, mark, self.reading(name))
+
+    def tests(self):
+        """A tela Testes: o placar guardado com os textos do Docs, lidos a cada pedido."""
+        data, texts = dict(self.screen("testes")), duel_texts(self.cfg)
+        data["duelos"] = [dict(duel, texto=texts[duel["id"]]) if duel["id"] in texts else duel for duel in data["duelos"]]
+        started = {duel["id"] for duel in data["duelos"] if duel["situacao"] in ("rodando", "terminado")}
+        data["a_seguir"] = [item for item in texts.values() if item.get("situacao") == "a seguir" and item["id"] not in started]
+        return data
 
     def warm(self):
         """Ao ligar, relê uma por vez as telas que já foram abertas. Nas outras, nada é carregado: o servidor fica leve."""
@@ -522,6 +563,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ImportError:  # plugins separados: sem a parte de Agentes
                     return self._error(HTTPStatus.NOT_FOUND, "Parte Agents não instalada")
                 part = url.path[len("/api/tela-agentes"):].strip("/")
+                self.board.fresh_terms()
                 if part.startswith("conversa/"):
                     from . import agents_talks
                     return self._send(HTTPStatus.OK, agents_talks.exchange(self.board.store, self.board.cfg, part.split("/", 1)[1]))
@@ -532,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/testes":
                 if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                return self._send(HTTPStatus.OK, self.board.screen("testes"))
+                return self._send(HTTPStatus.OK, self.board.tests())
             if url.path.startswith("/api/retomar/"):
                 if not self._valid_token():  # traz o fim das transcrições locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -713,7 +755,8 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print(json.dumps(dict(url=url, pid=os.getpid()), ensure_ascii=False), flush=True)
     from . import decision_alert
-    server.decisions = decision_alert.Watch(store, cfg, url)
+    screens = server.RequestHandlerClass.board.screens
+    server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"))
     threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     threading.Thread(target=server.RequestHandlerClass.board.warm, daemon=True).start()
     try:

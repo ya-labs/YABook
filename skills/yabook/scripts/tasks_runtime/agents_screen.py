@@ -4,6 +4,7 @@
 painel de um agente. Fora do PC do trabalho, o que é da empresa não sai daqui, nem o texto.
 """
 import datetime
+import functools
 import json
 import re
 import subprocess
@@ -25,6 +26,37 @@ FIELDS = ("Resultado", "Mudou", "Prevenção", "Você decide", "Desde a sua últ
 _messages = {}  # {caminho: (marca do arquivo, última resposta)}
 _lists = {}  # {(quadro, o quê): (quando, lista)}: varrer as pastas do aplicativo é a maior parte do tempo
 LISTS_AGE = 30  # segundos até um chat novo aparecer
+
+
+STAMP = re.compile(r"^\d{4}-\d\d-\d\dT")  # hora não é texto: um código de quatro dígitos casaria com o ano
+
+
+def clean(company, value):
+    """(o valor sem o que é da empresa, se um texto dele próprio a citava). Item de lista que cita sai inteiro."""
+    if isinstance(value, str):
+        hit = not STAMP.match(value) and company.text(value)
+        return "" if hit else value, hit
+    if isinstance(value, list):
+        return [kept for kept, hit in (clean(company, item) for item in value) if not hit], False
+    if isinstance(value, dict):
+        found = {key: clean(company, item) for key, item in value.items()}
+        return {key: kept for key, (kept, _) in found.items()}, any(hit for _, hit in found.values())
+    return value, False
+
+
+def company_of(store, cfg):
+    return _Company(tree.index_of(store.list()), store.terms, cfg.get("machine"))
+
+
+def confidential(read):
+    """O ponto único por onde sai tudo da tela Agentes: confere todo texto, antes da resposta e do que é guardado."""
+    @functools.wraps(read)
+    def reader(store, cfg, *args, **kwargs):
+        value, hit = clean(company_of(store, cfg), read(store, cfg, *args, **kwargs))
+        if hit:
+            raise KeyError("Conteúdo da empresa")
+        return value
+    return reader
 
 
 class _Company:
@@ -93,8 +125,9 @@ def _read(path):
                     item = json.loads(row)
                 except ValueError:
                     continue
-                content = (item.get("message") or {}).get("content")
-                if item.get("isSidechain") or item.get("type") != "assistant" or not isinstance(content, list):
+                message_ = item.get("message") if isinstance(item, dict) else None
+                content = message_.get("content") if isinstance(message_, dict) else None
+                if not isinstance(content, list) or item.get("isSidechain") or item.get("type") != "assistant":
                     continue
                 text = "\n\n".join(block["text"].strip() for block in content if isinstance(block, dict)
                                    and block.get("type") == "text" and block.get("text"))
@@ -289,6 +322,7 @@ def _version(root=Path(__file__).resolve().parents[4]):
     return found if found != "0.0.0" else None
 
 
+@confidential
 def cards(store, cfg, now=None):
     """Orquestrador, coordenadores com os desenvolvedores e os demais agentes que estão em turno."""
     board = _Board(store, cfg, now)
@@ -322,6 +356,7 @@ def cards(store, cfg, now=None):
                 coordenadores=sorted(coordinators, key=lambda item: item["numero"] or 0), outros=others)
 
 
+@confidential
 def waiting_for_you(store, cfg, now=None):
     """O que espera a pessoa, pela mesma leitura das Decisões. Pergunta que um coordenador responde fica com ele."""
     board = _Board(store, cfg, now)
@@ -359,13 +394,18 @@ def _one_per_chat(waits):
     return list({same(item): dict(item, em=first[same(item)]) for item in latest.values()}.values())
 
 
+@confidential
 def detail(store, cfg, ref, now=None):
     """Painel de um agente: a última resposta e os campos dela. Agente da empresa não tem painel."""
-    person = _Board(store, cfg, now).person(ref)
+    board = _Board(store, cfg, now)
+    person = board.person(ref)
     if not person:
         raise KeyError("Agente inexistente: %s" % ref)
     message = person["mensagem"]
-    return dict(mensagem=message, campos=summary(message["texto"]) if message else [], coordenador=person["coordena"])
+    boss = person["coordena"] and person["coordena"].split("@")[0]
+    if boss and any(str(front["agente"] or "").split("@")[0] == boss for front in board.fronts):
+        boss = boss.replace("$", "%")  # dono de frente aparece com "%", como no resto da tela
+    return dict(mensagem=message, campos=summary(message["texto"]) if message else [], coordenador=boss)
 
 
 # Entregas: o que já entrou na dev e ainda não chegou ao Tasks instalado ------------------------
@@ -390,6 +430,7 @@ def _source(board):
     return None
 
 
+@confidential
 def deliveries(store, cfg, now=None):
     """{entregas: [...]} das integradas na dev depois do que está instalado; `None` quando não dá para saber o
     que está instalado. O pacote publicado não guarda o commit da dev: vale o commit que tem os mesmos arquivos."""

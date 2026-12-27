@@ -205,6 +205,68 @@ class AgentsScreenTest(unittest.TestCase):
         self.assertEqual([call.args[0] for call in reading.call_args_list], list(server.SCREENS))
         self.assertEqual(sorted(path.stem for path in (self.store.root / "local" / "telas").glob("*.json")), sorted(server.SCREENS))
 
+    def test_no_text_in_the_answer_cites_a_restricted_term_and_a_new_term_discards_what_was_stored(self):
+        self.store.terms = ["Loja Alfa"]
+        value, hit = agents_screen.clean(agents_screen.company_of(self.store, self.cfg), dict(
+            esperas=[dict(pergunta="Sigo?", recomendacao="Fechar a Loja Alfa", em="2026-01-01T10:00:00"),
+                     dict(pergunta="Sigo?", original=dict(texto="Publico a Loja Alfa?")), dict(pergunta="Publico o guia?")], com_coordenadores=1))
+        self.assertEqual((hit, [item["pergunta"] for item in value["esperas"]]), (False, ["Publico o guia?"]))
+        terms = self.home / "termos.txt"
+        terms.write_text("outra\n", encoding="utf-8")
+        board = server.Board(TaskStore(self.home / "dados", str(terms)), dict(self.cfg, terms=str(terms)))
+        stored = self.home / "dados/local/telas/agentes.json"
+        board.screens.get("agentes", lambda: "m", lambda: dict(frase="Loja Alfa"))
+        self.assertTrue(stored.exists())
+        terms.write_text("outra\nLoja Alfa\n", encoding="utf-8")
+        board.fresh_terms()
+        self.assertEqual((stored.exists(), board.store.terms), (False, ["outra", "Loja Alfa"]))
+
+    def test_a_chat_stopped_by_the_usage_limit_is_not_working(self):
+        self.chat(2, "Começo pelo guia.", stop="tool_use")
+        fronts.define(self.store, "+Guia", agent="$2")
+        with (self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")).open("a", encoding="utf-8") as log:
+            log.write(json.dumps(dict(type="assistant", timestamp=NOW.isoformat(), isApiErrorMessage=True, error="rate_limit",
+                                      message=dict(role="assistant", content=[dict(type="text", text="Limite atingido")])),
+                                 separators=(",", ":")) + "\n")
+        self.assertFalse(agents_screen.cards(self.store, self.cfg)["coordenadores"][0]["agente"]["turno"])
+
+    def test_a_valid_line_in_an_unexpected_shape_is_ignored(self):
+        self.chat(2, "Terminei o rascunho.", stop="tool_use")
+        fronts.define(self.store, "+Guia", agent="$2")
+        with (self.home / ".claude/projects/p" / (CHAT % 2 + ".jsonl")).open("a", encoding="utf-8") as log:
+            for row in ('{"type":"assistant","message":"texto SendMessage"}', '[{"type":"assistant"},"SendMessage"]',
+                        '{"type":"user","message":["SendMessage"]}'):
+                log.write(row + "\n")
+        self.assertEqual(agents_screen.cards(self.store, self.cfg)["coordenadores"][0]["agente"]["frase"], "Terminei o rascunho.")
+        agents_talks.listing(self.store, self.cfg)
+        agents_screen.waiting_for_you(self.store, self.cfg)
+
+    def test_a_target_given_by_number_reaches_that_agent_and_not_a_chat_without_name(self):
+        self.chat(2, self.send("%12", "Pode seguir com o guia."))
+        self.chat(12, "Certo.", title="Guia")
+        self.chat(30, "Outro.", title="$30")
+        talk = agents_talks.listing(self.store, self.cfg)["conversas"]
+        self.assertEqual([[side["numero"] for side in item["entre"]] for item in talk], [[2, 12]])
+
+    def test_the_panel_names_a_front_owner_with_the_percent_sign(self):
+        self.chat(2, "Terminei.")
+        fronts.define(self.store, "+Guia", agent="$2")
+        self.chat(5, "Pronto.")
+        with patch.object(agents_screen, "_opened", return_value={}), patch.object(agents_screen._Board, "person",
+                          return_value=dict(mensagem=None, coordena="$2")):
+            self.assertEqual(agents_screen.detail(self.store, self.cfg, "$5")["coordenador"], "%2")
+
+    def test_messages_are_read_in_parts_and_only_the_end_of_a_huge_stretch(self):
+        row = lambda text, key: json.dumps(dict(type="assistant", timestamp=NOW.isoformat(),
+                                                message=dict(content=self.send("alvo", text, key))), separators=(",", ":"))
+        path = self.home / "historico.jsonl"
+        path.write_text("\n".join([row("velho", "a"), "x" * 3000, row("novo", "b")]) + "\n" + row("incompleto", "c"), encoding="utf-8")
+        with patch.object(agents_talks, "LINE_CAP", 1024):
+            self.assertEqual([item[3] for item in agents_talks._envios(path)[0]], ["velho", "novo"])
+            agents_talks._sent.clear()
+            with patch.object(agents_talks, "SENT_CAP", 700):
+                self.assertEqual([item[3] for item in agents_talks._envios(path)[0]], ["novo"])
+
     def test_the_routes_need_the_page_token(self):
         board = server.make_server(self.store, self.cfg, port=0)
         threading.Thread(target=board.serve_forever, daemon=True).start()

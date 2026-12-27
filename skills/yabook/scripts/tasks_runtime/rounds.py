@@ -400,9 +400,11 @@ def _turn_of(path):
             item = json.loads(line)
         except ValueError:
             continue
-        if item.get("isSidechain") or item.get("type") not in ("assistant", "user"):
+        if not isinstance(item, dict) or item.get("isSidechain") or item.get("type") not in ("assistant", "user"):
             continue
         message = item.get("message") or {}
+        if not isinstance(message, dict):
+            continue
         content = message.get("content")
         blocks = content if isinstance(content, list) else [dict(type="text", text=content or "")]
         ended = item["type"] == "assistant" and message.get("stop_reason") == "end_turn"
@@ -438,6 +440,9 @@ def running(store, now, files, machine=None):
             continue
         helpers = [item for item in subagents(path, now) if item["estado"] == "trabalhando"] if inside else []
         working, since, step = _turn_of(path) if fresh or conversation in opened else (False, None, "")
+        # parado por limite não grava fim de turno: a mesma regra de open_turns
+        if working and _usage_limit("claude", path, _moment(since) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)):
+            working = False
         if working and (fresh or conversation in opened) or helpers:
             since = since or (opened.get(conversation) or {}).get("desde") or (helpers[0]["desde"] if helpers else None)
             found[conversation] = dict(desde=since, passo=step, subagentes=helpers, transcricao=str(path),
