@@ -9,6 +9,7 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | "continue a +Tasks" | `frente continuar +Tasks`: assume o número da frente neste chat e devolve o necessário |
 | Ver o plano | `frente mostrar +Tasks`, sem assumir |
 | Criar ou mudar | `frente definir +Tasks [--agente '$n'] [--assunto <nome>] [--documento <página>]` |
+| Escolher a cor | `frente definir +Tasks --cor <nome>`: `azul`, `verde` (verde-água), `laranja` (rosa), `roxo`, `marrom` (roxo acinzentado), `amarelo` (azul-claro), `vermelho`, `preto` (cinza), `branco` (lilás-claro) ou o mesmo com `-quadrado` (linha tracejada); duas frentes não usam a mesma |
 | "Fechado": escrever o plano no Docs | `frente escrever +Tasks [--desde "21/12 21:53"]`, em segundo plano (leva minutos); confira as páginas e `avisos` e crie os cards que faltam. Sem a fala que fecha, sai como rascunho, que o `definir` recusa |
 | Conferir o Docs | `yabook_docs.py conferir [--corrigir]`: links, índice e repetidos; `ligar` corrige a cada commit |
 | Gravar o plano fechado | `frente definir +Tasks --plano <arquivo.json>`; substitui os cards do anterior e leva os prontos para a coluna Pronto; `ficaram_no_backlog` traz o motivo dos outros |
@@ -39,10 +40,29 @@ primeira coluna de validação. O início, o PR e o merge chegam ao card pelo fl
 da issue. Ao fim de cada resposta, o hook anota se o card do plano tem código
 que ainda não saiu do computador.
 
+## Vários planos
+
+Uma frente pode ter mais de um plano, identificado pelo nome sem `+` e o número
+(`Agentes-2`). O plano 1 é a lista de cards da própria frente: a fila, `continuar`
+e `mostrar` seguem só ele. Uma tarefa fica em um plano só.
+
+| Pedido | Serviço |
+| --- | --- |
+| Ver os planos | `frente planos +Agentes` |
+| Criar | `frente plano-criar +Agentes --titulo "..." [--descricao "..."] [--documento <página>]` |
+| Renomear ou pausar | `frente plano-mudar +Agentes --numero 2 [--titulo "..."] [--situacao planejando\|pausado\|-]`; o plano 1 também ganha título assim |
+| Ligar uma tarefa | `frente incluir +Agentes @n --numero 2`; se ela já está em outro plano, só com `--mover` |
+| Tirar uma tarefa | `frente retirar +Agentes @n --numero 2`; a tarefa não muda |
+| Descartar | `frente plano-descartar +Agentes --numero 2`; o arquivo fica e o número não volta. O plano 1 não é descartado |
+
+Cada plano é um arquivo em `frentes/planos/`. Dois PCs que criam plano sem se falar
+repetem o número; a sincronização deixa o mais antigo e renumera o outro.
+`frente excluir` descarta os planos 2 em diante e apaga o título do plano 1. A resposta diz o que saiu; `frente restaurar +Tasks` traz a frente e os planos de volta.
+
 ## Dois papéis
 
 Desligado por padrão. `frente definir +Tasks --desenvolvedor novo` liga: o agente
-dono vira o coordenador e o desenvolvedor ganha um `$n`. `--desenvolvedor -` desliga.
+dono vira o coordenador e o desenvolvedor ganha um `$n` com a cor dele (`--cor` troca). `--desenvolvedor -` desliga.
 
 | Pedido | Serviço |
 | --- | --- |
