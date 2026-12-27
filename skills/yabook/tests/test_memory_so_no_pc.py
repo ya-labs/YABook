@@ -440,6 +440,91 @@ class LocalOnlyTest(unittest.TestCase):
         self.assertIn("recuperado", answer)
         self.assertNotIn("nenhuma gravação se perdeu", answer)
 
+    def stopped_join(self, name="gama"):
+        self.second_machine(name)
+        before = self.git("rev-parse", "HEAD")
+        self.cli("publish", code=9, MATAR_NO_GIT="--diff-filter=U")
+        return before
+
+    def test_commit_skipped_by_the_person_is_kept_in_a_reference(self):
+        before = self.stopped_join()
+        self.git("rebase", "--skip")
+        self.assertNotIn("pref-gama", self.records())
+        answer = self.cli("recover")["mensagem"]
+        self.assertEqual(self.git("for-each-ref", "--format=%(objectname)", "refs/yabook/recuperado"), before)
+        self.assertIn("refs/yabook/recuperado", answer)
+        self.assertNotIn("nenhuma gravação se perdeu", answer)
+        self.assertTrue(self.git("show", before + ":records/pref-gama.json"))
+
+    def test_commit_already_in_the_remote_is_not_a_loss(self):
+        self.second_machine("gama")
+        other = self.home / "outra"  # a outra máquina já publicou o mesmo lote, e depois mexeu de novo nele
+        self.git("fetch", "-q", str(self.base), "main", root=other)
+        self.git("checkout", "FETCH_HEAD", "--", "records/pref-gama.json", "history", root=other)
+        self.git("commit", "-q", "-m", "mesmo lote", root=other)
+        record = other / "records/pref-gama.json"
+        record.write_text(record.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "mexe de novo", root=other)
+        self.git("push", "-q", "origin", "main", root=other)
+        self.cli("publish", code=9, MATAR_NO_GIT="--diff-filter=U")
+        self.git("rebase", "--skip")
+        answer = self.cli("recover")
+        self.assertIn("nenhuma gravação se perdeu", answer["mensagem"])
+        self.assertEqual(self.git("for-each-ref", "refs/yabook/recuperado"), "")
+        self.assertIn("pref-gama", self.records())
+
+    def test_place_of_the_copy_is_said_even_when_the_publication_fails(self):
+        self.stopped_join()
+        record = self.base / "records/pref-alfa.json"
+        record.write_text(record.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        (self.base / "records/nota.txt").write_text("da pessoa", encoding="utf-8")
+        answer = self.cli("recover", code=1)
+        self.assertIn("recuperado", answer["mensagem"])
+        self.assertIn("nota.txt", answer["publication"]["error"])
+        self.assertEqual(len(self.recovered("records/pref-alfa.json")), 1)
+
+    def test_change_of_history_is_said_even_when_the_publication_fails(self):
+        self.stopped_join()
+        self.git("checkout", "--theirs", "--", "views")
+        self.git("add", "-A", "--", "views")
+        self.git("-c", "core.editor=true", "rebase", "--continue")
+        self.git("commit", "-q", "--allow-empty", "-m", "próprio")
+        answer = self.cli("recover", code=1)
+        self.assertIn("O histórico mudou por fora", answer["mensagem"])
+        self.assertTrue(answer["publication"]["error"])
+
+    def test_end_of_the_turn_does_not_wait_for_another_write(self):
+        sys.path.insert(0, str(SCRIPTS))
+        self.addCleanup(sys.path.remove, str(SCRIPTS))
+        from memory_runtime.core import Vault
+        self.cli("bootstrap", "--configurar")
+        self.git("remote", "add", "origin", str(self.home / "fora"))
+        self.learn("alfa", SEM_ENVIO="1")
+        self.git("remote", "remove", "origin")
+        code = "import sys; sys.path.insert(0, sys.argv[1])\nfrom memory_runtime.publish_worker import schedule\nschedule(sys.argv[2])"
+        with Vault(self.base).writing():  # outra gravação em curso
+            subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(self.base)], env=self.env, check=True, timeout=14)
+        self.assertTrue(self.pending())
+        self.schedule()
+        self.assertFalse(self.pending())
+
+    def test_file_deleted_after_the_stop_comes_back_and_is_named(self):
+        self.stopped_join()
+        (self.base / "records/pref-alfa.json").unlink()
+        answer = self.cli("recover")["mensagem"]
+        self.assertIn("records/pref-alfa.json", answer)
+        self.assertNotIn("arquivos copiados", answer)
+        self.assertFalse((self.base / ".yabook-local/recuperado").exists())
+        self.assertIn("pref-alfa", self.records())
+
+    def test_file_in_the_way_of_undoing_is_named(self):
+        self.stopped_join()
+        self.git("rm", "-q", "--cached", "records/pref-gama.json")  # sai do Git e fica na pasta: o Git não passa por cima dele
+        answer = self.cli("recover", code=1)
+        self.assertEqual(answer["status"], "blocked")
+        self.assertIn("records/pref-gama.json", answer["mensagem"])
+        self.assertTrue((self.base / "records/pref-gama.json").exists())
+
     def test_edit_stays_when_the_copy_fails(self):
         self.second_machine("gama")
         self.cli("publish", code=9, MATAR_NO_GIT="--diff-filter=U")

@@ -443,7 +443,7 @@ def main():
         result = apply_and_publish(vault, args.id, args.approval_hash)
     elif args.command == "recover":
         result = recover(vault)
-        failed = result.get("status") in ("locked", "blocked")
+        failed = result.get("status") in ("locked", "blocked") or (result.get("publication") or {}).get("status") == "failed"
     elif args.command == "review":
         result = vault.review()
     else:

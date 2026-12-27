@@ -784,11 +784,43 @@ def _added_commits(vault, onto, before):
     def commits(tip):
         span = onto + ".." + tip
         found = set(git(vault.root, "log", "--format=%at %ae %s", span).stdout.splitlines())
-        patches = git(vault.root, "log", "--format=%x00%at %ae %s", "-p", "--no-ext-diff", "--no-textconv", "--no-color", span,
+        patches = git(vault.root, "log", "--format=%x00%at %ae %s", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", span,
                       "--", ".", ":(exclude)views").stdout.split("\0")
-        # O endereço do trecho muda ao reaplicar; o texto dele, não. As visões ficam fora: são geradas.
-        return found | {"\n".join(line for line in patch.splitlines() if not line.startswith(("index ", "@@"))) for patch in patches}
+        return found | set(map(_changes, patches))
     return bool(commits("HEAD") - commits(before))
+
+
+def _changes(patch):
+    """O que um commit muda: o endereço do trecho difere ao reaplicar; o texto dele, não. Pedir sem as visões, que são geradas."""
+    return "\n".join(line for line in patch.splitlines() if not line.startswith(("index ", "@@")))
+
+
+def _left_out(vault, onto, before):
+    """Algum commit de antes da junção ficou sem o conteúdo dele no histórico atual, nem reaplicado nem já vindo do remoto."""
+    def patches(span):
+        text = git(vault.root, "log", "--format=%x00", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", span,
+                   "--", ".", ":(exclude)views").stdout
+        return {_changes(patch).strip() for patch in text.split("\0")}
+    start = git(vault.root, "merge-base", onto, before).stdout.strip()
+    differ = set(git(vault.root, "diff", "--no-renames", "--name-only", "-z", before, "HEAD", "--", ".", ":(exclude)views").stdout.split("\0")) - {""}
+    if not differ:
+        return False
+    present = patches(start + "..HEAD")
+    for commit in git(vault.root, "rev-list", onto + ".." + before).stdout.split():
+        files = set(git(vault.root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit).stdout.split("\0"))
+        if files & differ and not patches("%s^!" % commit) <= present:
+            return True
+    return False
+
+
+def _keep(vault, commit, name=None):
+    ref = "refs/yabook/recuperado/" + (name or _stamp())
+    git(vault.root, "update-ref", ref, commit)
+    return "commits em %s (`git log %s`)" % (ref, ref)
+
+
+def _stamp():
+    return time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
 
 
 def _undo_join(vault):
@@ -799,27 +831,33 @@ def _undo_join(vault):
     onto, before = ((rebase / name).read_text(encoding="utf-8").strip() for name in ("onto", "orig-head"))
     # AUTO_MERGE é a pasta como o Git a deixou no conflito; sem ele, o que não está em HEAD conta como mudança.
     tree = "AUTO_MERGE" if (vault.root / ".git/AUTO_MERGE").exists() else "HEAD"
-    changed = [path for path in git(vault.root, "diff", "--name-only", "-z", tree, "--", ".", ":(exclude)views").stdout.split("\0") if path]
-    name, copies = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], []
-    if changed:
+    changed = [path for path in git(vault.root, "diff", "--no-renames", "--name-only", "-z", tree, "--", ".", ":(exclude)views").stdout.split("\0") if path]
+    name, copies = _stamp(), []
+    present = [path for path in changed if (vault.root / path).exists()]
+    if present:
         folder = vault.local / "recuperado" / name
-        for path in changed:
+        for path in present:
             source, target = vault.root / path, folder / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            if source.exists():
-                shutil.copyfile(source, target)
-                if source.read_bytes() != target.read_bytes():
-                    raise ValueError("A cópia de %s não ficou igual; nada foi desfeito. Libere espaço no disco e repita `recover`" % path)
-        copies.append("arquivos em %s" % folder)
+            shutil.copyfile(source, target)
+            if source.read_bytes() != target.read_bytes():
+                raise ValueError("A cópia de %s não ficou igual; nada foi desfeito. Libere espaço no disco e repita `recover`" % path)
+        copies.append("arquivos copiados em %s" % folder)
+    if gone := set(changed) - set(present):
+        copies.append("arquivos apagados, que voltaram: " + some(gone))
     if _added_commits(vault, onto, before):
-        ref = "refs/yabook/recuperado/" + name
-        git(vault.root, "update-ref", ref, "HEAD")
-        copies.append("commits em %s (`git log %s`)" % (ref, ref))
-    git(vault.root, "rebase", "--abort")
+        copies.append(_keep(vault, "HEAD", name))
+    undone = git(vault.root, "rebase", "--abort", check=False)
+    if undone.returncode:
+        blocking = [line.strip() for line in undone.stderr.splitlines() if line.startswith("\t")]
+        raise ValueError(" ".join(filter(None, (
+            "A junção com o remoto não pôde ser desfeita: " + (
+                "o Git não passa por cima de %s. Leve para outra pasta e repita `recover`." % some(blocking) if blocking else _reason(undone) + "."),
+            COPIED % "; ".join(copies) if copies else ""))))
     return "; ".join(copies)
 
 
-COPIED = "O que mudou depois da parada foi copiado antes: %s. Compare e grave de novo o que faltar."
+COPIED = "O que mudou depois da parada: %s. Compare e grave de novo o que faltar."
 
 
 def _resume_join(vault):
@@ -831,6 +869,7 @@ def _resume_join(vault):
     if copies:
         message = "A junção com o remoto que parou no meio foi desfeita. " + COPIED % copies
     if git(vault.root, "rev-parse", "HEAD").stdout.strip() != state["antes"]:
+        left_out = _left_out(vault, state["remoto"], state["antes"])
         joined = not git(vault.root, "merge-base", "--is-ancestor", state["remoto"], "HEAD", check=False).returncode
         if not joined or _added_commits(vault, state["remoto"], state["antes"]):
             message = "O histórico mudou por fora depois que a junção com o remoto parou; nada foi desfeito. Confira com `git log`."
@@ -840,6 +879,10 @@ def _resume_join(vault):
             except (OSError, ValueError) as error:
                 raise ValueError("A junção com o remoto terminou inválida (%s). O estado de antes está no commit %s; nada foi "
                                  "descartado. Avise a pessoa." % (error, state["antes"])) from error
+        if left_out:
+            message = (message if message.startswith("O histórico") else "A junção com o remoto terminou.") + (
+                " Parte do que estava salvo neste PC ficou fora do histórico atual, e foi guardada: %s. Compare e grave de novo o que "
+                "faltar." % _keep(vault, state["antes"]))
     marker.unlink()
     return message
 
@@ -880,7 +923,10 @@ def recover(vault):
                 return dict(result, status="blocked", mensagem=str(error))
             result = dict(result, status="recovered", mensagem=message)
     if (vault.local / "publication.json").exists():
-        result = dict(result, publication=settle(vault))
+        try:
+            result = dict(result, publication=settle(vault))
+        except (OSError, ValueError) as error:  # a resposta acima ainda precisa chegar: é ela que diz onde ficou a cópia
+            result = dict(result, publication=dict(status="failed", error=str(error)))
         if result.get("status") == "unchanged":
             result["mensagem"] = "Nenhuma gravação ficou pela metade; havia uma publicação pendente, com o resultado em publication."
     elif result.get("status") != "unchanged":

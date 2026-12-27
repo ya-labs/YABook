@@ -72,7 +72,8 @@ def schedule(root, config_path=None):
         return None
     if receipt.get("commit") and not has_remote(vault):
         try:
-            publish(vault)  # sem remoto o commit já conclui: nem processo de envio, nem aviso
+            with vault.writing(timeout=5):  # roda no hook, que tem prazo; com outra gravação em curso, fica para a próxima vez
+                publish(vault)  # sem remoto o commit já conclui: nem processo de envio, nem aviso
         except (OSError, ValueError):
             pass
         return None
