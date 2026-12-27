@@ -136,6 +136,25 @@ class DiretoTest(unittest.TestCase):
         self.lose(self.event("SessionStart", "s2", source="compact"))
         self.assertEqual([self.ask(session="s2").count(MARK) for _ in range(2)], [1, 0])
 
+    def test_choice_not_saved_still_survives_the_compaction(self):
+        self.cli("ligar", "--maquina")
+        with patch.object(hook.SessionState, "save", side_effect=TimeoutError):
+            self.lose(self.event("SessionStart", "s1", source="startup"))
+        self.assertEqual([self.ask().count(MARK), self.ask().count(MARK), self.start("compact").count(MARK)], [1, 0, 1])
+
+    def test_notice_after_a_cancelled_opening_does_not_double_the_rules(self):
+        self.cli("ligar", "--maquina")
+        self.lose(self.event("SessionStart", "s1", source="startup"))
+        hook.write_mark(hook.opening_mark(dict(session_id="s1")), "startup", (), False)
+        texts = [self.ask("<task-notification>fim</task-notification>"), self.ask(), self.ask()]
+        self.assertEqual([text.count(MARK) for text in texts], [0, 1, 0])
+
+    def test_first_message_with_only_an_image_brings_the_rules(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.assertIn(MARK, self.ask(""))
+        self.assertNotIn(MARK, self.ask())
+
     def test_measure_says_when_the_rules_came(self):
         self.cli("ligar", "--maquina")
         self.start()
