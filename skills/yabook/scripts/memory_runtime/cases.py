@@ -100,6 +100,11 @@ def _take(root, ids):
 
 def approve(vault, ids, publish=None):
     """Move candidatos para o conjunto de casos e publica o arquivo na base privada."""
+    with vault.writing():
+        return _approve(vault, ids, publish)
+
+
+def _approve(vault, ids, publish):
     if not ids:
         raise ValueError("Informe os candidatos a aprovar")
     records = vault.snapshot()["records"]
@@ -108,11 +113,10 @@ def approve(vault, ids, publish=None):
     if missing:
         raise ValueError("Registro esperado não existe mais: " + ", ".join(missing))
     current = _editable(vault.root)
-    from .gitstore import clean, publish as publish_git
+    from .gitstore import clean, publish as publish_git, ready
     versioned = (vault.root / ".git").exists()
     if versioned:  # recusa antes de mexer: depois, o caso ficaria fora do commit e travaria a base
-        if (vault.local / "publication.json").exists():
-            raise ValueError("Publicação pendente; execute publish antes de aprovar casos")
+        ready(vault)
         clean(vault)
     taken = _take(vault.root, ids)
     for row in taken:

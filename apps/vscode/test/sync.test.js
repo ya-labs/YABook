@@ -21,6 +21,8 @@ test('versão local mais recente é um resultado válido da verificação', asyn
 
 test('memória com conflitos ou curadoria não é tratada como sincronizada', () => {
   assert.equal(memoryStatus({ own: { status: 'conflict' } }), 'revisao');
+  assert.equal(memoryStatus({ status: 'refused', own: { status: 'refused' }, sources: [] }), 'revisao');
+  assert.equal(memoryStatus({ publication: { status: 'refused' } }), 'revisao');
   assert.equal(memoryStatus({ curation: { candidates: [{}] } }), 'revisao');
   assert.equal(memoryStatus({ publication: { status: 'pending_push' } }), 'revisao');
   assert.equal(memoryStatus({ publication: { status: 'pending_commit' } }), 'revisao');

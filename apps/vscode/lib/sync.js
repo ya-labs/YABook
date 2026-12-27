@@ -33,7 +33,7 @@ async function guardInitial({ initial, offline, decide, retry }) {
 }
 
 function memoryStatus(result) {
-  const failures = new Set(['conflict', 'pending_review', 'pending_push', 'pending_commit', 'offline', 'offline_or_invalid', 'local_only', 'error', 'failed']);
+  const failures = new Set(['conflict', 'refused', 'locked', 'pending_review', 'pending_push', 'pending_commit', 'offline', 'offline_or_invalid', 'local_only', 'error', 'failed']);
   if ([result.status, result.own?.status, result.publication?.status].some((status) => failures.has(status))) return 'revisao';
   if (result.own?.ahead > 0 && result.publication?.status !== 'published') return 'revisao';
   if ((result.curation?.candidates || []).length || (result.curation?.skipped_sources || []).length) return 'revisao';
