@@ -1,10 +1,8 @@
-"""Chat parado esperando a pessoa (#995): um registro por conversa, feito só dos eventos do hook.
+"""Chat parado esperando a pessoa (#995).
 
-`pergunta` vem do Stop; `parada` é o pedido de permissão. Quem limpa é o servidor, lendo a conversa: a parada some quando
-o chat volta a trabalhar; a pergunta, só quando a pessoa escreve. A interrupção é lida direto da conversa. Vale nesta
-máquina, para conversas do Claude.
-
-Um arquivo por conversa, sem a trava dos cards: cada chat grava só o seu, mesmo com a base ocupada."""
+Pergunta e interrupção são lidas da própria conversa (`decisions._chats`). Aqui fica só o pedido de permissão, que a
+conversa não mostra: um arquivo por conversa, gravado pelo hook sem a trava dos cards e sem ler o quadro. Vale nesta
+máquina, para conversas do Claude."""
 import datetime
 import json
 import os
@@ -23,8 +21,7 @@ except ImportError:  # plugins separados: sem a parte de Agentes
 FOLDER = Path("local", "esperas")
 ANSWERED = Path("local", "esperas-respondidas.jsonl")  # quanto cada espera durou, para medir o efeito
 AFTER = 600  # segundos parado até o aviso
-KINDS = {"pergunta": "Esperando a sua resposta", "interrompido": "Você parou o chat; falta dizer o próximo passo",
-         "permissao": "Pedido de permissão"}
+_trails = {}  # arquivo da conversa -> (data e tamanho, o que ele mostra): não relê o que não mudou
 
 
 def _file(store, conversation):
@@ -32,172 +29,175 @@ def _file(store, conversation):
 
 
 def _read(path):
+    """O registro, ou {} quando o arquivo não tem o formato esperado."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        since = datetime.datetime.fromisoformat(data["desde"])
+        if since.tzinfo and isinstance(data["conversa"], str) and isinstance(data["ferramenta"], str):
+            return data
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return {}
 
 
 def records(store):
-    """{conversa: espera}. O que passou do prazo das decisões sai da pasta."""
+    """{conversa: pedido de permissão}. O que passou do prazo das decisões sai da pasta, mesmo ilegível."""
     folder, found = store.root / FOLDER, {}
-    limit = _now(datetime.datetime.now().astimezone() - datetime.timedelta(days=decisions.DAYS))
+    limit = datetime.datetime.now().astimezone() - datetime.timedelta(days=decisions.DAYS)
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
         item = _read(path)
-        if not item.get("conversa"):
+        try:
+            old = (datetime.datetime.fromisoformat(item["desde"]) < limit) if item else path.stat().st_mtime < limit.timestamp()
+            if old:
+                path.unlink(missing_ok=True)
+                continue
+        except OSError:
             continue
-        if item.get("atualizado", limit) < limit:
-            path.unlink(missing_ok=True)
-            continue
-        found[item["conversa"]] = item
+        if item:
+            found[item["conversa"]] = item
     return found
 
 
-def _now(when=None):
-    return (when or datetime.datetime.now().astimezone()).isoformat(timespec="seconds")
-
-
-def _coordinator(store, provider, conversation, task):
-    """Campo do cadastro, frente do agente, frente do card ativo ou ninguém. Quem abriu o chat não conta."""
-    agent = agents.find_chat(store, provider, conversation)
-    if agent and agent.get("coordenador"):
-        return agent["coordenador"]
-    front = fronts.of_agent(store, agent) if agent and fronts else None
-    if front and front["agente"] and front["agente"] != agents.reference(agent):
-        return "%s · %s" % (front["agente"], front["nome"])
-    task = task or (agent or {}).get("frente")  # chat que ainda não escolheu card nesta sessão: o card do agente
-    face = fronts.identities(store)[1].get(task) if task and fronts else None
-    if face and not (agent and face["numero"] == agent["numero"]):
-        return face["nome"]
-    return "sem coordenador"
-
-
-def _session(store, session):
-    try:
-        data = json.loads((store.root / "local" / "sessoes" / (session + ".json")).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _put(store, session, provider, conversation, field, value, when=None):
-    path = _file(store, conversation)
-    item = _read(path)
-    old = item.get(field) or {}
-    if old and all(old.get(key) == value[key] for key in value):
-        return  # o mesmo aviso de novo não recomeça a contagem
-    item.update(conversa=conversation, provedor=provider, sessao=session, atualizado=_now(when))  # só o do evento: o hook não lê o quadro
-    item[field] = dict(value, desde=_now(when))
-    atomic_write(path, json.dumps(item, ensure_ascii=False))
-
-
-def stopped(store, session, provider, conversation, message, when=None):
-    """Fim de resposta: o chat voltou a falar, então a parada acabou; pergunta nova vale no lugar da anterior."""
+def halted(store, provider, conversation, tool="", when=None):
+    """Cada pedido regrava a hora: o anterior já foi resolvido, ou o chat não teria chegado a este."""
     if not str(provider).startswith("claude"):
         return  # sem a conversa para ler, a espera nunca sairia da lista
-    clear(store, conversation, ("parada",), when)
-    left = decisions.decision(message or "")
-    if left:
-        _put(store, session, provider, conversation, "pergunta", dict(texto=left["texto"], recomendacao=left["recomendacao"]), when)
+    since = (when or datetime.datetime.now().astimezone()).isoformat()
+    atomic_write(_file(store, conversation), json.dumps(dict(conversa=conversation, ferramenta=tool, desde=since), ensure_ascii=False))
 
 
-def halted(store, session, provider, conversation, kind, tool="", when=None):
-    _put(store, session, provider, conversation, "parada", dict(tipo=kind, ferramenta=tool), when)
-
-
-def clear(store, conversation, fields=("parada", "pergunta"), when=None, since=None):
-    """`parada` quando o chat volta a trabalhar; as duas quando a pessoa escreve. Com `since` ({campo: desde}), só sai a
-    espera que foi conferida: a que o chat gravou depois fica."""
+def clear(store, conversation, since=None, when=None):
+    """Tira o pedido. Com `since`, só o que foi conferido: o que o chat gravou depois fica."""
     path = _file(store, conversation)
-    if not any(field in _read(path) for field in fields):
-        return
     claim = path.with_name("%s.%d-%d.limpando" % (path.stem, os.getpid(), threading.get_ident()))
     try:
         os.replace(path, claim)  # tira o arquivo do caminho de uma vez: o que o chat gravar agora é outro
     except OSError:
-        return  # em uso: a próxima leitura tenta de novo
+        return  # já saiu, ou em uso: a próxima leitura tenta de novo
     item = _read(claim)
-    done = [item.pop(field) for field in fields
-            if field in item and (since is None or item[field]["desde"] == since.get(field))]
-    if "parada" in item or "pergunta" in item:
+    if item and since and item["desde"] != since:
         try:
-            with open(path, "x", encoding="utf-8") as handle:  # só se o chat não gravou outra nesse meio
+            with open(path, "x", encoding="utf-8") as handle:  # só se o chat não gravou outro nesse meio
                 handle.write(json.dumps(item, ensure_ascii=False))
         except FileExistsError:
             pass
+        item = {}
     claim.unlink(missing_ok=True)
-    now = when or datetime.datetime.now().astimezone()
-    for wait in done:
-        minutes = round((now - datetime.datetime.fromisoformat(wait["desde"])).total_seconds() / 60, 1)
-        line = dict(ts=_now(now), tipo=wait.get("tipo", "pergunta"), minutos=minutes)
+    if item:
+        now = when or datetime.datetime.now().astimezone()
+        minutes = round((now - datetime.datetime.fromisoformat(item["desde"])).total_seconds() / 60, 1)
         with open(store.root / ANSWERED, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(line, ensure_ascii=False) + "\n")
+            handle.write(json.dumps(dict(ts=now.isoformat(timespec="seconds"), tipo="permissao", minutos=minutes)) + "\n")
 
 
-def settle(store):
-    """Tira o que a conversa mostra que já passou. A mensagem automática ou de outro chat não responde pergunta."""
+def _trail(path):
+    """(falas da pessoa, momentos de trabalho, ferramentas pedidas, ferramentas respondidas) do fim da conversa."""
     from notices import own_prompt
-    files = None
-    for conversation, item in records(store).items():
-        files = conversations._files() if files is None else files
-        path = files.get(conversation)
+    try:
+        stat = path.stat()
+    except OSError:
+        return [], [], [], {}
+    mark = stat.st_mtime_ns, stat.st_size
+    known = _trails.get(path)
+    if known and known[0] == mark:
+        return known[1]
+    persons, worked, uses, results = [], [], [], {}
+    rows = list(rounds._lines(path, decisions.TAIL))
+    marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
+    for row in rows:
+        try:
+            line = json.loads(row)
+        except ValueError:
+            continue
+        if not isinstance(line, dict) or line.get("isSidechain") or line.get("isMeta"):
+            continue
+        moment = rounds._moment(line.get("timestamp")) if line.get("timestamp") else None
+        if not moment:
+            continue
+        message = line.get("message") if isinstance(line.get("message"), dict) else {}
+        content = message.get("content")
+        blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+        said = content if isinstance(content, str) else " ".join(str(block.get("text") or "") for block in blocks)
+        typed = conversations._person(line) and (not marked or decisions._typed(line)) and own_prompt(said)
+        if typed or decisions._interrupted(message):  # parar o chat também encerra o pedido
+            persons.append(moment)
+        for block in blocks:
+            if block.get("type") == "tool_use":
+                uses.append((block.get("id"), block.get("name"), moment))
+            elif block.get("type") == "tool_result":
+                results[block.get("tool_use_id")] = moment
+        if line.get("type") == "assistant" or any(block.get("type") == "tool_result" for block in blocks):
+            worked.append(moment)
+    found = persons, worked, uses, results
+    _trails[path] = mark, found
+    return found
+
+
+def _ended(path, tool, since):
+    """Quando o pedido deixou de esperar, ou None.
+
+    Sai quando a pessoa escreve, ou quando a ferramenta pedida tem resultado; outra que termina em paralelo não tira.
+    Sem achar a ferramenta na conversa, sai com qualquer trabalho posterior."""
+    persons, worked, uses, results = _trail(path)
+    if later := [moment for moment in persons if moment > since]:
+        return min(later)
+    turn = max((moment for moment in persons if moment <= since), default=None)
+    asked = [(use, moment) for use, name, moment in uses if name == tool and moment <= since and (not turn or moment > turn)]
+    if asked:
+        ends = [results[use] for use, moment in asked if use in results and results[use] >= moment]
+        return max(ends) if len(ends) == len(asked) else None
+    return min((moment for moment in worked if moment > since), default=None)
+
+
+def pending(store, files=None):
+    """(conversa, arquivo da conversa, registro) de cada pedido de permissão aberto; o que já passou sai aqui."""
+    found = records(store)
+    files = conversations._files() if found and files is None else files
+    for conversation, item in found.items():
+        path = files.get(conversation.lower())
         if not path:
             continue
-        seen = {field: item[field]["desde"] for field in ("parada", "pergunta") if field in item}
-        since = {field: rounds._moment(value) for field, value in seen.items()}
-        rows = list(rounds._lines(path, decisions.TAIL))
-        marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
-        for row in rows:
-            try:
-                line = json.loads(row)
-            except ValueError:
-                continue
-            if not isinstance(line, dict) or line.get("isSidechain") or line.get("isMeta"):
-                continue
-            moment = rounds._moment(line.get("timestamp")) if line.get("timestamp") else None
-            if not moment:
-                continue
-            message = line.get("message") if isinstance(line.get("message"), dict) else {}
-            content = message.get("content")
-            blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
-            said = content if isinstance(content, str) else " ".join(str(block.get("text") or "") for block in blocks)
-            person = (conversations._person(line) and (not marked or decisions._typed(line))
-                      and not decisions._interrupted(message) and own_prompt(said))
-            worked = line.get("type") == "assistant" or any(block.get("type") == "tool_result" for block in blocks)
-            fields = ("parada", "pergunta") if person else ("parada",) if worked else ()
-            done = tuple(field for field in fields if field in since and moment > since[field])
-            if done:
-                clear(store, conversation, done, moment, seen)
-                since = {field: value for field, value in since.items() if field not in done}
+        end = _ended(path, item["ferramenta"], datetime.datetime.fromisoformat(item["desde"]))
+        if end:
+            clear(store, conversation, item["desde"], end)
+        else:
+            yield conversation, path, item
 
 
-def pending(store):
-    """(conversa, registro, tipo, dados) de cada chat parado; a parada vale mais que a pergunta guardada.
-
-    O card e o coordenador são achados aqui, na leitura, pela conversa."""
-    for conversation, item in records(store).items():
-        found = item.get("parada") or item.get("pergunta")
-        if found:
-            task = _session(store, item.get("sessao") or "").get("ativa")
-            item = dict(item, tarefa=task, coordenador=_coordinator(store, item.get("provedor"), conversation, task))
-            yield conversation, item, found.get("tipo", "pergunta"), found
+def text(tool):
+    return "Pedido de permissão" + (" para %s" % tool if tool else "")
 
 
-def text(kind, found):
-    if kind == "pergunta":
-        return found.get("texto") or KINDS[kind]
-    return KINDS[kind] + (" para %s" % found["ferramenta"] if found.get("ferramenta") else "")
+def coordinators(store, owners, cards):
+    """(conversa, card) -> quem responde a pergunta do chat. O quadro é lido uma vez para a tela toda.
+
+    Campo do cadastro, frente do agente, frente do card ativo ou ninguém. Quem abriu o chat não conta."""
+    crew = {ref: front for front in reversed(fronts.listing(store)) for ref in fronts._crew(front)} if fronts else {}
+
+    def of(conversation, task):
+        agent = owners.get(("claude", conversation))
+        if agent and agent.get("coordenador"):
+            return agent["coordenador"]
+        front = crew.get(agents.reference(agent)) if agent else None
+        if front and front["agente"] and front["agente"] != agents.reference(agent):
+            return "%s · %s" % (front["agente"], front["nome"])
+        task = task or (agent or {}).get("frente")  # chat que ainda não escolheu card nesta sessão: o card do agente
+        face = cards.get(task) if task else None
+        if face and not (agent and face["numero"] == agent["numero"]):
+            return face["nome"]
+        return "sem coordenador"
+
+    return of
 
 
 def relayed(item):
     """Pergunta de chat que um coordenador responde: aparece na tela com o nome dele, sem aviso do sistema. Permissão,
     interrupção e pergunta sem coordenador só a pessoa resolve."""
-    return (item["origem"] == "chat" and item.get("espera") in (None, "pergunta")
-            and item.get("coordenador") not in (None, "sem coordenador"))
+    return item["origem"] == "chat" and not item.get("espera") and item.get("coordenador") not in (None, "sem coordenador")
 
 
 def young(since, now=None):
     """Espera com menos de 10 minutos: aparece na tela, mas ainda não avisa."""
+    moment = rounds._moment(since) if since else None
     now = now or datetime.datetime.now().astimezone()
-    return bool(since) and (now - datetime.datetime.fromisoformat(since)).total_seconds() < AFTER
+    return bool(moment) and (now - moment).total_seconds() < AFTER

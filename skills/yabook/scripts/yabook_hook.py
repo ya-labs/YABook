@@ -1152,7 +1152,7 @@ def waiting_event(event):
         return
     asked = re.search(r"permission to use (\S+)", event.get("message") or "")
     tool = event.get("tool_name") or (asked.group(1) if asked else "")
-    tasks_capture("waiting", "halted", state_path(event).stem, host(event), event.get("session_id", ""), "permissao", tool)
+    tasks_capture("waiting", host(event), event.get("session_id", ""), tool)
 
 
 CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
@@ -2307,8 +2307,6 @@ def run(event, ready=None):
                 session.save(state)
         except Exception:  # medição nunca bloqueia o turno
             pass
-        if not by_subagent(event):
-            tasks_capture("waiting", "stopped", path.stem, host(event), event.get("session_id", ""), message)
         step = next_step(message)
         if step != state.get("proxima_etapa"):
             if step:
