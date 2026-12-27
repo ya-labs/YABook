@@ -46,8 +46,10 @@ class DiretoTest(unittest.TestCase):
         return out.getvalue()
 
     def hook(self, name, cwd=None, session="s1", **fields):
-        output = hook.run(dict(hook_event_name=name, session_id=session, cwd=str(cwd or self.app),
-                               transcript_path=str(self.transcript), **fields))
+        output, after = hook.respond(dict(hook_event_name=name, session_id=session, cwd=str(cwd or self.app),
+                                          transcript_path=str(self.transcript), **fields), None)
+        for action in after:
+            action()
         return output.get("hookSpecificOutput", {}).get("additionalContext", "")
 
     def start(self, source="startup", **fields):
@@ -93,34 +95,59 @@ class DiretoTest(unittest.TestCase):
         self.assertNotIn(MARK, self.start("resume"))
         self.assertIn(MARK, self.ask(cwd=self.other))
 
-    def test_late_opening_delivers_once(self):
-        self.cli("ligar", "--maquina")
-        start = dict(hook_event_name="SessionStart", source="startup", cwd=str(self.app), transcript_path=str(self.transcript))
-        ask = dict(start, hook_event_name="UserPromptSubmit", prompt="implemente a issue #1")
-        for session, opened in (("cancelada", False), ("sem-gravar", None), ("escolha-gravada", True)):
-            with self.subTest(session):
-                if opened is not False:
-                    event = dict(start, session_id=session)
-                    with patch.object(hook.SessionState, "save", return_value=False) if opened is None else contextlib.nullcontext():
-                        hook.respond(event, None)
-                    if opened:  # a escolha foi gravada, mas a abertura foi cancelada antes de sair
-                        hook.write_mark(hook.opening_mark(event), "startup", (), False)
-                texts = []
-                for _ in range(2):
-                    output, after = hook.respond(dict(ask, session_id=session), None)
-                    [action() for action in after]
-                    texts.append(output.get("hookSpecificOutput", {}).get("additionalContext", ""))
-                self.assertEqual([text.count(MARK) for text in texts], [1, 0])
+    def event(self, name, session, **fields):
+        return dict(hook_event_name=name, session_id=session, cwd=str(self.app), transcript_path=str(self.transcript), **fields)
 
-    def test_slow_search_does_not_lose_the_rules(self):
+    def lose(self, event):
+        """O hook roda, mas o aplicativo o cancela antes de receber a saída."""
+        with contextlib.suppress(TimeoutError):
+            hook.respond(event, None)
+
+    def test_cancelled_opening_delivers_with_the_first_message(self):
+        self.cli("ligar", "--maquina")
+        for name, broken in (("antes-de-tudo", None), ("depois-da-escolha", contextlib.nullcontext()),
+                             ("estado-sem-gravar", patch.object(hook.SessionState, "save", return_value=False)),
+                             ("sem-sinal", patch.object(hook, "hold_direto", side_effect=TimeoutError))):
+            with self.subTest(name):
+                if broken:
+                    with broken:
+                        self.lose(self.event("SessionStart", name, source="startup"))
+                    self.lose(self.event("UserPromptSubmit", name, prompt="primeira, cancelada"))
+                self.assertEqual([self.ask(session=name).count(MARK) for _ in range(3)], [1, 0, 0])
+
+    def test_late_or_unsaved_prompt_delivers_once(self):
+        self.cli("ligar", "--maquina")
+        for name, broken in (("prazo", patch.object(hook, "within", lambda deadline, work, ready, **more: dict(ready))),
+                             ("sem-gravar", patch.object(hook.SessionState, "save", return_value=False))):
+            with self.subTest(name):
+                self.start(session=name)
+                with broken:
+                    self.assertEqual(self.ask(session=name).count(MARK), 1)
+                self.assertNotIn(MARK, self.ask(session=name))
+
+    def test_compaction_never_doubles_or_delays_the_rules(self):
         self.cli("ligar", "--maquina")
         self.start()
-        ready = {}
-        with patch.object(hook, "tasks_capture", side_effect=TimeoutError):
-            with self.assertRaises(TimeoutError):
-                hook.run(dict(hook_event_name="UserPromptSubmit", session_id="s1", cwd=str(self.app), prompt="implemente",
-                              transcript_path=str(self.transcript)), ready)
-        self.assertIn(MARK, ready["pedido"])
+        self.assertNotIn(MARK, self.start("compact"))  # antes da primeira mensagem, saem com ela
+        self.assertEqual(self.ask().count(MARK), 1)
+        with patch.object(hook.SessionState, "save", return_value=False):
+            self.assertIn(MARK, self.start("compact"))
+        self.start(session="s2")
+        self.lose(self.event("SessionStart", "s2", source="compact"))
+        self.assertEqual([self.ask(session="s2").count(MARK) for _ in range(2)], [1, 0])
+
+    def test_subagent_does_not_take_the_turn_of_the_conversation(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.assertNotIn(MARK, self.ask(agent_id="a1"))
+        self.assertIn(MARK, self.ask())
+
+    def test_new_conversation_with_the_mode_off_clears_the_waiting_rules(self):
+        self.cli("ligar", "--maquina")
+        self.start()
+        self.cli("desligar", "--maquina")
+        self.start("clear")
+        self.assertNotIn(MARK, self.ask())
 
     def test_rules_survive_the_limit_of_the_start_text(self):
         self.cli("ligar", "--maquina")

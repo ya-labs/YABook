@@ -88,25 +88,20 @@ def change(enabled, project=None):
     os.replace(temporary, path)
 
 
-def session_start(state, source, cwd, now=False):
-    """A escolha é feita só na abertura: mudar o ajuste não afeta conversa aberta. As regras saem em `turn_start`,
-    junto da primeira mensagem; a compactação as descarta e pode vir no meio da resposta, então ali saem na hora.
-    now: a abertura atrasada já sai junto da mensagem."""
+def session_start(state, source, cwd):
+    """Regras para o início da conversa. A escolha é feita só na abertura: mudar o ajuste não afeta conversa aberta.
+    Na conversa nova, o hook as guarda para a primeira mensagem (`hold_direto`)."""
     if source in ("startup", "clear"):
         state["direto"] = choice(cwd)[0]
-        state["direto_junto"] = state["direto"] and not now
-    # Na retomada as regras já estão no histórico.
-    return RULES if state.get("direto") and source != "resume" and not state.get("direto_junto") else ""
+    # Na retomada as regras já estão no histórico; a compactação as descarta.
+    return RULES if state.get("direto") and source != "resume" else ""
 
 
 def turn_start(state, transcript):
-    """Regras para a primeira mensagem da conversa; vazio nas demais."""
     state.pop("direto_turno", None)
-    first = state.pop("direto_junto", False)
     if (folder() / "direto.json").exists():
         state["direto_turno"] = dict(desde=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                                      inicio=tokens.offset(transcript), correcao=bool(state.get("turno_correcao")))
-    return RULES.strip("\n") if first else ""
 
 
 def turn_end(state, session, transcript, effort=None, task=None):
