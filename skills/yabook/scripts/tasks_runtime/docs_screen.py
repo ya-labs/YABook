@@ -102,7 +102,7 @@ def _short(text, size):
 
 
 def summary(text):
-    """Primeira frase de texto corrido da página, sem Markdown; sem ela, o primeiro item de lista."""
+    """Primeira frase de texto corrido da página, sem Markdown e sem corte; sem ela, o primeiro item de lista."""
     text = COMMENT.sub(" ", FENCE.sub(blank, re.sub(r"\A---\n.*?\n---\n", "", text.replace("\r\n", "\n"), flags=re.S)))
     item = ""
     for block in re.split(r"\n\s*\n", HEADING.sub("\n", text)):
@@ -113,7 +113,7 @@ def summary(text):
         value = _plain(re.sub(r"<[^>]*>", " ", re.split(r"\n(?=\s*(?:[-*+]|\d+[.)]) )", value[listed.end():] if listed else value)[0]))
         if not re.search(r"[^\W\d_]{2}", value):
             continue
-        value = _short(re.split(r"(?<=[.!?])\s+(?=[^\W\d_a-zà-ÿ])", value)[0], MAX_SUMMARY)
+        value = re.split(r"(?<=[.!?])\s+(?=[^\W\d_a-zà-ÿ])", value)[0]
         if not listed:
             return value
         item = item or value
@@ -121,7 +121,7 @@ def summary(text):
 
 
 def open_items(name, title, text):
-    """Itens das seções "Em aberto" e "Falta decidir" de um plano ou rascunho: [dict(secao, texto)]."""
+    """Itens das seções "Em aberto" e "Falta decidir" de um plano ou rascunho, sem corte: [dict(secao, texto)]."""
     if RECORDS in name.split("/")[:-1] or not PLANNING.search(_simple("%s %s" % (name, title))):
         return []
     items, section, level, muted = [], None, 0, 0  # muted: nível do título já decidido
@@ -150,7 +150,7 @@ def open_items(name, title, text):
         raw = " ".join(item["linhas"]).strip()
         value = _plain(re.sub(r"^\[ \]\s*", "", raw))
         if value and not SETTLED.match(_simple(re.sub(r"^\[ \]\s*", "", raw))):
-            result.append(dict(secao=item["secao"], texto=value if len(value) <= MAX_ITEM else value[:MAX_ITEM].rstrip() + "…"))
+            result.append(dict(secao=item["secao"], texto=value))
     return result
 
 
@@ -206,7 +206,7 @@ def _history(root, git, saved):
 
 
 def _index(root, saved):
-    """{caminho: dict(grupo, resumo, nome)} do arquivo opcional do Docs. Ausente ou malformado, valem as regras da tela."""
+    """{caminho: dict(grupo, resumo, nome)}, sem corte, do arquivo opcional do Docs. Ausente ou malformado, valem as regras da tela."""
     path = root / INDEX
     try:
         stat = path.stat()
@@ -214,10 +214,10 @@ def _index(root, saved):
         if saved.get("indice_de") != key:
             saved["indice_de"], saved["indice"] = key, {}
             if stat.st_size <= MAX_BYTES and Path(os.path.realpath(path)).is_relative_to(root):
-                entries, text = json.loads(path.read_text(encoding="utf-8-sig"))["paginas"], lambda value, size: \
-                    _short(_plain(value), size) if isinstance(value, str) else ""
-                saved["indice"] = {entry["caminho"]: dict(grupo=text(entry.get("grupo"), MAX_GROUP), resumo=text(entry.get("resumo"), MAX_SUMMARY),
-                                                            nome=text(entry.get("titulo"), MAX_TITLE))
+                entries, text = json.loads(path.read_text(encoding="utf-8-sig"))["paginas"], lambda value: \
+                    _plain(value.encode("utf-8", "ignore").decode("utf-8")) if isinstance(value, str) else ""  # \ud800 solto não vira resposta
+                saved["indice"] = {entry["caminho"]: dict(grupo=text(entry.get("grupo")), resumo=text(entry.get("resumo")),
+                                                            nome=text(entry.get("titulo")))
                                    for entry in entries if isinstance(entry, dict) and isinstance(entry.get("caminho"), str)}
         return saved["indice"]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
@@ -257,7 +257,7 @@ def _load(root):
             written = key[0] // 10**9
             first, last = commits.get(name) or (written, written)
             # O arquivo gravado antes do commit guarda a hora da mudança: o commit do texto já lido não o torna novo.
-            dates[name] = (first, written if name in edited else max(first, min(last, written)))
+            dates[name] = (first, written if name in edited else min(last, written))
         index = _index(root, saved)
         return {name: {**data, "grupo": "", "nome": "", **{key: value for key, value in index.get(name, {}).items() if value}}
                 for name, (_, data) in pages.items()}, dates
@@ -294,19 +294,21 @@ def _visible(root, restricted):
 
 def listing(store, root, restricted):
     pages, dates = _visible(root, restricted)
-    clean = lambda text: "" if restricted.match(text) else text
+    # O termo é procurado no texto inteiro: depois do corte, sobraria um pedaço dele na tela.
+    clean = lambda text, size: "" if restricted.match(text) else _short(text, size)
     groups = {}  # {área: grupos na ordem do índice do Docs}; o mesmo nome pode ter outro lugar em outra área
     for name in _cache[str(root)].get("indice") or {}:
-        if name in pages and (group := clean(pages[name]["grupo"])):
+        if name in pages and (group := clean(pages[name]["grupo"], MAX_GROUP)):
             own = groups.setdefault(name.split("/")[0] if "/" in name else "", [])
             if group not in own:
                 own.append(group)
     return dict(
         ligado=True,
-        paginas=[dict(caminho=name, titulo=data["titulo"], nome=data["nome"], alterada=dates[name][1], resumo=clean(data["resumo"]), grupo=clean(data["grupo"]))
+        paginas=[dict(caminho=name, titulo=data["titulo"], nome=_short(data["nome"], MAX_TITLE), alterada=dates[name][1],
+                      resumo=clean(data["resumo"], MAX_SUMMARY), grupo=clean(data["grupo"], MAX_GROUP))
                  for name, data in sorted(pages.items())],
         grupos=groups,
-        pendentes=[dict(item, caminho=name) for name, data in sorted(pages.items()) for item in data["pendentes"]
+        pendentes=[dict(item, texto=_short(item["texto"], MAX_ITEM), caminho=name) for name, data in sorted(pages.items()) for item in data["pendentes"]
                    if not restricted.match(item["secao"], item["texto"])],
         frentes={item["id"]: fronts.face(item) for item in fronts.listing(store)
                  if not restricted.match(item["id"], item["nome"])} if fronts else {},
@@ -323,15 +325,15 @@ def page(root, name, restricted):
     text = pages[name]["texto"]
     # Páginas fora da lista que este texto cita, para o link dele continuar abrindo.
     cited = [other for other, data in pages.items() if restricted.page(other, data) and not restricted.area(other) and other.split("/")[-1] in text]
-    return dict(caminho=name, titulo=pages[name]["titulo"], nome=pages[name]["nome"], texto=text, alterada=dates[name][1], grande=pages[name]["grande"], fora_da_lista=cited)
+    return dict(caminho=name, titulo=pages[name]["titulo"], nome=_short(pages[name]["nome"], MAX_TITLE), texto=text, alterada=dates[name][1], grande=pages[name]["grande"], fora_da_lista=cited)
 
 
 def _word(word):
     return re.compile(r"(?<![^\W_])" + re.escape(word))
 
 
-def _excerpt(text, rules):
-    """Linha com mais palavras da busca, com a seção dela."""
+def _excerpt(text, rules, restricted):
+    """Linha com mais palavras da busca, com a seção dela. Com termo oculto em qualquer ponto da linha, nada."""
     section, best = "", None
     for line in COMMENT.sub(blank, text).split("\n"):
         if heading := HEADING.match(line):
@@ -346,6 +348,8 @@ def _excerpt(text, rules):
     if not best:
         return None
     _, value, section = best
+    if restricted.match(section, value):
+        return None
     # NFC: uma letra acentuada conta um caractere só, e a posição achada sem acento vale no texto original.
     value = unicodedata.normalize("NFC", value)
     first = min(found.start() for rule in rules if (found := rule.search(_simple(value))))
@@ -372,13 +376,9 @@ def search(root, query, restricted):
         found.append((-score, -dates[name][1], name, all(hits)))
     found.sort()
 
-    def excerpt(name):
-        found = _excerpt(pages[name]["texto"], rules)
-        return None if found and restricted.match(found["secao"], found["texto"]) else found
-
     def part(in_title):
         names = [name for _, _, name, hit in found if hit == in_title]
-        return dict(total=len(names), itens=[dict(caminho=name, trecho=excerpt(name)) for name in names[:SHOWN]])
+        return dict(total=len(names), itens=[dict(caminho=name, trecho=_excerpt(pages[name]["texto"], rules, restricted)) for name in names[:SHOWN]])
     return dict(palavras=words, titulo=part(True), texto=part(False))
 
 

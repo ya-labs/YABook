@@ -300,6 +300,8 @@ function lastChange(task) {
 function refreshChangeTimes() {
   if (document.hidden) return;
   if (app.view === "documentos" && app.docs?.dia && app.docs.dia !== docDay()) render(true);  // "hoje" virou "ontem"
+  // A página que mudou com a aba oculta só conta como vista agora, com a aba na frente.
+  if (app.view === "documentos" && app.docs?.aberta && app.docs.pagina?.caminho === app.docs.aberta) docSeen(app.docs.pagina);
   const now = Date.now();
   document.querySelectorAll("time.card-atualizada[data-updated]").forEach((node) => {
     const text = changeText(Number(node.dataset.updated), now);
@@ -4517,7 +4519,7 @@ async function renderDocs() {
   docs.aberta = page;
   app.contagem = searching ? docs.achados.titulo.total + docs.achados.texto.total : null;
   const area = route.type === "area" && pages.some((item) => docArea(item.caminho) === route.target), day = docDay();
-  if (exists) docSeen(docs.pagina);
+  if (exists && !document.hidden) docSeen(docs.pagina);
   docs.dia = day;
   // Mudança só nos cards: a mesma tela continua, com rolagem e grupos abertos, e a situação é trocada no lugar.
   const key = JSON.stringify([hash, query, docs.versao, exists, day]);

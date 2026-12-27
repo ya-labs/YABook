@@ -164,13 +164,28 @@ class DocsScreenTest(unittest.TestCase):
         after = next(page["alterada"] for page in self.ask()["paginas"] if page["caminho"] == "loja/cores.md")
         self.assertEqual((before, after), (1797760000, 1797760000))
 
+    def test_commit_of_a_new_page_already_read_does_not_make_it_new(self):
+        def changed():
+            return next(page["alterada"] for page in self.ask()["paginas"] if page["caminho"] == "loja/nova.md")
+        self.write("loja/nova.md", "# Nova\n")
+        os.utime(self.docs / "loja/nova.md", (1797760000, 1797760000))
+        before = changed()
+        self.commit("2026-12-20T10:00:00+00:00")
+        self.assertEqual((before, changed()), (1797760000, 1797760000))
+        self.write("loja/nova.md", "# Nova\n\nOutro texto.\n")  # mudança de verdade: aparece antes e depois do commit
+        os.utime(self.docs / "loja/nova.md", (1797770000, 1797770000))
+        edited = changed()
+        self.commit("2026-12-20T13:00:00+00:00")
+        self.assertEqual((edited, changed()), (1797770000, 1797770000))
+
     def test_summary_is_the_first_sentence_without_markdown(self):
         for text, expected in (("---\na: b\n---\n# T\n\n> citação\n\n| a | b |\n|---|---|\n\nUma **frase** com [link](x.md). Outra.", "Uma frase com link."),
                                ("# T\n\n```\ncódigo\n```\n\n- Item um\n- Item dois\n", "Item um"), ("# T\n", ""), ("# T\n\nVersão 1.2 do plano.\n", "Versão 1.2 do plano."),
                                ("# T\n\n- Item\n\nTexto.\n", "Texto."), ("<b>Olá</b> <!-- x --> gente\nboa", "Olá gente boa")):
             with self.subTest(text=text):
                 self.assertEqual(docs_screen.summary(text), expected)
-        long = docs_screen.summary("palavra " * 40)
+        self.write("loja/cores.md", "# Cores\n\n" + "palavra " * 40)
+        long = next(page["resumo"] for page in self.ask()["paginas"] if page["caminho"] == "loja/cores.md")
         self.assertTrue(long.endswith("palavra…") and len(long) <= 151)
 
     def test_optional_index_gives_group_and_summary(self):
@@ -313,6 +328,29 @@ class DocsScreenTest(unittest.TestCase):
         self.store.terms = ["Loja Alfa"]  # a lista que barra gravação não esconde nada
         self.assertEqual(self.names(), everything)
         self.assertEqual(self.ask("/api/docs/pagina", caminho="loja-alfa/plano.md")["titulo"], "Plano")
+
+    def test_hidden_term_on_the_edge_of_a_cut_leaves_no_piece(self):
+        def edge(size):  # o corte cai dentro de "Alfazema"
+            return ("vitrine " + "x " * size)[:size - 9] + " Loja Alfazema azul"
+        self.write("loja/resumo.md", "# Um\n\n" + edge(docs_screen.MAX_SUMMARY) + "\n")
+        self.write("loja/busca.md", "# Dois\n\nCurto.\n\n" + edge(docs_screen.EXCERPT) + "\n")
+        self.write("loja/plano.md", "# Plano\n\n## Em aberto\n\n- " + edge(docs_screen.MAX_ITEM) + "\n")
+        self.write("loja/titulo.md", "# Quatro\n")
+        self.write(docs_screen.INDEX, json.dumps(dict(paginas=[dict(caminho="loja/cores.md", grupo=edge(docs_screen.MAX_GROUP), resumo=edge(docs_screen.MAX_SUMMARY)),
+                                                               dict(caminho="loja/titulo.md", titulo=edge(docs_screen.MAX_TITLE))])))
+        both = lambda: json.dumps([self.ask(), self.ask("/api/docs/busca", q="vitrine")], ensure_ascii=False)
+        self.assertGreaterEqual(both().count("Loja"), 6)
+        self.cfg["documentos_ocultos"] = ["Loja Alfazema"]
+        self.assertNotRegex(both(), r"x Loja|Alfa")
+        self.assertNotIn("loja/titulo.md", self.names())
+
+    def test_invalid_character_in_the_index_does_not_break_the_list(self):
+        self.write(docs_screen.INDEX, r'{"paginas": [{"caminho": "loja/cores.md", "grupo": "\ud800", "resumo": "Tons\ud800 da loja", "titulo": "Tinta \ud83c\udfa8"},'
+                   r' {"caminho": "\ud800.md", "grupo": "x"}]}')
+        result = self.ask()
+        json.dumps(result, ensure_ascii=False).encode("utf-8")
+        page = next(page for page in result["paginas"] if page["caminho"] == "loja/cores.md")
+        self.assertEqual((page["grupo"], page["resumo"], page["nome"]), ("", "Tons da loja", "Tinta \U0001f3a8"))
 
     def test_computer_without_docs_answers_without_error(self):
         for cfg in (dict(), dict(plano=dict(docs=str(self.outside / "sumiu")))):

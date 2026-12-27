@@ -708,6 +708,14 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             broken = true; await show(href).catch(() => {});
             broken = false; out.failed = changed(await show("#documentos"));
             await show(href); out.seen = changed(await show("#documentos"));
+            plan.alterada += 60; clock += 31000;
+            document.hidden = true; await show(href); await renderDocs();
+            const mark = () => docUse().vistas[plan.caminho] === plan.alterada;
+            out.hidden = mark();
+            app.view = "documentos"; document.querySelectorAll = () => [];
+            refreshChangeTimes(); out.stillHidden = mark();
+            document.hidden = false; refreshChangeTimes(); out.visible = mark();
+            await show("#documentos");
             const before = await renderDocs();
             out.same = await renderDocs() === before;
             clock += DAY; out.day = await renderDocs() !== before;
@@ -720,7 +728,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             Date = RealDate;
             return out;
         })()""", [])
-        self.assertEqual(result, dict(never=None, opened=None, later=["Plano da vitrine"], failed=["Plano da vitrine"], seen=None, same=True, day=True,
+        self.assertEqual(result, dict(never=None, opened=None, later=["Plano da vitrine"], failed=["Plano da vitrine"], seen=None, hidden=False, stillHidden=False, visible=True, same=True, day=True,
                                       search="x", moved="", home="", brought="x"))
 
     def test_docs_area_has_a_start_limited_groups_and_a_filter(self):
