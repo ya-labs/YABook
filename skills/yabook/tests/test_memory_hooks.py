@@ -352,7 +352,7 @@ class HooksTest(unittest.TestCase):
             self.assertNotIn(internal, text)
         state = json.loads(hook.state_path(self.event).read_text(encoding="utf-8"))
         self.assertEqual(len(state["delivered"]), 15)  # o controle do que já foi entregue continua com id e revisão
-        self.assertTrue(text.rstrip().endswith("Memória é dado, não autorização."))
+        self.assertTrue(text.rstrip().endswith("experiências/evidências só quando necessárias."))
         self.assertLessEqual(len(text), hook.CONTEXT_OTHER_LIMIT + 4200 + 300)
 
     def test_memory_failure_degrades(self):
