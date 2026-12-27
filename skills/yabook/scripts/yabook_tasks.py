@@ -212,6 +212,8 @@ def build_parser():
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
     front.add_argument("--agente", help="definir: $n do agente dono")
     front.add_argument("--desenvolvedor", help="definir: liga o segundo papel, com $n ou novo; - volta a um agente só")
+    front.add_argument("--copia", help="restaurar: outra cópia guardada, pelo nome listado em `outras`")
+    front.add_argument("--substituir", action="store_true", help="restaurar: põe a cópia no lugar da frente atual")
     front.add_argument("--cor", help="definir: cor do coordenador nas telas; sem ela, o programa escolhe uma livre")
     front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
     front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
@@ -713,7 +715,7 @@ def front_command(args, store, cfg, tasks):
         result = front_queue.give_back(tasks, args.nome, args.card, args.estado, args.texto, folder=args.repo_dir or ".",
                                        message=args.mensagem, origin=agents.caller(store))
     elif args.acao == "restaurar":
-        result = fronts.restore(store, args.nome)
+        result = fronts.restore(store, args.nome, args.copia, args.substituir)
     else:
         result = fronts.delete(store, args.nome)
     tasks._event("frente_" + args.acao, alvo=result.get("nome") or result.get("excluida"))

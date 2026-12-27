@@ -110,13 +110,13 @@ class FrontsAndBoxTest(unittest.TestCase):
 
 @borrow(git_base.UnpublishedTest, ["setUp", "git", "commit", "branch", "found"])
 class DeliveriesTest(unittest.TestCase):
-    def test_f8_only_the_branch_born_from_another_hides_behind_it(self):
+    def test_f8_only_the_contained_branch_hides(self):
         self.branch("docs")
         self.branch("docs-cores")
         self.assertEqual(self.found(), ["docs", "docs-cores"])
         self.branch("9-loja")
         self.branch("9-loja-ajuste", start="9-loja")
-        self.assertNotIn("9-loja-ajuste", self.found())
+        self.assertEqual(self.found(), ["9-loja-ajuste", "docs", "docs-cores"])
 
     def test_f9_a_git_failure_is_not_kept(self):
         self.branch("9-loja")

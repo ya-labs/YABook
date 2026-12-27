@@ -148,14 +148,14 @@ class UnpublishedTest(unittest.TestCase):
         self.branch("pronta", "dev")
         self.assertEqual(self.found(), ["pronta"])
 
-    def test_merged_branch_leaves_and_the_base_of_another_stays(self):
+    def test_merged_branch_and_the_contained_base_leave(self):
         self.branch("pacote")
         self.branch("juntada", "main")
         self.git("switch", "-q", "pacote")
         self.git("merge", "-q", "--no-ff", "-m", "Merge", "juntada")
         self.branch("pacote-pedaco", "pacote")
         self.branch("seguinte", "pacote")
-        self.assertEqual(self.found(), ["pacote", "seguinte"])
+        self.assertEqual(self.found(), ["pacote-pedaco", "seguinte"])
 
     def test_uncommitted_file_means_still_working(self):
         self.branch("pronta")
