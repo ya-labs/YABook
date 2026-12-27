@@ -22,7 +22,8 @@ Se o retrato falha (Git acima de 25 s ou com erro, ou hook cancelado pelo aplica
 comando roda sem cópia: o agente recebe um aviso por rodada e o `hook-stats.jsonl`
 registra o evento `diff`. Se só o registro depois do comando falha, ou se o comando
 termina com erro, a versão anterior fica guardada e um dos próximos comandos a
-registra, na rodada de origem. Comando único que só lê (`ls`, `cat`, `grep`,
+registra, na rodada de origem. Se a versão anterior de um arquivo se perde, os
+outros são registrados e o aviso cita o que faltou. Comando único que só lê (`ls`, `cat`, `grep`,
 `git status` e afins) não tira retrato.
 
 Arquivos do scratchpad temporário do Claude ficam fora da captura.

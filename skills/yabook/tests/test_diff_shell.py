@@ -551,15 +551,68 @@ class RetratoLentoTest(ProjetoTest):
             self.tool("PreToolUse", "git checkout .")
             self.assertEqual((self.copies("rodadas")[-1], self.marks()), ({"a.txt": "um\n"}, []))
 
-    def test_missing_previous_version_ends_with_a_warning(self):
-        self.write("fora do commit\n"); self.tool("PreToolUse")
-        [folder] = self.temporary.glob(capture.OBJECTS + "*")
-        for path in [path for path in folder.rglob("*") if len(path.parent.name) == 2]:  # o objeto do arquivo sumiu
+    def lose(self, *names):
+        """Apaga dos objetos do retrato a versão atual destes arquivos."""
+        for name in names:
+            found = subprocess.run(["git", "-C", str(self.repo), "hash-object", name], check=True, capture_output=True, text=True)
+            [path] = self.temporary.glob("%s*/%s/%s" % (capture.OBJECTS, found.stdout[:2], found.stdout.strip()[2:]))
             path.chmod(0o700); path.unlink()
-        self.write("dois\n")
+
+    def test_missing_previous_version_does_not_cost_the_other_files(self):
+        for lines in ("\n", "\r\n"):  # com CRLF, o conteúdo sai pelos filtros do Git
+            with self.subTest(lines=lines):
+                names = ["some%d.txt" % len(lines), "fica%d.txt" % len(lines)]
+                for name in names:
+                    (self.repo / name).write_bytes(("antes de %s" % name + lines).encode())
+                self.prompt(names[0]); self.tool("PreToolUse"); self.lose(names[0])
+                for name in names:
+                    (self.repo / name).write_bytes(("depois" + lines).encode())
+                answer = self.tool("PostToolUse")
+                self.assertEqual(answer, capture.Incomplete([names[0]]).notice)
+                self.assertIn("`%s`" % names[0], answer)
+                self.assertEqual({name: text.strip() for name, text in self.copies("rodadas")[-1].items()},
+                                 {names[1]: "antes de " + names[1]})
+                self.assertEqual((self.marks(), list(self.temporary.glob(capture.OBJECTS + "*"))), ([], []))
+
+    def test_missing_previous_version_is_said_once_a_round(self):
+        answers = []
+        for number in range(2):
+            self.write("fora do commit %d\n" % number); self.tool("PreToolUse"); self.lose("a.txt")
+            self.write("mudou %d\n" % number); answers.append(self.tool("PostToolUse"))
+        self.assertEqual((answers, self.marks()), ([capture.Incomplete(["a.txt"]).notice, ""], []))
+        self.assertEqual(len(self.stats("perdido")), 2)
+
+    def test_missing_previous_version_of_a_pending_record_does_not_stop_the_next(self):
+        names = ("um.txt", "dois.txt")
+        for name in names:
+            self.write("antes de %s\n" % name, name)
+        for name in names:
+            self.tool("PreToolUse", call=name)
+            if name == "um.txt":
+                self.lose(name)
+                self.write("depois\n", name)
+        self.write("depois\n", "dois.txt")
+        with patch.object(capture, "git_snapshot", side_effect=capture.SnapshotFailed("lento")), self.after_pause():
+            for name in names:
+                self.tool("PostToolUse", call=name)
+        self.assertEqual(len(self.marks()), 2)
         with self.after_pause():
-            answers = [self.tool("PostToolUse")] + [self.tool("PreToolUse", "git stash list") for _ in range(2)]
-        self.assertEqual((answers, self.marks()), ([capture.Postponed.notice, "", capture.Lost.notice], []))
+            answer = self.tool("PreToolUse", "git stash list")
+        self.assertEqual((answer, self.marks()), (capture.Incomplete(["um.txt"]).notice, []))
+        self.assertEqual(self.copies(), {"dois.txt": "antes de dois.txt\n"})
+
+    def test_missing_previous_version_waits_while_the_rest_was_not_saved(self):
+        for name in ("a.txt", "novo.txt"):
+            self.write("antes de %s\n" % name, name)
+        self.tool("PreToolUse"); self.lose("a.txt")
+        for name in ("a.txt", "novo.txt"):
+            self.write("depois\n", name)
+        with patch.object(store.Session, "record_all", side_effect=BlockingIOError("em uso")), self.after_pause():
+            self.assertEqual(self.tool("PostToolUse"), capture.Postponed.notice)
+        self.assertEqual((len(self.marks()), len(list(self.temporary.glob(capture.OBJECTS + "*")))), (1, 1))
+        with self.after_pause():
+            self.assertEqual(self.tool("PreToolUse", "git stash list"), capture.Incomplete(["a.txt"]).notice)
+        self.assertEqual((self.copies(), self.marks()), ({"novo.txt": "antes de novo.txt\n"}, []))
 
     @unittest.skipUnless(os.name == "nt", "só o Git for Windows tem o atalho")
     def test_git_opens_directly_with_the_environment_of_the_launcher(self):
@@ -567,17 +620,21 @@ class RetratoLentoTest(ProjetoTest):
                          if (folder / "cmd/git.exe").is_file()), None)
         if not launcher:
             self.skipTest("Git sem atalho")
-        with patch.dict(os.environ, PATH=str(launcher.parent) + os.pathsep + os.environ["PATH"]):
-            os.environ.pop("MSYSTEM", None)
-            program, env = process.git(dict(os.environ))
-            self.assertEqual((Path(program).name, Path(program).is_file()), ("git.exe", True))
-            self.assertNotEqual(Path(program).parent, launcher.parent)
-            seen = [dict(line.split("=", 1) for line in subprocess.run([str(path), "-C", str(self.repo), "-c", "alias.x=!env", "x"],
-                         env=values, capture_output=True, text=True, encoding="utf-8").stdout.splitlines() if "=" in line)
-                    for path, values in ((launcher, os.environ), (program, env))]
-        for name in ("PATH", "MSYSTEM", "HOME", "GIT_EXEC_PATH", "PLINK_PROTOCOL"):
-            values = [list(dict.fromkeys(item[name].split(":"))) for item in seen]  # repetido não muda quem é achado
-            self.assertEqual(*values, name)
+        for system in ("", "MSYS"):  # o atalho troca o valor que já existir
+            with self.subTest(MSYSTEM=system), patch.dict(os.environ, PATH=str(launcher.parent) + os.pathsep + os.environ["PATH"]):
+                os.environ.pop("MSYSTEM", None)
+                if system:
+                    os.environ["MSYSTEM"] = system
+                program, env = process.git(dict(os.environ))
+                self.assertEqual((Path(program).name, Path(program).is_file()), ("git.exe", True))
+                self.assertNotEqual(Path(program).parent, launcher.parent)
+                seen = [dict(line.split("=", 1) for line in subprocess.run(
+                            [str(path), "-C", str(self.repo), "-c", "alias.x=!env", "x"], env=values, capture_output=True,
+                            text=True, encoding="utf-8").stdout.splitlines() if "=" in line)
+                        for path, values in ((launcher, os.environ), (program, env))]
+                for name in ("PATH", "MSYSTEM", "HOME", "GIT_EXEC_PATH", "PLINK_PROTOCOL"):
+                    values = [list(dict.fromkeys(item[name].split(":"))) for item in seen]  # repetido não muda quem é achado
+                    self.assertEqual(*values, name)
 
     def test_git_of_the_path_is_used_without_the_known_folders(self):
         with patch.object(process.shutil, "which", return_value=str(Path(self.tmp.name) / "cmd/git.exe")):

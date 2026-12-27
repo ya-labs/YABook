@@ -779,7 +779,7 @@ def capture_diff(event, state, root, stage):
         if warn and kind.__name__ not in given["dados"] and (stage == "after" or kind is not diff_capture.Postponed):
             given["dados"] = given["dados"] + [kind.__name__]
             state["diff_avisos"] = given
-            notices.append(kind.notice)
+            notices.append(getattr(error, "notice", kind.notice))
 
     def attempt(function, *args, warn=True):
         try:

@@ -70,6 +70,19 @@ class Postponed(SnapshotFailed):
               "`$yabook diff`; um dos próximos comandos a registra.")
 
 
+class Incomplete(SnapshotFailed):
+    """O registro saiu, menos os arquivos cuja versão anterior sumiu."""
+    result = "perdido"
+
+    def __init__(self, paths):
+        super().__init__("%d sem a versão anterior" % len(paths))
+        self.paths = paths
+        names = ", ".join("`%s`" % " ".join(path.split())[:120] for path in paths[:3])
+        more = " e mais %d" % (len(paths) - 3) if len(paths) > 3 else ""
+        self.notice = ("YABook: a versão anterior de %s%s se perdeu e não está no `$yabook diff`; a dos outros arquivos que o "
+                       "comando mudou está. Pode acontecer de novo nesta rodada, sem outro aviso." % (names, more))
+
+
 def _git(cwd, *args, env=None, input=None, until=None):
     timeout = GIT_TIMEOUT if until is None else max(0.05, until - time.monotonic())
     # Arquivo em vez de pipe: no Windows, o prazo só valeria quando os processos que o Git abriu fechassem o pipe.
@@ -91,16 +104,17 @@ def _checked(result):
 
 
 def _contents(top, objects, env, until=None):
-    """Conteúdo de {caminho: objeto} como o Git guarda, com um processo só para todos."""
+    """Conteúdo de {caminho: objeto} como o Git guarda, com um processo só para todos; o objeto que sumiu fica de fora."""
     if not objects:
         return {}
     output = _checked(_git(top, "cat-file", "--batch", env=env, input="\n".join([*objects.values(), ""]).encode(), until=until))
     found, position = {}, 0
-    for path, name in objects.items():
+    for path in objects:
         end = output.index(b"\n", position)
         header = output[position:end].rsplit(b" ", 2)
         if header[-1] == b"missing":
-            raise RuntimeError("objeto %s sumiu" % name)
+            position = end + 1
+            continue
         position = end + 1 + int(header[-1])
         found[path] = output[end + 1:position]
         position += 1
@@ -358,9 +372,14 @@ def postpone(mark):
 
 def settle_pending(cfg, event, pending, after):
     """Registra o que ficou pendente, do mais antigo ao mais novo, com o retrato do comando atual se houver."""
-    until = time.monotonic() + RECORD_TIMEOUT
+    until, lost = time.monotonic() + RECORD_TIMEOUT, []
     for mark, data in pending:
-        _settle(cfg, event, mark, data, after, until)
+        try:
+            _settle(cfg, event, mark, data, after, until)
+        except Incomplete as error:  # não atrasa os seguintes
+            lost += error.paths
+    if lost:
+        raise Incomplete(lost)
 
 
 def _settle(cfg, event, mark, data, after, until):
@@ -369,6 +388,9 @@ def _settle(cfg, event, mark, data, after, until):
         if not after or after["top"] != before["top"]:
             after = git_snapshot(before["top"], before["objetos"], before, until)
         recorded = _record_changes(cfg, event, data, after, until)
+    except Incomplete:  # tentar de novo não traz o objeto de volta, e o resto já está registrado
+        finish(mark, data)
+        raise
     except Exception as error:
         # Demora, trava e retrato recusado passam; outro erro que se repete não pode ficar para sempre.
         if not isinstance(error, (SnapshotFailed, subprocess.TimeoutExpired, BlockingIOError)):
@@ -427,6 +449,8 @@ def _record_changes(cfg, event, data, after, until):
     pairs = []
     with tempfile.TemporaryDirectory(dir=before["objetos"]) as folder:
         for number, rel in enumerate(changes):
+            if rel in objects and rel not in contents:
+                continue  # sem a versão anterior, o registro diria que o arquivo é novo
             source = None
             if rel in objects:
                 source = Path(folder) / str(number)
@@ -434,6 +458,8 @@ def _record_changes(cfg, event, data, after, until):
             pairs.append((Path(before["top"]) / rel, source))
         recorded = current.record_all(pairs, data["rodada"], origin="shell", since=data["quando"])
     _prune(current, options)
+    if lost := [rel for rel in objects if rel not in contents]:
+        raise Incomplete(lost)
     return recorded
 
 
