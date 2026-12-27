@@ -194,9 +194,13 @@ class AgentsScreenTest(unittest.TestCase):
     def test_a_web_address_is_not_taken_for_a_file_path(self):
         self.assertEqual(agents_screen.headline("Conferido em https://exemplo.test/a/pull/1.html"), "Conferido em https://exemplo.test/a/pull/1.html")
 
-    def test_the_server_prepares_every_screen_once_when_it_starts(self):
+    def test_the_server_rereads_once_at_start_the_screens_already_opened(self):
         board = server.Board(self.store, self.cfg)
         with patch.object(board, "reading", side_effect=lambda name: lambda: dict(tela=name)) as reading:
+            board.warm()
+            self.assertEqual(reading.call_count, 0)  # nada guardado: o servidor não carrega nada ao ligar
+            for name in server.SCREENS:
+                board.screens.get(name, lambda: "antiga", dict)
             board.warm()
         self.assertEqual([call.args[0] for call in reading.call_args_list], list(server.SCREENS))
         self.assertEqual(sorted(path.stem for path in (self.store.root / "local" / "telas").glob("*.json")), sorted(server.SCREENS))

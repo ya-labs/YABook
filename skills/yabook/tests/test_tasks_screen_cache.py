@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tasks_runtime import screen_cache
+from tasks_runtime import screen_cache, server
 
 
 class ScreenCacheTest(unittest.TestCase):
@@ -76,6 +76,19 @@ class ScreenCacheTest(unittest.TestCase):
         cache.drop("tela")
         self.assertEqual(self.get(cache)["leitura"], 2)
 
+
+class WarmTest(unittest.TestCase):
+    def test_only_screens_opened_before_are_read_at_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = screen_cache.ScreenCache(Path(folder), "a")
+            board = server.Board.__new__(server.Board)
+            board.screens, asked = cache, []
+            board.screen = asked.append
+            board.warm()
+            self.assertEqual(asked, [])
+            cache.get(server.SCREENS[0], lambda: "m", dict)
+            board.warm()
+            self.assertEqual(asked, [server.SCREENS[0]])
 
 if __name__ == "__main__":
     unittest.main()
