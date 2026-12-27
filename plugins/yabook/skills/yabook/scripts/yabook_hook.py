@@ -15,6 +15,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+import aviso_entrega
 import friction
 from diff_runtime import capture as diff_capture
 from background import launch, run_apart
@@ -762,6 +763,25 @@ def commit_clue(event, state, session, command):
         text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
     record_stats("MemoriaCommit", len(text), ms=round((time.perf_counter() - started) * 1000, 1), **details)
     return text
+
+
+def delivery_notice(command, state, session):
+    """Espera do CI com sleep ou entrega do PR à mão (#1018): uma linha com o comando certo. Nunca bloqueia."""
+    if not command:
+        return ""
+    try:
+        marks = lambda: json.dumps([state.get(key) for key in ("entrega_manual", "avisos_dados", "ultimo_verbo")])
+        before = marks()
+        found = aviso_entrega.notices(command, state, config(), once)
+        if not state.get("entrega_manual"):
+            state.pop("entrega_manual", None)
+        if marks() != before:
+            session.save(state)
+    except Exception:  # aviso nunca atrapalha a ferramenta
+        return ""
+    for kind, verb, text in found:
+        record_stats("AvisoEntrega", len(text), tipo=kind, verbo=verb, sessao=SESSION["id"])
+    return "\n".join(text for _, _, text in found)
 
 
 def failed(response):
@@ -2402,13 +2422,15 @@ def run(event, ready=None):
         tasks_return_to_epic(state, session)  # a volta ao épico é registro; o agente não é avisado
         clue = commit_clue(event, state, session, command) if command else file_clue(event, state, session)
         clue = "\n".join(filter(None, (clue, action_clue(event, state, session, command, root))))
+        delivery = delivery_notice(command, state, session)
         learning = ""
         if runs_learn(command):
             learning = learn_notice(learn_result(event.get("tool_response")))
             apply_learning_queue()
         # Só resultado que o agente não vê na saída: vínculo da tarefa ou da issue e o learn que não gravou.
-        notices = "\n".join(line for line in (missing, activated, issue_notice, learning, clue) if line)
-        return context(event_name, notices, parts=dict(tarefa=len(notices) - len(clue), memoria=len(clue))) if notices else {}
+        notices = "\n".join(line for line in (missing, activated, issue_notice, learning, clue, delivery) if line)
+        return context(event_name, notices, parts=dict(tarefa=len(notices) - len(clue) - len(delivery), memoria=len(clue),
+                                                 entrega=len(delivery))) if notices else {}
     if event_name == "Stop":
         # Só a Próxima etapa da última resposta vale para o `go`; resposta sem ela limpa a anterior.
         message = event.get("last_assistant_message", "")
