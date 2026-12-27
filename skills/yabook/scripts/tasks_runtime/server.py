@@ -240,19 +240,16 @@ class Board:
 
     def map_hidden(self, tasks, planned):
         """O que o Mapa não mostra, pela regra da tela Agentes."""
-        try:
-            from .agents_screen import company_hidden
-        except ImportError:  # plugins separados: sem a parte de Agentes não há Mapa
-            return []
-        return company_hidden(self.store, self.cfg, tasks, planned)
+        from . import company
+        return company.hidden(self.store, self.cfg, tasks, planned)
 
     def docs(self):
-        """Pasta do Docs desta máquina, ou None; plugins separados: sem a parte, None."""
+        """Pasta do Docs desta máquina, ou None. Sem `plano` na configuração, nem procura."""
+        from .general_docs import docs_root
         try:
-            from .card_docs import root_of
-        except ImportError:
+            return docs_root(self.cfg["plano"] or {}) if "plano" in self.cfg else None
+        except ValueError:
             return None
-        return root_of(self.cfg)
 
     def task(self, identifier):
         task = self.store.get(identifier)

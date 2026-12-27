@@ -28,7 +28,7 @@ PARTS = {
            "memory_runtime/__init__.py", "memory_runtime/file_lock.py", "memory_runtime/padroes.py",
            "memory_runtime/secrets_filter.py",
            *("tasks_runtime/%s.py" % name for name in (
-               "__init__", "accounts", "agents", "batch", "calibration", "capture", "choice", "commands", "conversations",
+               "__init__", "accounts", "agents", "batch", "calibration", "capture", "choice", "commands", "company", "conversations",
                "dependencies", "description", "epic_context", "estimate", "events", "flow", "fmt", "general_docs",
                "gitea", "indicators", "init", "materials", "merge_check", "metrics", "model_usage", "pc_situation", "precommit_hook",
                "remote", "rounds", "sheet", "store", "subjects", "substeps", "sync_data", "sync_worker", "tokens",
