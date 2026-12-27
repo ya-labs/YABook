@@ -2,7 +2,7 @@
 
 Monta os pacotes no branch `plugins`, que é o marketplace instalado por
 `claude plugin marketplace add ya-labs/YABook#plugins`, e cria a release `v<versão>`. O PR não escreve a versão: a
-`main` fica em 0.0.0, e o número nasce aqui. A release é a última etapa e marca a versão como publicada: se algo
+`dev` fica em 0.0.0, e o número nasce aqui. A release é a última etapa e marca a versão como publicada: se algo
 falhar antes, rodar de novo calcula o mesmo número e completa a publicação.
 
 Uso: python3 .github/scripts/publicar_plugin.py [--simular] [--montar <pasta> [--versao X.Y.Z]]
@@ -26,7 +26,7 @@ BRANCH = "plugins"
 MARKETPLACE = "ya-labs"
 MEMORY = "plugins/yabook-memoria"
 MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
-# Versão fixa dos manifestos na main: o número real só existe no branch `plugins` e na release.
+# Versão fixa dos manifestos na dev: o número real só existe no branch `plugins` e na release.
 MAIN_VERSION = "0.0.0"
 # Pastas que entram nos pacotes publicados; testes não contam.
 PACKAGE_PATHS = (*ROOTS, MEMORY)
@@ -37,7 +37,7 @@ IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "tests")
 SEMVER = re.compile(r"\d+\.\d+\.\d+")
 README = """# Plugins do YABook
 
-Branch gerado a cada versão; não edite aqui. O código fica na `main`.
+Branch gerado a cada versão; não edite aqui. O código fica na `dev`.
 
 ```bash
 claude plugin marketplace add ya-labs/YABook#plugins
@@ -59,7 +59,7 @@ def number(value):
 
 
 def version(root=ROOT):
-    """Versão dos manifestos da pasta; na main, 0.0.0."""
+    """Versão dos manifestos da pasta; na dev, 0.0.0."""
     found = {json.loads((root / path).read_text(encoding="utf-8"))["version"] for path in MANIFESTS}
     if len(found) != 1:
         raise SystemExit("Manifestos com versões diferentes: " + ", ".join(sorted(found)))
@@ -170,15 +170,15 @@ def last_release():
 
 
 def commit_of(tag, root=ROOT):
-    """Commit da main que a tag publicou; busca a tag se o checkout ainda não a tem."""
+    """Commit que a tag publicou; busca a tag se o checkout ainda não a tem."""
     run("git", "fetch", "-q", "--force", "origin", "+refs/tags/%s:refs/tags/%s" % (tag, tag), cwd=root, check=False)
     return run("git", "rev-parse", tag + "^{commit}", cwd=root).stdout.strip()
 
 
 def package_commits(base, head, root=ROOT):
-    """Commits da main em `base..head` que alteram o pacote, do mais antigo ao mais novo.
+    """Commits da dev em `base..head` que alteram o pacote, do mais antigo ao mais novo.
 
-    Só a linha da main: cada commit é um merge ou squash de PR, comparado com o commit anterior da main."""
+    Só a linha da dev: cada commit é um merge de PR, comparado com o commit anterior da dev."""
     commits = run("git", "rev-list", "--reverse", "--first-parent", "%s..%s" % (base, head), cwd=root).stdout.split()
     changed = []
     for sha in commits:
@@ -238,7 +238,7 @@ def plan(root=ROOT, labels=labels_of):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--montar", metavar="PASTA", help="só monta o conteúdo do branch numa pasta nova, sem publicar")
-    parser.add_argument("--versao", help="versão gravada nos manifestos com --montar; padrão: a da main")
+    parser.add_argument("--versao", help="versão gravada nos manifestos com --montar; padrão: a da dev")
     parser.add_argument("--simular", action="store_true", help="só mostra o que seria publicado, sem publicar")
     args = parser.parse_args(argv)
     if args.montar:

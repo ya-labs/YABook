@@ -44,7 +44,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("if:", job(text, "suite"))
         publish = job(text, "publicar")
         self.assertIn("needs: suite\n", publish)
-        self.assertIn("if: github.ref == 'refs/heads/main'\n", publish)
+        self.assertIn("if: github.ref == 'refs/heads/dev'\n", publish)
         self.assertNotRegex(publish, r"always\(|failure\(|cancelled\(")  # qualquer uma publicaria com a suíte vermelha
 
     def test_pull_request_to_dev_runs_the_whole_suite_under_the_required_names(self):

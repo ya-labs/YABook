@@ -2,7 +2,7 @@ name: Release do plugin
 
 on:
   push:
-    branches: [main]
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
   # Só roda com a suíte verde neste mesmo commit; sem isso, a versão anterior continua publicada (#916).
   publicar:
     needs: suite
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/dev'
     permissions:
       contents: write
       pull-requests: read  # etiqueta `feature` do PR e das issues que ele fecha sobe o minor (#959)

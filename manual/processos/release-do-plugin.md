@@ -1,20 +1,21 @@
 # Release do plugin YABook
 
-A branch principal do repositório é a `dev`: os PRs do dia a dia entram nela, e só a release vai para a `main`.
-As duas só recebem mudança por PR com as verificações verdes. Instalar e atualizar usam o branch `plugins`.
+A branch principal do repositório é a `dev`: os PRs do dia a dia entram nela, e é dela que o
+plugin sai. As duas só recebem mudança por PR com as verificações verdes. Instalar e atualizar usam o branch
+`plugins`, que traz sempre a última `dev` com a suíte verde.
 
-PR para a `dev` entra por merge commit, que guarda os commits. Na publicação, a `dev` entra na `main` por
-squash, e cada versão vira um commit só. Logo depois, antes de qualquer outro PR, atualize a `dev` com a
+PR para a `dev` entra por merge commit, que guarda os commits. Levar a `dev` para a `main` não publica o plugin; ela
+entra por squash, num commit só. Logo depois, antes de qualquer outro PR, atualize a `dev` com a
 `main` por um PR com merge commit. Sem essa atualização, ou com ela por squash, a versão seguinte pode dar conflito.
 
-Cada versão nova é publicada sozinha depois que o PR entra na `main` e a suíte completa passa. Vale só para este
+Cada versão nova é publicada sozinha depois que o PR entra na `dev` e a suíte completa passa. Vale só para este
 repositório; a extensão do VS Code tem versão própria e continua pelo
 `npm run vscode:release`.
 
 ## Como funciona
 
 1. O PR não escreve a versão do plugin. Os manifestos do Claude (`.claude-plugin/plugin.json`)
-   e do Codex (`.codex-plugin/plugin.json`) ficam em `0.0.0` na `main`; o número real só existe no
+   e do Codex (`.codex-plugin/plugin.json`) ficam em `0.0.0` na `dev`; o número real só existe no
    branch `plugins` e na release. Assim, dois PRs abertos da mesma base entram um após o outro
    sem conflito de versão. O CI barra o PR que escreve outro número nesses manifestos.
    A extensão do VS Code continua como antes: o PR que altera o pacote dela sobe a versão em
@@ -23,7 +24,7 @@ repositório; a extensão do VS Code tem versão própria e continua pelo
 2. O merge dispara o workflow `Release do plugin`, que roda primeiro a suíte completa e os testes da
    extensão no commit integrado (`suite.yml`). Se algo falhar, nada é publicado, nenhum número é
    gasto e a versão anterior continua valendo. Cada merge tem a própria suíte; uma não cancela a outra.
-3. Com a suíte verde, a publicação parte da última release `v<versão>` e olha os commits da `main`
+3. Com a suíte verde, a publicação parte da última release `v<versão>` e olha os commits da `dev`
    desde ela. Termina sem publicar quando o commit já foi publicado, quando uma release já cobre um
    commit mais novo ou quando nada do pacote mudou. Documentação e testes não contam; contam
    `plugins/yabook-memoria/` e o código comum da memória (`memory_runtime/`, `yabook_memory.py`,
