@@ -1,6 +1,7 @@
 """Chat parado esperando a pessoa (#995): o que o hook registra."""
 import datetime
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -20,7 +21,12 @@ A, B = base.CHAT % 1, base.CHAT % 2
 
 
 class WaitingHookTest(unittest.TestCase):
-    setUp = base.DecisionsTest.setUp
+    def setUp(self):
+        base.DecisionsTest.setUp(self)
+        isolated = patch.dict(os.environ, YABOOK_CONFIG=str(self.home / "config.json"), YABOOK_STATE=str(self.home / "sessoes"),
+                              YABOOK_QUEUE=str(self.home / "fila"))
+        isolated.start()
+        self.addCleanup(isolated.stop)
 
     def event(self, name, chat=A, **extra):
         payload = dict(session_id=chat, cwd=str(self.home), hook_event_name=name, **extra)

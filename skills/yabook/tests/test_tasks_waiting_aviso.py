@@ -64,7 +64,7 @@ class AlertTest(unittest.TestCase):
 
 
 class BusyStoreTest(unittest.TestCase):
-    setUp = base.DecisionsTest.setUp
+    setUp = hooked.WaitingHookTest.setUp
     event = hooked.WaitingHookTest.event
 
     def written_within(self, seconds, name, **extra):
