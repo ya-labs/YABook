@@ -15,8 +15,8 @@ class RegistroSozinhoTest(unittest.TestCase):
     tearDown = base.IssueFlowTest.tearDown
 
     def merge(self, head, number=30, closing=(), body="## Resumo rápido\n\nFaz a entrega.", pulls=(), offline=False,
-              me="eu", title="Entrega do PR", url=None):
-        pr = dict(state="MERGED", headRefName=head, baseRefName="dev", number=number, title=title, body=body,
+              me="eu", title="Entrega do PR", url=None, base_name="dev"):
+        pr = dict(state="MERGED", headRefName=head, baseRefName=base_name, number=number, title=title, body=body,
                   url=url or "https://github.com/org/app/pull/%s" % number, author=dict(login="eu"))
 
         def run(args, **kwargs):
@@ -105,6 +105,46 @@ class RegistroSozinhoTest(unittest.TestCase):
         self.assertEqual((self.data(card)["proximo_passo"], self.data(card)["aguardando"]), ("Fazer a parte 2", "Ana"))
         self.merge("card%s-resto" % number, number=32, body="Conclui o card %s" % number)
         self.assertEqual(self.role(card), "concluido")
+
+    def test_only_the_whole_line_concludes(self):
+        accepted = ("Conclui o card 2", "- Conclui o card 2.", "Conclui o card @2", "- Conclui o card #2.",
+                    "## Resumo\r\n\r\nConclui o card 2\r\n", "> citação\n\nConclui o card 2",
+                    "```\ncódigo\n```\nConclui o card 2", "<!-- nota -->\nConclui o card 2")
+        refused = ("Este PR não conclui o card 2", "Conclui o card 2 só em parte", "> Conclui o card 2",
+                   "> citação\nConclui o card 2", "`Conclui o card 2`", "    Conclui o card 2",
+                   "```\nConclui o card 2\n```", "~~~text\nConclui o card 2\n~~~", "````\n```\nConclui o card 2\n````",
+                   "```\nConclui o card 2", "<!--\nConclui o card 2\n-->", "Conclui o card 2 <!-- não -->",
+                   "<pre>\nConclui o card 2\n</pre>", 'A frase "Conclui o card 2" encerra.')
+        for text in accepted:
+            self.assertEqual(issueflow._declared(text), {2}, text)
+        for text in refused:
+            self.assertEqual(issueflow._declared(text), set(), text)
+
+    def test_the_line_links_the_pr_to_the_card_on_any_branch(self):
+        card = self.tasks.add("tarefa", "Sem issue")["id"]
+        number = self.data(card)["numero"]
+        self.merge("docs/a", body="Conclui o card %s" % number)
+        self.assertEqual(self.role(card), "concluido")
+        self.assertEqual(self.made(), [])
+
+    def test_the_line_does_not_reach_a_card_of_another_project(self):
+        card = self.tasks.add("issue", "De outro", issue=["outra/casa#1"])["id"]
+        before = self.body(card)
+        self.merge("docs/a", body="Conclui o card %s" % self.data(card)["numero"])
+        self.assertEqual(self.body(card), before)
+
+    def test_an_intermediate_branch_is_a_partial_delivery(self):
+        card = self.tasks.add("tarefa", "Sem issue")["id"]
+        number = self.data(card)["numero"]
+        self.merge("docs/a", body="Conclui o card %s" % number, base_name="card1-base")
+        self.assertIn("Entrega parcial", self.body(card))
+        self.assertNotEqual(self.role(card), "concluido")
+
+    def test_an_open_issue_without_card_gets_none_from_a_partial_pr(self):
+        self.merge("77-parte")
+        self.assertEqual(self.made(), [])
+        self.merge("77-parte", pulls=(77,))  # o número era de um PR
+        self.assertEqual(len(self.made()), 1)
 
     def test_a_partial_delivery_writes_the_next_step_and_asks_nothing(self):
         card = self.tasks.add("issue", "Grande", issue=["org/app#77"])["id"]

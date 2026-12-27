@@ -541,11 +541,12 @@ def merged_pr(cwd, number):
             info = gitea.request(origin, f"/repos/{repository}/pulls/{number}")
             if not info or not info.get("merged"):
                 return None
-            body = info.get("body") or ""
+            body, base = info.get("body") or "", info.get("base") or {}
             closed = [f"{origin}/{repository}/issues/{issue}" for line in _CLOSES_LINE.findall(body)
                       for issue in _CLOSES.findall(line)]
             facts = dict(number=number, url=info.get("html_url"), title=info.get("title"), body=body, closed=closed,
-                         headRefName=(info.get("head") or {}).get("ref") or "", baseRefName=(info.get("base") or {}).get("ref"))
+                         headRefName=(info.get("head") or {}).get("ref") or "", baseRefName=base.get("ref"),
+                         stable=base.get("ref") in (*_STABLE, (base.get("repo") or {}).get("default_branch")))
             return dict(facts, report=_report_from_pr(facts)) if facts["url"] and facts["title"] else None
     try:
         result = subprocess.run(["gh", "pr", "view", str(number), "--json",
@@ -561,7 +562,9 @@ def merged_pr(cwd, number):
     closed, _ = _closing_refs(repo_of(cwd), info["number"])
     if closed is None:
         return None
-    return dict(info, closed=closed, report=_report_from_pr(info))
+    head = (_git(cwd, "rev-parse", "--abbrev-ref", "origin/HEAD") or "").strip().partition("/")[2]
+    return dict(info, closed=closed, report=_report_from_pr(info),
+                stable=bool(closed) or info.get("baseRefName") in (*_STABLE, head))
 
 
 WAIT_STEP = 30  # segundos entre as consultas de um merge automático
@@ -607,6 +610,31 @@ def _branch_first(refs, branch_ref):
     return sorted(refs, key=lambda ref: identity(ref) != identity(branch_ref or ""))
 
 
+_CARD_LINE = re.compile(r"(?:- )?Conclui o card [@#]?(\d+)\.?", re.I)
+_HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)|<pre\b.*?(?:</pre>|\Z)", re.S | re.I)
+_FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)")
+_STABLE = ("main", "master", "dev")
+
+
+def _declared(body):
+    """Números das linhas inteiras `Conclui o card N`, fora de código, citação e comentário."""
+    found, fence, quoted = set(), None, False
+    for line in _HIDDEN.sub("§", (body or "").replace("\r\n", "\n")).split("\n"):
+        mark = _FENCE.match(line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = None
+        elif mark:
+            fence, quoted = mark[1], False
+        elif line.lstrip().startswith(">"):
+            quoted = True
+        elif not line.strip() or line.startswith("- "):
+            quoted = False
+        if not fence and not mark and not quoted and (said := _CARD_LINE.fullmatch(line.rstrip())):
+            found.add(int(said[1]))
+    return found
+
+
 def _project_of(store, task, entries):
     """Repositórios do card: os das issues dele ou dos pais; sem nenhuma, o que domina o quadro."""
     for data in tree.chain(task["data"], tree.index_of(entries)):
@@ -619,15 +647,25 @@ def _project_of(store, task, entries):
 def _cards_of_pr(store, cwd, info, refs):
     """(cards do PR, issues sem card), pela primeira ligação que servir; (None, []) sem resposta do GitHub (#992).
 
-    Ordem: card com este PR registrado; branch `card<N>-` no repositório do projeto dele; issue citada, confirmada."""
+    Ordem: card com este PR registrado; card da linha `Conclui o card N`; branch `card<N>-`; issue citada, confirmada."""
     entries = [entry for entry in store.list() if entry["data"].get("tipo") != "pergunta"]
     marked = [entry for entry in entries if "PR aberto: %s." % info["url"] in entry["body"]]
     if marked:
         return marked, []
+    repo = repo_of(cwd)
+
+    def numbered(number, declared):
+        """O card do número, no repositório do projeto dele; declarado no PR, vale também sem projeto conhecido."""
+        named = [entry for entry in entries if entry["data"].get("numero") == number]
+        if len(named) != 1:
+            return []
+        project = _project_of(store, named[0], entries)
+        return named if (not project and declared) or (repo and identity(repo) in project) else []
+
+    if said := [entry for number in sorted(_declared(info.get("body"))) for entry in numbered(number, True)]:
+        return said, []
     if match := _CARD_BRANCH.match(info.get("headRefName") or ""):
-        repo = repo_of(cwd)
-        named = [entry for entry in entries if entry["data"].get("numero") == int(match[1])]
-        if named and repo and identity(repo) in _project_of(store, named[0], entries):
+        if named := numbered(int(match[1]), False):
             return named, []
     found, alone, cache = [], [], {}
     for ref in refs:
@@ -665,6 +703,8 @@ def conclude_pr(store, cfg, cwd, number, registro=None, coverage=None, wait=0, s
     if cards is None:
         return dict(id=None, motivo="Sem resposta do GitHub sobre a issue; rode de novo")
     if not cards:
+        if any(not _issue_info(ref, {}).get("pr") for ref in alone if ref not in info["closed"]):
+            return dict(id=None, motivo="Issue sem card e que o PR não encerra")
         return _card_from_pr(store, cfg, cwd, info, pr)
     main = cards[0]["data"]["id"]
     index, failure, results = tree.index_of(store.list()), None, {}
@@ -695,8 +735,8 @@ def _apply_pr(store, cfg, task, info, pr, registro, coverage, main):
     reason = _keep_reason(store, task, pr, main)
     if reason:
         return dict(kept, motivo=reason)
-    said = re.search(r"(?i)\bconclui o card %s\b" % data.get("numero"), info.get("body") or "")
-    if said or set(map(identity, data.get("issue", []))) & set(map(identity, info["closed"])):
+    closes = set(map(identity, data.get("issue", []))) & set(map(identity, info["closed"]))
+    if info["stable"] and (closes or data.get("numero") in _declared(info.get("body"))):
         return _advance_task(store, cfg, task, "integrado", registro, pr, relatorio=info["report"], coverage=coverage,
                              automatic=True)
     note = "Entrega parcial: PR %s integrado sem concluir o card." % pr
@@ -711,8 +751,7 @@ def _card_from_pr(store, cfg, cwd, info, pr):
     """Card já concluído para o PR que não tem nenhum, numa gravação só; na dúvida, não cria."""
     none = dict(id=None, motivo="PR sem card")
     repo, author = repo_of(cwd), (info.get("author") or {}).get("login")
-    stable = ("main", "master", "dev")
-    if not repo or not author or info.get("baseRefName") not in stable or info.get("headRefName") in stable:
+    if not repo or not author or info.get("baseRefName") not in _STABLE or info.get("headRefName") in _STABLE:
         return none
     if not any(identity(repo) == _repository(ref) for entry in store.list() for ref in entry["data"].get("issue", [])):
         return none

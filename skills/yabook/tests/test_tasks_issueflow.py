@@ -792,7 +792,7 @@ class IssueFlowTest(unittest.TestCase):
             self.assertNotIn("--aguardar-merge", spawn.call_args.args[0])
         waits = []
         with patch.object(issueflow, "merged_pr", side_effect=[None, None, dict(
-                closed=["org/app#12"], url="u", headRefName="12-agenda", body="", report="Relatório")]):
+                closed=["org/app#12"], url="u", headRefName="12-agenda", body="", report="Relatório", stable=True)]):
             issueflow.conclude_pr(self.store, self.cfg, self.repo, 30, wait=90, sleep=waits.append)
         self.assertEqual((waits, self.column("org/app#12")), ([30, 30], "concluido"))
         with patch.object(issueflow, "merged_pr", return_value=None) as check:
