@@ -18,7 +18,7 @@ from conhecidos import CONHECIDOS
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[3]
-PACKAGE = (".claude-plugin", ".codex-plugin", "assets", "hooks", "output-styles", "skills/yabook", "kilo")
+PACKAGE = (".claude-plugin", ".codex-plugin", "agents", "assets", "hooks", "output-styles", "skills/yabook", "kilo")
 SCOPE = ["Exemplo", "Loja"]
 # O Claude entrega ao agente até 10.000 caracteres por hook; acima disso ele recebe só um começo do texto.
 TEXT_LIMIT = 10_000
