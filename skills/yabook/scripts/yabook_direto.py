@@ -128,17 +128,28 @@ def turn_end(state, session, transcript, effort=None, task=None):
 # de editar e testar. O Claude Code não repete o contexto e o repõe depois da compactação: só a linha do log é única.
 PAPEIS_LEITURA = ("Explore", "Plan", "web-fetch", "claude-code-guide", "statusline-setup")
 SUBAGENTES = "direto-subagentes.jsonl"
+CAUDA = 512_000  # bytes finais do log lidos para não gravar o mesmo subagente duas vezes
+# No subagente, o resumo curto vale só para quem implementou: relatório de revisor ou pesquisador vai inteiro.
+RULES_SUBAGENTE = RULES.lstrip("\n").replace(
+    "4. Resumo final com até 8 linhas.",
+    "4. Ao terminar uma implementação, resumo final com até 8 linhas; relatório de revisão ou de pesquisa vai inteiro.")
 
 
 def _log_subagent(event, agent, kind):
     """Uma linha por agent_id: ts, sessão, agente, papel e regras. Nunca o texto do pedido."""
     path = folder() / SUBAGENTES
     try:
-        seen = path.read_text(encoding="utf-8").splitlines()
+        with path.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - CAUDA))
+            seen = stream.read().decode("utf-8", "replace").splitlines()
     except OSError:
         seen = []
-    if agent and any(json.loads(line).get("agente") == agent for line in seen if line.startswith("{")):
-        return
+    for line in seen:
+        try:
+            if agent and json.loads(line).get("agente") == agent:
+                return
+        except (ValueError, AttributeError):  # linha corrompida ou cortada pela cauda não para o log
+            continue
     path.parent.mkdir(parents=True, exist_ok=True)
     row = dict(ts=datetime.datetime.now().astimezone().isoformat(timespec="seconds"), sessao=event.get("session_id"),
                agente=agent, papel=kind, regras=True)
@@ -155,7 +166,7 @@ def subagent_start(event):
         _log_subagent(event, str(event.get("agent_id") or ""), kind)
     except Exception:  # noqa: BLE001
         pass
-    return RULES.lstrip("\n")
+    return RULES_SUBAGENTE
 
 
 def subagent_hook(stream=None, out=None):

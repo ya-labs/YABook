@@ -353,6 +353,22 @@ class DiretoTest(unittest.TestCase):
         self.assertEqual(set(self.logged()[0]), {"ts", "sessao", "agente", "papel", "regras"})
         self.assertIn("Subagentes com as regras: 4, claude 1", direto.render(direto.measure()))
 
+    def test_subagent_summary_rule_spares_review_and_research(self):
+        text = self.spawn()
+        self.assertIn("4. Ao terminar uma implementação, resumo final com até 8 linhas; relatório de revisão ou de "
+                      "pesquisa vai inteiro.", text)
+        self.assertIn("4. Resumo final com até 8 linhas.", direto.RULES)
+
+    def test_corrupt_log_line_does_not_stop_the_log(self):
+        path = self.home / "cfg" / direto.SUBAGENTES
+        path.parent.mkdir(parents=True)
+        path.write_text('{"agente": "agent-a0"\n[1]\n', encoding="utf-8")
+        self.assertIn(MARK, self.spawn("agent-a1"))
+        self.assertIn(MARK, self.spawn("agent-a1"))
+        lines = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(line)["agente"] for line in lines[2:]], ["agent-a1"])
+        self.assertIn("Subagentes com as regras: 1", direto.render(direto.measure()))
+
     def test_delivers_every_time_but_logs_once(self):
         self.assertIn(MARK, self.spawn("agent-a1"))
         self.assertIn(MARK, self.spawn("agent-a1"))
@@ -378,6 +394,7 @@ class DiretoTest(unittest.TestCase):
         groups = json.loads((Path(direto.__file__).resolve().parents[3] / "hooks/claude.json").read_text(
             encoding="utf-8"))["hooks"]["SubagentStart"]
         self.assertEqual(groups[0]["hooks"][0]["args"][1:], ["subagente"])
+
 
 if __name__ == "__main__":
     unittest.main()
