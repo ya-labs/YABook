@@ -1,6 +1,7 @@
 {
   "hooks": {
     "PreToolUse": [{"matcher": "Agent|Task|mcp__.*__start_session", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/modelo_sombra.py", "--hook"], "timeout": 5}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/recados.py", "--acordar"], "asyncRewake": true, "timeout": 900}]}],
     "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 10}]}],
     "Notification": [{"matcher": "permission_prompt", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 60}]}],
     "StopFailure": [{"matcher": "rate_limit", "hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/yabook/scripts/hook_entrada.py"], "timeout": 10}]}]
