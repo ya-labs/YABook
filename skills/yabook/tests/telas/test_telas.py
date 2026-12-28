@@ -606,7 +606,7 @@ class TelasTest(unittest.TestCase):
         self.web.js(novo % ("a", "Regar as plantas") + "changedOutside()")
         self.web.ver("Regar as plantas", ".aviso-lembrete")
         self.esconder(False)
-        self.web.js(novo % ("b", "Lavar o carro") + "app.backgroundAt = Date.now(); backgroundReads()")
+        self.web.js(novo % ("b", "Lavar o carro") + "app.backgroundAt = Date.now(); refresh()")
         self.web.esperar("document.getElementById('sino-contador').textContent === '2'", "o sino contar os dois")
 
     def test_conversas_atividade_e_fila_sao_lidas_quando_a_aba_volta(self):
@@ -668,6 +668,55 @@ class TelasTest(unittest.TestCase):
         self.assertEqual(self.web.js("soltar.length"), 2)
         self.web.js("soltar[1](2); soltar[0](1); 0")
         self.web.esperar("screens.get('/api/semana?t').data?.n === 2", "a leitura nova valer")
+
+    def test_leitura_nova_aparece_com_o_foco_num_campo_sem_perder_o_texto(self):
+        self.web.js("""(() => { window.feitos = 3; const pedir = window.fetch; setPref("semana.contas", "1");
+          window.fetch = async (url, options) => {
+            const resposta = await pedir(url, options);
+            if (!String(url).startsWith("/api/plano")) return resposta;
+            const dados = await resposta.json();
+            dados.concluidos = { dias: 7, do_plano: window.feitos, fora_do_plano: 0 };
+            return new Response(JSON.stringify(dados));
+          }; })()""")
+        self.web.js("location.hash = 'semana'; 0")
+        self.web.ver("3 do plano", "#conteudo")
+        self.web.escrever("[data-focus=conta-nova]", "Trabalho")
+        self.web.js("feitos = 8; generation += 1; render(true); 0")
+        self.web.ver("8 do plano", "#conteudo")
+        self.assertEqual(self.web.js("[document.activeElement.dataset.focus, document.activeElement.value]"), ["conta-nova", "Trabalho"])
+
+    def test_aviso_de_falha_continua_ao_trocar_a_aba_de_materiais_e_sai_sozinho(self):
+        self.web.js("location.hash = 'materiais'; 0")
+        self.web.esperar("document.getElementById('conteudo').getAttribute('aria-busy') === 'false'", "os materiais")
+        self.web.js("window.__fetch = window.fetch; window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); generation += 1; render(true); 0")
+        self.web.ver("o servidor não respondeu", "#leitura-falhou")
+        self.web.js("document.querySelectorAll('#contexto button')[1].click(); 0")
+        time.sleep(0.3)
+        self.web.ver("o servidor não respondeu", "#leitura-falhou")
+        self.web.js("window.fetch = window.__fetch; 0")  # o servidor volta e ninguém grava
+        self.web.esperar("!document.getElementById('leitura-falhou')", "o aviso sair sozinho")
+
+    def test_lembrete_nao_espera_as_entregas_da_tela_agentes(self):
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api, conversar = chatRequest;
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: structuredClone(window.lista || []) }) : pedir(rota, ...resto);
+          chatRequest = (rota, ...resto) => rota === "/api/tela-agentes/entregas" ? new Promise(() => {}) : conversar(rota, ...resto);
+          app.equipe = null; location.hash = "agentes"; })()""")
+        self.web.esperar("app.view === 'agentes' && app.equipe?.andando", "a tela Agentes ainda lendo")
+        self.web.js("window.lista = [{ id: 'a', texto: 'Regar', destino: { tipo: 'maquina', valor: 'qualquer' } }]; refresh(); 0")
+        self.web.esperar("document.getElementById('sino-contador').textContent === '1'", "o sino contar")
+        self.assertTrue(self.web.js("app.equipe.andando"))
+
+    def test_leitura_feita_durante_a_gravacao_nao_fica_como_atual(self):
+        antes, depois = self.web.js("""(async () => {
+          let valor = 1, soltar; const pedir = window.fetch;
+          window.fetch = (url, options) => url === "/api/semana?t" ? Promise.resolve(new Response(JSON.stringify({ n: valor })))
+            : url === "/gravar" ? new Promise((resolve) => { soltar = () => resolve(new Response("{}")); }) : pedir(url, options);
+          const gravacao = sendWrite("/gravar", { method: "POST" });
+          const antes = (await api("/api/semana?t")).n;
+          valor = 2; soltar(); await gravacao;
+          return [antes, (await api("/api/semana?t")).n];
+        })()""")
+        self.assertEqual((antes, depois), (1, 2))
 
     # Todas
     def test_abrir_tela_nao_repete_pedido_e_a_ja_aberta_aparece_sem_esperar_o_servidor(self):

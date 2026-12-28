@@ -47,10 +47,16 @@ const screens = new Map();  // caminho -> { data, text, mark, at, pending, start
 let screenReads = new Set();  // o que a tela atual pediu
 let generation = 0;  // sobe a cada estado lido e a cada gravação desta página
 
-// Depois de gravar, a tela mostra o que ficou: nada guardado vale.
+// Depois de gravar, a tela mostra o que ficou: nada guardado vale, nem o lido durante a gravação.
+function forgetScreens() {
+  generation += 1;
+  // o que já falhou fica: a tela continua com ele e o aviso precisa continuar
+  for (const [path, entry] of screens) if (!entry.error) screens.delete(path);
+}
+
 function sendWrite(path, options) {
-  screens.clear();
-  return fetch(path, options);
+  forgetScreens();
+  return fetch(path, options).finally(forgetScreens);
 }
 
 // Pedido igual em andamento atende os dois; o que começou antes de uma mudança não serve.
@@ -87,19 +93,28 @@ function warnStale() {
   if (warning.textContent !== text) warning.textContent = text;
 }
 
-async function redrawKept() {
-  if (app.editando) return;
-  const active = document.activeElement;
-  if (!(active?.closest("#conteudo") && active.matches("input, textarea, select"))) return render(true);
-  // Com o foco num filtro a lista não pode ser trocada: entra só o que vem depois dos filtros.
-  const bar = active.closest(".filtros"), view = currentView();
-  if (!bar) return;
-  const node = prepareTables(await VIEWS[view].render(effectiveState()), view);
-  const fresh = node.querySelector?.(".filtros");
-  if (!fresh || !bar.isConnected) return;
-  while (bar.nextSibling) bar.nextSibling.remove();
-  while (fresh.nextSibling) bar.parentNode.append(fresh.nextSibling);
-  [...bar.children].forEach((child, index) => { if (child.tagName === "SPAN" && fresh.children[index]) child.replaceWith(fresh.children[index].cloneNode(true)); });
+// render() devolve o foco, e o texto digitado fica em `app`: a tela inteira pode ser redesenhada.
+function redrawKept() {
+  if (!app.editando) return render(true);
+}
+
+// Confere o guardado por trás. Se falhar, avisa e tenta de novo, com espera crescente, enquanto a tela estiver à vista.
+function rereadScreen(path, entry) {
+  const view = currentView(), key = "tela:" + path;
+  readScreen(path, entry).then((read) => {
+    retryLater(key, false);
+    warnStale();
+    if (read.changed && currentView() === view) return redrawKept();
+  }, (error) => {
+    entry.error = error instanceof TypeError ? "o servidor não respondeu" : error.message;
+    warnStale();
+    retryLater(key, true, () => { if (screens.get(path) === entry && screenReads.has(path) && !document.hidden) rereadScreen(path, entry); });
+  });
+}
+
+function rereadFailed() {
+  if (document.hidden) return;
+  for (const path of screenReads) if (screens.get(path)?.error) rereadScreen(path, screens.get(path));
 }
 
 async function api(path) {
@@ -111,18 +126,7 @@ async function api(path) {
     }
     screenReads.add(path);
     if (entry.data === undefined) return (await readScreen(path, entry)).data;
-    if (!reading(entry) && (entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) {
-      const view = currentView();
-      readScreen(path, entry).then((read) => {
-        warnStale();
-        if (!read.changed) return;
-        delete app.cache.materiais;  // mesmo com a tela já trocada, a lista guardada ficou velha
-        if (currentView() === view) return redrawKept();
-      }, (error) => {
-        entry.error = error instanceof TypeError ? "o servidor não respondeu" : error.message;
-        warnStale();
-      });
-    }
+    if (!reading(entry) && (entry.error || entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) rereadScreen(path, entry);
     return entry.data;
   }
   if (SNAPSHOT) {
@@ -5539,9 +5543,9 @@ const VIEWS = {
     },
     async render(estado) {
       if (SNAPSHOT) return emptyState("Materiais indisponíveis", "Anexos, links e anotações aparecem só no painel local do Tasks.");
-      if (!app.cache.materiais) {
-        const cache = app.cache;
-        app.materiais = cache.materiais = await api("/api/materiais");
+      const materials = await api("/api/materiais");
+      if (materials !== app.materiais) {
+        app.materiais = materials;
         if (currentView() === "materiais") {
           fill(document.getElementById("contexto"), materialTabsControl(estado));
           fill(document.getElementById("opcoes"), VIEWS.materiais.opcoes(estado));
@@ -7070,6 +7074,7 @@ async function readState() {
     document.getElementById("resumo").title = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
     if (early === "testes" && currentView() === early) renderTabs();  // o conteúdo não depende do estado: não pede de novo
     else await render(true);
+    loadReminders();  // avisa a pessoa: não espera as outras leituras
     // Só depois da tela desenhada: atividade e fila não são dela e disputariam o servidor.
     Promise.resolve(team?.tudo).then(backgroundReads);
     importLocalBoardFilters();
@@ -7082,9 +7087,8 @@ async function readState() {
   }
 }
 
-// Lembrete avisa a pessoa: é lido sempre. Atividade e fila não são a tela pedida: um por vez, e não a cada gravação.
+// Atividade e fila não são a tela pedida: uma por vez, e não a cada gravação.
 async function backgroundReads() {
-  await loadReminders();
   if (Date.now() - (app.backgroundAt || 0) < BACKGROUND_GAP) return;
   app.backgroundAt = Date.now();
   await loadActivity();
@@ -7315,6 +7319,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", refreshChangeTimes);
   document.addEventListener("visibilitychange", teamBack);
   document.addEventListener("visibilitychange", backToTab);
+  document.addEventListener("visibilitychange", rereadFailed);
   refresh().then(openFromLink);
   listen();
   // Sem PWA: remove o service worker e o cache deixados pelas versões antigas.
