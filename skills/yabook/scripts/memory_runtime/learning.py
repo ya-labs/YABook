@@ -4,6 +4,7 @@ from pathlib import Path
 
 from .core import COLLECTIONS, INTERRUPTED, MANAGED, digest, project_scope, read_json, write_json
 from .gitstore import apply_and_publish, clean, pending_automatic, waiting_push
+from . import so_neste_pc
 from .lote import LoteError, assessment_problems, learning_problems, personal_data, plan
 
 
@@ -20,6 +21,7 @@ SIMILAR_LIMIT = 3
 
 
 def policy(config_path, root):
+    root = so_neste_pc.shared_root(root)
     path = Path(config_path).expanduser()
     cfg = read_json(path) if path.exists() else {}
     if not cfg.get("memory_root"):
@@ -180,20 +182,27 @@ def unchanged(snapshot, change):
 
 def learn(vault, payload, actor, config_path, workspace, queue=True, publish=True):
     """Uma gravação por vez: a conferência da base não pode ver a gravação de outro processo pela metade."""
-    with vault.writing():
-        return _learn(vault, payload, actor, config_path, workspace, queue, publish)
+    base, (cfg, _) = vault, policy(config_path, vault.root)
+    with base.writing():
+        vault, routed = so_neste_pc.route(base, cfg, workspace, payload)
+        if vault is base:
+            return _learn(vault, payload, actor, config_path, workspace, queue, publish)
+        with vault.writing():
+            result = _learn(vault, routed, actor, config_path, workspace, queue, publish, base, payload)
+            return dict(result, so_neste_pc=True, base=str(vault.root))
 
 
-def _learn(vault, payload, actor, config_path, workspace, queue, publish):
+def _learn(vault, payload, actor, config_path, workspace, queue, publish, base=None, original=None):
     """publish=False (hook): grava e deixa commit e envio pendentes para o processo de publicação.
-    publish="background" (comando): grava e faz o commit; só o envio vai para esse processo."""
+    publish="background" (comando): grava e faz o commit; só o envio vai para esse processo.
+    base: a base principal, quando o lote ficou na que mora só neste PC; `original` é o lote como o agente escreveu."""
     background = publish == "background"
     actor = ACTORS.get(actor.strip().casefold(), actor.strip())  # um nome por agente no histórico
-    original = payload
+    original = original or payload
     cfg, mode = policy(config_path, vault.root)
     if not isinstance(payload, dict):
         raise LoteError(["O lote precisa ser um objeto JSON com assessment, learning e changes"])
-    snapshot = vault.snapshot()
+    snapshot, shared = vault.snapshot(), base.snapshot() if base else None
     learning = payload.get("learning")
     problems = learning_problems(learning, TRIGGERS)
     requested = payload.get("changes")
@@ -219,7 +228,7 @@ def _learn(vault, payload, actor, config_path, workspace, queue, publish):
     for index, change in enumerate(requested):
         collection, identifier = change["collection"], change["id"]
         vault.path(collection, identifier)
-        previous = snapshot[collection].get(identifier)
+        previous = snapshot[collection].get(identifier) or (shared[collection].get(identifier) if base else None)
         value = change.get("value", {})
         ignored = {"id", "revision", "origin"}
         if index in repeated:
@@ -329,7 +338,7 @@ def _learn(vault, payload, actor, config_path, workspace, queue, publish):
             vault.prepare(changes, assessment, actor, expected_base_hash=digest(snapshot), dry_run=True)
             from .queue import enqueue
             try:
-                path = enqueue(vault.root, original, actor, config_path, workspace)
+                path = enqueue((base or vault).root, original, actor, config_path, workspace)
                 return dict(status="queued", changed=False, queue=str(path),
                             apply="O hook YABook aplica fora do sandbox ao concluir esta ferramenta; o resultado final "
                                   "(aplicado ou revisão) aparece no próximo início de sessão. Informe "
@@ -365,7 +374,7 @@ def learn_triggers(vault, identifier, phrases, actor, config_path, workspace, pu
     phrases = [" ".join(p.split()) for p in phrases if isinstance(p, str) and p.strip()]
     if not 1 <= len(phrases) <= 3 or any(len(p) > 160 for p in phrases):
         raise ValueError("Informe de 1 a 3 frases de até 160 caracteres")
-    current = vault.snapshot()["records"].get(identifier)
+    current = so_neste_pc.records(vault).get(identifier)
     if current is None:
         raise ValueError("Registro inexistente: " + identifier)
     value = {k: v for k, v in current.items() if k not in ("id", "revision", "origin")}
@@ -379,7 +388,7 @@ def learn_triggers(vault, identifier, phrases, actor, config_path, workspace, pu
     result = learn(vault, payload, actor, config_path, workspace, publish=publish)
     try:  # a frase que a pista não pegou vira candidato a caso do avaliador, para a pessoa aprovar
         from .cases import add_candidate
-        candidates = [key for phrase in phrases if (key := add_candidate(vault.root, phrase, identifier, "learn-triggers"))]
+        candidates = not result.get("so_neste_pc") and [key for phrase in phrases if (key := add_candidate(vault.root, phrase, identifier, "learn-triggers"))]
         if candidates:
             result = dict(result, candidatos_avaliador=candidates)
     except OSError:
@@ -399,7 +408,7 @@ def learn_errors(vault, identifier, texts, actor, config_path, workspace, normal
     if not 1 <= len(texts) <= MAX_PER_RECORD or any(len(text) < MIN_CHARS for text in texts):
         raise ValueError("Informe de 1 a %d trechos de erro com pelo menos %d caracteres úteis"
                          % (MAX_PER_RECORD, MIN_CHARS))
-    current = vault.snapshot()["records"].get(identifier)
+    current = so_neste_pc.records(vault).get(identifier)
     if current is None:
         raise ValueError("Registro inexistente: " + identifier)
     value = {k: v for k, v in current.items() if k not in ("id", "revision", "origin")}
@@ -428,7 +437,7 @@ def attach_recent_failure(vault, payload, result, actor, config_path, workspace,
     from .errors import about_error, take_failure
     related, refused = [], []
     def about(text):
-        records = vault.snapshot()["records"]
+        records = so_neste_pc.records(vault)
         related.extend(i for i in targets if i in records and about_error(records[i], text, [
             other for identifier, other in records.items() if identifier not in targets]))
         refused.extend([] if related else [text])
@@ -456,7 +465,8 @@ def recent(vault, limit=10):
     if not 1 <= limit <= 100:
         raise ValueError("Limite de histórico deve estar entre 1 e 100")
     entries = []
-    for path in (vault.root / "history").glob("*.json"):
+    other = so_neste_pc.private(vault)
+    for path in [path for base in (vault, other) if base for path in (base.root / "history").glob("*.json")]:
         receipt = read_json(path)
         entries.append(dict(proposal=receipt["proposal"], created_at=receipt.get("created_at", ""),
                             trigger=receipt["assessment"].get("learning", {}).get("trigger"),

@@ -909,6 +909,27 @@ nada fica pendente. Para enviar depois, crie um repositório privado vazio, rode
 `automatic`, o próximo início ou fim de conversa também envia, e no `manual` o
 primeiro envio só sai com `publish`.
 
+#### Projeto que fica só neste PC
+
+`so-neste-pc --projeto Org/Projeto` marca um projeto cuja memória nunca vai ao repositório.
+O que for gravado com ele aberto, mesmo parecendo geral ou pessoal, fica numa segunda
+base, ao lado da principal e com o final `-so-neste-pc`, que não tem Git nem endereço de
+envio. As consultas juntam as duas.
+
+- **Antes da marca:** o que ainda não tinha sido enviado sai da base principal, inclusive
+  do histórico. Os commits ainda não enviados viram um só, e as versões antigas ficam num
+  arquivo `versoes-ate-*.bundle`, na segunda base.
+- **Já enviado:** continua no repositório, com o conteúdo da época, e a resposta avisa
+  quantos registros são. O que mudar depois fica só no computador.
+- **Se parar no meio:** nenhum envio sai até o comando ser repetido.
+- **Desfazer:** `--desfazer --confirmado`, só depois de a pessoa confirmar. Vale para as
+  próximas gravações; as que já estavam só no computador continuam lá.
+
+A marca vale por computador, e a segunda base não tem cópia em outro lugar: se o
+computador se perder, ela se perde. Um registro dela não pode ser vinculado a um card,
+porque o card é enviado. O texto que alguém escreve num card ou num documento não passa
+por esta marca.
+
 O endereço conferido é o do envio, inclusive com `pushurl`. O envio só aceita remoto vazio ou com histórico desta mesma base; qualquer outro
 é recusado sem mudar nenhum dos dois lados. Repositório público do GitHub é
 recusado em todo envio em que o `gh` responde, mesmo que antes fosse privado. Se já era

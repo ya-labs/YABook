@@ -521,6 +521,8 @@ class Vault:
                 raise ValueError("Base mudou durante a curadoria; reavaliar aprendizado")
             proposed, previous, problems = plan(before, changes)
             problems = assessment_problems(assessment) + problems + personal_data(before, changes, assessment, actor)
+            from .so_neste_pc import refuse
+            problems += refuse(self, before, changes)
             if problems:
                 raise LoteError(problems)
             for change in changes:
@@ -587,6 +589,9 @@ class Vault:
             if digest(self.snapshot()) != proposal["base_hash"]:
                 raise ValueError("Base mudou; reavaliar proposta")
             self.validate(proposal["result"])
+            from .so_neste_pc import refuse
+            if refused := refuse(self, self.snapshot(), proposal["changes"]):  # proposta anterior à marca
+                raise ValueError(" ".join(refused))
             write_json(self.local / "transaction.json", proposal)
             return self._finish(proposal)
 
@@ -664,9 +669,10 @@ class Vault:
             return self._finish(proposal)
 
     def entries(self, includes=(), excludes=(), include_archived=False):
+        from .so_neste_pc import merge
         snapshot = self.snapshot()
         self.validate(snapshot)
-        for item in snapshot_entries(snapshot):
+        for item in merge(self, list(snapshot_entries(snapshot))):
             if scoped(item["scope"], includes, excludes) and (include_archived or item.get("state") not in ("archived", "superseded")):
                 yield item
 

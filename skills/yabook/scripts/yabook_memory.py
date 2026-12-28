@@ -7,6 +7,7 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
+from memory_runtime import so_neste_pc
 from memory_runtime.core import Vault, read_json
 from memory_runtime.lote import LoteError, help_text
 from memory_runtime.gitstore import apply_and_publish, init_plan, init_apply, inventory, keep_local, locked, publish, recover, settle, start_local
@@ -25,7 +26,7 @@ def _stats_path():
 # Gravam na base indicada por --root. learn, learn-triggers, learn-errors e learning-policy conferem a base pela política;
 # bootstrap só cria base nova e já recusa pasta com conteúdo.
 BASE_WRITES = {"prepare", "discard", "apply", "publish", "recover", "sync", "sync-apply", "source-add", "clean-done",
-               "vectors-import", "casos-aprovar", "casos-descartar", "gravacao"}
+               "vectors-import", "casos-aprovar", "casos-descartar", "gravacao", "so-neste-pc"}
 
 
 # Consultam a base e, sem --root, usam a configurada. Fora elas e WRITES_CONFIGURED, os comandos pedem a pasta.
@@ -266,6 +267,10 @@ def main():
     ai.add_argument("--config", required=True)
     sub.add_parser("publish", help="Conclui o commit e o envio pendentes").add_argument(
         "--so-neste-pc", action="store_true", help="Confirma que a base sem remoto fica só neste PC")
+    only = sub.add_parser("so-neste-pc", help="Marca um projeto cuja memória nunca é enviada; sem --projeto, lista os marcados")
+    only.add_argument("--projeto", help="Org/Projeto")
+    only.add_argument("--desfazer", action="store_true", help="Volta a enviar o que for gravado daqui em diante; exige --confirmado")
+    only.add_argument("--confirmado", action="store_true", help="A pessoa confirmou que quer desfazer")
     sub.add_parser("publish-background", help=argparse.SUPPRESS)
     source = sub.add_parser("source-add")
     source.add_argument("--input", required=True)
@@ -365,6 +370,8 @@ def main():
         result = harvested.listing(vault.root)
     elif args.command == "casos-aprovar":
         from memory_runtime import cases as harvested
+        if so_neste_pc.is_open(vault, _config(), Path.cwd()):
+            raise ValueError("Caso aprovado vai para o repositório da memória, e este projeto fica só neste PC: rode de outra pasta")
         result = harvested.approve(vault, args.ids)
     elif args.command == "casos-descartar":
         from memory_runtime import cases as harvested
@@ -401,6 +408,8 @@ def main():
         if args.command == "clean-check":
             result = maintenance.check(vault, cfg, save_before=args.save_before)
         else:
+            if args.note and so_neste_pc.is_open(vault, cfg, Path.cwd()):
+                raise ValueError("A nota da faxina é enviada, e este projeto fica só neste PC: repita sem --note")
             assessment = dict(verdict="update", reason="Faxina da memória concluída", utility="Base a recomendar a próxima faxina",
                               application="Manutenção periódica", evidence_status="Lotes aplicados: %d" % args.batches)
             proposal = vault.prepare([maintenance.done_change(vault, args.batches, args.note, cfg)], assessment, args.actor)
@@ -466,6 +475,18 @@ def main():
         if result["status"] == "unchanged" and (lock := vault.root / ".git/index.lock").exists():
             result = dict(status="locked", mensagem=locked(lock))
         failed = result["status"] not in ("published", "unchanged", "local_only")
+    elif args.command == "so-neste-pc":
+        scope = [part.strip() for part in (args.projeto or "").split("/")]
+        if not args.projeto:
+            result = so_neste_pc.listing(vault)
+        elif not all(scope) or scope[0] == "Pessoa" or len(scope) < 2:
+            raise ValueError("Informe o projeto como Org/Projeto")
+        elif args.desfazer and not args.confirmado:
+            raise ValueError("Desfazer faz a memória deste projeto voltar a ser enviada: confirme com a pessoa e repita com --confirmado")
+        else:
+            result = (so_neste_pc.turn_off if args.desfazer else so_neste_pc.turn_on)(vault, scope)
+            if not args.desfazer and scope not in _config().get("projects", {}).values():
+                result["aviso_pasta"] = "Nenhuma pasta deste PC está ligada a este projeto: rode `bootstrap --projeto %s` na pasta dele" % args.projeto
     elif args.command == "publish-background":
         from memory_runtime.publish_worker import work
         work(args.root)
@@ -496,7 +517,7 @@ def main():
         # Conhecimento gravado logo após uma falha no projeto leva o trecho do erro (#848).
         result = attach_recent_failure(vault, payload, result, args.actor, args.config, args.workspace, publish="background")
     elif args.command == "discard":
-        result = vault.discard(args.id)
+        result = so_neste_pc.holder(vault, args.id).discard(args.id)
     elif args.command == "learn-triggers":
         from memory_runtime.learning import learn_triggers
         result = learn_triggers(vault, args.id, args.phrase, args.actor, args.config, args.workspace, publish="background")
@@ -525,13 +546,19 @@ def main():
         payload = _read_batch(args.input)
         if not isinstance(payload, dict):
             raise LoteError(["O lote precisa ser um objeto JSON com assessment e changes"])
+        vault, payload = so_neste_pc.route(vault, _config(), Path.cwd(), payload)
         result = vault.prepare(payload.get("changes"), payload.get("assessment"), args.actor)
     elif args.command == "pending":
-        result = vault.proposal(args.id)
+        other = so_neste_pc.private(vault)
+        if not args.id and other and not any((vault.local / "proposals").glob("P-*.json")):
+            vault = other
+        result = so_neste_pc.holder(vault, args.id).proposal(args.id)
     elif args.command == "apply":
-        result = apply_and_publish(vault, args.id, args.approval_hash)
+        result = apply_and_publish(so_neste_pc.holder(vault, args.id), args.id, args.approval_hash)
     elif args.command == "recover":
-        result = recover(vault)
+        result, other = recover(vault), so_neste_pc.private(vault)
+        if other and (other.local / "transaction.json").exists():
+            result = dict(result, so_neste_pc=other.recover())
         failed = result.get("status") in ("locked", "blocked") or (result.get("publication") or {}).get("status") == "failed"
     elif args.command == "review":
         result = vault.review()
