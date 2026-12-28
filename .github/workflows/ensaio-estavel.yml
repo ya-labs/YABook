@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: npm install -g @anthropic-ai/claude-code && claude --version && python3 --version
       - run: bash .github/scripts/ensaio_estavel.sh "$RUNNER_TEMP/ensaio" "$(command -v claude)" python3
+      - run: python3 .github/scripts/ensaio_vizinho.py "$RUNNER_TEMP/vizinho" "$(command -v claude)"
 
   janela:
     runs-on: ubuntu-latest
