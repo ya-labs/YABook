@@ -107,11 +107,11 @@ def instalados():
     return {p["id"]: p for p in lista if p["id"].startswith("yabook")}
 
 
-def conversa():
+def conversa(pedido="faça o ensaio"):
     """Uma conversa nova; devolve o início, o texto que chegou ao modelo e a saída toda."""
     pedidos.clear()
     (CASA / ".config/vizinho/chamadas.txt").unlink(missing_ok=True)
-    r = roda(CLAUDE, "-p", "faça o ensaio", "--output-format", "stream-json", "--verbose", "--include-hook-events",
+    r = roda(CLAUDE, "-p", pedido, "--output-format", "stream-json", "--verbose", "--include-hook-events",
              "--allowedTools", "Bash", "--model", "claude-haiku-5-5")
     linhas = [json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
     inicio = next((l for l in linhas if l.get("subtype") == "init"), {})
@@ -161,7 +161,7 @@ estado = instalados()
 print("instalados:", {k: v.get("version") for k, v in estado.items()})
 confere("os dois instalados e ligados", len(estado) == 2 and all(p.get("enabled", True) for p in estado.values()), estado)
 memoria = Path(estado["yabook@ya-labs"]["installPath"]) / "skills/yabook/scripts/yabook_memory.py"
-r = roda(sys.executable, memoria, "bootstrap")
+r = roda(sys.executable, memoria, "bootstrap", "--configurar", "--projeto", PROJETO)
 confere("memória do YABook criada", r.returncode == 0, r.stderr or r.stdout)
 r = roda(sys.executable, memoria, "lembrar", "--titulo", "Porta de ensaio do servidor", "--texto", "O servidor de ensaio usa a porta 4321.",
          "--quando", "ao subir o servidor de ensaio", "--frase", "qual a porta do servidor de ensaio", "--frase", "porta do ensaio",
@@ -182,6 +182,12 @@ confere("YABook não escreve na pasta do vizinho", {p.name for p in pasta.iterdi
 achados = [str(p) for base in (CASA / ".config/yabook", CASA / ".local/share/yabook") for p in base.rglob("*")
            if p.is_file() and b"DO-VIZINHO" in p.read_bytes()]
 confere("nada do vizinho guardado pelo YABook", not achados, achados)
+
+_, chegou, _, _ = conversa("qual a porta do servidor de ensaio?")
+confere("a memória do YABook volta sozinha na conversa seguinte", "porta 4321" in chegou)
+remotos = [str(p) for b in (CASA / ".config/yabook", CASA / ".local/share/yabook") for p in b.rglob("config")
+           if p.is_file() and "[remote" in p.read_text(encoding="utf-8", errors="replace")]
+confere("memória do YABook sem destino remoto", not remotos, remotos)
 
 print("== o vizinho recusa o commit")
 (pasta / "recusar").touch()
