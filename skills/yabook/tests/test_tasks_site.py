@@ -919,7 +919,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             const words = (node) => typeof node === "string" ? node : Array.isArray(node) ? node.map(words).join(" ") : node?.children ? words(node.children) : "";
             const old = new Date(Date.now() - 3 * 3600000).toISOString(), noon = "2026-12-27T12:00:00-03:00";
             const accounts = { contas: [{ nome: "Um", estado: "estimado", usado: 40, renova: "2026-12-29T12:00:00-03:00", renova_aproximada: true,
-              leitura: { antiga: true, lido: old }, sem_calibragem: true }, { nome: "Dois", estado: "sem_dados" }] };
+              leitura: { lido: old }, sem_calibragem: true }, { nome: "Dois", estado: "sem_dados" }] };
             ({ usage: words(teamUsage(accounts)), notes: teamAccounts(accounts)[0].limites[1].nota, ok: teamNote({ falhas: { dados: false } }),
                bad: words(teamNote({ falhas: { esperas: true, uso: true, conversas: true }, lidos: { dados: "2026-12-27T10:00:00-03:00", esperas: noon } })), noon: when(noon) })
         """, [])
@@ -929,6 +929,23 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             self.assertIn(part, found["notes"])
         self.assertIsNone(found["ok"])
         self.assertEqual(found["bad"], "Não foi possível ler as perguntas, o uso e as conversas. Na tela, o que foi lido " + found["noon"])
+
+    def test_the_account_connected_here_comes_first_in_the_usage(self):
+        found = self.evaluate("""
+            const contas = ["a", "b", "c"].map((conta) => ({ conta, nome: conta, estado: "sem_dados" }));
+            ["b", null].map((conectada) => teamAccounts({ contas, conectada }).map((account) => account.nome).join(""));
+        """, [])
+        self.assertEqual(found, ["bac", "abc"])
+
+    def test_a_usage_reading_is_old_after_two_hours_or_once_its_window_renewed(self):
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => children.flat(Infinity).join("");
+            const at = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
+            const age = (leitura, renova, curta) => [].concat(teamAccounts({ contas: [{ nome: "Um", estado: "real", usado: 4, renova, leitura, curta }] })[0].antiga ?? "nova").join("");
+            [age({ lido: at(-38), antiga: true }, at(600)), age({ lido: at(-121) }, at(600)), age({ lido: at(-38) }, at(-5)), age(undefined, at(600)),
+             age({ lido: at(-38) }, at(600), { lido: at(-38), renova: at(60) }), age({ lido: at(-38) }, at(600), { lido: at(-40), renova: at(-1) })];
+        """, [])
+        self.assertEqual(found, ["nova", "lido há 2 h", "lido há 38 min", "sem leitura nova", "nova", "lido há 40 min"])
 
     def test_agents_screen_rereads_and_rearms_when_the_tab_comes_back(self):
         found = self.evaluate("""
@@ -1893,7 +1910,7 @@ vm.runInContext("app.estado = {hoje: '2026-12-23'}; fetchAttachment = async () =
             renderBell(); warnNewReminders();
             [found["sino-contador"].textContent, found["sino-contador"].hidden, warned]
         """
-        self.assertEqual(self.evaluate(expression, reminders), ["1", False, ["Novo lembrete: Aqui", ["lb-aqui"]]])
+        self.assertEqual(self.evaluate(expression, reminders), ["1", False, [["lb-aqui"], "Novo lembrete: Aqui"]])
         self.assertEqual(self.evaluate(expression, reminders[:1])[1:], [True, []])
 
     def test_questions_keep_their_own_icon_and_legacy_tasks_get_a_task_icon(self):

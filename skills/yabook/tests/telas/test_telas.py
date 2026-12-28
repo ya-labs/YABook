@@ -487,6 +487,36 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".agt-quatro button", "Curso")
         self.web.ver("Fazendo agora", "#painel")
 
+    def test_aviso_de_lembrete_espera_o_painel_fechar_e_nao_se_repete(self):
+        self.web.js("""(() => { window.avisados = []; postReminder = async (corpo) => { avisados.push(...(corpo.ids || [])); return {}; };
+          const pedir = api; window.lista = [];
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: structuredClone(lista) }) : pedir(rota, ...resto); })()""")
+        novo = "lista.push({ id: '%s', texto: '%s', destino: { tipo: 'maquina', valor: 'qualquer' } }); loadReminders()"
+        aviso = "document.querySelectorAll('.aviso-lembrete').length"
+        self.abrir_card("Trocar a vitrine")
+        self.web.js(novo % ("a", "Regar as plantas"))
+        self.web.esperar("document.getElementById('sino-contador').textContent === '1'", "o sino contar")
+        self.assertEqual(self.web.js("[%s, avisados.join()]" % aviso), [0, "a"])
+        self.web.tecla("Escape")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        self.assertGreater(self.web.js("document.querySelector('.aviso-lembrete').getBoundingClientRect().top"), 700)
+        self.abrir_card("Trocar a vitrine")  # o aviso já na tela sai e volta uma vez
+        self.assertEqual(self.web.js(aviso), 0)
+        self.web.tecla("Escape")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        self.web.clicar(".aviso-lembrete button[aria-label='Dispensar aviso']")
+        self.abrir_card("Trocar a vitrine")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o painel fechado")
+        self.web.js("loadReminders()")
+        self.assertEqual(self.web.js("[%s, avisados.join()]" % aviso), [0, "a"])
+        self.web.clicar("#sino")  # chegou com a lista aberta: a pessoa já viu
+        self.web.js(novo % ("b", "Lavar o carro"))
+        self.web.ver("Lavar o carro", "#painel")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o painel fechado")
+        self.assertEqual(self.web.js(aviso), 0)
+
     # Todas
     def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):
         for largura in (1440, 390):

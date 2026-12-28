@@ -1968,9 +1968,11 @@ button.metrica-nome { text-align: left; }
 .sino.ativo { color: var(--texto); }
 .sino-contador { position: absolute; top: 2px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px;
   background: var(--primario); color: var(--primario-texto); font-size: 10px; font-weight: 750; line-height: 17px; text-align: center; }
-.aviso-lembrete { position: fixed; top: 72px; right: 24px; z-index: 45; display: flex; align-items: center; gap: 10px;
+.aviso-lembrete { position: fixed; bottom: 24px; right: 24px; z-index: 45; display: flex; align-items: center; gap: 10px;
   width: min(420px, calc(100% - 32px)); padding: 10px 12px; border: 1px solid var(--borda); border-radius: 10px;
   background: var(--bg); color: var(--texto); box-shadow: var(--sombra-painel); font-size: 13px; }
+body:has(.mapa-aviso) .aviso-lembrete { bottom: 72px; }
+@media (max-width: 1100px) { .aviso-lembrete { right: 16px; bottom: 76px; } }  /* acima da mensagem curta do rodapé */
 .aviso-lembrete > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .aviso-lembrete > svg, .aviso-lembrete > .icone { flex: none; width: 16px; height: 16px; }
 .lembretes-lista { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
@@ -2382,7 +2384,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
   :root[data-visao="agentes"] .barra-filtro .filtro { flex: none; width: 280px; margin-left: auto; pointer-events: auto; }
   :root[data-visao="agentes"] .barra-filtro > :not(.filtro) { margin-left: 0; }
 }
-@media (min-width: 1101px) and (max-width: 1520px) { :root[data-visao="agentes"] .barra-filtro { margin-bottom: 16px; } :root[data-visao="agentes"] .barra-filtro .filtro { width: 200px; } }
+@media (min-width: 1101px) and (max-width: 1520px) { :root[data-visao="agentes"] .barra-filtro { margin-bottom: 16px; } :root[data-visao="agentes"] .barra-filtro .filtro { width: 236px; } }
 .agt-tela { width: min(1280px, 100% - 36px); margin-inline: auto; padding-bottom: 48px; font-size: 13.5px; line-height: 1.5; }
 .agt-tela [hidden] { display: none !important; }
 :is(.agt-tela, .agt-topo, .agt-corpo) :where(h2, h3, p, ul, ol) { margin: 0; padding: 0; list-style: none; }

@@ -2023,19 +2023,37 @@ function renderBell() {
   bell.classList.toggle("ativo", total > 0);
 }
 
-function warnNewReminders() {
-  const seen = seenReminders();
-  const fresh = remindersHere().filter((item) => !seen.has(item.id));
-  if (!fresh.length) return;
+const reminderMessage = (items) => (items.length === 1 ? "Novo lembrete: " + items[0].texto : `${items.length} lembretes novos neste quadro`);
+
+function markRemindersSeen(items) {
   const keep = new Set((app.lembretes || []).map((item) => item.id));
-  const stored = [...seen].filter((id) => keep.has(id)).concat(fresh.map((item) => item.id));
-  try { localStorage.setItem(REMINDERS_SEEN, JSON.stringify(stored)); } catch (e) { /* sem armazenamento: avisa de novo */ }
-  const message = fresh.length === 1 ? "Novo lembrete: " + fresh[0].texto : `${fresh.length} lembretes novos neste quadro`;
-  showReminderToast(message, fresh.length);
-  postReminder({ acao: "aviso", ids: fresh.map((item) => item.id) }).catch(() => {});
-  if ("Notification" in window && Notification.permission === "granted") {
-    try { new Notification("YABook Tasks", { body: message, tag: "yabook-lembretes" }); } catch (e) { /* aviso na tela basta */ }
+  const stored = new Set([...seenReminders(), ...items.map((item) => item.id)].filter((id) => keep.has(id)));
+  try { localStorage.setItem(REMINDERS_SEEN, JSON.stringify([...stored])); } catch (e) { /* sem armazenamento: avisa de novo */ }
+}
+
+// Com um painel aberto, o aviso na tela espera ele fechar; o sino e a notificação do sistema não esperam.
+function warnNewReminders() {
+  const seen = seenReminders(), told = app.lembretesAvisados ||= new Set(), held = app.lembretesSeguros || [];
+  const fresh = remindersHere().filter((item) => !seen.has(item.id) || held.includes(item.id));
+  const untold = fresh.filter((item) => !told.has(item.id));
+  if (untold.length) {
+    untold.forEach((item) => told.add(item.id));
+    postReminder({ acao: "aviso", ids: untold.map((item) => item.id) }).catch(() => {});
+    if ("Notification" in window && Notification.permission === "granted") {
+      try { new Notification("YABook Tasks", { body: reminderMessage(untold), tag: "yabook-lembretes" }); } catch (e) { /* aviso na tela basta */ }
+    }
   }
+  if (!fresh.length || document.getElementById("painel")?.hidden === false) return;
+  app.lembretesSeguros = [];
+  markRemindersSeen(fresh);
+  app.avisoNaTela = { node: showReminderToast(reminderMessage(fresh), fresh.length), ids: fresh.map((item) => item.id) };
+}
+
+// Aviso que já estava na tela quando o painel abriu: sai e volta quando ele fechar.
+function holdReminderToast() {
+  if (!app.avisoNaTela?.node.isConnected) return;
+  app.avisoNaTela.node.remove();
+  app.lembretesSeguros = app.avisoNaTela.ids;
 }
 
 function showReminderToast(message, count) {
@@ -2047,6 +2065,7 @@ function showReminderToast(message, count) {
     h("button", { class: "botao-icone discreto", type: "button", "aria-label": "Dispensar aviso", title: "Dispensar",
       onclick: () => toast.remove() }, icon("fechar")));
   document.body.append(toast);
+  return toast;
 }
 
 function reminderTarget(item) {
@@ -2133,6 +2152,8 @@ function openReminders(fromBell) {
   app.painelLembretes = true;
   app.painelTarefa = null;
   const items = app.lembretes || [];
+  app.lembretesSeguros = [];  // a pessoa está vendo a lista: não avisa de novo ao fechar
+  markRemindersSeen(remindersHere());
   const groups = REMINDER_GROUPS.map(([kind, title]) => [title, items.filter((item) => item.destino?.tipo === kind)])
     .filter(([, list]) => list.length);
   fill(panel, panelHeader([icon("sino"), " Lembretes"]),
@@ -2496,6 +2517,7 @@ function panelHeader(title, action = null) {
 
 function beginPanel() {
   const panel = document.getElementById("painel");
+  holdReminderToast();
   const focused = document.activeElement;
   if (focused && focused !== document.body && !panel.contains(focused)) app.painelOrigem = focused;
   app.painelRequest = (app.painelRequest || 0) + 1;
@@ -2526,6 +2548,7 @@ function closePanel(restoreFocus = true) {
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   app.painelFechando = setTimeout(() => {
     panel.hidden = true; panel.classList.remove("fechando");
+    warnNewReminders();
     if (app.rascunhoDigitado) { app.rascunhoDigitado = false; render(); }  // só agora: refazer a tela antes perderia o clique em Salvar
   }, duration);
   if (restoreFocus !== false) {
@@ -3485,14 +3508,18 @@ function teamNote(reading) {
     + (shown ? `. Na tela, o que foi lido ${when(shown)}` : ""));
 }
 
-// As duas janelas de cada conta: 5 horas e semana. Sem leitura, a conta continua na tela e diz isso.
+// As duas janelas de cada conta: 5 horas e semana. A conta conectada neste PC vem primeiro. Sem leitura, a conta continua na tela e diz isso.
 function teamAccounts(usage) {
   const zone = { timeZone: "America/Sao_Paulo" }, day = (date) => date.toLocaleDateString("pt-BR", { ...zone, day: "2-digit", month: "2-digit" });
   const renews = (iso, hour) => "renova " + (day(new Date(iso)) === day(new Date()) ? "hoje" : day(new Date(iso)))
     + (hour ? " às " + new Date(iso).toLocaleTimeString("pt-BR", { ...zone, hour: "2-digit", minute: "2-digit" }) : "");
-  return (usage?.contas || []).map((account) => {
+  // Antiga: mais de 2 horas, ou a janela já renovou depois dela (o servidor então não manda a leitura da semana).
+  const old = (lido, renova) => Date.now() - Date.parse(lido) > 7200000 || Date.parse(renova) <= Date.now();
+  const here = (account) => Number(account.conta === usage.conectada);
+  return [...(usage?.contas || [])].sort((a, b) => here(b) - here(a)).map((account) => {
     const short = account.curta, week = account.estado !== "sem_dados";
-    return { nome: account.nome, antiga: [week && account.leitura, short].filter((item) => item?.antiga).map((item) => item.lido).sort()[0], limites: [
+    const read = week && account.leitura, stale = [read && old(read.lido, account.renova) && read.lido, short && old(short.lido, short.renova) && short.lido].filter(Boolean).sort()[0];
+    return { nome: account.nome, antiga: stale ? ["lido ", teamAgo(stale)] : week && !read ? "sem leitura nova" : null, limites: [
       { nome: "5 horas", usado: short?.usado ?? null, nota: short?.renova ? renews(short.renova, true) : "" },
       { nome: "Semana", usado: week ? account.usado : null, nota: !week ? "" : [account.estado === "real" ? "" : "estimado",
         account.renova ? renews(account.renova) + (account.renova_aproximada ? " (aproximado)" : "") : "", account.sem_calibragem ? "gasto novo sem calibração" : ""].filter(Boolean).join(" · ") }] };
@@ -3504,7 +3531,7 @@ const teamBar = (used) => h("span", { class: "agt-barra", "aria-hidden": "true" 
 function teamUsage(usage) {
   const accounts = teamAccounts(usage);
   return accounts.length ? h("button", { type: "button", class: "agt-usos", "data-agt": "uso", "data-focus": "agt:uso" }, accounts.map(({ nome, antiga, limites }) =>
-    h("span", { class: "agt-uso" + (antiga ? " velha" : "") }, h("b", {}, nome, antiga ? h("small", {}, "lido ", teamAgo(antiga)) : null),
+    h("span", { class: "agt-uso" + (antiga ? " velha" : "") }, h("b", {}, nome, antiga ? h("small", {}, antiga) : null),
       limites.map(({ nome, usado }) => [h("span", {}, nome), usado === null ? h("span", { class: "sem" }, "sem leitura") : [teamBar(usado), h("span", {}, `${Math.round(usado)}% usado`)]])))) : null;
 }
 
@@ -3703,7 +3730,7 @@ const teamList = (items) => h("ul", { class: "agt-linhas" }, items.map((item) =>
 
 function openUsage(usage) {
   startPanel();
-  teamPanel(null, "Uso", "Quanto já foi usado de cada conta", teamAccounts(usage).map((account) => teamPart(account.nome, account.antiga ? "lido " + agentAgo(account.antiga) : "",
+  teamPanel(null, "Uso", "Quanto já foi usado de cada conta", teamAccounts(usage).map((account) => teamPart(account.nome, account.antiga,
     account.limites.map(({ nome, usado, nota }) => h("div", { class: "agt-janela" }, h("div", {}, h("span", {}, nome), h("span", {}, usado === null ? "sem leitura" : Math.round(usado) + "%")),
       usado === null ? null : teamBar(usado), nota ? h("small", {}, nota) : null)))));
 }
