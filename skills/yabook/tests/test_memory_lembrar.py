@@ -116,6 +116,16 @@ class LembrarTest(unittest.TestCase):
             self.assertNotIn(text.split()[-1], answer)
         self.assertEqual(self.records(), {})
 
+    def test_customer_data_is_refused_without_repeating_it(self):
+        for kind, data in (("CNPJ", "11.222.333/0001-81"), ("CPF", "529.982.247-25"), ("e-mail", "compras@lojainventada.com.br"),
+                           ("telefone", "(16) 98877-6655")):
+            for index, option in ((3, "--texto"), (1, "--titulo"), (7, "--frase")):
+                command = list(TOLD); command[index] += " " + data
+                code, answer = self.cli(*command)
+                self.assertEqual((code, self.records()), (1, {}), (kind, option))
+                self.assertIn("%s em %s não entra na memória" % (kind, option), answer)
+                self.assertNotIn(data[:8], answer)
+
     def test_value_made_only_of_letters_is_refused_and_the_answer_teaches_the_safe_form(self):
         for text in ("A senha do banco é guardada no cofre tigrebranco", "A senha é definida como tigrebranco",
                      "A senha foi trocada por tigrebranco", "O token é passado como abcdefghijkl"):
