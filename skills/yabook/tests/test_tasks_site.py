@@ -235,6 +235,30 @@ process.stdout.write(JSON.stringify(vm.runInContext(expression, context)));
                          [["nova", "espera"], ["pergunta", "espera"], ["turno", "trabalhando"], ["terceiro", "terceiro"], ["limite", "terceiro"], ["lida", "lida"]])
         self.assertEqual(self.evaluate("['trabalho', 'pessoal', 'tudo'].map(s => chatsIn(tasks, s).length)", chats), [3, 3, 6])
 
+    def test_conversations_follow_the_order_the_person_chose(self):
+        chats = [dict(agente="c", conversa=name, estado="terminou", ts=f"2026-12-18T{hour}:00:00-03:00")
+                 for name, hour in [("a", "12"), ("b", "11"), ("d", "10"), ("nova", "09")]]
+        self.assertEqual(self.evaluate("orderChats(tasks, {}, ['c:d', 'c:a', 'c:b']).map(c => c.conversa)", chats), ["nova", "d", "a", "b"])
+        self.assertEqual(self.evaluate("""[moveChat(["a", "b", "d"], "d", "a", false), moveChat(["a", "b", "d"], "a", "b", true),
+            moveChat(["a", "b"], "a", "fora", true)]""", []), [["d", "a", "b"], ["b", "a", "d"], ["a", "b"]])
+        # Quem não participou da mudança, como as conversas de outro recorte, fica no lugar.
+        self.assertEqual(self.evaluate('placeChats(["a", "pessoal", "b", "d"], ["d", "a", "b"])', []), ["d", "pessoal", "a", "b"])
+
+    def test_reading_list_shows_provider_agent_and_task_like_agora(self):
+        chats = [dict(agente="claude", conversa="a", titulo_chat="$24 @574 Ler várias conversas", agente_id=24, numero=574),
+                 dict(agente="codex", conversa="b", titulo_chat="900101 - Ajustar relatório", demanda="900101"),
+                 dict(agente="claude", conversa="c", titulo_chat="@387", titulo="Comitê", numero=387)]
+        self.assertEqual(self.evaluate("tasks.map(chatLabel)", chats), [
+            dict(title="Ler várias conversas", detail="Claude $24 · @574"), dict(title="Ajustar relatório", detail="Codex · Sem task"),
+            dict(title="Comitê", detail="Claude · @387")])
+
+    def test_removed_conversation_returns_only_when_the_person_writes_again(self):
+        removed = '{"c:a": Date.parse("2026-12-18T10:00:00-03:00")}'
+        chats = [dict(agente="c", conversa=name, estado="terminou", ts="2026-12-18T11:00:00-03:00", **extra) for name, extra in [
+            ("a", dict(escreveu="2026-12-18T12:50:00Z")), ("a", dict(escreveu="2026-12-18T13:10:00Z")),
+            ("a", dict(turno_desde="2026-12-18T09:50:00-03:00")), ("b", {})]]
+        self.assertEqual(self.evaluate(f"tasks.map(c => chatRemoved(c, {removed}))", chats), [True, False, True, False])
+
     def test_grouped_navigation_keeps_legacy_routes_and_shortcut_order(self):
         self.assertEqual(self.evaluate("ORDER", []),
                          ["quadro", "agentes", "conversas", "anotacoes", "prazos", "perguntas", "semana", "ficha", "historico", "metricas"])

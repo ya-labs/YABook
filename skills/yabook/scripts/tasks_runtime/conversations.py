@@ -6,6 +6,7 @@ histórico do Claude, porque só aparecem em `rounds` enquanto o turno está abe
 """
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,8 @@ INJECTED = re.compile(r"<(ide_opened_file|ide_selection|system-reminder|browser_
 PASTED = re.compile(r"</?pasted_content\b[^>]*>")
 COMMAND = re.compile(r"<command-name>(.*?)</command-name>", re.S)
 ARGUMENTS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
+LINK = re.compile(r"!?\[([^\]]*)\]\([^)\s]*\)")
+SUMMARY_LIMIT = 170
 CODEX_REQUEST = "## My request for Codex:"
 _cache = {}
 
@@ -186,7 +189,8 @@ def _working_folder(path):
 
 def _task(store, index, conversation, owners):
     """Tarefa de uma conversa sem rodada recente: a ativa da sessão ou a frente do agente."""
-    state = capture._read(capture._session_file(store, conversation), {})
+    session = hashlib.sha256(conversation.encode()).hexdigest()  # o hook guarda a sessão pelo id codificado
+    state = capture._read(capture._session_file(store, session), {})
     if state.get("sem_tarefa"):
         return None
     owner = owners.get(("claude", conversation)) or {}
@@ -207,6 +211,7 @@ def listing(store, machine=None, now=None):
         detail = read(files.get(conversation.lower())) if chat["agente"] == "claude" else None
         task = index.get(chat.get("tarefa"))
         result.append(dict(chat, onde=_place(chat["agente"], detail), pessoal=tree.personal(task, index) if task else True))
+        result[-1].update(escreveu=_written(detail), resumo=brief(detail))
         if detail and detail["pergunta"]:
             result[-1]["estado"] = "precisa de voce"
     for conversation, path in files.items():
@@ -231,10 +236,43 @@ def listing(store, machine=None, now=None):
                            aguardando=None, tarefa=task.get("id"), numero=task.get("numero"),
                            demanda=tree.inherited(task, index, "demanda") if task else None, titulo=task.get("titulo"),
                            titulo_chat=titles.get("custom") or titles.get("ai"), resultado=done, proxima_etapa=step,
-                           onde=_place("claude", detail), pessoal=tree.personal(task, index) if task else True))
+                           onde=_place("claude", detail), escreveu=_written(detail), resumo=brief(detail), pessoal=tree.personal(task, index) if task else True))
     for chat in result:
         chat.pop("subagentes", None)
     return sorted(result, key=lambda chat: rounds._moment(chat["ts"]), reverse=True)
+
+
+def _written(detail):
+    """Quando a pessoa escreveu pela última vez: a conversa removida da tela volta a partir daí."""
+    return detail["turnos"][-1]["ts"] if detail and detail["turnos"] else None
+
+
+def _short(text):
+    """Até o limite, parando no fim de uma frase quando houver."""
+    text = re.sub(r"\s+", " ", text or "").strip()
+    if len(text) > SUMMARY_LIMIT:
+        ends = [match.end() for match in re.finditer(r"[.!?;](?=\s)", text[:SUMMARY_LIMIT + 1]) if match.end() >= 30]
+        text = text[:ends[-1]] if ends else text[:SUMMARY_LIMIT].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    text = text[:-1] + "." if text.endswith((":", ";")) else text
+    return text[:1].upper() + text[1:]
+
+
+def brief(detail):
+    """O que a pessoa pediu, o que o agente fez e o que falta, tirados do próprio texto, sem IA."""
+    turns = (detail or {}).get("turnos") or []
+    if not turns:
+        return None
+    # "go" e "pode" não dizem do que se trata: vale a última mensagem com conteúdo.
+    asked = next((turn["pessoa"] for turn in reversed(turns) if len(turn["pessoa"]) >= 20), turns[-1]["pessoa"])
+    reply = LINK.sub(r"\1", re.sub(r"^```.*?(?:^```|\Z)", "", turns[-1]["resposta"] or "", flags=re.S | re.M))
+    lines = [rounds._clean(line) for line in reply.splitlines()
+             if line.strip() and not re.match(r"\s*(#|\||---|Escrito para:)", line)]
+    lines = [line for line in lines if line]
+    step = rounds.summarize(reply)[1]
+    if len(lines) > 1 and lines[-1].endswith("?"):  # a pergunta no fim é o que falta da pessoa
+        step = lines[-1]
+    done = next((line for line in lines if not rounds.NEXT_STEP.match(line)), "")
+    return dict(pedido=_short(asked), feito=_short(done), proximo=_short(step))
 
 
 def _place(agent, detail):

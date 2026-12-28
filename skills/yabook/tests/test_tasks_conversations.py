@@ -9,7 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tasks_runtime import conversations, events, metrics, panel, rounds, server
+import yabook_hook
+from tasks_runtime import capture, conversations, events, metrics, panel, rounds, server
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -57,6 +58,25 @@ class ConversationsTest(unittest.TestCase):
         path.write_text("".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in rows), encoding="utf-8")
         return path
 
+    def test_chat_without_rounds_shows_the_task_chosen_in_it(self):
+        self.write(FREE_CHAT, person("uma dúvida"), reply("Resposta."))
+        session = Path(yabook_hook.state_path(dict(session_id=FREE_CHAT))).stem  # o mesmo nome que o hook grava
+        capture.set_active(self.store, session, self.task)
+        self.assertEqual([chat["tarefa"] for chat in conversations.listing(self.store, "trabalho")], [self.task])
+        capture.set_without_task(self.store, session)
+        self.assertEqual([chat["tarefa"] for chat in conversations.listing(self.store, "trabalho")], [None])
+
+    def test_brief_says_what_was_asked_done_and_is_missing(self):
+        turn = lambda person, answer: dict(pessoa=person, resposta=answer, ts=None)
+        brief = lambda *turns: conversations.brief(dict(turnos=list(turns)))
+        self.assertEqual(brief(turn("corrija o menu do botão direito", "Feito."), turn("go", "## Resultado\n\nO [menu](http://x/y) **abre** agora:\n\n| a | b |\n\nPróxima etapa: testar no Chrome")),
+                         dict(pedido="Corrija o menu do botão direito", feito="O menu abre agora.", proximo="Testar no Chrome"))
+        # A pergunta no fim é o que falta da pessoa, mesmo com próxima etapa antes dela.
+        self.assertEqual(brief(turn("ok", "Pronto.\n\nPróxima etapa: seguir\n\nPosso publicar?"))["proximo"], "Posso publicar?")
+        long = brief(turn("ok", "Primeira frase com algum tamanho. " + "palavra " * 60))["feito"]
+        self.assertEqual(long, "Primeira frase com algum tamanho.")
+        self.assertIsNone(brief())
+
     def test_lists_chats_with_and_without_a_task(self):
         self.write(TASK_CHAT, person("segue"), reply("Feito."))
         rounds.record(self.store, "trabalho", self.task, "claude", TASK_CHAT, "", "Feito.", NOW)
@@ -67,6 +87,7 @@ class ConversationsTest(unittest.TestCase):
         self.assertEqual(set(chats), {TASK_CHAT, FREE_CHAT})
         self.assertEqual((chats[TASK_CHAT]["tarefa"], chats[TASK_CHAT]["pessoal"], chats[TASK_CHAT]["onde"]), (self.task, False, "vscode"))
         free = chats[FREE_CHAT]
+        self.assertEqual([chats[key]["escreveu"] for key in (TASK_CHAT, FREE_CHAT)], [stamp(5), stamp(5)])
         self.assertEqual((free["tarefa"], free["pessoal"], free["titulo_chat"], free["estado"], free["proxima_etapa"]),
                          (None, True, "Dúvida solta", "terminou", "testar"))
 

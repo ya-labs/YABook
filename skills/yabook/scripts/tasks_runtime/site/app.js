@@ -1853,6 +1853,8 @@ function findingEntry(key, item) {
 const CHAT_SCOPES = [["trabalho", "Trabalho"], ["pessoal", "Pessoal"], ["tudo", "Tudo"]];
 const CHAT_GROUPS = [["espera", "Esperando você"], ["trabalhando", "Trabalhando"], ["terceiro", "Aguardando terceiro"], ["lida", "Já lidas"]];
 const CHAT_PLACES = { vscode: "VS Code", terminal: "Claude Code no terminal", codex: "Codex" };
+const CHAT_MODES = [["cartoes", "Cartões"], ["leitura", "Leitura"], ["colunas", "Colunas"]];
+const CHAT_LIST_REFRESH = 20000;  // resumo do que está trabalhando, pelo mesmo motivo
 const CHAT_REFRESH = 5000;  // coluna trabalhando: o texto novo no meio do turno não gera aviso do servidor
 
 function chatKey(chat) {
@@ -1873,6 +1875,11 @@ function chatScope() {
   return CHAT_SCOPES.some(([key]) => key === value) ? value : "trabalho";
 }
 
+function chatMode() {
+  const value = pref("conversas.modo", "cartoes");
+  return CHAT_MODES.some(([key]) => key === value) ? value : "cartoes";
+}
+
 // A resposta espera pela pessoa até ser marcada como lida ou respondida.
 function chatGroup(chat, read) {
   if (chat.estado === "trabalhando") return "trabalhando";
@@ -1886,10 +1893,30 @@ function chatsIn(chats, scope) {
   return scope === "tudo" ? chats : chats.filter((chat) => Boolean(chat.pessoal) === (scope === "pessoal"));
 }
 
-// Quem espera pela pessoa vem primeiro; dentro do grupo, a mais recente.
-function orderChats(chats, read) {
+// Quem espera pela pessoa vem primeiro; dentro do grupo, a mais recente. Com ordem da pessoa, ela
+// prevalece, e a conversa que ainda não estava nela entra no começo.
+function orderChats(chats, read, manual = []) {
   const position = (chat) => CHAT_GROUPS.findIndex(([key]) => key === chatGroup(chat, read));
-  return [...chats].sort((a, b) => position(a) - position(b) || Date.parse(b.ts) - Date.parse(a.ts));
+  const place = (chat) => manual.indexOf(chatKey(chat));
+  return [...chats].sort((a, b) => place(a) - place(b) || position(a) - position(b) || Date.parse(b.ts) - Date.parse(a.ts));
+}
+
+function moveChat(keys, key, target, after) {
+  const rest = keys.filter((item) => item !== key), index = rest.indexOf(target);
+  if (index < 0) return keys;
+  rest.splice(index + (after ? 1 : 0), 0, key);
+  return rest;
+}
+
+// A nova ordem vale só entre as conversas movidas: as de outro recorte e as fechadas ficam onde estavam.
+function placeChats(all, moved) {
+  const queue = [...moved];
+  return all.map((key) => moved.includes(key) ? queue.shift() : key);
+}
+
+// Removida da tela até a pessoa escrever nela de novo; o fim da resposta em andamento não a traz de volta.
+function chatRemoved(chat, removed) {
+  return removed[chatKey(chat)] >= Date.parse(chat.escreveu || chat.turno_desde || chat.ts);
 }
 
 function chatTitle(chat) {
@@ -1918,15 +1945,17 @@ function createChats() {
   const scopes = h("div", { class: "contexto chats-recortes", role: "group", "aria-label": "Recorte das conversas" });
   const list = h("div", { class: "chats-lista", role: "group", "aria-label": "Lista completa de conversas", hidden: true });
   const columns = h("div", { class: "chats-colunas" });
+  const cards = h("div", { class: "chats-cartoes" });
+  const modes = h("div", { class: "contexto chats-recortes chats-modos", role: "group", "aria-label": "Forma de ver as conversas" });
   const tip = h("div", { class: "chats-dica", role: "tooltip", hidden: true });
   const toggle = h("button", { class: "botao-icone discreto", type: "button", "aria-label": "Lista completa de conversas", "data-dica": "Lista completa",
     onclick: () => { if (pref("conversas.lista", "") === "fixa") setPref("conversas.lista", ""); else app.chats.listOpen = !app.chats.listOpen; drawChats(); } }, icon("lista"));
   const node = h("section", { class: "chats", "aria-label": "Conversas" },
-    h("div", { class: "chats-topo" }, toggle, scopes, bar), h("div", { class: "chats-area" }, list, columns), tip);
+    h("div", { class: "chats-topo" }, toggle, scopes, bar, modes), h("div", { class: "chats-area" }, list, cards, columns), tip);
   const show = (event) => {
     const target = event.target.closest?.("[data-dica]");
-    tip.hidden = !target;
-    if (!target) return;
+    tip.hidden = !target || Boolean(app.fecharMenu);
+    if (tip.hidden) return;
     tip.textContent = target.dataset.dica;
     const box = target.getBoundingClientRect();
     tip.style.left = Math.max(8, Math.min(box.left, innerWidth - tip.offsetWidth - 8)) + "px";
@@ -1942,15 +1971,120 @@ function createChats() {
   node.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && app.chats.listOpen) { event.stopPropagation(); app.chats.listOpen = false; drawChats(); toggle.focus(); }
   });
-  app.chats = { node, bar, scopes, list, toggle, columns, items: null, views: new Map(), listOpen: false };
+  node.addEventListener("contextmenu", (event) => {
+    const source = event.target.closest(".chat-aba[data-chat], .chat-linha[data-chat], .chat-cartao, .chat-cabecalho");
+    if (!source) return;
+    tip.hidden = true;
+    showContextMenu(event, source, chatOptions(source.closest("[data-chat]").dataset.chat, [bar, cards, columns].find((container) => container.contains(source))));
+  });
+  sortableChats(bar);
+  sortableChats(columns);
+  sortableChats(cards);
+  app.chats = { node, bar, scopes, modes, cards, list, toggle, columns, items: null, views: new Map(), listOpen: false };
   setInterval(() => {
     if (currentView() !== "conversas" || document.hidden) return;
     for (const view of app.chats.views.values()) if (view.chat.estado === "trabalhando" && view.node.isConnected) loadChatMessages(view);
   }, CHAT_REFRESH);
+  setInterval(() => {
+    if (currentView() === "conversas" && !document.hidden && app.chats.items?.some((chat) => chat.estado === "trabalhando")) loadChats();
+  }, CHAT_LIST_REFRESH);
+}
+
+function chatKeys(container) {
+  return [...container.children].map((node) => node.dataset.chat).filter(Boolean);
+}
+
+function chatOptions(key, container) {
+  const keys = container ? chatKeys(container) : [], index = keys.indexOf(key);
+  const [before, after] = container === app.chats.cards && chatMode() === "leitura" ? ["Mover para cima", "Mover para baixo"]
+    : ["Mover para a esquerda", "Mover para a direita"];
+  const move = (target, after) => () => saveChatOrder(moveChat(keys, key, target, after));
+  return [["Remover", () => removeChat(key)],
+    index > 0 ? [before, move(keys[index - 1], false)] : null,
+    index >= 0 && index < keys.length - 1 ? [after, move(keys[index + 1], true)] : null,
+    chatPref("ordem", null) ? ["Voltar à ordem automática", () => { setPref("conversas.ordem", "null"); drawChats(); }] : null].filter(Boolean);
+}
+
+// Uma ordem só para a barra e para as colunas: mover em um lugar move no outro.
+function saveChatOrder(keys) {
+  const read = chatPref("lidas", {}), all = orderChats(app.chats.items, read, chatPref("ordem", []));
+  setPref("conversas.abertas", JSON.stringify(openChats(shownChats(chatScope()), read)));  // mover não troca as abertas
+  setPref("conversas.ordem", JSON.stringify(placeChats(all.map(chatKey), keys)));
+  drawChats();
+}
+
+function removeChat(key) {
+  const read = chatPref("lidas", {}), recent = new Set(app.chats.items.map(chatKey));
+  const removed = Object.fromEntries(Object.entries(chatPref("removidas", {})).filter(([item]) => recent.has(item)));
+  setPref("conversas.abertas", JSON.stringify(openChats(shownChats(chatScope()), read).filter((item) => item !== key)));
+  setPref("conversas.removidas", JSON.stringify({ ...removed, [key]: Date.now() }));
+  drawChats();
+  announce("Conversa removida da tela. Ela volta se você escrever nela ou pela lista completa.");
+}
+
+function restoreChat(key) {
+  const { [key]: _, ...removed } = chatPref("removidas", {});
+  setPref("conversas.removidas", JSON.stringify(removed));
+  drawChats();
+}
+
+function shownChats(scope) {
+  const removed = chatPref("removidas", {});
+  return chatsIn(app.chats.items, scope).filter((chat) => !chatRemoved(chat, removed));
+}
+
+// Arrastar as abas, ou as colunas pelo cabeçalho. Enquanto arrasta, a tela não é redesenhada.
+function sortableChats(container) {
+  const clear = () => container.querySelectorAll(".inserir-antes, .inserir-depois").forEach((node) => node.classList.remove("inserir-antes", "inserir-depois"));
+  const target = (event) => {
+    const style = getComputedStyle(container), vertical = style.flexDirection === "column", nodes = [...container.children];
+    const before = nodes.find((node) => {
+      const box = node.getBoundingClientRect();
+      if (style.display === "grid") return event.clientY < box.top || (event.clientY < box.bottom && event.clientX < box.left + box.width / 2);
+      return vertical ? event.clientY < box.top + box.height / 2 : event.clientX < box.left + box.width / 2;
+    });
+    return { node: before || nodes[nodes.length - 1], after: !before };
+  };
+  let dragged = null;
+  container.addEventListener("dragstart", (event) => {
+    if (event.target.draggable !== true || !event.target.matches?.(".chat-aba, .chat-cartao, .chat-cabecalho")) return;
+    dragged = event.target.closest("[data-chat]");
+    app.chats.dragging = true;
+    app.chats.node.querySelector(".chats-dica").hidden = true;
+    event.dataTransfer.setData("text/plain", "");
+    event.dataTransfer.effectAllowed = "move";
+    // O navegador leva só a aba ou o cabeçalho, no ponto do clique: com a coluna inteira, que tem rolagem, a imagem
+    // saía longe do cursor. A marca entra depois, para a imagem não sair apagada.
+    setTimeout(() => dragged?.classList.add("arrastando"), 0);
+  });
+  container.addEventListener("dragover", (event) => {
+    if (!dragged) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    clear();
+    const { node, after } = target(event);
+    if (node !== dragged) node.classList.add(after ? "inserir-depois" : "inserir-antes");
+  });
+  container.addEventListener("dragleave", (event) => { if (!container.contains(event.relatedTarget)) clear(); });
+  container.addEventListener("drop", (event) => {
+    if (!dragged) return;
+    event.preventDefault();
+    const { node, after } = target(event);
+    if (node !== dragged) saveChatOrder(moveChat(chatKeys(container), dragged.dataset.chat, node.dataset.chat, after));
+  });
+  container.addEventListener("dragend", () => {
+    if (!dragged) return;
+    clear();
+    dragged.classList.remove("arrastando");
+    dragged = null;
+    app.chats.dragging = false;
+    drawChats();
+  });
 }
 
 async function loadChats() {
   const state = app.chats, request = state.request = (state.request || 0) + 1;
+  if (!state.items) drawChats();  // a primeira leitura do histórico pode levar alguns segundos
   try {
     const items = (await chatRequest("/api/conversas/lista")).conversas || [];
     if (request !== state.request) return;
@@ -1971,11 +2105,17 @@ async function loadChats() {
 
 function openChats(visible, read) {
   const saved = chatPref("abertas", null);
-  return Array.isArray(saved) ? saved : orderChats(visible, read).slice(0, 3).map(chatKey);
+  return Array.isArray(saved) ? saved : orderChats(visible, read, chatPref("ordem", [])).slice(0, 3).map(chatKey);
 }
 
 function toggleChat(key) {
-  const read = chatPref("lidas", {}), open = openChats(chatsIn(app.chats.items, chatScope()), read);
+  if (chatMode() !== "colunas") {
+    setPref("conversas.lendo", chatMode() === "cartoes" && pref("conversas.lendo", "") === key ? "" : key);
+    drawChats();
+    for (const view of app.chats.views.values()) if (!view.loaded) loadChatMessages(view);
+    return;
+  }
+  const read = chatPref("lidas", {}), open = openChats(shownChats(chatScope()), read);
   setPref("conversas.abertas", JSON.stringify(open.includes(key) ? open.filter((item) => item !== key) : [...open, key]));
   drawChats();
   for (const view of app.chats.views.values()) if (!view.loaded) loadChatMessages(view);
@@ -1994,29 +2134,39 @@ function markChatsRead(chats) {
 
 function drawChats() {
   const state = app.chats;
+  if (state.dragging) return;
   if (!state.items) {
     fill(state.columns, state.error ? emptyState("Conversas indisponíveis", state.error) : loadingState());
     return;
   }
-  const read = chatPref("lidas", {}), scope = chatScope(), visible = orderChats(chatsIn(state.items, scope), read);
-  const open = openChats(visible, read), focused = state.node.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const read = chatPref("lidas", {}), scope = chatScope(), manual = chatPref("ordem", null);
+  const visible = orderChats(shownChats(scope), read, manual || []), removed = chatsIn(state.items, scope).filter((chat) => !visible.includes(chat));
+  const mode = chatMode(), reading = pref("conversas.lendo", "");
+  const open = mode === "colunas" ? openChats(visible, read)
+    : visible.some((chat) => chatKey(chat) === reading) ? [reading] : mode === "leitura" ? visible.slice(0, 1).map(chatKey) : [];
+  state.node.dataset.modo = mode;
+  const focused = state.node.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
   fill(state.scopes, CHAT_SCOPES.map(([key, label]) => {
-    const waiting = chatsIn(state.items, key).filter((chat) => chatGroup(chat, read) === "espera").length;
+    const waiting = shownChats(key).filter((chat) => chatGroup(chat, read) === "espera").length;
     return h("button", { type: "button", class: "contexto-opcao", "aria-pressed": String(key === scope), "data-focus": "recorte-" + key,
       "aria-label": waiting ? `${label}, ${waiting} esperando você` : label,
       onclick: () => { setPref("conversas.recorte", key); drawChats(); loadChats(); } }, label, waiting ? h("span", { class: "chats-espera" }, String(waiting)) : null);
   }));
+  fill(state.modes, CHAT_MODES.map(([key, label]) => h("button", { type: "button", class: "contexto-opcao", "aria-pressed": String(key === mode), "data-focus": "modo-" + key,
+    onclick: () => { setPref("conversas.modo", key); state.views.clear(); drawChats(); for (const view of state.views.values()) loadChatMessages(view); } }, label)));
+  drawChatCards(mode === "colunas" ? [] : visible, read, open, mode);
   const entry = (chat, cls, ...extra) => h("button", { type: "button", class: `${cls} chat-${chatGroup(chat, read)}`, "data-focus": cls + chatKey(chat),
+    "data-chat": chatKey(chat), draggable: cls === "chat-aba" ? "true" : null,
     "aria-pressed": String(open.includes(chatKey(chat))), "data-dica": cls === "chat-aba" ? chatTip(chat, read) : null, onclick: () => toggleChat(chatKey(chat)) },
     h("span", { class: "chat-ponto", "aria-hidden": "true" }), h("span", { class: "chat-nome" }, chatTitle(chat)), ...extra);
-  const pinned = pref("conversas.lista", "") === "fixa";
-  state.bar.hidden = pinned;
+  const pinned = mode === "colunas" && pref("conversas.lista", "") === "fixa";
+  state.bar.hidden = pinned || mode !== "colunas";
   fill(state.bar, visible.map((chat) => entry(chat, "chat-aba")));
   state.list.hidden = !(pinned || state.listOpen);
   state.list.classList.toggle("fixa", pinned);
   state.toggle.setAttribute("aria-expanded", String(!state.list.hidden));
   const scroll = state.list.scrollTop;
-  fill(state.list, h("button", { class: "botao pequeno", type: "button", "aria-pressed": String(pinned), "data-focus": "fixar",
+  fill(state.list, mode !== "colunas" ? null : h("button", { class: "botao pequeno", type: "button", "aria-pressed": String(pinned), "data-focus": "fixar",
     onclick: () => { setPref("conversas.lista", pinned ? "" : "fixa"); state.listOpen = false; drawChats(); } }, pinned ? "Soltar a lista" : "Fixar ao lado"),
     CHAT_GROUPS.map(([key, label]) => {
       const group = visible.filter((chat) => chatGroup(chat, read) === key);
@@ -2024,19 +2174,25 @@ function drawChats() {
       return group.length ? [h("div", { class: "chats-grupo" }, h("h3", {}, `${label} · ${group.length}`),
         unread.length > 1 ? h("button", { class: "link", type: "button", onclick: () => markChatsRead(unread) }, "Marcar respostas como lidas") : null),
         group.map((chat) => entry(chat, "chat-linha", h("small", {}, `${chat.numero ? `@${chat.numero}` : "Sem task"} · ${agentAgo(chatSince(chat))}`)))] : null;
-    }));
+    }),
+    removed.length ? [h("div", { class: "chats-grupo" }, h("h3", {}, `Removidas · ${removed.length}`)),
+      removed.map((chat) => h("button", { type: "button", class: "chat-linha", "data-focus": "removida" + chatKey(chat), onclick: () => restoreChat(chatKey(chat)) },
+        h("span", { class: "chat-ponto", "aria-hidden": "true" }), h("span", { class: "chat-nome" }, chatTitle(chat)), h("small", {}, "Trazer de volta")))] : null);
   state.list.scrollTop = scroll;
-  const shown = open.map((key) => visible.find((chat) => chatKey(chat) === key)).filter(Boolean);
+  const shown = manual ? visible.filter((chat) => open.includes(chatKey(chat)))
+    : open.map((key) => visible.find((chat) => chatKey(chat) === key)).filter(Boolean);
   for (const key of state.views.keys()) if (!shown.some((chat) => chatKey(chat) === key)) state.views.delete(key);
   for (const chat of shown) {
     const key = chatKey(chat);
-    if (!state.views.has(key)) state.views.set(key, createChatColumn(key));
+    if (!state.views.has(key)) state.views.set(key, createChatColumn(key, mode));
     drawChatHead(state.views.get(key), chat, read);
   }
   const nodes = shown.map((chat) => state.views.get(chatKey(chat)).node);
   // Só troca os nós quando as colunas mudam: recolocar o mesmo nó zeraria a rolagem dele.
+  state.columns.hidden = mode !== "colunas" && !nodes.length && visible.length > 0;
   if (!nodes.length) fill(state.columns, visible.length ? emptyState("Nenhuma conversa aberta", "Escolha uma ou mais conversas na barra de cima.")
-    : emptyState("Nenhuma conversa neste recorte", "Aparecem aqui as conversas das últimas 12 horas nesta máquina."));
+    : emptyState("Nenhuma conversa neste recorte", removed.length ? "As que você removeu estão na lista completa."
+      : "Aparecem aqui as conversas das últimas 12 horas nesta máquina."));
   else if (nodes.length !== state.columns.children.length || nodes.some((node, index) => state.columns.children[index] !== node)) {
     const positions = nodes.map((node) => node.querySelector(".chat-mensagens").scrollTop);
     fill(state.columns, nodes);
@@ -2045,11 +2201,66 @@ function drawChats() {
   if (focused) [...state.node.querySelectorAll("[data-focus]")].find((node) => node.dataset.focus === focused)?.focus({ preventScroll: true });
 }
 
-function createChatColumn(key) {
-  const head = h("header", { class: "chat-cabecalho" });
+// Pedido, feito e o que falta. Trabalhando, o texto do turno ainda não é resultado.
+function chatBrief(chat, group) {
+  const data = chat.resumo || { pedido: "", feito: chat.resultado, proximo: chat.proxima_etapa };
+  const working = group === "trabalhando", row = (label, text, cls = "") => text ? h("div", { class: "chat-item " + cls }, h("dt", {}, label), h("dd", {}, text)) : null;
+  return h("dl", { class: "chat-resumo" }, row("Você pediu", data.pedido), row(working ? "Agora" : "Ele fez", data.feito),
+    working ? null : row(group === "espera" ? "Precisa de você" : "Próxima etapa", data.proximo || (group === "espera" ? "Ler a resposta." : ""), "chat-falta"));
+}
+
+function chatStateText(chat, read) {
+  const group = chatGroup(chat, read), label = { espera: "Esperando você", trabalhando: "Trabalhando", terceiro: "Aguardando", lida: "Lida" }[group];
+  return `${group === "terceiro" && chat.aguardando ? `${label} ${chat.aguardando}` : label} · ${agentAgo(chatSince(chat))}`;
+}
+
+function chatActions(chat, read) {
+  const key = chatKey(chat), name = chatTitle(chat), stop = (action) => (event) => { event.stopPropagation(); action(event); };
+  return [chat.tarefa ? h("button", { class: "botao pequeno", type: "button", "data-dica": chat.titulo || chat.tarefa, "data-focus": "task" + key,
+    "aria-label": `Abrir a task ${chat.numero ? "@" + chat.numero : chat.titulo}`, onclick: stop(() => openTask(chat.tarefa)) }, chat.numero ? `@${chat.numero}` : "Task")
+    : h("span", { class: "chat-sem-task" }, "Sem task"),
+  h("button", { class: "botao pequeno", type: "button", "data-focus": "abrir" + key, "aria-label": "Abrir a conversa " + name,
+    "data-dica": CHAT_PLACES[chat.onde] ? `Abrir em: ${CHAT_PLACES[chat.onde]}` : "Abrir a conversa", onclick: stop((event) => openChat(chat, event.currentTarget)) }, "Abrir"),
+  chatGroup(chat, read) === "espera" && chat.estado !== "precisa de voce" ? h("button", { class: "botao-icone discreto", type: "button", "data-dica": "Marcar como lida",
+    "aria-label": "Marcar como lida", "data-focus": "lida" + key, onclick: stop(() => markChatsRead([chat])) }, icon("check")) : null];
+}
+
+// Linha da Leitura, igual à do painel Agora da extensão (agora-view.js): título sem o código repetido e, embaixo,
+// provedor, agente e task.
+function chatLabel(chat) {
+  const raw = chatTitle(chat).replace(/^(?:\$\d+(?:@[\w-]+)?\s+)?@\d+(?=\s|$)\s*/, ""), code = String(chat.demanda ?? "");
+  const title = (code && raw.startsWith(code + " ") ? raw.slice(code.length + 1).replace(/^[-–:·\s]+/, "") : raw) || chat.titulo || chatTitle(chat);
+  return { title, detail: [agentName(chat.agente), agentRef(chat), "·", chat.numero ? `@${chat.numero}` : "Sem task"].filter(Boolean).join(" ") };
+}
+
+function drawChatCards(chats, read, open, mode) {
+  const { cards } = app.chats, mark = JSON.stringify([mode, open, chats.map((chat) => [chatKey(chat), chatTitle(chat), chatStateText(chat, read), chatLabel(chat), chat.resumo])]);
+  cards.hidden = !chats.length;
+  if (app.chats.cardsMark === mark) return;  // sem mudança, não troca o que está sob o cursor
+  app.chats.cardsMark = mark;
+  const scroll = cards.scrollTop;
+  fill(cards, chats.map((chat) => {
+    const key = chatKey(chat), group = chatGroup(chat, read);
+    if (mode === "leitura") {
+      const { title, detail } = chatLabel(chat);
+      return h("article", { class: `chat-cartao chat-${group}${open.includes(key) ? " aberta" : ""}`, "data-chat": key, "data-dica": chatTip(chat, read), draggable: "true", onclick: () => toggleChat(key) },
+        h("h2", {}, h("button", { type: "button", "aria-pressed": String(open.includes(key)), "data-focus": "cartao" + key,
+          "aria-label": `${title}. ${detail}. ${chatStateText(chat, read)}` }, title)),
+        h("div", { class: "chat-estado" }, h("span", { class: "chat-ponto", "aria-hidden": "true" }), h("span", {}, detail)));
+    }
+    return h("article", { class: `chat-cartao chat-${group}${open.includes(key) ? " aberta" : ""}`, "data-chat": key, draggable: "true", onclick: () => toggleChat(key) },
+      h("div", { class: "chat-estado" }, h("span", { class: "chat-ponto", "aria-hidden": "true" }), h("span", {}, chatStateText(chat, read))),
+      h("h2", {}, h("button", { type: "button", "aria-pressed": String(open.includes(key)), "data-focus": "cartao" + key, title: chatTitle(chat) }, chatTitle(chat))),
+      chatBrief(chat, group), h("div", { class: "chat-acoes" }, chatActions(chat, read)));
+  }));
+  cards.scrollTop = scroll;
+}
+
+function createChatColumn(key, mode) {
+  const head = h("header", { class: "chat-cabecalho", draggable: "true" });
   const body = h("div", { class: "chat-mensagens markdown", tabindex: "0", role: "region", "aria-label": "Últimas mensagens e respostas" },
     h("p", { class: "vazio" }, "Carregando…"));
-  return { key, head, body, node: h("article", { class: "chat-coluna" }, head, body), chat: null, loaded: "", expanded: new Set() };
+  return { key, mode, head, body, node: h("article", { class: "chat-coluna", "data-chat": key }, head, body), chat: null, loaded: "", expanded: new Set() };
 }
 
 function drawChatHead(view, chat, read) {
@@ -2059,14 +2270,8 @@ function drawChatHead(view, chat, read) {
   view.node.setAttribute("aria-label", name);
   fill(view.head, h("span", { class: "chat-ponto", "aria-hidden": "true" }),
     h("h2", { tabindex: "0", "data-dica": chatTip(chat, read), "data-focus": "nome" + key }, name),
-    chat.tarefa ? h("button", { class: "botao pequeno", type: "button", "data-dica": chat.titulo || chat.tarefa, "data-focus": "task" + key,
-      "aria-label": `Abrir a task ${chat.numero ? "@" + chat.numero : chat.titulo}`, onclick: () => openTask(chat.tarefa) }, chat.numero ? `@${chat.numero}` : "Task")
-      : h("span", { class: "chat-sem-task" }, "Sem task"),
-    h("button", { class: "botao pequeno", type: "button", "data-focus": "abrir" + key, "aria-label": "Abrir a conversa " + name,
-      "data-dica": CHAT_PLACES[chat.onde] ? `Abrir em: ${CHAT_PLACES[chat.onde]}` : "Abrir a conversa", onclick: (event) => openChat(chat, event.currentTarget) }, "Abrir"),
-    group === "espera" && chat.estado !== "precisa de voce" ? h("button", { class: "botao-icone discreto", type: "button", "data-dica": "Marcar como lida",
-      "aria-label": "Marcar como lida", "data-focus": "lida" + key, onclick: () => markChatsRead([chat]) }, icon("check")) : null,
-    h("button", { class: "botao-icone discreto", type: "button", "aria-label": "Fechar a coluna", "data-dica": "Fechar a coluna", onclick: () => toggleChat(key) }, icon("fechar")));
+    view.mode === "cartoes" ? null : chatActions(chat, read),
+    view.mode === "leitura" ? null : h("button", { class: "botao-icone discreto", type: "button", "aria-label": "Fechar a coluna", "data-dica": "Fechar a coluna", onclick: () => toggleChat(key) }, icon("fechar")));
 }
 
 async function loadChatMessages(view) {
@@ -2621,29 +2826,42 @@ function boardCodeAction(task, className, code, content) {
   return button;
 }
 
+// Menu do botão direito junto ao ponteiro. Cada opção é [texto, ação]. O fechamento é próprio (popover manual):
+// no Linux o menu abre ao apertar o botão, e o automático tomava o soltar como clique fora.
+function showContextMenu(event, source, options) {
+  event.preventDefault();
+  event.stopPropagation();
+  app.fecharMenu?.();
+  const listeners = new AbortController(), signal = listeners.signal;
+  const close = app.fecharMenu = () => { listeners.abort(); menu.remove(); app.fecharMenu = null; };
+  const menu = h("div", { id: "menu-codigo-tarefa", class: "menu-codigo-tarefa", popover: "manual" },
+    options.map(([label, action]) => h("button", { type: "button", class: "botao", onclick: () => { close(); action(); } }, label)));
+  document.addEventListener("pointerdown", (press) => { if (!menu.contains(press.target)) close(); }, { capture: true, signal });
+  document.addEventListener("keydown", (key) => {
+    if (key.key !== "Escape") return;
+    key.stopPropagation();
+    close();
+    source.focus();
+  }, { capture: true, signal });
+  window.addEventListener("blur", close, { signal });
+  window.addEventListener("resize", close, { signal });
+  document.body.append(menu);
+  menu.showPopover({ source });
+  const anchor = source.getBoundingClientRect();
+  const x = event.clientX || anchor.left, y = event.clientY || anchor.bottom;
+  menu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
+  menu.querySelector("button").focus();
+}
+
 function boardHideAction(className, title, action, content, filter, value) {
   const button = boardCardAction(className, title, action, content);
-  const openMenu = (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    document.getElementById("menu-codigo-tarefa")?.remove();
-    const hide = h("button", { type: "button", class: "botao", onclick: () => {
-      const hidden = hiddenBoardValues(filter);
-      hidden.add(value);
-      menu.remove();
-      applyBoardFilter(filter, JSON.stringify([...hidden]));
-      document.querySelector(".quadro-ocultas summary")?.focus();
-    } }, "Ocultar");
-    const menu = h("div", { id: "menu-codigo-tarefa", class: "menu-codigo-tarefa", popover: "auto" }, hide);
-    menu.addEventListener("toggle", (toggle) => { if (toggle.newState === "closed") menu.remove(); });
-    document.body.append(menu);
-    menu.showPopover({ source: button });
-    const anchor = button.getBoundingClientRect();
-    const x = event.clientX || anchor.left, y = event.clientY || anchor.bottom;
-    menu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
-    menu.style.top = `${Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
-    hide.focus();
-  };
+  const openMenu = (event) => showContextMenu(event, button, [["Ocultar", () => {
+    const hidden = hiddenBoardValues(filter);
+    hidden.add(value);
+    applyBoardFilter(filter, JSON.stringify([...hidden]));
+    document.querySelector(".quadro-ocultas summary")?.focus();
+  }]]);
   button.addEventListener("contextmenu", openMenu);
   button.addEventListener("keydown", (event) => {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openMenu(event);
