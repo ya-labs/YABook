@@ -18,7 +18,6 @@ from stdio_utf8 import utf8_stdio  # noqa: E402
 from tasks_runtime import conversations, init as task_init, observer, tokens  # noqa: E402
 from tasks_runtime.store import TaskStore  # noqa: E402
 
-CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
 MAX_FINDINGS = 5
 FIELDS = ("titulo", "problema", "impacto", "teste")
 READERS = "show|list|search|index|context|retrieve|recent|summary|review|fila|memorias|validate|events|conversas|contract-review|pending|inventory|usage|eval|clean-check"
@@ -242,7 +241,7 @@ def status(args, config, base):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=CONFIG)
+    parser.add_argument("--config", default=task_init.default_config())
     commands = parser.add_subparsers(dest="comando", required=True)
     item = commands.add_parser("separar", help="Lê as conversas novas do YABook e separa os trechos para análise")
     item.add_argument("--dias", type=int, help="Padrão: 8, ou desde a última rodada se passou mais tempo")

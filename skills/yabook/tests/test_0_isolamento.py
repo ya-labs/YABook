@@ -6,6 +6,7 @@ pelos subprocessos. O que aparecer nela veio de um teste que não apontou `YABOO
 pasta temporária, e esse teste falha.
 """
 import atexit
+import json
 import os
 import shutil
 import subprocess
@@ -15,7 +16,20 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+def real_bases():
+    """As pastas de dados da pessoa: a padrão e a da configuração dela, lidas antes de a proteção trocar o caminho."""
+    config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).expanduser()
+    found = [Path.home() / ".local/share/yabook/tasks"]
+    try:
+        found.append(Path(json.loads(config.read_text(encoding="utf-8"))["tasks"]["root"]).expanduser())
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return os.pathsep.join(sorted({str(path.resolve()) for path in found}))
+
+
+os.environ.setdefault("YABOOK_TESTE_BASE_REAL", real_bases())
 GUARD = Path(tempfile.mkdtemp(prefix="yabook-config-padrao-"))
+os.environ["YABOOK_TESTE_GUARDA"] = str(GUARD)
 os.environ["YABOOK_CONFIG"] = str(GUARD / "config.json")
 atexit.register(shutil.rmtree, GUARD, True)
 # Rodando de dentro de um chat, o id dele viraria o autor de tudo que os testes gravam.
@@ -41,6 +55,9 @@ def guarded_run(self, result=None):
     found = leaks()
     if found:
         try:
+            if "abriu-a-base-real" in found:
+                raise AssertionError("tentou abrir a base real do Tasks: aponte YABOOK_CONFIG para uma pasta temporária "
+                                     "do teste antes de abrir.")
             raise AssertionError("gravou na configuração padrão (" + ", ".join(found) + "): aponte YABOOK_CONFIG "
                                  "para uma pasta temporária do teste, como em test_hook_go.py.")
         except AssertionError:

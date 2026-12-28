@@ -534,7 +534,7 @@ class CardDocumentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             run("documento", "retirar", "--confidenciais")
         self.write("docs/README.md", self.read("docs/README.md") + "\n> Card @1 · Ligar as páginas\n")
-        with patch.dict("os.environ", YABOOK_CONFIG=str(config)), patch.object(yabook_tasks, "CONFIG", str(config)), \
+        with patch.dict("os.environ", YABOOK_CONFIG=str(config)), \
                 patch("tasks_runtime.sync_worker.schedule") as schedule:
             for extra, expected in ((), "a completar"), (("--corrigir",), "completada"):
                 output = io.StringIO()
