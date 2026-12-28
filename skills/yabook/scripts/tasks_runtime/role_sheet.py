@@ -132,6 +132,8 @@ def render(face, data=None, local=None):
 
 def text(store, machine, session, provider, conversation, title="", local=None):
     """(ficha do papel deste chat, papel), ou (linha de papel não registrado, None). É o que o hook entrega."""
+    if agents.orchestrates(title):  # o nome basta: sem ler os agentes
+        return render(agents.chat_identity({}, None, title), None, local)
     data = chat_agent(store, machine, session, provider, conversation)
     return render(chat_role(store, data, title or ""), data, local)
 
