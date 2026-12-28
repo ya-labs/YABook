@@ -84,3 +84,5 @@ captura também na configuração global do host, ou ela roda duas vezes.
 - Salvar no site grava pela mesma biblioteca, com commit. A ação do quadro fica em
   `task events --pending` até `analyze`; consulte quando importar para o pedido.
   Ações do agente já entram analisadas.
+
+No fim de um trabalho, `lote` aplica várias ações numa chamada, com tudo ou nada na conferência; recebe por `--input` ou pela entrada padrão `[{"acao":"registrar","card":"@5","texto":"..."}]`, com as ações `mover`, `editar`, `proximo-passo`, `registrar`, `anotar`, `concluir`, `lembrete` e `capturar`.
