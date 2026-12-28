@@ -68,6 +68,7 @@ GITIGNORE = """local/
 ATTRIBUTES = "anexos-tasks/** -text\n"
 
 DATA_DIRS = ("tarefas", "eventos", "horas", "fichas")
+BATCH = 128  # arquivos lidos por vez: o texto de todos juntos não fica na memória
 FRESH_NS = 2_000_000_000  # duas gravações próximas podem ter a mesma data de alteração
 
 
@@ -308,7 +309,8 @@ class TaskStore:
             raise ValueError("Repositório de dados do YABook Tasks não encontrado em " + str(self.root))
         self.terms = load_terms(terms) if isinstance(terms, (str, Path)) else terms
 
-        self._parsed = {}
+        self._parsed, self._shared = {}, {}
+        self._reading, self._sharing = threading.Lock(), threading.Lock()
 
     # Configuração -------------------------------------------------------
     def config(self):
@@ -397,27 +399,61 @@ class TaskStore:
         data, body = fmt.split_frontmatter(text)
         return dict(data=data, body=body, revision=revision(text))
 
+    def _stamps(self):
+        """[(arquivo, data e tamanho)] das tarefas, lido antes do conteúdo: se o arquivo mudar no meio, a próxima chamada relê."""
+        paths = sorted((self.root / "tarefas").glob("*.md"))
+        stats = [_patient(path.stat) for path in paths]
+        return [(path, (stat.st_mtime_ns, stat.st_size)) for path, stat in zip(paths, stats)]
+
+    def _read(self):
+        """[(arquivo, marca, tarefa ou None, guardado)] em dia; quem chega junto espera a mesma leitura dos arquivos."""
+        with self._reading:
+            known, parsed, result = self._parsed, {}, []
+            stamped = self._stamps()
+            changed = [path for path, stamp in stamped if path.name not in known or known[path.name][0] != stamp]
+            texts = (text for start in range(0, len(changed), BATCH) for text in read_many(changed[start:start + BATCH], read_text))
+            for path, stamp in stamped:
+                entry = known.get(path.name)
+                if entry and entry[0] == stamp:
+                    parsed[path.name] = entry
+                    result.append((path.name, stamp, None, entry[1]))
+                    continue
+                text = next(texts)
+                data, body = fmt.split_frontmatter(text)
+                task, kept = dict(data=data, body=body, revision=revision(text)), None
+                if time.time_ns() - stamp[0] > FRESH_NS:
+                    kept = pickle.dumps(task, pickle.HIGHEST_PROTOCOL)
+                    parsed[path.name] = (stamp, kept)
+                    task = None  # a cópia sai do guardado: a leitura inteira não fica duas vezes na memória
+                result.append((path.name, stamp, task, kept))
+            self._parsed = parsed  # troca única: o servidor lê em várias threads
+        return result
+
     def list(self):
         """Todas as tarefas. Só relê o arquivo que mudou; cada chamada devolve cópias próprias."""
-        tasks, known, parsed = [], self._parsed, {}
-        paths = sorted((self.root / "tarefas").glob("*.md"))
-        stats = [_patient(path.stat) for path in paths]  # antes da leitura: se o arquivo mudar no meio, a próxima chamada relê
-        stamps = [(stat.st_mtime_ns, stat.st_size) for stat in stats]
-        same = [path.name in known and known[path.name][0] == stamp for path, stamp in zip(paths, stamps)]
-        texts = read_many([path for path, kept in zip(paths, same) if not kept], read_text)
-        for path, stat, stamp, kept in zip(paths, stats, stamps, same):
-            if kept:
-                parsed[path.name] = entry = known[path.name]
-                tasks.append(pickle.loads(entry[1]))
-                continue
-            text = next(texts)
-            data, body = fmt.split_frontmatter(text)
-            task = dict(data=data, body=body, revision=revision(text))
-            if time.time_ns() - stat.st_mtime_ns > FRESH_NS:
-                parsed[path.name] = (stamp, pickle.dumps(task, pickle.HIGHEST_PROTOCOL))
-            tasks.append(task)
-        self._parsed = parsed  # troca única: o servidor lê em várias threads
-        return tasks
+        return [task or pickle.loads(kept) for _, _, task, kept in self._read()]
+
+    def view(self):
+        """As tarefas de `list` numa cópia dividida por quem lê ao mesmo tempo. SÓ PARA LER: quem altera ou grava usa `list`.
+
+        O card que não mudou é o mesmo objeto da leitura anterior, até `release`."""
+        rows = self._read()
+        with self._sharing:
+            known, shared, result = self._shared, {}, []
+            for name, stamp, task, kept in rows:
+                entry = known.get(name)
+                if not (kept and entry and entry[0] == stamp):
+                    entry = (stamp, task or pickle.loads(kept))
+                if kept:  # o recém-gravado pode mudar sem mudar a marca: não fica
+                    shared[name] = entry
+                result.append(entry[1])
+            self._shared = shared
+        return result
+
+    def release(self):
+        """Solta a cópia dividida; quem ainda a usa continua com a dele."""
+        with self._sharing:
+            self._shared = {}
 
     def exists(self, identifier):
         return self.path(identifier).is_file()

@@ -31,8 +31,9 @@ def limit(libc):
         libc.mallopt(ARENA_MAX, ARENAS)
 
 
-def run(libc, server, every=EVERY):
-    """Devolve de tempos em tempos até o servidor parar."""
+def run(libc, server, every=EVERY, release=lambda: None):
+    """Devolve de tempos em tempos até o servidor parar. `release` solta antes o que o servidor guarda sem precisar."""
     while libc and not getattr(server, "stopping", False):
         time.sleep(every)
+        release()
         libc.malloc_trim(0)

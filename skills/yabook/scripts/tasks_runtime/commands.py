@@ -222,7 +222,7 @@ class Tasks:
 
     # Consulta ---------------------------------------------------------------
     def summary(self, active=None):
-        tasks, roles, day = self.store.list(), self.roles(), today()
+        tasks, roles, day = self.store.view(), self.roles(), today()
         columns = {}
         for column in self.store.columns():
             columns[column["id"]] = dict(nome=column["nome"], papel=column["papel"], total=0)

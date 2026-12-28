@@ -183,7 +183,7 @@ class Board:
         return "bloqueado" if refs else None
 
     def state(self):
-        tasks, roles = self.store.list(), self.tasks.roles()
+        tasks, roles = self.store.view(), self.tasks.roles()
         index = tree.index_of(tasks)
         open_questions = {}
         for task in tasks:
@@ -255,7 +255,7 @@ class Board:
 
     def task(self, identifier):
         task = self.store.get(identifier)
-        index = tree.index_of(self.store.list())
+        index = tree.index_of(self.store.view())
         result = dict(task, resumo=self.tasks.brief(task, index), confidencial=self.confidential_state(task["data"]))
         from .materials import available
         result["anexos_indisponiveis"] = [item["id"] for item in task["data"].get("anexos", [])
@@ -290,7 +290,7 @@ class Board:
             except (OSError, ValueError):
                 records = {}
             result["memorias"] = related(task["data"], records)
-        children = [t for t in self.store.list() if t["data"].get("pai") == identifier]
+        children = [t for t in self.store.view() if t["data"].get("pai") == identifier]
         result["filhos"] = [self.tasks.brief(t, index) for t in children]
         if task["data"].get("tipo") != "pergunta":
             result["horas"] = sheet.recorded_hours_by_task(self.store.root).get(task["data"]["id"], {})
@@ -342,7 +342,7 @@ class Board:
 
     def _activity(self, first):
         """Atividade capturada em sete dias seguidos, a partir de `first`."""
-        titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.list()}
+        titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.view()}
         machine = self.store.config().get("ficha", {}).get("maquina")
         days = []
         for offset in range(7):
@@ -375,7 +375,7 @@ class Board:
         """Lembretes elegíveis para o sino desta máquina, com destino, origem, item vinculado e,
         nos de agente, a frente do `$n`, o autor e a entrega no chat (#730)."""
         from . import agents, reminders
-        index = {t["data"]["id"]: t["data"] for t in self.store.list()}
+        index = {t["data"]["id"]: t["data"] for t in self.store.view()}
         label = lambda ident: dict(id=ident, numero=index[ident].get("numero"), titulo=index[ident].get("titulo")) \
             if ident in index else None
 
@@ -438,7 +438,7 @@ class Board:
         js = (SITE / "app.js").read_text(encoding="utf-8")
         state = self.state()
         completed = {item["id"] for item in state["tarefas"] if item["papel"] == "concluido"}
-        reports = {data["id"]: data["relatorio_conclusao"] for task in self.store.list()
+        reports = {data["id"]: data["relatorio_conclusao"] for task in self.store.view()
                    if (data := task["data"])["id"] in completed and data.get("relatorio_conclusao")}
         snapshot = dict(estado=state, semana=self.week(), ficha=self.sheet(), historico=self.history(),
                         horas_por_tarefa=sheet.recorded_hours_by_task(self.store.root), relatorios_conclusao=reports)
@@ -795,7 +795,7 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
     server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"))
     threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     threading.Thread(target=server.RequestHandlerClass.board.warm, daemon=True).start()
-    threading.Thread(target=freed_memory.run, args=(libc, server), daemon=True).start()
+    threading.Thread(target=freed_memory.run, args=(libc, server), kwargs=dict(release=store.release), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
