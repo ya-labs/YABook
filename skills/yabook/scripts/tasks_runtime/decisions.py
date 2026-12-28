@@ -583,7 +583,7 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
     from chat_title import plain_title
     from . import waiting
     now = now or datetime.datetime.now().astimezone()
-    index = tree.index_of(store.list())
+    index = tree.index_of(store.view())
     found, seen = [], {}
     since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
     people, cards = fronts.identities(store) if fronts else ({}, {})
@@ -657,7 +657,7 @@ def answer(store, cfg, items, key):
                       if isinstance(block, dict) and block.get("type") == "text" and block.get("text")]
     if not texts:
         raise KeyError("O agente ainda não terminou esta resposta")
-    text, company = "\n\n".join(texts), Company(tree.index_of(store.list()), store.terms, cfg.get("machine"))
+    text, company = "\n\n".join(texts), Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
     if company.card(item["tarefa"]) or company.text(text, item["texto"], item.get("nome"), item.get("tarefa_titulo"), *(item.get("campos") or {}).values()):
         raise KeyError("Conteúdo da empresa: abra no computador do trabalho")
     return dict(chave=key, texto=text)

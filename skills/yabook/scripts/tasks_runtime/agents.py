@@ -114,7 +114,7 @@ def board_list(store, include_done=False):
         people = fronts.identities(store)[0]
     except ImportError:  # plugins separados
         people = {}
-    index = tree.index_of(store.list())
+    index = tree.index_of(store.view())
     waiting = {}
     for item in reminders.pending(root=store.root):
         if item["destino"]["tipo"] == "agente" and not item.get("entregue_a") and reminders.is_due(item):

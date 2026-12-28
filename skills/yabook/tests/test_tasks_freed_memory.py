@@ -52,8 +52,9 @@ class FreedMemoryTest(unittest.TestCase):
             board.stopping = libc.malloc_trim.call_count == 3
 
         libc.malloc_trim.side_effect = trim
-        freed_memory.run(libc, board, every=0)
-        self.assertEqual(libc.malloc_trim.call_count, 3)
+        released = Mock(side_effect=lambda: self.assertEqual(released.call_count, libc.malloc_trim.call_count + 1))  # solta antes
+        freed_memory.run(libc, board, every=0, release=released)
+        self.assertEqual((libc.malloc_trim.call_count, released.call_count), (3, 3))
 
     def test_the_board_limits_before_answering_and_starts_the_return(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -69,10 +70,10 @@ class FreedMemoryTest(unittest.TestCase):
 
             with patch.object(freed_memory, "library", return_value=libc), patch.object(server, "make_server", made), \
                     patch.object(freed_memory, "limit", lambda found: order.append(found)), \
-                    patch.object(freed_memory, "run", lambda *args: (order.append(args[0]), returned.set())), \
+                    patch.object(freed_memory, "run", lambda *args, release: (order.extend([args[0], release]), returned.set())), \
                     patch("builtins.print"):
                 server.serve(store, {})
-            self.assertEqual(order, [libc, "servidor", libc])
+            self.assertEqual(order, [libc, "servidor", libc, store.release])
 
     @unittest.skipUnless(freed_memory.library(), "só a glibc cria uma área por thread")
     def test_memory_freed_by_the_threads_goes_back_to_the_system(self):

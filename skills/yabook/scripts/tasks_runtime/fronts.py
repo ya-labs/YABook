@@ -107,7 +107,7 @@ def working(store, now=None, hours=24):
     planned = {card["tarefa"]: item for item in items for plan in groups.get(item["id"], ())
                if plan.get("situacao") != "descartado" for card in plan["cards"]}
     planned.update({card["tarefa"]: item for item in items for card in item["cards"]})  # o plano principal
-    index, known = tree.index_of(store.list()), {entry["id"] for entry in subjects.listing(store)}
+    index, known = tree.index_of(store.view()), {entry["id"] for entry in subjects.listing(store)}
     by_subject = {}
     for item in items:
         if item["assunto"]:
@@ -339,7 +339,7 @@ def include(store, name, ref, position=None, move=False):
         if position == "fim":
             target = len(cards)
         elif position in POSITIONS:
-            current = _current(cards, tree.index_of(store.list()), _roles(store))
+            current = _current(cards, tree.index_of(store.view()), _roles(store))
             target = len(cards) if current is None else cards.index(current) + (position == "seguida")
         elif position.isdigit() and int(position) > 0:
             target = min(int(position) - 1, len(cards))
@@ -724,7 +724,7 @@ def board(store, tasks=None):
     items = [item for item in listing(store) if item["cards"]]
     if not items:
         return []
-    index, roles = tree.index_of(tasks if tasks is not None else store.list()), _roles(store)
+    index, roles = tree.index_of(tasks if tasks is not None else store.view()), _roles(store)
     asked, stage = _asked(index, roles), next(iter(store.column_ids("validacao")), None)
     result = []
     for item in items:
@@ -743,7 +743,7 @@ def board_plans(store, tasks=None):
     """`board` mais os outros planos de cada frente (#901). Frente com um plano só sai como no `board`."""
     fronts_items = listing(store)
     groups = _plan_groups(store)
-    tasks = tasks if tasks is not None else store.list()
+    tasks = tasks if tasks is not None else store.view()
     first = {entry["id"]: entry for entry in board(store, tasks)}
     if not groups:
         return list(first.values())
@@ -784,7 +784,7 @@ def without_plan(store, name):
     item = find(store, name)
     if not item["assunto"]:
         raise ValueError("A frente %s não tem assunto; informe com task frente definir --assunto" % item["nome"])
-    index, roles = tree.index_of(store.list()), _roles(store)
+    index, roles = tree.index_of(store.view()), _roles(store)
     planned = _planned(store)
     known = {entry["id"] for entry in subjects.listing(store)}
     found = [data for data in index.values() if data["id"] not in planned and data.get("tipo") != "pergunta"
@@ -797,7 +797,7 @@ def without_plan(store, name):
 def next_cards(store):
     """O próximo card de cada plano ativo, para pegar agora. É recomendação: o primeiro que ainda não começou, na ordem
     do plano, sem espera nem dependência aberta. Entre os planos vale a prioridade calculada do card."""
-    tasks = store.list()
+    tasks = store.view()
     index, roles = tree.index_of(tasks), _roles(store)
     paused = {item["id"] for item in listing(store) if item["pausada"]}
     role = lambda ref: roles.get(index[ref].get("coluna")) if ref in index else None
@@ -858,7 +858,7 @@ def resume(store, name, machine=None):
 
     Fica de fora o histórico: conversas, testes antigos e a lista dos concluídos, que seguem nos cards."""
     item = find(store, name)
-    index, roles = tree.index_of(store.list()), _roles(store)
+    index, roles = tree.index_of(store.view()), _roles(store)
     names = {column["id"]: column["nome"] for column in store.columns()}
     shown = next((entry for entry in board(store) if entry["id"] == item["id"]), dict(cards=[]))["cards"]
     role = lambda task: roles.get(index[task]["coluna"])

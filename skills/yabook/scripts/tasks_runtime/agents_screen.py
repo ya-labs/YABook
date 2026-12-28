@@ -44,7 +44,7 @@ def clean(company, value):
 
 
 def company_of(store, cfg):
-    return _Company(tree.index_of(store.list()), store.terms, cfg.get("machine"))
+    return _Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
 
 
 def confidential(read):
@@ -169,7 +169,7 @@ class _Board:
     def __init__(self, store, cfg, now=None):
         self.store, self.machine = store, cfg.get("machine")
         self.now = now or datetime.datetime.now().astimezone()
-        self.index = tree.index_of(store.list())
+        self.index = tree.index_of(store.view())
         self.roles = {column["id"]: column["papel"] for column in store.columns()}
         self.company = _Company(self.index, store.terms, self.machine)
         self.fronts = fronts.listing(store) if fronts else []
