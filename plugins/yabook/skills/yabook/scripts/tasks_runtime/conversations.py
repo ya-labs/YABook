@@ -220,7 +220,7 @@ def listing(store, machine=None, now=None):
     """Conversas das últimas horas nesta máquina, com ou sem tarefa, da mais recente para a mais antiga."""
     now = now or datetime.datetime.now().astimezone()
     since = now - datetime.timedelta(hours=HOURS)
-    index, files = tree.index_of(store.list()), _files()
+    index, files = tree.index_of(store.view()), _files()
     owners = {(chat.get("provedor"), chat.get("conversa")): agent for agent in agents.all_agents(store)
               if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
     result, seen = [], set()

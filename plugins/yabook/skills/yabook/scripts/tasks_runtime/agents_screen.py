@@ -44,7 +44,7 @@ def clean(company, value):
 
 
 def company_of(store, cfg):
-    return _Company(tree.index_of(store.list()), store.terms, cfg.get("machine"))
+    return _Company(tree.index_of(store.view()), store.terms, cfg.get("machine"))
 
 
 def confidential(read):
@@ -169,7 +169,7 @@ class _Board:
     def __init__(self, store, cfg, now=None):
         self.store, self.machine = store, cfg.get("machine")
         self.now = now or datetime.datetime.now().astimezone()
-        self.index = tree.index_of(store.list())
+        self.index = tree.index_of(store.view())
         self.roles = {column["id"]: column["papel"] for column in store.columns()}
         self.company = _Company(self.index, store.terms, self.machine)
         self.fronts = fronts.listing(store) if fronts else []
@@ -230,10 +230,13 @@ class _Board:
             message = None
         if not ours or self.company.text(step):
             step = ""
-        return dict(turno=bool(turn), desde=turn["desde"] if turn else None, passo=_sentence(step) if step else "",
+        hidden = [not ours or self.company.text(item["descricao"], item.get("tipo")) for item in helpers]
+        return dict(turno=bool(turn), proprio=bool(turn and turn.get("proprio", True)), desde=turn["desde"] if turn else None, passo=_sentence(step) if step else "",
                     ultimo=last or None, frase=_sentence(message["texto"]) if message else "", titulo=title if ours else "",
                     link=link, mensagem=message,
-                    abertos=[item["descricao"] if ours and not self.company.text(item["descricao"]) else "" for item in helpers])
+                    abertos=["" if hide else item["descricao"] for item, hide in zip(helpers, hidden)],
+                    ajudantes=[dict(tipo="", descricao="") if hide else dict(tipo=item.get("tipo") or "", descricao=item["descricao"])
+                               for item, hide in zip(helpers, hidden)])
 
     def bosses(self):
         """O Orquestrador é o chat com a bússola no nome; não precisa estar ligado a um agente."""
@@ -264,8 +267,30 @@ def _opened(board, identities):
             if record.get("pai") and conversation in owners and by_record.get(record["pai"]) in coordinators}
 
 
+OWNER = re.compile(r"\s*\$(\d+)(?:@([\w-]+))?\s*(?:[:·-]\s*(.*))?$", re.S)  # plano com dono: "$8: telas"
+
+
+def _teams(board, store):
+    """{frente: [plano]}: título, cards e, no plano que começa por `$n`, o agente dono e do que ele cuida."""
+    teams = {}
+    if not fronts:
+        return teams
+    owners = {front["id"]: front["agente"] or "" for front in board.fronts}
+    for plan in fronts.board_plans(store, [dict(data=data) for data in board.index.values()]):
+        front = plan["id"].partition(":")[0]
+        title, ref, area = plan.get("titulo") or "", None, ""
+        if (match := OWNER.match(title)) and front in owners:
+            machine = match.group(2) or owners[front].partition("@")[2]
+            ref = next((ref for ref, data in board.agents.items() if data["numero"] == int(match.group(1))
+                        and (not machine or data.get("maquina") == machine)), None)
+            area = (match.group(3) or "").strip()
+        teams.setdefault(front, []).append(dict(agente=ref, area=area, titulo=title,
+                                                cards=[dict(tarefa=card["id"]) for card in plan["cards"]]))
+    return teams
+
+
 def _queue(board, front):
-    """Os cards abertos do plano da frente, na ordem do plano."""
+    """Os cards abertos do plano, na ordem dele."""
     found, names = [], {column["id"]: column.get("nome") or column["id"] for column in board.store.columns()}
     for entry in front["cards"]:
         data = board.index.get(entry["tarefa"])
@@ -311,19 +336,34 @@ def cards(store, cfg, now=None):
                                 for person in board.bosses()]
     bosses += _away_bosses(store, board, bosses)
     used = {person["referencia"] for person in bosses}
-    opened = _opened(board, identities)
+    opened, teams = _opened(board, identities), _teams(board, store)
+    planned = {plan["agente"]: front for front, plans in teams.items() for plan in plans if plan["agente"]}
     for front in board.fronts:
         owner = front["agente"]
         if not owner:
             continue
         crew = [ref for ref in board.agents if ref != owner and ref not in used
-                and ((identities.get(ref) or {}).get("nome") == front["nome"] or opened.get(ref) == owner)]
+                and (planned[ref] == front["id"] if ref in planned  # o plano com o nome dele vale mais que o card em que está
+                     else (identities.get(ref) or {}).get("nome") == front["nome"] or opened.get(ref) == owner)]
         used.update([owner, *crew])
-        developers = [_public(person) for person in map(board.person, crew) if person and person["ultimo"]]
+        plans = teams.get(front["id"], [])
+        developers = [dict(_public(person), area="", fila=[]) for person in map(board.person, crew) if person and person["ultimo"]]
+        queue, free = _queue(board, front), []
+        if any(plan["agente"] for plan in plans):
+            queue, people = [], {person["referencia"]: person for person in developers}
+            for plan in plans:
+                cards_, title = _queue(board, plan), "" if board.company.text(plan["titulo"]) else plan["titulo"]
+                if plan["agente"] == owner:
+                    queue += cards_
+                elif person := people.get(plan["agente"]):
+                    person["fila"] += cards_
+                    person["area"] = person["area"] or (plan["area"] if title else "")
+                elif cards_:
+                    free.append(dict(titulo=title or "Fila", fila=cards_))
         developers.sort(key=lambda person: (person["turno"], bool(person["card"]), person["ultimo"]), reverse=True)
         face = fronts.face(front)
         coordinators.append(dict(frente=front["nome"], cor=face["cor"], numero=face["numero"], pausada=front["pausada"],
-                                 agente=_public(board.person(owner)), desenvolvedores=developers, fila=_queue(board, front)))
+                                 agente=_public(board.person(owner)), desenvolvedores=developers, fila=queue, filas_livres=free))
     others = [_public(person) for ref in board.agents if ref not in used
               for person in [board.person(ref)] if person and person["ultimo"]]
     others.sort(key=lambda person: (person["turno"], person["ultimo"]), reverse=True)

@@ -57,10 +57,11 @@ def _lines(path, tail=TAIL_BYTES):
             handle.seek(0, 2)
             size = handle.tell()
             handle.seek(0 if tail is None else max(0, size - tail))
-            data = handle.read().decode("utf-8", errors="replace")
+            rows = handle.read().split(b"\n")  # splitlines quebraria a mensagem em U+2028
     except OSError:
         return []
-    rows = data.split("\n")  # splitlines quebraria a mensagem em U+2028
+    # Linha a linha: um emoji no texto inteiro faria cada letra dele ocupar quatro bytes.
+    rows = [row.decode("utf-8", errors="replace") for row in rows]
     return rows[1:] if tail is not None and size > tail else rows  # A primeira linha pode ter sido cortada.
 
 
@@ -379,7 +380,7 @@ def subagents(transcript, now):
             continue
         state = "terminou" if _subagent_finished(path) else "parado" if idle > SUBAGENT_IDLE else "trabalhando"
         at = lambda value: datetime.datetime.fromtimestamp(value, now.tzinfo).isoformat(timespec="seconds")
-        found.append(dict(id=path.stem[len("agent-"):], descricao=info.get("description") or info.get("agentType") or "",
+        found.append(dict(id=path.stem[len("agent-"):], descricao=info.get("description") or info.get("agentType") or "", tipo=info.get("agentType") or "",
                           modelo=info.get("model") or "", estado=state, desde=at(since), ts=at(last)))
     found.sort(key=lambda item: item["ts"], reverse=True)
     working = [item for item in found if item["estado"] == "trabalhando"]
@@ -445,11 +446,13 @@ def running(store, now, files, machine=None):
             working = False
         if working and (fresh or conversation in opened) or helpers:
             since = since or (opened.get(conversation) or {}).get("desde") or (helpers[0]["desde"] if helpers else None)
+            # `proprio`: o chat trabalha; sem isso, só os ajudantes dele trabalham
             found[conversation] = dict(desde=since, passo=step, subagentes=helpers, transcricao=str(path),
+                                       proprio=bool(working and (fresh or conversation in opened)),
                                        tarefa=(opened.get(conversation) or {}).get("tarefa"))
     for conversation, turn in opened.items():  # Codex e histórico fora das pastas lidas
         if conversation not in files:
-            found[conversation] = dict(desde=turn.get("desde"), passo="", subagentes=[], transcricao=turn.get("transcricao"),
+            found[conversation] = dict(desde=turn.get("desde"), passo="", subagentes=[], transcricao=turn.get("transcricao"), proprio=True,
                                        tarefa=turn.get("tarefa"), agente=turn.get("agente"))
     return found
 
@@ -505,7 +508,7 @@ def chats(store, now=None, hours=12, *, machine=None):
     from chat_title import chat_titles, plain_title
     from . import tree
     from .commands import CLOSED, DEFAULT_RECIPIENT
-    index = tree.index_of(store.list())
+    index = tree.index_of(store.view())
     roles = {column["id"]: column["papel"] for column in store.columns()}
     recipients = {}
     for data in sorted(index.values(), key=lambda item: (item.get("criada", ""), item.get("numero", 0))):

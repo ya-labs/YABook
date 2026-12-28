@@ -23,7 +23,7 @@ class _Reading:
 
     def __init__(self, store, name):
         self.store, self.item = store, fronts.find(store, name)
-        self.index, self.roles = tree.index_of(store.list()), fronts._roles(store)
+        self.index, self.roles = tree.index_of(store.view()), fronts._roles(store)
         self.stage = next(iter(store.column_ids("validacao")), None)
         self.questions = {}
         for data in self.index.values():
