@@ -149,6 +149,14 @@ COLORS = dict(em_dia="#1a7f4b", novidade="#1f5fbf", espera="#b54708", aviso="#b4
 MARKS = dict(em_dia="●", novidade="▲", espera="◆", aviso="■", nunca="○", so_neste_pc="●", desligada="○")
 
 
+def background(done, kind, action, *args):
+    """Fora da classe de propósito: se a linha de execução guardasse a janela, fechá-la no meio derrubaria o programa no Linux."""
+    try:
+        done.put((kind, action(*args), None))
+    except Exception as error:  # noqa: BLE001
+        done.put((kind, None, error))
+
+
 class Window:
     def __init__(self, config, check=True):
         import tkinter as tk
@@ -185,7 +193,7 @@ class Window:
         self.show()
         self.read()
         if check:
-            self.work("versao", lambda: news(self.version))
+            self.work("versao", news, self.version)
         else:
             self.plugin["texto"] = "Versão %s" % (self.version or "desconhecida")
             self.show()
@@ -218,15 +226,10 @@ class Window:
                 self.ttk.Button(row, text="Ver mudanças", command=self.details).grid(row=0, column=3, sticky="ne")
 
     def read(self):
-        self.work("situacao", lambda: situation(self.config))
+        self.work("situacao", situation, self.config)
 
-    def work(self, kind, action):
-        def run():
-            try:
-                self.done.put((kind, action(), None))
-            except Exception as error:  # noqa: BLE001
-                self.done.put((kind, None, error))
-        threading.Thread(target=run, daemon=True).start()
+    def work(self, kind, action, *args):
+        threading.Thread(target=background, args=(self.done, kind, action, *args), daemon=True).start()
 
     def start(self, chosen=()):
         if self.busy:
@@ -235,7 +238,7 @@ class Window:
         self.button.state(["disabled"])
         self.status["text"] = "Sincronizando %s…" % (", ".join(NAMES[key] for key in chosen) or "tudo")
         self.show()
-        self.work("sincronizar", lambda: sync(self.config, chosen))
+        self.work("sincronizar", sync, self.config, chosen)
 
     def listen(self):
         while not self.done.empty():
