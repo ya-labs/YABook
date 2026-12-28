@@ -80,8 +80,8 @@ def schedule(root, config_path=None):
     if receipt.get("commit") and waits_for_person(vault):
         return None  # modo manual: o primeiro envio é da pessoa, com `publish`
     failure = last_failure(vault)
-    if failure == "refused" and _result(vault).get("url") == remote_url(vault):
-        return failure  # o destino recusado é o mesmo: tentar de novo a cada conversa não muda nada
+    if failure == "refused" and _result(vault).get("url") == remote_url(vault) and not _result(vault).get("publico"):
+        return failure  # o destino recusado é o mesmo: tentar de novo não muda nada; já o público pode voltar a ser privado
     try:
         (vault.local / REQUEST).write_text(uuid.uuid4().hex, encoding="utf-8")
         script = Path(__file__).resolve().parents[1] / "yabook_memory.py"
@@ -113,7 +113,7 @@ def _drain(vault):
     while True:
         request = _read(local, REQUEST)
         result = _send(vault)
-        write_json(local / RESULT, dict(pedido=request, status=result["status"], url=remote_url(vault),
+        write_json(local / RESULT, dict(pedido=request, status=result["status"], url=remote_url(vault), publico=result.get("publico"),
                                          copia=(result.get("reconcile") or {}).get("copia"),
                                          error=result.get("error") or result.get("motivo") or result.get("reason"),
                                          em=time.time()))

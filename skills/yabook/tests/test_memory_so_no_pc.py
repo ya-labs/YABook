@@ -312,13 +312,15 @@ class LocalOnlyTest(unittest.TestCase):
     def gh(self, answer):
         """`gh` de mentira, só para responder se o repositório é privado."""
         folder = self.home / "gh"
-        folder.mkdir()
+        first = not folder.exists()
+        folder.mkdir(exist_ok=True)
         if os.name == "nt":
             (folder / "gh.cmd").write_text("@echo " + answer + "\n", encoding="utf-8")
         else:
             (folder / "gh").write_text("#!/bin/sh\necho '" + answer + "'\n", encoding="utf-8")
             (folder / "gh").chmod(0o755)
-        self.env["PATH"] += os.pathsep + str(folder)
+        if first:
+            self.env["PATH"] += os.pathsep + str(folder)
 
     def github(self):
         """Endereço do GitHub que o Git desta máquina de teste resolve para uma pasta: nada sai para a rede."""
@@ -335,6 +337,80 @@ class LocalOnlyTest(unittest.TestCase):
         answer = self.cli("publish", code=1)
         self.assertIn("é público", answer["motivo"])
         self.assertEqual(self.git("branch", "--list", root=remote), "")
+
+    def sent_while_private(self):
+        """Um envio aceito com o repositório privado e um commit novo à espera."""
+        remote = self.github()
+        self.gh('{"private": true}')
+        self.assertEqual(self.cli("publish")["status"], "published")
+        self.learn("alfa", SEM_ENVIO="1")
+        return remote, self.git("rev-parse", "main", root=remote)
+
+    def test_repository_made_public_later_stops_receiving(self):
+        remote, before = self.sent_while_private()
+        self.gh('{"private": false}')
+        answer = self.cli("publish", code=1)
+        self.assertEqual(answer["status"], "refused")
+        self.assertIn("é público", answer["motivo"])
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+        self.gh('{"private": true}')  # voltou a ser privado: o que esperava vai junto
+        self.assertEqual(self.cli("publish")["status"], "published")
+        self.assertEqual(self.git("rev-parse", "main", root=remote), self.git("rev-parse", "HEAD"))
+
+    def test_private_repository_that_cannot_be_checked_waits(self):
+        remote, before = self.sent_while_private()
+        self.gh("sem resposta")
+        answer = self.cli("publish", code=1)
+        self.assertEqual(answer["status"], "pending_push")
+        self.assertIn("a última resposta foi que ele era privado", answer["motivo"])
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+
+    def test_unknown_destination_that_becomes_public_is_refused(self):
+        remote = self.github()
+        self.cli("publish")
+        before = self.git("rev-parse", "main", root=remote)
+        self.learn("alfa", SEM_ENVIO="1")
+        self.gh('{"private": false}')
+        self.assertEqual(self.cli("publish", code=1)["status"], "refused")
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+
+    def test_public_answer_still_counts_when_the_next_check_fails(self):
+        remote = self.github()
+        self.gh('{"private": false}')
+        self.assertEqual(self.cli("publish", code=1)["status"], "refused")  # destino novo
+        self.gh("sem resposta")
+        answer = self.cli("publish", code=1)
+        self.assertEqual(answer["status"], "pending_push")
+        self.assertIn("era público", answer["motivo"])
+        self.assertEqual(self.git("branch", "--list", root=remote), "")
+
+    def test_public_answer_counts_for_a_destination_already_in_use(self):
+        remote = self.github()
+        self.cli("publish")  # sem `gh`: enviado sem conferência
+        before = self.git("rev-parse", "main", root=remote)
+        self.learn("alfa", SEM_ENVIO="1")
+        self.gh('{"private": false}')
+        self.assertEqual(self.cli("publish", code=1)["status"], "refused")
+        self.gh("sem resposta")
+        self.assertEqual(self.cli("publish", code=1)["status"], "pending_push")
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+
+    def test_same_repository_written_another_way_keeps_the_answer(self):
+        remote, before = self.sent_while_private()
+        self.gh("sem resposta")
+        self.git("config", "--global", "--add", "url.%s.insteadOf" % remote.as_posix(), "https://github.com/Demo/memoria")
+        self.git("remote", "set-url", "origin", "https://github.com/Demo/memoria")
+        self.assertEqual(self.cli("publish", code=1)["status"], "pending_push")
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+
+    def test_background_send_returns_when_the_repository_is_private_again(self):
+        remote, before = self.sent_while_private()
+        self.gh('{"private": false}')
+        self.schedule()
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+        self.gh('{"private": true}')
+        self.schedule()
+        self.assertEqual(self.git("rev-parse", "main", root=remote), self.git("rev-parse", "HEAD"))
 
     def test_unknown_privacy_is_said(self):
         remote = self.github()
