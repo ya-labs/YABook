@@ -61,10 +61,11 @@ ou `frente continuar +X`. A ficha não dá permissão.
 
 A mensagem que começa por `YABook assume <cargo>` (ou `$yabook assuma`) muda o
 cargo do próprio chat e já traz a ficha: `desenhista de telas`, `desenvolvedor`
-ou `coordenador do +X`, de uma frente que já existe. O coordenador muda o de
+(os dois também com `do +X`) ou `coordenador do +X`, de uma frente que já existe
+e ainda sem coordenador. O mesmo cargo de novo não grava nada. O coordenador muda o de
 outro chat com `agente cargo '$n' desenhista`; ele recebe a ficha na próxima
 mensagem. O número, as tarefas e a frente não mudam; o cargo fica em `equipe`
-no cadastro, cada troca em `historico_equipe`, e dono de frente é recusado.
+no cadastro, cada troca em `historico_equipe`; dono de frente e Orquestrador são recusados.
 
 O arquivo opcional `papeis.md`, ao lado do config do YABook, acrescenta linhas
 que começam com `-` sob um título `## Coordenador`, `## +Frente`,

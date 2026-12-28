@@ -633,12 +633,15 @@ def agent_command(args, store, cfg, tasks):
         from tasks_runtime import team
         if not args.numero:
             raise ValueError("Informe o $n e o cargo: agente cargo '$n' desenhista")
-        cargo, _ = team.role(args.destino or "")
+        cargo, front = team.role(args.destino or "")
         if cargo not in team.ROLES:
             raise ValueError(team.unknown(args.destino) if cargo is None else
                              "coordenador do +X é do próprio chat: \"YABook assume coordenador do +X\" ou frente definir +X --agente")
         with store.lock():
-            data = team.give(store, agents.get(store, args.numero), cargo, "coordenador")
+            data, changed = team.give(store, agents.get(store, args.numero), cargo, "coordenador", front_name=front)
+        if not changed:  # o mesmo cargo na mesma frente: nada gravado, e a ficha não é mandada de novo
+            return dict(agente=agents.reference(data), equipe=data["equipe"], ficha_pendente=bool(data.get(team.PENDING)),
+                        aviso="O agente já tem este cargo nesta frente; nada mudou.")
         tasks._event("agente_cargo", alvo=data["numero"])
         return dict(agente=agents.reference(data), equipe=data["equipe"], ficha_pendente=True)
     origin = agents.caller(store)

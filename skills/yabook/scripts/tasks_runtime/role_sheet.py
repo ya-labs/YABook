@@ -106,9 +106,8 @@ def chat_role(store, data, title):
     team = (data or {}).get("equipe") or {}
     if team.get("cargo") not in ("desenhista", "desenvolvedor") or (face and face["papel"] in ("coordenador", "orquestrador")):
         return face
-    name = (face or {}).get("nome")
-    if not name and team.get("frente"):
-        name = next((item["nome"] for item in fronts.listing(store) if item["id"] == team["frente"]), None)
+    name = next((item["nome"] for item in fronts.listing(store) if item["id"] == team.get("frente")), None) \
+        or (face or {}).get("nome")  # a frente do cargo vale mais que a do card do momento
     return dict(face or dict(cor=None, numero=data["numero"]), nome=name, papel=team["cargo"])
 
 

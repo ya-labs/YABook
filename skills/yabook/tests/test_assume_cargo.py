@@ -70,7 +70,11 @@ class CommandTest(Base):
         self.assertEqual(team.role("Desenhista de Telas"), ("desenhista", None))
         self.assertEqual(team.role("desenvolvedor"), ("desenvolvedor", None))
         self.assertEqual(team.role("coordenador do +Vendas"), ("coordenador", "+Vendas"))
+        self.assertEqual(team.role("coordenador do +Vendas, depois revise"), ("coordenador", "+Vendas"))
+        self.assertEqual(team.role("Desenvolvedor do +Vendas."), ("desenvolvedor", "+Vendas"))
+        self.assertEqual(team.role("desenhista de telas da +Vendas"), ("desenhista", "+Vendas"))
         self.assertEqual(team.role("gerente"), (None, None))
+        self.assertEqual(team.role("coordenador"), (None, None))
 
 
 class AssumeTest(Base):
@@ -94,11 +98,44 @@ class AssumeTest(Base):
                       self.hook_text("SessionStart", "c-dev", source="compact"))
 
     def test_unknown_role_lists_the_ones_that_exist(self):
-        self.assertIn("Cargos: desenhista de telas, desenvolvedor, coordenador do +X.", self.say("c-dev", "YABook assume gerente"))
+        self.assertIn("Cargos: desenhista de telas, desenvolvedor, coordenador do +X (", self.say("c-dev", "YABook assume gerente"))
         self.assertNotIn("equipe", self.saved(self.worker))
+
+    def test_same_role_twice_writes_nothing(self):
+        self.say("c-dev", "YABook assume desenhista de telas")
+        before = self.saved(self.worker)
+        again = self.say("c-dev", "YABook assume desenhista")
+        self.assertIn("já tem o cargo de desenhista de telas; nada mudou", again)
+        self.assertIn("Papel deste chat: Desenhista de telas", again)
+        after = self.saved(self.worker)
+        self.assertEqual((after["historico_equipe"], after["equipe"]), (before["historico_equipe"], before["equipe"]))
+
+    def test_front_said_wins_and_must_exist(self):
+        fronts.define(self.store, "+Compras")
+        text = self.say("c-dev", "YABook assume desenvolvedor do +Compras, por favor")
+        self.assertIn("Papel deste chat: Desenvolvedor da frente +Compras.", text)
+        self.assertEqual(self.saved(self.worker)["equipe"]["frente"], "compras")
+        self.assertIn("A frente +Nada não existe", self.say("c-dev", "YABook assume desenhista de telas do +Nada"))
+
+    def test_team_front_wins_over_the_card_of_the_moment(self):
+        fronts.define(self.store, "+Compras")
+        self.say("c-dev", "YABook assume desenvolvedor do +Compras")  # o card dele continua sendo da +Vendas
+        self.say("c-dev", "YABook assume desenhista")
+        self.assertEqual(self.saved(self.worker)["equipe"], dict(self.saved(self.worker)["equipe"], frente="compras", cargo="desenhista"))
+        self.assertIn("Desenhista de telas da frente +Compras.", self.hook_text("SessionStart", "c-dev", source="compact"))
+
+    def test_orchestrator_is_refused(self):
+        self.say("c-orq", "oi")
+        text = team.assume(self.store, "casa", hook.state_path(dict(session_id="c-orq")).stem, "claude", "c-orq",
+                           "desenhista", agents.ORCHESTRATOR_MARK + " Orquestrador")
+        self.assertIn("é o Orquestrador", text)
 
     def test_owner_is_refused_and_coordinator_of_an_existing_front(self):
         self.assertIn("é dono da frente +Vendas", self.say("c-dono", "YABook assume desenhista"))
+        taken = self.say("c-dev", "YABook assume coordenador do +Vendas")
+        self.assertIn("A frente +Vendas já tem coordenador, %s. Para trocar, quem decide roda: task frente definir +Vendas --agente"
+                      % agents.reference(self.owner), taken)
+        self.assertEqual(fronts.find(self.store, "+Vendas")["agente"], agents.reference(self.owner))
         missing = self.say("c-dev", "YABook assume coordenador do +Compras")
         self.assertIn("A frente +Compras não existe. Para criar: task frente definir +Compras --agente", missing)
         other = agents.create(self.store, "claude", "casa", "c-novo", None)
@@ -137,6 +174,17 @@ class CoordinatorCommandTest(Base):
         self.assertNotIn(team.PENDING, self.saved(self.worker))
         self.assertNotIn("Desenhista", self.say("c-dev", "e agora?"))
         self.assertIn("Desenhista de telas", self.hook_text("SessionStart", "c-dev", source="compact"))
+        code, again = self.run_cli("agente", "cargo", agents.reference(self.worker), "desenhista")
+        self.assertEqual((code, again["ficha_pendente"]), (0, False))
+        self.assertIn("nada mudou", again["aviso"])
+        self.assertEqual(len(self.saved(self.worker)["historico_equipe"]), 1)
+
+    def test_refuses_the_orchestrator_by_the_chat_name(self):
+        boss = agents.create(self.store, "claude", "casa", "c-bussola", None)
+        with patch.object(team, "chat_title", return_value=agents.ORCHESTRATOR_MARK + " >%d · Orquestrador" % boss["numero"]):
+            code, result = self.run_cli("agente", "cargo", agents.reference(boss), "desenvolvedor")
+        self.assertEqual(code, 1)
+        self.assertIn("é o Orquestrador", result["error"])
 
     def test_refuses_owner_and_unknown_role(self):
         code, result = self.run_cli("agente", "cargo", agents.reference(self.owner), "desenhista")
