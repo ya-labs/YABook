@@ -922,8 +922,9 @@ GitHub com migração, use `init-plan/init-apply`.
 | Outra gravação em andamento | A segunda espera a vez; se a resposta mandar, repetir o comando |
 | `.git/index.lock` sobrou de um comando interrompido | Sem nenhum Git aberto na base, apagar só esse arquivo e executar `publish` |
 | Junção com o remoto parou no meio | Executar `recover`; o que mudou depois da parada é copiado antes de desfazer, e a resposta diz onde. Rebase aberto pela própria pessoa só é explicado |
-| Envio recusado (`refused`) | Trocar o remoto por um repositório privado vazio e executar `publish` |
-| "Não consegui conferir agora se … continua privado" | A memória ficou salva; confira a internet e o login do `gh` e execute `publish` |
+| Envio recusado porque o repositório é público | Torná-lo privado no GitHub; o próximo envio automático leva o que esperava, ou execute `publish` |
+| Envio recusado por outro motivo (`refused`) | Trocar o remoto por um repositório privado vazio e executar `publish` |
+| "Não consegui conferir agora se … é privado" | A memória ficou salva; confira se o `gh` está instalado, com internet e na conta certa, e execute `publish` |
 | Commit pronto, push falhou | Executar `publish` autorizado após corrigir acesso |
 | Worktree/index sujo | Identificar e separar a alteração independente antes de escrever |
 | Históricos divergentes | Revisar Git; não forçar sync nem descartar trabalho |

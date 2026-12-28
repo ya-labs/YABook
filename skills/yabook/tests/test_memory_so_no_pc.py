@@ -362,7 +362,7 @@ class LocalOnlyTest(unittest.TestCase):
         self.gh("sem resposta")
         answer = self.cli("publish", code=1)
         self.assertEqual(answer["status"], "pending_push")
-        self.assertIn("continua privado", answer["motivo"])
+        self.assertIn("a última resposta foi que ele era privado", answer["motivo"])
         self.assertEqual(self.git("rev-parse", "main", root=remote), before)
 
     def test_unknown_destination_that_becomes_public_is_refused(self):
@@ -373,6 +373,44 @@ class LocalOnlyTest(unittest.TestCase):
         self.gh('{"private": false}')
         self.assertEqual(self.cli("publish", code=1)["status"], "refused")
         self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+
+    def test_public_answer_still_counts_when_the_next_check_fails(self):
+        remote = self.github()
+        self.gh('{"private": false}')
+        self.assertEqual(self.cli("publish", code=1)["status"], "refused")  # destino novo
+        self.gh("sem resposta")
+        answer = self.cli("publish", code=1)
+        self.assertEqual(answer["status"], "pending_push")
+        self.assertIn("era público", answer["motivo"])
+        self.assertEqual(self.git("branch", "--list", root=remote), "")
+
+    def test_public_answer_counts_for_a_destination_already_in_use(self):
+        remote = self.github()
+        self.cli("publish")  # sem `gh`: enviado sem conferência
+        before = self.git("rev-parse", "main", root=remote)
+        self.learn("alfa", SEM_ENVIO="1")
+        self.gh('{"private": false}')
+        self.assertEqual(self.cli("publish", code=1)["status"], "refused")
+        self.gh("sem resposta")
+        self.assertEqual(self.cli("publish", code=1)["status"], "pending_push")
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+
+    def test_same_repository_written_another_way_keeps_the_answer(self):
+        remote, before = self.sent_while_private()
+        self.gh("sem resposta")
+        self.git("config", "--global", "--add", "url.%s.insteadOf" % remote.as_posix(), "https://github.com/Demo/memoria")
+        self.git("remote", "set-url", "origin", "https://github.com/Demo/memoria")
+        self.assertEqual(self.cli("publish", code=1)["status"], "pending_push")
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+
+    def test_background_send_returns_when_the_repository_is_private_again(self):
+        remote, before = self.sent_while_private()
+        self.gh('{"private": false}')
+        self.schedule()
+        self.assertEqual(self.git("rev-parse", "main", root=remote), before)
+        self.gh('{"private": true}')
+        self.schedule()
+        self.assertEqual(self.git("rev-parse", "main", root=remote), self.git("rev-parse", "HEAD"))
 
     def test_unknown_privacy_is_said(self):
         remote = self.github()
