@@ -161,7 +161,7 @@ estado = instalados()
 print("instalados:", {k: v.get("version") for k, v in estado.items()})
 confere("os dois instalados e ligados", len(estado) == 2 and all(p.get("enabled", True) for p in estado.values()), estado)
 memoria = Path(estado["yabook@ya-labs"]["installPath"]) / "skills/yabook/scripts/yabook_memory.py"
-r = roda(sys.executable, memoria, "--root", CASA / ".local/share/yabook/memoria", "bootstrap", "--configurar", "--projeto", PROJETO)
+r = roda(sys.executable, memoria, "--root", CASA / ".local/share/yabook/memoria", "bootstrap", "--configurar", "--projeto", "Ensaio/Projeto")
 confere("memória do YABook criada", r.returncode == 0, r.stderr or r.stdout)
 print("início da memória:", r.stdout.strip()[:500])
 r = roda(sys.executable, memoria, "lembrar", "--titulo", "Porta de ensaio do servidor", "--texto", "O servidor de ensaio usa a porta 4321.",
