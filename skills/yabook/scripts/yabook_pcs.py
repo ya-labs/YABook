@@ -35,7 +35,6 @@ from tasks_runtime.pc_situation import NAMES, SEM_TERMOS, describe, lines as sit
 from tasks_runtime.precommit_hook import load_terms  # noqa: E402
 from tasks_runtime.store import TaskStore, atomic_write, data_lock  # noqa: E402
 
-CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
 OPERATIONS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
 # Ninguém responde a uma pergunta de senha aqui, e olhar não pode regravar o índice do Git.
 QUIET_GIT = dict(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", GCM_INTERACTIVE="never", SSH_ASKPASS_REQUIRE="never",
@@ -448,7 +447,7 @@ def turn_off(config):
 def main(argv=None):
     utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--config", default=CONFIG)
+    parser.add_argument("--config", default=task_init.default_config())
     sub = parser.add_subparsers(dest="acao", required=True)
     sub.add_parser("rodar", help="Faz uma rodada").add_argument("--olhar", action="store_true", help="Só diz o que faria")
     sub.add_parser("situacao", help="Mostra se cada PC está em dia, e desde quando")

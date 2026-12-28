@@ -13,8 +13,6 @@ from tasks_runtime.description import SESSION_RULE, TITLE_RULE, description_help
 from tasks_runtime.indicators import CATALOG, NONE as NO_INDICATOR
 from tasks_runtime.store import TIPOS_TRABALHO, TaskStore, atomic_write, now
 
-CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
-
 
 def work_type(value):
     from tasks_runtime.commands import _plain
@@ -95,7 +93,7 @@ def register_issue_with_size_retry(args, store, cfg, issueflow, ref):
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=CONFIG)
+    parser.add_argument("--config", default=task_init.default_config())
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser("init-plan", help="Prévia do task init, sem alterar nada")
     plan.add_argument("--repository", help="proprietário/nome; padrão YABook-task-<login>")
