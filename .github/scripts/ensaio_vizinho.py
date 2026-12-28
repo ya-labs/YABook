@@ -221,7 +221,8 @@ confere("memória do YABook continua guardada", any((CASA / ".config/yabook").rg
 # Só na máquina descartável do GitHub: roda ao pé da letra os comandos da folha, com a casa inventada.
 if sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true":
     print("== apagar tudo do YABook")
-    pastas = "~/.local/share/yabook ~/.config/yabook /tmp/yabook-queue-$(id -u)"
+    pastas = "~/.local/share/yabook ~/.config/yabook /tmp/yabook-queue-$(id -u) /tmp/yabook-objetos-*"
+    Path("/tmp/yabook-objetos-ensaio").mkdir()
     r = roda("bash", "-c", "ls -d " + pastas)
     print("havia:", r.stdout.split())
     confere("a prévia mostra as pastas", str(CASA / ".config/yabook") in r.stdout and str(CASA / ".local/share/yabook") in r.stdout, r.stdout)
