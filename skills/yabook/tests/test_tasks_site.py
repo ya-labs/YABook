@@ -913,6 +913,19 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         for gone in ("card-sinais", "card-documentos", "card-rodada", "card-espera", "card-idade", "card-pai "):
             self.assertNotIn(gone, found)
 
+    def test_board_card_keeps_the_progress_only_on_epics_with_stories(self):
+        tasks = [self.task("e", nivel="epico"), self.task("vazio", nivel="epico"), self.task("h", nivel="historia", pai="e"),
+                 dict(self.task("t", nivel="tarefa", pai="h"), papel="concluido")]
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            icon = () => null; stateIcon = () => null; completedTitleIcon = () => null; boardCodeAction = (task, cls) => h("button", { class: cls });
+            const bars = (node) => [node].flat(9).flatMap((n) => !n || typeof n !== "object" ? [] : n.attrs?.class === "progresso" ? [n.attrs.title] : bars(n.children));
+            app.view = "quadro";
+            app.estado = { hoje: "2026-12-28", colunas: [], tarefas: tasks, epicos: [{ id: "e", historias: 3, concluidas: 1 }, { id: "vazio", historias: 0, concluidas: 0 }] };
+            tasks.map((task) => bars(card(task, { enxuto: true })))
+        """, tasks)
+        self.assertEqual(found, [["1 de 3 histórias concluídas"], [], [], []])
+
     def test_agents_screen_says_how_old_the_usage_and_the_failed_read_are(self):
         found = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, children: children.flat(Infinity).filter(Boolean) });
