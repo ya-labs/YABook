@@ -91,6 +91,62 @@ class AccountsCase(unittest.TestCase):
         return next(item for item in accounts.overview(self.store, "casa", now)["contas"] if item["conta"] == key)
 
 
+class RefusedCopyTest(AccountsCase):
+    """A conversa retomada vira outro arquivo, lido desde o início, com a recusa antiga dentro (#1038)."""
+
+    def setUp(self):
+        super().setUp()
+        self.track()
+        self.reading("claude", 20)
+        self.reading("claude-empresa", 50)
+        self.refusals = [json.dumps(dict(type="assistant", timestamp=iso(self.now - 60 + n), message=dict(id="r%d" % n),
+                                         quotaLimits=dict(status="rejected", rateLimitType="five_hour",
+                                                          resetsAt=self.now + 2 * HOUR))) + "\n" for n in range(2)]
+        self.copy = self.chat.with_name("retomada.jsonl")
+
+    def recorded(self):
+        book = accounts.Book(self.store, "casa")
+        return sorted(account for account, rows in book.readings.items() for _, item in rows if item.get("fonte") == "limite")
+
+    def test_conversation_copied_after_switching_accounts_does_not_record_the_refusal_again(self):
+        self.write(*self.refusals)
+        self.finish()
+        self.connect(PERSONAL)
+        self.write(*self.refusals, path=self.copy)
+        self.finish(self.copy)
+        self.assertEqual(self.recorded(), ["claude-empresa"])
+        self.assertIsNone(self.account("claude")["curta"])
+        self.assertEqual(len(self.shown), 1)
+
+    def test_copy_read_on_a_pc_that_only_has_the_record_is_recognized(self):
+        self.write(*self.refusals)
+        self.finish()
+        state = accounts._state(self.store)
+        state.update(vistos={}, arquivos={})  # quem instala agora tem o registro, e não a lembrança da recusa
+        accounts._save(self.store, state, self.now)
+        self.connect(PERSONAL)
+        self.write(*self.refusals, path=self.copy)
+        self.finish(self.copy)
+        self.assertEqual(self.recorded(), ["claude-empresa"])
+
+    def test_copies_already_recorded_stop_counting_after_a_preview(self):
+        renews = iso(self.now + 2 * HOUR)
+        for account in ("claude-empresa", "claude"):  # a primeira linha é a da conta que recebeu a recusa
+            accounts._record(self.store, "casa", dict(tipo="uso", conta=account, fonte="limite",
+                                                      curta=dict(usado=100, renova=renews)), self.now - 60)
+        folder = self.root / "plano" / "casa.jsonl"
+        before = folder.read_text(encoding="utf-8")
+        preview = accounts.void_copies(self.store, "casa", preview=True)
+        self.assertEqual([(item["conta"], item["recebida_por"]) for item in preview["copias"]], [("claude", "claude-empresa")])
+        self.assertEqual(folder.read_text(encoding="utf-8"), before)
+        self.assertEqual(self.account("claude")["curta"]["usado"], 100)
+        accounts.void_copies(self.store, "casa")
+        self.assertTrue(folder.read_text(encoding="utf-8").startswith(before))  # o histórico fica
+        self.assertIsNone(self.account("claude")["curta"])
+        self.assertEqual(self.account("claude-empresa")["curta"]["usado"], 100)
+        self.assertEqual(accounts.void_copies(self.store, "casa")["copias"], [])
+
+
 class CountingTest(AccountsCase):
     def spent(self, organization=COMPANY):
         return round(sum(accounts._state(self.store)["gasto"].get(accounts._short(organization), {}).values()), 4)

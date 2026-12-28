@@ -16,6 +16,7 @@ consulte quando a pessoa perguntar ou ao planejar.
 | registrar leitura real ou renovação | `uso leitura --conta <nome> [--usado <%>] --renova "AAAA-MM-DD HH:MM" [--usado-5h <%> --renova-5h "AAAA-MM-DD HH:MM"]` |
 | calibrar pelo histórico, uma vez | `uso calibrar` (só onde há o aplicativo desktop) |
 | medir o erro da estimativa e a idade da leitura nos avisos | `uso erro [--dias 7]` |
+| anular recusa de limite gravada também na conta que não a recebeu | `uso copias --previa` e depois `uso copias` |
 
 - **Ordem:** contas `primeiro` vão até 100%; a `reserva` (padrão: Claude pessoal)
   tem meta do dia e avisos em 75% e 90%. A troca depende só do limite.

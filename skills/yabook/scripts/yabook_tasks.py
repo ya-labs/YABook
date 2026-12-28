@@ -181,7 +181,8 @@ def build_parser():
     plan.add_argument("--desenvolver", type=float, help="Limite de desenvolvimento, em percentual usado")
     plan.add_argument("--maximo", type=float, help="Limite máximo, em percentual usado")
     usage = sub.add_parser("uso", help="Uso das contas do Claude: estimativa, leitura real, meta do dia e ordem de uso")
-    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "atualizar", "conta", "leitura", "calibrar", "erro"])
+    usage.add_argument("acao", nargs="?", default="mostrar", choices=["mostrar", "atualizar", "conta", "leitura", "calibrar", "erro", "copias"])
+    usage.add_argument("--previa", action="store_true", help="copias: mostra o que anularia, sem gravar")
     usage.add_argument("--conta", help="Nome da conta; em `conta`, nomeia a que está conectada")
     usage.add_argument("--id", dest="identidade", help="Identificador mostrado em sem_nome, para nomear outra conta")
     order = usage.add_mutually_exclusive_group()
@@ -967,6 +968,8 @@ def run(args):
             return accounts.update(store, machine)
         if args.acao == "calibrar":
             return accounts.calibrate_history(store, machine)
+        if args.acao == "copias":
+            return accounts.void_copies(store, machine, args.previa)
         return accounts.errors(store, machine, args.dias) if args.acao == "erro" else accounts.overview(store, machine)
     if args.command == "retomar":
         from tasks_runtime import rounds
@@ -1296,7 +1299,8 @@ def main(argv=None):
     links_write = links_write or (args.command == "lembrete" and args.acao != "list")
     links_write = links_write or (args.command == "rotina" and args.acao not in ("lista", "itens"))
     links_write = links_write or (args.command == "plano" and args.acao != "mostrar")
-    links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"})
+    links_write = links_write or (args.command == "uso" and args.acao in {"conta", "leitura", "calibrar"}
+                                 or args.command == "uso" and args.acao == "copias" and not args.previa)
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
     links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos"})
