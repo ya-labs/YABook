@@ -43,7 +43,8 @@ function daysUntil(iso) {
 const KEPT = /^\/api\/(ficha|semana|plano|metricas|materiais|historico|estimativa|rotinas|revisoes)(\?|$)/;
 const KEPT_AGE = 30000;  // nem toda origem avisa que mudou
 const REFRESH_GAP = 8000, BACKGROUND_GAP = 30000;  // avisos seguidos de gravação viram uma releitura
-const screens = new Map();  // caminho -> { data, text, mark, at, pending }
+const screens = new Map();  // caminho -> { data, text, mark, at, pending, started, error }
+let screenReads = new Set();  // o que a tela atual pediu
 let generation = 0;  // sobe a cada estado lido e a cada gravação desta página
 
 // Depois de gravar, a tela mostra o que ficou: nada guardado vale.
@@ -52,27 +53,53 @@ function sendWrite(path, options) {
   return fetch(path, options);
 }
 
+// Pedido igual em andamento atende os dois; o que começou antes de uma mudança não serve.
+const reading = (entry) => entry.pending && entry.started === generation;
+
 function readScreen(path, entry) {
-  if (entry.pending) return entry.pending;  // pedido igual em andamento atende os dois
-  const mark = generation;
-  entry.pending = (async () => {
+  if (reading(entry)) return entry.pending;
+  const mark = entry.started = generation;
+  const mine = (async () => {
     const response = await fetch(path, { headers: { Accept: "application/json" } });
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || response.statusText);
     // `lido_em` e afins mudam sem o conteúdo mudar: não redesenham
     const same = JSON.stringify(body, (key, value) => key === "lido_em" || key === "atualizado_em" ? undefined : value);
+    if (mark < entry.mark) return { data: entry.data, changed: false };  // chegou depois de uma mais nova
     const changed = entry.text !== undefined && entry.text !== same;
-    Object.assign(entry, { data: body, text: same, mark, at: Date.now() });
+    Object.assign(entry, { data: body, text: same, mark, at: Date.now(), error: null });
     return { data: body, changed };
-  })().finally(() => { entry.pending = null; });
-  return entry.pending;
+  })().finally(() => { if (entry.pending === mine) entry.pending = null; });
+  return (entry.pending = mine);
 }
 
-function redrawKept() {
+// O conteúdo guardado continua na tela, mas quem olha precisa saber que ele não pôde ser conferido.
+function warnStale() {
+  const failed = [...screenReads].map((path) => screens.get(path)).find((entry) => entry?.error);
+  let warning = document.getElementById("leitura-falhou");
+  if (!failed) return warning?.remove();
+  if (!warning) {
+    warning = h("p", { id: "leitura-falhou", class: "aviso erro leitura-falhou", role: "alert" });
+    document.getElementById("conteudo").before(warning);
+  }
+  const at = new Date(failed.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+  const text = `Não foi possível atualizar (${failed.error}). Você está vendo os dados lidos às ${at}.`;
+  if (warning.textContent !== text) warning.textContent = text;
+}
+
+async function redrawKept() {
+  if (app.editando) return;
   const active = document.activeElement;
-  if (app.editando || active?.closest("#conteudo") && active.matches("input, textarea, select")) return;
-  delete app.cache.materiais;
-  return render(true);
+  if (!(active?.closest("#conteudo") && active.matches("input, textarea, select"))) return render(true);
+  // Com o foco num filtro a lista não pode ser trocada: entra só o que vem depois dos filtros.
+  const bar = active.closest(".filtros"), view = currentView();
+  if (!bar) return;
+  const node = prepareTables(await VIEWS[view].render(effectiveState()), view);
+  const fresh = node.querySelector?.(".filtros");
+  if (!fresh || !bar.isConnected) return;
+  while (bar.nextSibling) bar.nextSibling.remove();
+  while (fresh.nextSibling) bar.parentNode.append(fresh.nextSibling);
+  [...bar.children].forEach((child, index) => { if (child.tagName === "SPAN" && fresh.children[index]) child.replaceWith(fresh.children[index].cloneNode(true)); });
 }
 
 async function api(path) {
@@ -82,10 +109,19 @@ async function api(path) {
       if (screens.size >= 40) screens.delete(screens.keys().next().value);
       screens.set(path, entry = {});
     }
+    screenReads.add(path);
     if (entry.data === undefined) return (await readScreen(path, entry)).data;
-    if (!entry.pending && (entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) {
+    if (!reading(entry) && (entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) {
       const view = currentView();
-      readScreen(path, entry).then((read) => { if (read.changed && currentView() === view) redrawKept(); }, () => {});
+      readScreen(path, entry).then((read) => {
+        warnStale();
+        if (!read.changed) return;
+        delete app.cache.materiais;  // mesmo com a tela já trocada, a lista guardada ficou velha
+        if (currentView() === view) return redrawKept();
+      }, (error) => {
+        entry.error = error instanceof TypeError ? "o servidor não respondeu" : error.message;
+        warnStale();
+      });
     }
     return entry.data;
   }
@@ -6835,6 +6871,8 @@ async function render(updating) {
   const opened = new Set(changedView ? [] : [...main.querySelectorAll("details[open]")].map(detailKey));
   const quiet = !changedView && app.viewPronta === name;  // o que já está desenhado não volta para "Carregando"
   app.view = name;
+  screenReads = new Set();
+  warnStale();
   document.documentElement.dataset.visao = name;
   if (changedView) renderNavigation();
   if (changedView && app.docs) Object.assign(app.docs, { rota: null, endereco: null, aberta: null });  // vir de outra tela é entrada nova
@@ -6929,6 +6967,7 @@ async function render(updating) {
     if (request === app.renderRequest) main.setAttribute("aria-busy", "false");
   }
   if (request !== app.renderRequest) return;
+  warnStale();
   restoreControl(savedFocus);
   document.getElementById("contagem").textContent = app.contagem === null || app.contagem === undefined ? "" : String(app.contagem);
 }
@@ -7043,11 +7082,11 @@ async function readState() {
   }
 }
 
-// Atividade, fila e lembretes não são a tela pedida: um por vez, e não a cada gravação.
+// Lembrete avisa a pessoa: é lido sempre. Atividade e fila não são a tela pedida: um por vez, e não a cada gravação.
 async function backgroundReads() {
+  await loadReminders();
   if (Date.now() - (app.backgroundAt || 0) < BACKGROUND_GAP) return;
   app.backgroundAt = Date.now();
-  await loadReminders();
   await loadActivity();
   await loadQueue();
 }
@@ -7055,12 +7094,16 @@ async function backgroundReads() {
 // Aba escondida só anota que mudou e relê quando voltar.
 function changedOutside() {
   if (app.editando) { app.pendente = true; renderToolbar(); return; }
-  if (document.hidden) { app.atrasado = true; return; }
+  if (document.hidden) {
+    app.atrasado = true;
+    loadReminders();  // o aviso não espera a aba voltar
+    return;
+  }
   if (app.refreshTimer) return;
   const wait = Math.max(300, (app.refreshedAt || 0) + REFRESH_GAP - Date.now());
   app.refreshTimer = setTimeout(() => {
     app.refreshTimer = null;
-    if (document.hidden) { app.atrasado = true; return; }
+    if (app.editando || document.hidden) return changedOutside();
     app.refreshedAt = Date.now();
     refresh();
   }, wait);
@@ -7069,6 +7112,7 @@ function changedOutside() {
 function backToTab() {
   if (document.hidden || !app.atrasado) return;
   app.atrasado = false;
+  app.backgroundAt = 0;
   changedOutside();
 }
 
@@ -7100,9 +7144,25 @@ function listen() {
     text.textContent = linhas.join("\n");
     text.classList.toggle("alerta", alerta);
   });
-  source.addEventListener("conversas", () => { if (document.hidden) return; loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
+  // Aviso que chega com a aba escondida é atendido na volta.
+  const chatsChanged = () => {
+    if (document.hidden) { app.conversasPerdidas = true; return; }
+    loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue();
+  };
+  const queueChanged = () => {
+    if (document.hidden) { app.filaPerdida = true; return; }
+    if (currentView() !== "agentes") loadQueue();
+  };
+  source.addEventListener("conversas", chatsChanged);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    const chats = app.conversasPerdidas, queue = app.filaPerdida;
+    app.conversasPerdidas = app.filaPerdida = false;
+    if (chats) chatsChanged();
+    if (queue && !(chats && currentView() === "fila")) queueChanged();
+  });
   source.addEventListener("decisoes", refreshDecisions);
-  source.addEventListener("fila", () => { if (currentView() !== "agentes" && !document.hidden) loadQueue(); });
+  source.addEventListener("fila", queueChanged);
   source.addEventListener("testes", () => { if (currentView() === "testes") render(); });
   source.addEventListener("mudou", changedOutside);
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
