@@ -59,6 +59,18 @@ def _card(action):
     return card
 
 
+def _check_capture(batch):
+    """O que `task capture` leria como objeto ou texto e, sendo outra coisa, quebraria sem dizer o motivo."""
+    for key, field in (("itens", "titulo"), ("perguntas", "texto"), ("horas", "tarefa")):
+        entries = batch.get(key)
+        if entries is None:
+            continue
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            raise ValueError("`lote.%s` é uma lista de objetos" % key)
+        if not all(isinstance(entry.get(field), (str, type(None))) for entry in entries):
+            raise ValueError("em `lote.%s`, `%s` é um texto" % (key, field))
+
+
 def arguments(action, done_column, folder):
     """Os argumentos do comando avulso que faz esta ação; opção sempre com `=`, para o valor nunca virar outra opção."""
     if not isinstance(action, dict) or action.get("acao") not in FIELDS:
@@ -97,6 +109,7 @@ def arguments(action, done_column, folder):
         return ["lembrete", "add", option("--texto", "texto"), option("--destino", "destino"), *optional]
     if not isinstance(action.get("lote"), dict):
         raise ValueError("`lote` é o objeto de task capture")
+    _check_capture(action["lote"])
     text = json.dumps(action["lote"], ensure_ascii=False)
     path = Path(folder) / ("captura-%s.json" % hashlib.sha256(text.encode("utf-8")).hexdigest()[:12])
     path.write_text(text, encoding="utf-8")
@@ -134,17 +147,37 @@ def shadow(root, folder):
                 shutil.copyfile(source, target)
 
 
+def sandbox(config_path, folder):
+    """A configuração da conferência: tudo o que as ações gravam fica dentro de `folder`.
+
+    Do `tasks` verdadeiro valem as regras; a base confidencial vira uma vazia, e a memória, o plano e o repositório
+    saem. A base confidencial não é copiada: nenhuma recusa depende do que está nela.
+    """
+    config = task_init.read_config(config_path)
+    for key in ("memory_root", "plano", "repository"):
+        config.pop(key, None)
+    tasks = dict(config["tasks"], root=str(folder / "base"))
+    tasks.pop("repository", None)
+    if tasks.get("confidential"):
+        tasks["confidential"] = str(folder / "confidencial")
+    config["tasks"] = tasks
+    task_init.write_config(folder / "config.json", config)
+    return folder / "config.json"
+
+
 def _attempt(execute, argv, config):
-    """Roda o comando avulso; devolve o motivo da recusa, ou vazio."""
+    """Roda o comando avulso. Devolve o motivo da recusa, ou vazio, e se a ação pode ter gravado antes de falhar."""
     errors = io.StringIO()
     try:
         with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
             execute(["--config", str(config), *argv])
     except SystemExit:
-        return (errors.getvalue().strip().splitlines() or ["argumento inválido"])[-1]
-    except (ValueError, KeyError, OSError) as error:
-        return str(error).strip("'\"") or type(error).__name__
-    return ""
+        return (errors.getvalue().strip().splitlines() or ["argumento inválido"])[-1], False
+    except (ValueError, KeyError) as error:  # as recusas do Tasks, antes de gravar
+        return str(error).strip("'\"") or type(error).__name__, False
+    except Exception as error:  # disco, arquivo preso: pode ter vindo depois de o card ser salvo
+        return "%s: %s" % (type(error).__name__, error), True
+    return "", False
 
 
 def _journal(path):
@@ -170,7 +203,7 @@ def apply(actions, *, store, config_path, execute):
 
     def refused(number, action, reason):
         return dict(ok=False, gravadas=0, linhas=["Nada gravado.", _line(
-            number, "recusada", "%s: %s" % (describe(action) if isinstance(action, dict) else "", reason))])
+            number, "recusada", "%s [%s]" % (reason, describe(action) if isinstance(action, dict) else ""))])
 
     with tempfile.TemporaryDirectory(prefix="yabook-lote-") as temporary:
         folder, commands = Path(temporary), []
@@ -182,14 +215,13 @@ def apply(actions, *, store, config_path, execute):
         pending = [index for index in range(len(actions)) if str(index) not in state]
         if pending:
             shadow(store.root, folder / "base")
-            config = task_init.read_config(config_path)
-            config["tasks"] = dict(config["tasks"], root=str(folder / "base"))
-            task_init.write_config(folder / "config.json", config)
+            config = sandbox(config_path, folder)
             before = os.environ.get("YABOOK_CONFIG")
-            os.environ["YABOOK_CONFIG"] = str(folder / "config.json")  # nada da conferência pode cair na base real
+            os.environ["YABOOK_CONFIG"] = str(config)  # nada da conferência pode cair na base real
             try:
                 for index in pending:
-                    if reason := _attempt(execute, commands[index], folder / "config.json"):
+                    reason, _ = _attempt(execute, commands[index], config)
+                    if reason:
                         return refused(index + 1, actions[index], reason)
             finally:
                 if before is None:
@@ -213,10 +245,13 @@ def apply(actions, *, store, config_path, execute):
                 continue
             state[str(index)] = "tentando"
             remember()
-            if reason := _attempt(execute, commands[index], config_path):
-                del state[str(index)]
-                remember()
-                lines.append(_line(number, "falhou", "%s: %s" % (label, reason)))
+            reason, doubt = _attempt(execute, commands[index], config_path)
+            if reason:
+                if not doubt:  # a que pode ter gravado continua como tentada, para a repetição não duplicar
+                    del state[str(index)]
+                    remember()
+                lines.append(_line(number, "incerta (confira no card)" if doubt else "falhou",
+                                   "%s [%s]" % (reason, label)))
                 lines.append("Entraram as anteriores; repita o mesmo lote para aplicar o resto sem duplicar.")
                 return dict(ok=False, gravadas=written, linhas=lines)
             state[str(index)] = "feito"
