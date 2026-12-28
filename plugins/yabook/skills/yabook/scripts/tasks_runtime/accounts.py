@@ -257,8 +257,10 @@ class Book:
                     rows.append((_epoch(item["ts"]), item))
                 except (ValueError, KeyError, TypeError):
                     continue  # linha parcial de outra máquina
+        void = {(item.get("conta"), item.get("de")) for _, item in rows if item.get("tipo") == "anula"}
         for moment, item in sorted((row for row in rows if row[0]), key=lambda row: row[0]):
-            self._apply(moment, item)
+            if item.get("tipo") != "uso" or (item.get("conta"), item["ts"]) not in void:
+                self._apply(moment, item)
         own = {key: {int(slot) * SLOT: value for slot, value in slots.items()}
                for key, slots in (_state(store) if state is None else state)["gasto"].items()}
         self.spent, self.calibration = [(SLOT, own)], {}
@@ -582,6 +584,12 @@ def after_reply(cfg, transcript, limited=False, wait=None):
         book = Book(store, machine, state)
         account = book.account_of(identity)
         refused = {(kind, renews): moment for moment, kind, renews in limits}  # cada tentativa repete a recusa
+        # A conversa retomada vira outro arquivo, com a recusa antiga dentro: o instante diz que ela já foi lida, por esta
+        # máquina ou pelo registro, e ela não passa para a conta conectada agora (#1038).
+        read = {round(at, 3) for rows in book.readings.values() for at, item in rows if item.get("fonte") == "limite"}
+        read |= {round(at, 3) for at, _, _ in limits if "recusa:%.3f" % at in state["vistos"]}
+        state["vistos"].update(("recusa:%.3f" % at, int(at)) for at, _, _ in limits)
+        refused = {key: moment for key, moment in refused.items() if round(moment, 3) not in read}
         for (kind, renews), moment in refused.items() if account else ():
             full = dict(usado=100, renova=_iso(renews))
             entry = dict(tipo="uso", conta=account, fonte="limite")
@@ -895,6 +903,37 @@ def calibrate_history(store, machine, projects=None, days=15):
     return dict(contas=[dict(conta=name, pontos=sum(calibration.get(key, {}).get("pontos", 0) for key in book.ids(account)),
                              dolar_por_ponto=round(book.rate(account), 2) if book.rate(account) else None)
                         for account, name in book.accounts.items()])
+
+
+def void_copies(store, machine, preview=False):
+    """Anula a recusa gravada em mais de uma conta: vale a primeira, de quem a recebeu (#1038).
+
+    Nada é apagado: cada cópia ganha um registro `anula`, que as contas passam a respeitar."""
+    with store.lock():
+        files, void = [], set()
+        for path in sorted((store.root / DIRECTORY).glob("*.jsonl")):
+            rows = []
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    item = json.loads(line)
+                    rows.append((round(_epoch(item["ts"]), 3), item))
+                except (ValueError, KeyError, TypeError):
+                    continue
+            files.append(rows)
+            void |= {(item.get("conta"), item.get("de")) for _, item in rows if item.get("tipo") == "anula"}
+        copies = []
+        for rows in files:  # a ordem do arquivo é a da gravação
+            first = {}
+            for moment, item in rows:
+                if item.get("tipo") == "uso" and item.get("fonte") == "limite":
+                    original = first.setdefault(moment, item.get("conta"))
+                    if item.get("conta") != original and (item.get("conta"), item["ts"]) not in void:
+                        copies.append(dict(conta=item.get("conta"), quando=item["ts"], recebida_por=original))
+        if preview:
+            return dict(copias=copies, previa=True)
+        for item in copies:
+            _record(store, machine, dict(tipo="anula", conta=item["conta"], de=item["quando"]))
+    return dict(copias=copies)
 
 
 def errors(store, machine, days=7, now=None):
