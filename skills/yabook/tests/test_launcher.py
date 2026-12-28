@@ -1,0 +1,157 @@
+"""Janela do YABook (#1115): situação das partes, sincronizar a pedido e mudanças da versão nova, sem rede."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import yabook_launcher as launcher
+
+RELEASES = [
+    dict(tag_name="v0.9.0", body="* Antiga by @a in https://x/1"),
+    dict(tag_name="v0.10.0", body="## What's Changed\n* Memória mais rápida by @a in https://x/2\n* Outra by @b in https://x/3\n\n**Full Changelog**: https://x"),
+    dict(tag_name="v0.9.1", body=None), dict(tag_name="vscode-v0.22.1", body="* Extensão by @a in https://x/4"),
+    dict(tag_name="v0.11.0", body="* Rascunho by @a in https://x/5", draft=True)]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name).resolve()
+        self.config = self.base / "config/config.json"
+        self.config.parent.mkdir()
+        home = patch.dict(os.environ, HOME=str(self.base), USERPROFILE=str(self.base), YABOOK_CONFIG=str(self.config))
+        home.start()
+        self.addCleanup(home.stop)
+        self.now = datetime.now().astimezone()
+
+    def write(self, **options):
+        self.config.write_text(json.dumps(options), encoding="utf-8")
+
+    def folder(self, name, remote=True):
+        path = self.base / name
+        subprocess.run(["git", "init", "-q", "--template=", str(path)], check=True)
+        if remote:
+            subprocess.run(["git", "-C", str(path), "remote", "add", "origin", "../nada.git"], check=True)
+        return str(path)
+
+    def state(self, since=None, **parts):
+        folder = self.config.parent / "pcs-iguais"
+        folder.mkdir(exist_ok=True)
+        done = {name: dict(em=self.now.isoformat(), codigos=codes, linhas=lines) for name, (codes, lines) in parts.items()}
+        (folder / "estado.json").write_text(json.dumps(dict(partes=done, desde=since or {})), encoding="utf-8")
+
+    def parts(self):
+        return {item["id"]: item for item in launcher.parts(self.config)}
+
+
+class DataTest(Base):
+    def test_without_configuration_every_part_says_so(self):
+        self.assertEqual({item["texto"] for item in self.parts().values()}, {"Não configurado neste PC"})
+
+    def test_each_situation(self):
+        self.write(memory_root=self.folder("memoria", remote=False), tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        self.assertEqual([item["estado"] for item in self.parts().values()], ["so_neste_pc", "nunca", "nunca"])
+        self.state(tasks=(["parado"], ["sem acesso à rede"]), docs=(["sem_termos"], ["baixou 2 commit(s)"]),
+                   since={"tasks:parado": (self.now - timedelta(hours=2)).isoformat()})
+        found = self.parts()
+        self.assertEqual(found["tasks"]["estado"], "aviso")
+        self.assertIn("Tasks sem enviar nem receber há 2 h", found["tasks"]["texto"])
+        self.assertIn("sem acesso à rede", found["tasks"]["texto"])
+        self.assertEqual(found["docs"]["estado"], "em_dia")
+        self.assertIn("baixou 2 commit(s)", found["docs"]["texto"])
+        self.assertIn("lista de termos", found["docs"]["nota"])
+
+    def test_part_left_out_and_missing_folder(self):
+        self.write(memory_root=str(self.base / "sumiu"), tasks=dict(root=self.folder("tasks")), pcs_iguais=dict(repositorios=["memoria"]))
+        found = self.parts()
+        self.assertEqual((found["tasks"]["estado"], found["tasks"]["texto"]), ("desligada", "Fora da sincronização neste PC"))
+        self.assertEqual(found["memoria"]["estado"], "aviso")
+
+    def test_state_from_an_older_program_counts_as_never(self):
+        self.write(tasks=dict(root=self.folder("tasks")))
+        folder = self.config.parent / "pcs-iguais"
+        folder.mkdir()
+        (folder / "estado.json").write_text(json.dumps(dict(em_dia=self.now.isoformat())), encoding="utf-8")
+        self.assertEqual(self.parts()["tasks"]["estado"], "nunca")
+
+    def test_sync_runs_the_real_round_and_records_it(self):
+        remote = self.base / "docs.git"
+        subprocess.run(["git", "init", "-q", "--template=", "--bare", "-b", "main", str(remote)], check=True)
+        docs = Path(self.folder("docs", remote=False))
+        for args in (("checkout", "-q", "-b", "main"), ("config", "user.name", "t"), ("config", "user.email", "t@example.invalid"),
+                     ("commit", "-q", "--allow-empty", "-m", "inicio"), ("remote", "add", "origin", str(remote)), ("push", "-q", "-u", "origin", "main")):
+            subprocess.run(["git", "-C", str(docs), *args], check=True, capture_output=True)
+        self.write(plano=dict(docs=str(docs)))
+        launcher.sync(self.config, ["docs"])
+        self.assertEqual(self.parts()["docs"]["estado"], "em_dia")
+
+    def test_failure_of_the_program_is_told(self):
+        self.write(pcs_iguais=dict(repositorios=["outra"]))
+        with self.assertRaisesRegex(ValueError, "pcs_iguais.repositorios aceita"):
+            launcher.sync(self.config)
+
+    def test_changes_are_only_the_newer_versions_of_the_plugin(self):
+        self.assertEqual(launcher.changes(RELEASES, "0.9.0"), [("0.10.0", ["Memória mais rápida", "Outra"]), ("0.9.1", [])])
+        self.assertEqual(launcher.changes(RELEASES, "0.10.0"), [])
+        self.assertEqual(launcher.changes(RELEASES, ""), [])
+
+    def test_time_is_short(self):
+        now = datetime(2026, 12, 28, 20, 0).astimezone()
+        self.assertEqual(launcher.when(now.replace(hour=14, minute=5).isoformat(), now), "às 14h05")
+        self.assertEqual(launcher.when((now - timedelta(days=1)).isoformat(), now), "ontem às 20h00")
+        self.assertEqual(launcher.when((now - timedelta(days=9)).isoformat(), now), "em 19/12 às 20h00")
+
+
+class WindowTest(Base):
+    """A janela de verdade, sem rede e sem aparecer; sem Tk ou sem tela, não roda."""
+    def open(self):
+        try:
+            window = launcher.Window(self.config, check=False)
+        except Exception as error:  # noqa: BLE001
+            self.skipTest("sem janela aqui: %s" % error)
+        self.addCleanup(window.close)
+        window.root.withdraw()
+        return window
+
+    def texts(self, widget):
+        found = [str(widget["text"])] if "text" in widget.keys() else []
+        return found + [text for child in widget.winfo_children() for text in self.texts(child)]
+
+    def finish(self, window):
+        limit = datetime.now() + timedelta(seconds=10)
+        while window.busy and datetime.now() < limit:
+            window.root.update()
+        self.assertFalse(window.busy)
+
+    def test_only_the_part_that_failed_offers_to_try_again(self):
+        self.write(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        self.state(tasks=(["parado"], ["sem rede"]), docs=([], []))
+        window, asked = self.open(), []
+        self.assertEqual(self.texts(window.rows).count("Tentar de novo"), 1)
+        with patch.object(launcher, "sync", side_effect=lambda config, chosen: asked.append(chosen) or []):
+            button = next(child for row in window.rows.winfo_children() for child in row.winfo_children()
+                          if child.winfo_class() == "TButton")
+            button.invoke()
+            window.start()  # um segundo clique no meio não abre outra rodada
+            self.finish(window)
+        self.assertEqual(asked, [["tasks"]])
+
+    def test_failure_and_round_in_progress_are_shown(self):
+        window = self.open()
+        for answer, text in ((ValueError("quebrou"), "quebrou"), ([[launcher.BUSY]], "Já há uma sincronização")):
+            with patch.object(launcher, "sync", side_effect=answer):
+                window.start()
+                self.finish(window)
+            self.assertIn(text, window.status["text"])
+
+
+if __name__ == "__main__":
+    unittest.main()

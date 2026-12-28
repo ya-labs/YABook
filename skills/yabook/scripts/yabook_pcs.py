@@ -329,11 +329,24 @@ def _each(cfg, action, say):
     return results
 
 
-def round_once(config, only_look=False, now=None):
-    """Uma rodada; devolve as linhas do que foi feito, ou do que seria, e dos avisos."""
+def _record(state, results, lines, now):
+    """O que aconteceu com cada repositório na última rodada, para a janela do YABook. Fica só neste PC."""
+    state["partes"] = {**(state.get("partes") or {}), **{name: dict(
+        em=now.isoformat(timespec="seconds"), codigos=sorted(found),
+        linhas=[line.partition(": ")[2] for line in lines if line.startswith(NAMES[name] + ": ")])
+        for name, found in results.items()}}
+
+
+def round_once(config, only_look=False, now=None, asked=None):
+    """Uma rodada; devolve as linhas do que foi feito, ou do que seria, e dos avisos.
+
+    `asked` é o pedido da pessoa agora, com os repositórios escolhidos: vale mesmo com a rodada agendada desligada ou só olhando."""
     os.environ.update(QUIET_GIT)
     cfg, now, lines = task_init.read_config(config), now or datetime.now().astimezone(), []
     mine = cfg.get("pcs_iguais") or {}
+    if asked is not None:
+        chosen = [name for name in folders(cfg) if not asked or name in asked]
+        cfg["pcs_iguais"] = mine = dict(mine, ligado=True, olhar=False, repositorios=chosen)
     if only_look or mine.get("olhar"):
         results = _each(cfg, lambda name, root, found: look(cfg, name, root, found, lines.append), lines.append)
         return lines + [describe(dict(repositorio=name, codigo=problem, desde=now.isoformat(), quantidade=number), now)
@@ -354,7 +367,13 @@ def round_once(config, only_look=False, now=None):
         except (FileNotFoundError, json.JSONDecodeError):
             state = {}
         results = _each(cfg, lambda name, root, found: STEPS[name](cfg, root, found, lines.append), lines.append)
+        _record(state, results, lines, now)
+        kept = {key: since for key, since in (state.get("desde") or {}).items() if key.partition(":")[0] not in results}
         notices = _notices(state, results, now)
+        if asked:  # rodada de uma parte só: não apaga os avisos das outras nem diz que o PC inteiro está em dia
+            state["desde"].update(kept)
+            atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+            return lines + [describe(item, now) for item in notices]
         if not any(set(found) - {"sem_termos"} for found in results.values()):
             state["em_dia"] = now.isoformat(timespec="seconds")
         elif state.get("em_dia") and moment(state["em_dia"]) > now:
@@ -449,7 +468,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=task_init.default_config())
     sub = parser.add_subparsers(dest="acao", required=True)
-    sub.add_parser("rodar", help="Faz uma rodada").add_argument("--olhar", action="store_true", help="Só diz o que faria")
+    run = sub.add_parser("rodar", help="Faz uma rodada")
+    run.add_argument("--olhar", action="store_true", help="Só diz o que faria")
+    run.add_argument("--agora", nargs="*", choices=list(NAMES), metavar="PARTE",
+                     help="A pedido da pessoa, mesmo com a rodada agendada desligada; sem parte, todas")
     sub.add_parser("situacao", help="Mostra se cada PC está em dia, e desde quando")
     start = sub.add_parser("ligar", help="Agenda a rodada a cada 5 minutos neste PC")
     start.add_argument("--olhar", action="store_true", help="A rodada agendada só registra o que faria")
@@ -460,7 +482,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.acao == "rodar":
-            lines = round_once(args.config, args.olhar)
+            lines = round_once(args.config, args.olhar, asked=args.agora)
         elif args.acao == "situacao":
             cfg = task_init.read_config(args.config)
             if not (cfg.get("tasks") or {}).get("root"):

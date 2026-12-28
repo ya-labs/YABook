@@ -519,6 +519,30 @@ class PcsTest(unittest.TestCase):
             self.assertEqual(self.round(self.home), ["Docs: enviou 1 commit(s)"])
         sync.assert_not_called()
 
+    def test_round_asked_by_the_person_works_with_the_schedule_off_or_only_looking(self):
+        self.use("docs", "memoria")
+        for options in (dict(ligado=False), dict(olhar=True)):
+            head = self.news("docs", text=json.dumps(options))
+            self.configure(self.home, **options)
+            self.assertEqual(self.round(self.home, asked=[]), ["Docs: baixou 1 commit(s)"])
+            self.assertEqual(self.head(self.home, "docs"), head)
+            saved = json.loads(self.config(self.home).read_text(encoding="utf-8"))["pcs_iguais"]
+            self.assertEqual({key: saved[key] for key in options}, options)  # o pedido não liga a rodada agendada
+
+    def test_asking_for_one_part_keeps_the_warning_of_the_others(self):
+        self.use("docs", "memoria")
+        self.configure(self.home, repositorios=["docs"])
+        (self.home / "docs/.git/MERGE_HEAD").write_text(self.head(self.home, "docs") + "\n", encoding="utf-8")
+        self.round(self.home, asked=[])
+        state = lambda: json.loads((self.home / "config/pcs-iguais/estado.json").read_text(encoding="utf-8"))
+        self.assertEqual(state()["partes"]["docs"]["codigos"], ["interrompido"])
+        self.assertNotIn("memoria", state()["partes"])  # fora das escolhidas pela pessoa
+        self.configure(self.home)
+        self.round(self.home, minutes=5, asked=["memoria"])
+        self.assertEqual(state()["partes"]["memoria"]["codigos"], [])
+        self.assertIn("docs:interrompido", state()["desde"])
+        self.assertNotIn("em_dia", state())
+
     def test_second_round_at_the_same_time_gives_up(self):
         self.use("docs")
         head = self.commit(self.home / "docs")

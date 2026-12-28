@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Janela do YABook (#1115): a situação de cada parte, sincronizar a pedido e as mudanças da versão nova.
+
+Só abre quando a pessoa pede; nada roda sozinho nem fica na memória depois de fechada. Quem sincroniza é o
+`yabook_pcs.py`, em outro processo e com a trava dele. Precisa do Tk, que no Linux é o pacote `python3-tk`.
+"""
+import argparse
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stdio_utf8 import utf8_stdio  # noqa: E402
+
+SCRIPTS = Path(__file__).resolve().parent
+NAMES = dict(memoria="Memória", tasks="Tasks", docs="Docs")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+ROUND_LIMIT = 15 * 60
+VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+BUSY = "Outra rodada está em andamento."
+# Avisos que não impedem a sincronização: a parte continua em dia, com a ressalva.
+NOTES = {"sem_termos"}
+
+
+# Dados -----------------------------------------------------------------------
+def default_config():
+    return Path(os.environ.get("YABOOK_CONFIG") or "~/.config/yabook/config.json").expanduser()
+
+
+def _read(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def number(value):
+    found = VERSION.fullmatch(value or "")
+    return tuple(map(int, found.groups())) if found else None
+
+
+def installed_version():
+    return _read(SCRIPTS.parents[2] / ".claude-plugin/plugin.json").get("version", "")
+
+
+def when(value, now=None):
+    """Horário curto: "às 14h05", "ontem às 14h05" ou "em 12/03 às 14h05"."""
+    moment, now = datetime.fromisoformat(value).astimezone(), (now or datetime.now()).astimezone()
+    days = (now.date() - moment.date()).days
+    return {0: "", 1: "ontem "}.get(days, moment.strftime("em %d/%m ")) + moment.strftime("às %Hh%M")
+
+
+def _remote(root):
+    """Se a base tem para onde enviar; sem remoto, ela fica só neste PC por escolha da pessoa."""
+    result = subprocess.run(["git", "-C", str(root), "remote"], capture_output=True, text=True, creationflags=NO_WINDOW)
+    return bool(result.stdout.strip())
+
+
+def parts(config):
+    """[{id, nome, estado, texto}] do que sincroniza. Estados: em_dia, aviso, nunca, so_neste_pc e desligada."""
+    from tasks_runtime.pc_situation import describe
+    import yabook_pcs
+    cfg = _read(config)
+    active, known = yabook_pcs.folders(cfg), yabook_pcs.folders(dict(cfg, pcs_iguais={}))
+    state = _read(Path(config).parent / "pcs-iguais/estado.json")
+    now, found = datetime.now().astimezone(), []
+    for key, name in NAMES.items():
+        item = dict(id=key, nome=name)
+        if key not in active:
+            item.update(estado="desligada", texto="Fora da sincronização neste PC" if key in known else "Não configurado neste PC")
+        elif not active[key].is_dir():
+            item.update(estado="aviso", texto="A pasta não existe: %s" % active[key])
+        elif not _remote(active[key]):
+            item.update(estado="so_neste_pc", texto="Só neste PC, sem envio")
+        elif not (last := (state.get("partes") or {}).get(key)):
+            item.update(estado="nunca", texto="Ainda não sincronizou por aqui")
+        else:
+            problems = [code for code in last["codigos"] if code not in NOTES]
+            since = lambda code: (state.get("desde") or {}).get(key + ":" + code, last["em"])
+            texts = [describe(dict(repositorio=key, codigo=code, desde=since(code)), now) for code in last["codigos"]]
+            if problems:
+                item.update(estado="aviso", texto=". ".join([*texts, *last["linhas"]]))
+            else:
+                item.update(estado="em_dia", texto=". ".join(["Em dia, " + when(last["em"], now), *last["linhas"]]), nota=". ".join(texts))
+        found.append(item)
+    return found
+
+
+def sync(config, chosen=()):
+    """Uma rodada a pedido, em outro processo. Devolve as linhas; falha do programa vira ValueError."""
+    command = [sys.executable, "-X", "utf8", str(SCRIPTS / "yabook_pcs.py"), "--config", str(config), "rodar", "--agora", *chosen]
+    if os.name == "nt":  # o `pythonw` não tem janela, mas os `git` abertos por ele teriam
+        command[0] = str(Path(command[0]).with_name("python.exe"))
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=ROUND_LIMIT, creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise ValueError("A sincronização passou de %d minutos e foi encerrada" % (ROUND_LIMIT // 60)) from None
+    if result.returncode:
+        raise ValueError((result.stderr or result.stdout).strip()[-300:] or "A sincronização falhou sem dizer o motivo")
+    return result.stdout.splitlines()
+
+
+def changes(releases, current):
+    """[(versão, [títulos])] das versões do plugin mais novas que `current`, da mais nova à mais antiga."""
+    mine, found = number(current), []
+    for release in releases:
+        value = number(release.get("tag_name"))
+        if mine and value and value > mine and not release.get("draft"):
+            titles = re.findall(r"^\* (.+?) by @\S+ in https?://\S+$", release.get("body") or "", re.MULTILINE)
+            found.append((value, titles))
+    return [(".".join(map(str, value)), titles) for value, titles in sorted(found, reverse=True)]
+
+
+def news(current):
+    """Consulta as versões publicadas, só leitura."""
+    from repo_identity import ADDRESSES
+    for address in ADDRESSES:
+        result = subprocess.run(["gh", "api", "repos/%s/releases?per_page=100" % address], capture_output=True, text=True,
+                                encoding="utf-8", timeout=60, creationflags=NO_WINDOW)
+        if not result.returncode:
+            return changes(json.loads(result.stdout), current)
+        if "404" not in result.stderr:
+            break
+    raise ValueError("Não deu para consultar as versões no GitHub")
+
+
+# Janela ----------------------------------------------------------------------
+COLORS = dict(em_dia="#1a7f4b", novidade="#1f5fbf", aviso="#b42318", nunca="#667085", so_neste_pc="#667085", desligada="#98a2b3")
+MARKS = dict(em_dia="●", novidade="▲", aviso="■", nunca="○", so_neste_pc="●", desligada="○")
+
+
+class Window:
+    def __init__(self, config, check=True):
+        import tkinter as tk
+        from tkinter import font, ttk
+        if os.name == "nt":
+            import contextlib
+            import ctypes
+            with contextlib.suppress(AttributeError, OSError):
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sem isto, o texto fica borrado em tela ampliada
+        self.config, self.done, self.found, self.busy = config, queue.Queue(), None, False
+        self.root = root = tk.Tk()
+        self.tk, self.ttk = tk, ttk
+        family = font.nametofont("TkDefaultFont").actual("family")  # a do sistema; o nome vazio cai em outra letra
+        self.font = lambda size, *style: (family, size, *style)
+        root.title("YABook")
+        scale = root.winfo_fpixels("1i") / 96
+        root.geometry("%dx%d" % (620 * scale, 470 * scale))
+        root.minsize(int(480 * scale), int(380 * scale))
+        self.pad = pad = int(16 * scale)
+        self.wrap = int(380 * scale)
+        body = ttk.Frame(root, padding=pad)
+        body.pack(fill="both", expand=True)
+        top = ttk.Frame(body)
+        top.pack(fill="x")
+        ttk.Label(top, text="YABook", font=self.font(18, "bold")).pack(side="left")
+        self.button = ttk.Button(top, text="Sincronizar agora", command=self.start)
+        self.button.pack(side="right")
+        self.rows = ttk.Frame(body)
+        self.rows.pack(fill="both", expand=True, pady=pad)
+        self.status = ttk.Label(body, foreground="#475467", wraplength=int(580 * scale))
+        self.status.pack(fill="x")
+        self.version = installed_version()
+        self.plugin = dict(id="plugin", nome="Plugin", estado="nunca", texto="Versão %s. Consultando se há outra…" % (self.version or "desconhecida"))
+        self.show()
+        if check:
+            self.work("versao", lambda: news(self.version))
+        else:
+            self.plugin["texto"] = "Versão %s" % (self.version or "desconhecida")
+            self.show()
+        self.timer = root.after(100, self.listen)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def close(self):
+        """Uma rodada em andamento termina sozinha: é outro processo."""
+        self.root.after_cancel(self.timer)
+        self.root.destroy()
+
+    def show(self):
+        for child in self.rows.winfo_children():
+            child.destroy()
+        try:
+            items = [self.plugin, *parts(self.config)]
+        except (OSError, ValueError) as error:
+            items = [self.plugin, dict(id="", nome="Dados", estado="aviso", texto=str(error))]
+        for item in items:
+            row = self.ttk.Frame(self.rows, padding=(0, self.pad // 2))
+            row.pack(fill="x")
+            row.columnconfigure(2, weight=1)
+            self.ttk.Label(row, text=MARKS[item["estado"]], foreground=COLORS[item["estado"]], width=2).grid(row=0, column=0, sticky="n")
+            self.ttk.Label(row, text=item["nome"], font=self.font(11, "bold"), width=10).grid(row=0, column=1, sticky="nw")
+            text = "\n".join(filter(None, (item["texto"], item.get("nota"))))
+            self.ttk.Label(row, text=text, wraplength=self.wrap, justify="left").grid(row=0, column=2, sticky="nw")
+            if item["id"] in NAMES and item["estado"] == "aviso":
+                again = self.ttk.Button(row, text="Tentar de novo", command=lambda key=item["id"]: self.start([key]))
+                again.grid(row=0, column=3, sticky="ne")
+                again.state(["disabled"] if self.busy else ["!disabled"])
+            elif item["id"] == "plugin" and self.found:
+                self.ttk.Button(row, text="Ver mudanças", command=self.details).grid(row=0, column=3, sticky="ne")
+
+    def work(self, kind, action):
+        def run():
+            try:
+                self.done.put((kind, action(), None))
+            except Exception as error:  # noqa: BLE001
+                self.done.put((kind, None, error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def start(self, chosen=()):
+        if self.busy:
+            return
+        self.busy = True
+        self.button.state(["disabled"])
+        self.status["text"] = "Sincronizando %s…" % (", ".join(NAMES[key] for key in chosen) or "tudo")
+        self.show()
+        self.work("sincronizar", lambda: sync(self.config, chosen))
+
+    def listen(self):
+        while not self.done.empty():
+            kind, result, error = self.done.get()
+            if kind == "versao":
+                self.found = result
+                text = "Versão %s" % (self.version or "desconhecida")
+                if error:
+                    self.plugin.update(estado="nunca", texto="%s. %s" % (text, error))
+                elif result:
+                    self.plugin.update(estado="novidade", texto="%s. Já saiu a %s" % (text, result[0][0]))
+                elif number(self.version) in (None, (0, 0, 0)):
+                    self.plugin.update(estado="nunca", texto="Cópia de desenvolvimento, sem versão")
+                else:
+                    self.plugin.update(estado="em_dia", texto=text + ", a mais nova")
+            else:
+                self.busy = False
+                self.button.state(["!disabled"])
+                self.status["text"] = (str(error) if error else "Já há uma sincronização em andamento. Tente daqui a pouco." if BUSY in result
+                                       else "Terminou às %s." % datetime.now().strftime("%Hh%M"))
+            self.show()
+        self.timer = self.root.after(100, self.listen)
+
+    def details(self):
+        box = self.tk.Toplevel(self.root)
+        box.title("Mudanças desde a %s" % self.version)
+        text = self.tk.Text(box, wrap="word", width=70, height=22, padx=self.pad, pady=self.pad, relief="flat", font=self.font(10))
+        bar = self.ttk.Scrollbar(box, command=text.yview)
+        text.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        text.pack(fill="both", expand=True)
+        text.tag_configure("versao", font=self.font(11, "bold"), spacing1=self.pad // 2)
+        for value, titles in self.found:
+            text.insert("end", value + "\n", "versao")
+            text.insert("end", "".join("• %s\n" % title for title in titles) or "• Sem descrição\n")
+        text.configure(state="disabled")
+
+
+def main(argv=None):
+    utf8_stdio()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--config", type=Path, default=default_config())
+    sub = parser.add_subparsers(dest="acao", required=True)
+    sub.add_parser("janela", help="Abre a janela").add_argument("--sem-rede", action="store_true", help="Não consulta se há versão nova")
+    sub.add_parser("situacao", help="A mesma situação da janela, em JSON")
+    args = parser.parse_args(argv)
+    if args.acao == "situacao":
+        print(json.dumps(dict(versao=installed_version(), partes=parts(args.config)), ensure_ascii=False, indent=2))
+        return 0
+    try:
+        window = Window(args.config, check=not args.sem_rede)
+    except ImportError:
+        print("Falta o Tk do Python para abrir a janela. No Ubuntu: sudo apt install python3-tk", file=sys.stderr)
+        return 1
+    window.root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
