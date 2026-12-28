@@ -363,6 +363,7 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(espera % 2, "a decisão voltar")
         self.web.clicar(".decisao button", "Deixar para depois")
         self.web.esperar(espera % 1, "a decisão ir para depois")
+        self.web.ver("Deixada para depois.", "#feedback")  # a gravação terminou: só então reler
         self.web.js("app.decisoes = null; render()")  # vale também em outro navegador
         self.web.ver("Deixadas para depois", ".decisoes-secao")
         self.web.esperar(contador % 1, "o número contar só as que esperam")
