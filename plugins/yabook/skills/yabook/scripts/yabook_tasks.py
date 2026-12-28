@@ -1099,7 +1099,7 @@ def run(args):
             index = {item["data"]["id"]: item["data"] for item in store.list()}
             if notice := epic_context.review_notice(index[current["id"]], index, roles):
                 result["aviso_contexto_epico"] = notice
-        return result
+        return dict(tasks.card_state(result["id"]), **result)
     if args.command == "anotacao":
         if args.acao != "criar" and not args.revision:
             raise ValueError("Leia a anotação com task show e informe a revisão com --revision")
@@ -1197,7 +1197,9 @@ def run(args):
             return decisions.handle(store, dict(chave=args.id, marca=None if args.desfazer else "resolvida"), by=who)
         if args.resposta is None:
             raise ValueError("Informe a resposta da pergunta")
-        return tasks.answer(args.id, args.resposta, next_step=args.proximo_passo, expected_revision=args.revision)
+        result = tasks.answer(args.id, args.resposta, next_step=args.proximo_passo, expected_revision=args.revision)
+        about = store.get(result["id"])["data"].get("sobre")
+        return dict(result, sobre=tasks.card_state(about)) if about and store.exists(about) else result
     if args.command == "decisao":
         from tasks_runtime import agents, recorded
         if args.acao == "contagem":

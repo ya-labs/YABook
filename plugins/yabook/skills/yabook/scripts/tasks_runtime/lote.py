@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from . import init as task_init
+from .commands import Tasks
 from .store import atomic_write
 
 LIMIT = 50  # ações por lote
@@ -130,6 +131,23 @@ def _line(number, status, text):
     return " ".join(("%d %s %s" % (number, status, text)).split())[:WIDTH]
 
 
+def _states(actions, state, store):
+    """Uma linha por card gravado: o que a releitura mostraria. Inteira, porque texto cortado obrigaria a reler."""
+    tasks, seen, lines = Tasks(store), set(), []
+    for index, action in enumerate(actions):
+        if state.get(str(index)) != "feito" or "card" not in action:
+            continue
+        card = tasks.card_state(str(action["card"]))
+        if not card or card["id"] in seen:
+            continue
+        seen.add(card["id"])
+        questions = "; ".join("@%s %s (%s)" % (q["numero"], q["titulo"], q["destinatario"]) for q in card["perguntas"])
+        lines.append(" ".join(("%s em %s · próximo passo: %s · espera: %s · perguntas: %s" % (
+            action["card"], card["coluna"], card["proximo_passo"] or "—", card["aguardando"] or "—",
+            questions or "—")).split()))
+    return lines
+
+
 def shadow(root, folder):
     for path, dirs, names in os.walk(root):
         relative = Path(path).relative_to(root)
@@ -189,7 +207,8 @@ def _journal(path):
 
 
 def apply(actions, *, store, config_path, execute):
-    """`actions`: lista de ações; `execute`: a CLI avulsa. Devolve `ok`, `linhas` e quantas ações foram gravadas agora.
+    """`actions`: lista de ações; `execute`: a CLI avulsa. Devolve `ok`, `linhas` (uma por ação e uma
+    por card gravado) e quantas ações foram gravadas agora.
 
     Ação que ficou pela metade (processo morto) não é refeita: sai como incerta, para conferir no card."""
     if isinstance(actions, dict):
@@ -253,9 +272,9 @@ def apply(actions, *, store, config_path, execute):
                 lines.append(_line(number, "incerta (confira no card)" if doubt else "falhou",
                                    "%s [%s]" % (reason, label)))
                 lines.append("Entraram as anteriores; repita o mesmo lote para aplicar o resto sem duplicar.")
-                return dict(ok=False, gravadas=written, linhas=lines)
+                return dict(ok=False, gravadas=written, linhas=lines + _states(actions, state, store))
             state[str(index)] = "feito"
             remember()
             written += 1
             lines.append(_line(number, "ok", label))
-    return dict(ok=not doubtful, gravadas=written, linhas=lines)
+    return dict(ok=not doubtful, gravadas=written, linhas=lines + _states(actions, state, store))
