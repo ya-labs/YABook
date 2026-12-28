@@ -289,9 +289,21 @@ def append_lock(root):
         yield
 
 
+def _refuse_real_base(root):
+    """Só a suíte define estas variáveis: teste que abre a base da pessoa falha, mesmo que o erro seja engolido."""
+    forbidden = os.environ.get("YABOOK_TESTE_BASE_REAL")
+    if not forbidden or os.path.normcase(str(root)) not in map(os.path.normcase, forbidden.split(os.pathsep)):
+        return
+    if guard := os.environ.get("YABOOK_TESTE_GUARDA"):
+        Path(guard, "abriu-a-base-real").touch()
+    raise RuntimeError("Um teste tentou abrir a base real do Tasks (%s). Aponte YABOOK_CONFIG para uma pasta temporária "
+                       "antes de abrir." % root)
+
+
 class TaskStore:
     def __init__(self, root, terms=None):
         self.root = Path(root).expanduser().resolve()
+        _refuse_real_base(self.root)
         if not is_data_repo(self.root):
             raise ValueError("Repositório de dados do YABook Tasks não encontrado em " + str(self.root))
         self.terms = load_terms(terms) if isinstance(terms, (str, Path)) else terms

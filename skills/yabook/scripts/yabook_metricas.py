@@ -19,8 +19,6 @@ try:
 except ImportError:  # plugins separados: sem a parte do Fluxo Git
     issue_cost = None
 
-CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -28,7 +26,7 @@ def main(argv=None):
     parser.add_argument("--maquina", help="Só esta máquina; sem ela, todas")
     parser.add_argument("--atualizar", action="store_true", help="Recalcula antes os dias recentes desta máquina")
     parser.add_argument("--json", action="store_true", help="Agregado em JSON, em vez do texto")
-    parser.add_argument("--config", default=CONFIG)
+    parser.add_argument("--config", default=task_init.default_config())
     args = parser.parse_args(argv)
     utf8_stdio()
     config = task_init.read_config(args.config)

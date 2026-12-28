@@ -18,7 +18,6 @@ from tasks_runtime.reviews import TRIGGER
 from tasks_runtime.store import TaskStore
 
 INITIAL_MARKER = (390, "2026-12-03")
-CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
 METRICS_SCRIPT = Path(__file__).with_name("yabook_metricas.py")
 
 FRICTION_GUIDANCE = {
@@ -234,7 +233,7 @@ def render_draft(repo, marker, prs, data, today, elapsed_seconds, measured=None,
 
 
 def _open_store(config):
-    root = (task_init.read_config(config or CONFIG).get("tasks") or {}).get("root")
+    root = (task_init.read_config(config or task_init.default_config()).get("tasks") or {}).get("root")
     return TaskStore(root) if root else None
 
 
