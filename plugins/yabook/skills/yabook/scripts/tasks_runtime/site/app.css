@@ -2397,6 +2397,7 @@ dialog.rotina-detalhe::backdrop { background: rgba(4, 10, 22, .62); }
 .agt-selo { display: inline-block; padding: 1px 7px; border-radius: 6px; background: var(--tema-sutil); color: var(--tema-texto-2); font-size: 12px; white-space: nowrap; }
 .agt-selo.acento { background: var(--acento-suave); color: light-dark(color-mix(in oklab, var(--tema-acento) 85%, var(--tema-texto)), var(--tema-acento)); }
 .agt-selo.azul { background: rgba(var(--c-blue), .13); color: light-dark(color-mix(in oklab, rgb(var(--c-blue)) 88%, var(--tema-texto)), rgb(var(--c-blue))); }
+.agt-selo.verde { background: rgba(var(--c-green), .13); color: light-dark(color-mix(in oklab, rgb(var(--c-green)) 88%, var(--tema-texto)), rgb(var(--c-green))); }
 .agt-selo.laranja { background: rgba(var(--c-orange), .14); color: light-dark(color-mix(in oklab, rgb(var(--c-orange)) 80%, var(--tema-texto)), rgb(var(--c-orange))); }
 
 /* Ícone do agente, o mesmo objeto em três estados: parado, só o ícone; trabalhando, uma luz gira na volta; espera você, a
@@ -2532,12 +2533,23 @@ button.agt-orq:hover, .agt-tela .agt-usos:hover { background: var(--tema-coluna)
 .agt-faz { display: -webkit-box; margin-top: 2px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 5; font-size: 14px; line-height: 1.5; color: var(--tema-texto-2); overflow-wrap: anywhere; }
 .agt-faz.vazio, .agt-ninguem { color: var(--tema-texto-apoio); }
 .agt-tela .agt-ninguem { margin-top: 12px; }
+@container agentes (min-width: 1117px) {
+  .agt-quatro:is([data-lado="uma"], [data-lado="varias"]) { grid-template-columns: minmax(0, 1fr) 216px; }
+  .agt-quatro[data-lado="uma"] { grid-template-rows: repeat(var(--fechadas), auto) 1fr; }
+  .agt-quatro[data-lado="varias"] { grid-auto-flow: dense; }
+  .agt-quatro:is([data-lado="uma"], [data-lado="varias"]) > .agt-frente { grid-column: 2; }
+  .agt-quatro:is([data-lado="uma"], [data-lado="varias"]) > .agt-frente:has(> .agt-equipe[open]) { grid-column: 1; }
+  .agt-quatro[data-lado="uma"] > .agt-frente:has(> .agt-equipe[open]) { grid-row: 1 / -1; }
+}
 .agt-equipe { padding: 0 12px 6px; }
 .agt-equipe summary { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; cursor: pointer; list-style: none; color: var(--tema-texto-2); transition: background-color .15s; }
 .agt-equipe summary::-webkit-details-marker { display: none; }
 .agt-equipe summary:hover { background: var(--tema-hover); color: var(--texto); }
 .agt-equipe summary::before { content: ""; flex: none; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
 .agt-equipe[open] > summary::before, .agt-membro[open] > summary::before { transform: rotate(45deg); }
+.agt-equipe > summary { flex-wrap: wrap; }
+.agt-total { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-left: 8px; }
+.agt-total b { font-size: 15px; color: var(--texto); }
 .agt-membros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; padding: 6px 0 8px; }
 .agt-membros > .agt-membro { min-width: 0; padding: 6px; border-radius: 12px; background: var(--tema-hover); }
 .agt-membro > summary { align-items: flex-start; gap: 15px; padding: 8px; }
