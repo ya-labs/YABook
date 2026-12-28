@@ -1758,6 +1758,14 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
         """, [])
         self.assertEqual(shown, [[1, 0, 0, True], [1, 0, 0, False], [1, 1, 0, False], [0, 0, 1, False], [1, 0, 0, False]])
 
+    def test_the_queue_is_grouped_by_stage_with_what_is_being_done_first(self):
+        groups = self.evaluate("""
+            const made = (id, etapa, fazendo = false) => ({ id, etapa, fazendo });
+            queueGroups([made(1, "Pronto para dev"), made(2, "Validação"), made(3, "Em andamento", true), made(4, "Pronto para dev"), made(5, "Ajustes", true), made(6)])
+              .map(([name, cards]) => [name, cards.map((item) => item.id)]);
+        """, [])
+        self.assertEqual(groups, [["Fazendo", [3, 5]], ["Pronto para dev", [1, 4]], ["Validação", [2]], ["Sem etapa", [6]]])
+
     def test_the_role_comes_from_the_plan_title_or_from_the_kind_of_helper(self):
         self.assertEqual(self.evaluate("""[teamRole({}), teamRole({ area: "telas" }), teamRole({ area: "especialista em testes" }),
             helperRole("general-purpose"), helperRole(""), helperRole("yabook:conferente-de-docs")]""", []),
