@@ -9,6 +9,7 @@ Fica fora da suíte comum, que não entra nesta pasta. Precisa do Chrome, do Edg
 import datetime
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -518,6 +519,32 @@ class TelasTest(unittest.TestCase):
         self.assertEqual(self.web.js(aviso), 0)
 
     # Todas
+    def test_abrir_tela_nao_repete_pedido_e_a_ja_aberta_aparece_sem_esperar_o_servidor(self):
+        self.web.js("window.__pedidos = []; window.__fetch = window.fetch;"
+                    "window.fetch = (url, options) => { window.__pedidos.push(String(url)); return window.__fetch(url, options); }")
+        pronta = "document.getElementById('conteudo').getAttribute('aria-busy') === 'false'"
+        telas = ("metricas", "ficha", "materiais")
+
+        def abrir(tela):
+            self.web.js("location.hash = 'quadro'")
+            self.web.esperar("document.getElementById('conteudo').dataset.view === 'quadro' && " + pronta, "o quadro")
+            self.web.js("location.hash = '%s'" % tela)
+            self.web.esperar("document.getElementById('conteudo').dataset.view === '%s'" % tela, "a tela " + tela)
+        for tela in telas:
+            abrir(tela)
+            self.web.esperar(pronta, "o conteúdo de " + tela)
+        time.sleep(1)
+        pedidos = [url for url in self.web.js("window.__pedidos") if re.match("/api/(metricas|ficha|materiais|estimativa)", url)]
+        self.assertEqual(sorted(pedidos), sorted(set(pedidos)), "pedido repetido ao abrir a tela")
+        self.web.js("window.__pedidos = []; app.refreshedAt = 0; for (let n = 0; n < 5; n += 1) changedOutside()")
+        time.sleep(1)
+        self.assertEqual(self.web.js("window.__pedidos.filter((url) => url === '/api/estado').length"), 1,
+                         "avisos seguidos de gravação viraram mais de uma releitura")
+        self.web.js("window.fetch = () => new Promise(() => {})")  # o servidor não responde mais nada
+        for tela in telas:
+            abrir(tela)
+            self.web.esperar(pronta, "o último conteúdo de " + tela)
+
     def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):
         for largura in (1440, 390):
             self.web.tamanho(largura, 800)

@@ -39,7 +39,56 @@ function daysUntil(iso) {
   return Math.round((new Date(iso + "T00:00:00") - today) / 86400000);
 }
 
+// Telas com leitura própria: mostram na hora o último conteúdo e conferem por trás.
+const KEPT = /^\/api\/(ficha|semana|plano|metricas|materiais|historico|estimativa|rotinas|revisoes)(\?|$)/;
+const KEPT_AGE = 30000;  // nem toda origem avisa que mudou
+const REFRESH_GAP = 8000, BACKGROUND_GAP = 30000;  // avisos seguidos de gravação viram uma releitura
+const screens = new Map();  // caminho -> { data, text, mark, at, pending }
+let generation = 0;  // sobe a cada estado lido e a cada gravação desta página
+
+// Depois de gravar, a tela mostra o que ficou: nada guardado vale.
+function sendWrite(path, options) {
+  screens.clear();
+  return fetch(path, options);
+}
+
+function readScreen(path, entry) {
+  if (entry.pending) return entry.pending;  // pedido igual em andamento atende os dois
+  const mark = generation;
+  entry.pending = (async () => {
+    const response = await fetch(path, { headers: { Accept: "application/json" } });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || response.statusText);
+    // `lido_em` e afins mudam sem o conteúdo mudar: não redesenham
+    const same = JSON.stringify(body, (key, value) => key === "lido_em" || key === "atualizado_em" ? undefined : value);
+    const changed = entry.text !== undefined && entry.text !== same;
+    Object.assign(entry, { data: body, text: same, mark, at: Date.now() });
+    return { data: body, changed };
+  })().finally(() => { entry.pending = null; });
+  return entry.pending;
+}
+
+function redrawKept() {
+  const active = document.activeElement;
+  if (app.editando || active?.closest("#conteudo") && active.matches("input, textarea, select")) return;
+  delete app.cache.materiais;
+  return render(true);
+}
+
 async function api(path) {
+  if (!SNAPSHOT && KEPT.test(path)) {
+    let entry = screens.get(path);
+    if (!entry) {
+      if (screens.size >= 40) screens.delete(screens.keys().next().value);
+      screens.set(path, entry = {});
+    }
+    if (entry.data === undefined) return (await readScreen(path, entry)).data;
+    if (!entry.pending && (entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) {
+      const view = currentView();
+      readScreen(path, entry).then((read) => { if (read.changed && currentView() === view) redrawKept(); }, () => {});
+    }
+    return entry.data;
+  }
   if (SNAPSHOT) {
     const key = path.split("?")[0].replace("/api/", "");
     const map = { estado: SNAPSHOT.estado, semana: SNAPSHOT.semana, ficha: SNAPSHOT.ficha, historico: SNAPSHOT.historico };
@@ -1339,7 +1388,7 @@ function taskLinks(detail, editable) {
 }
 
 async function cardDocuments(body) {
-  const response = await fetch("/api/documentos", { method: "POST",
+  const response = await sendWrite("/api/documentos", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Não foi possível falar com o Docs.");
@@ -1742,7 +1791,7 @@ function taskMemories(detail) {
   async function write(action, id) {
     status.textContent = "Salvando vínculo…";
     try {
-      const response = await fetch("/api/memorias", { method: "POST",
+      const response = await sendWrite("/api/memorias", { method: "POST",
         headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
         body: JSON.stringify({ acao: action, tarefa: detail.data.id, memoria: id, revision: detail.revision }) });
       const result = await response.json();
@@ -1966,7 +2015,7 @@ function seenReminders() {
 }
 
 async function postReminder(body) {
-  const response = await fetch("/api/lembretes", { method: "POST",
+  const response = await sendWrite("/api/lembretes", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || response.statusText);
@@ -2208,7 +2257,7 @@ async function openAgent(key, origin = "") {
 }
 
 async function postAgent(body) {
-  const response = await fetch("/api/agente", { method: "POST",
+  const response = await sendWrite("/api/agente", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || response.statusText);
@@ -2634,7 +2683,7 @@ async function estimateSection() {
   if (!data || !Array.isArray(data.por_size)) return null;  // a Ficha segue mesmo sem a comparação
   const updateRule = async (rule, acao) => {
     try {
-      const response = await fetch("/api/calibracao/regra", { method: "POST",
+      const response = await sendWrite("/api/calibracao/regra", { method: "POST",
         headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
         body: JSON.stringify({ acao, escopo: rule.escopo, fatores: rule.fatores }) });
       if (!response.ok) throw new Error((await response.json()).error);
@@ -2779,7 +2828,7 @@ function savedBoardFilters() {
 
 async function postBoardFilters(body) {
   if (SNAPSHOT) throw new Error("Indisponível na cópia estática");
-  const response = await fetch("/api/filtros", { method: "POST",
+  const response = await sendWrite("/api/filtros", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || response.statusText);
@@ -5855,7 +5904,7 @@ function createNotes() {
 }
 
 async function postNote(body) {
-  const response = await fetch("/api/anotacoes", { method: "POST",
+  const response = await sendWrite("/api/anotacoes", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result.error || response.statusText), { status: response.status });
@@ -6164,7 +6213,7 @@ function clockTime(iso) {
 async function changeAccounts(acao, conta) {
   app.contaErro = "";
   try {
-    const response = await fetch("/api/plano/contas", { method: "POST",
+    const response = await sendWrite("/api/plano/contas", { method: "POST",
       headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ acao, conta }) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || response.statusText);
@@ -6361,7 +6410,7 @@ async function openRoutineOriginal(run) {
 async function decideRoutine(run, button, answer) {
   button.disabled = true;
   try {
-    const response = await fetch("/api/rotinas", { method: "POST",
+    const response = await sendWrite("/api/rotinas", { method: "POST",
       headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ vez: run.id, resposta: answer }) });
     if (!response.ok) throw new Error((await response.json()).error || response.statusText);
     announce({ aceito: "Marcada: pode seguir", descartado: "Marcada: não", depois: "Deixada para depois" }[answer] || "Marcada como decidida");
@@ -6900,6 +6949,7 @@ async function readState() {
     if (request !== app.refreshRequest) return app.refreshing;
     app.estado = state;
     app.cache = {};
+    generation += 1;
     document.getElementById("maquina").textContent = app.estado.maquina || "local";
     const open = app.estado.tarefas.filter((t) => t.tipo !== "pergunta" && !["concluido", "arquivado"].includes(t.papel)).length;
     document.getElementById("resumo").textContent = `${open} aberta${open === 1 ? "" : "s"} · ${app.estado.epicos.length} épico${app.estado.epicos.length === 1 ? "" : "s"}`;
@@ -6907,8 +6957,7 @@ async function readState() {
     if (early === "testes" && currentView() === early) renderTabs();  // o conteúdo não depende do estado: não pede de novo
     else await render(true);
     // Só depois da tela desenhada: atividade e fila não são dela e disputariam o servidor.
-    Promise.resolve(team?.tudo).then(() => { loadActivity(); loadQueue(); });
-    loadReminders();
+    Promise.resolve(team?.tudo).then(backgroundReads);
     importLocalBoardFilters();
   } catch (error) {
     if (request !== app.refreshRequest) return app.refreshing;
@@ -6917,6 +6966,35 @@ async function readState() {
     main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Falha ao ler as tarefas: " + error.message),
       h("button", { class: "botao", type: "button", onclick: refresh }, "Tentar novamente")));
   }
+}
+
+// Atividade, fila e lembretes não são a tela pedida: um por vez, e não a cada gravação.
+async function backgroundReads() {
+  if (Date.now() - (app.backgroundAt || 0) < BACKGROUND_GAP) return;
+  app.backgroundAt = Date.now();
+  await loadReminders();
+  await loadActivity();
+  await loadQueue();
+}
+
+// Aba escondida só anota que mudou e relê quando voltar.
+function changedOutside() {
+  if (app.editando) { app.pendente = true; renderToolbar(); return; }
+  if (document.hidden) { app.atrasado = true; return; }
+  if (app.refreshTimer) return;
+  const wait = Math.max(300, (app.refreshedAt || 0) + REFRESH_GAP - Date.now());
+  app.refreshTimer = setTimeout(() => {
+    app.refreshTimer = null;
+    if (document.hidden) { app.atrasado = true; return; }
+    app.refreshedAt = Date.now();
+    refresh();
+  }, wait);
+}
+
+function backToTab() {
+  if (document.hidden || !app.atrasado) return;
+  app.atrasado = false;
+  changedOutside();
 }
 
 function listen() {
@@ -6947,11 +7025,11 @@ function listen() {
     text.textContent = linhas.join("\n");
     text.classList.toggle("alerta", alerta);
   });
-  source.addEventListener("conversas", () => { loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
+  source.addEventListener("conversas", () => { if (document.hidden) return; loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
   source.addEventListener("decisoes", refreshDecisions);
-  source.addEventListener("fila", () => { if (currentView() !== "agentes") loadQueue(); });
+  source.addEventListener("fila", () => { if (currentView() !== "agentes" && !document.hidden) loadQueue(); });
   source.addEventListener("testes", () => { if (currentView() === "testes") render(); });
-  source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
+  source.addEventListener("mudou", changedOutside);
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }
 
@@ -7101,6 +7179,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(() => { if (!document.hidden) loadActivity(); }, 60000);  // "trabalhando" expira sem gravar nada
   document.addEventListener("visibilitychange", refreshChangeTimes);
   document.addEventListener("visibilitychange", teamBack);
+  document.addEventListener("visibilitychange", backToTab);
   refresh().then(openFromLink);
   listen();
   // Sem PWA: remove o service worker e o cache deixados pelas versões antigas.
@@ -7530,7 +7609,7 @@ async function saveDraft() {
       renderToolbar();
       return showPanel(h("p", { class: "aviso erro" }, "O rascunho passa de 2 MB. Remova anexos do rascunho e salve em etapas."));
     }
-    response = await fetch("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: payload });
+    response = await sendWrite("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: payload });
     result = await response.json();
   } catch (error) {
     app.salvando = false;
