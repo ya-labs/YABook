@@ -3,7 +3,7 @@ import json
 
 from .core import (COLLECTIONS, EVIDENCE_LEVELS, EVIDENCE_TYPES, MANAGED, RECORD_KINDS, STATES, evidence_problems,
                    filled, snapshot_problems, texts)
-from .dados_pessoais import problems as personal_problems
+from .dados_pessoais import ADVICE, find, problems as personal_problems
 from .padroes import ACTIONS, ID, REMINDERS
 
 VERDICTS = ("add", "update", "relate", "archive", "delete")
@@ -57,7 +57,7 @@ def assessment_problems(assessment):
     if "verdict" not in missing and assessment["verdict"] not in VERDICTS:
         problems.append("Veredito não executável em assessment.verdict: use %s; para manter ou rejeitar, não envie o lote"
                         % ", ".join(VERDICTS))
-    return problems + personal_problems(assessment)  # o motivo e os conflitos ficam no histórico
+    return problems
 
 
 def learning_problems(learning, triggers):
@@ -110,6 +110,29 @@ def _moment_problems(value, old):
             yield "Valor inválido em %s: use uma lista com %s" % (field, ", ".join(known))
 
 
+def _personal_id(identifier):
+    return find(identifier.replace("-", " ").replace("_", " "))
+
+
+def personal_data(before, changes, assessment, actor):
+    """Dado de cliente que este lote acrescentaria à base ou ao histórico, uma frase por dado, sem repetir o dado."""
+    changes = [c for c in changes if isinstance(c, dict)] if isinstance(changes, list) else []
+    old = [before["metadata"]]  # juntar ou mover registros não acrescenta dado: vale o que qualquer registro do lote já tinha
+    for change in changes:
+        if change.get("collection") in COLLECTIONS and isinstance(change.get("id"), str):
+            old.append(before[change["collection"]].get(change["id"]))
+    problems = personal_problems(dict(assessment=assessment, actor=actor), old)
+    for index, change in enumerate(changes):
+        if change.get("delete"):
+            continue
+        identifier, label = change.get("id"), "changes[%d]" % index
+        if isinstance(identifier, str) and all(identifier not in before[name] for name in COLLECTIONS):
+            problems += ["%s: %s em id não entra na memória. %s" % (label, kind, ADVICE) for kind, _ in sorted(_personal_id(identifier))]
+        rest = {k: v for k, v in change.items() if k not in ("id", "collection", "value")}
+        problems += ["%s: %s" % (label, text) for text in personal_problems([change.get("value"), rest], old)]
+    return problems
+
+
 def plan(before, changes, skip=(), learn=False):
     """(base resultante, valores anteriores, problemas) do lote; a base só vale sem problemas.
 
@@ -119,9 +142,6 @@ def plan(before, changes, skip=(), learn=False):
     if not isinstance(changes, list) or not changes:
         return proposed, previous, ["Proposta vazia: informe em changes a lista de mudanças, cada uma com collection, id e value"]
     labels = {}
-    # Juntar ou mover registros não acrescenta dado: vale o que qualquer registro do lote já tinha.
-    touched = [before[c["collection"]].get(c.get("id")) for c in changes if isinstance(c, dict)
-               and c.get("collection") in COLLECTIONS and isinstance(c.get("id"), str)]
     for index, change in enumerate(changes):
         if index in skip:
             continue
@@ -140,7 +160,7 @@ def plan(before, changes, skip=(), learn=False):
             continue
         named = isinstance(identifier, str) and bool(ID.fullmatch(identifier))
         if named:
-            label += " (%s)" % identifier
+            label += "" if _personal_id(identifier) else " (%s)" % identifier
         found = []
         if collection not in COLLECTIONS:
             found.append("collection ausente ou inválida: use " + ", ".join(COLLECTIONS))
@@ -165,7 +185,6 @@ def plan(before, changes, skip=(), learn=False):
                 value = {k: v for k, v in change.items() if k not in CHANGE_FIELDS}
             found += _update_problems(change, value, old or {})
             found += evidence_problems(value)
-            found += personal_problems(value, touched)
             if collection == "records":
                 found += _moment_problems(value, old or {})
             if learn:

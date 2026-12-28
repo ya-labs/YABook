@@ -195,7 +195,8 @@ def _problems(args, current):
         yield "%s %s" % (", ".join(found), REWRITE)
     from .dados_pessoais import problems
     # Antes do lote: o id sai do título e repetiria o dado na resposta.
-    told = {"--" + name: getattr(args, name) for name in (*TEXTS, "frase", "palavra", "conflito", "actor")}
+    joined = lambda value: [joined(item) for item in value] if isinstance(value, list) else " ".join((value or "").split())
+    told = {"--" + name: joined(getattr(args, name)) for name in (*TEXTS, "frase", "palavra", "conflito", "actor")}
     yield from (text.rstrip(".") for text in problems(told, [current] if current else []))
 
 
