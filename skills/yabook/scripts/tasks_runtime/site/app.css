@@ -2538,18 +2538,32 @@ button.agt-orq:hover, .agt-tela .agt-usos:hover { background: var(--tema-coluna)
 .agt-equipe summary:hover { background: var(--tema-hover); color: var(--texto); }
 .agt-equipe summary::before { content: ""; flex: none; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
 .agt-equipe[open] > summary::before, .agt-membro[open] > summary::before { transform: rotate(45deg); }
-.agt-membros { padding: 2px 0 6px 14px; }
-div.agt-membro { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 23px; }
-.agt-membro b { flex: none; max-width: 45%; font-size: 14px; }
+.agt-membros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; padding: 6px 0 8px; }
+.agt-membros > .agt-membro { min-width: 0; padding: 6px; border-radius: 12px; background: var(--tema-hover); }
+.agt-membro > summary { align-items: flex-start; gap: 15px; padding: 8px; }
+.agt-membro > summary::before { margin-top: 13px; }
+.agt-quem-e { flex: 1; min-width: 0; }
+.agt-membro b { display: block; font-size: 15px; line-height: 1.35; color: var(--texto); overflow-wrap: anywhere; }
 .agt-membro .agt-cargo { font-weight: 400; color: var(--tema-texto-2); }
-.agt-membro .agt-oque { flex: 1; min-width: 0; overflow: hidden; color: var(--tema-texto-2); text-overflow: ellipsis; white-space: nowrap; }
-.agt-membro :is(small, .agt-selo, .agt-tempo) { flex: none; color: var(--tema-texto-apoio); }
-.agt-dentro { padding: 2px 8px 10px 59px; }
-.agt-dentro .agt-membro { padding-left: 0; }
-.agt-fila { margin: 0; padding: 0; list-style: none; }
-.agt-fila li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 5px 0; }
+.agt-situacao { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
+.agt-situacao small { color: var(--tema-texto-apoio); }
+.agt-membro .agt-oque { display: block; margin-top: 5px; overflow: hidden; color: var(--tema-texto-2); text-overflow: ellipsis; white-space: nowrap; }
+.agt-membro[open] > summary .agt-oque { display: none; }
+div.agt-membro { padding: 10px 14px !important; }
+.agt-dentro { padding: 2px 6px 8px; }
+.agt-dentro .agt-membro { padding: 4px 8px 8px !important; }
+.agt-dentro .botao { margin: 10px 0 0 8px; }
+.agt-etapa + .agt-etapa { margin-top: 14px; }
+.agt-etapa h4 { display: flex; align-items: center; gap: 9px; margin: 0; padding: 6px 8px; font-size: 13px; font-weight: 600; color: var(--tema-texto-2); }
+.agt-etapa h4 small { font-weight: 400; color: var(--tema-texto-apoio); }
+.agt-etapa[data-etapa="faz"] h4 { color: light-dark(color-mix(in oklab, rgb(var(--c-blue)) 88%, var(--tema-texto)), rgb(var(--c-blue))); }
+.agt-ponto[data-situacao="pronto"] { --s: rgb(var(--c-green)); }
+.agt-fila { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.agt-fila .agt-card { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 8px; align-items: baseline; width: 100%; padding: 7px 8px; border-radius: 8px; line-height: 1.4; text-align: left; overflow-wrap: anywhere; color: var(--tema-texto-2); transition: background-color .15s; }
+.agt-fila .agt-card:hover { background: var(--tema-linha-forte); color: var(--texto); }
+.agt-etapa[data-etapa="faz"] .agt-card { background: rgba(var(--c-blue), .13); color: var(--texto); }
+.agt-etapa[data-etapa="faz"] .agt-card:hover { background: rgba(var(--c-blue), .22); }
 .agt-fila .ref { color: var(--tema-texto-apoio); }
-.agt-dentro .botao { margin-top: 8px; }
 
 /* Parados e conversas: uma bandeja só, sem cartões. */
 .agt-bandeja { margin-top: 12px; padding: 0 10px 10px; border-radius: 14px; background: var(--bandeja); }
@@ -2597,9 +2611,11 @@ div.agt-membro { display: flex; align-items: center; gap: 10px; padding: 7px 8px
   .agt-balao { display: none; }
   .agt-estado { flex-wrap: wrap; }
   .agt-quatro, .agt-vagas { grid-template-columns: 1fr 1fr; }
+  .agt-membros { grid-template-columns: 1fr 1fr; }
   .agt-mesa:not(.uma) { grid-template-columns: minmax(0, 1fr) 300px; }
 }
 @container agentes (max-width: 760px) {
+  .agt-membros { grid-template-columns: minmax(0, 1fr); }
   .agt-orqs, .agt-tela .agt-usos { flex-wrap: wrap; gap: 10px 24px; }
   .agt-mesa.agt-mesa { grid-template-columns: minmax(0, 1fr); gap: 8px; border-radius: 16px; background: var(--palco); }
   .agt-mesa .agt-ficha.agt-ficha { flex-direction: column; align-items: stretch; gap: 0; padding: 22px 20px; }
