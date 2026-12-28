@@ -358,6 +358,9 @@ def _publish(vault):
 def _save(vault, config_path, folder, identifier, value):
     if identifier in vault.snapshot()["records"]:  # trecho relido depois de uma interrupção
         return "repetida"
+    from .dados_pessoais import problems
+    if problems(value):
+        return "barrada_dado_pessoal"
     payload = dict(learning=dict(source="user_statement", conflicts=[], trigger="gravacao"),
                    assessment=dict(verdict="add", reason="Dito pela pessoa numa conversa já parada.",
                                    utility="Evitar que um agente erre por não saber disto.", application=value["application"],

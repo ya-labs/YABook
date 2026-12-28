@@ -1,6 +1,6 @@
 {
   "name": "yabook",
-  "version": "0.81.7",
+  "version": "0.81.8",
   "description": "Método YABook e memória própria rastreável para agentes de desenvolvimento.",
   "author": {
     "name": "Nícolas Machado Cardoso"

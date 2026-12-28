@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .core import COLLECTIONS, INTERRUPTED, MANAGED, digest, project_scope, read_json, write_json
 from .gitstore import apply_and_publish, clean, pending_automatic, waiting_push
-from .lote import LoteError, assessment_problems, learning_problems, plan
+from .lote import LoteError, assessment_problems, learning_problems, personal_data, plan
 
 
 TRIGGERS = ("agent", "issue", "dev", "pr", "hook", "user", "retrieval", "error", "gravacao")
@@ -202,6 +202,7 @@ def _learn(vault, payload, actor, config_path, workspace, queue, publish):
     if not isinstance(requested, list) or len(repeated) < len(requested):
         problems += assessment_problems(payload.get("assessment"))
         problems += plan(snapshot, requested, repeated, learn=True)[2]
+        problems += personal_data(snapshot, requested, [payload.get("assessment"), learning], actor)
     if problems:
         raise LoteError(problems)
     source, conflicts = learning["source"], learning["conflicts"]
@@ -444,6 +445,8 @@ def attach_recent_failure(vault, payload, result, actor, config_path, workspace,
             if learn_errors(vault, identifier, [text], actor, config_path, workspace, normalized=True,
                             publish=publish).get("status") == "memory_updated":
                 attached.append(identifier)
+        except LoteError:
+            result = dict(result, erro_nao_anexado="o trecho tem dado que não entra na memória, como e-mail ou telefone")
         except (OSError, ValueError):
             pass  # o lote principal já foi aplicado; o trecho é complemento
     return dict(result, erro_anexado=attached) if attached else result

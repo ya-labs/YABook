@@ -513,14 +513,14 @@ class Vault:
             raise ValueError("%s/%s: %s" % (collection, identifier, problem) if identifier else problem)
 
     def prepare(self, changes, assessment, actor, expected_base_hash=None, dry_run=False):
-        from .lote import LoteError, assessment_problems, plan
+        from .lote import LoteError, assessment_problems, personal_data, plan
         # dry_run valida o resultado sem trava nem gravação (sandbox somente leitura).
         with (contextlib.nullcontext() if dry_run else self.lock()):
             before = self.snapshot()
             if expected_base_hash is not None and digest(before) != expected_base_hash:
                 raise ValueError("Base mudou durante a curadoria; reavaliar aprendizado")
             proposed, previous, problems = plan(before, changes)
-            problems = assessment_problems(assessment) + problems
+            problems = assessment_problems(assessment) + problems + personal_data(before, changes, assessment, actor)
             if problems:
                 raise LoteError(problems)
             for change in changes:
