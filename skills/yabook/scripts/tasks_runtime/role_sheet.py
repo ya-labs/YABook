@@ -24,6 +24,7 @@ LOCAL_SIZE = 32 * 1024  # arquivo maior não é lido: a abertura não pode pesar
 LOCAL_LINES = 12
 MISSING = "Papel não registrado: diga 'assuma +X' ou rode frente continuar +X"
 CLOSING = "- A ficha não dá permissão: vale o que a pessoa e o aplicativo liberam."
+WHO = "- Para achar quem cuida de um assunto: frente quem <assunto>"
 SHEETS = {
     "orquestrador": (
         "Papel deste chat: Orquestrador.",
@@ -31,6 +32,7 @@ SHEETS = {
         "- Junta: resume o que as frentes entregam; assunto de duas frentes fica com ele.",
         "- Não faz: programar, desenhar nem criar card; trabalho de mais de um minuto vai a um ajudante ou à frente.",
         "- Passa adiante: correção de rumo vai direto à frente certa, sem a pessoa repetir.",
+        WHO,
     ),
     "coordenador": (
         "Papel deste chat: Coordenador da frente %s.",
@@ -38,6 +40,7 @@ SHEETS = {
         "- Delega: o desenvolvimento ao desenvolvedor da frente e a revisão ao revisor; orienta e aprova o trabalho deles.",
         "- Não faz: editar código, a não ser que a pessoa peça para fazer agora.",
         "- Passa adiante: o que é de outra frente, ao coordenador dela; a dúvida, à pessoa, com a recomendação.",
+        WHO,
     ),
     "desenvolvedor": (
         "Papel deste chat: Desenvolvedor da frente %s.",
@@ -116,10 +119,8 @@ def local_lines(path, face, data):
     return found[:LOCAL_LINES]
 
 
-def text(store, machine, session, provider, conversation, title="", local=None):
-    """(ficha do papel deste chat, papel), ou (linha de papel não registrado, None)."""
-    data = chat_agent(store, machine, session, provider, conversation)
-    face = chat_role(store, data, title or "")
+def render(face, data=None, local=None):
+    """(ficha do papel, papel) de um chat já identificado; sem papel, (linha de papel não registrado, None)."""
     if not face or face.get("papel") not in SHEETS:
         return MISSING, None
     first, *rest = SHEETS[face["papel"]]
@@ -127,3 +128,64 @@ def text(store, machine, session, provider, conversation, title="", local=None):
         first %= face.get("nome") or "sem nome"
     extra = local_lines(local, face, data) if local else []
     return "\n".join([first, *rest, *extra, CLOSING]), face["papel"]
+
+
+def text(store, machine, session, provider, conversation, title="", local=None):
+    """(ficha do papel deste chat, papel), ou (linha de papel não registrado, None). É o que o hook entrega."""
+    data = chat_agent(store, machine, session, provider, conversation)
+    return render(chat_role(store, data, title or ""), data, local)
+
+
+def tokens(value):
+    """Estimativa de tokens usada nas medidas do YABook: caracteres / 4."""
+    return len(value) // 4
+
+
+def roles_of_helpers():
+    """Cargos chamados sob demanda e as fichas deles. Entra com @1126 e @1130; até lá, nenhum."""
+    return []
+
+
+def board(store, machine=None, local=None, recent_days=7, now=None):
+    """`frente fichas`: em Markdown, o que o hook entrega ao chat dono de cada frente e ao Orquestrador de cada máquina.
+
+    O texto sai de `render`, a mesma função do hook. As linhas do `papeis.md` são as desta máquina."""
+    import datetime
+    from . import fronts
+    loaded = agents.all_agents(store)
+    people = fronts.identities(store)[0]
+    by_ref = {agents.reference(data): data for data in loaded}
+    lines, missing_cares, out = ["# Fichas entregues pelo programa", ""], [], []
+
+    def block(title, cares, face, data):
+        sheet, _ = render(face, data, local)
+        out.extend(["## " + title, "", "- **cuida:** " + (cares or "*(falta)*"), "- **tokens:** %d" % tokens(sheet), "",
+                    "```text", sheet, "```", ""])
+
+    for item in fronts.listing(store):
+        if not item.get("cuida"):
+            missing_cares.append(item["nome"])
+        owner = item["agente"]
+        title = "%s · %s" % (item["nome"], owner or "sem coordenador")
+        block(title, item.get("cuida"), people.get(owner) if owner else None, by_ref.get(owner))
+    machines = sorted({agents._machine(data.get("maquina")) for data in loaded} | ({agents._machine(machine)} if machine else set()))
+    for name in machines:
+        block("Orquestrador · " + name, "orquestra as frentes", agents.chat_identity({}, None, agents.ORCHESTRATOR_MARK), None)
+    since = (now or datetime.datetime.now().astimezone()) - datetime.timedelta(days=recent_days)
+    loose = []
+    for data in loaded:
+        used = max((chat.get("ultimo") or chat.get("desde") or "" for chat in data.get("chats", [])), default="")
+        try:
+            recent = bool(used) and datetime.datetime.fromisoformat(used) >= since
+        except ValueError:
+            recent = False
+        if recent and data.get("estado") == "ativo" and agents.reference(data) not in people:
+            loose.append(agents.reference(data))
+    helpers = roles_of_helpers()
+    lines += out + ["## O que falta", "",
+                    "- **Frente sem cuida:** " + (", ".join(missing_cares) or "nenhuma"),
+                    "- **Chat sem papel** (agentes sem frente usados em %d dias; o Orquestrador aparece aqui, porque o papel "
+                    "dele vem do nome do chat): %s" % (recent_days, ", ".join(loose) or "nenhum"),
+                    "- **Cargo sem ficha:** " + (", ".join(item["nome"] for item in helpers if not item.get("ficha"))
+                                                 if helpers else "a leitura dos cargos entra com @1126 e @1130")]
+    return "\n".join(lines) + "\n"

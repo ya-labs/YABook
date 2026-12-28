@@ -98,8 +98,8 @@ class FichaTest(unittest.TestCase):
 
     def test_generic_sheets_are_short(self):
         for role, lines in role_sheet.SHEETS.items():
-            self.assertLessEqual(len(lines) + 1, 6, role)
-            self.assertLess(len("\n".join(lines + (role_sheet.CLOSING,))), 700, role)
+            self.assertLessEqual(len(lines) + 1, 7, role)
+            self.assertLess(len("\n".join(lines + (role_sheet.CLOSING,))), 800, role)
 
 
 class HookTest(unittest.TestCase):

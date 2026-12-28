@@ -458,7 +458,7 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
 
     def test_define_by_an_old_name_says_which_front_changed_and_refuses_a_plan(self):
         fronts.rename(self.store, "+Tasks", "+Quadro")
-        changed = fronts.define(self.store, "+Tasks", documents=["x.md"])
+        changed = fronts.define(self.store, "+Tasks", documents=["x.md"], cares="quadro e fila")
         self.assertEqual(changed["avisos"], ["+Tasks é um nome antigo: a frente alterada é +Quadro"])
         cards = fronts.find(self.store, "+Quadro")["cards"]
         with self.assertRaisesRegex(ValueError, "use o nome atual"):
