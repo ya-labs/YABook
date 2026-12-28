@@ -39,7 +39,96 @@ function daysUntil(iso) {
   return Math.round((new Date(iso + "T00:00:00") - today) / 86400000);
 }
 
+// Telas com leitura própria: mostram na hora o último conteúdo e conferem por trás.
+const KEPT = /^\/api\/(ficha|semana|plano|metricas|materiais|historico|estimativa|rotinas|revisoes)(\?|$)/;
+const KEPT_AGE = 30000;  // nem toda origem avisa que mudou
+const REFRESH_GAP = 8000, BACKGROUND_GAP = 30000;  // avisos seguidos de gravação viram uma releitura
+const screens = new Map();  // caminho -> { data, text, mark, at, pending, started, error }
+let screenReads = new Set();  // o que a tela atual pediu
+let generation = 0;  // sobe a cada estado lido e a cada gravação desta página
+
+// Depois de gravar, a tela mostra o que ficou: nada guardado vale, nem o lido durante a gravação.
+function forgetScreens() {
+  generation += 1;
+  // o que já falhou fica: a tela continua com ele e o aviso precisa continuar
+  for (const [path, entry] of screens) if (!entry.error) screens.delete(path);
+}
+
+function sendWrite(path, options) {
+  forgetScreens();
+  return fetch(path, options).finally(forgetScreens);
+}
+
+// Pedido igual em andamento atende os dois; o que começou antes de uma mudança não serve.
+const reading = (entry) => entry.pending && entry.started === generation;
+
+function readScreen(path, entry) {
+  if (reading(entry)) return entry.pending;
+  const mark = entry.started = generation;
+  const mine = (async () => {
+    const response = await fetch(path, { headers: { Accept: "application/json" } });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || response.statusText);
+    // `lido_em` e afins mudam sem o conteúdo mudar: não redesenham
+    const same = JSON.stringify(body, (key, value) => key === "lido_em" || key === "atualizado_em" ? undefined : value);
+    if (mark < entry.mark) return { data: entry.data, changed: false };  // chegou depois de uma mais nova
+    const changed = entry.text !== undefined && entry.text !== same;
+    Object.assign(entry, { data: body, text: same, mark, at: Date.now(), error: null });
+    return { data: body, changed };
+  })().finally(() => { if (entry.pending === mine) entry.pending = null; });
+  return (entry.pending = mine);
+}
+
+// O conteúdo guardado continua na tela, mas quem olha precisa saber que ele não pôde ser conferido.
+function warnStale() {
+  const failed = [...screenReads].map((path) => screens.get(path)).find((entry) => entry?.error);
+  let warning = document.getElementById("leitura-falhou");
+  if (!failed) return warning?.remove();
+  if (!warning) {
+    warning = h("p", { id: "leitura-falhou", class: "aviso erro leitura-falhou", role: "alert" });
+    document.getElementById("conteudo").before(warning);
+  }
+  const at = new Date(failed.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+  const text = `Não foi possível atualizar (${failed.error}). Você está vendo os dados lidos às ${at}.`;
+  if (warning.textContent !== text) warning.textContent = text;
+}
+
+// render() devolve o foco, e o texto digitado fica em `app`: a tela inteira pode ser redesenhada.
+function redrawKept() {
+  if (!app.editando) return render(true);
+}
+
+// Confere o guardado por trás. Se falhar, avisa e tenta de novo, com espera crescente, enquanto a tela estiver à vista.
+function rereadScreen(path, entry) {
+  const view = currentView(), key = "tela:" + path;
+  readScreen(path, entry).then((read) => {
+    retryLater(key, false);
+    warnStale();
+    if (read.changed && currentView() === view) return redrawKept();
+  }, (error) => {
+    entry.error = error instanceof TypeError ? "o servidor não respondeu" : error.message;
+    warnStale();
+    retryLater(key, true, () => { if (screens.get(path) === entry && screenReads.has(path) && !document.hidden) rereadScreen(path, entry); });
+  });
+}
+
+function rereadFailed() {
+  if (document.hidden) return;
+  for (const path of screenReads) if (screens.get(path)?.error) rereadScreen(path, screens.get(path));
+}
+
 async function api(path) {
+  if (!SNAPSHOT && KEPT.test(path)) {
+    let entry = screens.get(path);
+    if (!entry) {
+      if (screens.size >= 40) screens.delete(screens.keys().next().value);
+      screens.set(path, entry = {});
+    }
+    screenReads.add(path);
+    if (entry.data === undefined) return (await readScreen(path, entry)).data;
+    if (!reading(entry) && (entry.error || entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) rereadScreen(path, entry);
+    return entry.data;
+  }
   if (SNAPSHOT) {
     const key = path.split("?")[0].replace("/api/", "");
     const map = { estado: SNAPSHOT.estado, semana: SNAPSHOT.semana, ficha: SNAPSHOT.ficha, historico: SNAPSHOT.historico };
@@ -1339,7 +1428,7 @@ function taskLinks(detail, editable) {
 }
 
 async function cardDocuments(body) {
-  const response = await fetch("/api/documentos", { method: "POST",
+  const response = await sendWrite("/api/documentos", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Não foi possível falar com o Docs.");
@@ -1742,7 +1831,7 @@ function taskMemories(detail) {
   async function write(action, id) {
     status.textContent = "Salvando vínculo…";
     try {
-      const response = await fetch("/api/memorias", { method: "POST",
+      const response = await sendWrite("/api/memorias", { method: "POST",
         headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
         body: JSON.stringify({ acao: action, tarefa: detail.data.id, memoria: id, revision: detail.revision }) });
       const result = await response.json();
@@ -1966,7 +2055,7 @@ function seenReminders() {
 }
 
 async function postReminder(body) {
-  const response = await fetch("/api/lembretes", { method: "POST",
+  const response = await sendWrite("/api/lembretes", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || response.statusText);
@@ -2208,7 +2297,7 @@ async function openAgent(key, origin = "") {
 }
 
 async function postAgent(body) {
-  const response = await fetch("/api/agente", { method: "POST",
+  const response = await sendWrite("/api/agente", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || response.statusText);
@@ -2634,7 +2723,7 @@ async function estimateSection() {
   if (!data || !Array.isArray(data.por_size)) return null;  // a Ficha segue mesmo sem a comparação
   const updateRule = async (rule, acao) => {
     try {
-      const response = await fetch("/api/calibracao/regra", { method: "POST",
+      const response = await sendWrite("/api/calibracao/regra", { method: "POST",
         headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN },
         body: JSON.stringify({ acao, escopo: rule.escopo, fatores: rule.fatores }) });
       if (!response.ok) throw new Error((await response.json()).error);
@@ -2779,7 +2868,7 @@ function savedBoardFilters() {
 
 async function postBoardFilters(body) {
   if (SNAPSHOT) throw new Error("Indisponível na cópia estática");
-  const response = await fetch("/api/filtros", { method: "POST",
+  const response = await sendWrite("/api/filtros", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || response.statusText);
@@ -5454,9 +5543,9 @@ const VIEWS = {
     },
     async render(estado) {
       if (SNAPSHOT) return emptyState("Materiais indisponíveis", "Anexos, links e anotações aparecem só no painel local do Tasks.");
-      if (!app.cache.materiais) {
-        const cache = app.cache;
-        app.materiais = cache.materiais = await api("/api/materiais");
+      const materials = await api("/api/materiais");
+      if (materials !== app.materiais) {
+        app.materiais = materials;
         if (currentView() === "materiais") {
           fill(document.getElementById("contexto"), materialTabsControl(estado));
           fill(document.getElementById("opcoes"), VIEWS.materiais.opcoes(estado));
@@ -5930,7 +6019,7 @@ function createNotes() {
 }
 
 async function postNote(body) {
-  const response = await fetch("/api/anotacoes", { method: "POST",
+  const response = await sendWrite("/api/anotacoes", { method: "POST",
     headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result.error || response.statusText), { status: response.status });
@@ -6239,7 +6328,7 @@ function clockTime(iso) {
 async function changeAccounts(acao, conta) {
   app.contaErro = "";
   try {
-    const response = await fetch("/api/plano/contas", { method: "POST",
+    const response = await sendWrite("/api/plano/contas", { method: "POST",
       headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ acao, conta }) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || response.statusText);
@@ -6436,7 +6525,7 @@ async function openRoutineOriginal(run) {
 async function decideRoutine(run, button, answer) {
   button.disabled = true;
   try {
-    const response = await fetch("/api/rotinas", { method: "POST",
+    const response = await sendWrite("/api/rotinas", { method: "POST",
       headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: JSON.stringify({ vez: run.id, resposta: answer }) });
     if (!response.ok) throw new Error((await response.json()).error || response.statusText);
     announce({ aceito: "Marcada: pode seguir", descartado: "Marcada: não", depois: "Deixada para depois" }[answer] || "Marcada como decidida");
@@ -6786,6 +6875,8 @@ async function render(updating) {
   const opened = new Set(changedView ? [] : [...main.querySelectorAll("details[open]")].map(detailKey));
   const quiet = !changedView && app.viewPronta === name;  // o que já está desenhado não volta para "Carregando"
   app.view = name;
+  screenReads = new Set();
+  warnStale();
   document.documentElement.dataset.visao = name;
   if (changedView) renderNavigation();
   if (changedView && app.docs) Object.assign(app.docs, { rota: null, endereco: null, aberta: null });  // vir de outra tela é entrada nova
@@ -6880,6 +6971,7 @@ async function render(updating) {
     if (request === app.renderRequest) main.setAttribute("aria-busy", "false");
   }
   if (request !== app.renderRequest) return;
+  warnStale();
   restoreControl(savedFocus);
   document.getElementById("contagem").textContent = app.contagem === null || app.contagem === undefined ? "" : String(app.contagem);
 }
@@ -6975,15 +7067,16 @@ async function readState() {
     if (request !== app.refreshRequest) return app.refreshing;
     app.estado = state;
     app.cache = {};
+    generation += 1;
     document.getElementById("maquina").textContent = app.estado.maquina || "local";
     const open = app.estado.tarefas.filter((t) => t.tipo !== "pergunta" && !["concluido", "arquivado"].includes(t.papel)).length;
     document.getElementById("resumo").textContent = `${open} aberta${open === 1 ? "" : "s"} · ${app.estado.epicos.length} épico${app.estado.epicos.length === 1 ? "" : "s"}`;
     document.getElementById("resumo").title = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
     if (early === "testes" && currentView() === early) renderTabs();  // o conteúdo não depende do estado: não pede de novo
     else await render(true);
+    loadReminders();  // avisa a pessoa: não espera as outras leituras
     // Só depois da tela desenhada: atividade e fila não são dela e disputariam o servidor.
-    Promise.resolve(team?.tudo).then(() => { loadActivity(); loadQueue(); });
-    loadReminders();
+    Promise.resolve(team?.tudo).then(backgroundReads);
     importLocalBoardFilters();
   } catch (error) {
     if (request !== app.refreshRequest) return app.refreshing;
@@ -6992,6 +7085,39 @@ async function readState() {
     main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Falha ao ler as tarefas: " + error.message),
       h("button", { class: "botao", type: "button", onclick: refresh }, "Tentar novamente")));
   }
+}
+
+// Atividade e fila não são a tela pedida: uma por vez, e não a cada gravação.
+async function backgroundReads() {
+  if (Date.now() - (app.backgroundAt || 0) < BACKGROUND_GAP) return;
+  app.backgroundAt = Date.now();
+  await loadActivity();
+  await loadQueue();
+}
+
+// Aba escondida só anota que mudou e relê quando voltar.
+function changedOutside() {
+  if (app.editando) { app.pendente = true; renderToolbar(); return; }
+  if (document.hidden) {
+    app.atrasado = true;
+    loadReminders();  // o aviso não espera a aba voltar
+    return;
+  }
+  if (app.refreshTimer) return;
+  const wait = Math.max(300, (app.refreshedAt || 0) + REFRESH_GAP - Date.now());
+  app.refreshTimer = setTimeout(() => {
+    app.refreshTimer = null;
+    if (app.editando || document.hidden) return changedOutside();
+    app.refreshedAt = Date.now();
+    refresh();
+  }, wait);
+}
+
+function backToTab() {
+  if (document.hidden || !app.atrasado) return;
+  app.atrasado = false;
+  app.backgroundAt = 0;
+  changedOutside();
 }
 
 function listen() {
@@ -7022,11 +7148,27 @@ function listen() {
     text.textContent = linhas.join("\n");
     text.classList.toggle("alerta", alerta);
   });
-  source.addEventListener("conversas", () => { loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue(); });
+  // Aviso que chega com a aba escondida é atendido na volta.
+  const chatsChanged = () => {
+    if (document.hidden) { app.conversasPerdidas = true; return; }
+    loadActivity(); refreshDecisions(); if (currentView() === "conversas") loadChats(); if (currentView() === "fila") loadQueue();
+  };
+  const queueChanged = () => {
+    if (document.hidden) { app.filaPerdida = true; return; }
+    if (currentView() !== "agentes") loadQueue();
+  };
+  source.addEventListener("conversas", chatsChanged);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    const chats = app.conversasPerdidas, queue = app.filaPerdida;
+    app.conversasPerdidas = app.filaPerdida = false;
+    if (chats) chatsChanged();
+    if (queue && !(chats && currentView() === "fila")) queueChanged();
+  });
   source.addEventListener("decisoes", refreshDecisions);
-  source.addEventListener("fila", () => { if (currentView() !== "agentes") loadQueue(); });
+  source.addEventListener("fila", queueChanged);
   source.addEventListener("testes", () => { if (currentView() === "testes") render(); });
-  source.addEventListener("mudou", () => { if (!app.editando) refresh(); else { app.pendente = true; renderToolbar(); } });
+  source.addEventListener("mudou", changedOutside);
   source.onerror = () => { connection("offline", "Servidor indisponível; tentando reconectar"); };
 }
 
@@ -7176,6 +7318,8 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(() => { if (!document.hidden) loadActivity(); }, 60000);  // "trabalhando" expira sem gravar nada
   document.addEventListener("visibilitychange", refreshChangeTimes);
   document.addEventListener("visibilitychange", teamBack);
+  document.addEventListener("visibilitychange", backToTab);
+  document.addEventListener("visibilitychange", rereadFailed);
   refresh().then(openFromLink);
   listen();
   // Sem PWA: remove o service worker e o cache deixados pelas versões antigas.
@@ -7605,7 +7749,7 @@ async function saveDraft() {
       renderToolbar();
       return showPanel(h("p", { class: "aviso erro" }, "O rascunho passa de 2 MB. Remova anexos do rascunho e salve em etapas."));
     }
-    response = await fetch("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: payload });
+    response = await sendWrite("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: payload });
     result = await response.json();
   } catch (error) {
     app.salvando = false;
