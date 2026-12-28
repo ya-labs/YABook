@@ -9,6 +9,7 @@ Fica fora da suíte comum, que não entra nesta pasta. Precisa do Chrome, do Edg
 import datetime
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -521,6 +522,18 @@ class TelasTest(unittest.TestCase):
         lidas = self.web.js("leituras")
         self.web.js("app.equipe.em = 0; teamAgain()")
         self.web.esperar("leituras > %d && !app.equipe.andando" % (lidas + 3), "a releitura")
+        abertos = "[document.querySelectorAll('.agt-equipe[open]').length, document.querySelectorAll('.agt-membro[open]').length, document.querySelectorAll('.agt-membros .agt-fila li').length]"
+        self.assertEqual(self.web.js(abertos), [1, 1, 5])
+        self.web.js("app.refreshedAt = 0; 0")
+        self.agente_grava()  # outro agente grava: o quadro relê e a tela se redesenha
+        self.assertEqual(self.web.js(abertos), [1, 1, 5])
+        self.esconder(True)
+        lidas = self.web.js("leituras")
+        self.web.js("changedOutside(); teamAgain()")
+        self.assertEqual(self.web.js("leituras"), lidas, "pediu com a aba escondida")
+        self.esconder(False)
+        self.web.esperar("leituras > %d && !app.equipe.andando" % (lidas + 3), "a releitura na volta para a aba")
+        self.assertEqual(self.web.js(abertos), [1, 1, 5])
         self.web.clicar(".agt-fila button", "Trocar a vitrine")
         self.web.ver("Trocar a vitrine", "#painel")
 
@@ -581,7 +594,158 @@ class TelasTest(unittest.TestCase):
         self.web.esperar(FECHADO, "o painel fechado")
         self.assertEqual(self.web.js(aviso), 0)
 
+    # Conteúdo guardado
+    def esconder(self, escondida):
+        self.web.js("Object.defineProperty(document, 'hidden', { configurable: true, get: () => %s });"
+                    "document.dispatchEvent(new Event('visibilitychange')); 0" % ("true" if escondida else "false"))
+
+    def test_lembrete_novo_avisa_com_a_aba_escondida_e_dentro_do_intervalo_das_outras_leituras(self):
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api; window.lista = [];
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: structuredClone(lista) }) : pedir(rota, ...resto); })()""")
+        novo = "lista.push({ id: '%s', texto: '%s', destino: { tipo: 'maquina', valor: 'qualquer' } }); "
+        self.esconder(True)
+        self.web.js(novo % ("a", "Regar as plantas") + "changedOutside()")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        self.esconder(False)
+        self.web.js(novo % ("b", "Lavar o carro") + "app.backgroundAt = Date.now(); refresh()")
+        self.web.esperar("document.getElementById('sino-contador').textContent === '2'", "o sino contar os dois")
+
+    def test_conversas_atividade_e_fila_sao_lidas_quando_a_aba_volta(self):
+        self.web.chamar("Page.addScriptToEvaluateOnNewDocument",
+                        source="window.EventSource = class extends EventSource { constructor(...a) { super(...a); window.__fonte = this; } };")
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.web.esperar("window.__fonte && document.getElementById('conexao').classList.contains('vivo')", "a conexão ao vivo")
+        self.ir("Conversas")
+        time.sleep(1)
+        self.web.js("window.__pedidos = []; const pedir = window.fetch;"
+                    "window.fetch = (url, options) => { window.__pedidos.push(String(url)); return pedir(url, options); }; 0")
+        self.esconder(True)
+        self.web.js("__fonte.dispatchEvent(new Event('conversas')); __fonte.dispatchEvent(new Event('fila')); 0")
+        time.sleep(0.5)
+        lidos = "['/api/conversas', '/api/conversas/lista', '/api/fila'].filter((rota) => window.__pedidos.includes(rota))"
+        self.assertEqual(self.web.js(lidos), [], "pediu com a aba escondida")
+        self.esconder(False)
+        self.web.esperar(lidos + ".length === 3", "conversas, atividade e fila")
+
+    def test_analises_nao_fica_com_numero_velho_com_o_foco_no_periodo(self):
+        self.web.js("""(() => { window.horas = 3; const pedir = window.fetch;
+          window.fetch = async (url, options) => {
+            const resposta = await pedir(url, options);
+            if (!String(url).startsWith("/api/metricas")) return resposta;
+            const dados = await resposta.json();
+            Object.assign(dados, { dias: 2, de: "2026-01-01", ate: "2026-01-02" });
+            dados.tarefas.horas = window.horas;
+            return new Response(JSON.stringify(dados));
+          }; })()""")
+        self.web.js("location.hash = 'metricas'; 0")
+        self.web.ver("horas capturadas", ".metricas-grade")
+        numero = "document.querySelector('.metrica-numero strong').textContent"
+        self.assertEqual(self.web.js(numero), "3")
+        self.web.js("document.querySelector('.metricas select').focus(); horas = 8; generation += 1; render(true); 0")
+        self.web.esperar(numero + " === '8'", "o número novo")
+        self.assertTrue(self.web.js("document.activeElement.matches('.metricas select')"), "o foco saiu do filtro")
+
+    def test_falha_na_releitura_aparece_com_a_hora_do_dado_guardado(self):
+        self.ir("Ficha de horas")
+        self.web.ver("30min capturado", ".ficha-indicadores")
+        self.web.js("window.__fetch = window.fetch; window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); generation += 1; render(true); 0")
+        self.web.ver("o servidor não respondeu", "#leitura-falhou")
+        self.assertRegex(self.web.texto("#leitura-falhou"), r"dados lidos às \d\d:\d\d")
+        self.web.ver("30min capturado", ".ficha-indicadores")
+        self.ir("Quadro")
+        self.assertFalse(self.web.js("!!document.getElementById('leitura-falhou')"))
+        self.ir("Ficha de horas")
+        self.web.ver("o servidor não respondeu", "#leitura-falhou")
+        self.web.js("window.fetch = window.__fetch; render(true); 0")
+        self.web.esperar("!document.getElementById('leitura-falhou')", "o aviso sair")
+
+    def test_leitura_comecada_antes_da_mudanca_nao_atende_o_pedido_de_depois(self):
+        self.web.js("""(() => { window.soltar = [];
+          const pedir = window.fetch;
+          window.fetch = (url, options) => url !== '/api/semana?t' ? pedir(url, options)
+            : new Promise((resolve) => soltar.push((n) => resolve(new Response(JSON.stringify({ n }))))); })()""")
+        self.web.js("window.primeira = api('/api/semana?t'); window.segunda = null; generation += 1; window.segunda = api('/api/semana?t'); 0")
+        self.assertEqual(self.web.js("soltar.length"), 2)
+        self.web.js("soltar[1](2); soltar[0](1); 0")
+        self.web.esperar("screens.get('/api/semana?t').data?.n === 2", "a leitura nova valer")
+
+    def test_leitura_nova_aparece_com_o_foco_num_campo_sem_perder_o_texto(self):
+        self.web.js("""(() => { window.feitos = 3; const pedir = window.fetch; setPref("semana.contas", "1");
+          window.fetch = async (url, options) => {
+            const resposta = await pedir(url, options);
+            if (!String(url).startsWith("/api/plano")) return resposta;
+            const dados = await resposta.json();
+            dados.concluidos = { dias: 7, do_plano: window.feitos, fora_do_plano: 0 };
+            return new Response(JSON.stringify(dados));
+          }; })()""")
+        self.web.js("location.hash = 'semana'; 0")
+        self.web.ver("3 do plano", "#conteudo")
+        self.web.escrever("[data-focus=conta-nova]", "Trabalho")
+        self.web.js("feitos = 8; generation += 1; render(true); 0")
+        self.web.ver("8 do plano", "#conteudo")
+        self.assertEqual(self.web.js("[document.activeElement.dataset.focus, document.activeElement.value]"), ["conta-nova", "Trabalho"])
+
+    def test_aviso_de_falha_continua_ao_trocar_a_aba_de_materiais_e_sai_sozinho(self):
+        self.web.js("location.hash = 'materiais'; 0")
+        self.web.esperar("document.getElementById('conteudo').getAttribute('aria-busy') === 'false'", "os materiais")
+        self.web.js("window.__fetch = window.fetch; window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); generation += 1; render(true); 0")
+        self.web.ver("o servidor não respondeu", "#leitura-falhou")
+        self.web.js("document.querySelectorAll('#contexto button')[1].click(); 0")
+        time.sleep(0.3)
+        self.web.ver("o servidor não respondeu", "#leitura-falhou")
+        self.web.js("window.fetch = window.__fetch; 0")  # o servidor volta e ninguém grava
+        self.web.esperar("!document.getElementById('leitura-falhou')", "o aviso sair sozinho")
+
+    def test_lembrete_nao_espera_as_entregas_da_tela_agentes(self):
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api, conversar = chatRequest;
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: structuredClone(window.lista || []) }) : pedir(rota, ...resto);
+          chatRequest = (rota, ...resto) => rota === "/api/tela-agentes/entregas" ? new Promise(() => {}) : conversar(rota, ...resto);
+          app.equipe = null; location.hash = "agentes"; })()""")
+        self.web.esperar("app.view === 'agentes' && app.equipe?.andando", "a tela Agentes ainda lendo")
+        self.web.js("window.lista = [{ id: 'a', texto: 'Regar', destino: { tipo: 'maquina', valor: 'qualquer' } }]; refresh(); 0")
+        self.web.esperar("document.getElementById('sino-contador').textContent === '1'", "o sino contar")
+        self.assertTrue(self.web.js("app.equipe.andando"))
+
+    def test_leitura_feita_durante_a_gravacao_nao_fica_como_atual(self):
+        antes, depois = self.web.js("""(async () => {
+          let valor = 1, soltar; const pedir = window.fetch;
+          window.fetch = (url, options) => url === "/api/semana?t" ? Promise.resolve(new Response(JSON.stringify({ n: valor })))
+            : url === "/gravar" ? new Promise((resolve) => { soltar = () => resolve(new Response("{}")); }) : pedir(url, options);
+          const gravacao = sendWrite("/gravar", { method: "POST" });
+          const antes = (await api("/api/semana?t")).n;
+          valor = 2; soltar(); await gravacao;
+          return [antes, (await api("/api/semana?t")).n];
+        })()""")
+        self.assertEqual((antes, depois), (1, 2))
+
     # Todas
+    def test_abrir_tela_nao_repete_pedido_e_a_ja_aberta_aparece_sem_esperar_o_servidor(self):
+        self.web.js("window.__pedidos = []; window.__fetch = window.fetch;"
+                    "window.fetch = (url, options) => { window.__pedidos.push(String(url)); return window.__fetch(url, options); }")
+        pronta = "document.getElementById('conteudo').getAttribute('aria-busy') === 'false'"
+        telas = ("metricas", "ficha", "materiais")
+
+        def abrir(tela):
+            self.web.js("location.hash = 'quadro'")
+            self.web.esperar("document.getElementById('conteudo').dataset.view === 'quadro' && " + pronta, "o quadro")
+            self.web.js("location.hash = '%s'" % tela)
+            self.web.esperar("document.getElementById('conteudo').dataset.view === '%s'" % tela, "a tela " + tela)
+        for tela in telas:
+            abrir(tela)
+            self.web.esperar(pronta, "o conteúdo de " + tela)
+        time.sleep(1)
+        pedidos = [url for url in self.web.js("window.__pedidos") if re.match("/api/(metricas|ficha|materiais|estimativa)", url)]
+        self.assertEqual(sorted(pedidos), sorted(set(pedidos)), "pedido repetido ao abrir a tela")
+        self.web.js("window.__pedidos = []; app.refreshedAt = 0; for (let n = 0; n < 5; n += 1) changedOutside()")
+        time.sleep(1)
+        self.assertEqual(self.web.js("window.__pedidos.filter((url) => url === '/api/estado').length"), 1,
+                         "avisos seguidos de gravação viraram mais de uma releitura")
+        self.web.js("window.fetch = () => new Promise(() => {})")  # o servidor não responde mais nada
+        for tela in telas:
+            abrir(tela)
+            self.web.esperar(pronta, "o último conteúdo de " + tela)
+
     def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):
         for largura in (1440, 390):
             self.web.tamanho(largura, 800)
