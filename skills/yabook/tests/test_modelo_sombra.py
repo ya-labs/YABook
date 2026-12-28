@@ -284,7 +284,11 @@ class ModeloSombraTest(unittest.TestCase):
         self.assertEqual(sombra.tipo_tarefa({"prompt": "tipo_tarefa: codigo-aberto"}), ("edicao", "token"))
         casos = {"Revisar o plano do Quadro": "revisao", "Decidir o formato": "decisao", "Implementar a busca": "edicao",
                  "Renomear arquivos": "mecanico", "Buscar SubagentStart nos hooks": "leitura",
-                 "Fetch hooks docs fields": "leitura", "Olá": "desconhecido"}
+                 "Fetch hooks docs fields": "leitura", "Olá": "desconhecido",
+                 # a primeira raiz da descrição vale, não a primeira da lista (revisão do #1073)
+                 "Implementar validação do campo": "edicao", "Corrigir bug crítico no hook": "edicao",
+                 "Atualizar a planilha de custos": "edicao", "Revisar o plano": "revisao",
+                 "Atualizar versão do pacote": "mecanico"}
         for descricao, tipo in casos.items():
             self.assertEqual(sombra.tipo_tarefa({"subagent_type": "general-purpose", "description": descricao})[0], tipo,
                              descricao)
@@ -335,6 +339,24 @@ class ModeloSombraTest(unittest.TestCase):
         with patch.object(sombra, "TRANSCRICAO_MAX", 10):
             grande = sombra.fim(evento)
         self.assertEqual((grande["transcricao_grande"], grande["saida"], grande["tool_use_id"]), (True, None, "t1"))
+
+    def test_fim_sem_transcricao_grava_a_linha_com_nulos(self):
+        for caminho in ("", str(self.home)):
+            item = sombra.fim({"session_id": "s1", "agent_id": "a1", "agent_transcript_path": caminho})
+            self.assertEqual((item["agent_id"], item["saida"], item["custo_usd"], item["transcricao_grande"]),
+                             ("a1", None, None, False))
+        self.assertEqual(len((self.home / "modelo-sombra-fim.jsonl").read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_escrita_em_paralelo_nao_perde_nem_mistura_linhas(self):
+        path, vezes = self.home / "paralelo.jsonl", 300
+        codigo = ("import sys; sys.path.insert(0, sys.argv[1]); import modelo_sombra as s; from pathlib import Path\n"
+                  "for i in range(%d): s._anexar(Path(sys.argv[2]), {'p': sys.argv[3], 'i': i, 'x': 'y' * 200})" % vezes)
+        processos = [subprocess.Popen([sys.executable, "-c", codigo, str(SCRIPT.parent), str(path), str(n)])
+                     for n in range(3)]
+        self.assertEqual([processo.wait(60) for processo in processos], [0, 0, 0])
+        linhas = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(linhas), 3 * vezes)
+        self.assertEqual(len({(item["p"], item["i"]) for item in map(json.loads, linhas)}), 3 * vezes)
 
     def test_fim_registrado_no_subagentstop_sem_bloquear(self):
         [grupo] = json.loads((ROOT / "hooks/claude.json").read_text(encoding="utf-8"))["hooks"]["SubagentStop"]

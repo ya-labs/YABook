@@ -105,11 +105,14 @@ def tipo_da_tarefa(tool_input, forma="subagente"):
 # marca de leitura e, por fim, a primeira palavra da lista abaixo achada na descrição. Nunca um modelo.
 DESCONHECIDO = "desconhecido"
 DO_TOKEN = {"codigo-delimitado": "edicao", "codigo-aberto": "edicao", "edicao": "edicao"}
-PALAVRAS = (  # ordem importa: revisar um plano é revisão; implementar a busca é edição
+# Vale a raiz que aparece primeiro na descrição, que em geral é o verbo: "Implementar validação" é edição. No empate de
+# posição, a mais longa, e depois a ordem abaixo. Raiz curta que é começo de outra palavra leva o espaço do fim.
+PALAVRAS = (
     ("revisao", ("revis", "review", "audit", "confer", "critic", "valid")),
-    ("decisao", ("decid", "decisao", "plan", "estrateg", "arquitet", "escolher", "design")),
-    ("edicao", ("implement", "corrig", "fix", "edit", "criar", "adicion", "escrev", "refator", "ajust", "add ",
-                "write", "build", "construir", "migr")),
+    ("decisao", ("decid", "decisao", "plano", "planej", "plann", "plan ", "estrateg", "arquitet", "escolher",
+                 "design")),
+    ("edicao", ("implement", "corrig", "fix ", "fixes", "edit", "criar", "adicion", "escrev", "refator", "ajust",
+                "add ", "write", "build", "construir", "migr", "atualiz", "updat", "alter", "mud")),
     ("mecanico", ("renome", "rename", "format", "commit", "push", "rodar", "run ", "executar", "mover", "copiar",
                   "atualizar versao", "bump", "publicar")),
     ("leitura", ("busc", "procur", "ler ", "leia", "read", "mapear", "pesquis", "investig", "explor", "resum",
@@ -126,7 +129,9 @@ def tipo_tarefa(tool_input):
     if origem:
         return DO_TOKEN.get(tipo, tipo), origem
     descricao = sem_acento(str(tool_input.get("description") or tool_input.get("title") or "")) + " "
-    return next(((tipo, "descricao") for tipo, regra in PALAVRA if regra.search(descricao)), (DESCONHECIDO, None))
+    achados = [(achado.start(), -len(achado.group(1)), ordem, tipo) for ordem, (tipo, regra) in enumerate(PALAVRA)
+               for achado in regra.finditer(descricao)]
+    return (min(achados)[3], "descricao") if achados else (DESCONHECIDO, None)
 
 
 CAMINHO = re.compile(r"(?<![\w/\\:.])(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|/)?(?:[\w.@-]+[\\/])+[\w.@-]+"
@@ -301,11 +306,16 @@ def gravar(tool_name, tool_input, sessao="", path=None, tool_use_id=None, transc
 
 
 def _anexar(path, item):
+    """Uma linha inteira por vez, com a trava entre processos em volta da rotação e da escrita: no Windows, dois
+    hooks ao mesmo tempo perdiam e misturavam linhas."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from memory_runtime.file_lock import file_lock
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.stat().st_size > LIMITE:
-        path.replace(path.with_suffix(".jsonl.1"))
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(item, ensure_ascii=False) + "\n")
+    with open(path.with_name(path.name + ".lock"), "a+b") as trava, file_lock(trava):
+        if path.exists() and path.stat().st_size > LIMITE:
+            path.replace(path.with_suffix(".jsonl.1"))
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(item, ensure_ascii=False) + "\n")
     return item
 
 
@@ -508,8 +518,8 @@ def fim(event, path=None):
         item.update(tool_use_id=dados.get("toolUseId"), modelo=familia(dados.get("model")) if dados.get("model") else None)
     except (OSError, ValueError):
         pass
-    try:
-        grande = transcricao.stat().st_size > TRANSCRICAO_MAX
+    try:  # caminho vazio ou que não é arquivo: a linha sai com os campos nulos
+        grande = transcricao.stat().st_size > TRANSCRICAO_MAX if transcricao.is_file() else None
     except OSError:
         grande = None
     item["transcricao_grande"] = bool(grande)
