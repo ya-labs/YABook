@@ -37,6 +37,10 @@ usam o mesmo `$n`; o provedor é só rótulo de cada chat.
 - `task agente vincular $n`: este chat assume `$n`, com a frente como tarefa
   ativa; o agente criado sozinho para o chat é mesclado. Avisa quando outro chat
   usou `$n` nas últimas 2 horas.
+- `task agente unir $duplicado $n`: junta o mesmo chat que ganhou dois números; com `--previa`, mostra sem gravar.
+  Nada é apagado, o dono de frente é sempre o que fica e os recados do número que saiu chegam ao que ficou. Com um
+  dos dois usado nas últimas 2 horas, pede `--mesmo-trabalhando`; destino concluído é recusado.
+- O chat que o aplicativo do Claude continua com outro id mantém o número sozinho.
 - `task retomar $n` (ou `task agente retomar $n`): frente, tarefas recentes,
   últimas linhas do Registro, rodadas, sem depender da transcrição.
   Agente dono de [frente](frentes.md) retoma pelo plano dela.
