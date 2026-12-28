@@ -33,19 +33,15 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
 
     def test_each_coordinator_is_in_exactly_one_group_and_the_twelve_add_up(self):
         groups = self.evaluate("""
-            h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(Infinity).filter(Boolean) });
-            icon = () => null; clearTimeout = () => {}; setTimeout = () => 0; teamSection = (key, title, content, options) => h("section", { key, count: options.count }, content);
             const person = (turno, numero) => ({ turno, numero, referencia: "$" + numero, ultimo: "2026-12-27T08:00:00-03:00", abertos: [] });
             const data = { orquestradores: [], outros: [], coordenadores: Array.from({ length: 12 }, (_, n) => ({
               frente: "+F" + n, numero: 50 + n, cor: "azul", fila: [], agente: person(n % 3 === 0, 50 + n),
               desenvolvedores: n === 4 ? [person(true, 97)] : [] })) };
             const waits = [{ frente: "+F0", texto: "Posso?", em: "2026-12-27T09:00:00-03:00" }, { frente: "+F5", texto: "Instalo?", em: "2026-12-27T09:00:00-03:00" }];
-            const found = [];
-            const walk = (node) => { if (node?.tag === "section" && ["precisa", "trabalhando", "parados"].includes(node.attrs.key)) found.push([node.attrs.key, node.attrs.count, node.children]); else (node?.children || []).forEach(walk); };
-            walk(teamPage(data, waits, null, {}));
-            found.map(([key, count, children]) => [key, count]);
+            const model = teamModel(data, waits, {});
+            ["precisa", "trabalhando", "parado"].map((key) => [key, model[key].length]);
         """, [])
-        self.assertEqual(groups, [["precisa", 2], ["trabalhando", 4], ["parados", 6]])
+        self.assertEqual(groups, [["precisa", 2], ["trabalhando", 4], ["parado", 6]])
 
     def test_every_agent_panel_opens_and_a_long_talk_starts_at_the_newest(self):
         shown = self.evaluate("""
@@ -58,7 +54,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             document.getElementById = () => panel;
             beginPanel = () => (app.painelRequest = 1);
             focusPanel = () => {};
-            icon = () => null; markdown = (text) => text; loadingState = () => "Lendo"; panelHeader = (title) => h("header", {}, title);
+            icon = agentIcon = () => null; markdown = (text) => text; loadingState = () => "Lendo";
             const person = { nome: "Orquestrador", referencia: "$1@casa", numero: 1, turno: true, abertos: [], mensagem: { texto: "tudo certo", em: "2026-12-27T10:00:00-03:00" }, campos: [] };
             const job = { id: "c", numero: 7, titulo: "Busca", etapa: "Pronto para dev", fazendo: true };
             const texts = [];
@@ -74,7 +70,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             openTalk({ chave: "x", entre: [{ nome: "Tasks" }, { nome: "Agentes" }] });
             Promise.resolve().then(() => {
               const first = words(drawn);
-              find(drawn, (node) => node.tag === "button" && node.attrs["data-focus"] === "eq-anteriores").attrs.onclick();
+              find(drawn, (node) => node.tag === "button" && node.attrs["data-focus"] === "agt-anteriores").attrs.onclick();
               return [...texts, first, words(drawn)];
             });
         """, [])
@@ -921,26 +917,48 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         found = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, children: children.flat(Infinity).filter(Boolean) });
             const words = (node) => typeof node === "string" ? node : Array.isArray(node) ? node.map(words).join(" ") : node?.children ? words(node.children) : "";
-            const usage = words(teamUsage({ contas: [{ nome: "Um", estado: "estimado", usado: 40, renova: "2026-12-29T12:00:00-03:00", renova_aproximada: true,
-              lido: "2026-12-26T09:00:00-03:00", leitura: { antiga: true }, sem_calibragem: true }] }));
-            ({ usage, ok: teamNote({ falhas: { dados: false } }), bad: words(teamNote({ falhas: { esperas: true }, lidos: { dados: "2026-12-27T10:00:00-03:00" } })) })
+            const old = new Date(Date.now() - 3 * 3600000).toISOString(), noon = "2026-12-27T12:00:00-03:00";
+            const accounts = { contas: [{ nome: "Um", estado: "estimado", usado: 40, renova: "2026-12-29T12:00:00-03:00", renova_aproximada: true,
+              leitura: { lido: old }, sem_calibragem: true }, { nome: "Dois", estado: "sem_dados" }] };
+            ({ usage: words(teamUsage(accounts)), notes: teamAccounts(accounts)[0].limites[1].nota, ok: teamNote({ falhas: { dados: false } }),
+               bad: words(teamNote({ falhas: { esperas: true, uso: true, conversas: true }, lidos: { dados: "2026-12-27T10:00:00-03:00", esperas: noon } })), noon: when(noon) })
         """, [])
-        for part in ("estimado", "(aproximado)", "leitura antiga", "sem calibração"):
-            self.assertIn(part, found["usage"])
+        self.assertIn("lido  há 3 h", found["usage"])
+        self.assertEqual(found["usage"].count("sem leitura"), 3)
+        for part in ("estimado", "(aproximado)", "sem calibração"):
+            self.assertIn(part, found["notes"])
         self.assertIsNone(found["ok"])
-        self.assertIn("Não foi possível atualizar. Na tela, o que foi lido", found["bad"])
+        self.assertEqual(found["bad"], "Não foi possível ler as perguntas, o uso e as conversas. Na tela, o que foi lido " + found["noon"])
+
+    def test_the_account_connected_here_comes_first_in_the_usage(self):
+        found = self.evaluate("""
+            const contas = ["a", "b", "c"].map((conta) => ({ conta, nome: conta, estado: "sem_dados" }));
+            ["b", null].map((conectada) => teamAccounts({ contas, conectada }).map((account) => account.nome).join(""));
+        """, [])
+        self.assertEqual(found, ["bac", "abc"])
+
+    def test_a_usage_reading_is_old_after_two_hours_or_once_its_window_renewed(self):
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => children.flat(Infinity).join("");
+            const at = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
+            const age = (leitura, renova, curta) => [].concat(teamAccounts({ contas: [{ nome: "Um", estado: "real", usado: 4, renova, leitura, curta }] })[0].antiga ?? "nova").join("");
+            [age({ lido: at(-38), antiga: true }, at(600)), age({ lido: at(-121) }, at(600)), age({ lido: at(-38) }, at(-5)), age(undefined, at(600)),
+             age({ lido: at(-38) }, at(600), { lido: at(-38), renova: at(60) }), age({ lido: at(-38) }, at(600), { lido: at(-40), renova: at(-1) })];
+        """, [])
+        self.assertEqual(found, ["nova", "lido há 2 h", "lido há 38 min", "sem leitura nova", "nova", "lido há 40 min"])
 
     def test_agents_screen_rereads_and_rearms_when_the_tab_comes_back(self):
         found = self.evaluate("""
             const done = [];
-            currentView = () => "agentes"; render = () => done.push("desenha"); loadQueue = () => ({ finally: (then) => { done.push("fila"); then(); } });
+            currentView = () => "agentes"; render = () => done.push("desenha");
+            document.documentElement = { classList: { toggle: (name, on) => done.push(name + on) } };
             app.equipe = { em: Date.now() };
             document.hidden = true; teamAgain(); teamBack();
             const hidden = done.length;
             document.hidden = false; teamBack();
             ({ hidden, done, em: app.equipe.em })
         """, [])
-        self.assertEqual(found, {"hidden": 0, "done": ["fila", "desenha"], "em": 0})
+        self.assertEqual(found, {"hidden": 1, "done": ["dormindotrue", "dormindofalse", "desenha"], "em": 0})
 
     def test_map_orders_fronts_by_what_waits_then_what_runs(self):
         found = self.evaluate("""
@@ -987,7 +1005,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
     def test_map_rereads_when_the_tab_comes_back(self):
         found = self.evaluate("""
             const done = [];
-            currentView = () => "mapa"; render = () => done.push("desenha");
+            currentView = () => "mapa"; render = () => done.push("desenha"); document.documentElement = { classList: { toggle() {} } };
             app.mapaEquipe = { em: Date.now() };
             document.hidden = true; teamBack();
             const hidden = done.length;
@@ -1702,46 +1720,38 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
 
     def test_a_stopped_chat_is_not_a_question_and_a_loose_agent_with_one_needs_the_person(self):
         groups = self.evaluate("""
-            h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(Infinity).filter(Boolean) });
-            icon = () => null; clearTimeout = () => {}; setTimeout = () => 0; teamSection = (key, title, content, options) => h("section", { key, count: options.count }, content);
             const person = (numero) => ({ turno: false, numero, referencia: "$" + numero, ultimo: "2026-12-19T08:00:00-03:00", abertos: [] });
             const count = (waits) => {
               const data = { orquestradores: [], outros: [person(45)], coordenadores: [{ frente: "+Fluxo Git", numero: 89, cor: "vermelho", fila: [], agente: person(89), desenvolvedores: [] }] };
-              const found = [];
-              const walk = (node) => { if (node?.tag === "section" && node.attrs.count) found.push([node.attrs.key, node.attrs.count]); else (node?.children || []).forEach(walk); };
-              walk(teamPage(data, waits, null, {}));
-              return found;
+              const model = teamModel(data, waits, {});
+              return ["precisa", "parado", "outro"].map((key) => [key, model[key].length]).filter(([, many]) => many);
             };
             const wait = (agente, frente, parou, texto = "Posso?") => ({ agente, frente, parou, texto, em: "2026-12-27T09:00:00-03:00" });
             [count([wait("$89", "+Fluxo Git", true), wait("$45", null, true)]), count([wait("$45", null, false)]),
              count([wait("$45", null, false, "O pedido anterior segue parado.")])];
         """, [])
-        self.assertEqual(groups, [[["parados", 1], ["outros", 1]], [["precisa", 1], ["parados", 1]], [["parados", 1], ["outros", 1]]])
+        self.assertEqual(groups, [[["parado", 1], ["outro", 1]], [["precisa", 1], ["parado", 1]], [["parado", 1], ["outro", 1]]])
 
     def test_the_working_card_names_the_card_or_the_helper_and_never_a_message(self):
         shown = self.evaluate("""
-            h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(Infinity).filter(Boolean) });
-            const text = (node) => typeof node !== "object" ? String(node) : node.children.map(text).join("");
-            const find = (node) => typeof node !== "object" ? null : String(node.attrs.class).startsWith("agc-faz") ? text(node) : node.children.map(find).find(Boolean);
             const person = (extra) => ({ turno: true, abertos: [], frase: "Sim", passo: "Peça pro time", ...extra });
-            const does = (agente, desenvolvedores = []) => find(coordinatorCard({ item: { frente: "+Guia", numero: 9, agente, desenvolvedores, fila: [] },
-              face: { nome: "+Guia", cor: "azul", papel: "coordenador" }, developers: [], waits: [], group: "trabalhando" }));
+            const does = (agente, desenvolvedores = []) => teamWork({ frente: "+Guia", numero: 9, agente, desenvolvedores, fila: [] }).texto;
             [does(person({ card: { id: "a", numero: 7, titulo: "Escrever o guia" } })), does(person({ abertos: ["Revisar os testes"] })),
              does(person({}), [person({ titulo: "$12 Medir o tempo" })]), does(person({}))];
         """, [])
-        self.assertEqual(shown, ["@7 Escrever o guia", "Revisar os testes", "Medir o tempo", "Sem descrição do trabalho"])
+        self.assertEqual(shown, ["Escrever o guia", "Revisar os testes", "Medir o tempo", ""])
 
     def test_the_coordinator_panel_names_the_front_first_and_shows_five_of_the_queue(self):
         shown = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, attrs: attrs || {}, children: children.flat(Infinity).filter((c) => c !== null && c !== false && c !== undefined) });
-            icon = () => null; beginPanel = () => 1; focusPanel = () => {}; panelHeader = (title) => h("header", {}, title);
+            icon = agentIcon = () => null; beginPanel = () => 1; focusPanel = () => {};
             let drawn; fill = (node, ...content) => { if (!drawn) drawn = content; }; document.getElementById = () => ({});
             const queue = Array.from({ length: 7 }, (_, n) => ({ id: "c" + n, numero: n + 1, titulo: "Card " + n, etapa: "a fazer" }));
             openTeamPanel({ nome: "+Tasks", numero: 58, papel: "coordenador", cor: "azul" }, null, [], [], queue);
             const all = []; const walk = (node) => { if (typeof node !== "object") return; all.push(node); (node.children || []).forEach(walk); };
             drawn.forEach(walk);
-            const tag = all.find((node) => node.attrs.class === "frente-tag");
-            [tag.children.map((child) => child.children[0]), all.filter((node) => node.tag === "li").length,
+            const title = all.find((node) => node.tag === "h2");
+            [[title.children[0], title.children[1].children[0]], all.filter((node) => node.tag === "li").length,
              all.filter((node) => node.tag === "button" && String(node.children[0]).startsWith("Ver todas")).map((node) => node.children[0])];
         """, [])
         self.assertEqual(shown, [["Tasks", "%58"], 5, ["Ver todas (7)"]])
@@ -1900,7 +1910,7 @@ vm.runInContext("app.estado = {hoje: '2026-12-23'}; fetchAttachment = async () =
             renderBell(); warnNewReminders();
             [found["sino-contador"].textContent, found["sino-contador"].hidden, warned]
         """
-        self.assertEqual(self.evaluate(expression, reminders), ["1", False, ["Novo lembrete: Aqui", ["lb-aqui"]]])
+        self.assertEqual(self.evaluate(expression, reminders), ["1", False, [["lb-aqui"], "Novo lembrete: Aqui"]])
         self.assertEqual(self.evaluate(expression, reminders[:1])[1:], [True, []])
 
     def test_questions_keep_their_own_icon_and_legacy_tasks_get_a_task_icon(self):

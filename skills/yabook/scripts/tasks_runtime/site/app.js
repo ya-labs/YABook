@@ -2023,19 +2023,37 @@ function renderBell() {
   bell.classList.toggle("ativo", total > 0);
 }
 
-function warnNewReminders() {
-  const seen = seenReminders();
-  const fresh = remindersHere().filter((item) => !seen.has(item.id));
-  if (!fresh.length) return;
+const reminderMessage = (items) => (items.length === 1 ? "Novo lembrete: " + items[0].texto : `${items.length} lembretes novos neste quadro`);
+
+function markRemindersSeen(items) {
   const keep = new Set((app.lembretes || []).map((item) => item.id));
-  const stored = [...seen].filter((id) => keep.has(id)).concat(fresh.map((item) => item.id));
-  try { localStorage.setItem(REMINDERS_SEEN, JSON.stringify(stored)); } catch (e) { /* sem armazenamento: avisa de novo */ }
-  const message = fresh.length === 1 ? "Novo lembrete: " + fresh[0].texto : `${fresh.length} lembretes novos neste quadro`;
-  showReminderToast(message, fresh.length);
-  postReminder({ acao: "aviso", ids: fresh.map((item) => item.id) }).catch(() => {});
-  if ("Notification" in window && Notification.permission === "granted") {
-    try { new Notification("YABook Tasks", { body: message, tag: "yabook-lembretes" }); } catch (e) { /* aviso na tela basta */ }
+  const stored = new Set([...seenReminders(), ...items.map((item) => item.id)].filter((id) => keep.has(id)));
+  try { localStorage.setItem(REMINDERS_SEEN, JSON.stringify([...stored])); } catch (e) { /* sem armazenamento: avisa de novo */ }
+}
+
+// Com um painel aberto, o aviso na tela espera ele fechar; o sino e a notificação do sistema não esperam.
+function warnNewReminders() {
+  const seen = seenReminders(), told = app.lembretesAvisados ||= new Set(), held = app.lembretesSeguros || [];
+  const fresh = remindersHere().filter((item) => !seen.has(item.id) || held.includes(item.id));
+  const untold = fresh.filter((item) => !told.has(item.id));
+  if (untold.length) {
+    untold.forEach((item) => told.add(item.id));
+    postReminder({ acao: "aviso", ids: untold.map((item) => item.id) }).catch(() => {});
+    if ("Notification" in window && Notification.permission === "granted") {
+      try { new Notification("YABook Tasks", { body: reminderMessage(untold), tag: "yabook-lembretes" }); } catch (e) { /* aviso na tela basta */ }
+    }
   }
+  if (!fresh.length || document.getElementById("painel")?.hidden === false) return;
+  app.lembretesSeguros = [];
+  markRemindersSeen(fresh);
+  app.avisoNaTela = { node: showReminderToast(reminderMessage(fresh), fresh.length), ids: fresh.map((item) => item.id) };
+}
+
+// Aviso que já estava na tela quando o painel abriu: sai e volta quando ele fechar.
+function holdReminderToast() {
+  if (!app.avisoNaTela?.node.isConnected) return;
+  app.avisoNaTela.node.remove();
+  app.lembretesSeguros = app.avisoNaTela.ids;
 }
 
 function showReminderToast(message, count) {
@@ -2047,6 +2065,7 @@ function showReminderToast(message, count) {
     h("button", { class: "botao-icone discreto", type: "button", "aria-label": "Dispensar aviso", title: "Dispensar",
       onclick: () => toast.remove() }, icon("fechar")));
   document.body.append(toast);
+  return toast;
 }
 
 function reminderTarget(item) {
@@ -2133,6 +2152,8 @@ function openReminders(fromBell) {
   app.painelLembretes = true;
   app.painelTarefa = null;
   const items = app.lembretes || [];
+  app.lembretesSeguros = [];  // a pessoa está vendo a lista: não avisa de novo ao fechar
+  markRemindersSeen(remindersHere());
   const groups = REMINDER_GROUPS.map(([kind, title]) => [title, items.filter((item) => item.destino?.tipo === kind)])
     .filter(([, list]) => list.length);
   fill(panel, panelHeader([icon("sino"), " Lembretes"]),
@@ -2496,6 +2517,7 @@ function panelHeader(title, action = null) {
 
 function beginPanel() {
   const panel = document.getElementById("painel");
+  holdReminderToast();
   const focused = document.activeElement;
   if (focused && focused !== document.body && !panel.contains(focused)) app.painelOrigem = focused;
   app.painelRequest = (app.painelRequest || 0) + 1;
@@ -2526,6 +2548,7 @@ function closePanel(restoreFocus = true) {
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   app.painelFechando = setTimeout(() => {
     panel.hidden = true; panel.classList.remove("fechando");
+    warnNewReminders();
     if (app.rascunhoDigitado) { app.rascunhoDigitado = false; render(); }  // só agora: refazer a tela antes perderia o clique em Salvar
   }, duration);
   if (restoreFocus !== false) {
@@ -3310,8 +3333,6 @@ async function loadDecisions() {
 }
 
 // Tela Agentes (@903): só lê. Os cartões saem primeiro; o que espera a pessoa e o uso das contas chegam depois.
-const TEAM_RECENT = 86400000;  // desenvolvedor parado há mais tempo que isso só entra na conta
-
 function loadTeam() {
   if (app.equipe && (app.equipe.andando || Date.now() - app.equipe.em < 15000)) return app.equipe;
   // Enquanto a fila de pedidos não termina, ela não recomeça: senão o que ainda ia chegar se perde.
@@ -3330,11 +3351,11 @@ function loadTeam() {
     screenRead("/api/tela-agentes", (data) => { reading.erro = ""; arrive("dados")(data); }, failed("dados")).catch((error) => arrive("erro")(error.message)),
     screenRead("/api/tela-agentes/esperas", (data) => { reading.comCoordenadores = data.com_coordenadores; arrive("esperas")(data.esperas); }, failed("esperas"))
       .catch(() => arrive("esperas")(reading.esperas || [])),
-    api("/api/uso").then(arrive("uso"), () => arrive("uso")(reading.uso || null)),
+    api("/api/uso").then((usage) => { failed("uso")(false, new Date().toISOString()); arrive("uso")(usage); }, () => { failed("uso")(true); arrive("uso")(reading.uso || null); }),
   ]);
   // O resto depois, um de cada vez: juntos, os pedidos pesados se atrasam no mesmo processo.
   reading.tudo = [
-    () => screenRead("/api/tela-agentes/conversas", (data) => arrive("conversas")(data.conversas)),
+    () => screenRead("/api/tela-agentes/conversas", (data) => arrive("conversas")(data.conversas), failed("conversas")),
     () => screenRead("/api/tela-agentes/entregas", (data) => arrive("entregas")(data.entregas)),
   ].reduce((before, next) => before.then(next).catch(() => {}), reading.primeira)
     .finally(() => { reading.andando = false; reading.em = Date.now(); });
@@ -3357,20 +3378,14 @@ async function screenRead(path, arrive, failed = () => {}) {
   retryLater(path, data.atualizando || data.falhou, again);
 }
 
-// Releitura que falhou com dado na tela: avisa e diz a hora do que está sendo mostrado.
-function teamNote(reading) {
-  if (!Object.values(reading.falhas || {}).some(Boolean)) return null;
-  const shown = Object.values(reading.lidos || {}).sort()[0];
-  return h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar" + (shown ? `. Na tela, o que foi lido ${when(shown)}` : ""));
-}
-
 // A releitura periódica e a volta para a aba: com a aba escondida nada é pedido; ao voltar, relê e rearma.
 function teamAgain() {
   if (currentView() !== "agentes" || document.hidden) return;
-  loadQueue(false).finally(render);  // "na fila" e "PC livre" não podem ficar da primeira abertura
+  render();
 }
 
 function teamBack() {
+  document.documentElement.classList.toggle("dormindo", document.hidden);  // a luz dos agentes para com a aba escondida
   if (document.hidden) return;
   if (currentView() === "mapa") {  // o Mapa relê na hora e rearma a releitura
     if (app.mapaEquipe) app.mapaEquipe.em = 0;
@@ -3381,21 +3396,10 @@ function teamBack() {
   teamAgain();
 }
 
-const teamCard = (card) => (card ? (card.numero ? `@${card.numero} ` : "") + card.titulo : "");
-
-// A situação e há quanto tempo; quem trabalha vale antes da pergunta aberta, que aparece logo abaixo.
-function teamSituation(person, waits) {
-  const [text, symbol, kind] = person?.turno ? ["Trabalhando" + (person.desde ? " " + agentAgo(person.desde) : ""), "seta", "trabalhando"]
-    : waits.length ? ["Espera você " + agentAgo(waits[0].em), "pergunta", "esperando"]
-      : [person?.ultimo ? (person.fora ? "Visto " : "Parado ") + agentAgo(person.ultimo) : "Sem chat neste PC", "pausa", "parado"];
-  return h("span", { class: "agc-situacao", "data-situacao": kind }, icon(symbol), text);
-}
-
-// Três ordens: espera a pessoa, trabalhando, parado.
-const teamRank = (person, waits) => (waits.length ? 0 : person?.turno ? 1 : 2);
-
-// Três formas, uma por situação: quem precisa da pessoa, quem trabalha e quem está parado.
 const shortFront = (name) => name.replace(/^\+/, "");
+const teamCard = (card) => (card ? (card.numero ? `@${card.numero} ` : "") + card.titulo : "");
+const teamBoss = (name) => name.replace(/^Orquestrador d[eo] (.)/, (_, letter) => "Orquestrador " + letter.toUpperCase());
+const teamChatName = (person) => (person.titulo || "").replace(/^[$%]\d+[\s·:-]*/, "");  // o nome do chat, sem o número
 
 function teamMark(front) {
   return h("i", { class: "agc-marca", "aria-hidden": "true", ...frontColor(front) });
@@ -3405,169 +3409,398 @@ function teamName_(name, number, face) {
   return h("span", { class: "agc-nome" }, teamMark(face), h("b", {}, shortFront(name)), number ? h("small", {}, "%" + number) : null);
 }
 
+// Ícone do agente: o símbolo do que ele cuida, em traço de 24 por 24.
+const TEAM_ICONS = {
+  orquestrador: "M9 3h6v5h-6zM12 8v4M5 16v-4h14v4M12 12v4M3 16h4v4h-4zM10 16h4v4h-4zM17 16h4v4h-4z",
+  memoria: "M3 4h18v5H3zM5 9v11h14V9M9 13h6",
+  agentes: "M6 4h6v6H6zM3 20l2-6h8l2 6zM15 5h4v5h-4M17 14h2.5l1.5 6h-3",
+  tasks: "M4 4h16v16H4zM8 12l3 3 5-6",
+  plugin: "M9 3v5M15 3v5M6 8h12v5l-4 4h-4l-4-4zM12 17v4",
+  produto: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
+  rotinas: "M4 11V7h15M16 4l3 3-3 3M20 13v4H5M8 14l-3 3 3 3",
+  docs: "M5 3h9l5 5v13H5zM14 3v5h5M9 13h6M9 17h6",
+  "fluxo-git": "M4 3h4v4h-4zM4 17h4v4h-4zM16 3h4v4h-4zM6 7v10M18 7v4l-3 3H6",
+  metricas: "M4 4v16h17M9 16v-4M13.5 16V7M18 16v-6",
+  design: "M4 20l1.5-5.5L16 4l4 4L9.5 18.5zM13.5 6.5l4 4M5.5 14.5l4 4",
+  desenvolvedor: "M7 7l-4 5 4 5M17 7l4 5-4 5M14 5l-4 14",
+  ia: "M6 6h12v12h-12zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3",
+};
+const TEAM_ICON = "M8 4h8v7H8zM4 20l2-6h12l2 6z";  // frente sem desenho próprio e chat sem frente
+
+// `gira`: trabalhando, a luz percorre a borda; `acesa`: espera a pessoa. Só o coordenador tem a cor da frente.
+function agentIcon(face, size, state = "") {
+  const name = face.papel === "orquestrador" ? "orquestrador" : docSlug(shortFront(face.nome || "")), colored = face.papel === "coordenador" && face.cor;
+  const mark = h("span", { class: ["agt-icone", state, colored ? "" : "neutro"].filter(Boolean).join(" "), "aria-hidden": "true", ...(colored ? frontColor(face) : {}),
+    // atraso pelo número, em múltiplos de 1/60 s: cada luz começa num ponto, e todas mudam no mesmo quadro
+    style: `--l:${size}px;--atraso:${(-((face.numero || 0) * 50 % 192) / 60).toFixed(6)}s` },
+    state === "gira" ? [h("span", { class: "halo" }, h("i")), h("span", { class: "volta" }, h("i"))] : null);
+  mark.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24"><path d="${TEAM_ICONS[name] || TEAM_ICON}"/>${name === "ia" ? '<path class="cheio" d="M10 10h4v4h-4z"/>' : ""}</svg>`);
+  return mark;
+}
+
+// Há quanto tempo; o relógio da página mantém o texto em dia.
+const teamAgo = (ts) => (ts ? h("span", { "data-agente-ts": ts }, agentAgo(ts)) : null);
+
 // O que a frente faz: o card em andamento; sem ele, o nome dado ao ajudante ou desenvolvedor que roda. Mensagem nunca.
+function teamWork(item) {
+  const team = [item.agente, ...item.desenvolvedores].filter(Boolean), card = item.agente?.card || item.fila.find((entry) => entry.fazendo);
+  return { card, texto: card?.titulo || team.filter((person) => person.turno).flatMap((person) => person.abertos || []).find(Boolean)
+    || teamChatName(item.desenvolvedores.find((person) => person.turno && person.titulo) || {}) };
+}
+
+// A mesma coisa em uma linha, com o número do card (tela Mapa).
 function teamDoing(item) {
-  const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
-  return teamCard(item.agente?.card) || teamCard(item.fila.find((card) => card.fazendo))
-    || team.filter((person) => person.turno).flatMap((person) => person.abertos || []).find(Boolean)
-    || item.desenvolvedores.find((person) => person.turno && person.titulo)?.titulo.replace(/^[$%]\d+[\s·:-]*/, "");
+  const { card, texto } = teamWork(item);
+  return teamCard(card) || texto;
 }
 
-function coordinatorCard({ item, face, developers, waits, group }) {
-  const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
-  const main = (item.agente?.turno ? item.agente : team.find((person) => person.turno) || item.agente) || null;
-  const hands = item.desenvolvedores.filter((person) => person.turno).length;
-  const asked = group === "precisa" ? waits[0] : null;
-  const since = asked ? asked.em : group === "trabalhando" ? main?.desde : main?.ultimo;
-  const doing = teamDoing(item);
-  const open = () => openTeamPanel(face, item.agente, waits, developers, item.fila);
-  return h("li", { class: "caixa agc agc-" + group, ...frontCard(face) },
-    h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:coord" + item.numero, onclick: open },
-      teamName_(item.frente, item.numero, face),
-      group === "parado" ? h("small", {}, since ? agentAgo(since) : "sem chat neste PC") : null,
-      asked ? h("strong", { class: "agc-pergunta" }, asked.pergunta || asked.texto) : null,
-      asked?.mais ? h("small", {}, `+${asked.mais} ${asked.mais > 1 ? "pedidos" : "pedido"}`) : null,
-      group === "trabalhando" ? h("span", { class: "agc-faz" + (doing ? "" : " agc-sem") }, doing || "Sem descrição do trabalho") : null,
-      group === "trabalhando" ? h("small", { class: "agc-rodape" }, since ? agentAgo(since) : "",
-        hands ? h("span", {}, `${hands} ${hands > 1 ? "desenvolvedores" : "desenvolvedor"}`) : null) : null),
-    asked ? h("p", { class: "agc-acao" }, asked.link ? h("a", { class: "botao pequeno primario", href: asked.link }, "Abrir o chat") : null,
-      h("small", {}, asked.em ? agentAgo(asked.em) : "")) : null);
+const personWork = (person) => ({ card: person.card, texto: person.card?.titulo || (person.abertos || []).find(Boolean) || "" });
+
+// Só pergunta clara (termina em "?") ou pedido de permissão põe alguém em "Precisam de você", coordenador também.
+// Chat que a pessoa parou não é pergunta. O que sobra segue na lista, parado.
+const clearWait = (item) => !item.parou && (item.permissao || (item.pergunta || item.texto).includes("?"));
+const teamAsked = (wait) => wait.pergunta || wait.texto || (wait.parou ? "O chat foi interrompido" : "Aguardando sua permissão");
+const teamMore = (waits) => waits.length - 1 + (waits[0].mais || 0);
+
+const TEAM_TALKS = 3;
+const TEAM_MESSAGES = 10;
+
+// Cada um num grupo só: espera a pessoa, trabalha ou está parado. A busca marca quem sai da vista, sem tirar da lista.
+function teamModel(data, found, reading) {
+  const waits = found.filter(clearWait), halted = found.filter((item) => !clearWait(item));
+  const of = (test) => waits.filter(test).sort((a, b) => Date.parse(a.em) - Date.parse(b.em));
+  const text = (app.busca || "").trim().toLowerCase();
+  const matches = (...values) => !text || values.join(" ").toLowerCase().includes(text);
+  const bosses = data.orquestradores.map((person, index) => ({ key: "orq" + index, person, waits: person.fora ? [] : of((item) => item.frente === "Orquestrador"),
+    face: { nome: teamBoss(person.nome), numero: person.numero, papel: "orquestrador", cor: "" } }));
+  const people = data.coordenadores.map((item) => {
+    const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, its = of((wait) => wait.frente === item.frente), work = teamWork(item);
+    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno);
+    return { key: "f" + item.numero, face, item, person: item.agente, waits: its, work, group: its.length ? "precisa" : working ? "trabalhando" : "parado",
+      since: its.length ? its[0].em : working ? working.desde : item.agente?.ultimo,
+      developers: item.desenvolvedores.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia) })),
+      shown: matches("%" + item.numero, item.frente, teamCard(item.agente?.card), item.fila.map(teamCard).join(" "), work.texto, its.map(teamAsked).join(" ")) };
+  }).sort((a, b) => a.face.numero - b.face.numero);
+  // Agente sem frente com pergunta aberta precisa de você; os demais só aparecem trabalhando ou parados no meio.
+  const loose = data.outros.map((person) => {
+    const its = of((wait) => wait.agente === person.referencia);
+    return { key: "s" + person.referencia, person, waits: its, work: personWork(person), group: its.length ? "precisa" : "outro",
+      since: its.length ? its[0].em : person.turno ? person.desde : person.ultimo,
+      face: { nome: teamChatName(person) || person.referencia.split("@")[0], numero: person.numero, papel: "desenvolvedor", cor: "" },
+      shown: matches(person.referencia, teamCard(person.card), person.frase, person.titulo, its.map(teamAsked).join(" ")) };
+  }).filter(({ person, waits, shown }) => (text ? shown : person.turno || waits.length || halted.some((wait) => wait.agente === person.referencia)));
+  const group = (name) => [...people, ...loose].filter((entry) => entry.group === name);
+  const talks = (reading.conversas || []).filter((talk) => matches(talk.entre.map((face) => face.nome + " " + (face.numero || "")).join(" "), talk.assunto, talk.ultimo));
+  const usual = talks.filter((talk) => !talk.entre.some((face) => face.nome.startsWith("Recados")));
+  return { text, bosses, everyone: [...people, ...loose], precisa: group("precisa").sort((a, b) => Date.parse(a.since) - Date.parse(b.since)),
+    trabalhando: group("trabalhando"), parado: group("parado"), outro: group("outro"), total: talks.length,
+    talks: text || app.equipeConversas ? talks : usual.slice(0, TEAM_TALKS) };
 }
 
-function orchestratorCard(person, waits) {
-  const face = { nome: person.nome, numero: person.numero, papel: "orquestrador", cor: "" };
-  return h("button", { type: "button", class: "agc-bloco-topo", "data-focus": "agc:orq" + person.nome, onclick: () => openTeamPanel(face, person, waits) },
-    h("strong", {}, person.nome.replace("Orquestrador de casa", "Orquestrador · Casa").replace("Orquestrador do trabalho", "Orquestrador · Trabalho")),
-    teamSituation(person, waits));
+const TEAM_PARTS = { dados: "os agentes", esperas: "as perguntas", uso: "o uso", conversas: "as conversas" };
+
+// Leitura que falhou: diz o que não veio e a hora do que está sendo mostrado.
+function teamNote(reading) {
+  const bad = Object.keys(TEAM_PARTS).filter((part) => reading.falhas?.[part]);
+  if (!bad.length) return null;
+  const shown = bad.map((part) => reading.lidos?.[part]).filter(Boolean).sort()[0];
+  return h("p", { class: "aviso erro", role: "alert" }, "Não foi possível ler " + bad.map((part) => TEAM_PARTS[part]).join(", ").replace(/, ([^,]+)$/, " e $1")
+    + (shown ? `. Na tela, o que foi lido ${when(shown)}` : ""));
 }
 
-// O que roda agora, só com o que já é lido: o que faltar não aparece.
-function teamNow(data) {
-  const made = data.coordenadores.flatMap((item) => item.desenvolvedores).filter((person) => person.turno && person.card?.numero);
-  const queue = app.fila?.data?.programa === "ligado" ? app.fila.data.trabalhos : null;
-  const waiting = queue?.filter((job) => ["agendado", "segurado"].includes(job.situacao)).length;
-  if (!queue && !data.versao) return null;  // sem fila, PC nem versão, o bloco some e os outros ocupam o espaço
-  const parts = [made.map((person) => `$${person.numero} em @${person.card.numero}`).join(", "),
-    waiting ? `${waiting} na fila` : "", queue ? (queue.some((job) => job.situacao === "rodando") ? "PC ocupado" : "PC livre") : "",
-    data.versao ? "versão " + data.versao : ""].filter(Boolean);
-  return h("div", { class: "agc-bloco-topo" }, h("strong", {}, "Agora"), h("span", { class: "agc-uma", title: parts.join(" · ") }, parts.join(" · ")));
+// As duas janelas de cada conta: 5 horas e semana. A conta conectada neste PC vem primeiro. Sem leitura, a conta continua na tela e diz isso.
+function teamAccounts(usage) {
+  const zone = { timeZone: "America/Sao_Paulo" }, day = (date) => date.toLocaleDateString("pt-BR", { ...zone, day: "2-digit", month: "2-digit" });
+  const renews = (iso, hour) => "renova " + (day(new Date(iso)) === day(new Date()) ? "hoje" : day(new Date(iso)))
+    + (hour ? " às " + new Date(iso).toLocaleTimeString("pt-BR", { ...zone, hour: "2-digit", minute: "2-digit" }) : "");
+  // Antiga: mais de 2 horas, ou a janela já renovou depois dela (o servidor então não manda a leitura da semana).
+  const old = (lido, renova) => Date.now() - Date.parse(lido) > 7200000 || Date.parse(renova) <= Date.now();
+  const here = (account) => Number(account.conta === usage.conectada);
+  return [...(usage?.contas || [])].sort((a, b) => here(b) - here(a)).map((account) => {
+    const short = account.curta, week = account.estado !== "sem_dados";
+    const read = week && account.leitura, stale = [read && old(read.lido, account.renova) && read.lido, short && old(short.lido, short.renova) && short.lido].filter(Boolean).sort()[0];
+    return { nome: account.nome, antiga: stale ? ["lido ", teamAgo(stale)] : week && !read ? "sem leitura nova" : null, limites: [
+      { nome: "5 horas", usado: short?.usado ?? null, nota: short?.renova ? renews(short.renova, true) : "" },
+      { nome: "Semana", usado: week ? account.usado : null, nota: !week ? "" : [account.estado === "real" ? "" : "estimado",
+        account.renova ? renews(account.renova) + (account.renova_aproximada ? " (aproximado)" : "") : "", account.sem_calibragem ? "gasto novo sem calibração" : ""].filter(Boolean).join(" · ") }] };
+  });
 }
 
-// Uso das contas em uma linha: o gasto da semana e quando renova. Sem leitura, o bloco não aparece.
+const teamBar = (used) => h("span", { class: "agt-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, used)}%` }));
+
 function teamUsage(usage) {
-  const accounts = (usage?.contas || []).filter((account) => account.estado !== "sem_dados");
-  if (!accounts.length) return null;
-  return h("div", { class: "agc-bloco-topo agc-uso" }, h("strong", {}, "Uso"), h("div", { class: "agc-contas" }, accounts.map((account) =>
-    h("div", { class: "agc-conta" },
-      h("span", {}, `${account.nome} · ${Math.round(account.usado)}%${account.estado === "real" ? "" : " estimado"}`),
-      h("div", { class: "uso-barra", "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, account.usado)}%` })),
-      h("small", {}, [account.renova ? "renova " + new Date(account.renova).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" }) + (account.renova_aproximada ? " (aproximado)" : "") : null,
-        account.leitura?.antiga ? "leitura antiga, de " + when(account.lido) : null,
-        account.sem_calibragem ? "gasto novo sem calibração" : null].filter(Boolean).join(" · "))))));
+  const accounts = teamAccounts(usage);
+  return accounts.length ? h("button", { type: "button", class: "agt-usos", "data-agt": "uso", "data-focus": "agt:uso" }, accounts.map(({ nome, antiga, limites }) =>
+    h("span", { class: "agt-uso" + (antiga ? " velha" : "") }, h("b", {}, nome, antiga ? h("small", {}, antiga) : null),
+      limites.map(({ nome, usado }) => [h("span", {}, nome), usado === null ? h("span", { class: "sem" }, "sem leitura") : [teamBar(usado), h("span", {}, `${Math.round(usado)}% usado`)]])))) : null;
+}
+
+const teamTitle = (text, id, count, state) => h("div", { class: "agt-grupo" }, h("span", { class: "agt-ponto", "data-situacao": state }), h("h2", { id }, text), h("span", { class: "n" }, count || ""));
+
+function teamBossItem({ key, person, waits, face }) {
+  const state = person.turno ? ["trabalhando ", teamAgo(person.desde)] : waits.length ? h("span", { class: "agt-selo laranja" }, "espera você ", teamAgo(waits[0].em))
+    : person.ultimo ? [person.fora ? "visto " : "parado ", teamAgo(person.ultimo)] : "sem chat neste PC";
+  const body = [agentIcon(face, 36, person.fora ? "" : "aqui"), h("b", {}, face.nome, person.fora ? null : h("span", { class: "agt-selo acento" }, "neste PC")), h("small", {}, state)];
+  return person.fora ? h("div", { class: "agt-orq longe", "data-chave": key }, body)
+    : h("button", { type: "button", class: "agt-orq", "data-chave": key, "data-agt": "painel", "data-focus": "agt:" + key }, body);
+}
+
+const teamChat = (link, name, kind = "") => (link ? h("a", { class: "botao primario" + kind, href: link }, "Abrir o chat", h("span", { class: "sr-only" }, " de " + name)) : null);
+const teamAskClass = (text) => "agt-pergunta" + (text.length > 260 ? " enorme" : text.length > 150 ? " longa" : "");
+// A chave é a da pergunta: outra pergunta é outro parágrafo, que entra em cena; a mesma fica como está.
+const teamAskText = ({ waits }) => [h("p", { "data-chave": waits[0].chave }, teamAsked(waits[0])), teamMore(waits) ? h("small", {}, `e mais ${teamMore(waits)}`) : null];
+
+// Um bloco só: a pergunta escolhida à esquerda e quem espera à direita, do que espera há mais tempo para o mais novo.
+function teamAsks(list, chosen, moved) {
+  const seen = list.filter((entry) => entry.shown), many = seen.length > 4, title = teamTitle("Precisam de você", "agt-t-pre", seen.length, "pede");
+  if (!seen.length) return [title, h("p", { class: "agt-ninguem-espera" }, app.equipe?.falhas?.esperas && !app.equipe.lidos?.esperas ? "As perguntas não foram lidas." : "Ninguém espera você agora.")];
+  const tab = (entry) => h("button", { type: "button", role: "tab", class: "agt-quem", id: "agt-a-" + entry.key, "data-chave": entry.key, "data-agt": "foco", "data-focus": "agt:" + entry.key,
+    "aria-controls": "agt-pergunta", "aria-selected": String(entry === chosen), tabindex: entry === chosen ? "0" : "-1" }, agentIcon(entry.face, many ? 36 : 46, "acesa"),
+    h("span", {}, h("span", { class: "agt-cab" }, h("b", {}, shortFront(entry.face.nome)), h("span", { class: "agt-tempo" }, teamAgo(entry.since))), h("span", { class: "agt-trecho" }, teamAsked(entry.waits[0]))),
+    many ? h("span", { class: "agt-balao", "aria-hidden": "true" }, teamAsked(entry.waits[0])) : null);
+  return [title, h("div", { class: "agt-mesa" + (seen.length === 1 ? " uma" : "") },
+    h("div", { class: "agt-elenco" + (many ? " muitos" : ""), role: "tablist", "aria-labelledby": "agt-t-pre" }, seen.map(tab)),
+    h("div", { class: "agt-ficha" },
+      h("div", { id: "agt-pergunta", role: "tabpanel", "aria-labelledby": "agt-a-" + chosen.key, class: teamAskClass(teamAsked(chosen.waits[0])) + (moved ? " troca" : "") }, teamAskText(chosen)),
+      h("div", { class: "agt-pe" }, teamChat(chosen.waits[0].link, shortFront(chosen.face.nome), " grande"),
+        h("button", { type: "button", class: "botao discreto", "data-agt": "painel", "data-de": chosen.key, "data-focus": "agt:detalhes" }, "Ver detalhes"))))];
+}
+
+const teamItem = (entry, ...content) => h("button", { type: "button", hidden: !entry.shown, "data-chave": entry.key, "data-agt": "painel", "data-focus": "agt:" + entry.key }, content);
+const teamSeen = (list) => list.filter((entry) => entry.shown).length;
+
+function teamWorking(list) {
+  return [teamTitle("Trabalhando", "agt-t-tra", teamSeen(list), "faz"), list.length ? h("div", { class: "agt-quatro" }, list.map((entry) =>
+    teamItem(entry, agentIcon(entry.face, 42, "gira"), h("span", {},
+      h("span", { class: "agt-cab" }, h("b", {}, shortFront(entry.face.nome)), h("span", { class: "agt-tempo" }, teamAgo(entry.since))),
+      h("span", { class: "agt-faz" + (entry.work.texto ? "" : " vazio") }, entry.work.texto || "Sem descrição do trabalho"))))) : h("p", { class: "agt-ninguem" }, "Ninguém trabalhando agora.")];
+}
+
+function teamStopped(list, others) {
+  return [teamTitle("Parados", "agt-t-par", teamSeen(list), "para"), h("div", { class: "agt-vagas" }, list.map((entry) =>
+    teamItem(entry, agentIcon(entry.face, 30), h("b", {}, shortFront(entry.face.nome)), h("span", { class: "agt-tempo" }, entry.since ? teamAgo(entry.since) : "sem chat neste PC")))),
+    others.length ? h("details", { class: "agt-outros" }, h("summary", { "data-focus": "agt:outros" }, `Outros agentes (${others.length})`), others.map((entry) =>
+      teamItem(entry, h("b", {}, entry.face.nome), entry.person.turno ? "trabalhando " : "parado ", teamAgo(entry.since)))) : null];
+}
+
+// Cada ponta da conversa: o ícone e o nome; o desenvolvedor leva o número, porque o nome é o da frente.
+const teamSide = (face) => [agentIcon(face, 24), h("b", {}, shortFront(face.nome)), face.papel === "desenvolvedor" && face.numero ? h("span", { class: "agt-num" }, "$" + face.numero) : null];
+const teamPair = ([from, to]) => [teamSide(from), h("span", { class: "seta" }, icon("seta")), h("span", { class: "sr-only" }, "para"), teamSide(to)];
+
+function teamTalks({ text, total, talks }, reading) {
+  return [h("div", { class: "agt-grupo" }, h("h2", { id: "agt-t-con" }, "Conversas entre agentes"), !text && (app.equipeConversas || total > talks.length)
+    ? h("button", { type: "button", class: "botao discreto", "data-agt": "todas", "data-focus": "agt:todas" }, app.equipeConversas ? "Mostrar só as últimas" : `Ver todas (${total})`) : null),
+    talks.length ? talks.map((talk) => h("button", { type: "button", class: "agt-conversa", "data-chave": talk.chave, "data-agt": "conversa", "data-focus": "agt:c" + talk.chave },
+      h("span", { class: "agt-par" }, teamPair(talk.entre)), h("span", { class: "agt-assunto", title: talk.assunto }, talk.assunto), h("span", { class: "agt-tempo" }, teamAgo(talk.em))))
+      : h("p", { class: "agt-ninguem" }, reading.conversas ? "Nenhum recado nas últimas 24 horas." : reading.falhas?.conversas ? "As conversas não foram lidas." : "Lendo as conversas…")];
+}
+
+function teamDraw(model, usage, reading, chosen) {
+  const { text, precisa, trabalhando, parado, outro, talks } = model, none = (list) => !!text && !teamSeen(list), stopped = [...parado, ...outro];
+  const section = (kind, title, hidden, content) => h("section", { class: kind, "aria-labelledby": title, hidden }, content);
+  return [teamNote(reading), h("div", { class: "agt-estado" }, h("div", { class: "agt-orqs" }, model.bosses.map(teamBossItem)), teamUsage(usage)),
+    section("agt-precisam", "agt-t-pre", none(precisa), teamAsks(precisa, chosen)),
+    section("agt-solto", "agt-t-tra", none(trabalhando), teamWorking(trabalhando)),
+    section("agt-parados agt-bandeja", "agt-t-par", none(stopped) || !stopped.length, teamStopped(parado, outro)),
+    section("agt-conversas agt-bandeja", "agt-t-con", !!text && !talks.length, teamTalks(model, reading)),
+    text && !talks.length && [precisa, trabalhando, stopped].every(none) ? h("p", { class: "agt-vazio" }, "Nenhum agente ou conversa com esse texto.") : null];
+}
+
+// Iguala os filhos de `old` aos de `next` trocando só o que mudou: o que continua igual fica no lugar, com o foco, a rolagem e a luz.
+function patchChildren(old, next) {
+  const kind = (node) => [node.nodeName, node.dataset?.chave ?? node.getAttribute?.("class")?.split(" ")[0]].join(" ");
+  const before = [...old.childNodes], pairs = [...next.childNodes].map((node) => {
+    const index = before.findIndex((other) => kind(other) === kind(node));
+    return [node, index < 0 ? null : before.splice(index, 1)[0]];
+  });
+  before.forEach((node) => node.remove());
+  let place = old.firstChild;
+  for (const [node, kept] of pairs) {
+    if (!kept) { old.insertBefore(node, place); continue; }
+    if (kept === place) place = place.nextSibling; else old.insertBefore(kept, place);
+    if (kept.isEqualNode(node)) continue;
+    if (kept.nodeType !== 1) { kept.data = node.data; continue; }
+    for (const { name } of [...kept.attributes]) if (!node.hasAttribute(name) && !["open", "data-fora"].includes(name)) kept.removeAttribute(name);
+    for (const { name, value } of node.attributes) if (kept.getAttribute(name) !== value) kept.setAttribute(name, value);
+    patchChildren(kept, node);
+  }
+}
+
+// A tela é um nó só enquanto a página vive: cada leitura muda o que mudou, sem redesenhar o resto.
+function teamPage(data, found, usage, reading) {
+  const screen = app.equipeTela ||= { node: teamRoot() };
+  Object.assign(screen, { usage, model: teamModel(data, found, reading) });
+  clearTimeout(app.equipeTimer);  // a pergunta respondida some em até um minuto
+  app.equipeTimer = setTimeout(teamAgain, 45000);
+  patchChildren(screen.node, h("div", {}, teamDraw(screen.model, usage, reading, teamChosen(screen))));
+  if (screen.model.text) for (const details of screen.node.querySelectorAll(".agt-outros")) details.open = true;
+  teamMeasure();
+  setTimeout(teamLights);  // depois de a tela entrar na página
+  return screen.node;
+}
+
+function teamChosen({ model, foco }) {
+  const seen = model.precisa.filter((entry) => entry.shown);
+  return seen.find((entry) => entry.key === foco) || seen[0];
+}
+
+function teamFocus(key) {
+  const screen = app.equipeTela;
+  if (teamChosen(screen)?.key === key) return;
+  screen.foco = key;
+  patchChildren(screen.node.querySelector(".agt-precisam"), h("div", {}, teamAsks(screen.model.precisa, teamChosen(screen), true)));
+}
+
+function teamClick(event) {
+  const target = event.target.closest("[data-agt]"), { model, usage } = app.equipeTela;
+  if (!target) return;
+  const key = target.dataset.de || target.dataset.chave, action = target.dataset.agt;
+  if (action === "foco") teamFocus(key);
+  else if (action === "uso") openUsage(usage);
+  else if (action === "todas") { app.equipeConversas = !app.equipeConversas; render(); }
+  else if (action === "conversa") openTalk(model.talks.find((talk) => talk.chave === key));
+  else {
+    const { face, person, waits, developers, item, work, group } = [...model.bosses, ...model.everyone].find((entry) => entry.key === key);
+    openTeamPanel(face, person, waits, developers, item?.fila, group === "trabalhando" || person?.turno ? work : null);
+  }
+}
+
+function teamKeys(event) {
+  const tabs = [...event.currentTarget.querySelectorAll(".agt-quem")], at = tabs.indexOf(event.target.closest(".agt-quem"));
+  const next = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+  if (at < 0 || next === undefined || event.ctrlKey || event.altKey || event.metaKey) return;
+  event.preventDefault();
+  const tab = tabs[(next + tabs.length) % tabs.length];
+  teamFocus(tab.dataset.chave);
+  tab.focus();
+}
+
+function teamRoot() {
+  const node = h("div", { class: "agt-tela", onclick: teamClick, onkeydown: teamKeys });
+  new ResizeObserver(() => teamMeasure()).observe(node);
+  document.fonts.ready.then(() => teamMeasure(true));
+  return node;
+}
+
+// A ficha tem a altura da maior pergunta: trocar não empurra o resto da tela.
+function teamMeasure(again = false) {
+  const screen = app.equipeTela, shown = screen?.node.querySelector(".agt-pergunta");
+  if (!shown?.offsetWidth) return;
+  const seen = screen.model.precisa.filter((entry) => entry.shown), mark = [shown.offsetWidth, ...seen.map(({ waits }) => teamAsked(waits[0]) + teamMore(waits))].join("|");
+  if (mark === screen.medida && !again) return;
+  screen.medida = mark;
+  const probe = h("div", { "aria-hidden": "true", style: `--altura:0px;position:absolute;visibility:hidden;width:${shown.offsetWidth}px` });
+  shown.after(probe);
+  screen.node.style.setProperty("--altura", Math.max(...seen.map((entry) => {
+    probe.className = teamAskClass(teamAsked(entry.waits[0]));
+    return Math.ceil(fill(probe, teamAskText(entry)).getBoundingClientRect().height);
+  })) + "px");
+  probe.remove();
+}
+
+// As luzes giram juntas, no mesmo quadro, e a de quem saiu da vista para.
+const teamAway = globalThis.IntersectionObserver ? new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) target.toggleAttribute("data-fora", !isIntersecting);
+}) : null;
+
+function teamLights() {
+  const marks = [...document.querySelectorAll(".agt-tela .agt-icone.gira")];
+  marks.forEach((mark) => teamAway?.observe(mark));
+  const lights = marks.flatMap((mark) => mark.getAnimations({ subtree: true })).filter((light) => light.playState === "running" && light.startTime !== null);
+  const start = Math.min(...lights.map((light) => light.startTime));
+  for (const light of lights) if (light.startTime !== start) light.startTime = start;
+}
+
+// Painel: partes definidas, o mais útil primeiro.
+function startPanel() {
+  app.painelLembretes = false;
+  app.painelTarefa = null;
+  return beginPanel();
+}
+
+function teamPanel(mark, title, note, ...body) {
+  fill(document.getElementById("painel"), h("header", { class: "agt-topo" }, mark, h("div", {}, h("h2", { id: "painel-titulo", tabindex: "-1" }, title), note ? h("p", {}, note) : null),
+    h("button", { type: "button", class: "botao-icone discreto", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"))), h("div", { class: "agt-corpo" }, body));
+  focusPanel();
+}
+
+const teamPart = (title, count, ...content) => h("section", { class: "agt-parte" }, title ? h("h3", {}, title, count ? h("span", { class: "n" }, count) : null) : null, content);
+const teamTask = (card, text = teamCard(card)) => h("button", { type: "button", class: "agt-card", onclick: () => openTask(card.id) }, text);
+const teamList = (items) => h("ul", { class: "agt-linhas" }, items.map((item) => h("li", {}, item)));
+
+function openUsage(usage) {
+  startPanel();
+  teamPanel(null, "Uso", "Quanto já foi usado de cada conta", teamAccounts(usage).map((account) => teamPart(account.nome, account.antiga,
+    account.limites.map(({ nome, usado, nota }) => h("div", { class: "agt-janela" }, h("div", {}, h("span", {}, nome), h("span", {}, usado === null ? "sem leitura" : Math.round(usado) + "%")),
+      usado === null ? null : teamBar(usado), nota ? h("small", {}, nota) : null)))));
 }
 
 function teamDevelopers(face, developers) {
-  if (!developers.length) return null;
   const old = developers.filter(({ person, waits }) => !person.turno && !waits.length && Date.now() - Date.parse(person.ultimo) > 86400000);
-  const list = (items) => h("ul", { class: "eq-devs" }, items.map(({ person, waits }) => h("li", {},
-    h("button", { type: "button", class: "eq-dev", "data-focus": "eqd:" + person.referencia,
-      onclick: () => openTeamPanel({ ...face, numero: person.numero, papel: "desenvolvedor" }, person, waits) },
-      h("b", {}, "$" + person.numero), h("span", {}, teamCard(person.card) || (person.turno ? person.passo : person.frase) || ""),
-      h("small", { class: waits.length && !person.turno ? "agc-espera" : "" }, person.turno ? "trabalhando" : waits.length ? "espera você" : agentAgo(person.ultimo))))));
+  const list = (items) => teamList(items.map(({ person, waits }) => h("button", { type: "button", class: "agt-card agt-dev",
+    onclick: () => openTeamPanel({ ...face, numero: person.numero, papel: "desenvolvedor" }, person, waits, [], [], person.turno ? personWork(person) : null) },
+    h("span", { class: "agt-num" }, "$" + person.numero), h("span", {}, person.card?.titulo || teamChatName(person) || "Sem descrição do trabalho"),
+    person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando") : waits.length ? h("span", { class: "agt-selo laranja" }, "espera você") : h("span", { class: "agt-tempo" }, agentAgo(person.ultimo)))));
   return [list(developers.filter((item) => !old.includes(item))),
-    old.length ? h("details", { class: "eq-parados" }, h("summary", {}, `${old.length} ${old.length > 1 ? "parados" : "parado"}`), list(old)) : null];
+    old.length ? h("details", { class: "agt-outros" }, h("summary", {}, `${old.length} ${old.length > 1 ? "parados" : "parado"}`), list(old)) : null];
 }
 
-// Seção que abre e fecha; o navegador lembra a escolha. A busca abre sem mudar o que está guardado.
-function teamSection(key, title, content, { closed = false, forced = false, count = null, beside = null, note = "", extra = null } = {}) {
-  const stored = localStorage.getItem("yabook.agentes." + key);
-  const open = forced || (stored ? stored === "aberta" : !closed);
-  return h("details", { class: "recolhivel agc-secao", "aria-label": title, open,
-    ontoggle: (event) => { if (!forced) localStorage.setItem("yabook.agentes." + key, event.currentTarget.open ? "aberta" : "fechada"); } },
-    h("summary", { "data-focus": "agc-secao:" + key }, h("h2", {}, title, count === null ? null : h("span", { class: "agc-contagem" }, ` (${count})`)), beside),
-    note ? h("p", { class: "vazio" }, note) : null, content, extra);
-}
+const personState = (person) => (person?.turno ? "trabalhando " + agentAgo(person.desde) : person?.ultimo ? (person.fora ? "visto " : "parado ") + agentAgo(person.ultimo) : "sem chat neste PC").trim();
 
-const teamGrid = (cards, empty, kind) => (cards.length ? h("ul", { class: "agc-grade", "data-grade": kind }, cards) : h("p", { class: "vazio" }, empty));
-
-function openTeamPanel(face, person, waits, developers = [], queue = []) {
-  app.painelLembretes = false;
-  app.painelTarefa = null;
-  const panel = document.getElementById("painel"), request = beginPanel();
-  const part = (heading, ...content) => h("section", { class: "eq-parte" }, h("h3", {}, heading), content);
-  const wait = (item) => h("div", { class: "eq-pergunta" },
-    h("small", { class: "eq-tempo" }, agentAgo(item.em)),
-    h("p", { class: "eq-texto" }, item.texto),
-    item.recomendacao ? h("p", { class: "eq-recomenda" }, "Recomendação: " + item.recomendacao.replace(/^recomendo[\s:,]*/i, "").replace(/\.$/, "")) : null,
-    h("p", { class: "eq-linha" }, item.link ? h("a", { class: "botao pequeno primario", href: item.link }, "Abrir o chat") : null,
-      h("button", { type: "button", class: "botao pequeno", onclick: () => { (app.decisoesTexto = app.decisoesTexto || new Set()).add(item.chave); closePanel(false); location.hash = "perguntas"; } }, "Ver em Decisões")));
-  const job = (card) => h("button", { type: "button", class: "eq-card", onclick: () => openTask(card.id) },
-    card.numero ? [h("b", {}, "@" + card.numero), " " + card.titulo] : card.titulo);
-  const arrived = (app.equipe?.entregas || []).filter((item) => item.frente?.numero === face.numero);
-  const said = h("div", { class: "eq-lido" }, person && !person.mensagem && person.referencia ? loadingState() : null);
+function openTeamPanel(face, person, waits, developers = [], queue = [], work = null) {
+  const request = startPanel(), name = shortFront(face.nome), boss = face.papel === "orquestrador", said = h("div", {});
   const show = (data) => {
+    if (!data.mensagem) return;
     const fields = (data.campos || []).filter(([label]) => ["Resultado", "Mudou", "Próxima etapa"].includes(label));
-    fill(said, data.mensagem ? part(["Última mensagem", h("small", {}, when(data.mensagem.em))],
-      fields.map(([label, value]) => h("p", {}, h("b", {}, label + ": "), value)),
-      h("details", { class: "eq-inteira", open: !fields.length }, h("summary", {}, "Ler a mensagem inteira"), h("div", { class: "ler" }, markdown(data.mensagem.texto))),
-      data.coordenador ? h("p", { class: "eq-linha" }, h("small", {}, "Responde: " + data.coordenador)) : null) : null);
+    fill(said, teamPart("Última mensagem", when(data.mensagem.em), fields.map(([label, value]) => h("p", { class: "agt-nota" }, h("b", {}, label + ": "), value)),
+      h("details", { class: "agt-outros" }, h("summary", {}, "Ler a mensagem inteira"), h("div", { class: "ler" }, markdown(data.mensagem.texto))),
+      data.coordenador ? h("p", { class: "agt-nota" }, "Responde: " + data.coordenador) : null));
   };
-  // no painel do coordenador o nome vem antes do número
-  const tag = face.papel === "coordenador" ? h("span", { class: "frente-tag", "data-papel": face.papel, ...frontColor(face) },
-    h("span", {}, shortFront(face.nome)), face.numero ? h("small", {}, "%" + face.numero) : null) : frontTag(face);
+  const asks = waits.map((wait) => h("section", { class: "agt-parte pede" }, h("p", { class: "agt-fala" }, wait.texto || teamAsked(wait)),
+    wait.recomendacao ? h("p", { class: "agt-nota" }, "Recomendação: " + wait.recomendacao.replace(/^recomendo[\s:,]*/i, "").replace(/\.$/, "")) : null,
+    h("div", { class: "agt-pe" }, teamChat(wait.link, name), h("button", { type: "button", class: "botao discreto",
+      onclick: () => { (app.decisoesTexto = app.decisoesTexto || new Set()).add(wait.chave); closePanel(false); location.hash = "perguntas"; } }, "Ver em Decisões"))));
+  const chat = person?.link && !waits.length ? h("div", { class: "agt-pe" }, teamChat(person.link, name)) : null;
+  const hands = developers.filter((item) => item.person.turno).length, helpers = (person?.abertos || []).filter((text) => text && text !== work?.texto);
+  const doing = work ? teamPart("Fazendo agora", "", h("p", { class: "agt-fala" }, work.texto || "Sem descrição do trabalho"),
+    work.card?.numero || hands ? h("p", { class: "agt-nota" }, work.card?.numero ? teamTask(work.card, "@" + work.card.numero) : null, work.card?.numero && hands ? " · " : null,
+      hands ? `${hands} ${hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
+    helpers.length ? h("p", { class: "agt-nota" }, "Ajudantes: " + helpers.join(", ")) : null, chat) : waits.length ? null : teamPart("", "", h("p", { class: "agt-nota" }, "Sem trabalho em andamento."), chat);
+  const places = (app.equipe?.dados?.orquestradores || []).map((item) => h("section", { class: "agt-parte agt-lugar" + (item.fora ? "" : " aqui") },
+    h("h3", {}, teamBoss(item.nome).replace("Orquestrador ", ""), item.fora ? null : h("span", { class: "agt-selo acento" }, "neste PC")), h("p", {}, personState(item)), item.fora ? null : teamChat(item.link, name)));
   const lined = [...queue].sort((a, b) => Boolean(b.fazendo) - Boolean(a.fazendo));
-  const queued = (card) => h("li", {}, job(card), h("span", { class: "selo " + (card.fazendo ? "cor-green" : "neutro") }, card.fazendo ? "fazendo" : card.etapa));
-  const title = [h("i", { class: "eq-faixa", "aria-hidden": "true", ...frontColor(face) }), tag, person ? h("span", { class: "eq-titulo-situacao" }, teamSituation(person, waits)) : null];
-  fill(panel, panelHeader(title), h("div", { class: "painel-corpo eq-painel" },
-    waits.length ? part("Espera você", waits.map(wait)) : null,
-    person?.card ? part("Tarefa", job(person.card)) : null,
-    person?.abertos?.length ? part("Agentes abertos por esta conversa", person.abertos.map((name) => h("p", {}, name || "agente"))) : null,
-    queue.length ? part("Na fila", h("ol", { class: "eq-fila" }, lined.slice(0, 5).map(queued)),
-      lined.length > 5 ? h("button", { type: "button", class: "botao pequeno", onclick: (event) => {
-        event.target.previousSibling.append(...lined.slice(5).map(queued)); event.target.remove();
-      } }, `Ver todas (${lined.length})`) : null) : null,
-    face.papel === "coordenador" && arrived.length ? part("Pronto, chega na próxima sincronização", arrived.map((item) =>
-      item.card ? h("button", { type: "button", class: "eq-card", onclick: () => openTask(item.card.id) }, item.titulo) : h("p", {}, item.titulo))) : null,
-    said,
-    developers.length ? part("Desenvolvedores", teamDevelopers(face, developers)) : null,
-    person ? h("div", { class: "eq-linha" }, person.link ? h("a", { class: "botao pequeno", href: person.link }, "Abrir o chat") : null,
-      person.chave ? h("button", { type: "button", class: "botao pequeno", onclick: () => openAgent(person.chave, "lista") }, "Abrir a ficha") : null) : null));
-  focusPanel();
+  const queued = (card) => h("li", { class: "agt-tarefa" }, teamTask(card, card.titulo), h("span", { class: "agt-selo" + (card.fazendo ? " azul" : "") }, card.fazendo ? "fazendo" : card.etapa.toLowerCase()),
+    card.numero ? h("span", { class: "ref" }, "@" + card.numero) : null);
+  const talks = (app.equipe?.conversas || []).filter((talk) => talk.entre.some((side) => side.papel === face.papel && side.numero === face.numero)).slice(0, 3);
+  const arrived = face.papel === "coordenador" ? (app.equipe?.entregas || []).filter((item) => item.frente?.numero === face.numero) : [];
+  teamPanel(agentIcon(face, 52, boss ? "aqui" : waits.length ? "acesa" : work ? "gira" : ""),
+    [boss ? "Orquestrador" : name, face.numero ? h("span", { class: "agt-num" }, (face.papel === "coordenador" ? "%" : "$") + face.numero) : null],
+    boss ? "Distribui o trabalho" : waits.length ? h("span", { class: "agt-selo laranja" }, "Espera você " + agentAgo(waits[0].em))
+      : work ? h("span", { class: "agt-selo azul" }, ["Trabalhando", agentAgo(person?.desde)].filter(Boolean).join(" · ")) : h("span", { class: "agt-selo" }, personState(person).replace(/^./, (letter) => letter.toUpperCase())),
+    asks, boss ? h("div", { class: "agt-dois" }, places) : doing,
+    queue.length ? teamPart("Na fila", queue.length, h("ul", { class: "agt-linhas" }, lined.slice(0, 5).map(queued)), lined.length > 5 ? h("button", { type: "button", class: "botao discreto", onclick: (event) => {
+      event.stopPropagation(); event.target.previousSibling.append(...lined.slice(5).map(queued)); event.target.remove();
+    } }, `Ver todas (${lined.length})`) : null) : null,
+    talks.length ? teamPart("Conversas recentes", "", teamList(talks.map((talk) => h("button", { type: "button", class: "agt-card", onclick: () => openTalk(talk) },
+      h("span", { class: "agt-par" }, teamPair(talk.entre), h("span", { class: "agt-tempo" }, agentAgo(talk.em))), h("span", { class: "agt-sobre" }, talk.assunto))))) : null,
+    developers.length ? teamPart("Desenvolvedores", "", teamDevelopers(face, developers)) : null,
+    arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
   else if (person?.referencia) chatRequest("/api/tela-agentes/" + encodeURIComponent(person.referencia)).then(
     (data) => { if (request === app.painelRequest) show(data); },
-    () => { if (request === app.painelRequest) fill(said, h("p", { class: "vazio" }, "Não consegui ler a última mensagem.")); });
-}
-
-const teamName = (face) => (face.numero ? (face.papel === "desenvolvedor" ? "$" : face.papel === "coordenador" ? "%" : "$") + face.numero + " " : "") + face.nome;
-
-// Cada ponta: o número do coordenador ou do desenvolvedor e a frente, ou o nome do chat.
-function teamSide(face) {
-  return face.numero ? frontTag(face, shortFront(face.nome)) : h("span", { class: "agc-uma", title: face.nome }, face.nome.replace("Recados dos coordenadores", "Recados"));
-}
-
-// Uma entrada por par, sem caixa e sem trecho: quem, sobre o quê e quando. A troca inteira abre no painel.
-function teamTalk(talk) {
-  return h("li", { class: "agc-conversa" },
-    h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:conversa" + talk.chave, onclick: () => openTalk(talk) },
-      h("span", { class: "agc-ligacao" }, teamSide(talk.entre[0]), h("span", { "aria-label": "com" }, "↔"), teamSide(talk.entre[1])),
-      h("span", { class: "agc-uma agc-assunto" }, talk.assunto),
-      h("small", {}, agentAgo(talk.em))));
+    () => { if (request === app.painelRequest) fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a última mensagem.")); });
 }
 
 // Recado longo mostra as primeiras linhas; o resto abre no próprio lugar.
 function talkText(text) {
   const long = text.length > 420 || text.split("\n").length > 6;
-  const body = h("div", { class: "ler" + (long ? " eq-curto" : "") }, markdown(text));
-  return long ? [body, h("button", { type: "button", class: "link", onclick: (event) => { body.classList.remove("eq-curto"); event.currentTarget.remove(); } }, "Ler inteiro")] : body;
+  const body = h("div", { class: "ler" + (long ? " agt-curto" : "") }, markdown(text));
+  return long ? [body, h("button", { type: "button", class: "link", onclick: (event) => { body.classList.remove("agt-curto"); event.currentTarget.remove(); } }, "Ler inteiro")] : body;
 }
 
 function openTalk(talk) {
-  app.painelLembretes = false;
-  app.painelTarefa = null;
-  const panel = document.getElementById("painel"), request = beginPanel(), said = h("div", { class: "eq-lido" }, loadingState());
-  fill(panel, panelHeader(talk.entre.map((face) => (face.numero ? teamName(face) : face.nome)).join(" e ")), h("div", { class: "painel-corpo eq-painel" }, said));
-  focusPanel();
+  const request = startPanel(), said = h("div", { class: "agt-lido" }, loadingState());
+  teamPanel(null, talk.entre.map((face) => shortFront(face.nome) + (face.papel === "desenvolvedor" && face.numero ? " $" + face.numero : "")).join(" e "), "Recados das últimas 24 horas", said);
   chatRequest("/api/tela-agentes/conversa/" + talk.chave).then((data) => {
     if (request !== app.painelRequest) return;
     const all = data.assuntos.flatMap((subject) => subject.mensagens.map((message) => ({ ...message, card: subject.card })))
@@ -3579,83 +3812,13 @@ function openTalk(talk) {
         if (last && last.card?.id === message.card?.id) last.messages.push(message);
         else blocks.push({ card: message.card, messages: [message] });
       }
-      fill(said, blocks.map((block) => h("section", { class: "eq-parte" },
-        block.card ? h("h3", {}, h("button", { type: "button", class: "link", onclick: () => openTask(block.card.id) }, teamCard(block.card))) : null,
-        h("ol", { class: "eq-recados" }, block.messages.map((message) => h("li", {},
-          h("p", { class: "eq-linha" }, frontTag(message.quem), h("small", {}, when(message.em))), talkText(message.texto)))))),
-        all.length > many ? h("button", { type: "button", class: "botao pequeno", "data-focus": "eq-anteriores", onclick: () => draw(many + TEAM_MESSAGES) },
+      fill(said, blocks.map((block) => teamPart(block.card ? teamTask(block.card) : "", "", teamList(block.messages.map((message) =>
+        [h("p", { class: "agt-par" }, teamSide(message.quem), h("span", { class: "agt-tempo" }, when(message.em))), talkText(message.texto)])))),
+        all.length > many ? h("button", { type: "button", class: "botao", "data-focus": "agt-anteriores", onclick: () => draw(many + TEAM_MESSAGES) },
           `Ver anteriores (${all.length - many})`) : null);
     };
     draw(TEAM_MESSAGES);
-  }, () => { if (request === app.painelRequest) fill(said, h("p", { class: "vazio" }, "Não consegui ler a conversa.")); });
-}
-
-const TEAM_TALKS = 6;
-const TEAM_MESSAGES = 10;
-
-// Só pergunta clara (termina em "?") ou pedido de permissão põe alguém à espera da pessoa, coordenador também.
-// Chat que a pessoa parou não é pergunta. O que sobra segue na lista, parado.
-const clearWait = (item) => !item.parou && (item.permissao || (item.pergunta || item.texto).includes("?"));
-
-function teamPage(data, found, usage, reading) {
-  const waits = found.filter(clearWait), halted = found.filter((item) => !clearWait(item));
-  const of = (test) => waits.filter(test);
-  const text = (app.busca || "").trim().toLowerCase();
-  const matches = (...values) => !text || values.join(" ").toLowerCase().includes(text);
-  const bosses = data.orquestradores.map((person) => orchestratorCard(person, person.fora ? [] : of((item) => item.frente === "Orquestrador")));
-  const coordinators = data.coordenadores.map((item) => {
-    const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" };
-    const developers = item.desenvolvedores.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia) }));
-    const its = of((wait) => wait.frente === item.frente);
-    const team = [item.agente, ...item.desenvolvedores].filter(Boolean);
-    return { item, face, developers, waits: its, rank: teamRank({ turno: team.some((person) => person.turno) }, its) };
-  }).filter(({ item }) => matches("%" + item.numero, item.frente, teamCard(item.agente?.card), item.fila.map(teamCard).join(" ")))
-    .map((card) => ({ ...card, group: card.waits.length ? "precisa" : card.rank === 1 ? "trabalhando" : "parado" }))
-    .sort((a, b) => a.item.numero - b.item.numero);
-  // Agente sem frente com pergunta aberta precisa de você; os demais só aparecem trabalhando ou parados no meio.
-  const loose = data.outros.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia),
-    halted: halted.some((wait) => wait.agente === person.referencia) }))
-    .filter(({ person, waits, halted }) => (text ? matches(person.referencia, teamCard(person.card), person.frase, person.titulo) : person.turno || waits.length || halted));
-  const face = (person) => ({ nome: "Sem frente", numero: person.numero, papel: "desenvolvedor", cor: "" });
-  // o nome do chat antes do número
-  const looseName = (person) => {
-    const title = (person.titulo || "").replace(/^[$%]\d+[\s·:-]*/, "");
-    return h("span", { class: "agc-nome" }, title ? h("b", { class: "agc-uma" }, title) : null, h(title ? "small" : "b", {}, person.referencia.split("@")[0]));
-  };
-  const asking = loose.filter(({ waits }) => waits.length).map(({ person, waits }) => h("li", { class: "caixa agc agc-precisa" },
-    h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:outro" + person.referencia, onclick: () => openTeamPanel(face(person), person, waits) },
-      looseName(person),
-      h("strong", { class: "agc-pergunta" }, waits[0].pergunta || waits[0].texto)),
-    h("p", { class: "agc-acao" }, waits[0].link ? h("a", { class: "botao pequeno primario", href: waits[0].link }, "Abrir o chat") : null,
-      h("small", {}, waits[0].em ? agentAgo(waits[0].em) : ""))));
-  const others = loose.filter(({ waits }) => !waits.length).map(({ person }) => {
-    const since = person.turno ? person.desde : person.ultimo;
-    return h("li", { class: "caixa agc agc-parado" }, h("button", { type: "button", class: "agc-corpo", "data-focus": "agc:outro" + person.referencia,
-      title: teamCard(person.card) || person.titulo || "", onclick: () => openTeamPanel(face(person), person, []) },
-      looseName(person),
-      h("small", {}, `${person.turno ? "trabalhando" : "parado"}${since ? " " + agentAgo(since) : ""}`)));
-  });
-  const talks = (reading.conversas || []).filter((talk) => matches(talk.entre.map((face) => face.nome + " " + (face.numero || "")).join(" "), talk.assunto, talk.ultimo));
-  const usual = talks.filter((talk) => !talk.entre.some((face) => face.nome.startsWith("Recados")));
-  const shown = app.equipeConversas || text ? talks : usual.slice(0, TEAM_TALKS);
-  const group = (key, title, grid, extra = []) => {
-    const cards = [...coordinators.filter((card) => card.group === grid).map(coordinatorCard), ...extra];
-    return cards.length ? teamSection(key, title, teamGrid(cards, "", grid === "precisa" && cards.length >= 4 ? "precisa-muitos" : grid), { forced: !!text, count: cards.length }) : null;
-  };
-  clearTimeout(app.equipeTimer);  // a pergunta respondida some em até um minuto
-  app.equipeTimer = setTimeout(teamAgain, 45000);
-  return h("div", { class: "agc-tela" },
-    teamNote(reading),
-    h("div", { class: "agc-faixa-topo" }, bosses, teamUsage(usage), teamNow(data)),
-    group("precisa", "Precisam de você", "precisa", asking),
-    group("trabalhando", "Trabalhando", "trabalhando"),
-    group("parados", "Parados", "parado"),
-    coordinators.length ? null : h("p", { class: "vazio" }, "Nenhum coordenador com esse filtro."),
-    teamSection("conversas", "Conversas entre agentes",
-      teamGrid(shown.map(teamTalk), reading.conversas ? "Nenhum recado nas últimas 24 horas." : "Lendo as conversas…", "conversas"),
-      { extra: !text && talks.length > shown.length || app.equipeConversas ? h("button", { type: "button", class: "botao pequeno", "data-focus": "agc-todas",
-        onclick: () => { app.equipeConversas = !app.equipeConversas; render(); } }, app.equipeConversas ? `Mostrar só ${TEAM_TALKS}` : `Ver todas (${talks.length})`) : null }),
-    others.length ? teamSection("outros", "Outros agentes", teamGrid(others, "", "parado"), { closed: !text, forced: !!text, count: others.length }) : null);
+  }, () => { if (request === app.painelRequest) fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a conversa.")); });
 }
 
 function decisionsWaiting() {
@@ -6611,7 +6774,7 @@ async function render(updating) {
     boardShortcutObserver = null;
     document.getElementById("menu-codigo-tarefa")?.remove();
     if (main.childNodes.length !== 1 || main.firstChild !== node) {  // mesmo nó: preserva foco e seleção
-      if (opened.size) for (const details of node.querySelectorAll("details:not(.agc-secao)")) if (opened.has(detailKey(details))) details.open = true;
+      if (opened.size) for (const details of node.querySelectorAll("details:not(.agt-outros)")) if (opened.has(detailKey(details))) details.open = true;
       fill(main, node);
     }
     app.viewPronta = name;

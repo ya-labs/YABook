@@ -450,6 +450,73 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".doc-abrir", "Cores")
         self.web.ver("Tons de verão.", ".doc-texto")
 
+    def test_agentes_troca_a_pergunta_e_rele_sem_mover_a_tela_nem_reiniciar_a_luz(self):
+        self.web.js("""(() => {
+          const agora = new Date(Date.now() - 60000).toISOString(), nomes = ["Loja", "Casa", "Curso", "Plantas"];
+          const pessoa = (numero, turno) => ({ numero, turno, referencia: "$" + numero, desde: agora, ultimo: agora, abertos: turno ? ["Medir a parede"] : [], mensagem: { texto: "Oi", em: agora } });
+          const dados = { orquestradores: [{ nome: "Orquestrador de casa", ...pessoa(1, false) }], outros: [], lido_em: agora,
+            coordenadores: nomes.map((nome, n) => ({ frente: "+" + nome, cor: ["azul", "verde", "rosa", "preto"][n], numero: 10 + n, fila: [], agente: pessoa(10 + n, n > 1), desenvolvedores: [] })) };
+          const espera = (nome, pergunta) => ({ chave: nome, frente: "+" + nome, agente: "", pergunta, texto: pergunta, recomendacao: "", em: agora, link: "" });
+          const respostas = { "/api/tela-agentes": dados, "/api/tela-agentes/conversas": { conversas: [] }, "/api/tela-agentes/entregas": { entregas: null },
+            "/api/tela-agentes/esperas": { esperas: [espera("Loja", "Troco a vitrine?"), espera("Casa", "Pinto a parede inteira de azul, ou só a do fundo? ".repeat(9))] } };
+          window.leituras = 0;
+          const pedir = chatRequest, ler = api;
+          chatRequest = (rota, ...resto) => { if (!respostas[rota]) return pedir(rota, ...resto); leituras += 1; return Promise.resolve(structuredClone(respostas[rota])); };
+          api = (rota, ...resto) => rota !== "/api/uso" ? ler(rota, ...resto) : Promise.resolve({ contas: [{ nome: "Conta", estado: "sem_dados" }] });
+          app.equipe = null;
+          location.hash = "agentes";
+        })()""")
+        self.web.ver("Troco a vitrine?", ".agt-ficha")
+        self.web.esperar("document.querySelector('.agt-icone.gira').getAnimations({ subtree: true }).every((luz) => luz.startTime !== null) && !app.equipe.andando"
+                         " && document.getAnimations().every((item) => item.playState !== 'running' || item.effect.getTiming().iterations === Infinity)", "a luz girando e a tela parada")
+        estado = """(() => { const luzes = [...document.querySelectorAll('.agt-quatro .agt-icone')].flatMap((icone) => icone.getAnimations({ subtree: true }));
+          return [luzes.length, new Set(luzes.map((luz) => luz.startTime)).size, luzes[0].startTime, document.querySelector('.agt-solto').getBoundingClientRect().top]; })()"""
+        self.web.js("window.icone = document.querySelector('.agt-quatro .agt-icone'); 0")
+        antes = self.web.js(estado)
+        self.assertEqual(antes[:2], [4, 1])
+        self.web.clicar(".agt-quem", "Casa")
+        self.web.ver("Pinto a parede inteira", ".agt-ficha")
+        self.assertEqual(self.web.js(estado), antes)
+        self.web.tecla("ArrowUp")
+        self.web.ver("Troco a vitrine?", ".agt-ficha")
+        lidas = self.web.js("leituras")
+        self.web.js("app.equipe.em = 0; teamAgain()")
+        self.web.esperar("leituras > %d && !app.equipe.andando" % (lidas + 3), "a releitura")
+        self.assertEqual(self.web.js(estado), antes)
+        self.assertEqual(self.web.js("[icone.isConnected, document.activeElement.innerText.includes('Loja')]"), [True, True])
+        self.web.clicar(".agt-quatro button", "Curso")
+        self.web.ver("Fazendo agora", "#painel")
+
+    def test_aviso_de_lembrete_espera_o_painel_fechar_e_nao_se_repete(self):
+        self.web.js("""(() => { window.avisados = []; postReminder = async (corpo) => { avisados.push(...(corpo.ids || [])); return {}; };
+          const pedir = api; window.lista = [];
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: structuredClone(lista) }) : pedir(rota, ...resto); })()""")
+        novo = "lista.push({ id: '%s', texto: '%s', destino: { tipo: 'maquina', valor: 'qualquer' } }); loadReminders()"
+        aviso = "document.querySelectorAll('.aviso-lembrete').length"
+        self.abrir_card("Trocar a vitrine")
+        self.web.js(novo % ("a", "Regar as plantas"))
+        self.web.esperar("document.getElementById('sino-contador').textContent === '1'", "o sino contar")
+        self.assertEqual(self.web.js("[%s, avisados.join()]" % aviso), [0, "a"])
+        self.web.tecla("Escape")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        self.assertGreater(self.web.js("document.querySelector('.aviso-lembrete').getBoundingClientRect().top"), 700)
+        self.abrir_card("Trocar a vitrine")  # o aviso já na tela sai e volta uma vez
+        self.assertEqual(self.web.js(aviso), 0)
+        self.web.tecla("Escape")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        self.web.clicar(".aviso-lembrete button[aria-label='Dispensar aviso']")
+        self.abrir_card("Trocar a vitrine")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o painel fechado")
+        self.web.js("loadReminders()")
+        self.assertEqual(self.web.js("[%s, avisados.join()]" % aviso), [0, "a"])
+        self.web.clicar("#sino")  # chegou com a lista aberta: a pessoa já viu
+        self.web.js(novo % ("b", "Lavar o carro"))
+        self.web.ver("Lavar o carro", "#painel")
+        self.web.tecla("Escape")
+        self.web.esperar(FECHADO, "o painel fechado")
+        self.assertEqual(self.web.js(aviso), 0)
+
     # Todas
     def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):
         for largura in (1440, 390):

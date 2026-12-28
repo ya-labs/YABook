@@ -248,6 +248,19 @@ class AgentsScreenTest(unittest.TestCase):
         agents_talks.listing(self.store, self.cfg)
         agents_screen.waiting_for_you(self.store, self.cfg)
 
+    def test_a_pair_left_without_messages_and_a_saved_list_in_another_shape_do_not_break_the_talks(self):
+        face = lambda name: dict(nome=name, cor=None, numero=None, papel="desenvolvedor")
+        talk = lambda key, *texts: dict(chave=key, pares=dict(a=face("Guia"), b=face("Plano")), lados=dict(a=None, b=None),
+                                        mensagens=[dict(de="a", em=NOW.isoformat(), texto=text, card=None) for text in texts])
+        self.store.terms = ["Loja Alfa"]
+        with patch.object(agents_talks, "_collect", return_value=([talk("um", "Visita da Loja Alfa"), talk("dois", "Pode seguir.")], {})):
+            found = agents_talks.listing(self.store, self.cfg)["conversas"]
+        self.assertEqual([item["chave"] for item in found], ["dois"])
+        agents_talks._listed.clear()
+        (self.home / "dados/local/telas/pares.json").write_text("[]", encoding="utf-8")
+        with self.assertRaises(KeyError):
+            agents_talks.exchange(self.store, self.cfg, "dois")
+
     def test_a_target_given_by_number_reaches_that_agent_and_not_a_chat_without_name(self):
         self.chat(2, self.send("%12", "Pode seguir com o guia."))
         self.chat(12, "Certo.", title="Guia")
