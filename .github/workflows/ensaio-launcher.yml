@@ -1,0 +1,16 @@
+name: Ensaio da janela em Linux
+on: {push: {branches: ["1115-ensaio-linux"]}}
+permissions: {contents: read}
+jobs:
+  ensaio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - run: /usr/bin/python3 skills/yabook/scripts/yabook_launcher.py janela || echo "sem Tk, saiu com $?"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-tk xvfb imagemagick >/dev/null
+      - run: git config --global user.name e && git config --global user.email e@example.invalid && cd skills/yabook/tests && xvfb-run -a /usr/bin/python3 -m unittest -v test_launcher
+      - run: bash ensaio/rodar.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: foto, path: "${{ runner.temp }}/fotos"}
