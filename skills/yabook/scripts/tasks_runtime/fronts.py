@@ -181,10 +181,12 @@ def of_agent(store, data):
 
 
 def _write(store, item):
-    content = {key: value for key, value in item.items() if key != "id" and value not in (None, [], False)}
+    """Grava a frente; campo do arquivo que esta versão não conhece fica como está, para a versão nova não perdê-lo."""
+    path = _folder(store) / (item["id"] + ".json")
+    unknown = {key: value for key, value in (_read(path) or {}).items() if key not in item and key != "atualizado"}
+    content = dict(unknown, **{key: value for key, value in item.items() if key != "id" and value not in (None, [], False)})
     content.setdefault("cards", [])
-    atomic_write(_folder(store) / (item["id"] + ".json"),
-                 json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
+    atomic_write(path, json.dumps(dict(content, atualizado=now()), ensure_ascii=False, indent=2) + "\n")
 
 
 def _holder(store, items, task):
@@ -331,9 +333,16 @@ _STOP = {"de", "do", "da", "dos", "das", "e", "o", "a", "os", "as", "que", "para
 
 
 def _words(text):
-    """Raízes das palavras, sem acento nem maiúscula: as quatro primeiras letras, para "tela" achar "telas"."""
+    """Palavras sem acento, maiúscula nem plural em "s": "Telas" acha "tela"."""
     plain = "".join(char for char in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(char))
-    return {word[:4] for word in re.findall(r"\w+", plain.casefold()) if word not in _STOP and len(word) > 1}
+    words = (word for word in re.findall(r"\w+", plain.casefold()) if word not in _STOP and len(word) > 1)
+    return {word[:-1] if len(word) > 3 and word.endswith("s") else word for word in words}
+
+
+def _hits(wanted, words):
+    """Peso da busca num texto: palavra inteira vale 2; seis primeiras letras iguais, 1 ("documentação" e "documento")."""
+    return sum(2 if word in words else 1 if len(word) >= 6 and any(other[:6] == word[:6] for other in words if len(other) >= 6)
+               else 0 for word in wanted)
 
 
 def _contact(item, here):
@@ -354,7 +363,7 @@ def who(store, subject, machine=None):
     scored = []
     for item in listing(store):
         name, cares = _words(item["nome"]), _words(item.get("cuida"))
-        score = sum(2 if word in name else 1 for word in wanted if word in name or word in cares)
+        score = 2 * _hits(wanted, name) + _hits(wanted, cares)
         if score:
             scored.append((score, item))
     scored.sort(key=lambda entry: -entry[0])

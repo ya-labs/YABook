@@ -688,7 +688,7 @@ def front_command(args, store, cfg, tasks):
         return fronts.who(store, " ".join(filter(None, (args.nome, args.card))), cfg.get("machine"))
     if args.acao == "fichas":
         from tasks_runtime import role_sheet
-        return dict(markdown=role_sheet.board(store, cfg.get("machine"), role_sheet.local_path()))
+        return dict(markdown=role_sheet.board(store, cfg.get("machine"), Path(args.config).expanduser().parent / role_sheet.LOCAL_NAME))
     if args.acao == "definir":
         plan = None
         if args.plano:
@@ -1326,6 +1326,8 @@ def parse(argv=None):
     """Sobra no comando devolve o uso daquele comando e a forma certa do que sobrou."""
     parser = build_parser()
     args, extra = parser.parse_known_args(argv)
+    if extra and args.command == "frente" and args.acao == "quem" and not any(item.startswith("-") for item in extra):
+        args.card, extra = " ".join(filter(None, (args.card, *extra))), []  # o assunto sem aspas: frente quem tela de login
     if extra:
         commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
         command = commands.choices[args.command]

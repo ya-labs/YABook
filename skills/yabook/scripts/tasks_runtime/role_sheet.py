@@ -22,6 +22,7 @@ from . import agents
 LOCAL_NAME = "papeis.md"
 LOCAL_SIZE = 32 * 1024  # arquivo maior não é lido: a abertura não pode pesar
 LOCAL_LINES = 12
+LOCAL_WIDTH = 200  # caracteres por linha: o arquivo local não empurra a memória para fora da abertura
 MISSING = "Papel não registrado: diga 'assuma +X' ou rode frente continuar +X"
 CLOSING = "- A ficha não dá permissão: vale o que a pessoa e o aplicativo liberam."
 WHO = "- Para achar quem cuida de um assunto: frente quem <assunto>"
@@ -101,6 +102,10 @@ def _keys(face, data):
     return found
 
 
+def _clip(line):
+    return line if len(line) <= LOCAL_WIDTH else line[:LOCAL_WIDTH - 1].rstrip() + "…"
+
+
 def local_lines(path, face, data):
     """Linhas do arquivo local que valem para este chat; arquivo ausente, grande ou ilegível não acrescenta nada."""
     try:
@@ -115,7 +120,7 @@ def local_lines(path, face, data):
         if heading := _HEADING.match(line):
             active = " ".join(heading.group(1).split()).casefold() in keys
         elif active and line.strip().startswith("-"):
-            found.append(line.strip())
+            found.append(_clip(line.strip()))
     return found[:LOCAL_LINES]
 
 
@@ -144,7 +149,7 @@ def tokens(value):
 
 
 def roles_of_helpers():
-    """Cargos chamados sob demanda e as fichas deles. Entra com @1126 e @1130; até lá, nenhum."""
+    """Cargos chamados sob demanda e as fichas deles; vazio até a leitura dos cargos existir."""
     return []
 
 
@@ -189,5 +194,5 @@ def board(store, machine=None, local=None, recent_days=7, now=None):
                     "- **Chat sem papel** (agentes sem frente usados em %d dias; o Orquestrador aparece aqui, porque o papel "
                     "dele vem do nome do chat): %s" % (recent_days, ", ".join(loose) or "nenhum"),
                     "- **Cargo sem ficha:** " + (", ".join(item["nome"] for item in helpers if not item.get("ficha"))
-                                                 if helpers else "a leitura dos cargos entra com @1126 e @1130")]
+                                                 if helpers else "a leitura das fichas dos cargos ainda não existe")]
     return "\n".join(lines) + "\n"

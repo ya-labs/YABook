@@ -55,7 +55,7 @@ def chat_identity(people, agent, title):
     O Orquestrador não tem frente nem cor: o chat dele leva a bússola no nome. Os demais vêm de `people`, o primeiro
     retorno de `fronts.identities`: o dono da frente é o coordenador, mesmo sem desenvolvedor."""
     if orchestrates(title):
-        number = re.search(r"[$%](\d+)", str(title))
+        number = re.search(r"[%s](\d+)" % re.escape(SIGNS), str(title))
         return dict(nome="Orquestrador", cor=None, numero=agent["numero"] if agent else int(number.group(1)) if number else None,
                     papel="orquestrador")
     return people.get(reference(agent)) if agent else None

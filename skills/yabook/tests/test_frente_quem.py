@@ -12,6 +12,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks as cli
 from tasks_runtime import agents, fronts, role_sheet
+from tasks_runtime.commands import Tasks
+from tasks_runtime.description import description_model
 from tasks_runtime.store import TaskStore, scaffold
 
 
@@ -67,6 +69,26 @@ class FrenteQuemTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             fronts.who(self.store, "de da", "casa")
 
+    def test_close_words_do_not_tie(self):
+        fronts.define(self.store, "+Contas", cares="contas a pagar e boletos")
+        fronts.define(self.store, "+Jurídico", cares="contrato e assinatura")
+        fronts.define(self.store, "+Fábrica", cares="produção e estoque")
+        fronts.define(self.store, "+Produto", cares="preço e adoção")
+        self.assertTrue(fronts.who(self.store, "contas", "casa")["linha"].startswith("+Contas"))
+        self.assertTrue(fronts.who(self.store, "contrato", "casa")["linha"].startswith("+Jurídico"))
+        self.assertTrue(fronts.who(self.store, "produto", "casa")["linha"].startswith("+Produto"))
+        self.assertTrue(fronts.who(self.store, "documentação", "casa")["linha"].startswith("+Docs"))
+
+    def test_unknown_field_survives_a_change(self):
+        path = self.root / "frentes" / (fronts.find(self.store, "+Design")["id"] + ".json")
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), campo_novo={"a": 1})), encoding="utf-8")
+        task = Tasks(self.store, dict(machine="casa")).add("tarefa", "Tela nova", descricao=description_model(), size=1)
+        fronts.include(self.store, "+Design", task["id"])
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["campo_novo"], {"a": 1})
+
+    def test_cli_takes_the_subject_without_quotes(self):
+        self.assertTrue(self.run_cli("frente", "quem", "guia", "de", "visual").startswith("+Design"))
+
     def test_cli_prints_one_line_and_writes_nothing(self):
         before = sorted(path.name for path in (self.root / "frentes").glob("*.json"))
         self.assertEqual(self.run_cli("frente", "quem", "guia visual").strip().count("\n"), 0)
@@ -85,6 +107,9 @@ class FrenteQuemTest(unittest.TestCase):
         missing = board.split("## O que falta", 1)[1]
         self.assertIn("**Frente sem cuida:** +Vendas", missing)
         self.assertIn("Cargo sem ficha", missing)
+        self.assertNotIn("@1126", board)
+        (Path(self.tmp.name) / role_sheet.LOCAL_NAME).write_text("## Coordenador\n- Linha local.\n", encoding="utf-8")
+        self.assertIn("- Linha local.", self.run_cli("frente", "fichas"))  # o papeis.md segue o --config
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import yabook_hook as hook
+from memory_runtime.core import Vault
 from tasks_runtime import agents, role_sheet
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -96,6 +97,22 @@ class FichaTest(unittest.TestCase):
         self.local.write_text("## Coordenador\n" + "- x\n" * role_sheet.LOCAL_SIZE, encoding="utf-8")
         self.assertNotIn("- x", self.sheet("c-dono")[0])  # arquivo grande não é lido
 
+    def test_orchestrator_number_accepts_every_sign(self):
+        self.assertEqual(agents.chat_identity({}, None, COMPASS + " >90 · Orquestrador")["numero"], 90)
+
+    def test_separated_part_keeps_the_inbox_when_the_sheet_fails(self):
+        root = Path(__file__).resolve().parents[3] / "plugins/separados"
+        sys.path[:0] = [str(root / "base/scripts"), str(root / "agentes/scripts")]
+        self.addCleanup(lambda: [sys.path.remove(str(root / name / "scripts")) for name in ("base", "agentes")])
+        import partes
+        import hook_agentes
+        from tasks_runtime import capture, front_queue
+        with patch.object(capture, "open_store", return_value=(self.store, dict(machine="casa"))), \
+                patch.object(partes, "installed", return_value=[]), \
+                patch.object(front_queue, "session_notice", return_value=(["Caixa: 1 card voltou"], set())), \
+                patch.object(role_sheet, "text", side_effect=OSError("disco")):
+            self.assertEqual(hook_agentes.inicio(dict(sessao="s", session_id="c", source="startup"), {}), "Caixa: 1 card voltou")
+
     def test_generic_sheets_are_short(self):
         for role, lines in role_sheet.SHEETS.items():
             self.assertLessEqual(len(lines) + 1, 7, role)
@@ -112,6 +129,10 @@ class HookTest(unittest.TestCase):
                                           YABOOK_CONFIG=str(self.home / "config.json"),
                                           YABOOK_STATE=str(self.home / "sessions"), YABOOK_QUEUE=str(self.home / "queue")))
         env.start(); self.addCleanup(env.stop)
+        for name in ("CLAUDECODE", "CLAUDE_PLUGIN_ROOT", "CODEX_HOME"):  # o runner do CI não tem nenhuma delas
+            os.environ.pop(name, None)
+        # O agente do hook vem do caminho do script; numa cópia fora de `.claude`, ele seria "unknown" (#1103).
+        provider = patch.object(hook, "host", lambda event=None: "claude"); provider.start(); self.addCleanup(provider.stop)
         self.repo = self.home / "repo"; (self.repo / ".git").mkdir(parents=True)
         for name in ("HEAD", "config"):
             (self.repo / ".git" / name).write_text("", encoding="utf-8")
@@ -136,6 +157,19 @@ class HookTest(unittest.TestCase):
         for source in ("startup", "resume", "clear", "compact"):
             text = self.opening(source)
             self.assertEqual(text.count("Papel deste chat: Coordenador da frente +Vendas."), 1, source)
+
+    def test_big_local_file_keeps_memory_in_the_opening(self):
+        Vault(self.home / "memoria").bootstrap("demo")
+        hook.write_json(hook.config_path(), dict(memory_root=str(self.home / "memoria"),
+                                                 tasks=dict(root=str(self.store.root), machine="casa")))
+        lines = "\n".join("- " + "x" * 2000 for _ in range(14))
+        (self.home / role_sheet.LOCAL_NAME).write_text("## Coordenador\n" + lines + "\n", encoding="utf-8")
+        text = self.opening("startup")
+        self.assertIn("Use index/retrieve", text)
+        sheet = text[text.index("Papel deste chat"):]
+        sheet = sheet[:sheet.index(role_sheet.CLOSING)]
+        self.assertEqual(sheet.count("- xxx"), role_sheet.LOCAL_LINES)
+        self.assertLess(len(sheet), 1000 + role_sheet.LOCAL_LINES * role_sheet.LOCAL_WIDTH)
 
     def test_subagent_and_no_tasks_get_nothing(self):
         self.assertNotIn("Papel", self.opening("startup", agent_id="ajudante", agent_type="Explore"))
