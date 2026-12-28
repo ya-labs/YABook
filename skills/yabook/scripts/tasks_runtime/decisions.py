@@ -321,16 +321,22 @@ def _recorded(store, cfg, index, now, since, app, owners, files, people):
         items = recorded.load(store)["itens"] if cfg.get("decisoes_gravadas") else []
     except (OSError, ValueError):  # a tela segue com a leitura do chat
         items = []
+    today = conversations.agents.current_conversations([item["conversa"] for item in items])
+    latest = {(today.get(item["conversa"], item["conversa"]), item["pergunta"]): item["id"] for item in items}  # a última gravação vale
     for item in items:
-        conversation = (app.get(item["conversa"].lower()) or {}).get("atual") or item["conversa"]
+        conversation = today.get(item["conversa"], item["conversa"])
+        if latest[conversation, item["pergunta"]] != item["id"]:
+            continue
         path, record = files.get(conversation.lower()), app.get(conversation.lower()) or {}
         if not path or rounds._moment(item["gravada"]) < since or not _shown(path, record, since):
             continue
-        agent = owners.get(("claude", conversation)) or owners.get(("claude", item["conversa"]))
+        agent = owners.get(("claude", conversation)) or next(  # id novo que ainda não foi ligado ao agente
+            filter(None, (owners.get(("claude", old)) for old in conversations.agents._earlier_conversations(conversation))), None)
         face = people.get(conversations.agents.reference(agent)) if agent else None
         if not recorded.listed(cfg, face and face["nome"]):
             continue
-        spoke = recorded.answered(path, item)
+        old = files.get(item["conversa"].lower(), path)  # ela pode ter respondido antes de o chat mudar de id
+        spoke = recorded.answered(old, item) or recorded.answered(path, item)
         if not spoke:
             known.setdefault(conversation.lower(), []).append(item)
         if item.get("encerrada") or spoke and now - spoke > datetime.timedelta(days=MAYBE_DAYS):
@@ -351,7 +357,10 @@ def _repeats(item, known):
     asked = rounds._moment(item["espera_desde"])
     for entry in known.get(item["chat"]["conversa"].lower(), ()):
         when = rounds._moment(entry["gravada"])
-        if entry.get("encerrada") and rounds._moment(entry["encerrada"]) < asked:  # perguntou de novo depois de retirar
+        if entry.get("encerrada"):  # retirada: só ela sai, e volta se o agente perguntar de novo depois
+            asks = [part for part in SENTENCE.split(item["antes"]) if part.endswith("?")]
+            if rounds._moment(entry["encerrada"]) >= asked and recorded.same(entry["pergunta"], item["antes"]) and all(recorded.same(entry["pergunta"], part) for part in asks):
+                return True
             continue
         if recorded.same(entry["pergunta"], item["antes"]) or not item.get("espera") and start and start <= when and (not end or when < end):
             return True

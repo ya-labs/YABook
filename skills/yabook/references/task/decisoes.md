@@ -23,6 +23,7 @@ python scripts/yabook_tasks.py decisao gravar --pergunta "Publico o guia novo ho
   Código de tarefa vai entre parênteses, depois do nome: `a chave nova (@12)`.
 - **Uma por decisão:** duas perguntas são duas gravações. Gravar a mesma pergunta atualiza a anterior.
 - **Encerra** com `retirar` ou com `--no-lugar`. Recado de outro agente e aviso automático não mudam nada.
+- **Chat continuado com outro id** pelo aplicativo é o mesmo chat.
 - **Mensagem da pessoa no chat:** tira da fila todas as gravadas dali e as guarda por 3 dias em
   `talvez_resolvidas`. Se ela não respondeu uma delas, grave a mesma pergunta: volta para a fila.
   Se respondeu, `retirar`.

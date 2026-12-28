@@ -31,8 +31,10 @@ class RecordedTest(unittest.TestCase):
         base.DecisionsTest.setUp(self)
         isolated = patch.dict(os.environ, YABOOK_CONFIG=str(self.home / "config.json"), YABOOK_STATE=str(self.home / "sessoes"),
                               YABOOK_QUEUE=str(self.home / "fila"), CLAUDE_CODE_SESSION_ID=A)
-        isolated.start()
-        self.addCleanup(isolated.stop)
+        folders = patch.object(agents, "app_folders", return_value=[self.home / "app"])
+        for item in (isolated, folders):
+            item.start()
+            self.addCleanup(item.stop)
         recorded._spoke.clear()
         for number, name in ((1, "+Tasks"), (2, "+Docs")):
             agent = agents.ensure(self.store, "claude", "casa", base.CHAT % number, None)
@@ -181,6 +183,75 @@ class RecordedTest(unittest.TestCase):
         second = self.record("--no-lugar", first, pergunta="Publico o guia novo amanhã?")
         self.assertEqual([item["chave"] for item in self.found()], [second])
         self.command("retirar", second)
+        self.assertEqual(self.found(), [])
+
+    def test_the_app_changing_the_conversation_id_keeps_one_decision(self):
+        first, other = self.record(), self.record(pergunta="Troco a cor do botão?")
+        new = base.CHAT % 3
+        self.chat(3, "P: arrume o guia")
+        self.app(1, sessionId="local_1", cliSessionId=new, priorCliSessionIds=[A])
+        self.assertEqual({item["chave"] for item in self.found()}, {first, other})
+        self.assertEqual(self.stop("**Você decide:** " + GOOD["pergunta"], chat=new), "")
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID=new):
+            again = self.record()
+        self.assertEqual({item["chave"]: item["chat"]["conversa"] for item in self.found()}, {again: new, other: new})
+        self.command("retirar", again)
+        self.assertEqual([item["chave"] for item in self.found()], [other])
+        self.say("pode", conversation=new)
+        self.assertEqual((self.found(), [item["chave"] for item in self.maybe()]), ([], [other]))
+
+    def test_an_answer_given_before_the_id_changed_still_counts(self):
+        key = self.record()
+        self.say("pode")
+        self.chat(3, "P: arrume o guia")
+        self.app(1, sessionId="local_1", cliSessionId=base.CHAT % 3, priorCliSessionIds=[A])
+        self.assertEqual((self.found(), [item["chave"] for item in self.maybe()]), ([], [key]))
+
+    def test_the_same_decision_recorded_before_the_app_told_the_new_id_is_one(self):
+        self.record()
+        self.chat(3, "P: arrume o guia")
+        new, agent = base.CHAT % 3, agents.find_chat(self.store, "claude", A)
+        agent["chats"].append(dict(agent["chats"][0], conversa=new))
+        agents.save(self.store, agent)
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID=new):
+            again = self.record()
+        self.app(1, sessionId="local_1", cliSessionId=new, priorCliSessionIds=[A])
+        self.assertEqual([item["chave"] for item in self.found()], [again])
+        self.command("retirar", again)
+        self.assertEqual(self.found(), [])
+
+    def test_two_real_chats_keep_the_same_question_apart(self):
+        self.turn_on("+Tasks", "+Docs")
+        self.chat(2, "P: oi")
+        first = self.record()
+        self.app(1, sessionId="local_1")
+        self.app(2, sessionId="local_2", priorCliSessionIds=[A])  # o aplicativo cita como anterior a conversa que é de outro chat
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID=B):
+            second = self.record()
+        self.assertEqual({item["chave"] for item in self.found()}, {first, second})
+        self.command("retirar", second)
+        self.assertEqual([item["chave"] for item in self.found()], [first])
+
+    def test_withdrawing_brings_back_the_other_question_of_the_same_answer(self):
+        for text in ("Troco a cor do botão?", "**Você decide:** " + GOOD["pergunta"] + "\n\nTroco a cor do botão?"):
+            self.chat(1, "P: arrume o guia")
+            self.say("Continue.", kind="peer")
+            key = self.record()
+            self.say("Pronto.\n\n" + text, kind=None)
+            self.assertEqual([item["chave"] for item in self.found()], [key])
+            self.command("retirar", key)
+            self.assertEqual([item["texto"] for item in self.found()], ["Troco a cor do botão?"], text)
+
+    def test_a_broken_item_does_not_stop_the_reading(self):
+        key = self.record()
+        path = self.store.root / recorded.PATH
+        data = json.loads(path.read_text(encoding="utf-8"))
+        good = data["itens"][0]
+        data["itens"] = ["texto", None, {k: v for k, v in good.items() if k != "conversa"}, dict(good, gravada="ontem"), dict(good, posicao=None),
+                         dict(good, encerrada=5), good]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual([item["chave"] for item in self.found()], [key])
+        self.command("retirar", key)
         self.assertEqual(self.found(), [])
 
     def test_the_recorded_decision_belongs_to_the_person_and_not_to_a_coordinator(self):
