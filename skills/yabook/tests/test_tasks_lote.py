@@ -114,12 +114,13 @@ class LoteTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(self.cards(self.store), self.cards(single_store))
         self.assertEqual([item["texto"] for item in reminders.pending(self.store.root)], ["conferir a medida"])
-        self.assertEqual(len(output.splitlines()), len(self.ACTIONS))
+        self.assertEqual([line.split()[0] for line in output.splitlines()],
+                         [*map(str, range(1, len(self.ACTIONS) + 1)), "@1", "@2"])  # uma por ação e uma por card
         self.schedule.assert_called_once()
         size = sum(len(text) for _, text in single)
         sys.__stderr__.write("\n  avulso: %d chamadas, %d caracteres; lote: 1 chamada, %d caracteres\n"
                              % (len(single), size, len(output)))
-        self.assertLess(len(output), size / 5)
+        self.assertLess(len(output), size / 4)
 
     def test_one_refused_action_writes_nothing_and_says_which(self):
         before = self.files(self.store)
@@ -160,7 +161,7 @@ class LoteTest(unittest.TestCase):
         self.assertIn("revisão mudou", output)
         code, output = self.batch(self.ACTIONS[:4])
         self.assertEqual(code, 0, output)
-        self.assertEqual([line.split()[1] for line in output.splitlines()], ["já", "já", "ok", "ok"])
+        self.assertEqual([line.split()[1] for line in output.splitlines()[:4]], ["já", "já", "ok", "ok"])
         again = self.batch(self.ACTIONS[:4])
         self.assertEqual(again[1].count("já aplicada"), 4)
         body = TaskStore(self.store.root).get(self.store.resolve("@1"))["body"]
