@@ -152,7 +152,7 @@ def give(store, data, cargo, origin, when=None, title=None, front_name=None, mac
     stamp, front = _now(when), _front(store, data, front_name)
     team = data.get("equipe") or {}
     if (team.get("cargo"), team.get("frente")) == (cargo, front):
-        if data.pop(PENDING, None):  # nada mudou: a ficha não volta repetida
+        if origin == "assumiu" and data.pop(PENDING, None):  # o próprio chat já recebe a ficha na resposta
             data = agents.save(store, data)
         return data, False
     data["equipe"] = dict(frente=front, cargo=cargo, desde=stamp, origem=origin)

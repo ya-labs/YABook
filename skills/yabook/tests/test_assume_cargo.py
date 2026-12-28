@@ -209,11 +209,21 @@ class CoordinatorCommandTest(Base):
         self.assertIn("nada mudou", again["aviso"])
         self.assertEqual(len(self.saved(self.worker)["historico_equipe"]), 1)
 
-    def test_repeated_role_clears_the_pending_sheet(self):
+    def test_repeated_role_by_the_coordinator_keeps_the_pending_sheet(self):
         self.say("c-dev", "oi")
         self.run_cli("agente", "cargo", agents.reference(self.worker), "desenhista")
         code, again = self.run_cli("agente", "cargo", agents.reference(self.worker), "desenhista")
-        self.assertEqual((code, again["ficha_pendente"]), (0, False))
+        self.assertEqual((code, again["ficha_pendente"]), (0, True))
+        self.assertEqual(len(self.saved(self.worker)["historico_equipe"]), 1)
+        self.assertIn("o coordenador mudou o cargo", self.say("c-dev", "continua"))
+        self.assertNotIn("o coordenador mudou o cargo", self.say("c-dev", "e agora?"))
+
+    def test_same_role_assumed_by_the_chat_clears_the_pending_sheet(self):
+        self.say("c-dev", "oi")
+        self.run_cli("agente", "cargo", agents.reference(self.worker), "desenhista")
+        text = self.say("c-dev", "YABook assume desenhista de telas")
+        self.assertIn("nada mudou", text)
+        self.assertIn("Papel deste chat: Desenhista de telas", text)
         self.assertNotIn(team.PENDING, self.saved(self.worker))
         self.assertNotIn("o coordenador mudou o cargo", self.say("c-dev", "continua"))
 
