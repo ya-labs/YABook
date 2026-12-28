@@ -8,7 +8,9 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | --- | --- |
 | "continue a +Tasks" | `frente continuar +Tasks`: assume o número da frente neste chat e devolve o necessário |
 | Ver o plano | `frente mostrar +Tasks`, sem assumir |
-| Criar ou mudar | `frente definir +Tasks [--agente '$n'] [--assunto <nome>] [--documento <página>]` |
+| Criar ou mudar | `frente definir +Tasks [--agente '$n'] [--assunto <nome>] [--documento <página>] [--cuida "<assuntos>"]`; sem `cuida`, a saída avisa |
+| Quem cuida de um assunto | `frente quem <assunto>`: uma linha com a frente, o coordenador e como mandar mensagem; sem um claro, os mais prováveis |
+| Ver o que cada chat recebe | `frente fichas`: em Markdown, a ficha de cada dono de frente e do Orquestrador, os tokens e o que falta |
 | Escolher a cor | `frente definir +Tasks --cor <nome>`: `azul`, `verde` (verde-água), `laranja` (rosa), `roxo`, `marrom` (roxo acinzentado), `amarelo` (azul-claro), `vermelho`, `preto` (cinza), `branco` (lilás-claro) ou o mesmo com `-quadrado` (linha tracejada); duas frentes não usam a mesma |
 | "Fechado": escrever o plano no Docs | `frente escrever +Tasks [--desde "21/12 21:53"]`, em segundo plano (leva minutos); confira as páginas e `avisos` e crie os cards que faltam. Sem a fala que fecha, sai como rascunho, que o `definir` recusa |
 | Conferir o Docs | `yabook_docs.py conferir [--corrigir]`: links, índice e repetidos; `ligar` corrige a cada commit |
@@ -48,6 +50,26 @@ O quadro mostra o plano ao lado dos filtros: o nome filtra, a seta abre a lista.
 primeira coluna de validação. O início, o PR e o merge chegam ao card pelo fluxo
 da issue. Ao fim de cada resposta, o hook anota se o card do plano tem código
 que ainda não saiu do computador.
+
+## Ficha do papel
+
+Na abertura e depois de cada compactação, o hook entrega ao chat só a ficha do
+papel dele: Orquestrador (bússola no começo do nome do chat), Coordenador (dono
+da frente, mesmo sem desenvolvedor) ou Desenvolvedor (o segundo papel da frente
+ou quem trabalha num card dela). Sem papel, sai uma linha pedindo `assuma +X`
+ou `frente continuar +X`. A ficha não dá permissão.
+
+A mensagem que começa por `YABook assume <cargo>` (ou `$yabook assuma`) muda o
+cargo do próprio chat e já traz a ficha: `desenhista de telas`, `desenvolvedor`
+(os dois também com `do +X`) ou `coordenador do +X`, de uma frente que já existe
+e ainda sem coordenador. O mesmo cargo de novo não grava nada. O coordenador muda o de
+outro chat com `agente cargo '$n' desenhista`; ele recebe a ficha na próxima
+mensagem. O número, as tarefas e a frente não mudam; o cargo fica em `equipe`
+no cadastro, cada troca em `historico_equipe`; dono de frente e Orquestrador são recusados.
+
+O arquivo opcional `papeis.md`, ao lado do config do YABook, acrescenta linhas
+que começam com `-` sob um título `## Coordenador`, `## +Frente`,
+`## Desenvolvedor +Frente` ou `## $n`.
 
 ## Vários planos
 

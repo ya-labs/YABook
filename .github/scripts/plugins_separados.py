@@ -35,7 +35,7 @@ PARTS = {
                "tree", "work_queue", "working"))),
     "fluxo-git": ("diff_runtime/", "yabook_diff.py", "yabook_entregar.py", "yabook_worktree.py",
                   *("tasks_runtime/%s.py" % name for name in ("issue_cost", "issue_new", "issueflow", "mirror"))),
-    "agentes": tuple("tasks_runtime/%s.py" % name for name in ("delivery", "front_queue", "front_runner", "fronts")),
+    "agentes": tuple("tasks_runtime/%s.py" % name for name in ("delivery", "front_queue", "front_runner", "fronts", "role_sheet", "team")),
     "tasks": ("friction.py", "yabook_metricas.py", "yabook_observador.py", "yabook_plan_retro.py", "tasks_runtime/site/",
               *("tasks_runtime/%s.py" % name for name in (
                   "agents_screen", "agents_talks", "authors", "decision_alert", "decisions", "duels", "editing", "loose_hours", "notes", "observer", "observer_read", "panel", "plan", "reminders", "reviews",

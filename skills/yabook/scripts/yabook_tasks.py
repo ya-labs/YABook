@@ -193,9 +193,9 @@ def build_parser():
     usage.add_argument("--dias", type=int, default=7, help="Período de `erro`")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
     agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente",
-                                        "concluir", "retomar", "unir"])
+                                        "concluir", "retomar", "unir", "cargo"])
     agent.add_argument("numero", nargs="?", help="$n do agente; sem ele, o agente desta conversa")
-    agent.add_argument("destino", nargs="?", help="unir: $n que fica com os chats do primeiro")
+    agent.add_argument("destino", nargs="?", help="unir: $n que fica com os chats do primeiro; cargo: desenhista de telas ou desenvolvedor")
     agent.add_argument("--previa", action="store_true", help="unir: mostra o que muda sem gravar")
     agent.add_argument("--mesmo-trabalhando", action="store_true", help="unir: segue mesmo com um deles em uso")
     agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente")
@@ -203,14 +203,14 @@ def build_parser():
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
     front.add_argument("acao", choices=["list", "mostrar", "continuar", "definir", "escrever", "incluir", "retirar",
                                        "sem-plano", "excluir", "restaurar", "fila", "pausar", "retomar", "caixa", "devolver", "rodar",
-                                       "planos", "plano-criar", "plano-mudar", "plano-descartar", "renomear"])
+                                       "planos", "plano-criar", "plano-mudar", "plano-descartar", "renomear", "quem", "fichas"])
     front.add_argument("--numero", type=int, help="plano-mudar, plano-descartar, incluir e retirar: número do plano; incluir e retirar sem ele usam o 1")
     front.add_argument("--titulo", help="plano-criar e plano-mudar: título do plano")
     front.add_argument("--descricao", help="plano-criar e plano-mudar: descrição do plano")
     front.add_argument("--situacao", help="plano-mudar: planejando, pausado ou - para tirar")
     front.add_argument("--mover", action="store_true", default=None, help="incluir: aceita o card que está em outro plano e o muda de lugar")
     front.add_argument("--continuo", action="store_true", help="rodar: não termina; olha a fila de novo a cada minuto")
-    front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono")
+    front.add_argument("nome", nargs="?", help="Nome da frente (+Tasks) ou $n do agente dono; quem: o assunto")
     front.add_argument("card", nargs="?", help="incluir, retirar e devolver: @n do card; renomear: o nome novo")
     front.add_argument("--previa", action="store_true", default=None, help="renomear: mostra o que muda, sem gravar")
     front.add_argument("--posicao", help="incluir: número, agora, seguida (depois do card atual) ou fim; padrão fim")
@@ -219,6 +219,7 @@ def build_parser():
     front.add_argument("--copia", help="restaurar: outra cópia guardada, pelo nome listado em `outras`")
     front.add_argument("--substituir", action="store_true", help="restaurar: põe a cópia no lugar da frente atual")
     front.add_argument("--cor", help="definir: cor do coordenador nas telas; sem ela, o programa escolhe uma livre")
+    front.add_argument("--cuida", help="definir: uma linha com os assuntos da frente, que frente quem procura; - apaga")
     front.add_argument("--papel", choices=["coordenador", "desenvolvedor"], help="continuar: papel que este chat assume")
     front.add_argument("--estado", choices=["conferir", "bloqueada", "plano"], help="devolver: como o card volta ao coordenador")
     front.add_argument("--texto", help="devolver: resumo da entrega, pergunta ou motivo")
@@ -628,6 +629,21 @@ def agent_command(args, store, cfg, tasks):
         return agents.listing(store, args.todos)
     if args.acao == "unir":
         return merge_agents(args, store, tasks)
+    if args.acao == "cargo":  # o coordenador muda o cargo de outro chat; ele recebe a ficha na próxima mensagem
+        from tasks_runtime import team
+        if not args.numero:
+            raise ValueError("Informe o $n e o cargo: agente cargo '$n' desenhista")
+        cargo, front = team.role(args.destino or "")
+        if cargo not in team.ROLES:
+            raise ValueError(team.unknown(args.destino) if cargo is None else
+                             "coordenador do +X é do próprio chat: \"YABook assume coordenador do +X\" ou frente definir +X --agente")
+        with store.lock():
+            data, changed = team.give(store, agents.get(store, args.numero), cargo, "coordenador", front_name=front)
+        if not changed:  # o mesmo cargo na mesma frente: nada gravado, e a ficha não é mandada de novo
+            return dict(agente=agents.reference(data), equipe=data["equipe"], ficha_pendente=bool(data.get(team.PENDING)),
+                        aviso="O agente já tem este cargo nesta frente; nada mudou.")
+        tasks._event("agente_cargo", alvo=data["numero"])
+        return dict(agente=agents.reference(data), equipe=data["equipe"], ficha_pendente=True)
     origin = agents.caller(store)
     current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
     number = args.numero or (agents.reference(current) if current else origin.get("agente_id"))
@@ -666,12 +682,12 @@ def front_command(args, store, cfg, tasks):
     """Frentes (#964): o plano é dado do Tasks, e a etapa de cada item vem do card."""
     from tasks_runtime import agents, front_queue, fronts
     texts = ("titulo", "descricao", "documento")
-    allowed = dict(incluir=("posicao", "numero", "mover"), retirar=("numero",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor"),
+    allowed = dict(incluir=("posicao", "numero", "mover"), retirar=("numero",), definir=("agente", "desenvolvedor", "assunto", "documento", "plano", "cor", "cuida"),
                    **{"plano-criar": texts, "plano-mudar": texts + ("numero", "situacao"), "plano-descartar": ("numero",)},
                    continuar=("papel",), devolver=("estado", "texto", "repo_dir", "mensagem"),
                    escrever=("assunto", "conversa", "desde", "ate"), renomear=("previa",))
     extra = [key for key in ("posicao", "agente", "desenvolvedor", "papel", "estado", "texto", "repo_dir", "mensagem", "assunto", "documento", "plano",
-                             "cor", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover", "previa")
+                             "cor", "cuida", "conversa", "desde", "ate", "numero", "titulo", "descricao", "situacao", "mover", "previa")
              if getattr(args, key) is not None and key not in allowed.get(args.acao, ())]
     if extra:
         raise ValueError("--%s não vale em frente %s" % (extra[0].replace("_", "-"), args.acao))
@@ -679,10 +695,15 @@ def front_command(args, store, cfg, tasks):
         raise ValueError("--continuo vale só em frente rodar")
     if args.acao == "renomear" and not args.card:
         raise ValueError("Informe o nome atual e o novo: frente renomear +Antigo +Novo")
-    if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver", "renomear")):
+    if bool(args.card) != (args.acao in ("incluir", "retirar", "devolver", "renomear")) and args.acao != "quem":
         raise ValueError("Informe a frente e o card" if not args.card else "frente %s não recebe card" % args.acao)
     if args.acao == "list":
         return dict(frentes=fronts.listing(store))
+    if args.acao == "quem":
+        return fronts.who(store, " ".join(filter(None, (args.nome, args.card))), cfg.get("machine"))
+    if args.acao == "fichas":
+        from tasks_runtime import role_sheet
+        return dict(markdown=role_sheet.board(store, cfg.get("machine"), Path(args.config).expanduser().parent / role_sheet.LOCAL_NAME))
     if args.acao == "definir":
         plan = None
         if args.plano:
@@ -691,7 +712,7 @@ def front_command(args, store, cfg, tasks):
             except (OSError, ValueError) as error:
                 raise ValueError("Não foi possível ler o plano: %s" % error) from None
         result = fronts.define(store, args.nome, agent=args.agente, subject=args.assunto, documents=args.documento, plan=plan,
-                               developer=args.desenvolvedor, machine=cfg.get("machine"), color=args.cor)
+                               developer=args.desenvolvedor, machine=cfg.get("machine"), color=args.cor, cares=args.cuida)
         if plan and "cards" in plan:
             result = dict(result, **front_queue.release(tasks, result["nome"]))
     elif not args.nome:
@@ -1320,6 +1341,10 @@ def parse(argv=None):
     """Sobra no comando devolve o uso daquele comando e a forma certa do que sobrou."""
     parser = build_parser()
     args, extra = parser.parse_known_args(argv)
+    if extra and args.command == "frente" and args.acao == "quem" and not any(item.startswith("-") for item in extra):
+        args.card, extra = " ".join(filter(None, (args.card, *extra))), []  # o assunto sem aspas: frente quem tela de login
+    if extra and args.command == "agente" and args.acao == "cargo" and not any(item.startswith("-") for item in extra):
+        args.destino, extra = " ".join(filter(None, (args.destino, *extra))), []  # agente cargo $88 desenhista de telas
     if extra:
         commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
         command = commands.choices[args.command]
@@ -1355,8 +1380,9 @@ def main(argv=None):
                                  or args.command == "uso" and args.acao == "copias" and not args.previa)
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
-    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos"})
-    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar"}
+    links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos",
+                                                                                   "quem", "fichas"})
+    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar", "cargo"}
                                  or args.command == "agente" and args.acao == "unir" and not args.previa)
     links_write = links_write or (args.command == "lote" and result["gravadas"] > 0)  # uma sincronização por lote
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
@@ -1365,6 +1391,9 @@ def main(argv=None):
     if args.command == "lote":  # uma linha por ação
         print("\n".join(result["linhas"]))
         return 0 if result["ok"] else 1
+    if args.command == "frente" and args.acao in ("quem", "fichas"):  # texto pronto: a linha de quem cuida ou o Markdown
+        print(result.get("markdown") or result.get("linha") or "\n".join(result.get("provaveis", [])))
+        return 0
     short = args.command == "show" and args.campos is not None
     print(json.dumps(result, ensure_ascii=False, indent=None if short else 2))
     return 0
