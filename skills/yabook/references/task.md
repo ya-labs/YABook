@@ -122,7 +122,7 @@ Interprete o texto livre e passe campos estruturados.
 | `task ask <pergunta>` | `ask [--sobre <id>] [--destinatario <nome>] [--enviada-em <data>]` |
 | `task answer <id> <resposta>` | `answer <id> <resposta> [--proximo-passo <ação>]` |
 | `task answer [<chave>] [--desfazer]` | lista decisões ou marca a chave |
-| `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; lote em [captura](task/captura.md) |
+| `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; `lote`: [captura](task/captura.md) |
 | `task retroativo` | `retroativo --sessao <aviso>` mostra; com `do`, `--apply --approval-hash <hash>` |
 | `task log <id> <horas> [obs]` | `log [--data]`: duração sem horário; `--inicio HH:MM --fim HH:MM [--observacao]` calcula o intervalo |
 | `task board` | `board --serve [--port]`: site em `127.0.0.1` (porta `tasks.port` ou 8765), com modo Editar; `--output <arquivo>`: cópia estática |
