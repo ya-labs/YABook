@@ -7,7 +7,7 @@ from datetime import datetime
 ADVICE = 'Descreva sem o dado, como em "um cliente de atacado"'
 _START, _END = r"(?<![\w./+-])", r"(?![\w/-]|[.]\d)"
 # Com a pontuação completa o documento é reconhecido em qualquer lugar; sem ela, só solto no texto e com os dígitos certos.
-_FULL = re.compile(r"(?:(?<!\d)\d{2}\.\d{3}\.\d{3} ?/ ?\d{4}|(?<![0-9A-Z])[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3} ?/ ?[0-9A-Z]{4}) ?- ?\d{2}(?!\d)|(?<!\d)(?<!\d\.)\d{3}\.\d{3}\.\d{3} ?- ?\d{2}(?!\d)", re.I)
+_FULL = re.compile(r"(?:(?<!\d)\d{2}\.\d{3}\.\d{3} ?/ ?\d{4}|(?<![0-9A-Z])[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3} ?/ ?[0-9A-Z]{4}) ?- ?\d{2}(?!\d)|(?<!\d)(?<!\d\.)(?!192\.168\.)\d{3}\.\d{3}\.\d{3} ?- ?\d{2}(?![\d%])", re.I)
 _LOOSE = re.compile(_START + r"(?:[0-9A-Z]{8}/[0-9A-Z]{4}-\d{2}|\d{2}[ .]?\d{3}[ .]?\d{3}[ /]?\d{4}[ -]?\d{2}|\d{3}[ .]?\d{3}[ .]?\d{3}[ -]?\d{2})" + _END)
 _EMAIL = re.compile(r"(?<![\w.+-])([\w.+-]{1,64})@((?:[a-z0-9-]{1,63}\.){1,5}([a-z]{2,24}))(?![\w-])(?!:[\w/~.])", re.I)
 # O fim do endereço separa e-mail de arquivo (img@2x.pdf, main.yml) e de versão; sigla de país que também é extensão fica de fora.
@@ -15,9 +15,10 @@ _ENDINGS = set("com org net edu gov mil info biz app dev cloud online site store
 _EXTENSIONS = set("md py js ts sh cs vb rs go so gz rb pl ps db cc hs ml mk tf".split())
 _RESERVED = re.compile(r"(?:^|\.)(?:example\.(?:com|org|net)|exemplo\.com(?:\.br)?|example|exemplo)$", re.I)
 _ROBOTS = set("git noreply no-reply hg svn root deploy postgres ubuntu www-data dependabot github-actions".split())
-_REMOTE = re.compile(r"://[^\s]*$|\b(?:ssh|scp|sftp|rsync|ssh-copy-id)\b[^\n|;&]{0,80}$", re.I)  # usuário@servidor de um comando ou endereço
+# usuário@servidor de um endereço ou de um comando, em que antes só vêm opções, números e caminhos.
+_REMOTE = re.compile(r"://[^\s/?#@]*$|\b(?:ssh|scp|sftp|rsync|ssh-copy-id)(?:\s+(?=[-\d]|\S*[./~\\])\S+)*\s+$", re.I)
 _DDD = r"(?:1[1-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[13-579]|8[1-9]|9[1-9])"
-_PHONE = re.compile(_START + r"(?:(?:\+?55[ .-]?)?\(0?{d}\)[ .-]?9?[ .]?\d{{4}}[ .-]?\d{{4}}|(?:\+?55[ .-]?)?0?{d}[ /.-]{{1,2}}9[ .]?\d{{4}}[ .-]?\d{{4}}"
+_PHONE = re.compile(_START + r"(?:(?:\+?55[ .-]?)?\(0?{d}\)[ .-]?9?[ .]?\d{{4}}[ .-]?\d{{4}}|(?:\+?55[ .-]?)?0?{d}[ /-]{{1,2}}(?:9[ .]?\d{{4}}[ .-]?\d{{4}}|[2-5]\d{{3}}-\d{{4}})"
                     r"|\+55[ .-]?{d}[ .-]?9?[ .]?\d{{4}}[ .-]?\d{{4}}|9[ ]?\d{{4}}-\d{{4}})".format(d=_DDD) + _END)
 _LINK = re.compile(r"(?:wa\.me/|tel:|[?&]phone=)\+?(\d{10,13})(?!\d)", re.I)
 # Número sem cara própria só vale como telefone depois de uma palavra que diga isso; fixo sem DDD, só depois de "telefone".
@@ -25,7 +26,7 @@ _SAID = re.compile(r"\b(?:telefones?|tel|fones?|celular(?:es)?|whats(?:app)?|zap
                    r"((?:\+?55[ .-]?)?\(?0?%s\)?[ .-]?(?:9[ .]?\d{4}|[2-5]\d{3})[ .-]?\d{4}|9\d{4}[ .-]?\d{4})(?![\w/-])" % _DDD, re.I)
 _SAID_HOME = re.compile(r"\b(?:telefones?|tel|fones?)\b[^\d\n]{0,25}?([2-5]\d{3}[ .-]?\d{4})(?![\w/-])", re.I)
 _YEARS = re.compile(r"(?:19|20)\d{2}[ .-]?(?:19|20)\d{2}$|(?<!\d)(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])$")
-_CODE = re.compile(r"\b(?:c[oó]d(?:igo)?|ref|item|lote|pedido|nota|chamado|vers[aã]o|id)\W{0,3}$", re.I)
+_CODE = re.compile(r"\b(?:c[oó]d(?:igo)?|ref|item|lote|pedido|nota|chamado|vers[aã]o|id|linhas?|portas?|faixa|p[aá]ginas?)\W{0,3}$", re.I)
 
 
 def _digit(values, weights):
@@ -55,7 +56,7 @@ def _document(text, full):
     code = re.sub(r"[^0-9A-Z]", "", text.upper())
     if len(set(code)) == 1 or not any(char.isdigit() for char in code[:-2]):  # máscara de campo, como 000.000.000-00
         return None
-    return code if full or _valid(code) and not _date(code) else None
+    return code if full and code.isdigit() or _valid(code) and not _date(code) else None
 
 
 def find(text):

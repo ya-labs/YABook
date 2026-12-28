@@ -116,13 +116,13 @@ def _personal_id(identifier):
 
 def personal_data(before, changes, assessment, actor):
     """Dado de cliente que este lote acrescentaria à base ou ao histórico, uma frase por dado, sem repetir o dado."""
-    changes = [c for c in changes if isinstance(c, dict)] if isinstance(changes, list) else []
+    changes = [(index, c) for index, c in enumerate(changes) if isinstance(c, dict)] if isinstance(changes, list) else []
     old = [before["metadata"]]  # juntar ou mover registros não acrescenta dado: vale o que qualquer registro do lote já tinha
-    for change in changes:
+    for _, change in changes:
         if change.get("collection") in COLLECTIONS and isinstance(change.get("id"), str):
             old.append(before[change["collection"]].get(change["id"]))
     problems = personal_problems(dict(assessment=assessment, actor=actor), old)
-    for index, change in enumerate(changes):
+    for index, change in changes:
         if change.get("delete"):
             continue
         identifier, label = change.get("id"), "changes[%d]" % index

@@ -18,10 +18,10 @@ DATA = {
              "11.222.333 / 0001-81", "12.abc.345/01de-35", "CNPJ11.222.333/0001-81"),
     "CPF": ("529.982.247-25", "52998224725", "529982247-25", "529 982 247 25", "123.456.789-00", "529.982.247‑25",
             "CPF529.982.247-25", "cpf_529.982.247-25", "/529.982.247-25", "529.982.247 - 25"),
-    "e-mail": ("maria.souza@lojainventada.com.br", "<COMPRAS+1@Loja-Inventada.com>", "mailto:a@loja.io."),
+    "e-mail": ("maria.souza@lojainventada.com.br", "<COMPRAS+1@Loja-Inventada.com>", "mailto:a@loja.io.", "https://loja.com/c?email=maria@loja.com.br", "ssh falhou, avisar maria@loja.com.br"),
     "telefone": ("(16) 98877-6655", "16 98877-6655", "+55 16 98877-6655", "+5516988776655", "98877-6655", "(16) 3344-5566", "+55 16 3344-5566",
                  "telefone 3344-5566", "celular: 16988776655", "WhatsApp do cliente: 16 988776655", "tel. 33445566",
-                 "(16) 3344 5566", "(16) 33445566", "(16) 98877.6655", "16/98877-6655", "telefone fixo 1633445566",
+                 "(16) 3344 5566", "(16) 33445566", "(16) 98877.6655", "16 3344-5566", "16/98877-6655", "telefone fixo 1633445566",
                  "celular do João: 16988776655", "telefone dela é 16988776655", "https://wa.me/5516988776655"),
 }
 COMMON = (
@@ -33,7 +33,8 @@ COMMON = (
     "ssh deploy@servidor.lojainventada.com.br", "scp x.txt maria@srv.lojainventada.com.br:/tmp", "root@srv.lojainventada.com.br",
     "postgres://app@db.lojainventada.com:5432/x", "getty@tty1.service", "org/acao@main.yml", "img@2x.pdf", "x@component.tsx",
     "linhas 21 2000-3000", "porta 11 5000-5432", "código 91234-5678", "celular 1080-1920", "whatsapp 20241228", "RELEASES/2026-12",
-    "MANUAIS1/2026-12", "20261228/0001-10",
+    "MANUAIS1/2026-12", "https://s3.abc.com/2026-12-28.log", "my.app.com/2026-12", "192.168.100-20", "total 123.456.789 - 10%",
+    "build 11.91234.5678", "ssh -p 22 -i ~/.ssh/chave maria@srv.lojainventada.com.br", "20261228/0001-10",
 )
 
 
