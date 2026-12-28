@@ -21,6 +21,7 @@ except ImportError:  # plugins separados: sem a parte de Agentes
     fronts = None
 
 DAYS = 14
+MAYBE_DAYS = 3  # a pessoa escreveu no chat, mas pode não ter respondido esta decisão
 TEXT = 1200
 SHORT = 170
 STATE = Path("local", "decisoes.json")
@@ -310,8 +311,10 @@ def _chats(store, index, since, app, owners, files):
                    link=_link(record), tarefa=task.get("id"))
 
 
-def _recorded(store, cfg, index, since, app, owners, files, people):
-    """({conversa: decisões gravadas que a pessoa não respondeu, com as retiradas}, as que vão para a tela)."""
+def _recorded(store, cfg, index, now, since, app, owners, files, people):
+    """({conversa: decisões gravadas sem fala da pessoa depois, com as retiradas}, as que vão para a tela).
+
+    Com fala depois, `mensagem_em` diz a hora: a decisão sai da fila e fica alguns dias entre as talvez resolvidas."""
     from chat_title import chat_titles
     known, shown = {}, []
     try:
@@ -325,13 +328,16 @@ def _recorded(store, cfg, index, since, app, owners, files, people):
             continue
         agent = owners.get(("claude", conversation)) or owners.get(("claude", item["conversa"]))
         face = people.get(conversations.agents.reference(agent)) if agent else None
-        if not recorded.listed(cfg, face and face["nome"]) or recorded.answered(path, item):
+        if not recorded.listed(cfg, face and face["nome"]):
             continue
-        known.setdefault(conversation.lower(), []).append(item)
-        if item.get("encerrada"):
+        spoke = recorded.answered(path, item)
+        if not spoke:
+            known.setdefault(conversation.lower(), []).append(item)
+        if item.get("encerrada") or spoke and now - spoke > datetime.timedelta(days=MAYBE_DAYS):
             continue
         titles, when = chat_titles(path), rounds._moment(item["gravada"]).isoformat(timespec="seconds")
-        shown.append(dict(chave=item["id"], origem="chat", campos={key: item.get(key) for key in recorded.FIELDS}, texto=item["pergunta"],
+        extra = dict(mensagem_em=spoke.astimezone().isoformat(timespec="seconds")) if spoke else {}
+        shown.append(dict(**extra, chave=item["id"], origem="chat", campos={key: item.get(key) for key in recorded.FIELDS}, texto=item["pergunta"],
                           recomendacao=item["recomendacao"], em=when, espera_desde=item["gravada"], prazo=item.get("prazo"),
                           chat=dict(agente="claude", conversa=conversation), link=_link(record),
                           nome=titles.get("custom") or record.get("titulo") or titles.get("ai") or "Conversa sem nome",
@@ -573,8 +579,11 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
     since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
     people, cards = fronts.identities(store) if fronts else ({}, {})
     files = conversations._files()
-    written, shown = _recorded(store, cfg, index, since, app, owners, files, people)
+    written, shown = _recorded(store, cfg, index, now, since, app, owners, files, people)
     chats = [item for item in _chats(store, index, since, app, owners, files) if not _repeats(item, written)]
+    # O agente perguntou de novo no chat, sem regravar: vale a da fila.
+    shown = [item for item in shown if "mensagem_em" not in item or not any(
+        chat["chat"]["conversa"].lower() == item["chat"]["conversa"].lower() and recorded.same(item["texto"], chat["antes"]) for chat in chats)]
     for item in chats:  # só serviam para comparar
         del item["rodada"], item["antes"]
     coordinator = waiting.coordinators(store, owners, cards)
@@ -606,7 +615,9 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
         found.append(dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=entry.get("marca"), frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
-    return dict(decisoes=sorted(found, key=lambda item: str(item["em"] or ""), reverse=True),
+    found.sort(key=lambda item: str(item["em"] or ""), reverse=True)
+    return dict(decisoes=[item for item in found if "mensagem_em" not in item],
+                talvez_resolvidas=[item for item in found if "mensagem_em" in item and item["marca"] != "resolvida"],
                 andando=fronts.working(store, now) if fronts else {}, conferindo=bool(pending))
 
 

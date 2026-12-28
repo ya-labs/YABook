@@ -22,10 +22,12 @@ python scripts/yabook_tasks.py decisao gravar --pergunta "Publico o guia novo ho
   interrogação, no fim. "Abaixo" e "acima" só passam em medida, como "abaixo de 2%".
   Código de tarefa vai entre parênteses, depois do nome: `a chave nova (@12)`.
 - **Uma por decisão:** duas perguntas são duas gravações. Gravar a mesma pergunta atualiza a anterior.
-- **Encerra** quando a pessoa escreve no chat, com `retirar` ou com `--no-lugar`. Recado de
-  outro agente e aviso automático não encerram.
+- **Encerra** com `retirar` ou com `--no-lugar`. Recado de outro agente e aviso automático não mudam nada.
+- **Mensagem da pessoa no chat:** tira da fila todas as gravadas dali e as guarda por 3 dias em
+  `talvez_resolvidas`. Se ela não respondeu uma delas, grave a mesma pergunta: volta para a fila.
+  Se respondeu, `retirar`.
 - **Onde fica:** `local/decisoes-gravadas.json`, só nesta máquina. Só conversas do Claude gravam.
 - **Aviso:** se a resposta traz "**Você decide:**" preenchido e nada foi gravado na rodada,
   o hook pede a gravação, uma vez.
 - **Tela:** `/api/decisoes` devolve os campos em `campos`; `/api/decisoes/<chave>`, a resposta
-  inteira do agente.
+  inteira do agente. `talvez_resolvidas` traz também a hora da mensagem, em `mensagem_em`.

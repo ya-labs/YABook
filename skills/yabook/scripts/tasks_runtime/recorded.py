@@ -181,15 +181,12 @@ def answered(path, item):
 
 def missing(store, cfg, conversation, text, since, wait=None):
     """A resposta deixou `text` para a pessoa e nada foi gravado depois de `since`. Conta o aviso e devolve True."""
-    from . import conversations
     if not listed(cfg, _front(store, conversation)):
         return False
     with store.lock(wait):
         data = load(store)
-        path = conversations._files().get(conversation.lower())
-        for item in data["itens"]:
-            if item["conversa"] == conversation and (item["gravada"] >= since or not item.get("encerrada") and same(item["pergunta"], text)
-                                                     and not (path and answered(path, item))):
+        for item in data["itens"]:  # a mesma pergunta já gravada não é cobrada de novo, nem depois de uma fala da pessoa
+            if item["conversa"] == conversation and (item["gravada"] >= since or not item.get("encerrada") and same(item["pergunta"], text)):
                 return False
         _save(store, data, WARNED)
     return True

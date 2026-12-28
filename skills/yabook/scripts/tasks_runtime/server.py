@@ -586,7 +586,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 from . import decisions
                 self.board.fresh_terms()
-                return self._send(HTTPStatus.OK, decisions.answer(self.board.store, self.board.cfg, self.board.screen("decisoes")["decisoes"],
+                read = self.board.screen("decisoes")
+                return self._send(HTTPStatus.OK, decisions.answer(self.board.store, self.board.cfg, read["decisoes"] + read["talvez_resolvidas"],
                                                                   unquote(url.path[len("/api/decisoes/"):])))
             if url.path == "/api/tela-agentes" or url.path.startswith("/api/tela-agentes/"):
                 if not self._valid_token():  # traz trechos das conversas locais

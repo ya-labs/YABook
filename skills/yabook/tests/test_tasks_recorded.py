@@ -145,6 +145,36 @@ class RecordedTest(unittest.TestCase):
         self.say("pode")
         self.assertEqual(self.found(), [])
 
+    def maybe(self, now=None):
+        return decisions.overview(self.store, self.cfg, now, entregas=False)["talvez_resolvidas"]
+
+    def test_an_answer_about_one_decision_does_not_lose_the_other(self):
+        first, second = self.record(), self.record(pergunta="Troco a cor do botão?")
+        self.assertEqual(self.maybe(), [])
+        self.say("pode publicar o guia")
+        self.assertEqual(self.found(), [])
+        kept = {item["chave"]: item for item in self.maybe()}
+        self.assertEqual(set(kept), {first, second})
+        self.assertEqual(kept[second]["campos"]["pergunta"], "Troco a cor do botão?")
+        self.assertIsNotNone(decisions.rounds._moment(kept[second]["mensagem_em"]))
+        self.command("retirar", first)
+        self.say("Publiquei.\n\n**Você decide:** Troco a cor do botão?", kind=None)  # só no chat: continua uma vez só
+        self.assertEqual(([item["texto"] for item in self.found()], self.maybe()), (["Troco a cor do botão?"], []))
+        self.assertEqual(self.stop("**Você decide:** Troco a cor do botão?"), "")  # o hook não cobra a regravação
+        self.assertEqual(self.record(pergunta="Troco a cor do botão?"), second)
+        self.assertEqual(([item["chave"] for item in self.found()], self.maybe()), ([second], []))
+
+    def test_what_may_be_solved_leaves_when_replaced_marked_or_after_three_days(self):
+        first, second = self.record(), self.record(pergunta="Troco a cor do botão?")
+        self.say("pode")
+        now = datetime.datetime.now().astimezone()
+        self.assertEqual(len(self.maybe(now + datetime.timedelta(days=2))), 2)
+        self.assertEqual(self.maybe(now + datetime.timedelta(days=3, minutes=1)), [])
+        self.record("--no-lugar", first, pergunta="Publico o guia novo amanhã?")
+        self.assertEqual([item["chave"] for item in self.maybe()], [second])
+        decisions.handle(self.store, dict(chave=second, marca="resolvida"))
+        self.assertEqual(self.maybe(), [])
+
     def test_withdrawn_or_replaced_leaves_and_does_not_return_from_the_chat(self):
         first = self.record()
         self.say("Pronto.\n\n**Você decide:** " + GOOD["pergunta"], kind=None)
