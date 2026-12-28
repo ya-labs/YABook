@@ -141,7 +141,6 @@ Interprete o texto livre e passe campos estruturados.
   resolver a ação pendente, grave a próxima ação confirmada junto
   (`edit --append ... --proximo-passo ...` ou `answer --proximo-passo ...`).
   Preserve perguntas abertas e ações válidas; sem mudança, mantenha o campo.
-  Releia a tarefa após gravar.
 - `--prazo`: `AAAA-MM-DD`, `DD/MM[/AAAA]`, `hoje`, `amanhã`, `+Nd` ou dia da
   semana. Prazo citado na conversa vai para a tarefa.
 - `automatic`: grave direto e informe; nunca peça `do` ou confirmação para manter
