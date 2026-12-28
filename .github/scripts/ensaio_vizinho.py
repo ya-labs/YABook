@@ -11,6 +11,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import ensaio_memoria
+
+PREFIXO = []
 RAIZ, CLAUDE = Path(sys.argv[1]).resolve(), sys.argv[2]
 REF = sys.argv[3] if len(sys.argv) > 3 else "plugins"
 RAIZ.mkdir(parents=True)
@@ -90,7 +93,7 @@ class Modelo(BaseHTTPRequestHandler):
 
 
 def roda(*comando, cwd=PROJETO):
-    return subprocess.run([str(c) for c in comando], cwd=cwd, env=ambiente, capture_output=True, text=True,
+    return subprocess.run([*PREFIXO, *(str(c) for c in comando)], cwd=cwd, env=ambiente, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=180)
 
 
@@ -189,6 +192,8 @@ confere("a memória do YABook volta sozinha na conversa seguinte", "porta 4321" 
 remotos = [str(p) for b in (CASA / ".config/yabook", CASA / ".local/share/yabook") for p in b.rglob("config")
            if p.is_file() and "[remote" in p.read_text(encoding="utf-8", errors="replace")]
 confere("memória do YABook sem destino remoto", not remotos, remotos)
+ensaio_memoria.ensaia(RAIZ, CASA / ".local/share/yabook/memoria", memoria, roda, conversa, confere, PREFIXO,
+                      [CASA / ".config/yabook", CASA / ".local/share/yabook"])
 
 print("== o vizinho recusa o commit")
 (pasta / "recusar").touch()
