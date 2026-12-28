@@ -231,7 +231,7 @@ def _folders(root):
 def _folder(root, front, subject):
     """Pasta da frente: a pedida, a do assunto, a do nome ou a dos documentos dela."""
     folders = _folders(root)
-    wanted = [subject] if subject else [front["assunto"], front["id"], *(str(item).partition("/")[0] for item in front["documentos"])]
+    wanted = [subject] if subject else [front["assunto"], slug(front["nome"].lstrip("+"), limit=60), front["id"], *(str(item).partition("/")[0] for item in front["documentos"])]
     found = next((item for item in wanted if item in folders), None)
     if not found:
         raise ValueError("Não achei a pasta da frente no Docs; informe --assunto com uma destas: " + ", ".join(folders))
@@ -513,7 +513,7 @@ def write(store, name, settings=None, *, conversation=None, since=None, until=No
     except KeyError:
         if agents.is_ref(name):
             raise
-        front = dict(id=slug(name.lstrip("+"), limit=60), nome=name, agente=None, assunto=None, documentos=[])
+        front = dict(id=slug(name.lstrip("+"), limit=60), nome=name, agente=None, assunto=None, documentos=[], nomes_antigos=[])
     root = docs_root(settings)
     folder = _folder(root, front, subject)
     if not front["assunto"] and folder in {entry["id"] for entry in subjects.listing(store)}:
