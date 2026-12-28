@@ -1943,8 +1943,28 @@ TASKS_WAIT = 3.0  # espera pela trava dos cards
 CATCH_UP_WAIT = 1.0  # a mesma espera depois de cada ferramenta, só quando há pedido adiado
 PROMPT_LIMIT = 9_800  # o Claude entrega até 10.000 caracteres por hook
 LATE_PROMPT = "YABook: computador ocupado; parte das pistas deste pedido não ficou pronta a tempo. Se precisar, use retrieve."
-OPENING_PARTS = ("regras", "direto", "inicio", "tarefas", "avisos", "memoria")
+OPENING_PARTS = ("regras", "papel", "direto", "inicio", "tarefas", "avisos", "memoria")
 OPENING_THREAD = "yabook-abertura"
+
+
+def role_sheet(event, session):
+    """Ficha do papel do chat (#1103), em toda abertura e depois de cada compactação; sem Tasks, nada."""
+    started = time.monotonic()
+    try:
+        cfg = config()
+        if by_subagent(event) or not cfg.get("tasks"):
+            return ""
+        from tasks_runtime import capture, role_sheet as sheet
+        store, tasks_cfg = capture.open_store(cfg)
+        if store is None:
+            return ""
+        text, role = sheet.text(store, tasks_cfg.get("machine"), session, host(event), event.get("session_id", ""),
+                                sheet.chat_title(event), config_path().parent / sheet.LOCAL_NAME)
+        details = dict(result="ok", papel=role or "sem")
+    except Exception as error:  # a ficha nunca atrapalha a abertura
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("Papel", len(text), ms=round((time.monotonic() - started) * 1000, 1), **details)
+    return "\n" + text if text else ""
 
 
 def opening_rules(cfg):
@@ -1972,6 +1992,8 @@ def opening(event, state, session, root, ready, done=(), apart=False):
     apart: há prazo, e o hook pode sair no meio; o que grava em várias etapas vai para outro processo."""
     cfg, source = config(), event.get("source", "startup")
     ready.setdefault("regras", opening_rules(cfg))
+    if "papel" not in done:
+        ready["papel"] = role_sheet(event, session.path.stem)
     if "inicio" not in done:
         sync_notice = tasks_capture("sync_notice")
         saved, notice = autosave(cfg, event)
@@ -2046,7 +2068,7 @@ def opening(event, state, session, root, ready, done=(), apart=False):
 def opening_text(ready):
     """O corte do texto das regras e das tarefas nunca chega ao Direto nem à memória."""
     text = "".join(ready.get(name, "") for name in ("regras", "falta", "inicio", "tarefas", "avisos"))
-    return text[:CONTEXT_OTHER_LIMIT] + ready.get("direto", "") + ready.get("memoria", "")
+    return text[:CONTEXT_OTHER_LIMIT] + ready.get("papel", "") + ready.get("direto", "") + ready.get("memoria", "")
 
 
 def missing_notice(missing, cfg):
@@ -2062,7 +2084,8 @@ def opening_output(ready, cfg):
         ready = dict(ready, falta=missing_notice(missing, cfg))
         details = dict(abertura="incompleta", faltou=missing)
     text = opening_text(ready)
-    parts = dict(tarefa=max(0, len(ready.get("tarefas", "")) - 1), memoria=len(ready.get("memoria", "")))
+    parts = dict(tarefa=max(0, len(ready.get("tarefas", "")) - 1), memoria=len(ready.get("memoria", "")),
+                 papel=max(0, len(ready.get("papel", "")) - 1))
     parts["regras"] = max(0, len(text) - sum(parts.values()))
     output = context("SessionStart", text, parts=parts, **details)
     # a pessoa vê, não só o agente

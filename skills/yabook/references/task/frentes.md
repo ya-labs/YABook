@@ -49,6 +49,18 @@ primeira coluna de validação. O início, o PR e o merge chegam ao card pelo fl
 da issue. Ao fim de cada resposta, o hook anota se o card do plano tem código
 que ainda não saiu do computador.
 
+## Ficha do papel
+
+Na abertura e depois de cada compactação, o hook entrega ao chat só a ficha do
+papel dele: Orquestrador (bússola no começo do nome do chat), Coordenador (dono
+da frente, mesmo sem desenvolvedor) ou Desenvolvedor (o segundo papel da frente
+ou quem trabalha num card dela). Sem papel, sai uma linha pedindo `assuma +X`
+ou `frente continuar +X`. A ficha não dá permissão.
+
+O arquivo opcional `papeis.md`, ao lado do config do YABook, acrescenta linhas
+que começam com `-` sob um título `## Coordenador`, `## +Frente`,
+`## Desenvolvedor +Frente` ou `## $n`.
+
 ## Vários planos
 
 Uma frente pode ter mais de um plano, identificado pelo nome sem `+` e o número
