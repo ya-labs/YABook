@@ -25,7 +25,7 @@ from .store import atomic_write
 LIMIT = 50  # ações por lote
 KEEP = 3600  # segundos em que a repetição do mesmo lote não reaplica; depois, um lote igual vale de novo
 WIDTH = 160
-SKIP = {".git", "anexos-tasks", "tokens", "metricas", "rodadas", "eventos"}  # nenhuma recusa das ações depende deles
+SKIP = {".git", "anexos-tasks", "tokens", "metricas", "rodadas", "eventos", "participacoes"}  # nenhuma recusa das ações depende deles
 # campo da ação -> opção de `edit`; as listas repetem a opção
 EDIT = {name: "--" + name.replace("_", "-") for name in (
     "titulo", "coluna", "prazo", "projeto", "demanda", "proximo_passo", "descricao", "relatorio_conclusao", "prioridade",

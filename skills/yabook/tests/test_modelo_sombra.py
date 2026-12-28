@@ -313,11 +313,11 @@ class ModeloSombraTest(unittest.TestCase):
         pedido = "Leia skills/a.py e diga o que faz o segredo-unico"
         item = sombra.gravar("Agent", {"subagent_type": "general-purpose", "description": "Ler o script",
                                        "prompt": pedido, "model": "sonnet"}, "s1", tool_use_id="t1")
-        self.assertEqual((item["tipo_tarefa"], item["card"], item["size"], item["caminhos"], item["modelo_pedido"]),
-                         ("leitura", 1061, 3, 1, "sonnet"))
+        self.assertEqual((item["tipo_tarefa"], item["tarefa"], item["card"], item["size"], item["caminhos"], item["modelo_pedido"]),
+                         ("leitura", "issue-x", 1061, 3, 1, "sonnet"))
         self.assertEqual(item["pedido_chars"], len(pedido))
         self.assertNotIn("segredo-unico", (self.home / "modelo-sombra.jsonl").read_text(encoding="utf-8"))
-        self.assertEqual(sombra.card_ativo("outra"), (None, None))
+        self.assertEqual(sombra.card_ativo("outra"), (None, None, None))
 
     def test_fim_soma_tokens_e_liga_pela_chamada(self):
         pasta = self.home / "subagents"; pasta.mkdir()

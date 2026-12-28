@@ -6,7 +6,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from . import flow, fmt, precommit_hook
+from . import flow, fmt, participations, precommit_hook
 from .agents import RECENT_TASKS
 from .store import TaskStore, atomic_write
 
@@ -89,6 +89,16 @@ def _merge_rows(base, ours, theirs):
             raise ValueError("Registro divergente")
     present = set(ours)
     return "".join(line + "\n" for line in ours + [line for line in appended.values() if line not in present])
+
+
+def _merge_participations(base, ours, theirs):
+    """Uma linha por ajudante: no que os dois lados gravaram, vale a do fim mais recente."""
+    rows = {}
+    for line in _lines(ours) + _lines(theirs):
+        row = json.loads(line)
+        key = row["tool_use_id"]
+        rows[key] = participations.newer(rows[key], row) if key in rows else row
+    return "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in rows.values())
 
 
 def _merge_flow(base, ours, theirs):
@@ -229,6 +239,8 @@ def merge_conflicts(root, git):
     for name in filter(None, git("diff", "--name-only", "--diff-filter=U", "-z").stdout.split("\0")):
         if name.startswith(("rodadas/", "eventos/")) and name.endswith(".jsonl"):
             merge = _merge_rows
+        elif name.startswith("participacoes/") and name.endswith(".jsonl"):
+            merge = _merge_participations
         elif name == "metricas/fluxo.json":
             merge = _merge_flow
         elif name == "calibracao/por-size/regras.json":
