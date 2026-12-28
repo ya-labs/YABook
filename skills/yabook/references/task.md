@@ -22,10 +22,10 @@ Leia ao tratar do tema:
 - [assuntos](task/assuntos.md), [frentes](task/frentes.md): `task assunto`,
   `task frente`.
 - [épicos](task/epicos.md): no contexto de épicos e nos avisos do review.
-- [semana](task/semana.md), [uso](task/uso.md), [rotinas](task/rotinas.md): `task plano`,
-  `uso`, `rotina`.
+- [semana](task/semana.md): `task plano`; [uso](task/uso.md), [rotinas](task/rotinas.md),
+  [decisões](task/decisoes.md).
 - [lembretes](task/lembretes.md) e [retomar](task/retomar.md): em `task lembrete`,
-  `task retomar` e `task agente`.
+  `retomar` e `agente`.
 
 ## Inicialização
 
@@ -122,7 +122,7 @@ Interprete o texto livre e passe campos estruturados.
 | `task ask <pergunta>` | `ask [--sobre <id>] [--destinatario <nome>] [--enviada-em <data>]` |
 | `task answer <id> <resposta>` | `answer <id> <resposta> [--proximo-passo <ação>]` |
 | `task answer [<chave>] [--desfazer]` | lista decisões ou marca a chave |
-| `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; lote em [captura](task/captura.md) |
+| `task capture [assunto]` | `capture --input <lote.json> [--apply] [--approval-hash]`; `lote`: [captura](task/captura.md) |
 | `task retroativo` | `retroativo --sessao <aviso>` mostra; com `do`, `--apply --approval-hash <hash>` |
 | `task log <id> <horas> [obs]` | `log [--data]`: duração sem horário; `--inicio HH:MM --fim HH:MM [--observacao]` calcula o intervalo |
 | `task board` | `board --serve [--port]`: site em `127.0.0.1` (porta `tasks.port` ou 8765), com modo Editar; `--output <arquivo>`: cópia estática |
@@ -141,7 +141,6 @@ Interprete o texto livre e passe campos estruturados.
   resolver a ação pendente, grave a próxima ação confirmada junto
   (`edit --append ... --proximo-passo ...` ou `answer --proximo-passo ...`).
   Preserve perguntas abertas e ações válidas; sem mudança, mantenha o campo.
-  Releia a tarefa após gravar.
 - `--prazo`: `AAAA-MM-DD`, `DD/MM[/AAAA]`, `hoje`, `amanhã`, `+Nd` ou dia da
   semana. Prazo citado na conversa vai para a tarefa.
 - `automatic`: grave direto e informe; nunca peça `do` ou confirmação para manter

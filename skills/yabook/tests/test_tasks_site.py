@@ -31,7 +31,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
                                 check=True, capture_output=True, text=True, encoding="utf-8")
         return json.loads(result.stdout)
 
-    def test_each_coordinator_is_in_exactly_one_group_and_the_twelve_add_up(self):
+    def test_a_coordinator_that_waits_with_someone_working_is_in_both_groups_and_the_rest_in_one(self):
         groups = self.evaluate("""
             const person = (turno, numero) => ({ turno, numero, referencia: "$" + numero, ultimo: "2026-12-27T08:00:00-03:00", abertos: [] });
             const data = { orquestradores: [], outros: [], coordenadores: Array.from({ length: 12 }, (_, n) => ({
@@ -41,7 +41,7 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
             const model = teamModel(data, waits, {});
             ["precisa", "trabalhando", "parado"].map((key) => [key, model[key].length]);
         """, [])
-        self.assertEqual(groups, [["precisa", 2], ["trabalhando", 4], ["parado", 6]])
+        self.assertEqual(groups, [["precisa", 2], ["trabalhando", 5], ["parado", 6]])
 
     def test_every_agent_panel_opens_and_a_long_talk_starts_at_the_newest(self):
         shown = self.evaluate("""
@@ -913,6 +913,19 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         for gone in ("card-sinais", "card-documentos", "card-rodada", "card-espera", "card-idade", "card-pai "):
             self.assertNotIn(gone, found)
 
+    def test_board_card_keeps_the_progress_only_on_epics_with_stories(self):
+        tasks = [self.task("e", nivel="epico"), self.task("vazio", nivel="epico"), self.task("h", nivel="historia", pai="e"),
+                 dict(self.task("t", nivel="tarefa", pai="h"), papel="concluido")]
+        found = self.evaluate("""
+            h = (tag, attrs, ...children) => ({ tag, attrs, children });
+            icon = () => null; stateIcon = () => null; completedTitleIcon = () => null; boardCodeAction = (task, cls) => h("button", { class: cls });
+            const bars = (node) => [node].flat(9).flatMap((n) => !n || typeof n !== "object" ? [] : n.attrs?.class === "progresso" ? [n.attrs.title] : bars(n.children));
+            app.view = "quadro";
+            app.estado = { hoje: "2026-12-28", colunas: [], tarefas: tasks, epicos: [{ id: "e", historias: 3, concluidas: 1 }, { id: "vazio", historias: 0, concluidas: 0 }] };
+            tasks.map((task) => bars(card(task, { enxuto: true })))
+        """, tasks)
+        self.assertEqual(found, [["1 de 3 histórias concluídas"], [], [], []])
+
     def test_agents_screen_says_how_old_the_usage_and_the_failed_read_are(self):
         found = self.evaluate("""
             h = (tag, attrs, ...children) => ({ tag, children: children.flat(Infinity).filter(Boolean) });
@@ -1718,19 +1731,54 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
         for change in sent:
             self.assertIn(change, [["r1", "Original e a minha linha"], ["r2", "Texto do agente e a minha linha"]])
 
-    def test_a_stopped_chat_is_not_a_question_and_a_loose_agent_with_one_needs_the_person(self):
+    def test_a_stopped_chat_is_not_a_question_and_only_a_coordinator_needs_the_person(self):
         groups = self.evaluate("""
             const person = (numero) => ({ turno: false, numero, referencia: "$" + numero, ultimo: "2026-12-19T08:00:00-03:00", abertos: [] });
             const count = (waits) => {
-              const data = { orquestradores: [], outros: [person(45)], coordenadores: [{ frente: "+Fluxo Git", numero: 89, cor: "vermelho", fila: [], agente: person(89), desenvolvedores: [] }] };
+              const data = { orquestradores: [], outros: [person(45)], coordenadores: [{ frente: "+Fluxo Git", numero: 89, cor: "vermelho", fila: [], agente: person(89), desenvolvedores: [person(50)] }] };
               const model = teamModel(data, waits, {});
               return ["precisa", "parado", "outro"].map((key) => [key, model[key].length]).filter(([, many]) => many);
             };
             const wait = (agente, frente, parou, texto = "Posso?") => ({ agente, frente, parou, texto, em: "2026-12-27T09:00:00-03:00" });
-            [count([wait("$89", "+Fluxo Git", true), wait("$45", null, true)]), count([wait("$45", null, false)]),
+            [count([wait("$89", "+Fluxo Git", true), wait("$45", null, true)]), count([wait("$45", null, false)]), count([wait("$89", "+Fluxo Git", false), wait("$45", null, false)]), count([wait("$50", null, false)]),
              count([wait("$45", null, false, "O pedido anterior segue parado.")])];
         """, [])
-        self.assertEqual(groups, [[["parado", 1], ["outro", 1]], [["precisa", 1], ["parado", 1]], [["parado", 1], ["outro", 1]]])
+        self.assertEqual(groups, [[["parado", 1], ["outro", 1]], [["parado", 1], ["outro", 1]], [["precisa", 1], ["outro", 1]], [["precisa", 1]], [["parado", 1], ["outro", 1]]])
+
+    def test_a_coordinator_is_working_while_someone_works_for_it_and_only_glows_when_it_works_itself(self):
+        shown = self.evaluate("""
+            const person = (numero, turno, extra) => ({ turno, proprio: turno, numero, referencia: "$" + numero, desde: "2026-12-28T09:00:00-03:00", ultimo: "2026-12-28T08:00:00-03:00", abertos: [], ...extra });
+            const see = (agente, crew, waits = []) => {
+              const model = teamModel({ orquestradores: [], outros: [], coordenadores: [{ frente: "+Loja", numero: 1, cor: "azul", fila: [], agente, desenvolvedores: crew }] }, waits, {});
+              return [model.trabalhando.length, model.precisa.length, model.parado.length, itself(agente)];
+            };
+            const wait = { agente: "$1", frente: "+Loja", texto: "Posso?", em: "2026-12-27T09:00:00-03:00" };
+            [see(person(1, true), []), see(person(1, false), [person(2, true)]), see(person(1, false), [person(2, true)], [wait]), see(person(1, false), [person(2, false)]),
+             see(person(1, true, { proprio: false }), [])];
+        """, [])
+        self.assertEqual(shown, [[1, 0, 0, True], [1, 0, 0, False], [1, 1, 0, False], [0, 0, 1, False], [1, 0, 0, False]])
+
+    def test_the_queue_is_grouped_by_stage_with_what_is_being_done_first(self):
+        groups = self.evaluate("""
+            const made = (id, etapa, fazendo = false) => ({ id, etapa, fazendo });
+            queueGroups([made(1, "Pronto para dev"), made(2, "Validação"), made(3, "Em andamento", true), made(4, "Pronto para dev"), made(5, "Ajustes", true), made(6)])
+              .map(([name, cards]) => [name, cards.map((item) => item.id)]);
+        """, [])
+        self.assertEqual(groups, [["Fazendo", [3, 5]], ["Pronto para dev", [1, 4]], ["Validação", [2]], ["Sem etapa", [6]]])
+
+    def test_the_team_total_counts_each_task_once_and_splits_it_by_stage(self):
+        totals = self.evaluate("""
+            const made = (id, etapa, fazendo = false) => ({ id, etapa, fazendo });
+            const team = (fila, crew, livres) => ({ fila, desenvolvedores: crew.map((cards) => ({ fila: cards })), filas_livres: livres.map((cards) => ({ titulo: "Livre", fila: cards })) });
+            [team([made("a", "Pronto para dev")], [[made("b", "Em andamento", true), made("c", "Pronto para dev")], []], [[made("d", "Testes"), made("b", "Em andamento", true)]]),
+             team([made("a", "Pronto para dev")], [], []), team([], [[]], [])].map((item) => { const { total, etapas } = teamTotal(item); return [total, etapas.map(([, text]) => text)]; });
+        """, [])
+        self.assertEqual(totals, [[4, ["1 fazendo", "2 prontas para dev", "1 testes"]], [1, ["1 pronta para dev"]], [0, []]])
+
+    def test_the_role_comes_from_the_plan_title_or_from_the_kind_of_helper(self):
+        self.assertEqual(self.evaluate("""[teamRole({}), teamRole({ area: "telas" }), teamRole({ area: "especialista em testes" }),
+            helperRole("general-purpose"), helperRole(""), helperRole("yabook:conferente-de-docs")]""", []),
+            ["Desenvolvedor", "Desenvolvedor · telas", "Especialista em testes", "Ajudante", "Ajudante", "Especialista · conferente de docs"])
 
     def test_the_working_card_names_the_card_or_the_helper_and_never_a_message(self):
         shown = self.evaluate("""

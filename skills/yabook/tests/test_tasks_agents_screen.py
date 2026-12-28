@@ -77,6 +77,36 @@ class AgentsScreenTest(unittest.TestCase):
         self.assertEqual([(item["frente"], item["numero"], item["agente"]["frase"]) for item in found["coordenadores"]],
                          [("+Guia", 2, "Terminei o rascunho.")])
 
+    def test_the_plan_named_after_an_agent_puts_it_in_the_team_with_its_role_and_queue(self):
+        for number in (1, 4, 8, 9):
+            self.chat(number, "Pronto.")
+        shop, sign, spare = self.card("Trocar a vitrine"), self.card("Pintar a placa"), self.card("Varrer")
+        fronts.define(self.store, "+Loja", agent="$1")
+        fronts.include(self.store, "+Loja", shop)
+        fronts.change_plan(self.store, "+Loja", 1, title="$4: vitrine")
+        for title in ("$8: telas", "$9: especialista em testes", "Para quem terminar primeiro", "$77: some"):
+            fronts.create_plan(self.store, "+Loja", title)
+        fronts.link(self.store, "+Loja", 2, sign)
+        fronts.link(self.store, "+Loja", 4, spare)
+        found = agents_screen.cards(self.store, self.cfg)
+        front, = found["coordenadores"]
+        self.assertEqual({person["numero"]: (person["area"], [card["titulo"] for card in person["fila"]]) for person in front["desenvolvedores"]},
+                         {4: ("vitrine", ["Trocar a vitrine"]), 8: ("telas", ["Pintar a placa"]), 9: ("especialista em testes", [])})
+        self.assertEqual((front["fila"], [(plan["titulo"], len(plan["fila"])) for plan in front["filas_livres"]]), ([], [("Para quem terminar primeiro", 1)]))
+        self.assertEqual(found["outros"], [])
+        self.store.terms = ["telas"]  # o título do plano não sai do PC do trabalho
+        self.assertNotIn("telas", json.dumps(agents_screen.cards(self.store, self.cfg), ensure_ascii=False))
+
+    def test_helpers_at_work_say_their_kind_and_do_not_count_as_the_chat_itself(self):
+        self.chat(2, "Terminei.")
+        fronts.define(self.store, "+Guia", agent="$2")
+        folder = self.home / ".claude/projects/p" / (CHAT % 2) / "subagents"
+        folder.mkdir(parents=True)
+        (folder / "agent-a.meta.json").write_text(json.dumps(dict(agentType="yabook:pesquisador", description="Achar o preço")), encoding="utf-8")
+        (folder / "agent-a.jsonl").write_text("{}\n", encoding="utf-8")
+        person = agents_screen.cards(self.store, self.cfg)["coordenadores"][0]["agente"]
+        self.assertEqual((person["turno"], person["proprio"], person["ajudantes"]), (True, False, [dict(tipo="yabook:pesquisador", descricao="Achar o preço")]))
+
     def test_the_map_hides_the_same_company_cards_outside_the_work_computer(self):
         own, company = self.card("Guia"), self.card("Outro", pessoal=False)
         planned = [dict(id="um", titulo="Telas", cards=[dict(id=own), dict(id=company)]), dict(id="um:2", titulo="Loja Alfa", cards=[])]

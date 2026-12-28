@@ -402,6 +402,17 @@ def build_parser():
     answer.add_argument("--desfazer", action="store_true", help="Traz de volta a decisão marcada")
     answer.add_argument("--revision", help="Revisão lida; recusa se a pergunta mudou")
     answer.add_argument("--proximo-passo", help="Atualiza a próxima ação confirmada da tarefa vinculada")
+    decision = sub.add_parser("decisao", help="Decisão que espera pela pessoa, em campos curtos; só nesta máquina e nas frentes de tasks.decisoes_gravadas")
+    decision.add_argument("acao", choices=["gravar", "retirar", "contagem"])
+    decision.add_argument("chave", nargs="?", help="Em retirar: a decisão gravada")
+    decision.add_argument("--pergunta", help="Uma frase, terminada em interrogação; até 140 caracteres")
+    decision.add_argument("--sobre", help="Do que se trata; até 200")
+    decision.add_argument("--recomendacao", help="O que você recomenda; até 140")
+    decision.add_argument("--se-sim", help="O que acontece se a pessoa disser sim; até 140")
+    decision.add_argument("--se-nao", help="Só quando recusar tem custo; até 140")
+    decision.add_argument("--tarefa", help="Card: @n ou id")
+    decision.add_argument("--prazo", help="AAAA-MM-DD")
+    decision.add_argument("--no-lugar", metavar="CHAVE", help="Decisão gravada que esta substitui")
     log = sub.add_parser("log", help="Lança horas manuais")
     log.add_argument("id")
     log.add_argument("horas", nargs="?")
@@ -424,6 +435,8 @@ def build_parser():
     analyze = sub.add_parser("analyze", help="Registra a análise de ações do quadro")
     analyze.add_argument("--id", action="append", required=True)
     analyze.add_argument("--resultado", required=True)
+    batch = sub.add_parser("lote", help="Várias ações de card numa chamada só; grava só se todas passarem na conferência")
+    batch.add_argument("--input", default="-", help="JSON com a lista de ações; - lê a entrada padrão")
     capture = sub.add_parser("capture", help="Cria ou atualiza em lote as tarefas levantadas de uma conversa",
                              formatter_class=argparse.RawDescriptionHelpFormatter,
                              epilog=description_help() + "\n\n" + SESSION_RULE)
@@ -862,6 +875,11 @@ def run(args):
                                          memory_root=cfg.get("memory_root"), lock=store.lock))
         return {}
     tasks = Tasks(store, cfg)
+    if args.command == "lote":
+        from tasks_runtime import lote
+        text = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8-sig")
+        return lote.apply(json.loads(text.lstrip("\ufeff")), store=store, config_path=args.config,
+                          execute=lambda argv: run(parse(argv)))
     from tasks_runtime import agents
     if args.command == "retomar" and agents.is_ref(args.id):
         args.command, args.acao, args.numero, args.tarefa, args.texto, args.todos = "agente", "retomar", args.id, None, None, False
@@ -1081,7 +1099,7 @@ def run(args):
             index = {item["data"]["id"]: item["data"] for item in store.list()}
             if notice := epic_context.review_notice(index[current["id"]], index, roles):
                 result["aviso_contexto_epico"] = notice
-        return result
+        return dict(tasks.card_state(result["id"]), **result)
     if args.command == "anotacao":
         if args.acao != "criar" and not args.revision:
             raise ValueError("Leia a anotação com task show e informe a revisão com --revision")
@@ -1179,7 +1197,18 @@ def run(args):
             return decisions.handle(store, dict(chave=args.id, marca=None if args.desfazer else "resolvida"), by=who)
         if args.resposta is None:
             raise ValueError("Informe a resposta da pergunta")
-        return tasks.answer(args.id, args.resposta, next_step=args.proximo_passo, expected_revision=args.revision)
+        result = tasks.answer(args.id, args.resposta, next_step=args.proximo_passo, expected_revision=args.revision)
+        about = store.get(result["id"])["data"].get("sobre")
+        return dict(result, sobre=tasks.card_state(about)) if about and store.exists(about) else result
+    if args.command == "decisao":
+        from tasks_runtime import agents, recorded
+        if args.acao == "contagem":
+            return recorded.totals(store)
+        if args.acao == "retirar":
+            return recorded.withdraw(store, args.chave)
+        origin = agents.caller(store) or {}
+        return recorded.record(store, cfg, {key: getattr(args, key) for key in (*recorded.FIELDS, "tarefa")},
+                               origin.get("conversa") if origin.get("provedor") == "claude" else None, args.no_lugar)
     if args.command == "log":
         return tasks.log(args.id, args.horas, args.observacao or args.obs, args.data, inicio=args.inicio, fim=args.fim)
     if args.command == "sync":
@@ -1329,9 +1358,13 @@ def main(argv=None):
     links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar"}
                                  or args.command == "agente" and args.acao == "unir" and not args.previa)
+    links_write = links_write or (args.command == "lote" and result["gravadas"] > 0)  # uma sincronização por lote
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)
+    if args.command == "lote":  # uma linha por ação
+        print("\n".join(result["linhas"]))
+        return 0 if result["ok"] else 1
     short = args.command == "show" and args.campos is not None
     print(json.dumps(result, ensure_ascii=False, indent=None if short else 2))
     return 0

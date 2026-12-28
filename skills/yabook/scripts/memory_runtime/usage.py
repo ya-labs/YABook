@@ -325,7 +325,11 @@ def compare(before, after):
     """Diferença entre duas avaliações: métricas gerais e por tipo, e os casos que melhoraram ou pioraram.
 
     Um caso melhora quando o primeiro acerto sobe de posição, quando para de receber proibidos ou,
-    sem esperados, quando deixa de injetar; piora no sentido inverso."""
+    sem esperados, quando deixa de injetar; piora no sentido inverso.
+
+    O detalhe guarda só o começo da pergunta. Com os mesmos casos, cada um é comparado com o da mesma posição;
+    com casos diferentes, pelo começo e pelos esperados, se não se repetem em nenhum dos lados. `sem_par` conta o
+    que sobrou nos dois lados."""
     metrics = ("precisao_k", "recall_k", "acerto_1", "acerto_k", "mrr")
 
     def delta(a, b):
@@ -340,20 +344,24 @@ def compare(before, after):
             return (row.get("posicao") or 999) + (100 if row.get("proibidos_recebidos") else 0)
         return (1 if row.get("recebidos") else 0) + (100 if row.get("proibidos_recebidos") else 0)
 
-    old = {row["prompt"]: row for row in before.get("detalhe", [])}
+    rows, others = after.get("detalhe", []), before.get("detalhe", [])
+    same_cases = before.get("identidade", {}).get("casos") == after.get("identidade", {}).get("casos")
+    if same_cases and before.get("identidade", {}).get("casos") and len(rows) == len(others):
+        pairs = list(zip(others, rows))
+    else:
+        key = lambda row: (row["prompt"], *row.get("esperados", []))
+        times = [Counter(map(key, side)) for side in (others, rows)]
+        old = {key(row): row for row in others}
+        pairs = [(old[key(row)], row) for row in rows if all(count[key(row)] == 1 for count in times)]
     better, worse = [], []
-    for row in after.get("detalhe", []):
-        previous = old.get(row["prompt"])
-        if previous is None:
-            continue
+    for previous, row in pairs:
         change = dict(prompt=row["prompt"], tipo=row.get("tipo"), antes=previous.get("posicao"), depois=row.get("posicao"))
         if rank(row) < rank(previous):
             better.append(change)
         elif rank(row) > rank(previous):
             worse.append(change)
-    same_cases = before.get("identidade", {}).get("casos") == after.get("identidade", {}).get("casos")
     return dict(mesmos_casos=same_cases, geral=delta(before, after), por_tipo=by_kind,
                 latencia_p95_ms=None if None in p95 else round(p95[1] - p95[0], 1),
                 tokens_medios=(after.get("tokens_medios") or 0) - (before.get("tokens_medios") or 0),
-                melhoraram=better, pioraram=worse,
+                melhoraram=better, pioraram=worse, sem_par=len(rows) + len(others) - 2 * len(pairs),
                 identidade=dict(antes=before.get("identidade"), depois=after.get("identidade")))

@@ -488,6 +488,69 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".agt-quatro button", "Curso")
         self.web.ver("Fazendo agora", "#painel")
 
+    def test_agentes_abre_a_equipe_a_fila_e_o_card_e_continua_aberto_na_releitura(self):
+        self.web.js("""(() => {
+          const agora = new Date(Date.now() - 60000).toISOString(), card = app.estado.tarefas.find((item) => item.titulo === "Trocar a vitrine");
+          const pessoa = (numero, turno, mais) => ({ numero, turno, proprio: turno, referencia: "$" + numero, desde: agora, ultimo: agora, abertos: [], ajudantes: [], ...mais });
+          const dados = { orquestradores: [], outros: [pessoa(45, false)], lido_em: agora, coordenadores: [{ frente: "+Loja", cor: "azul", numero: 1, fila: [], filas_livres: [], agente: pessoa(1, false),
+            desenvolvedores: [pessoa(8, true, { area: "telas", fila: [{ id: card.id, numero: card.numero, titulo: card.titulo, etapa: "Pronto para dev", fazendo: false }, { id: "outro", numero: 99, titulo: "Pintar a placa", etapa: "Em andamento", fazendo: true }] }),
+              ...[9, 10, 11].map((numero) => pessoa(numero, false, { area: "", fila: [{ id: "c" + numero, numero, titulo: "Varrer", etapa: "Pronto para dev", fazendo: false }] }))] }] };
+          const respostas = { "/api/tela-agentes": dados, "/api/tela-agentes/conversas": { conversas: [] }, "/api/tela-agentes/entregas": { entregas: null },
+            "/api/tela-agentes/esperas": { esperas: [{ chave: "a", agente: "$45", frente: null, texto: "Posso?", em: agora }] } };
+          const pedir = chatRequest; window.leituras = 0;
+          chatRequest = (rota, ...resto) => { if (!respostas[rota]) return pedir(rota, ...resto); leituras += 1; return Promise.resolve(structuredClone(respostas[rota])); };
+          app.equipe = null;
+          location.hash = "agentes";
+        })()""")
+        self.web.ver("Ninguém espera você agora.", ".agt-precisam")
+        self.assertTrue(self.web.js("document.querySelector('.agt-solto').getBoundingClientRect().top < document.querySelector('.agt-precisam').getBoundingClientRect().top"))
+        self.assertFalse(self.web.js("document.querySelector('.agt-frente > button .agt-icone').classList.contains('gira')"))
+        self.assertEqual(self.web.js("document.querySelector('.agt-total').innerText.replace(/\\s+/g, ' ').trim()"), "5 tarefas 1 fazendo 4 prontas para dev")
+        self.web.clicar(".agt-equipe > summary", "Equipe: 1 de 4 trabalhando")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.agt-membros .agt-fila li')].length"), 5)
+        self.web.clicar(".agt-membro > summary", "Desenvolvedor · telas")
+        self.web.ver("Trocar a vitrine", ".agt-dentro")
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.agt-membro[open] h4')].map((item) => item.innerText.replace(/\\s+/g, ' ').trim())"), ["Fazendo 1", "Pronto para dev 1"])
+        colunas = "(() => { const topos = [...document.querySelectorAll('.agt-membros > .agt-membro')].map((item) => Math.round(item.getBoundingClientRect().top)); return topos.map((topo) => topos.indexOf(topo)); })()"
+        self.assertEqual(self.web.js(colunas), [0, 0, 0, 3])
+        for largura, esperado in ((1000, [0, 0, 2, 2]), (420, [0, 1, 2, 3])):
+            self.web.tamanho(largura, 900)
+            self.web.esperar("JSON.stringify(%s) === '%s'" % (colunas, str(esperado).replace(" ", "")), "as colunas em %d" % largura)
+            self.assertTrue(self.web.js("document.querySelector('.agt-membros').scrollWidth <= document.querySelector('.agt-membros').clientWidth"))
+        self.web.tamanho(1440, 900)
+        lidas = self.web.js("leituras")
+        self.web.js("app.equipe.em = 0; teamAgain()")
+        self.web.esperar("leituras > %d && !app.equipe.andando" % (lidas + 3), "a releitura")
+        self.web.clicar(".agt-fila button", "Trocar a vitrine")
+        self.web.ver("Trocar a vitrine", "#painel")
+
+    def test_agentes_com_uma_equipe_aberta_poe_os_outros_coordenadores_a_direita(self):
+        self.web.js("""(() => {
+          const agora = new Date(Date.now() - 60000).toISOString(), pessoa = (numero) => ({ numero, turno: true, proprio: true, referencia: "$" + numero, desde: agora, ultimo: agora, abertos: [], ajudantes: [] });
+          const fila = (numero, total) => Array.from({ length: total }, (_, n) => ({ id: `c${numero}-${n}`, numero: n + 1, titulo: "Varrer a loja", etapa: "Pronto para dev", fazendo: false }));
+          const dados = { orquestradores: [], outros: [], lido_em: agora, coordenadores: ["Loja", "Casa", "Curso"].map((nome, n) => ({ frente: "+" + nome, cor: "azul", numero: n + 1, fila: [], filas_livres: [],
+            agente: pessoa(n + 1), desenvolvedores: [{ ...pessoa(20 + n), fila: fila(n, 9) }] })) };
+          const respostas = { "/api/tela-agentes": dados, "/api/tela-agentes/conversas": { conversas: [] }, "/api/tela-agentes/entregas": { entregas: null }, "/api/tela-agentes/esperas": { esperas: [] } };
+          const pedir = chatRequest; window.leituras = 0;
+          chatRequest = (rota, ...resto) => { if (!respostas[rota]) return pedir(rota, ...resto); leituras += 1; return Promise.resolve(structuredClone(respostas[rota])); };
+          app.equipe = null;
+          location.hash = "agentes";
+        })()""")
+        self.web.ver("Ninguém espera você agora.", ".agt-precisam")
+        lugar = """(() => { const [a, b, c] = [...document.querySelectorAll('.agt-frente')].map((item) => item.getBoundingClientRect());
+          return [b.left >= a.right && b.top === a.top, c.left === b.left && c.top > b.top && c.top - b.bottom < 20, c.bottom <= a.bottom]; })()"""
+        self.web.clicar(".agt-equipe > summary", "Equipe: 1 de 1 trabalhando")
+        self.web.clicar(".agt-membro > summary", "$20")
+        self.web.esperar("JSON.stringify(%s) === '[true,true,true]'" % lugar, "os outros dois à direita, um embaixo do outro")
+        lidas = self.web.js("leituras")
+        self.web.js("app.equipe.em = 0; teamAgain()")
+        self.web.esperar("leituras > %d && !app.equipe.andando" % (lidas + 3), "a releitura")
+        self.assertEqual(self.web.js(lugar), [True, True, True])
+        self.web.js("document.querySelectorAll('.agt-equipe').forEach((item) => { item.open = true; }); 0")
+        self.web.esperar("document.querySelector('.agt-quatro').dataset.lado === ''", "todas abertas, sem coluna ao lado")
+        self.web.js("document.querySelectorAll('.agt-equipe').forEach((item) => { item.open = false; }); 0")
+        self.web.esperar("new Set([...document.querySelectorAll('.agt-frente')].map((item) => item.getBoundingClientRect().top)).size === 1", "todas fechadas, na mesma linha")
+
     def test_aviso_de_lembrete_espera_o_painel_fechar_e_nao_se_repete(self):
         self.web.js("""(() => { window.avisados = []; postReminder = async (corpo) => { avisados.push(...(corpo.ids || [])); return {}; };
           const pedir = api; window.lista = [];

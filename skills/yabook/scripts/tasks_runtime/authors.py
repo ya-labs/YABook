@@ -11,10 +11,24 @@ import time
 from . import conversations, rounds
 
 RETRY = 600
+BLOCK = 1024 * 1024  # um histórico passa de cem megabytes: inteiro, ele ficaria todo na memória
 BEFORE = 3600  # o comando que cria algo termina logo depois de começar
 _known = {}  # {(palavras, até): (horário da busca, conversa ou None)}
 _lock = threading.Lock()
 _busy = False  # uma busca por vez: cada uma lê muitos arquivos
+
+
+def _rows(path, needle):
+    """As linhas do arquivo com `needle`, lendo um bloco de linhas completas por vez."""
+    with open(path, "rb") as handle:
+        while data := handle.read(BLOCK):
+            data += handle.readline()  # completa a linha cortada no fim do bloco
+            position = data.find(needle)
+            while position >= 0:
+                end = data.find(b"\n", position)
+                end = len(data) if end < 0 else end
+                yield data[data.rfind(b"\n", 0, position) + 1:end]
+                position = data.find(needle, end)
 
 
 def search(words, until, skip=(), since=0):
@@ -24,22 +38,16 @@ def search(words, until, skip=(), since=0):
         try:
             if conversation in skip or path.stat().st_mtime < max(until - BEFORE, since):
                 continue
-            data = path.read_bytes()
+            for row in _rows(path, needles[0]):
+                if b'"tool_use"' in row and all(needle in row for needle in needles):
+                    try:
+                        moment = rounds._moment(json.loads(row)["timestamp"]).timestamp()
+                        if until - BEFORE <= moment < until + 1:
+                            found.append((moment, conversation))
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        pass
         except OSError:
             continue
-        position = data.find(needles[0])
-        while position >= 0:
-            end = data.find(b"\n", position)
-            end = len(data) if end < 0 else end
-            row = data[data.rfind(b"\n", 0, position) + 1:end]
-            if b'"tool_use"' in row and all(needle in row for needle in needles):
-                try:
-                    moment = rounds._moment(json.loads(row)["timestamp"]).timestamp()
-                    if until - BEFORE <= moment < until + 1:
-                        found.append((moment, conversation))
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    pass
-            position = data.find(needles[0], end)
     return max(found)[1] if found else None
 
 

@@ -381,7 +381,7 @@ class AgentsTest(unittest.TestCase):
             result = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
             with patch.dict(os.environ, CLAUDE_CODE_ENTRYPOINT="claude-vscode"):
                 hook.apply_chat_title(dict(session_id="chat-claude"), "claude-s", result)
-        self.assertEqual(result["hookSpecificOutput"]["sessionTitle"], "Épico de agentes")
+        self.assertEqual(result["hookSpecificOutput"]["sessionTitle"], "$1 Épico de agentes")
         with patch.object(hook, "config", return_value=self.cfg), patch.object(hook, "host", return_value="codex"), \
                 patch.object(hook, "codex_thread_name", return_value="Nome gerado"), \
                 patch.object(hook.subprocess, "Popen") as spawn:
@@ -608,12 +608,28 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "$1")
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
 
-    def test_vscode_title_stays_without_number_and_without_agent_on_the_first_message(self):
+    def test_vscode_and_terminal_titles_get_the_number_of_an_agent_that_already_exists(self):
         self.assertEqual(self.app_prompt("claude-s", "Desenvolva o @2", entry="claude-vscode"), (None, "antes"))
         self.assertEqual(agents.all_agents(self.store), [])
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude-s", "", ANSWER, WHEN)
-        self.assertEqual(self.app_prompt("claude-s", "siga", entry="claude-vscode"), ("Épico de agentes", "antes"))
-        self.assertEqual(self.app_prompt("claude-s", "siga", "Meu nome", entry="claude-vscode"), (None, "antes"))
+        self.assertEqual(self.app_prompt("claude-s", "siga", entry="sdk-cli"), ("Épico de agentes", "antes"))  # `claude -p` não muda
+        for entry in ("cli", "claude-vscode"):  # o nome sem número, já aplicado, ganha o número uma vez, sem pedir nada ao agente
+            with self.subTest(entry):
+                expected = "$1 Épico de agentes" if entry == "cli" else None
+                self.assertEqual(self.app_prompt("claude-s", "siga", "Épico de agentes", entry=entry), (expected, "antes"))
+        self.assertEqual(self.app_prompt("claude-s", "siga", "Meu nome", entry="claude-vscode"), ("$1 Meu nome", "antes"))
+        for current in ("$1 Meu nome", "Meu nome"):  # aceito, ou a pessoa tirou o número: não insiste
+            self.assertEqual(self.app_prompt("claude-s", "siga", current, entry="cli"), (None, "antes"))
+        self.assertEqual(self.app_prompt("sem-agente", "Desenvolva o @2", "Outro", entry="cli"), (None, "antes"))
+        self.assertEqual(len(agents.all_agents(self.store)), 1)
+
+    def test_terminal_chat_with_a_ticket_keeps_the_name_of_the_person_with_the_number(self):
+        self.tasks.edit(self.fix, dict(demanda="4321"))
+        capture.set_active(self.store, "claude-s", self.fix)
+        capture.record_round(self.cfg, "claude-s", "claude", "chat-claude-s", "", ANSWER, WHEN)
+        title, _ = self.app_prompt("claude-s", "siga", entry="cli")
+        self.assertTrue(title.startswith("$1 4321 "), title)
+        self.assertEqual(self.app_prompt("claude-s", "siga", "Meu nome", entry="cli")[0], "$1 Meu nome")
 
     def test_reminder_to_an_agent_follows_it_across_providers_and_skips_other_agents(self):
         capture.set_active(self.store, "outro-s", self.fix)

@@ -813,14 +813,15 @@ def app_number(cfg, session, agent="", conversation="", wait=None):
         return "$%d" % data["numero"]
 
 
-def chat_title(cfg, session, agent="", conversation="", current="", app=False, text=""):
+def chat_title(cfg, session, agent="", conversation="", current="", app=False, text="", number=False):
     """Título automático a aplicar nesta conversa.
 
     Conversa que assumiu um chamado mantém o título dele, mesmo com outra tarefa ativa ou renomeada (#804).
     Nas demais, vazio quando já foi aplicado ou quando `current` é um nome dado pela pessoa: fora dos últimos títulos
     aplicados aqui (a renomeação do Codex pode falhar) e do formato antigo, com `$n`.
 
-    `app`: no aplicativo do Claude o agente nasce já na mensagem e o nome, de quem for, recebe o `$n` (#919)."""
+    `app`: no aplicativo do Claude o agente nasce já na mensagem e o nome, de quem for, recebe o `$n` (#919).
+    `number`: no VS Code e no terminal o nome também recebe o `$n`, só de quem já tem agente."""
     store, tasks_cfg = open_store(cfg)
     if store is None or not conversation:
         return ""
@@ -844,7 +845,7 @@ def chat_title(cfg, session, agent="", conversation="", current="", app=False, t
             state["chamado"] = ticket
             _write_session(path, state)
         desired = agents.title(store, data, ticket or task)
-        if app:
+        if app or number:
             return _app_title(store, path, state, data, desired, current)
         applied = [title for title in (state.get("titulo_aplicado"), *state.get("titulos_anteriores", [])) if title]
         named = not ticket and current and current not in applied and not agents.OLD_TITLE.match(current)
@@ -1154,6 +1155,14 @@ def waiting(cfg, provider, conversation, tool):
     store, _ = open_store(cfg)
     if store:
         records.halted(store, provider, conversation, tool)
+
+
+def unrecorded(cfg, conversation, message, since, wait=None):
+    """A resposta preencheu "Você decide" sem gravar a decisão nesta rodada (#1079)."""
+    from . import decisions, recorded
+    store, tasks_cfg = open_store(cfg)
+    text = decisions.filled(message, decisions.DECIDES)
+    return bool(store and text and recorded.missing(store, tasks_cfg, conversation, text, since, wait))
 
 
 def end_turn(cfg, session, wait=None):

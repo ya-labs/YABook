@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import agents, events, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
+from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
 from .commands import Tasks, today
 try:
     from . import fronts
@@ -64,7 +64,7 @@ class Board:
 
     def stamp(self):
         """Só o que muda o conteúdo: o resto da configuração não descarta o guardado."""
-        return json.dumps([self.cfg.get("machine"), sorted(self.store.terms or []), str(self.cfg.get("placar_duelos"))])
+        return json.dumps([self.cfg.get("machine"), sorted(self.store.terms or []), str(self.cfg.get("placar_duelos")), self.cfg.get("decisoes_gravadas")])
 
     def fresh_terms(self):
         """Termo novo na lista vale já, sem religar o Tasks: relê o arquivo e descarta o guardado."""
@@ -106,11 +106,13 @@ class Board:
         store, cfg = self.store, self.cfg
 
         def mark():
-            from . import decisions, duels
-            try:  # o `task answer` do terminal só grava aqui; pelo conteúdo, para uma regravação igual não contar
-                marked = hashlib.sha256((store.root / decisions.STATE).read_bytes()).hexdigest()
-            except OSError:
-                marked = ""
+            from . import decisions, duels, recorded
+            marked = ""
+            for path in (decisions.STATE, recorded.PATH):
+                try:  # `task answer` e `task decisao` só gravam aqui; pelo conteúdo, para uma regravação igual não contar
+                    marked += hashlib.sha256((store.root / path).read_bytes()).hexdigest()
+                except OSError:
+                    pass
             return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
         return self.screens.get(name, mark, self.reading(name))
 
@@ -181,7 +183,7 @@ class Board:
         return "bloqueado" if refs else None
 
     def state(self):
-        tasks, roles = self.store.list(), self.tasks.roles()
+        tasks, roles = self.store.view(), self.tasks.roles()
         index = tree.index_of(tasks)
         open_questions = {}
         for task in tasks:
@@ -253,7 +255,7 @@ class Board:
 
     def task(self, identifier):
         task = self.store.get(identifier)
-        index = tree.index_of(self.store.list())
+        index = tree.index_of(self.store.view())
         result = dict(task, resumo=self.tasks.brief(task, index), confidencial=self.confidential_state(task["data"]))
         from .materials import available
         result["anexos_indisponiveis"] = [item["id"] for item in task["data"].get("anexos", [])
@@ -288,7 +290,7 @@ class Board:
             except (OSError, ValueError):
                 records = {}
             result["memorias"] = related(task["data"], records)
-        children = [t for t in self.store.list() if t["data"].get("pai") == identifier]
+        children = [t for t in self.store.view() if t["data"].get("pai") == identifier]
         result["filhos"] = [self.tasks.brief(t, index) for t in children]
         if task["data"].get("tipo") != "pergunta":
             result["horas"] = sheet.recorded_hours_by_task(self.store.root).get(task["data"]["id"], {})
@@ -340,7 +342,7 @@ class Board:
 
     def _activity(self, first):
         """Atividade capturada em sete dias seguidos, a partir de `first`."""
-        titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.list()}
+        titles = {t["data"]["id"]: t["data"]["titulo"] for t in self.store.view()}
         machine = self.store.config().get("ficha", {}).get("maquina")
         days = []
         for offset in range(7):
@@ -373,7 +375,7 @@ class Board:
         """Lembretes elegíveis para o sino desta máquina, com destino, origem, item vinculado e,
         nos de agente, a frente do `$n`, o autor e a entrega no chat (#730)."""
         from . import agents, reminders
-        index = {t["data"]["id"]: t["data"] for t in self.store.list()}
+        index = {t["data"]["id"]: t["data"] for t in self.store.view()}
         label = lambda ident: dict(id=ident, numero=index[ident].get("numero"), titulo=index[ident].get("titulo")) \
             if ident in index else None
 
@@ -436,7 +438,7 @@ class Board:
         js = (SITE / "app.js").read_text(encoding="utf-8")
         state = self.state()
         completed = {item["id"] for item in state["tarefas"] if item["papel"] == "concluido"}
-        reports = {data["id"]: data["relatorio_conclusao"] for task in self.store.list()
+        reports = {data["id"]: data["relatorio_conclusao"] for task in self.store.view()
                    if (data := task["data"])["id"] in completed and data.get("relatorio_conclusao")}
         snapshot = dict(estado=state, semana=self.week(), ficha=self.sheet(), historico=self.history(),
                         horas_por_tarefa=sheet.recorded_hours_by_task(self.store.root), relatorios_conclusao=reports)
@@ -579,6 +581,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 return self._send(HTTPStatus.OK, self.board.screen("decisoes"))
+            if url.path.startswith("/api/decisoes/"):  # a resposta inteira de uma decisão
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import decisions
+                self.board.fresh_terms()
+                read = self.board.screen("decisoes")
+                return self._send(HTTPStatus.OK, decisions.answer(self.board.store, self.board.cfg, read["decisoes"] + read["talvez_resolvidas"],
+                                                                  unquote(url.path[len("/api/decisoes/"):])))
             if url.path == "/api/tela-agentes" or url.path.startswith("/api/tela-agentes/"):
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -774,6 +784,8 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
     # O quadro aberto por um chat herdaria o id dele, e o que a pessoa faz na tela sairia como do agente.
     for variable, _ in agents.OWN_CONVERSATION:
         os.environ.pop(variable, None)
+    libc = freed_memory.library()
+    freed_memory.limit(libc)
     server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT,
                          writer=writer, schedule_sync=schedule_sync)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
@@ -783,6 +795,7 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
     server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"))
     threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     threading.Thread(target=server.RequestHandlerClass.board.warm, daemon=True).start()
+    threading.Thread(target=freed_memory.run, args=(libc, server), kwargs=dict(release=store.release), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

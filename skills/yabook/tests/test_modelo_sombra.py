@@ -279,5 +279,92 @@ class ModeloSombraTest(unittest.TestCase):
                                           "revisao": {"total": 1, "igual": 1}})
 
 
+    def test_tipo_tarefa_por_regra_fixa(self):
+        self.assertEqual(sombra.tipo_tarefa({"subagent_type": "Explore", "description": "Corrigir o bug"}), ("leitura", "papel"))
+        self.assertEqual(sombra.tipo_tarefa({"prompt": "tipo_tarefa: codigo-aberto"}), ("edicao", "token"))
+        casos = {"Revisar o plano do Quadro": "revisao", "Decidir o formato": "decisao", "Implementar a busca": "edicao",
+                 "Renomear arquivos": "mecanico", "Buscar SubagentStart nos hooks": "leitura",
+                 "Fetch hooks docs fields": "leitura", "Olá": "desconhecido",
+                 # a primeira raiz da descrição vale, não a primeira da lista (revisão do #1073)
+                 "Implementar validação do campo": "edicao", "Corrigir bug crítico no hook": "edicao",
+                 "Atualizar a planilha de custos": "edicao", "Revisar o plano": "revisao",
+                 "Atualizar versão do pacote": "mecanico", "Fixing the parser": "edicao", "Fixed tests": "edicao",
+                 "Alterar o hook": "edicao", "Mudança no cadastro": "edicao",
+                 "Listar alternativas": "leitura", "Mudo de ideia": "desconhecido"}
+        for descricao, tipo in casos.items():
+            self.assertEqual(sombra.tipo_tarefa({"subagent_type": "general-purpose", "description": descricao})[0], tipo,
+                             descricao)
+
+    def test_medidas_so_numeros(self):
+        texto = ("Veja skills/yabook/scripts/x.py, C:/Users/a/b.md e hooks/claude.json; o #974, o PR 1043 e "
+                 "https://github.com/ya-labs/YABook/pull/1043. Leia README.md, sem contar prompt/description.")
+        self.assertEqual(sombra.medidas(texto), dict(pedido_chars=len(texto), pedido_tokens=(len(texto) + 3) // 4,
+                                                     caminhos=4, prs_issues=2))
+        self.assertEqual(sombra.medidas(None)["pedido_chars"], 0)
+
+    def test_abertura_grava_tamanho_e_card_sem_texto(self):
+        import hashlib
+        raiz = self.home / "tasks"
+        (raiz / "local/sessoes").mkdir(parents=True); (raiz / "tarefas").mkdir()
+        (self.home / "config.json").write_text(json.dumps({"tasks": {"root": str(raiz)}}), encoding="utf-8")
+        (raiz / "local/sessoes" / (hashlib.sha256(b"s1").hexdigest() + ".json")).write_text(
+            json.dumps({"ativa": "issue-x"}), encoding="utf-8")
+        (raiz / "tarefas/issue-x.md").write_text("---\nid: issue-x\nnumero: 1061\nsize: 3\n---\n", encoding="utf-8")
+        pedido = "Leia skills/a.py e diga o que faz o segredo-unico"
+        item = sombra.gravar("Agent", {"subagent_type": "general-purpose", "description": "Ler o script",
+                                       "prompt": pedido, "model": "sonnet"}, "s1", tool_use_id="t1")
+        self.assertEqual((item["tipo_tarefa"], item["card"], item["size"], item["caminhos"], item["modelo_pedido"]),
+                         ("leitura", 1061, 3, 1, "sonnet"))
+        self.assertEqual(item["pedido_chars"], len(pedido))
+        self.assertNotIn("segredo-unico", (self.home / "modelo-sombra.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(sombra.card_ativo("outra"), (None, None))
+
+    def test_fim_soma_tokens_e_liga_pela_chamada(self):
+        pasta = self.home / "subagents"; pasta.mkdir()
+        transcricao = pasta / "agent-a1.jsonl"
+        uso = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 20}
+        linhas = [{"type": "user", "message": {"content": "pedido secreto"}},
+                  {"type": "assistant", "effort": "low", "message": {"id": "m1", "model": "claude-sonnet-5", "usage": uso}},
+                  {"type": "assistant", "effort": "low", "message": {"id": "m1", "model": "claude-sonnet-5", "usage": uso}},
+                  {"type": "assistant", "message": {"id": "m2", "model": "claude-sonnet-5", "usage": uso}}]
+        transcricao.write_text("\n".join(map(json.dumps, linhas)) + "\n", encoding="utf-8")
+        (pasta / "agent-a1.meta.json").write_text(json.dumps({"toolUseId": "t1", "model": "claude-sonnet-5"}), encoding="utf-8")
+        evento = {"session_id": "s1", "agent_id": "a1", "agent_type": "general-purpose",
+                  "agent_transcript_path": str(transcricao), "last_assistant_message": "resposta secreta"}
+        with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(evento).encode()))):
+            self.assertEqual(sombra.main(["--fim"]), 0)
+        [item] = [json.loads(l) for l in (self.home / "modelo-sombra-fim.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((item["tool_use_id"], item["respostas"], item["entrada"], item["saida"], item["cache_leitura"],
+                          item["modelo"], item["esforco"]), ("t1", 2, 20, 10, 200, "sonnet", "low"))
+        self.assertGreater(item["custo_usd"], 0)
+        self.assertNotIn("secret", json.dumps(item))
+        with patch.object(sombra, "TRANSCRICAO_MAX", 10):
+            grande = sombra.fim(evento)
+        self.assertEqual((grande["transcricao_grande"], grande["saida"], grande["tool_use_id"]), (True, None, "t1"))
+
+    def test_fim_sem_transcricao_grava_a_linha_com_nulos(self):
+        for caminho in ("", str(self.home)):
+            item = sombra.fim({"session_id": "s1", "agent_id": "a1", "agent_transcript_path": caminho})
+            self.assertEqual((item["agent_id"], item["saida"], item["custo_usd"], item["transcricao_grande"]),
+                             ("a1", None, None, False))
+        self.assertEqual(len((self.home / "modelo-sombra-fim.jsonl").read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_escrita_em_paralelo_nao_perde_nem_mistura_linhas(self):
+        path, vezes = self.home / "paralelo.jsonl", 300
+        codigo = ("import sys; sys.path.insert(0, sys.argv[1]); import modelo_sombra as s; from pathlib import Path\n"
+                  "for i in range(%d): s._anexar(Path(sys.argv[2]), {'p': sys.argv[3], 'i': i, 'x': 'y' * 200})" % vezes)
+        processos = [subprocess.Popen([sys.executable, "-c", codigo, str(SCRIPT.parent), str(path), str(n)])
+                     for n in range(3)]
+        self.assertEqual([processo.wait(60) for processo in processos], [0, 0, 0])
+        linhas = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(linhas), 3 * vezes)
+        self.assertEqual(len({(item["p"], item["i"]) for item in map(json.loads, linhas)}), 3 * vezes)
+
+    def test_fim_registrado_no_subagentstop_sem_bloquear(self):
+        [grupo] = json.loads((ROOT / "hooks/claude.json").read_text(encoding="utf-8"))["hooks"]["SubagentStop"]
+        comando = grupo["hooks"][0]
+        self.assertEqual(comando["args"][-1], "--fim")
+        self.assertTrue(comando["async"])
+
 if __name__ == "__main__":
     unittest.main()

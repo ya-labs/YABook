@@ -59,14 +59,18 @@ seguinte à criação, ao vínculo ou à troca de tarefa. No Claude, pelo
 `sessionTitle` do hook; no Codex, pelo `thread/name/set` do app-server, em
 segundo plano. Nome dado pela pessoa é preservado.
 
-No aplicativo do Claude, o nome recebe o `$n` do agente na frente, e nome já dado
-é mantido, inclusive em conversa de chamado. O agente nasce na mensagem que pede
-trabalho numa tarefa aberta ou ao assumir uma. O aplicativo ignora o hook em nome
+No Claude (aplicativo, VS Code e terminal), o nome recebe o `$n` do agente na frente,
+e nome já dado é mantido, inclusive em conversa de chamado. Se a pessoa tirar o
+número, o YABook não insiste. No VS Code e no terminal, só recebe o número o chat
+que já tem agente.
+
+No aplicativo, o agente nasce na mensagem que pede trabalho numa tarefa aberta ou ao
+assumir uma. O aplicativo ignora o hook em nome
 dado por outro agente ou pela pessoa: nesse caso o YABook pede uma vez ao agente
 que use `set_session_title`.
 
 Conversa que assume tarefa com demanda própria fica com o título desse chamado
-até assumir outro: issue, branch, merge ou volta ao épico não o mudam, e um chat
+até assumir outro: issue, branch, merge ou volta ao épico não o mudam. No Codex, um chat
 renomeado volta ao nome do chamado no prompt seguinte.
 
 Rodadas e eventos do quadro gravam `agente_id`; os eventos gravam também

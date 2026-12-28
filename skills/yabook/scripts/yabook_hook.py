@@ -1279,6 +1279,22 @@ def waiting_event(event):
     tasks_capture("waiting", host(event), event.get("session_id", ""), tool)
 
 
+DECISION_NOTICE = ("YABook: \"Você decide\" sem decisão gravada. Grave uma por pergunta e confirme em uma linha, sem repetir a resposta: "
+                   "python \"%s\" decisao gravar --pergunta \"…?\" --sobre \"…\" --recomendacao \"…\" --se-sim \"…\""
+                   % Path(__file__).resolve().with_name("yabook_tasks.py").as_posix())
+
+
+def decision_notice(event, state, message):
+    """Pede a gravação da decisão, uma vez por rodada (#1079). A rodada começa no fim da anterior."""
+    if host(event) != "claude" or by_subagent(event) or not (config().get("tasks") or {}).get("decisoes_gravadas"):
+        return {}
+    since, state["fim_da_rodada"] = state.get("fim_da_rodada", ""), with_time({})["quando"].isoformat()
+    if event.get("stop_hook_active") or "você decide" not in message.lower():
+        return {}
+    asks = tasks_capture("unrecorded", event.get("session_id", ""), message, since, lock_wait())
+    return context("Stop", DECISION_NOTICE) if asks else {}
+
+
 CARD_KEPT = 300  # segundos que o card de uma branch fica guardado
 
 
@@ -1553,6 +1569,11 @@ def claude_app(agent):
     return agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop"
 
 
+def claude_numbered(agent):
+    """Chat do Claude no VS Code ou no terminal: o nome leva o `$n` de quem já tem agente. `claude -p` fica de fora."""
+    return agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT") in ("claude-vscode", "cli")
+
+
 RENAME_CHAT = ("YABook Tasks: esta conversa é do agente %s. Antes de responder, %s, com a ferramenta set_session_title "
                "(ccd_session_mgmt) e session_id self. Se ela faltar ou for recusada, siga sem insistir.")
 
@@ -1567,7 +1588,7 @@ def apply_chat_title(event, session, result):
     else:
         return
     app = claude_app(agent)
-    extra = (True, friction.own_text(own_prompt(event.get("prompt", "")))) if app else ()
+    extra = (True, friction.own_text(own_prompt(event.get("prompt", "")))) if app else (False, "", claude_numbered(agent))
     title = tasks_capture("chat_title", session, agent, thread, current, *extra)
     if not title:
         return
@@ -2527,6 +2548,7 @@ def run(event, ready=None):
         if "direto_turno" in state:
             level = (event.get("effort") or {}).get("level") or os.environ.get("CLAUDE_EFFORT")
             direto("turn_end", state, SESSION["id"], event.get("transcript_path", ""), level, direto_task(path.stem))
+        asks = decision_notice(event, state, message)
         session.save(state)
         mark_memory_use(state, session, event)
         apply_learning_queue()
@@ -2536,7 +2558,7 @@ def run(event, ready=None):
         notice = account_usage(event)  # antes do `stop`, para ir no mesmo commit
         tasks_capture("stop", config_path(), True, lock_wait())
         tasks_schedule_moves()
-        return notice
+        return dict(notice, **asks)
     return {}
 
 

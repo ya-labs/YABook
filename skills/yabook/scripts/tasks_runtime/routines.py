@@ -16,6 +16,7 @@ from . import reviews, rounds
 from .events import _append, _machine
 from .general_docs import CRITICAL, LOCAL_PATH
 from .precommit_hook import find_terms
+from .recorded import LIMITS as DECISION
 from .store import slug
 
 DIRECTORY = "rotinas"
@@ -30,7 +31,6 @@ MAX_TEXT = 200
 RUN_ID = re.compile(r"vez-[0-9a-f]{8}")
 ANSWERS = ("aceito", "descartado", "depois")
 PERSON, OWNER = "pessoa", "rotinas"  # destinos fixos: a decisão é da pessoa; a falha, da frente +Rotinas
-DECISION = dict(pergunta=140, sobre=200, recomendacao=140, se_sim=140, se_nao=140)  # campos e tamanhos do #921
 ITEM_FIELDS = dict(achado={"texto"}, falha={"texto", "risco"}, decisao={*DECISION, "tarefa", "prazo"})
 SHOWN, CLIP = 3, 90  # itens por linha e letras por item no aviso do início da conversa
 

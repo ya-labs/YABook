@@ -222,7 +222,7 @@ class Tasks:
 
     # Consulta ---------------------------------------------------------------
     def summary(self, active=None):
-        tasks, roles, day = self.store.list(), self.roles(), today()
+        tasks, roles, day = self.store.view(), self.roles(), today()
         columns = {}
         for column in self.store.columns():
             columns[column["id"]] = dict(nome=column["nome"], papel=column["papel"], total=0)
@@ -238,6 +238,18 @@ class Tasks:
             if context := epic_context.for_task(index.get(active.get("id"), {}), index):
                 result["contexto_epico"] = context
         return result
+
+    def card_state(self, identifier):
+        """O que decide a próxima ação do card, para quem acabou de gravar não precisar reler; vazio em pergunta."""
+        task = self.store.get(identifier)
+        data, roles = task["data"], self.roles()
+        if data.get("tipo") == "pergunta":
+            return {}
+        questions = [dict(numero=q.get("numero"), titulo=q["titulo"], destinatario=q.get("destinatario") or DEFAULT_RECIPIENT)
+                     for entry in self.store.list() if (q := entry["data"]).get("tipo") == "pergunta"
+                     and q.get("sobre") == data["id"] and not q.get("resposta") and roles.get(q.get("coluna")) not in CLOSED]
+        return dict(id=data["id"], revision=task["revision"], coluna=data["coluna"], proximo_passo=data.get("proximo_passo"),
+                    aguardando=data.get("aguardando"), perguntas=questions)
 
     def show(self, identifier):
         task = self.store.get(identifier)
