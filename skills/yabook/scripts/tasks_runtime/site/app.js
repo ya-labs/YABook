@@ -3605,14 +3605,30 @@ function teamMember(entry, person) {
     h("div", { class: "agt-dentro" }, teamHelpers(person), teamQueue(queue), person.link ? h("a", { class: "botao pequeno", href: person.link }, "Abrir o chat", h("span", { class: "sr-only" }, " de " + name)) : null));
 }
 
+// As filas do coordenador que não são de alguém da equipe: a dele e as dos planos sem dono.
+const looseQueues = (item) => [...(item.fila?.length ? [{ titulo: "Fila do coordenador", fila: item.fila, dono: true }] : []), ...(item.filas_livres || [])];
+
+// O total da equipe e quantas em cada etapa, uma vez por tarefa.
+function teamTotal(item) {
+  const cards = [...new Map([...item.desenvolvedores.flatMap((person) => person.fila || []), ...looseQueues(item).flatMap((plan) => plan.fila)].map((card) => [card.id, card])).values()];
+  const stage = (name, many) => (name === "Pronto para dev" ? `${many} ${many === 1 ? "pronta" : "prontas"} para dev` : `${many} ${name.toLowerCase()}`);
+  return { total: cards.length, etapas: queueGroups(cards).map(([name, list]) => [name, stage(name, list.length)]) };
+}
+
+function teamCount(item) {
+  const { total, etapas } = teamTotal(item);
+  return total ? h("span", { class: "agt-total" }, h("b", {}, `${total} ${total === 1 ? "tarefa" : "tarefas"}`),
+    etapas.map(([name, text]) => h("span", { class: "agt-selo" + (name === "Fazendo" ? " azul" : name === "Pronto para dev" ? " verde" : "") }, text))) : null;
+}
+
 // Quem trabalha para o coordenador e quem tem fila, com o cargo; cada um abre a própria fila.
 function teamCrew(entry) {
-  const { item } = entry, crew = item.desenvolvedores.filter((person) => person.turno || person.fila?.length), helpers = item.agente?.ajudantes || [], free = item.filas_livres || [];
+  const { item } = entry, crew = item.desenvolvedores.filter((person) => person.turno || person.fila?.length), helpers = item.agente?.ajudantes || [], free = looseQueues(item);
   const busy = crew.filter((person) => person.turno).length + helpers.length, many = crew.length + helpers.length;
   if (!many && !free.length) return null;
-  return h("details", { class: "agt-equipe", "data-chave": "eq" + entry.key }, h("summary", { "data-focus": "agt:eq:" + entry.key }, `Equipe: ${busy} de ${many} trabalhando`),
+  return h("details", { class: "agt-equipe", "data-chave": "eq" + entry.key }, h("summary", { "data-focus": "agt:eq:" + entry.key }, many ? `Equipe: ${busy} de ${many} trabalhando` : "Fila", teamCount(item)),
     h("div", { class: "agt-membros" }, crew.map((person) => teamMember(entry, person)), teamHelpers(item.agente),
-      free.map((plan, index) => h("details", { class: "agt-membro", "data-chave": "livre" + index }, h("summary", { "data-focus": `agt:livre:${entry.key}:${index}` }, h("span", { class: "agt-quem-e" }, h("b", {}, plan.titulo), h("span", { class: "agt-situacao" }, h("span", { class: "agt-tempo" }, "Fila sem dono"), queueSize(plan.fila)))),
+      free.map((plan, index) => h("details", { class: "agt-membro", "data-chave": "livre" + index }, h("summary", { "data-focus": `agt:livre:${entry.key}:${index}` }, h("span", { class: "agt-quem-e" }, h("b", {}, plan.titulo), h("span", { class: "agt-situacao" }, h("span", { class: "agt-tempo" }, plan.dono ? "Do próprio coordenador" : "Fila sem dono"), queueSize(plan.fila)))),
         h("div", { class: "agt-dentro" }, teamQueue(plan.fila))))));
 }
 
@@ -3682,6 +3698,7 @@ function teamPage(data, found, usage, reading) {
   app.equipeTimer = setTimeout(teamAgain, 45000);
   patchChildren(screen.node, h("div", {}, teamDraw(screen.model, usage, reading, teamChosen(screen))));
   if (screen.model.text) for (const details of screen.node.querySelectorAll(".agt-outros")) details.open = true;
+  teamPlace(screen.node);
   teamMeasure();
   setTimeout(teamLights);  // depois de a tela entrar na página
   return screen.node;
@@ -3725,12 +3742,22 @@ function teamKeys(event) {
 
 function teamRoot() {
   const node = h("div", { class: "agt-tela", onclick: teamClick, onkeydown: teamKeys });
+  node.addEventListener("toggle", () => teamPlace(node), true);  // `toggle` não sobe: só a captura vê
   new ResizeObserver(() => teamMeasure()).observe(node);
   document.fonts.ready.then(() => teamMeasure(true));
   return node;
 }
 
 // A ficha tem a altura da maior pergunta: trocar não empurra o resto da tela.
+// Com uma equipe aberta, os outros coordenadores vão para a coluna da direita; sem nenhuma, ou com todas, não há coluna.
+function teamPlace(node = app.equipeTela?.node) {
+  const grid = node?.querySelector(".agt-quatro");
+  if (!grid) return;
+  const fronts = [...grid.children].filter((item) => !item.hidden), open = fronts.filter((item) => item.querySelector(":scope > .agt-equipe[open]"));
+  grid.dataset.lado = open.length && open.length < fronts.length ? (open.length === 1 ? "uma" : "varias") : "";
+  grid.style.setProperty("--fechadas", fronts.length - open.length || 1);
+}
+
 function teamMeasure(again = false) {
   const screen = app.equipeTela, shown = screen?.node.querySelector(".agt-pergunta");
   if (!shown?.offsetWidth) return;
