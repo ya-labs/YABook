@@ -3579,16 +3579,29 @@ const itself = (person) => Boolean(person?.turno && person.proprio !== false);  
 const teamHelpers = (person) => (person?.ajudantes || []).map((helper, index) => h("div", { class: "agt-membro", "data-chave": "aj" + index },
   h("b", {}, helperRole(helper.tipo)), h("span", { class: "agt-oque" }, helper.descricao || "Sem descrição do trabalho"), h("span", { class: "agt-selo azul" }, "trabalhando")));
 
-const teamQueue = (cards) => (cards.length ? h("ol", { class: "agt-fila" }, cards.map((card) => h("li", { "data-chave": card.id }, h("span", { class: "ref" }, card.numero ? "@" + card.numero : ""),
-  teamTask(card, card.titulo), h("span", { class: "agt-selo" + (card.fazendo ? " azul" : "") }, card.fazendo ? "fazendo" : (card.etapa || "").toLowerCase())))) : h("p", { class: "agt-nota" }, "Sem cards na fila."));
+// A fila por etapa: o que está sendo feito primeiro, depois "Pronto para dev" e as outras; em cada uma, a ordem do plano.
+function queueGroups(cards) {
+  const groups = new Map(), rank = (name) => (name === "Fazendo" ? 0 : name === "Pronto para dev" ? 1 : 2);
+  for (const card of cards) {
+    const name = card.fazendo ? "Fazendo" : card.etapa || "Sem etapa";
+    groups.set(name, [...(groups.get(name) || []), card]);
+  }
+  return [...groups].sort(([a], [b]) => rank(a) - rank(b));
+}
+
+const teamQueue = (cards) => (cards.length ? queueGroups(cards).map(([name, list]) => h("section", { class: "agt-etapa", "data-chave": "e" + name, "data-etapa": name === "Fazendo" ? "faz" : name === "Pronto para dev" ? "pronto" : null },
+  h("h4", {}, h("span", { class: "agt-ponto", "data-situacao": name === "Fazendo" ? "faz" : name === "Pronto para dev" ? "pronto" : null }), name, h("small", {}, list.length)),
+  h("ol", { class: "agt-fila" }, list.map((card) => h("li", { "data-chave": card.id }, teamTask(card, [card.numero ? h("span", { class: "ref" }, "@" + card.numero) : null, h("span", {}, card.titulo)])))))) : h("p", { class: "agt-nota" }, "Sem cards na fila."));
 const queueSize = (cards) => h("small", {}, cards.length ? `${cards.length} na fila` : "sem fila");
 
+// Uma coluna da equipe: quem é e a situação em cima; aberta, os ajudantes e a fila.
 function teamMember(entry, person) {
   const name = "$" + person.numero, queue = person.fila || [];
   return h("details", { class: "agt-membro", "data-chave": "m" + person.referencia }, h("summary", { "data-focus": `agt:m:${entry.key}:${person.referencia}` },
-    agentIcon({ nome: "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 26, itself(person) ? "gira" : ""), h("b", {}, name, " ", h("span", { class: "agt-cargo" }, teamRole(person))),
-    h("span", { class: "agt-oque" }, person.turno ? queue.find((card) => card.fazendo)?.titulo || personWork(person).texto || teamChatName(person) || "Sem descrição do trabalho" : ""), queueSize(queue),
-    person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando ", teamAgo(person.desde)) : h("span", { class: "agt-tempo" }, "parado ", teamAgo(person.ultimo))),
+    agentIcon({ nome: "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 30, itself(person) ? "gira" : ""),
+    h("span", { class: "agt-quem-e" }, h("b", {}, name, " ", h("span", { class: "agt-cargo" }, teamRole(person))),
+      h("span", { class: "agt-situacao" }, person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando ", teamAgo(person.desde)) : h("span", { class: "agt-tempo" }, "parado ", teamAgo(person.ultimo)), queueSize(queue)),
+      person.turno ? h("span", { class: "agt-oque" }, queue.find((card) => card.fazendo)?.titulo || personWork(person).texto || teamChatName(person) || "Sem descrição do trabalho") : null)),
     h("div", { class: "agt-dentro" }, teamHelpers(person), teamQueue(queue), person.link ? h("a", { class: "botao pequeno", href: person.link }, "Abrir o chat", h("span", { class: "sr-only" }, " de " + name)) : null));
 }
 
@@ -3599,7 +3612,7 @@ function teamCrew(entry) {
   if (!many && !free.length) return null;
   return h("details", { class: "agt-equipe", "data-chave": "eq" + entry.key }, h("summary", { "data-focus": "agt:eq:" + entry.key }, `Equipe: ${busy} de ${many} trabalhando`),
     h("div", { class: "agt-membros" }, crew.map((person) => teamMember(entry, person)), teamHelpers(item.agente),
-      free.map((plan, index) => h("details", { class: "agt-membro", "data-chave": "livre" + index }, h("summary", { "data-focus": `agt:livre:${entry.key}:${index}` }, h("b", {}, plan.titulo), h("span", { class: "agt-oque" }, "Fila sem dono"), queueSize(plan.fila)),
+      free.map((plan, index) => h("details", { class: "agt-membro", "data-chave": "livre" + index }, h("summary", { "data-focus": `agt:livre:${entry.key}:${index}` }, h("span", { class: "agt-quem-e" }, h("b", {}, plan.titulo), h("span", { class: "agt-situacao" }, h("span", { class: "agt-tempo" }, "Fila sem dono"), queueSize(plan.fila)))),
         h("div", { class: "agt-dentro" }, teamQueue(plan.fila))))));
 }
 
