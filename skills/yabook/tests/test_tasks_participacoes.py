@@ -211,16 +211,36 @@ class ParticipacoesTest(unittest.TestCase):
             antes = etapa
         return participations.outcome(self.store, "c", datetime.datetime.fromisoformat("2026-12-20T10:00:00-03:00"))
 
-    def test_refeito_conta_a_volta_ao_trabalho_com_a_data(self):
-        found = self.historico(("andamento", 1), ("testes", 2), ("andamento", 3), ("concluido", 4), ("backlog", 5), ("andamento", 6))
-        self.assertEqual((found["refeito"], [volta[:10] for volta in found["voltas"]]), (True, ["2026-12-03", "2026-12-06"]))
+    def voltas(self, *etapas):
+        """Dias das voltas, num quadro com nomes próprios: só o papel decide."""
+        (self.root / "quadro.yml").write_text("colunas:\n" + "".join(
+            "  - {id: %s, nome: Etapa %s, papel: %s}\n" % (nome, nome, papel) for nome, papel in (
+                ("backlog", "entrada"), ("pronto", "pronto"), ("andamento", "ativo"), ("ajustes", "ativo"), ("testes", "validacao"),
+                ("qa", "validacao"), ("cliente", "validacao"), ("concluido", "concluido"), ("arquivado", "arquivado"))), encoding="utf-8")
+        found = self.historico(*etapas)
+        self.assertEqual(found["refeito"], bool(found["voltas"]))
+        return [int(volta[8:10]) for volta in found["voltas"]]
 
-    def test_fila_e_espera_nao_contam_como_refeito(self):
-        found = self.historico(("andamento", 1), ("pronto", 2), ("andamento", 3), ("testes", 4), ("backlog", 5))
-        self.assertEqual((found["refeito"], found["voltas"], found["aprovado"]), (False, [], False))
+    def test_refeito_da_revisao_para_o_trabalho(self):
+        self.assertEqual(self.voltas(("andamento", 1), ("testes", 2), ("andamento", 3), ("qa", 4), ("ajustes", 5),
+                                     ("cliente", 6), ("ajustes", 7)), [3, 5, 7])
+
+    def test_refeito_de_concluido_para_o_trabalho(self):
+        self.assertEqual(self.voltas(("andamento", 1), ("concluido", 2), ("andamento", 3), ("concluido", 4), ("ajustes", 5)), [3, 5])
+
+    def test_concluido_para_a_fila_so_conta_quando_o_trabalho_recomeca(self):
+        self.assertEqual(self.voltas(("andamento", 1), ("concluido", 2), ("backlog", 3), ("pronto", 4), ("andamento", 6)), [6])
+
+    def test_concluido_que_fica_na_fila_nao_e_refeito(self):
+        self.assertEqual(self.voltas(("andamento", 1), ("concluido", 2), ("backlog", 3), ("pronto", 4)), [])
+
+    def test_mudar_entre_etapas_do_mesmo_papel_ou_pausar_nao_e_refeito(self):
+        self.assertEqual(self.voltas(("andamento", 1), ("pronto", 2), ("andamento", 3), ("ajustes", 4), ("testes", 5), ("qa", 6),
+                                     ("testes", 7), ("concluido", 8)), [])
 
     def test_aprovado_depois_de_sete_dias_em_concluido(self):
         self.assertIs(self.historico(("andamento", 1), ("concluido", 14))["aprovado"], False)
+        self.assertIs(participations.outcome(self.store, "c", datetime.datetime.fromisoformat("2026-12-21T10:00:00-03:00"))["aprovado"], True)
 
     def test_aprovado_continua_arquivado_e_cai_se_voltar(self):
         self.assertIs(self.historico(("andamento", 1), ("concluido", 13), ("arquivado", 14))["aprovado"], True)
