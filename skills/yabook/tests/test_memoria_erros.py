@@ -235,8 +235,9 @@ class HookTest(unittest.TestCase):
         extra = json.loads((ROOT / manifest["hooks"].removeprefix("./")).read_text(encoding="utf-8"))
         # UserPromptSubmit aqui é só a espera dos recados (`asyncRewake`), que o Codex não tem; o hook principal
         # do evento continua em hooks.json, comum aos dois. SubagentStart leva o Direto aos subagentes (#1042).
-        self.assertEqual(list(extra["hooks"]), ["PreToolUse", "SubagentStart", "UserPromptSubmit", "PostToolUseFailure", "Notification",
-                                                "StopFailure"])
+        # SubagentStop grava o fim de cada subagente para a conta de modelo (#1070).
+        self.assertEqual(list(extra["hooks"]), ["PreToolUse", "SubagentStart", "SubagentStop", "UserPromptSubmit",
+                                                "PostToolUseFailure", "Notification", "StopFailure"])
         self.assertEqual([group["matcher"] for group in extra["hooks"]["PreToolUse"]], ["Agent|Task|mcp__.*__start_session"])
         shared = json.loads((ROOT / "hooks/codex.json").read_text(encoding="utf-8"))
         self.assertNotIn("PostToolUseFailure", shared["hooks"])  # o Codex lê só este arquivo
