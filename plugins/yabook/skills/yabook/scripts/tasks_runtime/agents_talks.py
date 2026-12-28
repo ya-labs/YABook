@@ -204,6 +204,7 @@ _listed = {}  # {quadro: pares da última lista}: o painel abre com o que a seç
 def listing(store, cfg, now=None):
     talks, count = _collect(store, cfg, now)
     talks = agents_screen.clean(agents_screen.company_of(store, cfg), talks)[0]  # o que vai para local/telas já vai limpo
+    talks = [talk for talk in talks if talk["mensagens"]]  # a limpeza pode tirar todos os recados do par
     _listed[str(store.root)] = {talk["chave"]: talk for talk in talks}
     try:  # o painel abre também logo depois de religar
         saved = Path(store.root) / "local" / "telas" / "pares.json"
@@ -229,7 +230,9 @@ def exchange(store, cfg, key, now=None):
     """A troca completa de um par, agrupada por assunto; o assunto mais recente primeiro."""
     if str(store.root) not in _listed:
         try:
-            _listed[str(store.root)] = json.loads((Path(store.root) / "local" / "telas" / "pares.json").read_text(encoding="utf-8"))
+            saved = json.loads((Path(store.root) / "local" / "telas" / "pares.json").read_text(encoding="utf-8"))
+            if isinstance(saved, dict):  # arquivo em outro formato: lê os chats de novo
+                _listed[str(store.root)] = saved
         except (OSError, ValueError):
             pass
     talk = _listed.get(str(store.root), {}).get(key) or next((talk for talk in _collect(store, cfg, now)[0] if talk["chave"] == key), None)
