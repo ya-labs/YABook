@@ -1766,6 +1766,15 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
         """, [])
         self.assertEqual(groups, [["Fazendo", [3, 5]], ["Pronto para dev", [1, 4]], ["Validação", [2]], ["Sem etapa", [6]]])
 
+    def test_the_team_total_counts_each_task_once_and_splits_it_by_stage(self):
+        totals = self.evaluate("""
+            const made = (id, etapa, fazendo = false) => ({ id, etapa, fazendo });
+            const team = (fila, crew, livres) => ({ fila, desenvolvedores: crew.map((cards) => ({ fila: cards })), filas_livres: livres.map((cards) => ({ titulo: "Livre", fila: cards })) });
+            [team([made("a", "Pronto para dev")], [[made("b", "Em andamento", true), made("c", "Pronto para dev")], []], [[made("d", "Testes"), made("b", "Em andamento", true)]]),
+             team([made("a", "Pronto para dev")], [], []), team([], [[]], [])].map((item) => { const { total, etapas } = teamTotal(item); return [total, etapas.map(([, text]) => text)]; });
+        """, [])
+        self.assertEqual(totals, [[4, ["1 fazendo", "2 prontas para dev", "1 testes"]], [1, ["1 pronta para dev"]], [0, []]])
+
     def test_the_role_comes_from_the_plan_title_or_from_the_kind_of_helper(self):
         self.assertEqual(self.evaluate("""[teamRole({}), teamRole({ area: "telas" }), teamRole({ area: "especialista em testes" }),
             helperRole("general-purpose"), helperRole(""), helperRole("yabook:conferente-de-docs")]""", []),
