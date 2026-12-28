@@ -194,8 +194,10 @@ def build_parser():
     usage.add_argument("--dias", type=int, default=7, help="Período de `erro`")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
     agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente",
-                                        "concluir", "retomar"])
+                                        "concluir", "retomar", "unir"])
     agent.add_argument("numero", nargs="?", help="$n do agente; sem ele, o agente desta conversa")
+    agent.add_argument("destino", nargs="?", help="unir: $n que fica com os chats do primeiro")
+    agent.add_argument("--previa", action="store_true", help="unir: mostra o que muda sem gravar")
     agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente")
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
@@ -585,11 +587,33 @@ def assume_agent(number, origin, store, cfg, tasks):
     return dict(result, aviso=warning) if warning else result
 
 
+def merge_agents(args, store, tasks):
+    """`agente unir $duplicado $n`: o registro duplicado do mesmo chat volta a um número só (#1048)."""
+    from tasks_runtime import agents
+    if not args.numero or not args.destino:
+        raise ValueError("Informe o duplicado e o agente que fica: agente unir $107 $89")
+    try:
+        from tasks_runtime import fronts
+    except ImportError:  # plugins separados: sem a parte de Agentes não há dono de frente
+        fronts = None
+    with store.lock():
+        front = fronts and fronts.of_agent(store, agents.get(store, args.numero))
+        if front:
+            raise ValueError("$%d é da frente %s; quem tem frente fica com o número: inverta a ordem"
+                             % (agents.get(store, args.numero)["numero"], front["nome"]))
+        result = agents.merge(store, args.numero, args.destino, args.previa)
+    if not args.previa:
+        tasks._event("agente_unir", alvo=result["para"])
+    return result
+
+
 def agent_command(args, store, cfg, tasks):
     """Agentes `$n` (#693): a conversa que chamou vem do hook, por `local/chamadas.jsonl`."""
     from tasks_runtime import agents
     if args.acao == "lista":
         return agents.listing(store, args.todos)
+    if args.acao == "unir":
+        return merge_agents(args, store, tasks)
     origin = agents.caller(store)
     current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
     number = args.numero or (agents.reference(current) if current else origin.get("agente_id"))
@@ -1293,7 +1317,8 @@ def main(argv=None):
     links_write = links_write or (args.command == "assunto" and args.acao not in {"list", "ler"})
     links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
     links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos"})
-    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar"})
+    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar"}
+                                 or args.command == "agente" and args.acao == "unir" and not args.previa)
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)

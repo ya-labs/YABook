@@ -35,6 +35,9 @@ usam o mesmo `$n`; o provedor é só rótulo de cada chat.
 - O número é um só: `$n` (desenvolvedor), `%n` (coordenador) e `>n` (Orquestrador) levam ao mesmo agente. No
   terminal, use `>n` sempre entre aspas; sem elas o resultado vai para um arquivo.
 - `task agente vincular $n`: este chat assume `$n`, com a frente como tarefa
+- `task agente unir $duplicado $n`: junta o mesmo chat que ganhou dois números; com `--previa`, mostra sem gravar.
+  Nada é apagado, e o dono de frente é sempre o que fica. O chat que o aplicativo do Claude continua com outro id
+  mantém o número sozinho.
   ativa; o agente criado sozinho para o chat é mesclado. Avisa quando outro chat
   usou `$n` nas últimas 2 horas.
 - `task retomar $n` (ou `task agente retomar $n`): frente, tarefas recentes,

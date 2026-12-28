@@ -48,6 +48,59 @@ class AgentsTest(unittest.TestCase):
             code = yabook_tasks.main(["--config", str(self.config), *argv])
         return code, json.loads("".join(call.args[0] for call in out.write.call_args_list))
 
+    def app_record(self, name, **data):
+        folder = self.base / "app" / "claude-code-sessions" / "conta" / "projeto"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / ("local_%s.json" % name)).write_text(json.dumps(data), encoding="utf-8")
+        records = patch.object(agents, "app_folders", create=True, return_value=[self.base / "app"])
+        records.start(); self.addCleanup(records.stop)
+
+    def test_chat_that_the_app_continued_under_a_new_id_keeps_the_number(self):
+        owner = agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        self.app_record("chat", cliSessionId="nova", priorCliSessionIds=["antiga"])
+        again = agents.ensure(self.store, "claude", "casa", "nova", self.fix, WHEN)  # card da branch nova
+        self.assertEqual(again["numero"], owner["numero"])
+        self.assertEqual([chat["conversa"] for chat in again["chats"]], ["antiga", "nova"])
+        self.assertEqual((again["frente"], again["tarefas"]), (self.epic, [self.epic, self.fix]))
+        self.assertEqual(len(agents.all_agents(self.store)), 1)
+
+    def test_continued_chat_keeps_the_number_in_the_title_before_it_has_a_task(self):
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        self.app_record("chat", cliSessionId="nova", priorCliSessionIds=["antiga"])
+        self.assertEqual(capture.app_number(self.cfg, "sessao-nova", "claude", "nova"), "$1")
+
+    def test_fork_and_unknown_conversation_get_their_own_number(self):
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        self.app_record("fork", cliSessionId="ramo", priorCliSessionIds=["antiga"], forkedFromSessionId="local_x")
+        for conversation, number in (("ramo", 2), ("outra", 3)):
+            self.assertEqual(agents.ensure(self.store, "claude", "casa", conversation, self.fix, WHEN)["numero"], number)
+
+    def test_merging_a_duplicate_previews_first_and_keeps_its_record(self):
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        agents.create(self.store, "claude", "casa", "nova", self.fix, WHEN)
+        folder = self.root / "agentes"
+        before = [path.read_bytes() for path in sorted(folder.glob("*.json"))]
+        preview = self.cli("agente", "unir", "$2", "$1", "--previa")[1]
+        self.assertEqual((preview["de"], preview["para"], preview["chats"], preview["tarefas"]), (2, 1, 1, [self.fix]))
+        self.assertEqual([path.read_bytes() for path in sorted(folder.glob("*.json"))], before)
+        for _ in range(2):  # repetir termina ou não muda nada
+            self.assertEqual(self.cli("agente", "unir", "$2", "$1")[0], 0)
+        self.assertEqual([item["numero"] for item in agents.listing(self.store)["agentes"]], [1])
+        self.assertEqual(agents.find_chat(self.store, "claude", "nova")["numero"], 1)
+        kept, gone = agents.get(self.store, 1), agents.get(self.store, 2)
+        self.assertEqual((len(kept["chats"]), kept["tarefas"]), (2, [self.epic, self.fix]))
+        self.assertEqual((gone["estado"], gone["mesclado_em"], len(gone["chats"]), gone["tarefas"]), ("mesclado", 1, 1, [self.fix]))
+
+    def test_merging_refuses_the_owner_of_a_front_as_the_one_that_goes_away(self):
+        from tasks_runtime import fronts
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        agents.create(self.store, "claude", "casa", "nova", self.fix, WHEN)
+        fronts.define(self.store, "+Tasks", agent="$1", machine="casa")
+        for numbers in (("$1", "$2"), ("$2", "$2")):
+            code, result = self.cli("agente", "unir", *numbers)
+            self.assertNotEqual(code, 0)
+        self.assertEqual([item["numero"] for item in agents.listing(self.store)["agentes"]], [1, 2])
+
     def test_metrics_count_agent_deliveries_and_sheet_openings_without_text(self):
         from tasks_runtime import metrics, panel, reminders
         today = datetime.date.today().isoformat()

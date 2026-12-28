@@ -764,6 +764,8 @@ def front_checkpoint(cfg, session, cwd, wait=None):
 
 def _app_agent(store, tasks_cfg, state, agent, conversation, text=""):
     """Agente criado já na mensagem, só no aplicativo do Claude (#919). Sem relação com o Tasks, nada é criado."""
+    if known := agents.continued(store, agent, tasks_cfg.get("machine"), conversation):
+        return known  # o chat que já tinha número continua com ele, mesmo sem tarefa
     if state.get("sem_tarefa"):
         return None
     roles = {column["id"]: column["papel"] for column in store.columns()}
