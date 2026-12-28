@@ -1,6 +1,7 @@
 """`task init` (prévia) e `do task init` (aplicação) do repositório de dados."""
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -9,7 +10,18 @@ from pathlib import Path
 from . import processes, remote
 from .store import is_data_repo, local_only as is_local, scaffold
 
-DEFAULT_ROOT = Path.home() / ".local/share/yabook/tasks"
+
+
+# Os dois caminhos são lidos na hora do uso: guardados na importação, quem aponta para outra pasta depois de importar
+# gravava na base da pessoa sem perceber.
+def default_config():
+    return os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
+
+
+def default_root():
+    return Path.home() / ".local/share/yabook/tasks"
+
+
 _REPOSITORY = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
 
 
@@ -104,7 +116,7 @@ def _plan(cfg, root, machine, confidential, terms, **fields):
 
 
 def _folder(cfg, root):
-    root = _resolve(root or cfg.get("root") or DEFAULT_ROOT)
+    root = _resolve(root or cfg.get("root") or default_root())
     if cfg.get("root") and cfg["root"] != root:
         raise ValueError("Configuração já usa outra pasta local: " + cfg["root"])
     return root
