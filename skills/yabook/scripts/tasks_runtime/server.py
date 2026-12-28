@@ -64,7 +64,7 @@ class Board:
 
     def stamp(self):
         """Só o que muda o conteúdo: o resto da configuração não descarta o guardado."""
-        return json.dumps([self.cfg.get("machine"), sorted(self.store.terms or []), str(self.cfg.get("placar_duelos"))])
+        return json.dumps([self.cfg.get("machine"), sorted(self.store.terms or []), str(self.cfg.get("placar_duelos")), self.cfg.get("decisoes_gravadas")])
 
     def fresh_terms(self):
         """Termo novo na lista vale já, sem religar o Tasks: relê o arquivo e descarta o guardado."""
@@ -106,11 +106,13 @@ class Board:
         store, cfg = self.store, self.cfg
 
         def mark():
-            from . import decisions, duels
-            try:  # o `task answer` do terminal só grava aqui; pelo conteúdo, para uma regravação igual não contar
-                marked = hashlib.sha256((store.root / decisions.STATE).read_bytes()).hexdigest()
-            except OSError:
-                marked = ""
+            from . import decisions, duels, recorded
+            marked = ""
+            for path in (decisions.STATE, recorded.PATH):
+                try:  # `task answer` e `task decisao` só gravam aqui; pelo conteúdo, para uma regravação igual não contar
+                    marked += hashlib.sha256((store.root / path).read_bytes()).hexdigest()
+                except OSError:
+                    pass
             return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
         return self.screens.get(name, mark, self.reading(name))
 
@@ -579,6 +581,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
                 return self._send(HTTPStatus.OK, self.board.screen("decisoes"))
+            if url.path.startswith("/api/decisoes/"):  # a resposta inteira de uma decisão
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import decisions
+                self.board.fresh_terms()
+                return self._send(HTTPStatus.OK, decisions.answer(self.board.store, self.board.cfg, self.board.screen("decisoes")["decisoes"],
+                                                                  unquote(url.path[len("/api/decisoes/"):])))
             if url.path == "/api/tela-agentes" or url.path.startswith("/api/tela-agentes/"):
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

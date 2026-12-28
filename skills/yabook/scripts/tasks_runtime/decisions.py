@@ -12,7 +12,7 @@ import os
 import re
 from pathlib import Path
 
-from . import authors, conversations, rounds, tree, unpublished, work_queue, working
+from . import authors, conversations, recorded, rounds, tree, unpublished, work_queue, working
 from .store import atomic_write
 
 try:
@@ -29,7 +29,8 @@ KEPT = 2000
 EARLY = "_antes_do_aviso"  # o registro nasceu de uma marca, antes da primeira volta do aviso
 MARKS = ("depois", "resolvida")
 TAIL = 4 * 1024 * 1024
-FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*(?:Você decide|Espera você)\s*:?\s*\*\*\s*:?\s*", re.M | re.I)
+FIELD, DECIDES = (re.compile(r"^\s*(?:[-*]\s+)?\*\*\s*(?:%s)\s*:?\s*\*\*\s*:?\s*" % names, re.M | re.I)
+                  for names in ("Você decide|Espera você", "Você decide"))
 NEXT_FIELD = re.compile(r"^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}:\s*\*\*|^\s*(?:[-*]\s+)?\*\*[^*\n]{2,40}\*\*\s*:|^#{1,4} ", re.M)
 # Vazio só quando é o campo inteiro: lista fechada, sem prefixo.
 NOTHING = re.compile(r"^(?:nada(?: (?:por )?(?:agora|enquanto))?|nenhum|nenhuma(?: decisão)?|sem decisão|ninguém|não|-|—)\s*\.?\s*$", re.I)
@@ -93,15 +94,10 @@ def _text(text):
     return _clip(text[:1].upper() + text[1:])
 
 
-def decision(message):
-    """{texto, recomendacao} do que a resposta deixou para a pessoa, ou None.
-
-    Vale o campo "Você decide" do cartão e a pergunta que fecha a resposta em parágrafo próprio. Quando os dois vêm
-    juntos, o texto é só a pergunta e o campo serve para a recomendação; `antes` guarda o texto dos dois colados, de
-    onde sai a chave, para não reabrir o que a pessoa já marcou.
-    """
-    filled = []
-    for field in FIELD.finditer(message or ""):  # "Você decide: nada" não apaga o "Espera você" preenchido (#995)
+def filled(message, names=FIELD):
+    """O que a resposta escreveu no campo; vazio quando ele falta ou diz "nada"."""
+    found = []
+    for field in names.finditer(message or ""):  # "Você decide: nada" não apaga o "Espera você" preenchido (#995)
         rest = message[field.end():]
         end = NEXT_FIELD.search(rest)
         asked = rest[:end.start() if end else len(rest)].strip()
@@ -110,8 +106,18 @@ def decision(message):
             asked = "\n".join([line for line in asked.splitlines() if not line.strip().startswith("|")]
                               + [": ".join(row[:2]) for row in rows[1:] if not set("".join(row)) <= set("-: ")]).strip()
         if asked and not NOTHING.match(_clean(asked)):
-            filled.append(asked)
-    asked = "\n".join(dict.fromkeys(filled))
+            found.append(asked)
+    return "\n".join(dict.fromkeys(found))
+
+
+def decision(message):
+    """{texto, recomendacao} do que a resposta deixou para a pessoa, ou None.
+
+    Vale o campo "Você decide" do cartão e a pergunta que fecha a resposta em parágrafo próprio. Quando os dois vêm
+    juntos, o texto é só a pergunta e o campo serve para a recomendação; `antes` guarda o texto dos dois colados, de
+    onde sai a chave, para não reabrir o que a pessoa já marcou.
+    """
+    asked = filled(message)
     parts = re.split(r"\n\s*\n", (message or "").strip())
     last = parts[-1].strip()
     closing = last if last.endswith("?") and not FIELD.search(last) else ""
@@ -130,6 +136,11 @@ def _typed(item):
     """A linha é fala da pessoa, marcada pelo Claude. Recado de outra sessão e aviso automático não trazem a marca."""
     origin = (item.get("attachment") or {}).get("origin") if item.get("type") == "attachment" else item.get("origin")
     return isinstance(origin, dict) and origin.get("kind") == "human"
+
+
+def _opens(item):
+    """A linha abre uma rodada. Resultado de ferramenta e retorno de hook não trazem a origem."""
+    return item.get("type") == "user" and isinstance(item.get("origin"), dict)
 
 
 INTERRUPTED = "[Request interrupted by user"  # também a variante "for tool use" (#995)
@@ -153,6 +164,7 @@ def _chat(path):
     if known and known[0] == mark:
         return known[1]
     found, asking, stopped, first = None, None, None, None  # first: a pergunta com "?" ainda sem resposta
+    turn = None  # começo da rodada: a fala da pessoa, o recado ou o aviso que a abriu
     rows = list(rounds._lines(path, TAIL))
     marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
     for row in rows:
@@ -168,6 +180,10 @@ def _chat(path):
         blocks = [block for block in message.get("content") or [] if isinstance(block, dict)]
         if item.get("type") in ("user", "assistant") and not item.get("isMeta"):  # só vale se for a última mensagem
             stopped = item.get("timestamp") if item["type"] == "user" and _interrupted(message) else None
+        if _opens(item):
+            turn = item.get("timestamp")
+            if found:
+                found.setdefault("ate", turn)
         if item.get("type") == "assistant":
             question = next((block for block in blocks if block.get("type") == "tool_use" and block.get("name") in conversations.ASKING), None)
             if question:
@@ -177,7 +193,7 @@ def _chat(path):
                 text = "\n\n".join(block["text"].strip() for block in blocks if block.get("type") == "text" and block.get("text"))
                 left = decision(text)
                 if text:  # o raciocínio da mesma resposta vem em outra linha, sem texto
-                    found = dict(left, ts=item.get("timestamp")) if left else None if FIELD.search(text) else found
+                    found = dict(left, ts=item.get("timestamp"), de=turn) if left else None if FIELD.search(text) else found
                     if not found:
                         first = None
         elif conversations._person(item) and (not marked or _typed(item)) or any(asking and block.get("tool_use_id") == asking for block in blocks):
@@ -288,10 +304,52 @@ def _chats(store, index, since, app, owners, files):
         extra = dict(espera=kind) if kind else {}
         if original := left.get("original"):
             extra["original"] = dict(texto=original["texto"], em=rounds._moment(original["ts"]).astimezone().isoformat(timespec="seconds"))
-        yield dict(**extra, espera_desde=left["ts"], chave=_key("chat", conversation, left.get("antes") or left["texto"], *([left["ts"]] if kind else [])), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
+        yield dict(**extra, rodada=(left.get("de"), left.get("ate")), antes=left.get("antes") or left["texto"], espera_desde=left["ts"], chave=_key("chat", conversation, left.get("antes") or left["texto"], *([left["ts"]] if kind else [])), origem="chat", texto=left["texto"], recomendacao=left["recomendacao"],
                    em=moment.astimezone().isoformat(timespec="seconds"), chat=dict(agente="claude", conversa=conversation),
                    nome=titles.get("custom") or record.get("titulo") or titles.get("ai") or "Conversa sem nome",
                    link=_link(record), tarefa=task.get("id"))
+
+
+def _recorded(store, cfg, index, since, app, owners, files, people):
+    """({conversa: decisões gravadas que a pessoa não respondeu, com as retiradas}, as que vão para a tela)."""
+    from chat_title import chat_titles
+    known, shown = {}, []
+    try:
+        items = recorded.load(store)["itens"] if cfg.get("decisoes_gravadas") else []
+    except (OSError, ValueError):  # a tela segue com a leitura do chat
+        items = []
+    for item in items:
+        conversation = (app.get(item["conversa"].lower()) or {}).get("atual") or item["conversa"]
+        path, record = files.get(conversation.lower()), app.get(conversation.lower()) or {}
+        if not path or rounds._moment(item["gravada"]) < since or not _shown(path, record, since):
+            continue
+        agent = owners.get(("claude", conversation)) or owners.get(("claude", item["conversa"]))
+        face = people.get(conversations.agents.reference(agent)) if agent else None
+        if not recorded.listed(cfg, face and face["nome"]) or recorded.answered(path, item):
+            continue
+        known.setdefault(conversation.lower(), []).append(item)
+        if item.get("encerrada"):
+            continue
+        titles, when = chat_titles(path), rounds._moment(item["gravada"]).isoformat(timespec="seconds")
+        shown.append(dict(chave=item["id"], origem="chat", campos={key: item.get(key) for key in recorded.FIELDS}, texto=item["pergunta"],
+                          recomendacao=item["recomendacao"], em=when, espera_desde=item["gravada"], prazo=item.get("prazo"),
+                          chat=dict(agente="claude", conversa=conversation), link=_link(record),
+                          nome=titles.get("custom") or record.get("titulo") or titles.get("ai") or "Conversa sem nome",
+                          tarefa=item.get("tarefa") or (conversations._task(store, index, conversation, owners) or {}).get("id")))
+    return known, shown
+
+
+def _repeats(item, known):
+    """A pergunta do chat é uma decisão gravada: o texto é o mesmo, ou a gravação foi feita na rodada dessa resposta."""
+    start, end = map(rounds._moment, item["rodada"])
+    asked = rounds._moment(item["espera_desde"])
+    for entry in known.get(item["chat"]["conversa"].lower(), ()):
+        when = rounds._moment(entry["gravada"])
+        if entry.get("encerrada") and rounds._moment(entry["encerrada"]) < asked:  # perguntou de novo depois de retirar
+            continue
+        if recorded.same(entry["pergunta"], item["antes"]) or not item.get("espera") and start and start <= when and (not end or when < end):
+            return True
+    return False
 
 
 def _cards(index, app):
@@ -515,12 +573,15 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
     since, app, owners = now - datetime.timedelta(days=DAYS), app_chats(), _owners(store)
     people, cards = fronts.identities(store) if fronts else ({}, {})
     files = conversations._files()
-    chats = list(_chats(store, index, since, app, owners, files))
+    written, shown = _recorded(store, cfg, index, since, app, owners, files, people)
+    chats = [item for item in _chats(store, index, since, app, owners, files) if not _repeats(item, written)]
+    for item in chats:  # só serviam para comparar
+        del item["rodada"], item["antes"]
     coordinator = waiting.coordinators(store, owners, cards)
     pending = []
     ready = list(_ready(app, since, index, store.root, pending, wait)) if entregas else []  # sem elas, o Git não é lido
     known = _marks(store)
-    for item in [*chats, *_waiting(store, index, app, files, since, owners), *_cards(index, app), *ready, *_queue(cfg, index)]:
+    for item in [*shown, *chats, *_waiting(store, index, app, files, since, owners), *_cards(index, app), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], item.get("repositorio"), re.sub(r"\W+", " ", item["texto"]).lower()
         conversation = (item["chat"] or {}).get("conversa")
         # Perguntas iguais de chats diferentes são duas; só repete quem é do mesmo chat ou não diz de qual é. Espera não some.
@@ -533,7 +594,7 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
         # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
         front = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
         front = front or (None if agent else cards.get(item["tarefa"]))  # com autor sem frente, não empresta a do card
-        if item["origem"] == "chat" and not item.get("coordenador") and item["chat"]:  # quem responde a pergunta do chat
+        if item["origem"] == "chat" and not item.get("coordenador") and item["chat"] and "campos" not in item:  # quem responde a pergunta do chat; a gravada é da pessoa
             item["coordenador"] = coordinator(conversation, item["tarefa"])
         item["nome"] = plain_title(item["nome"])
         entry = known.get(item["chave"]) or {}
@@ -544,6 +605,39 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
             entry = {}
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
-        found.append(dict(item, prazo=task.get("prazo"), marca=entry.get("marca"), frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
+        found.append(dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=entry.get("marca"), frente=front, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo")))
     return dict(decisoes=sorted(found, key=lambda item: str(item["em"] or ""), reverse=True),
                 andando=fronts.working(store, now) if fronts else {}, conferindo=bool(pending))
+
+
+def answer(store, cfg, items, key):
+    """A resposta inteira do agente na rodada da decisão, lida da conversa só neste pedido."""
+    from .company import Company
+    item = next((item for item in items if item["chave"] == key), None)
+    path = conversations._files().get((((item or {}).get("chat") or {}).get("conversa") or "").lower())
+    if not path or not item.get("espera_desde"):
+        raise KeyError("Esta decisão não tem conversa neste computador")
+    when, texts = rounds._moment(item["espera_desde"]), []
+    for row in rounds._lines(path, None):
+        if '"type":"user"' not in row and '"type":"assistant"' not in row:
+            continue
+        try:
+            line = json.loads(row)
+        except ValueError:
+            continue
+        if not isinstance(line, dict) or line.get("isSidechain"):
+            continue
+        if _opens(line):
+            if (rounds._moment(line.get("timestamp")) or when) > when:
+                break
+            texts = []
+        message = line.get("message") if isinstance(line.get("message"), dict) else {}
+        if line.get("type") == "assistant" and message.get("stop_reason") in ("end_turn", "stop_sequence"):
+            texts += [block["text"].strip() for block in message.get("content") or []
+                      if isinstance(block, dict) and block.get("type") == "text" and block.get("text")]
+    if not texts:
+        raise KeyError("O agente ainda não terminou esta resposta")
+    text, company = "\n\n".join(texts), Company(tree.index_of(store.list()), store.terms, cfg.get("machine"))
+    if company.card(item["tarefa"]) or company.text(text, item["texto"], item.get("nome"), item.get("tarefa_titulo"), *(item.get("campos") or {}).values()):
+        raise KeyError("Conteúdo da empresa: abra no computador do trabalho")
+    return dict(chave=key, texto=text)
