@@ -64,10 +64,16 @@ class DataTest(Base):
         found = self.parts()
         self.assertEqual(found["tasks"]["estado"], "aviso")
         self.assertIn("Tasks sem enviar nem receber há 2 h", found["tasks"]["texto"])
-        self.assertIn("sem acesso à rede", found["tasks"]["texto"])
+        self.assertIn("Sem acesso à rede", found["tasks"]["texto"])
         self.assertEqual(found["docs"]["estado"], "em_dia")
-        self.assertIn("baixou 2 commit(s)", found["docs"]["texto"])
+        self.assertIn("Baixou 2 commit(s)", found["docs"]["texto"])
         self.assertIn("lista de termos", found["docs"]["nota"])
+
+    def test_short_wait_is_not_an_error(self):
+        self.write(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        self.state(docs=(["ocupado"], []), tasks=(["conflito"], []))
+        found = self.parts()
+        self.assertEqual((found["docs"]["estado"], found["tasks"]["estado"]), ("espera", "aviso"))
 
     def test_part_left_out_and_missing_folder(self):
         self.write(memory_root=str(self.base / "sumiu"), tasks=dict(root=self.folder("tasks")), pcs_iguais=dict(repositorios=["memoria"]))
@@ -119,17 +125,18 @@ class WindowTest(Base):
             self.skipTest("sem janela aqui: %s" % error)
         self.addCleanup(window.close)
         window.root.withdraw()
+        self.wait(window, lambda: "Lendo…" not in self.texts(window.rows))
         return window
+
+    def wait(self, window, ready):
+        limit = datetime.now() + timedelta(seconds=20)
+        while not ready() and datetime.now() < limit:
+            window.root.update()
+        self.assertTrue(ready())
 
     def texts(self, widget):
         found = [str(widget["text"])] if "text" in widget.keys() else []
         return found + [text for child in widget.winfo_children() for text in self.texts(child)]
-
-    def finish(self, window):
-        limit = datetime.now() + timedelta(seconds=10)
-        while window.busy and datetime.now() < limit:
-            window.root.update()
-        self.assertFalse(window.busy)
 
     def test_only_the_part_that_failed_offers_to_try_again(self):
         self.write(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
@@ -141,15 +148,19 @@ class WindowTest(Base):
                           if child.winfo_class() == "TButton")
             button.invoke()
             window.start()  # um segundo clique no meio não abre outra rodada
-            self.finish(window)
+            self.wait(window, lambda: not window.busy)
         self.assertEqual(asked, [["tasks"]])
+
+    def test_situation_that_cannot_be_read_is_told(self):
+        self.write(pcs_iguais=dict(repositorios=["outra"]))
+        self.assertIn("pcs_iguais.repositorios aceita", " ".join(self.texts(self.open().rows)))
 
     def test_failure_and_round_in_progress_are_shown(self):
         window = self.open()
         for answer, text in ((ValueError("quebrou"), "quebrou"), ([[launcher.BUSY]], "Já há uma sincronização")):
             with patch.object(launcher, "sync", side_effect=answer):
                 window.start()
-                self.finish(window)
+                self.wait(window, lambda: not window.busy)
             self.assertIn(text, window.status["text"])
 
 

@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,7 +64,7 @@ def _remote(root):
 
 
 def parts(config):
-    """[{id, nome, estado, texto}] do que sincroniza. Estados: em_dia, aviso, nunca, so_neste_pc e desligada."""
+    """[{id, nome, estado, texto}] do que sincroniza. Estados: em_dia, espera, aviso, nunca, so_neste_pc e desligada."""
     from tasks_runtime.pc_situation import describe
     import yabook_pcs
     cfg = _read(config)
@@ -84,28 +84,40 @@ def parts(config):
         else:
             problems = [code for code in last["codigos"] if code not in NOTES]
             since = lambda code: (state.get("desde") or {}).get(key + ":" + code, last["em"])
+            late = [code for code in problems if now - datetime.fromisoformat(since(code)) >= yabook_pcs.WAIT.get(code, timedelta())]
+            lines = [line[:1].upper() + line[1:] for line in last["linhas"]]
             texts = [describe(dict(repositorio=key, codigo=code, desde=since(code)), now) for code in last["codigos"]]
             if problems:
-                item.update(estado="aviso", texto=". ".join([*texts, *last["linhas"]]))
+                item.update(estado="aviso" if late else "espera", texto=". ".join([*texts, *lines]))
             else:
-                item.update(estado="em_dia", texto=". ".join(["Em dia, " + when(last["em"], now), *last["linhas"]]), nota=". ".join(texts))
+                item.update(estado="em_dia", texto=". ".join(["Em dia, " + when(last["em"], now), *lines]), nota=". ".join(texts))
         found.append(item)
     return found
 
 
-def sync(config, chosen=()):
-    """Uma rodada a pedido, em outro processo. Devolve as linhas; falha do programa vira ValueError."""
-    command = [sys.executable, "-X", "utf8", str(SCRIPTS / "yabook_pcs.py"), "--config", str(config), "rodar", "--agora", *chosen]
+def _program(name, config, *args):
+    """Roda um programa do YABook em outro processo e devolve o que ele escreveu; falha vira ValueError."""
+    command = [sys.executable, "-X", "utf8", str(SCRIPTS / name), "--config", str(config), *args]
     if os.name == "nt":  # o `pythonw` não tem janela, mas os `git` abertos por ele teriam
         command[0] = str(Path(command[0]).with_name("python.exe"))
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=ROUND_LIMIT, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
-        raise ValueError("A sincronização passou de %d minutos e foi encerrada" % (ROUND_LIMIT // 60)) from None
+        raise ValueError("O programa passou de %d minutos e foi encerrado" % (ROUND_LIMIT // 60)) from None
     if result.returncode:
-        raise ValueError((result.stderr or result.stdout).strip()[-300:] or "A sincronização falhou sem dizer o motivo")
-    return result.stdout.splitlines()
+        raise ValueError((result.stderr or result.stdout).strip()[-300:] or "O programa falhou sem dizer o motivo")
+    return result.stdout
+
+
+def sync(config, chosen=()):
+    """Uma rodada a pedido. Devolve as linhas."""
+    return _program("yabook_pcs.py", config, "rodar", "--agora", *chosen).splitlines()
+
+
+def situation(config):
+    """As partes, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
+    return json.loads(_program("yabook_launcher.py", config, "situacao"))["partes"]
 
 
 def changes(releases, current):
@@ -133,8 +145,8 @@ def news(current):
 
 
 # Janela ----------------------------------------------------------------------
-COLORS = dict(em_dia="#1a7f4b", novidade="#1f5fbf", aviso="#b42318", nunca="#667085", so_neste_pc="#667085", desligada="#98a2b3")
-MARKS = dict(em_dia="●", novidade="▲", aviso="■", nunca="○", so_neste_pc="●", desligada="○")
+COLORS = dict(em_dia="#1a7f4b", novidade="#1f5fbf", espera="#b54708", aviso="#b42318", nunca="#667085", so_neste_pc="#667085", desligada="#98a2b3")
+MARKS = dict(em_dia="●", novidade="▲", espera="◆", aviso="■", nunca="○", so_neste_pc="●", desligada="○")
 
 
 class Window:
@@ -147,6 +159,7 @@ class Window:
             with contextlib.suppress(AttributeError, OSError):
                 ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sem isto, o texto fica borrado em tela ampliada
         self.config, self.done, self.found, self.busy = config, queue.Queue(), None, False
+        self.items = [dict(id=key, nome=name, estado="nunca", texto="Lendo…") for key, name in NAMES.items()]
         self.root = root = tk.Tk()
         self.tk, self.ttk = tk, ttk
         family = font.nametofont("TkDefaultFont").actual("family")  # a do sistema; o nome vazio cai em outra letra
@@ -156,7 +169,6 @@ class Window:
         root.geometry("%dx%d" % (620 * scale, 470 * scale))
         root.minsize(int(480 * scale), int(380 * scale))
         self.pad = pad = int(16 * scale)
-        self.wrap = int(380 * scale)
         body = ttk.Frame(root, padding=pad)
         body.pack(fill="both", expand=True)
         top = ttk.Frame(body)
@@ -171,6 +183,7 @@ class Window:
         self.version = installed_version()
         self.plugin = dict(id="plugin", nome="Plugin", estado="nunca", texto="Versão %s. Consultando se há outra…" % (self.version or "desconhecida"))
         self.show()
+        self.read()
         if check:
             self.work("versao", lambda: news(self.version))
         else:
@@ -187,24 +200,25 @@ class Window:
     def show(self):
         for child in self.rows.winfo_children():
             child.destroy()
-        try:
-            items = [self.plugin, *parts(self.config)]
-        except (OSError, ValueError) as error:
-            items = [self.plugin, dict(id="", nome="Dados", estado="aviso", texto=str(error))]
-        for item in items:
+        for item in [self.plugin, *self.items]:
             row = self.ttk.Frame(self.rows, padding=(0, self.pad // 2))
             row.pack(fill="x")
             row.columnconfigure(2, weight=1)
             self.ttk.Label(row, text=MARKS[item["estado"]], foreground=COLORS[item["estado"]], width=2).grid(row=0, column=0, sticky="n")
             self.ttk.Label(row, text=item["nome"], font=self.font(11, "bold"), width=10).grid(row=0, column=1, sticky="nw")
             text = "\n".join(filter(None, (item["texto"], item.get("nota"))))
-            self.ttk.Label(row, text=text, wraplength=self.wrap, justify="left").grid(row=0, column=2, sticky="nw")
-            if item["id"] in NAMES and item["estado"] == "aviso":
+            label = self.ttk.Label(row, text=text, justify="left")
+            label.grid(row=0, column=2, sticky="new", padx=(0, self.pad // 2))
+            label.bind("<Configure>", lambda event: event.widget.configure(wraplength=event.width))
+            if item["id"] in NAMES and item["estado"] in ("espera", "aviso"):
                 again = self.ttk.Button(row, text="Tentar de novo", command=lambda key=item["id"]: self.start([key]))
                 again.grid(row=0, column=3, sticky="ne")
                 again.state(["disabled"] if self.busy else ["!disabled"])
             elif item["id"] == "plugin" and self.found:
                 self.ttk.Button(row, text="Ver mudanças", command=self.details).grid(row=0, column=3, sticky="ne")
+
+    def read(self):
+        self.work("situacao", lambda: situation(self.config))
 
     def work(self, kind, action):
         def run():
@@ -226,7 +240,9 @@ class Window:
     def listen(self):
         while not self.done.empty():
             kind, result, error = self.done.get()
-            if kind == "versao":
+            if kind == "situacao":
+                self.items = [dict(id="", nome="Dados", estado="aviso", texto=str(error))] if error else result
+            elif kind == "versao":
                 self.found = result
                 text = "Versão %s" % (self.version or "desconhecida")
                 if error:
@@ -242,6 +258,7 @@ class Window:
                 self.button.state(["!disabled"])
                 self.status["text"] = (str(error) if error else "Já há uma sincronização em andamento. Tente daqui a pouco." if BUSY in result
                                        else "Terminou às %s." % datetime.now().strftime("%Hh%M"))
+                self.read()
             self.show()
         self.timer = self.root.after(100, self.listen)
 
