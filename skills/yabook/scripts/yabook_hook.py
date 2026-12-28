@@ -1569,6 +1569,11 @@ def claude_app(agent):
     return agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop"
 
 
+def claude_numbered(agent):
+    """Chat do Claude no VS Code ou no terminal: o nome leva o `$n` de quem já tem agente. `claude -p` fica de fora."""
+    return agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT") in ("claude-vscode", "cli")
+
+
 RENAME_CHAT = ("YABook Tasks: esta conversa é do agente %s. Antes de responder, %s, com a ferramenta set_session_title "
                "(ccd_session_mgmt) e session_id self. Se ela faltar ou for recusada, siga sem insistir.")
 
@@ -1583,7 +1588,7 @@ def apply_chat_title(event, session, result):
     else:
         return
     app = claude_app(agent)
-    extra = (True, friction.own_text(own_prompt(event.get("prompt", "")))) if app else ()
+    extra = (True, friction.own_text(own_prompt(event.get("prompt", "")))) if app else (False, "", claude_numbered(agent))
     title = tasks_capture("chat_title", session, agent, thread, current, *extra)
     if not title:
         return
