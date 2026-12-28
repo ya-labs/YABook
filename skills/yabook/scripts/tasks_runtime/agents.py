@@ -527,7 +527,7 @@ def title(store, data, task_id=None):
 
 
 def numbered(store, data, name):
-    """Nome do chat com o número do agente, para o aplicativo do Claude (#919).
+    """Nome do chat com o número do agente, para os chats do Claude (#919).
 
     Nome que já traz o número, com qualquer sinal e símbolo na frente, volta igual. Com o número de outro agente, só o
     número muda. O `$n` posto antes de um número que já estava no nome é retirado. `$100 de desconto`, sem agente 100,
