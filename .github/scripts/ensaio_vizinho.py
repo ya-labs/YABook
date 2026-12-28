@@ -217,5 +217,24 @@ confere("vizinho segue igual", chegou.count(REGRA) == 1 and chegou.count(LEMBRAN
 confere("arquivos do vizinho intactos", antes == {str(p.relative_to(VIZINHO)): p.read_bytes() for p in VIZINHO.rglob("*") if p.is_file()})
 confere("memória do YABook continua guardada", any((CASA / ".config/yabook").rglob("*")) and any(
     b"4321" in p.read_bytes() for b in (CASA / ".config/yabook", CASA / ".local/share/yabook") for p in b.rglob("*") if p.is_file()))
+
+# Só na máquina descartável do GitHub: roda ao pé da letra os comandos da folha, com a casa inventada.
+if sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true":
+    print("== apagar tudo do YABook")
+    pastas = "~/.local/share/yabook ~/.config/yabook /tmp/yabook-queue-$(id -u)"
+    r = roda("bash", "-c", "ls -d " + pastas)
+    print("havia:", r.stdout.split())
+    confere("a prévia mostra as pastas", str(CASA / ".config/yabook") in r.stdout and str(CASA / ".local/share/yabook") in r.stdout, r.stdout)
+    r = roda("bash", "-c", "rm -rf " + pastas)
+    confere("apagar termina sem erro", r.returncode == 0, r.stderr)
+    _, chegou, _, chamadas = conversa("por que tem pedido parado de madrugada na fila?")
+    confere("nenhuma pasta volta depois de outra conversa", not roda("bash", "-c", "ls -d " + pastas).stdout.strip())
+    confere("a memória apagada não chega mais", "3h07" not in chegou)
+    confere("vizinho segue igual depois de apagar", chegou.count(REGRA) == 1 and MEMORIA.read_text(encoding="utf-8") == LEMBRANCA + "\n")
+    resto = [str(p.relative_to(CASA)) for p in CASA.rglob("*") if p.is_file() and any(
+        t in p.read_bytes() for t in (b"3h07", b"#c0ffee", b"porta 4321"))]
+    fora = [p for p in resto if not p.startswith(".claude/projects/")]
+    print("trechos que ficam nas conversas do Claude:", len(resto) - len(fora))
+    confere("nenhum trecho fora das conversas do Claude", not fora, fora)
 print("falhas:", len(FALHAS))
 sys.exit(bool(FALHAS))
