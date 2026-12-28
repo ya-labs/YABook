@@ -13,8 +13,15 @@ combinados, numa lista fechada. Sem tipo, a linha fica `sem-tipo` e a tabela nã
 Cada linha leva também o modelo e o esforço reais (`modelo_real`, `esforco_real`; null sem fonte, sem palpite),
 quem escolheu (`escolha`: agente, pessoa, regra ou padrao), o `tool_use_id` e a `descricao` curta da chamada.
 
+Para a conta de escolha de modelo (#1070), a abertura leva ainda `tipo_tarefa` (leitura, revisao, decisao, mecanico,
+edicao ou desconhecido, por regra fixa sobre o papel e a descrição), o tamanho do pedido (`pedido_chars`,
+`pedido_tokens` = chars/4), quantos caminhos e PRs ou issues ele cita, e o card ativo da conversa com o Size. Só
+números e categorias: o texto do pedido não sai daqui. O fim do subagente (SubagentStop, `--fim`) grava em
+`modelo-sombra-fim.jsonl` os tokens e o custo, ligados à abertura pelo `tool_use_id`.
+
 Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por tipo
      python modelo_sombra.py --hook                 lê o evento PreToolUse da entrada (uso do hook)
+     python modelo_sombra.py --fim                  lê o evento SubagentStop da entrada (uso do hook)
      python modelo_sombra.py --retroativo [--json]  aplica a mesma regra aos subagentes já gravados pelo Claude
                                                     (só leitura; mostra quantos, quantos editaram e o custo Opus)
 """
@@ -94,6 +101,79 @@ def tipo_da_tarefa(tool_input, forma="subagente"):
     return SEM_TIPO, None
 
 
+# Tipo para a conta do #974, que separa edição de mecânico e não usa o tamanho do código. Regra fixa: token, papel,
+# marca de leitura e, por fim, a primeira palavra da lista abaixo achada na descrição. Nunca um modelo.
+DESCONHECIDO = "desconhecido"
+DO_TOKEN = {"codigo-delimitado": "edicao", "codigo-aberto": "edicao", "edicao": "edicao"}
+PALAVRAS = (  # ordem importa: revisar um plano é revisão; implementar a busca é edição
+    ("revisao", ("revis", "review", "audit", "confer", "critic", "valid")),
+    ("decisao", ("decid", "decisao", "plan", "estrateg", "arquitet", "escolher", "design")),
+    ("edicao", ("implement", "corrig", "fix", "edit", "criar", "adicion", "escrev", "refator", "ajust", "add ",
+                "write", "build", "construir", "migr")),
+    ("mecanico", ("renome", "rename", "format", "commit", "push", "rodar", "run ", "executar", "mover", "copiar",
+                  "atualizar versao", "bump", "publicar")),
+    ("leitura", ("busc", "procur", "ler ", "leia", "read", "mapear", "pesquis", "investig", "explor", "resum",
+                 "find", "search", "fetch", "list", "achar", "encontr", "localiz", "analis", "analyz", "estud",
+                 "levantar", "verificar", "check", "inspec", "entender", "how ", "como ")),
+)
+PALAVRA = [(tipo, re.compile(r"(?<![\w-])(%s)" % "|".join(re.escape(raiz) for raiz in raizes)))
+           for tipo, raizes in PALAVRAS]
+
+
+def tipo_tarefa(tool_input):
+    """(tipo, origem) para a conta: origem token, papel, estrutural, descricao ou None."""
+    tipo, origem = tipo_da_tarefa(tool_input)
+    if origem:
+        return DO_TOKEN.get(tipo, tipo), origem
+    descricao = sem_acento(str(tool_input.get("description") or tool_input.get("title") or "")) + " "
+    return next(((tipo, "descricao") for tipo, regra in PALAVRA if regra.search(descricao)), (DESCONHECIDO, None))
+
+
+CAMINHO = re.compile(r"(?<![\w/\\:.])(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|/)?(?:[\w.@-]+[\\/])+[\w.@-]+"
+                     r"|(?<![\w/\\.])[\w-]+\.(?:py|md|js|mjs|ts|tsx|json|jsonl|ya?ml|html|css|txt|toml|sh|ps1|sql|go|rs)\b")
+URL = re.compile(r"https?://\S+")
+REF = re.compile(r"(?:github\.com/[\w.-]+/[\w.-]+/(?:pull|issues)/|(?<![\w&])#|\b(?:pr|issue)\s+#?)(\d+)", re.I)
+
+
+def medidas(texto):
+    """Tamanho e citações do pedido, só em números."""
+    texto = str(texto or "")
+    sem_url = URL.sub(" ", texto)
+    caminhos = {item.rstrip(".,;:").replace("\\", "/") for item in CAMINHO.findall(sem_url)}
+    # "a/b" sem raiz, sem extensão e com uma barra só é palavra ("leitura/escrita"), não caminho
+    caminhos = {item for item in caminhos if item.count("/") != 1 or item[0] in "/.~" or ":" in item
+                or re.search(r"\.\w{1,5}$", item)}
+    return dict(pedido_chars=len(texto), pedido_tokens=(len(texto) + 3) // 4, caminhos=len(caminhos),
+                prs_issues=len(set(REF.findall(texto))))
+
+
+CABECA = 4096  # bytes lidos do card: numero e size ficam no começo do frontmatter
+SIZE = re.compile(r"^size:\s*(\d+)\s*$", re.M)
+NUMERO = re.compile(r"^numero:\s*(\d+)\s*$", re.M)
+
+
+def card_ativo(sessao):
+    """(número, Size) do card escolhido nesta conversa no Tasks, ou (None, None). Lê três arquivos pequenos; a
+    sugestão da máquina não conta, porque pode ser de outra conversa (#978)."""
+    try:
+        import hashlib
+        config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).expanduser()
+        raiz = Path((json.loads(config.read_text(encoding="utf-8")).get("tasks") or {}).get("root") or "")
+        if not sessao or not raiz.name:
+            return None, None
+        estado = json.loads((raiz / "local/sessoes" / (hashlib.sha256(sessao.encode()).hexdigest() + ".json"))
+                            .read_text(encoding="utf-8"))
+        ativa = None if estado.get("sem_tarefa") else estado.get("ativa")
+        if not ativa or not re.fullmatch(r"[\w.-]+", str(ativa)):
+            return None, None
+        with open(raiz / "tarefas" / (str(ativa) + ".md"), "rb") as stream:
+            cabeca = stream.read(CABECA).decode("utf-8", "replace")
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None, None
+    numero, size = NUMERO.search(cabeca), SIZE.search(cabeca)
+    return (int(numero.group(1)) if numero else None), (int(size.group(1)) if size else None)
+
+
 def usados(forma, tool_input):
     """Modelo e esforço com que o agente roda. Sessão em fork ou na nuvem ignora os dois, e o `preset` traz os seus
     sem dizer quais: ficam herdados. Sem `context`, a sessão é fresh."""
@@ -163,7 +243,7 @@ def escolha(forma, tool_input, origem):
     return "regra" if origem else "padrao"
 
 
-def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=None):
+def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=None, agente=None):
     """Linha do registro, ou None quando a ferramenta não abre agente. Não leva o texto do pedido: só a description,
     rótulo curto escrito pelo agente."""
     tool_input = tool_input if isinstance(tool_input, dict) else {}
@@ -181,7 +261,18 @@ def linha(tool_name, tool_input, sessao="", tool_use_id=None, transcript_path=No
                 modelo_real=modelo_real, esforco_real=esforco_real, escolha=escolha(forma, tool_input, origem),
                 teria_modelo=teria[0] if teria else None, teria_esforco=teria[1] if teria else None,
                 comparacao=comparar(modelo, esforco, teria), sessao=sessao, tool_use_id=tool_use_id,
-                descricao=rotulo)
+                descricao=rotulo, **conta(forma, tool_input, sessao, agente))
+
+
+def conta(forma, tool_input, sessao, agente=None):
+    """Campos da conta de escolha de modelo (#1070): tipo, tamanho, citações e card. Só para subagente."""
+    if forma != "subagente":
+        return {}
+    tipo, origem = tipo_tarefa(tool_input)
+    card, size = card_ativo(sessao)
+    return dict(tipo_tarefa=tipo, origem_tipo_tarefa=origem, agente_pai=agente or None,
+                modelo_pedido=tool_input.get("model") or None, esforco_pedido=tool_input.get("effort") or None,
+                **medidas(tool_input.get("prompt")), card=card, size=size)
 
 
 def comparar(modelo, esforco, teria):
@@ -199,20 +290,23 @@ def comparar(modelo, esforco, teria):
     return "igual" if usado == tabela else "mais_barato" if tabela < usado else "mais_caro"
 
 
-def gravar(tool_name, tool_input, sessao="", path=None, tool_use_id=None, transcript_path=None):
+def gravar(tool_name, tool_input, sessao="", path=None, tool_use_id=None, transcript_path=None, agente=None):
     """Grava em sombra; nunca levanta erro."""
     try:
-        if not (item := linha(tool_name, tool_input, sessao, tool_use_id, transcript_path)):
+        if not (item := linha(tool_name, tool_input, sessao, tool_use_id, transcript_path, agente)):
             return None
-        path = Path(path or registro_path())
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.stat().st_size > LIMITE:
-            path.replace(path.with_suffix(".jsonl.1"))
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(item, ensure_ascii=False) + "\n")
-        return item
+        return _anexar(Path(path or registro_path()), item)
     except Exception:  # medição nunca interfere na abertura
         return None
+
+
+def _anexar(path, item):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size > LIMITE:
+        path.replace(path.with_suffix(".jsonl.1"))
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(item, ensure_ascii=False) + "\n")
+    return item
 
 
 def somar(path=None, dias=7):
@@ -391,12 +485,78 @@ def cobertura_do_registro(path=None, raiz=None, folga=60):
     return soma
 
 
+TRANSCRICAO_MAX = 4_000_000  # bytes; acima disso o fim fica sem tokens e a conta usa o --retroativo
+
+
+def fim_path():
+    return registro_path().with_name("modelo-sombra-fim.jsonl")
+
+
+def fim(event, path=None):
+    """Linha do fim do subagente (SubagentStop): agent_id, o `tool_use_id` da abertura (do .meta.json que o Claude
+    grava ao lado da transcrição), o modelo e os tokens e o custo somados das respostas. Sem texto. O SubagentStop não
+    traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX."""
+    transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
+    item = dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=event.get("session_id", ""),
+                agent_id=event.get("agent_id"), agent_type=event.get("agent_type"), tool_use_id=None, modelo=None,
+                esforco=None, respostas=None, entrada=None, saida=None, cache_leitura=None, cache_escrita=None,
+                custo_usd=None, transcricao_grande=False)
+    meta = transcricao.with_name(transcricao.name[:-len(".jsonl")] + ".meta.json") if transcricao.name.endswith(".jsonl") else None
+    try:
+        dados = json.loads(meta.read_text(encoding="utf-8")) if meta else {}
+        dados = dados if isinstance(dados, dict) else {}
+        item.update(tool_use_id=dados.get("toolUseId"), modelo=familia(dados.get("model")) if dados.get("model") else None)
+    except (OSError, ValueError):
+        pass
+    try:
+        grande = transcricao.stat().st_size > TRANSCRICAO_MAX
+    except OSError:
+        grande = None
+    item["transcricao_grande"] = bool(grande)
+    if grande is False:
+        mensagens, esforco = {}, None
+        with transcricao.open(encoding="utf-8", errors="replace") as stream:
+            for texto in stream:
+                if '"assistant"' not in texto:
+                    continue
+                try:
+                    linha_ = json.loads(texto)
+                    mensagem = linha_["message"]
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if linha_.get("type") == "assistant" and isinstance(mensagem, dict) and mensagem.get("usage"):
+                    mensagens[mensagem.get("id") or len(mensagens)] = mensagem  # a mesma resposta vem em partes
+                    esforco = linha_.get("effort") or esforco
+        from tasks_runtime import accounts, tokens  # a única tabela de preços; só aqui, fora da abertura
+        soma = dict(input_tokens=0, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+        for mensagem in mensagens.values():
+            for parte in tokens.parts(mensagem["usage"]):
+                for chave in soma:
+                    soma[chave] += parte.get(chave) or 0
+        modelos = [familia(m.get("model")) for m in mensagens.values() if familia(m.get("model")) in MODELOS]
+        item.update(respostas=len(mensagens), entrada=soma["input_tokens"], saida=soma["output_tokens"],
+                    cache_leitura=soma["cache_read_input_tokens"], cache_escrita=soma["cache_creation_input_tokens"],
+                    custo_usd=round(sum(map(accounts.cost, mensagens.values())), 4), esforco=esforco,
+                    modelo=modelos[-1] if modelos else item["modelo"])
+    return _anexar(Path(path or fim_path()), item)
+
+
+def hook_fim(stream):
+    try:
+        dados = stream.read()
+        fim(json.loads((dados.decode("utf-8", "replace") if isinstance(dados, bytes) else dados) or "{}"))
+    except Exception:  # o fim nunca falha o subagente
+        pass
+    return 0
+
+
 def hook(stream):
     try:
         dados = stream.read()
         event = json.loads((dados.decode("utf-8", "replace") if isinstance(dados, bytes) else dados) or "{}")
         gravar(event.get("tool_name"), event.get("tool_input"), event.get("session_id", ""),
-               tool_use_id=event.get("tool_use_id"), transcript_path=event.get("transcript_path"))
+               tool_use_id=event.get("tool_use_id"), transcript_path=event.get("transcript_path"),
+               agente=event.get("agent_id"))
     except Exception:  # o hook nunca falha a ferramenta
         pass
     return 0
@@ -406,6 +566,9 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--hook"]:  # antes do argparse: o hook roda a cada abertura de agente
         return hook(sys.stdin.buffer)
+    if argv == ["--fim"]:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        return hook_fim(sys.stdin.buffer)
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
