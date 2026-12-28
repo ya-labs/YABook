@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import modelo_sombra as sombra
+from memory_runtime.file_lock import file_lock
 from tasks_runtime import capture, events, fronts, participations, sync_data
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
@@ -195,6 +196,47 @@ class ParticipacoesTest(unittest.TestCase):
         self.assertEqual([(row["tool_use_id"], row["entrada"], bool(row["fim"])) for row in rows], [("t1", 10, True), ("t2", 20, False)])
         self.assertEqual(len(self.gravadas()), 1)  # ler não grava
 
+    def test_registro_local_preso_nao_perde_a_participacao(self):
+        self.abrir("t1"); self.registro("a1", "t1", 1)
+        with open(self.home / "modelo-sombra-fim.jsonl.lock", "a+b") as trava, file_lock(trava):
+            self.terminar("a1")
+        self.assertFalse((self.home / "modelo-sombra-fim.jsonl").exists())
+        self.assertEqual([row["tool_use_id"] for row in self.gravadas()], ["t1"])
+
+    def test_tipo_de_token_que_nao_veio_fica_vazio(self):
+        self.abrir("t1")
+        with patch.dict(USO):
+            del USO["cache_creation_input_tokens"]
+            USO["cache_read_input_tokens"] = 0  # zero informado continua zero
+            self.registro("a1", "t1", 2)
+        self.terminar("a1")
+        [row] = self.gravadas()
+        self.assertEqual((row["entrada"], row["cache_leitura"], row["cache_escrita"]), (20, 0, None))
+
+    def test_descricao_com_quebra_unicode_mantem_o_card(self):
+        for numero, quebra in enumerate(("\u2028", "\u0085")):
+            chamada, agente = "t%d" % numero, "a%d" % numero
+            self.evento("--hook", {"session_id": "s1", "tool_name": "Agent", "tool_use_id": chamada, "tool_input": {
+                "subagent_type": "yabook:critico", "description": "um%sdois" % quebra}})
+            self.registro(agente, chamada, 1); self.terminar(agente)
+        self.assertEqual([row["tarefa"] for row in self.gravadas()], [self.card] * 2)
+
+    def test_uso_malformado_so_perde_o_trecho_ruim(self):
+        for numero, uso in enumerate(([1], {"iterations": 3}, {"input_tokens": "x"})):
+            self.abrir("t%d" % numero)
+            self.registro("a%d" % numero, "t%d" % numero, 1, ultima={"type": "assistant", "message": {
+                "id": "ruim", "content": [], "stop_reason": "end_turn", "usage": uso}})
+        self.abrir("t9"); self.registro("a9", "t9", 2)
+        rows = {row["tool_use_id"]: row["entrada"] for row in participations.of_task(self.store, self.card, "casa")}
+        self.assertEqual(rows, {"t0": 10, "t1": 10, "t2": 10, "t9": 20})
+
+    def test_registro_ilegivel_nao_esconde_os_outros(self):
+        for numero in (1, 2):
+            self.abrir("t%d" % numero); self.registro("a%d" % numero, "t%d" % numero, 1)
+        medir = sombra.medir
+        with patch.object(sombra, "medir", side_effect=lambda path, *resto: medir(path, *resto) if "a2" in path.name else open(self.home)):
+            self.assertEqual([row["tool_use_id"] for row in participations.of_task(self.store, self.card, "casa")], ["t2"])
+
     def test_juncao_de_duas_maquinas_mantem_uma_linha_por_ajudante(self):
         linha = lambda chamada, fim, entrada: json.dumps(dict(tool_use_id=chamada, fim=fim, entrada=entrada)) + "\n"
         antes, depois = "2026-12-10T10:00:00-03:00", "2026-12-10T14:00:00+00:00"  # 11h em -03:00
@@ -245,6 +287,26 @@ class ParticipacoesTest(unittest.TestCase):
     def test_aprovado_continua_arquivado_e_cai_se_voltar(self):
         self.assertIs(self.historico(("andamento", 1), ("concluido", 13), ("arquivado", 14))["aprovado"], True)
         self.assertIs(self.historico(("andamento", 15))["aprovado"], False)
+
+    def test_movimentos_do_mesmo_segundo_seguem_o_numero_do_id(self):
+        etapas = ["backlog", "andamento", "testes", "andamento", "testes", "andamento", "testes", "qa", "testes", "concluido"]
+        (self.root / "quadro.yml").write_text((self.root / "quadro.yml").read_text(encoding="utf-8")
+                                              + "  - {id: qa, nome: QA, papel: validacao}\n", encoding="utf-8")
+        for numero, (de, para) in enumerate(zip(etapas, etapas[1:]), 5):  # do 5 ao 13: como texto, o 10 viria antes do 5
+            events._append(self.root / "eventos/2026-12-casa.jsonl", dict(
+                id="ev-20261201-100000-casa-%d" % numero, ts="2026-12-01T10:00:00-03:00", acao="mover", tarefa="c", de=de, para=para))
+        antes = [item["id"] for item in events.read_all(self.root) if item.get("tarefa") == "c"]
+        self.assertEqual(antes, sorted(antes))  # os outros leitores continuam com a ordem de sempre
+        found = self.historico()
+        self.assertEqual((len(found["voltas"]), found["aprovado"]), (2, True))
+
+    def test_etapa_que_saiu_do_quadro_fica_vazia(self):
+        self.assertEqual(self.historico(("andamento", 1), ("extinta", 2)), dict(refeito=None, voltas=[], concluido_em=None, aprovado=None))
+        self.assertIsNone(self.historico(("extinta", 3), ("arquivado", 4))["aprovado"])
+
+    def test_etapa_extinta_no_meio_nao_apaga_o_que_se_sabe(self):
+        found = self.historico(("andamento", 1), ("testes", 2), ("andamento", 3), ("extinta", 4), ("concluido", 5))
+        self.assertEqual((found["refeito"], found["aprovado"]), (True, True))
 
     def test_sem_historico_fica_vazio(self):
         self.assertEqual(self.historico(), dict(refeito=None, voltas=[], concluido_em=None, aprovado=None))

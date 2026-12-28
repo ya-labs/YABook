@@ -560,7 +560,7 @@ def medir(transcricao, dados, parou=False):
             except (ValueError, KeyError, TypeError):
                 continue
             if linha_.get("type") == "assistant" and isinstance(mensagem, dict) and mensagem.get("usage"):
-                mensagens[mensagem.get("id") or len(mensagens)] = mensagem  # a mesma resposta vem em partes
+                mensagens[str(mensagem.get("id") or len(mensagens))] = mensagem  # a mesma resposta vem em partes
                 esforco = linha_.get("effort") or esforco
     for texto in reversed(cauda):
         try:
@@ -571,15 +571,22 @@ def medir(transcricao, dados, parou=False):
             item["como_terminou"] = como_terminou(linha_, parou)
             break
     from tasks_runtime import accounts, tokens  # a única tabela de preços; só aqui, fora da abertura
-    soma = dict(input_tokens=0, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+    chaves = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    soma, custo, lidas = dict.fromkeys(chaves), 0, []  # tipo que nenhuma resposta trouxe fica None, não zero
     for mensagem in mensagens.values():
-        for parte in tokens.parts(mensagem["usage"]):
-            for chave in soma:
-                soma[chave] += parte.get(chave) or 0
-    modelos = [m["model"] for m in mensagens.values() if familia(m.get("model")) in MODELOS]
-    item.update(respostas=len(mensagens), entrada=soma["input_tokens"], saida=soma["output_tokens"],
+        try:  # uso em formato inesperado: só essa resposta fica de fora
+            achados = {chave: sum(valores) for chave in chaves
+                       if (valores := [parte[chave] for parte in tokens.parts(mensagem["usage"]) if parte.get(chave) is not None])}
+            custo += accounts.cost(mensagem)
+        except (AttributeError, TypeError):
+            continue
+        lidas.append(mensagem)
+        for chave, valor in achados.items():
+            soma[chave] = (soma[chave] or 0) + valor
+    modelos = [m["model"] for m in lidas if familia(m.get("model")) in MODELOS]
+    item.update(respostas=len(lidas), entrada=soma["input_tokens"], saida=soma["output_tokens"],
                 cache_leitura=soma["cache_read_input_tokens"], cache_escrita=soma["cache_creation_input_tokens"],
-                custo_usd=round(sum(map(accounts.cost, mensagens.values())), 4), esforco=esforco)
+                custo_usd=round(custo, 4), esforco=esforco)
     if modelos:
         item.update(modelo=familia(modelos[-1]), modelo_completo=modelos[-1])
     return item
@@ -592,13 +599,14 @@ def fim(event, path=None):
     transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
     dados = ficha(transcricao)
     medido = medir(transcricao, dados, parou=True)
-    item = _anexar(Path(path or fim_path()), dict(
-        ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=event.get("session_id", ""), agent_id=event.get("agent_id"),
-        agent_type=event.get("agent_type"), tool_use_id=dados.get("toolUseId"),
-        **{campo: medido[campo] for campo in ("modelo", "esforco", "respostas", "entrada", "saida", "cache_leitura",
-                                              "cache_escrita", "custo_usd", "transcricao_grande")}))
-    participacao(event, transcricao, dados, medido)
-    return item
+    try:
+        return _anexar(Path(path or fim_path()), dict(
+            ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=event.get("session_id", ""), agent_id=event.get("agent_id"),
+            agent_type=event.get("agent_type"), tool_use_id=dados.get("toolUseId"),
+            **{campo: medido[campo] for campo in ("modelo", "esforco", "respostas", "entrada", "saida", "cache_leitura",
+                                                  "cache_escrita", "custo_usd", "transcricao_grande")}))
+    finally:  # o registro local preso por outro processo não perde a participação
+        participacao(event, transcricao, dados, medido)
 
 
 def participacao(event, transcricao, dados, medido):
@@ -626,7 +634,8 @@ def aberturas(so=""):
     """{tool_use_id: linha} dos subagentes abertos no registro desta máquina; `so` limita a um."""
     achadas, path = {}, registro_path()
     for arquivo in (path.with_suffix(".jsonl.1"), path):
-        for texto in (arquivo.read_text(encoding="utf-8").splitlines() if arquivo.exists() else []):
+        # split: splitlines também quebra em U+2028 e U+0085, que a descrição pode ter
+        for texto in (arquivo.read_text(encoding="utf-8").split("\n") if arquivo.exists() else []):
             if so not in texto:
                 continue
             try:

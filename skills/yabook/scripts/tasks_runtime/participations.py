@@ -159,12 +159,19 @@ def of_task(store, task, machine=None):
             if opening.get("tarefa") != task or key in recorded:
                 continue
             # Sem registro do ajudante, nada prova que ele abriu: a chamada pode ter sido recusada.
-            if transcript := modelo_sombra.registro_do_ajudante(projects, opening.get("sessao"), key):
-                meta = modelo_sombra.ficha(transcript)
-                rows.append(dict(build(store, key, opening.get("sessao"), meta.get("agentType"),
-                                       modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
-                                       modelo_sombra.medir(transcript, meta)), maquina=events._machine(machine)))
+            with contextlib.suppress(OSError, ValueError, TypeError):  # registro ilegível não esconde os outros ajudantes
+                if transcript := modelo_sombra.registro_do_ajudante(projects, opening.get("sessao"), key):
+                    meta = modelo_sombra.ficha(transcript)
+                    rows.append(dict(build(store, key, opening.get("sessao"), meta.get("agentType"),
+                                           modelo_sombra.chamada_do_pai(transcript, meta, opening), opening,
+                                           modelo_sombra.medir(transcript, meta)), maquina=events._machine(machine)))
     return sorted(rows, key=lambda row: datetime.datetime.fromisoformat(row["comeco"] or row["fim"]))
+
+
+def _order(event):
+    """Movimentos do mesmo segundo na ordem em que foram gravados: o número do fim do id, não o texto (`-10` < `-9`)."""
+    prefix, _, number = str(event.get("id") or "").rpartition("-")
+    return str(event.get("ts") or ""), prefix, int(number) if number.isdecimal() else 0
 
 
 def outcome(store, task, now=None):
@@ -172,26 +179,29 @@ def outcome(store, task, now=None):
 
     Refeito: voltou de revisão (papel `validacao`) ou de `concluido` para o trabalho (`ativo`), com a data de cada volta.
     Entrada, pronto e arquivado não contam: a volta que passa pela fila vale quando o trabalho recomeça. Aprovado: está em
-    `concluido`, ou arquivado depois dele, há 7 dias sem voltar; None quando o histórico não diz as etapas do card."""
+    `concluido`, ou arquivado depois dele, há 7 dias sem voltar.
+
+    None quando o histórico não diz: sem movimento, ou com etapa que saiu do quadro e cujo papel não se conhece."""
     roles = {column["id"]: column["papel"] for column in store.columns()}
-    last, done, since, returns, moved = None, False, None, [], False
-    for event in events.read_all(store.root):
+    last, done, since, returns, moved, lost = None, False, None, [], False, False
+    for event in sorted(events.read_all(store.root), key=_order):
         if event.get("acao") != "mover" or event.get("tarefa") != task:
             continue
         before, after, moved = roles.get(event.get("de")), roles.get(event.get("para")), True
+        lost = lost or not before or not after
         last = before if before in STAGES else last
         if after == "ativo" and last in ("validacao", "concluido"):
             returns.append(event["ts"])
         if after == "concluido":
             done, since = True, since if before == "concluido" else event["ts"]
         elif after == "arquivado":
-            done = done or before == "concluido"
+            done = True if before == "concluido" else done if before else None
         else:
-            done, since = False, None
+            done, since = False if after else None, None
         last = after if after in STAGES else last
     now = now or datetime.datetime.now().astimezone()
-    if not moved or done and not since:
+    if not moved or done is None or done and not since:
         approved = None
     else:
         approved = done and now - datetime.datetime.fromisoformat(since) >= datetime.timedelta(days=APPROVAL_DAYS)
-    return dict(refeito=bool(returns) if moved else None, voltas=returns, concluido_em=since, aprovado=approved)
+    return dict(refeito=bool(returns) if returns or moved and not lost else None, voltas=returns, concluido_em=since, aprovado=approved)
