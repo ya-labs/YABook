@@ -1156,6 +1156,14 @@ def waiting(cfg, provider, conversation, tool):
         records.halted(store, provider, conversation, tool)
 
 
+def unrecorded(cfg, conversation, message, since, wait=None):
+    """A resposta preencheu "Você decide" sem gravar a decisão nesta rodada (#1079)."""
+    from . import decisions, recorded
+    store, tasks_cfg = open_store(cfg)
+    text = decisions.filled(message, decisions.DECIDES)
+    return bool(store and text and recorded.missing(store, tasks_cfg, conversation, text, since, wait))
+
+
 def end_turn(cfg, session, wait=None):
     store, _ = open_store(cfg)
     if store:

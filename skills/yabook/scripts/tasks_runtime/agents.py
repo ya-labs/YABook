@@ -200,11 +200,7 @@ def _app_records(texts, needle):
                 yield data
 
 
-def _earlier_conversations(conversation):
-    """Ids que o mesmo chat do aplicativo já usou, do que ele deixou por último para o mais antigo.
-
-    O fork é outro chat e não conta. O aplicativo também lista como anterior a conversa que hoje é de outro chat: essa
-    é ignorada. O índice que ele faz de um transcript antigo não é outro chat."""
+def _app_texts():
     texts = []
     for folder in app_folders():
         for path in folder.glob("claude-code-sessions/*/*/local_*.json"):
@@ -212,6 +208,15 @@ def _earlier_conversations(conversation):
                 texts.append(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+    return texts
+
+
+def _earlier_conversations(conversation, texts=None):
+    """Ids que o mesmo chat do aplicativo já usou, do que ele deixou por último para o mais antigo.
+
+    O fork é outro chat e não conta. O aplicativo também lista como anterior a conversa que hoje é de outro chat: essa
+    é ignorada. O índice que ele faz de um transcript antigo não é outro chat."""
+    texts = _app_texts() if texts is None else texts
     left, own, departed = {}, [], {}
     for data in _app_records(texts, conversation):
         prior = data.get("priorCliSessionIds")
@@ -238,6 +243,17 @@ def _earlier_conversations(conversation):
                for data in _app_records(texts, old)):
             del left[old]
     return sorted(left, key=left.get, reverse=True)
+
+
+def current_conversations(conversations):
+    """{id antigo: id de hoje} das conversas que o aplicativo continuou com outro id."""
+    texts, found = _app_texts() if conversations else [], {}
+    for old in set(conversations):
+        for data in _app_records(texts, old):
+            new = data.get("cliSessionId")
+            if isinstance(new, str) and new != old and old in _earlier_conversations(new, texts):
+                found[old] = new
+    return found
 
 
 def continued(store, provider, machine, conversation, when=None):

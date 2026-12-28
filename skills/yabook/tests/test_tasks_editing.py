@@ -299,7 +299,7 @@ from tasks_runtime.store import TaskStore, scaffold
 with tempfile.TemporaryDirectory() as tmp:
     scaffold(tmp)
     Board(TaskStore(tmp), dict(machine="casa", plano=dict(docs=tmp))).state()
-heavy = ("agents_screen", "card_docs", "decisions", "front_plan")
+heavy = ("agents_screen", "card_docs", "decisions", "front_plan", "recorded")
 print(",".join(name for name in heavy if "tasks_runtime." + name in sys.modules))
 """
         result = subprocess.run([sys.executable, "-c", code, str(SCRIPT.parent)], check=True, capture_output=True, text=True, encoding="utf-8")

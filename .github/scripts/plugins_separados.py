@@ -39,7 +39,7 @@ PARTS = {
     "tasks": ("friction.py", "yabook_metricas.py", "yabook_observador.py", "yabook_plan_retro.py", "tasks_runtime/site/",
               *("tasks_runtime/%s.py" % name for name in (
                   "agents_screen", "agents_talks", "authors", "decision_alert", "decisions", "duels", "editing", "loose_hours", "notes", "observer", "observer_read", "panel", "plan", "reminders", "reviews",
-                  "routines", "saved_filters", "screen_cache", "server", "unpublished", "waiting"))),
+                  "recorded", "routines", "saved_filters", "screen_cache", "server", "unpublished", "waiting"))),
     "memoria": ("memory_runtime/", "yabook_memory.py", "tasks_runtime/memory_clue.py", "tasks_runtime/memory_links.py"),
     "docs": ("yabook_docs.py", *("tasks_runtime/%s.py" % name for name in ("card_docs", "doc_links", "doc_transfer", "docs_screen", "front_plan"))),
 }
@@ -49,7 +49,7 @@ GUIDES = {
            "task/retomar.md", "task/size.md", "task/assuntos.md"),
     "fluxo-git": ("artefatos", "git", "github", "git.md", "github.md", "dev.md", "diff.md", "quality.md", "rebase.md"),
     "agentes": ("task/frentes.md", "subagentes.md"),
-    "tasks": ("task/semana.md", "task/lembretes.md", "task/uso.md", "task/horas.md", "metricas.md"),
+    "tasks": ("task/decisoes.md", "task/semana.md", "task/lembretes.md", "task/uso.md", "task/horas.md", "metricas.md"),
     "docs": ("documentacao.md", "planejamento/documento.md"),
 }
 MEMORY = "plugins/yabook-memoria/skills/memoria"  # a skill e o hook do plugin só da memória, reaproveitados
