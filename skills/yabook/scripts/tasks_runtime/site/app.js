@@ -494,7 +494,7 @@ function card(task, options = {}) {
   const demand = cardCode(task, tasks, "demanda");
   const deadline = CLOSED.includes(task.papel) ? null : task.prazo;
   const remaining = deadline ? daysUntil(deadline) : null;
-  const lean = Boolean(options.enxuto);  // no Quadro: número, frente, prioridade, dependência, prazo e tamanho (#1022)
+  const lean = Boolean(options.enxuto);  // no Quadro: número, frente, prioridade, dependência, prazo e tamanho (#1022); no épico, também o progresso
   return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
     title: [task.titulo, task.descricao, changeText(changeStamp(task))].filter(Boolean).join("\n\n"),
     draggable: editable ? "true" : null,
@@ -517,7 +517,7 @@ function card(task, options = {}) {
         icon("ficha"), `${deadline.slice(8, 10)}/${deadline.slice(5, 7)}`) : null),
     h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
     lean ? leanMeta(task, tasks) : cardMeta(task, parent, options, demand, tasks),
-    lean ? null : epicProgress(task));
+    lean && task.nivel !== "epico" ? null : epicProgress(task));
 }
 
 const CARD_DATE = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: "UTC" });
