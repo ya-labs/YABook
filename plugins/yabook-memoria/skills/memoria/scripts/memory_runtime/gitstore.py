@@ -20,6 +20,8 @@ NO_GIT = "Salvo neste PC, sem histórico de versões. Para passar a ter, com o G
 UNSENT = ("Salvo neste PC. O primeiro envio para %s só sai com `publish`, porque o aprendizado está no modo manual.")
 LOST = ("A memória deixou de ser enviada: esta base ia para %s e hoje não tem remoto. A gravação ficou salva neste PC. Para voltar a "
         "enviar, `git remote add origin <endereço>` em %s e `publish`. Se foi de propósito, `publish --so-neste-pc`.")
+UNSURE = ("Não consegui conferir agora se %s é privado, e a última resposta foi que ele era %s. A memória ficou salva neste PC. Confira se o "
+          "`gh` está instalado, com internet e na conta que acessa esse repositório, e rode `publish`")
 UNCHECKED = "Não consegui conferir se %s é privado: confirme no site dele antes de guardar algo sensível."
 REMOTE = "remoto.json"  # destino já conferido, na pasta local: não vai no commit
 CREATED = {"memory.json", ".gitignore"}  # o que o bootstrap cria
@@ -199,16 +201,22 @@ def waits_for_person(vault):
     return not related(vault, "origin/" + _ref(vault.root / ".git", "HEAD").removeprefix("ref: refs/heads/"))
 
 
+def _github(url):
+    """dono/nome no GitHub, igual em HTTPS e SSH, com ou sem .git; None em outro lugar."""
+    found = re.search(r"(?:^|[/@.])github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$", url, re.I)
+    return found[1].casefold() if found else None
+
+
 def _private(url):
     """True, False ou None quando não dá para saber. O GitHub responde pelo `gh`; pasta deste PC ou da rede local não é pública."""
-    found = re.search(r"(?:^|[/@.])github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$", url, re.I)
-    if not found:
+    name = _github(url)
+    if not name:
         return None if re.match(r"(?!file:)\w[\w+.-]*://|[^/\\:]{2,}:", url) else True
     program = shutil.which("gh")
     if not program:
         return None
     try:
-        answer = run(program, "api", "repos/" + found[1], check=False, timeout=20)
+        answer = run(program, "api", "repos/" + name, check=False, timeout=20)
         return bool(json.loads(answer.stdout)["private"]) if not answer.returncode else None
     except (ValueError, KeyError, TypeError):
         return None
@@ -218,7 +226,8 @@ def destination(vault, branch, save=True):
     """Confere o destino antes de cada envio ou junção. `ok` com o commit que ele tem nessa branch, se é vazio ou desta base;
     senão, `refused` ou `pending_push` com o motivo.
 
-    Só lê o remoto; os objetos conferidos ficam numa referência temporária e nada muda na base."""
+    Só lê o remoto; os objetos conferidos ficam numa referência temporária e nada muda na base.
+    save=False: só recebe; destino já conhecido não passa de novo pela conferência de privado."""
     url = remote_url(vault)
     # O endereço que o Git usa de verdade no envio, depois de pushurl e das regras de troca da máquina.
     targets = git(vault.root, "remote", "get-url", "--push", "--all", "origin").stdout.split("\n")[:-1]
@@ -228,11 +237,22 @@ def destination(vault, branch, save=True):
     target = _no_password(targets[0])
     record = _record(vault)
     known = record.get("url") == url and record.get("destino") == target
-    if not known:
-        private = [_private(address) for address in dict.fromkeys((target, url))]
+    private = []
+    if save or not known:  # um repositório privado pode virar público depois do primeiro envio
+        addresses = list(dict.fromkeys((target, url)))
+        private = [_private(address) for address in addresses]
+        # A última resposta fica por repositório: sem resposta nova, ela vale, mesmo com o endereço escrito de outro jeito.
+        seen = dict(record.get("respostas") or {})
+        fresh = {_github(address): answer for address, answer in zip(addresses, private) if _github(address) and answer is not None}
+        if fresh.items() - seen.items():
+            _record(vault, respostas=seen | fresh)
         if False in private:
-            return dict(status="refused", motivo="O repositório %s é público, e a memória não pode ir para lá. Nada foi enviado. Torne-o "
+            return dict(status="refused", publico=True, motivo="O repositório %s é público, e a memória não pode ir para lá. Nada foi enviado. Torne-o "
                         "privado no GitHub e rode `publish`." % (target if private[0] is False else url))
+        for address, answer in zip(addresses, private):
+            before = seen.get(_github(address), True if known and record.get("privado") else None)
+            if answer is None and before is not None:
+                return dict(status="pending_push", motivo=UNSURE % (address, "privado" if before else "público"))
     listed = git(vault.root, "ls-remote", targets[0], check=False)
     if listed.returncode:
         return dict(status="pending_push", motivo=_reason(listed))
@@ -257,6 +277,8 @@ def destination(vault, branch, save=True):
                 git(vault.root, "update-ref", "-d", ref, check=False)
     if save and not known:
         _record(vault, url=url, destino=target, privado=None if None in private else True, avisado=False, enviado=False, so_neste_pc=False)
+    elif save and None not in private and not record.get("privado"):
+        _record(vault, privado=True)
     return dict(status="ok", commit=current)
 
 
