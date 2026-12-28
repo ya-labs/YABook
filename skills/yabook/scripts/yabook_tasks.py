@@ -193,9 +193,9 @@ def build_parser():
     usage.add_argument("--dias", type=int, default=7, help="Período de `erro`")
     agent = sub.add_parser("agente", help="Agentes $n: a frente de trabalho de cada chat, entre Claude e Codex")
     agent.add_argument("acao", choices=["lista", "mostrar", "atual", "vincular", "frente",
-                                        "concluir", "retomar", "unir"])
+                                        "concluir", "retomar", "unir", "cargo"])
     agent.add_argument("numero", nargs="?", help="$n do agente; sem ele, o agente desta conversa")
-    agent.add_argument("destino", nargs="?", help="unir: $n que fica com os chats do primeiro")
+    agent.add_argument("destino", nargs="?", help="unir: $n que fica com os chats do primeiro; cargo: desenhista de telas ou desenvolvedor")
     agent.add_argument("--previa", action="store_true", help="unir: mostra o que muda sem gravar")
     agent.add_argument("--mesmo-trabalhando", action="store_true", help="unir: segue mesmo com um deles em uso")
     agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente")
@@ -629,6 +629,18 @@ def agent_command(args, store, cfg, tasks):
         return agents.listing(store, args.todos)
     if args.acao == "unir":
         return merge_agents(args, store, tasks)
+    if args.acao == "cargo":  # o coordenador muda o cargo de outro chat; ele recebe a ficha na próxima mensagem
+        from tasks_runtime import team
+        if not args.numero:
+            raise ValueError("Informe o $n e o cargo: agente cargo '$n' desenhista")
+        cargo, _ = team.role(args.destino or "")
+        if cargo not in team.ROLES:
+            raise ValueError(team.unknown(args.destino) if cargo is None else
+                             "coordenador do +X é do próprio chat: \"YABook assume coordenador do +X\" ou frente definir +X --agente")
+        with store.lock():
+            data = team.give(store, agents.get(store, args.numero), cargo, "coordenador")
+        tasks._event("agente_cargo", alvo=data["numero"])
+        return dict(agente=agents.reference(data), equipe=data["equipe"], ficha_pendente=True)
     origin = agents.caller(store)
     current = agents.find_chat(store, origin.get("provedor"), origin.get("conversa"))
     number = args.numero or (agents.reference(current) if current else origin.get("agente_id"))
@@ -1328,6 +1340,8 @@ def parse(argv=None):
     args, extra = parser.parse_known_args(argv)
     if extra and args.command == "frente" and args.acao == "quem" and not any(item.startswith("-") for item in extra):
         args.card, extra = " ".join(filter(None, (args.card, *extra))), []  # o assunto sem aspas: frente quem tela de login
+    if extra and args.command == "agente" and args.acao == "cargo" and not any(item.startswith("-") for item in extra):
+        args.destino, extra = " ".join(filter(None, (args.destino, *extra))), []  # agente cargo $88 desenhista de telas
     if extra:
         commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
         command = commands.choices[args.command]
@@ -1365,7 +1379,7 @@ def main(argv=None):
     links_write = links_write or (args.command == "documento" and args.acao in {"ligar", "desligar"})
     links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos",
                                                                                    "quem", "fichas"})
-    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar"}
+    links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar", "cargo"}
                                  or args.command == "agente" and args.acao == "unir" and not args.previa)
     links_write = links_write or (args.command == "lote" and result["gravadas"] > 0)  # uma sincronização por lote
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):

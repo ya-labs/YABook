@@ -1,0 +1,152 @@
+"""Cargo do chat (#1103): "YABook assume <cargo>" e `agente cargo`, com a ficha na resposta e depois de cada resumo."""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import yabook_hook as hook
+import yabook_tasks as cli
+from tasks_runtime import agents, fronts, role_sheet, team
+from tasks_runtime.commands import Tasks
+from tasks_runtime.description import description_model
+from tasks_runtime.store import TaskStore, scaffold
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name).resolve()
+        env = patch.dict(os.environ, dict(HOME=str(self.home), USERPROFILE=str(self.home), PYTHONIOENCODING="utf-8",
+                                          YABOOK_CONFIG=str(self.home / "config.json"),
+                                          YABOOK_STATE=str(self.home / "sessions"), YABOOK_QUEUE=str(self.home / "queue")))
+        env.start(); self.addCleanup(env.stop)
+        for name in ("CLAUDECODE", "CLAUDE_PLUGIN_ROOT", "CODEX_HOME"):
+            os.environ.pop(name, None)
+        provider = patch.object(hook, "host", lambda event=None: "claude"); provider.start(); self.addCleanup(provider.stop)
+        self.repo = self.home / "repo"; (self.repo / ".git").mkdir(parents=True)
+        for name in ("HEAD", "config"):
+            (self.repo / ".git" / name).write_text("", encoding="utf-8")
+        scaffold(self.home / "dados")
+        self.store = TaskStore(self.home / "dados")
+        hook.write_json(hook.config_path(), dict(tasks=dict(root=str(self.store.root), machine="casa")))
+        for name, value in (("spawn_background", None), ("OPENING_LIMIT", 60.0), ("PROMPT_TIME", 60.0)):
+            item = patch.object(hook, name, value) if value else patch.object(hook, name)
+            item.start(); self.addCleanup(item.stop)
+        self.owner = agents.create(self.store, "claude", "casa", "c-dono", None)
+        self.card = Tasks(self.store, dict(machine="casa")).add("tarefa", "Tela de pedidos", descricao=description_model(), size=1)
+        fronts.define(self.store, "+Vendas", agent=agents.reference(self.owner), cares="pedidos")
+        fronts.include(self.store, "+Vendas", self.card["id"])
+        self.worker = agents.create(self.store, "claude", "casa", "c-dev", self.card["id"])
+
+    def hook_text(self, name, conversation, **fields):
+        event = dict(session_id=conversation, cwd=str(self.repo), hook_event_name=name, **fields)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(hook.main([], io.StringIO(json.dumps(event))), 0)
+        return json.loads(output.getvalue() or "{}").get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    def say(self, conversation, prompt):
+        return self.hook_text("UserPromptSubmit", conversation, prompt=prompt)
+
+    def saved(self, data):
+        return agents.get(self.store, agents.reference(data))
+
+
+class CommandTest(Base):
+    def test_only_the_token_at_the_start_counts(self):
+        self.assertEqual(team.command("YABook assume desenhista de telas"), "desenhista de telas")
+        self.assertEqual(team.command("  $yabook ASSUMA Desenvolvedor\nmais texto"), "Desenvolvedor")
+        self.assertEqual(team.command("yabook assumé"), "")
+        for text in ("por favor YABook assume desenhista", "YABook assumes desenhista", "assume o desenhista"):
+            self.assertIsNone(team.command(text), text)
+
+    def test_roles(self):
+        self.assertEqual(team.role("Desenhista de Telas"), ("desenhista", None))
+        self.assertEqual(team.role("desenvolvedor"), ("desenvolvedor", None))
+        self.assertEqual(team.role("coordenador do +Vendas"), ("coordenador", "+Vendas"))
+        self.assertEqual(team.role("gerente"), (None, None))
+
+
+class AssumeTest(Base):
+    def test_designer_keeps_number_and_front_and_gets_the_sheet_now_and_after_compact(self):
+        text = self.say("c-dev", "YABook assume desenhista de telas")
+        self.assertIn("o chat $%d assumiu o cargo de desenhista de telas" % self.worker["numero"], text)
+        self.assertIn("Papel deste chat: Desenhista de telas da frente +Vendas.", text)
+        self.assertIn(str(role_sheet.GUIDE), text)
+        data = self.saved(self.worker)
+        self.assertEqual((data["numero"], data["frente"]), (self.worker["numero"], self.card["id"]))
+        self.assertEqual({key: data["equipe"][key] for key in ("frente", "cargo", "origem")},
+                         dict(frente="vendas", cargo="desenhista", origem="assumiu"))
+        self.assertEqual(data["historico_equipe"][-1]["ate"], None)
+        compact = self.hook_text("SessionStart", "c-dev", source="compact")
+        self.assertIn("Papel deste chat: Desenhista de telas da frente +Vendas.", compact)
+        self.say("c-dev", "$yabook assuma desenvolvedor")
+        data = self.saved(self.worker)
+        self.assertEqual([line["cargo"] for line in data["historico_equipe"]], ["desenhista", "desenvolvedor"])
+        self.assertTrue(data["historico_equipe"][0]["ate"])
+        self.assertIn("- Tela nova ou mudança grande: chame o desenhista.",
+                      self.hook_text("SessionStart", "c-dev", source="compact"))
+
+    def test_unknown_role_lists_the_ones_that_exist(self):
+        self.assertIn("Cargos: desenhista de telas, desenvolvedor, coordenador do +X.", self.say("c-dev", "YABook assume gerente"))
+        self.assertNotIn("equipe", self.saved(self.worker))
+
+    def test_owner_is_refused_and_coordinator_of_an_existing_front(self):
+        self.assertIn("é dono da frente +Vendas", self.say("c-dono", "YABook assume desenhista"))
+        missing = self.say("c-dev", "YABook assume coordenador do +Compras")
+        self.assertIn("A frente +Compras não existe. Para criar: task frente definir +Compras --agente", missing)
+        other = agents.create(self.store, "claude", "casa", "c-novo", None)
+        fronts.define(self.store, "+Compras")
+        text = self.say("c-novo", "YABook assume coordenador do +Compras")
+        self.assertIn("Papel deste chat: Coordenador da frente +Compras.", text)
+        self.assertEqual(fronts.find(self.store, "+Compras")["agente"], agents.reference(other))
+        self.assertEqual(self.saved(other)["historico_equipe"][-1]["cargo"], "coordenador")
+
+    def test_missing_guide_is_said(self):
+        with patch.object(role_sheet, "GUIDE", self.home / "nada" / "design.md"):
+            self.assertIn("Guia de design não encontrado em", self.say("c-dev", "YABook assume desenhista"))
+
+    def test_plain_message_changes_nothing(self):
+        self.assertNotIn("assumiu", self.say("c-dev", "o desenhista pode assumir amanhã"))
+        self.assertNotIn("equipe", self.saved(self.worker))
+
+
+class CoordinatorCommandTest(Base):
+    def run_cli(self, *args):
+        output = io.StringIO()
+        with patch("tasks_runtime.sync_worker.schedule"), redirect(output):
+            code = cli.main(["--config", str(hook.config_path()), *args])
+        return code, json.loads(output.getvalue())
+
+    def test_coordinator_gives_the_role_and_the_chat_gets_it_once(self):
+        self.say("c-dev", "oi")  # a conversa grava o número do agente, como em uso
+        code, result = self.run_cli("agente", "cargo", agents.reference(self.worker), "desenhista", "de", "telas")
+        self.assertEqual((code, result["equipe"]["origem"], result["equipe"]["cargo"]), (0, "coordenador", "desenhista"))
+        data = self.saved(self.worker)
+        self.assertEqual((data["numero"], data["frente"]), (self.worker["numero"], self.card["id"]))
+        self.assertTrue(data[team.PENDING])
+        first = self.say("c-dev", "continua")
+        self.assertIn("o coordenador mudou o cargo deste chat", first)
+        self.assertIn("Papel deste chat: Desenhista de telas da frente +Vendas.", first)
+        self.assertNotIn(team.PENDING, self.saved(self.worker))
+        self.assertNotIn("Desenhista", self.say("c-dev", "e agora?"))
+        self.assertIn("Desenhista de telas", self.hook_text("SessionStart", "c-dev", source="compact"))
+
+    def test_refuses_owner_and_unknown_role(self):
+        code, result = self.run_cli("agente", "cargo", agents.reference(self.owner), "desenhista")
+        self.assertEqual(code, 1)
+        self.assertIn("é dono da frente +Vendas", result["error"])
+        code, result = self.run_cli("agente", "cargo", agents.reference(self.worker), "gerente")
+        self.assertIn("Cargos: desenhista de telas", result["error"])
+
+
+redirect = contextlib.redirect_stdout
+
+if __name__ == "__main__":
+    unittest.main()

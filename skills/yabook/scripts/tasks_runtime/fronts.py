@@ -87,10 +87,7 @@ def identities(store):
 
     O desenvolvedor herda a cor do coordenador: pelo segundo papel da frente ou pelo card dela em que trabalha."""
     items = listing(store)
-    groups = _plan_groups(store)
-    cards = {card["tarefa"]: item for item in items for plan in groups.get(item["id"], ())
-             if plan["numero"] > 1 and plan.get("situacao") != "descartado" for card in plan["cards"]}
-    cards.update({card["tarefa"]: item for item in items for card in item["cards"]})
+    cards = _card_fronts(store, items)
     crew = {ref: item for item in items for ref in _crew(item)}
     people = {}
     for data in agents.all_agents(store):
@@ -98,6 +95,22 @@ def identities(store):
         if item := crew.get(ref) or cards.get(data.get("frente")):
             people[ref] = face(item, data["numero"], "coordenador" if item["agente"] == ref else "desenvolvedor")
     return people, {task: face(item) for task, item in cards.items()}
+
+
+def _card_fronts(store, items):
+    """{card: frente} dos cards da frente e dos planos seguintes que não foram descartados."""
+    groups = _plan_groups(store)
+    cards = {card["tarefa"]: item for item in items for plan in groups.get(item["id"], ())
+             if plan["numero"] > 1 and plan.get("situacao") != "descartado" for card in plan["cards"]}
+    cards.update({card["tarefa"]: item for item in items for card in item["cards"]})
+    return cards
+
+
+def of_chat(store, data):
+    """Frente do agente pela regra de `identities`: a do dono ou do segundo papel e, sem ela, a do card em que trabalha."""
+    ref, items = agents.reference(data), listing(store)
+    return next((item for item in items if ref in _crew(item)), None) or (
+        _card_fronts(store, items).get(data.get("frente")) if data.get("frente") else None)
 
 
 def working(store, now=None, hours=24):

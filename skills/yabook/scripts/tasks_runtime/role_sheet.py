@@ -36,7 +36,7 @@ SHEETS = {
         WHO,
     ),
     "coordenador": (
-        "Papel deste chat: Coordenador da frente %s.",
+        "Papel deste chat: Coordenador%s.",
         "- Faz: conversa com a pessoa, critica e planeja a frente, cria os cards dela e os encaixa no plano.",
         "- Delega: o desenvolvimento ao desenvolvedor da frente e a revisão ao revisor; orienta e aprova o trabalho deles.",
         "- Não faz: editar código, a não ser que a pessoa peça para fazer agora.",
@@ -44,13 +44,24 @@ SHEETS = {
         WHO,
     ),
     "desenvolvedor": (
-        "Papel deste chat: Desenvolvedor da frente %s.",
+        "Papel deste chat: Desenvolvedor%s.",
         "- Faz: a tarefa inteira, com testes, branch, commit e PR.",
         "- Não faz: decidir ou mudar o escopo, publicar versão, instalar nem apagar.",
         "- Passa adiante: dúvida de escopo, ao coordenador da frente.",
+        "- Tela nova ou mudança grande: chame o desenhista.",
         "- Ao terminar: avisa o coordenador e para.",
     ),
+    "desenhista": (
+        "Papel deste chat: Desenhista de telas%s.",
+        "- Faz: o visual de tela nova ou refeita, ou versões lado a lado para a pessoa escolher. Ajuste pequeno é do desenvolvedor.",
+        "%s",  # o guia de design do plugin instalado
+        "- Não faz: mudar tela em uso, commit, instalar nem escolher a versão pela pessoa; trabalha em arquivo separado, com dado inventado.",
+        "- Antes de entregar: vê a tela renderizada nos tamanhos e temas de uso e diz o que ficou sem ver.",
+        "- Entrega: os arquivos, os pontos fracos e uma frase que convida a pessoa a dizer do que gostou e do que não gostou.",
+    ),
 }
+# O guia vem da pasta deste script: o plugin instalado, em qualquer sistema.
+GUIDE = Path(__file__).resolve().parents[2] / "references" / "design.md"
 _HEADING = re.compile(r"^##\s+(.+?)\s*$")
 
 
@@ -87,9 +98,26 @@ def chat_agent(store, machine, session, provider, conversation):
 
 
 def chat_role(store, data, title):
-    """{nome, papel, numero} do chat pela regra da tela Agentes, ou None."""
+    """{nome, papel, numero} do chat pela regra da tela Agentes, ou None.
+
+    O cargo gravado em `equipe` (desenhista ou desenvolvedor) vale para quem não é dono de frente; a frente é a do cargo."""
     from . import fronts
-    return agents.chat_identity({} if agents.orchestrates(title) else fronts.identities(store)[0], data, title)
+    face = agents.chat_identity({} if agents.orchestrates(title) else fronts.identities(store)[0], data, title)
+    team = (data or {}).get("equipe") or {}
+    if team.get("cargo") not in ("desenhista", "desenvolvedor") or (face and face["papel"] in ("coordenador", "orquestrador")):
+        return face
+    name = (face or {}).get("nome")
+    if not name and team.get("frente"):
+        name = next((item["nome"] for item in fronts.listing(store) if item["id"] == team["frente"]), None)
+    return dict(face or dict(cor=None, numero=data["numero"]), nome=name, papel=team["cargo"])
+
+
+def guide_line(path=None):
+    path = Path(path or GUIDE)
+    if not path.is_file():
+        return "- Guia de design não encontrado em %s: diga isso à pessoa antes de desenhar." % path
+    return ("- Antes de desenhar: a identidade do projeto em que está (cores, fonte, componentes, uma tela pronta); depois abra "
+            "o guia %s e só os arquivos das peças que vai mexer." % path)
 
 
 def _keys(face, data):
@@ -130,7 +158,8 @@ def render(face, data=None, local=None):
         return MISSING, None
     first, *rest = SHEETS[face["papel"]]
     if "%s" in first:
-        first %= face.get("nome") or "sem nome"
+        first %= " da frente " + face["nome"] if face.get("nome") else ""
+    rest = [guide_line() if line == "%s" else line for line in rest]
     extra = local_lines(local, face, data) if local else []
     return "\n".join([first, *rest, *extra, CLOSING]), face["papel"]
 

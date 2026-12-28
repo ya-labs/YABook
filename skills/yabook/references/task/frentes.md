@@ -59,6 +59,13 @@ da frente, mesmo sem desenvolvedor) ou Desenvolvedor (o segundo papel da frente
 ou quem trabalha num card dela). Sem papel, sai uma linha pedindo `assuma +X`
 ou `frente continuar +X`. A ficha não dá permissão.
 
+A mensagem que começa por `YABook assume <cargo>` (ou `$yabook assuma`) muda o
+cargo do próprio chat e já traz a ficha: `desenhista de telas`, `desenvolvedor`
+ou `coordenador do +X`, de uma frente que já existe. O coordenador muda o de
+outro chat com `agente cargo '$n' desenhista`; ele recebe a ficha na próxima
+mensagem. O número, as tarefas e a frente não mudam; o cargo fica em `equipe`
+no cadastro, cada troca em `historico_equipe`, e dono de frente é recusado.
+
 O arquivo opcional `papeis.md`, ao lado do config do YABook, acrescenta linhas
 que começam com `-` sob um título `## Coordenador`, `## +Frente`,
 `## Desenvolvedor +Frente` ou `## $n`.

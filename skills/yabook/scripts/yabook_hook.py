@@ -1967,6 +1967,36 @@ def role_sheet(event, session):
     return "\n" + text if text else ""
 
 
+def team_prompt(event, session, prompt):
+    """"YABook assume <cargo>" no começo da mensagem (#1103), ou a ficha que o coordenador mandou: o texto para o agente."""
+    started, asked = time.monotonic(), None
+    try:
+        cfg = config()
+        if by_subagent(event) or not cfg.get("tasks"):
+            return ""
+        from tasks_runtime import capture, role_sheet, team
+        asked = team.command(prompt)
+        store, tasks_cfg = capture.open_store(cfg)
+        if store is None:
+            return "" if asked is None else "YABook assume: o YABook Tasks não está configurado; nada mudou."
+        local, machine = config_path().parent / role_sheet.LOCAL_NAME, tasks_cfg.get("machine")
+        if asked is None:
+            text = team.pending(store, machine, session, host(event), event.get("session_id", ""), local, TASKS_WAIT)
+            details = dict(result="pendente")
+            if not text:
+                return ""
+        else:
+            text = team.assume(store, machine, session, host(event), event.get("session_id", ""), asked,
+                               role_sheet.chat_title(event), local, TASKS_WAIT)
+            details = dict(result="assumiu" if text.startswith("YABook: o chat") else "recusado")
+    except BlockingIOError:
+        text, details = "" if asked is None else "YABook assume: os dados do Tasks estão em uso; repita o comando.", dict(result="trava_ocupada")
+    except Exception as error:  # o cargo nunca atrapalha o pedido
+        text, details = "", dict(result="erro", error=type(error).__name__ + ": " + str(error)[:160])
+    record_stats("Cargo", len(text), ms=round((time.monotonic() - started) * 1000, 1), **details)
+    return text
+
+
 def opening_rules(cfg):
     return METHOD + "\nPolítica de aprendizado: " + cfg.get("learning", {}).get("mode", "manual") + "."
 
@@ -2416,6 +2446,8 @@ def run(event, ready=None):
         # O Tasks vem antes da busca, que é a parte lenta: o registro do pedido não depende dela.
         ready["registro"] = tasks_record(with_time(event), prompt)
         tasks_text = tasks_capture("prompt", path.stem, *ready["registro"], TASKS_WAIT)
+        if team_text := team_prompt(event, path.stem, prompt):  # depois do registro: o agente do chat já existe
+            lines.append(team_text)
 
         def so_far():
             return "\n".join(lines + [tasks_text] if tasks_text else lines)
