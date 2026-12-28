@@ -3454,7 +3454,7 @@ function teamDoing(item) {
   return teamCard(card) || texto;
 }
 
-const personWork = (person) => ({ card: person.card, texto: person.card?.titulo || (person.abertos || []).find(Boolean) || "" });
+const personWork = (person) => ({ card: person.card, texto: person.card?.titulo || (person.fila || []).find((card) => card.fazendo)?.titulo || (person.abertos || []).find(Boolean) || "" });
 
 // Só pergunta clara (termina em "?") ou pedido de permissão põe alguém em "Precisam de você", coordenador também.
 // Chat que a pessoa parou não é pergunta. O que sobra segue na lista, parado.
@@ -3465,7 +3465,7 @@ const teamMore = (waits) => waits.length - 1 + (waits[0].mais || 0);
 const TEAM_TALKS = 3;
 const TEAM_MESSAGES = 10;
 
-// Cada um num grupo só: espera a pessoa, trabalha ou está parado. A busca marca quem sai da vista, sem tirar da lista.
+// Coordenador espera a pessoa, trabalha (ele ou a equipe) ou está parado; o que espera com a equipe trabalhando sai nos dois primeiros. A busca marca quem sai da vista, sem tirar da lista.
 function teamModel(data, found, reading) {
   const waits = found.filter(clearWait), halted = found.filter((item) => !clearWait(item));
   const of = (test) => waits.filter(test).sort((a, b) => Date.parse(a.em) - Date.parse(b.em));
@@ -3474,18 +3474,19 @@ function teamModel(data, found, reading) {
   const bosses = data.orquestradores.map((person, index) => ({ key: "orq" + index, person, waits: person.fora ? [] : of((item) => item.frente === "Orquestrador"),
     face: { nome: teamBoss(person.nome), numero: person.numero, papel: "orquestrador", cor: "" } }));
   const people = data.coordenadores.map((item) => {
-    const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, its = of((wait) => wait.frente === item.frente), work = teamWork(item);
-    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno);
-    return { key: "f" + item.numero, face, item, person: item.agente, waits: its, work, group: its.length ? "precisa" : working ? "trabalhando" : "parado",
+    const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, work = teamWork(item);
+    const its = of((wait) => wait.frente === item.frente || item.desenvolvedores.some((person) => person.referencia === wait.agente));
+    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [person.area, person.titulo, (person.fila || []).map(teamCard)]));
+    return { key: "f" + item.numero, face, item, person: item.agente, waits: its, work, working: Boolean(working), workingSince: working?.desde, group: its.length ? "precisa" : working ? "trabalhando" : "parado",
       since: its.length ? its[0].em : working ? working.desde : item.agente?.ultimo,
       developers: item.desenvolvedores.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia) })),
-      shown: matches("%" + item.numero, item.frente, teamCard(item.agente?.card), item.fila.map(teamCard).join(" "), work.texto, its.map(teamAsked).join(" ")) };
+      shown: matches("%" + item.numero, item.frente, teamCard(item.agente?.card), item.fila.map(teamCard).join(" "), text, work.texto, its.map(teamAsked).join(" ")) };
   }).sort((a, b) => a.face.numero - b.face.numero);
-  // Agente sem frente com pergunta aberta precisa de você; os demais só aparecem trabalhando ou parados no meio.
+  // Só coordenador entra em "Precisam de você". Agente sem frente aparece trabalhando, parado no meio ou com pergunta aberta.
   const loose = data.outros.map((person) => {
     const its = of((wait) => wait.agente === person.referencia);
-    return { key: "s" + person.referencia, person, waits: its, work: personWork(person), group: its.length ? "precisa" : "outro",
-      since: its.length ? its[0].em : person.turno ? person.desde : person.ultimo,
+    return { key: "s" + person.referencia, person, waits: its, work: personWork(person), group: "outro",
+      since: person.turno ? person.desde : person.ultimo,
       face: { nome: teamChatName(person) || person.referencia.split("@")[0], numero: person.numero, papel: "desenvolvedor", cor: "" },
       shown: matches(person.referencia, teamCard(person.card), person.frase, person.titulo, its.map(teamAsked).join(" ")) };
   }).filter(({ person, waits, shown }) => (text ? shown : person.turno || waits.length || halted.some((wait) => wait.agente === person.referencia)));
@@ -3493,7 +3494,7 @@ function teamModel(data, found, reading) {
   const talks = (reading.conversas || []).filter((talk) => matches(talk.entre.map((face) => face.nome + " " + (face.numero || "")).join(" "), talk.assunto, talk.ultimo));
   const usual = talks.filter((talk) => !talk.entre.some((face) => face.nome.startsWith("Recados")));
   return { text, bosses, everyone: [...people, ...loose], precisa: group("precisa").sort((a, b) => Date.parse(a.since) - Date.parse(b.since)),
-    trabalhando: group("trabalhando"), parado: group("parado"), outro: group("outro"), total: talks.length,
+    trabalhando: people.filter((entry) => entry.working), parado: group("parado"), outro: group("outro"), total: talks.length,
     talks: text || app.equipeConversas ? talks : usual.slice(0, TEAM_TALKS) };
 }
 
@@ -3569,11 +3570,45 @@ function teamAsks(list, chosen, moved) {
 const teamItem = (entry, ...content) => h("button", { type: "button", hidden: !entry.shown, "data-chave": entry.key, "data-agt": "painel", "data-focus": "agt:" + entry.key }, content);
 const teamSeen = (list) => list.filter((entry) => entry.shown).length;
 
+// O cargo: o plano "$8: telas" faz do $8 desenvolvedor de telas; "$9: especialista em testes" já diz o cargo.
+const teamRole = (person) => (/^especialista\b/i.test(person.area || "") ? person.area.replace(/^./, (letter) => letter.toUpperCase()) : ["Desenvolvedor", person.area].filter(Boolean).join(" · "));
+const PLAIN_HELPERS = ["", "general-purpose", "claude", "fork", "explore", "plan", "web-fetch"];  // sem especialidade própria
+const helperRole = (type) => (PLAIN_HELPERS.includes(type.toLowerCase()) ? "Ajudante" : "Especialista · " + type.split(":").pop().replace(/-/g, " "));
+const itself = (person) => Boolean(person?.turno && person.proprio !== false);  // o chat dele trabalha, e não só os ajudantes
+
+const teamHelpers = (person) => (person?.ajudantes || []).map((helper, index) => h("div", { class: "agt-membro", "data-chave": "aj" + index },
+  h("b", {}, helperRole(helper.tipo)), h("span", { class: "agt-oque" }, helper.descricao || "Sem descrição do trabalho"), h("span", { class: "agt-selo azul" }, "trabalhando")));
+
+const teamQueue = (cards) => (cards.length ? h("ol", { class: "agt-fila" }, cards.map((card) => h("li", { "data-chave": card.id }, h("span", { class: "ref" }, card.numero ? "@" + card.numero : ""),
+  teamTask(card, card.titulo), h("span", { class: "agt-selo" + (card.fazendo ? " azul" : "") }, card.fazendo ? "fazendo" : (card.etapa || "").toLowerCase())))) : h("p", { class: "agt-nota" }, "Sem cards na fila."));
+const queueSize = (cards) => h("small", {}, cards.length ? `${cards.length} na fila` : "sem fila");
+
+function teamMember(entry, person) {
+  const name = "$" + person.numero, queue = person.fila || [];
+  return h("details", { class: "agt-membro", "data-chave": "m" + person.referencia }, h("summary", { "data-focus": `agt:m:${entry.key}:${person.referencia}` },
+    agentIcon({ nome: "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 26, itself(person) ? "gira" : ""), h("b", {}, name, " ", h("span", { class: "agt-cargo" }, teamRole(person))),
+    h("span", { class: "agt-oque" }, person.turno ? queue.find((card) => card.fazendo)?.titulo || personWork(person).texto || teamChatName(person) || "Sem descrição do trabalho" : ""), queueSize(queue),
+    person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando ", teamAgo(person.desde)) : h("span", { class: "agt-tempo" }, "parado ", teamAgo(person.ultimo))),
+    h("div", { class: "agt-dentro" }, teamHelpers(person), teamQueue(queue), person.link ? h("a", { class: "botao pequeno", href: person.link }, "Abrir o chat", h("span", { class: "sr-only" }, " de " + name)) : null));
+}
+
+// Quem trabalha para o coordenador e quem tem fila, com o cargo; cada um abre a própria fila.
+function teamCrew(entry) {
+  const { item } = entry, crew = item.desenvolvedores.filter((person) => person.turno || person.fila?.length), helpers = item.agente?.ajudantes || [], free = item.filas_livres || [];
+  const busy = crew.filter((person) => person.turno).length + helpers.length, many = crew.length + helpers.length;
+  if (!many && !free.length) return null;
+  return h("details", { class: "agt-equipe", "data-chave": "eq" + entry.key }, h("summary", { "data-focus": "agt:eq:" + entry.key }, `Equipe: ${busy} de ${many} trabalhando`),
+    h("div", { class: "agt-membros" }, crew.map((person) => teamMember(entry, person)), teamHelpers(item.agente),
+      free.map((plan, index) => h("details", { class: "agt-membro", "data-chave": "livre" + index }, h("summary", { "data-focus": `agt:livre:${entry.key}:${index}` }, h("b", {}, plan.titulo), h("span", { class: "agt-oque" }, "Fila sem dono"), queueSize(plan.fila)),
+        h("div", { class: "agt-dentro" }, teamQueue(plan.fila))))));
+}
+
 function teamWorking(list) {
   return [teamTitle("Trabalhando", "agt-t-tra", teamSeen(list), "faz"), list.length ? h("div", { class: "agt-quatro" }, list.map((entry) =>
-    teamItem(entry, agentIcon(entry.face, 42, "gira"), h("span", {},
-      h("span", { class: "agt-cab" }, h("b", {}, shortFront(entry.face.nome)), h("span", { class: "agt-tempo" }, teamAgo(entry.since))),
-      h("span", { class: "agt-faz" + (entry.work.texto ? "" : " vazio") }, entry.work.texto || "Sem descrição do trabalho"))))) : h("p", { class: "agt-ninguem" }, "Ninguém trabalhando agora.")];
+    h("div", { class: "agt-frente", "data-chave": "t" + entry.key, hidden: !entry.shown }, h("button", { type: "button", "data-chave": entry.key, "data-agt": "painel", "data-focus": "agt:t:" + entry.key },
+      agentIcon(entry.face, 42, itself(entry.item.agente) ? "gira" : ""), h("span", {},
+        h("span", { class: "agt-cab" }, h("b", {}, shortFront(entry.face.nome)), h("span", { class: "agt-tempo" }, teamAgo(entry.workingSince))),
+        h("span", { class: "agt-faz" + (entry.work.texto ? "" : " vazio") }, entry.work.texto || "Sem descrição do trabalho"))), teamCrew(entry)))) : h("p", { class: "agt-ninguem" }, "Ninguém trabalhando agora.")];
 }
 
 function teamStopped(list, others) {
@@ -3599,8 +3634,8 @@ function teamDraw(model, usage, reading, chosen) {
   const { text, precisa, trabalhando, parado, outro, talks } = model, none = (list) => !!text && !teamSeen(list), stopped = [...parado, ...outro];
   const section = (kind, title, hidden, content) => h("section", { class: kind, "aria-labelledby": title, hidden }, content);
   return [teamNote(reading), h("div", { class: "agt-estado" }, h("div", { class: "agt-orqs" }, model.bosses.map(teamBossItem)), teamUsage(usage)),
-    section("agt-precisam", "agt-t-pre", none(precisa), teamAsks(precisa, chosen)),
     section("agt-solto", "agt-t-tra", none(trabalhando), teamWorking(trabalhando)),
+    section("agt-precisam", "agt-t-pre", none(precisa), teamAsks(precisa, chosen)),
     section("agt-parados agt-bandeja", "agt-t-par", none(stopped) || !stopped.length, teamStopped(parado, outro)),
     section("agt-conversas agt-bandeja", "agt-t-con", !!text && !talks.length, teamTalks(model, reading)),
     text && !talks.length && [precisa, trabalhando, stopped].every(none) ? h("p", { class: "agt-vazio" }, "Nenhum agente ou conversa com esse texto.") : null];
@@ -3660,8 +3695,8 @@ function teamClick(event) {
   else if (action === "todas") { app.equipeConversas = !app.equipeConversas; render(); }
   else if (action === "conversa") openTalk(model.talks.find((talk) => talk.chave === key));
   else {
-    const { face, person, waits, developers, item, work, group } = [...model.bosses, ...model.everyone].find((entry) => entry.key === key);
-    openTeamPanel(face, person, waits, developers, item?.fila, group === "trabalhando" || person?.turno ? work : null);
+    const { face, person, waits, developers, item, work, working } = [...model.bosses, ...model.everyone].find((entry) => entry.key === key);
+    openTeamPanel(face, person, waits, developers, item?.fila, working || person?.turno ? work : null);
   }
 }
 
@@ -3738,7 +3773,7 @@ function openUsage(usage) {
 function teamDevelopers(face, developers) {
   const old = developers.filter(({ person, waits }) => !person.turno && !waits.length && Date.now() - Date.parse(person.ultimo) > 86400000);
   const list = (items) => teamList(items.map(({ person, waits }) => h("button", { type: "button", class: "agt-card agt-dev",
-    onclick: () => openTeamPanel({ ...face, numero: person.numero, papel: "desenvolvedor" }, person, waits, [], [], person.turno ? personWork(person) : null) },
+    onclick: () => openTeamPanel({ ...face, numero: person.numero, papel: "desenvolvedor" }, person, waits, [], person.fila || [], person.turno ? personWork(person) : null) },
     h("span", { class: "agt-num" }, "$" + person.numero), h("span", {}, person.card?.titulo || teamChatName(person) || "Sem descrição do trabalho"),
     person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando") : waits.length ? h("span", { class: "agt-selo laranja" }, "espera você") : h("span", { class: "agt-tempo" }, agentAgo(person.ultimo)))));
   return [list(developers.filter((item) => !old.includes(item))),
@@ -3773,7 +3808,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     card.numero ? h("span", { class: "ref" }, "@" + card.numero) : null);
   const talks = (app.equipe?.conversas || []).filter((talk) => talk.entre.some((side) => side.papel === face.papel && side.numero === face.numero)).slice(0, 3);
   const arrived = face.papel === "coordenador" ? (app.equipe?.entregas || []).filter((item) => item.frente?.numero === face.numero) : [];
-  teamPanel(agentIcon(face, 52, boss ? "aqui" : waits.length ? "acesa" : work ? "gira" : ""),
+  teamPanel(agentIcon(face, 52, boss ? "aqui" : waits.length ? "acesa" : work && itself(person) ? "gira" : ""),
     [boss ? "Orquestrador" : name, face.numero ? h("span", { class: "agt-num" }, (face.papel === "coordenador" ? "%" : "$") + face.numero) : null],
     boss ? "Distribui o trabalho" : waits.length ? h("span", { class: "agt-selo laranja" }, "Espera você " + agentAgo(waits[0].em))
       : work ? h("span", { class: "agt-selo azul" }, ["Trabalhando", agentAgo(person?.desde)].filter(Boolean).join(" · ")) : h("span", { class: "agt-selo" }, personState(person).replace(/^./, (letter) => letter.toUpperCase())),

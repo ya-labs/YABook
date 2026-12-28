@@ -379,7 +379,7 @@ def subagents(transcript, now):
             continue
         state = "terminou" if _subagent_finished(path) else "parado" if idle > SUBAGENT_IDLE else "trabalhando"
         at = lambda value: datetime.datetime.fromtimestamp(value, now.tzinfo).isoformat(timespec="seconds")
-        found.append(dict(id=path.stem[len("agent-"):], descricao=info.get("description") or info.get("agentType") or "",
+        found.append(dict(id=path.stem[len("agent-"):], descricao=info.get("description") or info.get("agentType") or "", tipo=info.get("agentType") or "",
                           modelo=info.get("model") or "", estado=state, desde=at(since), ts=at(last)))
     found.sort(key=lambda item: item["ts"], reverse=True)
     working = [item for item in found if item["estado"] == "trabalhando"]
@@ -445,11 +445,13 @@ def running(store, now, files, machine=None):
             working = False
         if working and (fresh or conversation in opened) or helpers:
             since = since or (opened.get(conversation) or {}).get("desde") or (helpers[0]["desde"] if helpers else None)
+            # `proprio`: o chat trabalha; sem isso, só os ajudantes dele trabalham
             found[conversation] = dict(desde=since, passo=step, subagentes=helpers, transcricao=str(path),
+                                       proprio=bool(working and (fresh or conversation in opened)),
                                        tarefa=(opened.get(conversation) or {}).get("tarefa"))
     for conversation, turn in opened.items():  # Codex e histórico fora das pastas lidas
         if conversation not in files:
-            found[conversation] = dict(desde=turn.get("desde"), passo="", subagentes=[], transcricao=turn.get("transcricao"),
+            found[conversation] = dict(desde=turn.get("desde"), passo="", subagentes=[], transcricao=turn.get("transcricao"), proprio=True,
                                        tarefa=turn.get("tarefa"), agente=turn.get("agente"))
     return found
 

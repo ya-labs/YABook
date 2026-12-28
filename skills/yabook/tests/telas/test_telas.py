@@ -487,6 +487,31 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".agt-quatro button", "Curso")
         self.web.ver("Fazendo agora", "#painel")
 
+    def test_agentes_abre_a_equipe_a_fila_e_o_card_e_continua_aberto_na_releitura(self):
+        self.web.js("""(() => {
+          const agora = new Date(Date.now() - 60000).toISOString(), card = app.estado.tarefas.find((item) => item.titulo === "Trocar a vitrine");
+          const pessoa = (numero, turno, mais) => ({ numero, turno, proprio: turno, referencia: "$" + numero, desde: agora, ultimo: agora, abertos: [], ajudantes: [], ...mais });
+          const dados = { orquestradores: [], outros: [pessoa(45, false)], lido_em: agora, coordenadores: [{ frente: "+Loja", cor: "azul", numero: 1, fila: [], filas_livres: [], agente: pessoa(1, false),
+            desenvolvedores: [pessoa(8, true, { area: "telas", fila: [{ id: card.id, numero: card.numero, titulo: card.titulo, etapa: "Pronto", fazendo: false }] })] }] };
+          const respostas = { "/api/tela-agentes": dados, "/api/tela-agentes/conversas": { conversas: [] }, "/api/tela-agentes/entregas": { entregas: null },
+            "/api/tela-agentes/esperas": { esperas: [{ chave: "a", agente: "$45", frente: null, texto: "Posso?", em: agora }] } };
+          const pedir = chatRequest; window.leituras = 0;
+          chatRequest = (rota, ...resto) => { if (!respostas[rota]) return pedir(rota, ...resto); leituras += 1; return Promise.resolve(structuredClone(respostas[rota])); };
+          app.equipe = null;
+          location.hash = "agentes";
+        })()""")
+        self.web.ver("Ninguém espera você agora.", ".agt-precisam")
+        self.assertTrue(self.web.js("document.querySelector('.agt-solto').getBoundingClientRect().top < document.querySelector('.agt-precisam').getBoundingClientRect().top"))
+        self.assertFalse(self.web.js("document.querySelector('.agt-frente > button .agt-icone').classList.contains('gira')"))
+        self.web.clicar(".agt-equipe > summary", "Equipe: 1 de 1 trabalhando")
+        self.web.clicar(".agt-membro > summary", "Desenvolvedor · telas")
+        self.web.ver("Trocar a vitrine", ".agt-fila")
+        lidas = self.web.js("leituras")
+        self.web.js("app.equipe.em = 0; teamAgain()")
+        self.web.esperar("leituras > %d && !app.equipe.andando" % (lidas + 3), "a releitura")
+        self.web.clicar(".agt-fila button", "Trocar a vitrine")
+        self.web.ver("Trocar a vitrine", "#painel")
+
     def test_aviso_de_lembrete_espera_o_painel_fechar_e_nao_se_repete(self):
         self.web.js("""(() => { window.avisados = []; postReminder = async (corpo) => { avisados.push(...(corpo.ids || [])); return {}; };
           const pedir = api; window.lista = [];
