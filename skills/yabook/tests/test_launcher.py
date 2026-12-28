@@ -1,4 +1,5 @@
 """Janela do YABook (#1115): situação das partes, sincronizar a pedido e mudanças da versão nova, sem rede."""
+import gc
 import json
 import os
 import subprocess
@@ -123,6 +124,7 @@ class WindowTest(Base):
             window = launcher.Window(self.config, check=False)
         except Exception as error:  # noqa: BLE001
             self.skipTest("sem janela aqui: %s" % error)
+        self.addCleanup(gc.collect)  # roda depois de fechar: o Tk precisa ser solto por quem o abriu
         self.addCleanup(window.close)
         window.root.withdraw()
         self.wait(window, lambda: "Lendo…" not in self.texts(window.rows))
@@ -154,6 +156,14 @@ class WindowTest(Base):
     def test_situation_that_cannot_be_read_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))
         self.assertIn("pcs_iguais.repositorios aceita", " ".join(self.texts(self.open().rows)))
+
+    def test_background_work_does_not_hold_the_window(self):
+        window, seen = self.open(), []
+        with patch.object(launcher.threading, "Thread", side_effect=lambda target, args, daemon: seen.append((target, *args)) or unittest.mock.Mock()):
+            window.read()
+            window.start()
+        for item in (value for call in seen for value in call):
+            self.assertFalse(isinstance(getattr(item, "__self__", None), launcher.Window) or getattr(item, "__closure__", None), item)
 
     def test_failure_and_round_in_progress_are_shown(self):
         window = self.open()
