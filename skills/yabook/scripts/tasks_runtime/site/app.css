@@ -2520,15 +2520,36 @@ button.agt-orq:hover, .agt-tela .agt-usos:hover { background: var(--tema-coluna)
 .agt-tela .agt-ninguem-espera { padding: 22px 20px; border-radius: 14px; background: var(--bandeja); color: var(--tema-texto-2); }
 
 /* Trabalhando, sem cartão. */
-.agt-solto { padding: 38px 20px 0; }
+.agt-solto { padding: 0 20px 34px; }
 .agt-quatro { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; margin: 14px -12px 0 -10px; }
-.agt-quatro > button { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 19px; align-content: start; width: 100%; height: 100%; padding: 14px 10px 14px 15px; border-radius: 12px; transition: background-color .15s; }
-.agt-quatro > button:hover { --fundo: var(--tema-coluna); background: var(--tema-coluna); }
+.agt-quatro { align-items: start; }
+.agt-frente { min-width: 0; }
+.agt-frente:has(> .agt-equipe[open]) { grid-column: 1 / -1; border-radius: 12px; background: var(--bandeja); }
+.agt-frente > button { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 19px; align-content: start; width: 100%; padding: 14px 10px 14px 15px; border-radius: 12px; transition: background-color .15s; }
+.agt-frente > button:hover { --fundo: var(--tema-coluna); background: var(--tema-coluna); }
 .agt-quatro .agt-cab { display: flex; align-items: baseline; gap: 9px; }
 .agt-quatro b { min-width: 0; overflow: hidden; font-size: 15px; letter-spacing: -.012em; text-overflow: ellipsis; white-space: nowrap; }
 .agt-faz { display: -webkit-box; margin-top: 2px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 5; font-size: 14px; line-height: 1.5; color: var(--tema-texto-2); overflow-wrap: anywhere; }
 .agt-faz.vazio, .agt-ninguem { color: var(--tema-texto-apoio); }
 .agt-tela .agt-ninguem { margin-top: 12px; }
+.agt-equipe { padding: 0 12px 6px; }
+.agt-equipe summary { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; cursor: pointer; list-style: none; color: var(--tema-texto-2); transition: background-color .15s; }
+.agt-equipe summary::-webkit-details-marker { display: none; }
+.agt-equipe summary:hover { background: var(--tema-hover); color: var(--texto); }
+.agt-equipe summary::before { content: ""; flex: none; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+.agt-equipe[open] > summary::before, .agt-membro[open] > summary::before { transform: rotate(45deg); }
+.agt-membros { padding: 2px 0 6px 14px; }
+div.agt-membro { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 23px; }
+.agt-membro b { flex: none; max-width: 45%; font-size: 14px; }
+.agt-membro .agt-cargo { font-weight: 400; color: var(--tema-texto-2); }
+.agt-membro .agt-oque { flex: 1; min-width: 0; overflow: hidden; color: var(--tema-texto-2); text-overflow: ellipsis; white-space: nowrap; }
+.agt-membro :is(small, .agt-selo, .agt-tempo) { flex: none; color: var(--tema-texto-apoio); }
+.agt-dentro { padding: 2px 8px 10px 59px; }
+.agt-dentro .agt-membro { padding-left: 0; }
+.agt-fila { margin: 0; padding: 0; list-style: none; }
+.agt-fila li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 5px 0; }
+.agt-fila .ref { color: var(--tema-texto-apoio); }
+.agt-dentro .botao { margin-top: 8px; }
 
 /* Parados e conversas: uma bandeja só, sem cartões. */
 .agt-bandeja { margin-top: 12px; padding: 0 10px 10px; border-radius: 14px; background: var(--bandeja); }
@@ -2562,7 +2583,7 @@ button.agt-orq:hover, .agt-tela .agt-usos:hover { background: var(--tema-coluna)
 .agt-tela .agt-vazio { padding: 40px 20px; color: var(--tema-texto-2); }
 @media (max-width: 1520px) {
   .agt-estado { padding: 2px 0 20px; }
-  .agt-solto { padding-top: 32px; }
+  .agt-solto { padding-bottom: 28px; }
   .agt-parados { margin-top: 26px; }
 }
 /* Menu lateral aberto em 1440: as duas contas cabem na linha com barras menores. */
