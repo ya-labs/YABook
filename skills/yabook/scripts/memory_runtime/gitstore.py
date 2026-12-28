@@ -20,6 +20,8 @@ NO_GIT = "Salvo neste PC, sem histórico de versões. Para passar a ter, com o G
 UNSENT = ("Salvo neste PC. O primeiro envio para %s só sai com `publish`, porque o aprendizado está no modo manual.")
 LOST = ("A memória deixou de ser enviada: esta base ia para %s e hoje não tem remoto. A gravação ficou salva neste PC. Para voltar a "
         "enviar, `git remote add origin <endereço>` em %s e `publish`. Se foi de propósito, `publish --so-neste-pc`.")
+UNSURE = ("não consegui conferir agora se %s continua privado; a memória ficou salva neste PC. Confira a internet e o login do `gh` e "
+          "rode `publish`")
 UNCHECKED = "Não consegui conferir se %s é privado: confirme no site dele antes de guardar algo sensível."
 REMOTE = "remoto.json"  # destino já conferido, na pasta local: não vai no commit
 CREATED = {"memory.json", ".gitignore"}  # o que o bootstrap cria
@@ -218,7 +220,8 @@ def destination(vault, branch, save=True):
     """Confere o destino antes de cada envio ou junção. `ok` com o commit que ele tem nessa branch, se é vazio ou desta base;
     senão, `refused` ou `pending_push` com o motivo.
 
-    Só lê o remoto; os objetos conferidos ficam numa referência temporária e nada muda na base."""
+    Só lê o remoto; os objetos conferidos ficam numa referência temporária e nada muda na base.
+    save=False: só recebe; destino já conhecido não passa de novo pela conferência de privado."""
     url = remote_url(vault)
     # O endereço que o Git usa de verdade no envio, depois de pushurl e das regras de troca da máquina.
     targets = git(vault.root, "remote", "get-url", "--push", "--all", "origin").stdout.split("\n")[:-1]
@@ -228,11 +231,14 @@ def destination(vault, branch, save=True):
     target = _no_password(targets[0])
     record = _record(vault)
     known = record.get("url") == url and record.get("destino") == target
-    if not known:
+    private = []
+    if save or not known:  # um repositório privado pode virar público depois do primeiro envio
         private = [_private(address) for address in dict.fromkeys((target, url))]
         if False in private:
             return dict(status="refused", motivo="O repositório %s é público, e a memória não pode ir para lá. Nada foi enviado. Torne-o "
                         "privado no GitHub e rode `publish`." % (target if private[0] is False else url))
+        if known and record.get("privado") and None in private:
+            return dict(status="pending_push", motivo=UNSURE % url)
     listed = git(vault.root, "ls-remote", targets[0], check=False)
     if listed.returncode:
         return dict(status="pending_push", motivo=_reason(listed))
@@ -257,6 +263,8 @@ def destination(vault, branch, save=True):
                 git(vault.root, "update-ref", "-d", ref, check=False)
     if save and not known:
         _record(vault, url=url, destino=target, privado=None if None in private else True, avisado=False, enviado=False, so_neste_pc=False)
+    elif save and None not in private and not record.get("privado"):
+        _record(vault, privado=True)
     return dict(status="ok", commit=current)
 
 
