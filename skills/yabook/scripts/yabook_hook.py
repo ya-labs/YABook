@@ -1280,8 +1280,8 @@ def waiting_event(event):
 
 
 DECISION_NOTICE = ("YABook: \"Você decide\" sem decisão gravada. Grave uma por pergunta e confirme em uma linha, sem repetir a resposta: "
-                   "python \"%s\" decisao gravar --pergunta \"…?\" --sobre \"…\" --recomendacao \"…\" --se-sim \"…\""
-                   % Path(__file__).resolve().with_name("yabook_tasks.py").as_posix())
+                   "%s \"%s\" decisao gravar --pergunta \"…?\" --sobre \"…\" --recomendacao \"…\" --se-sim \"…\""
+                   % (aviso_entrega.PYTHON, Path(__file__).resolve().with_name("yabook_tasks.py").as_posix()))
 
 
 def decision_notice(event, state, message):
