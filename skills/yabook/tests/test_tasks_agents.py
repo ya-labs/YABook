@@ -101,6 +101,75 @@ class AgentsTest(unittest.TestCase):
             self.assertNotEqual(code, 0)
         self.assertEqual([item["numero"] for item in agents.listing(self.store)["agentes"]], [1, 2])
 
+    def number_after(self, conversation):
+        return agents.ensure(self.store, "claude", "casa", conversation, self.fix, WHEN)["numero"]
+
+    def test_earlier_id_that_is_another_chats_current_one_is_ignored(self):
+        agents.create(self.store, "claude", "casa", "alheia", self.epic, WHEN)
+        self.app_record("outro", sessionId="local_outro", cliSessionId="alheia")
+        self.app_record("chat", sessionId="local_chat", cliSessionId="nova", priorCliSessionIds=["alheia"])
+        self.assertEqual(self.number_after("nova"), 2)
+
+    def test_imported_transcript_and_copy_of_the_same_chat_do_not_hide_the_earlier_id(self):
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        self.app_record("indice", sessionId="local_antiga", cliSessionId="antiga", adoptedFromOtherSurface=True)
+        self.app_record("copia", sessionId="local_chat", cliSessionId="antiga")
+        self.app_record("chat", sessionId="local_chat", cliSessionId="nova", priorCliSessionIds=["antiga"])
+        self.assertEqual(self.number_after("nova"), 1)
+
+    def test_number_chosen_with_vincular_stays_after_the_next_continuation(self):
+        agents.create(self.store, "claude", "casa", "primeira", self.epic, WHEN)
+        agents.reserve(self.store, "casa")
+        agents.ensure(self.store, "claude", "casa", "segunda", self.fix, WHEN)
+        agents.bind(self.store, "$2", "claude", "casa", "segunda", WHEN)
+        for order, left in ((["primeira", "segunda"], None), (["segunda", "primeira"], dict(primeira=1000, segunda=2000))):
+            self.app_record("chat", cliSessionId="terceira", priorCliSessionIds=order, priorCliSessionLeftAt=left)
+            self.assertEqual(agents._earlier_conversations("terceira")[0], "segunda")
+        self.assertEqual(self.number_after("terceira"), 2)
+
+    def test_unexpected_record_is_treated_as_missing(self):
+        for name, data in (("lista", ["nova"]), ("numero", dict(cliSessionId="nova", priorCliSessionIds=5)),
+                           ("objetos", dict(cliSessionId="nova", priorCliSessionIds=[{}, 3], priorCliSessionLeftAt=[1])),
+                           ("outro", dict(cliSessionId=["nova"], sessionId=7))):
+            folder = self.base / "app" / "claude-code-sessions" / "conta" / "projeto"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / ("local_%s.json" % name)).write_text(json.dumps(data), encoding="utf-8")
+        with patch.object(agents, "app_folders", return_value=[self.base / "app"]):
+            self.assertEqual(self.number_after("nova"), 1)
+
+    def test_reminder_to_the_number_that_left_still_arrives_after_merging(self):
+        from tasks_runtime import reminders
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        agents.create(self.store, "claude", "casa", "nova", self.fix, WHEN)
+        for target in ("agente:$2", "agente:$2@casa"):
+            reminders.create(self.root, "casa", "recado para " + target, target, store=self.store)
+        agents.merge(self.store, "$2", "$1")
+        found = reminders.deliver(self.store, "casa", agent="claude", conversation="nova", agent_id=1)
+        self.assertEqual(len(found), 2)
+        self.assertEqual(len(agents.sheet(self.store, "$1")["lembretes"]), 2)
+
+    def test_merging_while_one_still_works_needs_saying_so(self):
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        agents.create(self.store, "claude", "casa", "nova", self.fix)  # usado agora
+        preview = self.cli("agente", "unir", "$2", "$1", "--previa")[1]
+        self.assertEqual(preview["trabalhando"], [2])
+        self.assertIn("--mesmo-trabalhando", preview["aviso"])
+        code, result = self.cli("agente", "unir", "$2", "$1")
+        self.assertIn("--mesmo-trabalhando", result["error"])
+        self.assertEqual(self.cli("agente", "unir", "$2", "$1", "--mesmo-trabalhando")[0], 0)
+        self.assertEqual(self.cli("agente", "unir", "$2", "$1")[0], 0)  # repetir não muda nada
+
+    def test_merging_into_a_concluded_agent_and_taking_a_merged_number_are_refused(self):
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        agents.create(self.store, "claude", "casa", "nova", self.fix, WHEN)
+        agents.update(self.store, "$1", conclude=True)
+        with self.assertRaisesRegex(ValueError, "concluído"):
+            agents.merge(self.store, "$2", "$1")
+        agents.merge(self.store, "$1", "$2")
+        with self.assertRaisesRegex(ValueError, r"use \$2"):
+            agents.bind(self.store, "$1", "claude", "casa", "outra")
+        self.assertEqual(agents.get(self.store, 1)["estado"], "mesclado")
+
     def test_metrics_count_agent_deliveries_and_sheet_openings_without_text(self):
         from tasks_runtime import metrics, panel, reminders
         today = datetime.date.today().isoformat()

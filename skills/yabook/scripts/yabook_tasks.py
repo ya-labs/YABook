@@ -198,6 +198,7 @@ def build_parser():
     agent.add_argument("numero", nargs="?", help="$n do agente; sem ele, o agente desta conversa")
     agent.add_argument("destino", nargs="?", help="unir: $n que fica com os chats do primeiro")
     agent.add_argument("--previa", action="store_true", help="unir: mostra o que muda sem gravar")
+    agent.add_argument("--mesmo-trabalhando", action="store_true", help="unir: segue mesmo com um deles em uso")
     agent.add_argument("--tarefa", help="Tarefa (@n) da nova frente")
     agent.add_argument("--todos", action="store_true", help="Inclui concluídos e mesclados")
     front = sub.add_parser("frente", help="Frentes de trabalho e o plano de cada uma, com os cards em ordem")
@@ -601,7 +602,7 @@ def merge_agents(args, store, tasks):
         if front:
             raise ValueError("$%d é da frente %s; quem tem frente fica com o número: inverta a ordem"
                              % (agents.get(store, args.numero)["numero"], front["nome"]))
-        result = agents.merge(store, args.numero, args.destino, args.previa)
+        result = agents.merge(store, args.numero, args.destino, args.previa, args.mesmo_trabalhando)
     if not args.previa:
         tasks._event("agente_unir", alvo=result["para"])
     return result

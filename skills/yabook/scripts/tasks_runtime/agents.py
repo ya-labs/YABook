@@ -96,7 +96,7 @@ def sheet(store, key, now=None):
     result = resume(store, ref)
     chats = sorted(data.get("chats", []), key=lambda chat: chat.get("ultimo") or chat.get("desde") or "", reverse=True)
     recent = [chat for chat in chats if _recent(chat.get("ultimo") or chat.get("desde"), now, 7200)]
-    targets = ("$%d" % data["numero"], ref)  # sem a máquina nos lembretes anteriores à #820
+    targets = {"$%d" % data["numero"], ref} | former_refs(store, data["numero"])  # sem a máquina nos lembretes anteriores à #820
     pending = [item for item in reminders.pending(store.root)
                if item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in targets and reminders.is_due(item)]
     return dict(result, chave=data.get("_arquivo"), referencia=ref, chats=chats,
@@ -138,7 +138,8 @@ def board_list(store, include_done=False):
             frente=dict(id=front["id"], numero=front.get("numero"), titulo=front.get("titulo"),
                         pessoal=tree.personal(front, index),
                         cadeia=[item["id"] for item in tree.chain(front, index)]) if front else None,
-            lembretes_aguardando=waiting.get("$%d" % data["numero"], 0) + waiting.get(reference(data), 0)))
+            lembretes_aguardando=sum(waiting.get(ref, 0) for ref in
+                                     {"$%d" % data["numero"], reference(data)} | former_refs(store, data["numero"]))))
     return sorted(result, key=lambda item: item["ultima_atividade"] or "", reverse=True)
 
 
@@ -187,35 +188,59 @@ def app_folders():
     return [Path.home() / "Library/Application Support/Claude", Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Claude"]
 
 
+def _app_records(texts, needle):
+    """Registros do aplicativo que citam `needle`; o que não tiver o formato esperado fica de fora, como ausente."""
+    for text in texts:
+        if needle in text:
+            try:
+                data = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(data, dict):
+                yield data
+
+
 def _earlier_conversations(conversation):
-    """Ids que o mesmo chat do aplicativo já usou. O fork é outro chat e não conta."""
-    found = set()
+    """Ids que o mesmo chat do aplicativo já usou, do que ele deixou por último para o mais antigo.
+
+    O fork é outro chat e não conta. O aplicativo também lista como anterior a conversa que hoje é de outro chat: essa
+    é ignorada. O índice que ele faz de um transcript antigo não é outro chat."""
+    texts = []
     for folder in app_folders():
         for path in folder.glob("claude-code-sessions/*/*/local_*.json"):
             try:
-                text = path.read_text(encoding="utf-8")
-                data = json.loads(text) if conversation in text else {}
+                texts.append(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if data.get("cliSessionId") == conversation and not data.get("forkedFromSessionId"):
-                found.update(data.get("priorCliSessionIds") or ())
-    return found - {conversation}
+    left, own = {}, []
+    for data in _app_records(texts, conversation):
+        prior = data.get("priorCliSessionIds")
+        if data.get("cliSessionId") != conversation or data.get("forkedFromSessionId") or not isinstance(prior, list):
+            continue
+        own.append(data.get("sessionId"))
+        moments = data.get("priorCliSessionLeftAt")
+        for position, old in enumerate(prior):
+            if isinstance(old, str) and old and old != conversation:
+                moment = moments.get(old) if isinstance(moments, dict) else None
+                key = (moment if isinstance(moment, (int, float)) else 0, position)
+                left[old] = max(key, left.get(old, key))
+    for old in list(left):
+        if any(data.get("cliSessionId") == old and data.get("sessionId") not in own
+               and not (data.get("adoptedFromOtherSurface") and data.get("sessionId") == "local_" + old)
+               for data in _app_records(texts, old)):
+            del left[old]
+    return sorted(left, key=left.get, reverse=True)
 
 
 def continued(store, provider, machine, conversation, when=None):
     """Agente do mesmo chat quando o aplicativo troca o id da conversa (ao compactar, por exemplo), já ligado ao id novo.
 
-    Sem isso o chat vira outro `$n`. Com mais de um agente nos ids antigos, vale o número mais antigo."""
+    Sem isso o chat vira outro `$n`. Vale o dono do id deixado por último, que respeita um `vincular` feito depois."""
     if provider != "claude" or not conversation:
         return None
-    earlier = _earlier_conversations(conversation)
-    if not earlier:
+    data = next(filter(None, (find_chat(store, provider, old) for old in _earlier_conversations(conversation))), None)
+    if data is None:
         return None
-    owners = [item for item in all_agents(store) if item.get("estado") != "mesclado"
-              and any(chat.get("provedor") == provider and chat.get("conversa") in earlier for chat in item.get("chats", []))]
-    if not owners:
-        return None
-    data = min(owners, key=lambda item: item["numero"])
     stamp = _now(when)
     data.setdefault("chats", []).append(dict(provedor=provider, maquina=machine or "", conversa=conversation,
                                               desde=stamp, ultimo=stamp))
@@ -223,7 +248,32 @@ def continued(store, provider, machine, conversation, when=None):
     return save(store, data)
 
 
-def merge(store, source, target, preview=False):
+def current_number(store, number):
+    """O número que vale hoje: o próprio ou, se ele foi unido, o de quem ficou."""
+    loaded = all_agents(store)
+    seen = set()
+    while number not in seen and not any(i["numero"] == number and i.get("estado") != "mesclado" for i in loaded):
+        seen.add(number)
+        number = next((i["mesclado_em"] for i in loaded if i["numero"] == number and i.get("mesclado_em")), number)
+    return number
+
+
+def former_refs(store, number):
+    """Como os recados chamavam os números unidos em `number`: `$n@máquina` e, sem outro dono do número, `$n`."""
+    loaded = all_agents(store)
+    live = {item["numero"] for item in loaded if item.get("estado") != "mesclado"}
+    wanted, found = {number}, set()
+    for _ in loaded:
+        for item in loaded:
+            if item.get("estado") == "mesclado" and item.get("mesclado_em") in wanted:
+                wanted.add(item["numero"])
+                found.add(reference(item))
+                if item["numero"] not in live:
+                    found.add("$%d" % item["numero"])
+    return found
+
+
+def merge(store, source, target, preview=False, working=False):
     """Une o registro duplicado `source` em `target`. Nada é apagado: o duplicado fica como mesclado, com o que tinha.
 
     Repetir não muda nada; uma falha no meio é terminada pela repetição, porque o destino é gravado primeiro."""
@@ -235,13 +285,22 @@ def merge(store, source, target, preview=False):
             raise ValueError("$%d já foi mesclado em $%s" % (kept["numero"], kept.get("mesclado_em")))
         if gone.get("estado") == "mesclado" and gone.get("mesclado_em") != kept["numero"]:
             raise ValueError("$%d já foi mesclado em $%s" % (gone["numero"], gone.get("mesclado_em")))
+        if kept.get("estado") == "concluido":
+            raise ValueError("$%d está concluído; una em um agente ativo" % kept["numero"])
         known = {(chat.get("provedor"), chat.get("conversa")) for chat in kept.get("chats", [])}
         chats = [chat for chat in gone.get("chats", []) if (chat.get("provedor"), chat.get("conversa")) not in known]
         tasks = [item for item in gone.get("tarefas", []) if item not in kept.get("tarefas", [])]
         finds = [item for item in gone.get("achados", []) if item not in kept.get("achados", [])]
         result = dict(de=gone["numero"], para=kept["numero"], chats=len(chats), tarefas=tasks)
+        busy = [] if gone.get("estado") == "mesclado" else [
+            item["numero"] for item in (gone, kept)
+            if any(_recent(chat.get("ultimo"), None, 7200) for chat in item.get("chats", []))]
+        notice = "%s usado nas últimas 2 horas; para unir assim mesmo, use --mesmo-trabalhando" % (
+            " e ".join("$%d" % number for number in busy))
         if preview:
-            return dict(result, previa=True)
+            return dict(result, previa=True, **(dict(trabalhando=busy, aviso=notice) if busy else {}))
+        if busy and not working:
+            raise ValueError(notice)
         if chats or tasks or finds:
             kept["chats"] = kept.get("chats", []) + chats
             kept["tarefas"] = (kept.get("tarefas", []) + tasks)[-RECENT_TASKS:]
@@ -295,6 +354,9 @@ def ensure(store, provider, machine, conversation, task, when=None):
 def bind(store, number, provider, machine, conversation, when=None):
     """Liga esta conversa ao agente `$n`; o agente criado sozinho para ela é mesclado."""
     target = get(store, number)
+    if target.get("estado") == "mesclado":
+        current = current_number(store, target["numero"])
+        raise ValueError("$%d foi unido a outro agente; use $%d" % (target["numero"], current))
     stamp = _now(when)
     previous = find_chat(store, provider, conversation)
     if previous and previous["_arquivo"] != target["_arquivo"]:

@@ -286,14 +286,14 @@ def for_task(root, chain_ids, now=None):
     return found
 
 
-def for_agent(root, agent, conversation="", now=None, agent_id=None, agent_ref=None):
+def for_agent(root, agent, conversation="", now=None, agent_id=None, agent_ref=None, former=()):
     """Pendentes do agente deste chat (`$n@máquina`; `$n` nos antigos), do provedor (legado) e os exclusivos
     desta conversa exata."""
     now = now or _now()
     agent = (agent or "").lower()
     if not agent or agent == "desconhecido":
         return []  # sem vínculo confirmado, fica pendente sem redirecionar
-    names = {agent} | ({"$%d" % agent_id} if agent_id else set()) | ({agent_ref} if agent_ref else set())
+    names = {agent} | ({"$%d" % agent_id} if agent_id else set()) | ({agent_ref} if agent_ref else set()) | set(former)
     exact = "%s:%s" % (agent, conversation) if conversation else None
     return [item for item in pending(root) if is_due(item, now) and (
         (item["destino"]["tipo"] == "agente" and item["destino"]["valor"] in names)
@@ -394,10 +394,14 @@ def deliver(store, machine, *, task=None, agent="", conversation="", already=(),
     """Lembretes de tarefa/épico, agente e conversa ainda não avisados neste evento; grava a exibição."""
     if not any(item["destino"]["tipo"] != "maquina" for item in pending(store.root)):
         return []  # caminho de cada prompt: sem ler o quadro quando não há lembrete de contexto
-    from .agents import find_chat, reference
+    from .agents import current_number, find_chat, former_refs, reference
     owner = find_chat(store, agent, conversation)
+    former = ()
+    if agent_id:  # o chat pode guardar o número de antes da união, e o recado, apontar para ele
+        agent_id = current_number(store, agent_id)
+        former = former_refs(store, agent_id) | {"$%d" % agent_id}
     found = for_task(store.root, chain_ids(store, task), now) + for_agent(
-        store.root, agent, conversation, now, agent_id=agent_id, agent_ref=reference(owner) if owner else None)
+        store.root, agent, conversation, now, agent_id=agent_id, agent_ref=reference(owner) if owner else None, former=former)
     fresh, seen = [], set(already)
     for item in found:
         if item["id"] not in seen:
