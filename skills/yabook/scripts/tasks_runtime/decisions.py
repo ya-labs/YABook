@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import re
-import sys
 from pathlib import Path
 
 from . import authors, conversations, rounds, tree, unpublished, work_queue, working
@@ -209,14 +208,10 @@ def _entry(path):
     return ""
 
 
-def _app_folders():
-    if sys.platform == "win32":
-        local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
-        return [*(local / "Claude-Data").glob("*"), Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") / "Claude"]
-    return [Path.home() / "Library/Application Support/Claude", Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Claude"]
-
-
 _records = {}  # {caminho: último registro lido}
+
+
+_app_folders = conversations.agents.app_folders
 
 
 def app_chats():
