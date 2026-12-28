@@ -212,21 +212,29 @@ def _earlier_conversations(conversation):
                 texts.append(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-    left, own = {}, []
+    left, own, departed = {}, [], {}
     for data in _app_records(texts, conversation):
         prior = data.get("priorCliSessionIds")
         if data.get("cliSessionId") != conversation or data.get("forkedFromSessionId") or not isinstance(prior, list):
             continue
         own.append(data.get("sessionId"))
         moments = data.get("priorCliSessionLeftAt")
-        for position, old in enumerate(prior):
-            if isinstance(old, str) and old and old != conversation:
-                moment = moments.get(old) if isinstance(moments, dict) else None
-                key = (moment if isinstance(moment, (int, float)) else 0, position)
-                left[old] = max(key, left.get(old, key))
+        moments = moments if isinstance(moments, dict) else {}
+        ids = [(position, old) for position, old in enumerate(prior) if isinstance(old, str) and old and old != conversation]
+        # Só ordena pela hora de saída se todos tiverem uma; faltando em parte, vale a ordem da lista.
+        timed = all(isinstance(moments.get(old), (int, float)) for _, old in ids)
+        for position, old in ids:
+            if isinstance(moments.get(old), (int, float)):
+                departed[old] = max(moments[old], departed.get(old, moments[old]))
+            key = (moments[old] if timed else 0, position)
+            left[old] = max(key, left.get(old, key))
+    def index_only(data, old):  # o índice do transcript antigo: parado desde antes de o chat sair daquele id
+        active = data.get("lastActivityAt")
+        return bool(data.get("adoptedFromOtherSurface") and data.get("sessionId") == "local_" + old
+                    and isinstance(active, (int, float)) and active < departed.get(old, active))
+
     for old in list(left):
-        if any(data.get("cliSessionId") == old and data.get("sessionId") not in own
-               and not (data.get("adoptedFromOtherSurface") and data.get("sessionId") == "local_" + old)
+        if any(data.get("cliSessionId") == old and data.get("sessionId") not in own and not index_only(data, old)
                for data in _app_records(texts, old)):
             del left[old]
     return sorted(left, key=left.get, reverse=True)
@@ -254,7 +262,7 @@ def current_number(store, number):
     seen = set()
     while number not in seen and not any(i["numero"] == number and i.get("estado") != "mesclado" for i in loaded):
         seen.add(number)
-        number = next((i["mesclado_em"] for i in loaded if i["numero"] == number and i.get("mesclado_em")), number)
+        number = next((i["mesclado_em"] for i in loaded if i["numero"] == number and i.get("unido")), number)
     return number
 
 
@@ -265,7 +273,7 @@ def former_refs(store, number):
     wanted, found = {number}, set()
     for _ in loaded:
         for item in loaded:
-            if item.get("estado") == "mesclado" and item.get("mesclado_em") in wanted:
+            if item.get("unido") and item.get("mesclado_em") in wanted:
                 wanted.add(item["numero"])
                 found.add(reference(item))
                 if item["numero"] not in live:
@@ -308,8 +316,8 @@ def merge(store, source, target, preview=False, working=False):
                 kept["achados"] = kept.get("achados", []) + finds
             kept["atualizado"] = _now()
             save(store, kept)
-        if gone.get("estado") != "mesclado":
-            gone.update(estado="mesclado", mesclado_em=kept["numero"], atualizado=_now())
+        if not gone.get("unido"):  # a marca separa a união pedida do registro que o `vincular` esvaziou
+            gone.update(estado="mesclado", mesclado_em=kept["numero"], unido=True, atualizado=_now())
             save(store, gone)
         return result
 
@@ -354,7 +362,7 @@ def ensure(store, provider, machine, conversation, task, when=None):
 def bind(store, number, provider, machine, conversation, when=None):
     """Liga esta conversa ao agente `$n`; o agente criado sozinho para ela é mesclado."""
     target = get(store, number)
-    if target.get("estado") == "mesclado":
+    if target.get("unido"):
         current = current_number(store, target["numero"])
         raise ValueError("$%d foi unido a outro agente; use $%d" % (target["numero"], current))
     stamp = _now(when)

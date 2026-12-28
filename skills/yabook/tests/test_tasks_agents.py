@@ -112,9 +112,11 @@ class AgentsTest(unittest.TestCase):
 
     def test_imported_transcript_and_copy_of_the_same_chat_do_not_hide_the_earlier_id(self):
         agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
-        self.app_record("indice", sessionId="local_antiga", cliSessionId="antiga", adoptedFromOtherSurface=True)
+        self.app_record("indice", sessionId="local_antiga", cliSessionId="antiga", adoptedFromOtherSurface=True,
+                        lastActivityAt=1000)
         self.app_record("copia", sessionId="local_chat", cliSessionId="antiga")
-        self.app_record("chat", sessionId="local_chat", cliSessionId="nova", priorCliSessionIds=["antiga"])
+        self.app_record("chat", sessionId="local_chat", cliSessionId="nova", priorCliSessionIds=["antiga"],
+                        priorCliSessionLeftAt=dict(antiga=2000))
         self.assertEqual(self.number_after("nova"), 1)
 
     def test_number_chosen_with_vincular_stays_after_the_next_continuation(self):
@@ -169,6 +171,29 @@ class AgentsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"use \$2"):
             agents.bind(self.store, "$1", "claude", "casa", "outra")
         self.assertEqual(agents.get(self.store, 1)["estado"], "mesclado")
+
+    def test_imported_chat_that_the_person_used_again_keeps_its_own_number(self):
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        self.app_record("indice", sessionId="local_antiga", cliSessionId="antiga", adoptedFromOtherSurface=True,
+                        lastActivityAt=3000)
+        self.app_record("chat", sessionId="local_chat", cliSessionId="nova", priorCliSessionIds=["antiga"],
+                        priorCliSessionLeftAt=dict(antiga=2000))
+        self.assertEqual(self.number_after("nova"), 2)
+
+    def test_list_order_rules_when_some_leaving_time_is_missing_or_invalid(self):
+        for moments in (dict(primeira=1000), dict(primeira=1000, segunda="ontem")):
+            self.app_record("chat", cliSessionId="terceira", priorCliSessionIds=["primeira", "segunda"],
+                            priorCliSessionLeftAt=moments)
+            self.assertEqual(agents._earlier_conversations("terceira"), ["segunda", "primeira"])
+
+    def test_owner_emptied_by_vincular_can_be_taken_again(self):
+        agents.create(self.store, "claude", "casa", "antiga", self.epic, WHEN)
+        agents.reserve(self.store, "casa")
+        agents.bind(self.store, "$2", "claude", "casa", "antiga", WHEN)
+        self.assertEqual(agents.get(self.store, 1)["estado"], "mesclado")
+        agents.bind(self.store, "$1", "claude", "casa", "nova", WHEN)
+        self.assertEqual((agents.get(self.store, 1)["estado"], agents.find_chat(self.store, "claude", "nova")["numero"]),
+                         ("ativo", 1))
 
     def test_metrics_count_agent_deliveries_and_sheet_openings_without_text(self):
         from tasks_runtime import metrics, panel, reminders
