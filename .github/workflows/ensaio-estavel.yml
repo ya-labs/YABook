@@ -1,0 +1,47 @@
+name: Ensaio da versão parada
+
+on:
+  push:
+    branches: ["1104-ensaio-da-versao-parada"]
+
+permissions:
+  contents: read
+
+jobs:
+  ensaio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm install -g @anthropic-ai/claude-code && claude --version && python3 --version
+      - run: bash .github/scripts/ensaio_estavel.sh "$RUNNER_TEMP/ensaio" "$(command -v claude)" python3
+
+  janela:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Medir memória de um processo parado, com rede e com janela Tk
+        run: |
+          /usr/bin/python3 -c "import tkinter" && echo "Tk já vem" || echo "Tk não vem no Python do sistema"
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-tk xvfb >/dev/null
+          cat > j.py <<'P'
+          import sys, tkinter as tk
+          from tkinter import ttk
+          r = tk.Tk(); r.geometry("720x520")
+          nb = ttk.Notebook(r); nb.pack(fill="both", expand=True)
+          for aba in ("Partes", "Atualizar", "Configurar"):
+              f = ttk.Frame(nb); nb.add(f, text=aba)
+              for p in range(7):
+                  l = ttk.Frame(f); l.pack(fill="x", padx=12, pady=6)
+                  ttk.Label(l, text="Parte %d" % p, width=20).pack(side="left")
+                  ttk.Checkbutton(l, text="Ligada").pack(side="right"); ttk.Button(l, text="Desinstalar").pack(side="right")
+          for i in range(3): r.after(300 * (i + 1), lambda i=i: nb.select(i))
+          if sys.argv[1] == "fechada": r.after(1500, r.withdraw)
+          r.after(40000, r.destroy); r.mainloop()
+          P
+          Xvfb :9 -screen 0 1280x800x24 & export DISPLAY=:9; sleep 2
+          medir() { "$@" & p=$!; sleep 5; echo "$NOME: $(grep -E '^(Rss|Pss):' /proc/$p/smaps_rollup | awk '{printf "%s %.1f MB  ", $1, $2/1024}')"; kill $p; }
+          NOME="parado" medir /usr/bin/python3 -c "import time; time.sleep(30)"
+          NOME="com rede" medir /usr/bin/python3 -c "import time, json, urllib.request; time.sleep(30)"
+          NOME="janela aberta" medir /usr/bin/python3 j.py aberta
+          NOME="janela fechada" medir /usr/bin/python3 j.py fechada
