@@ -450,6 +450,43 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".doc-abrir", "Cores")
         self.web.ver("Tons de verão.", ".doc-texto")
 
+    def test_agentes_troca_a_pergunta_e_rele_sem_mover_a_tela_nem_reiniciar_a_luz(self):
+        self.web.js("""(() => {
+          const agora = new Date(Date.now() - 60000).toISOString(), nomes = ["Loja", "Casa", "Curso", "Plantas"];
+          const pessoa = (numero, turno) => ({ numero, turno, referencia: "$" + numero, desde: agora, ultimo: agora, abertos: turno ? ["Medir a parede"] : [], mensagem: { texto: "Oi", em: agora } });
+          const dados = { orquestradores: [{ nome: "Orquestrador de casa", ...pessoa(1, false) }], outros: [], lido_em: agora,
+            coordenadores: nomes.map((nome, n) => ({ frente: "+" + nome, cor: ["azul", "verde", "rosa", "preto"][n], numero: 10 + n, fila: [], agente: pessoa(10 + n, n > 1), desenvolvedores: [] })) };
+          const espera = (nome, pergunta) => ({ chave: nome, frente: "+" + nome, agente: "", pergunta, texto: pergunta, recomendacao: "", em: agora, link: "" });
+          const respostas = { "/api/tela-agentes": dados, "/api/tela-agentes/conversas": { conversas: [] }, "/api/tela-agentes/entregas": { entregas: null },
+            "/api/tela-agentes/esperas": { esperas: [espera("Loja", "Troco a vitrine?"), espera("Casa", "Pinto a parede inteira de azul, ou só a do fundo? ".repeat(9))] } };
+          window.leituras = 0;
+          const pedir = chatRequest, ler = api;
+          chatRequest = (rota, ...resto) => { if (!respostas[rota]) return pedir(rota, ...resto); leituras += 1; return Promise.resolve(structuredClone(respostas[rota])); };
+          api = (rota, ...resto) => rota !== "/api/uso" ? ler(rota, ...resto) : Promise.resolve({ contas: [{ nome: "Conta", estado: "sem_dados" }] });
+          app.equipe = null;
+          location.hash = "agentes";
+        })()""")
+        self.web.ver("Troco a vitrine?", ".agt-ficha")
+        self.web.esperar("document.querySelector('.agt-icone.gira').getAnimations({ subtree: true }).every((luz) => luz.startTime !== null) && !app.equipe.andando"
+                         " && document.getAnimations().every((item) => item.playState !== 'running' || item.effect.getTiming().iterations === Infinity)", "a luz girando e a tela parada")
+        estado = """(() => { const luzes = [...document.querySelectorAll('.agt-quatro .agt-icone')].flatMap((icone) => icone.getAnimations({ subtree: true }));
+          return [luzes.length, new Set(luzes.map((luz) => luz.startTime)).size, luzes[0].startTime, document.querySelector('.agt-solto').getBoundingClientRect().top]; })()"""
+        self.web.js("window.icone = document.querySelector('.agt-quatro .agt-icone'); 0")
+        antes = self.web.js(estado)
+        self.assertEqual(antes[:2], [4, 1])
+        self.web.clicar(".agt-quem", "Casa")
+        self.web.ver("Pinto a parede inteira", ".agt-ficha")
+        self.assertEqual(self.web.js(estado), antes)
+        self.web.tecla("ArrowUp")
+        self.web.ver("Troco a vitrine?", ".agt-ficha")
+        lidas = self.web.js("leituras")
+        self.web.js("app.equipe.em = 0; teamAgain()")
+        self.web.esperar("leituras > %d && !app.equipe.andando" % (lidas + 3), "a releitura")
+        self.assertEqual(self.web.js(estado), antes)
+        self.assertEqual(self.web.js("[icone.isConnected, document.activeElement.innerText.includes('Loja')]"), [True, True])
+        self.web.clicar(".agt-quatro button", "Curso")
+        self.web.ver("Fazendo agora", "#painel")
+
     # Todas
     def test_todas_as_telas_abrem_sem_erro_no_computador_e_no_celular(self):
         for largura in (1440, 390):
