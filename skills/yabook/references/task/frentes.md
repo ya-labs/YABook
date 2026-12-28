@@ -23,8 +23,9 @@ Renomear mantém agente, cor, assunto, cards, planos, pausas e histórico; só o
 planos passa a usar o nome novo (`Novo-2`). O nome antigo continua achando a frente nos
 comandos, nas rotinas e em `docs/frentes.json`. O arquivo `frentes/<frente>.json` não muda
 de nome: ele é a chave fixa, e a troca grava só `nome` e `nomes_antigos`. Nome de outra
-frente, atual ou antigo, é recusado. PC com versão anterior lê a base, mas só acha a frente
-pelo nome do arquivo ou pelo atual, e ao alterar a frente apaga os nomes antigos do meio.
+frente, atual ou antigo, é recusado. **Atualize todos os PCs antes de renomear**: numa versão anterior a frente renomeada não
+abre, e o chat dela fica sem os avisos do Tasks. Com o nome antigo, `definir` diz qual frente
+alterou e recusa plano.
 
 Formato do arquivo: `{"frente": "+Tasks", "agente": "$58", "assunto": "tasks",
 "documentos": ["tasks/README.md"], "cards": [{"card": 679}]}`.

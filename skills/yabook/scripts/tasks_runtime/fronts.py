@@ -274,6 +274,9 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
             id=_plain(name), nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, documentos=[],
             nomes_antigos=[], fechado_em=None, cor=_free_color(items), cards=[])
         identifier = item["id"]
+        old = bool(item["nomes_antigos"]) and _plain(name) != _plain(item["nome"])
+        if old and plan:  # o plano trocaria os cards de uma frente que quem pediu não vê pelo nome
+            raise ValueError("%s é um nome antigo da frente %s; para aplicar um plano, use o nome atual" % (name, item["nome"]))
         if color:
             if color not in COLORS:
                 raise ValueError("Cor inválida: %s. Use %s" % (color, ", ".join(COLORS)))
@@ -304,6 +307,8 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
         if not (_folder(store) / (identifier + ".json")).exists():  # sobra de uma frente apagada pela versão antiga
             _retire(store, identifier)
         _write(store, item)
+    if old:  # só na saída: quem usou o nome antigo vê qual frente mudou
+        return dict(item, avisos=["%s é um nome antigo: a frente alterada é %s" % (name, item["nome"])])
     return item
 
 
@@ -376,6 +381,9 @@ def pause(store, name, paused):
     return item
 
 
+UPDATE_FIRST = "Atualize todos os PCs antes de renomear: numa versão anterior a frente renomeada não abre"
+
+
 def rename(store, name, new, preview=False):
     """Troca o nome da frente e guarda o anterior, que continua achando. Repetir o comando não muda nada."""
     new = " ".join(str(new or "").split())
@@ -399,7 +407,8 @@ def rename(store, name, new, preview=False):
         result = dict(de=before, nome=new, nomes_antigos=list({_plain(old): old for old in older}.values()),
                       planos=["%s -> %s" % (_label(item, number), _label(dict(item, nome=new), number)) for number in numbers],
                       mantem=dict(agente=item["agente"], desenvolvedor=item["desenvolvedor"], cor=item["cor"], assunto=item["assunto"],
-                                  cards=len(item["cards"]), pausada=item["pausada"]))
+                                  cards=len(item["cards"]), pausada=item["pausada"]),
+                      avisos=[UPDATE_FIRST])
         if preview:
             return dict(result, previa=True)
         if new != before:

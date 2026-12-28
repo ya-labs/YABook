@@ -456,11 +456,22 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
         fronts.rename(self.store, "+Tasks", "+Quadro")
         self.assertEqual([item["nome"] for item in fronts.listing(self.store)], ["+Quadro"])
 
+    def test_define_by_an_old_name_says_which_front_changed_and_refuses_a_plan(self):
+        fronts.rename(self.store, "+Tasks", "+Quadro")
+        changed = fronts.define(self.store, "+Tasks", documents=["x.md"])
+        self.assertEqual(changed["avisos"], ["+Tasks é um nome antigo: a frente alterada é +Quadro"])
+        cards = fronts.find(self.store, "+Quadro")["cards"]
+        with self.assertRaisesRegex(ValueError, "use o nome atual"):
+            fronts.define(self.store, "+Tasks", plan=self.plan())
+        self.assertEqual(fronts.find(self.store, "+Quadro")["cards"], cards)
+        self.assertNotIn("avisos", fronts.define(self.store, "+Quadro", plan=self.plan()))
+
     def test_rename_preview_shows_the_change_without_writing(self):
         path = self.root / "frentes" / "tasks.json"
         saved = path.read_text(encoding="utf-8")
         result = self.run_cli("frente", "renomear", "+Tasks", "+Quadro", "--previa")
         self.assertIn("+Quadro", json.dumps(result, ensure_ascii=False))
+        self.assertIn("Atualize todos os PCs", json.dumps(result, ensure_ascii=False))
         self.assertEqual(path.read_text(encoding="utf-8"), saved)
         self.run_cli("frente", "renomear", "+Tasks", "+Quadro")
         self.assertEqual(fronts.find(self.store, "+Tasks")["nome"], "+Quadro")
