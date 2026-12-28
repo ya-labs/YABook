@@ -435,6 +435,8 @@ def build_parser():
     analyze = sub.add_parser("analyze", help="Registra a análise de ações do quadro")
     analyze.add_argument("--id", action="append", required=True)
     analyze.add_argument("--resultado", required=True)
+    batch = sub.add_parser("lote", help="Várias ações de card numa chamada só; grava só se todas passarem na conferência")
+    batch.add_argument("--input", default="-", help="JSON com a lista de ações; - lê a entrada padrão")
     capture = sub.add_parser("capture", help="Cria ou atualiza em lote as tarefas levantadas de uma conversa",
                              formatter_class=argparse.RawDescriptionHelpFormatter,
                              epilog=description_help() + "\n\n" + SESSION_RULE)
@@ -873,6 +875,11 @@ def run(args):
                                          memory_root=cfg.get("memory_root"), lock=store.lock))
         return {}
     tasks = Tasks(store, cfg)
+    if args.command == "lote":
+        from tasks_runtime import lote
+        text = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8-sig")
+        return lote.apply(json.loads(text.lstrip("\ufeff")), store=store, config_path=args.config,
+                          execute=lambda argv: run(parse(argv)))
     from tasks_runtime import agents
     if args.command == "retomar" and agents.is_ref(args.id):
         args.command, args.acao, args.numero, args.tarefa, args.texto, args.todos = "agente", "retomar", args.id, None, None, False
@@ -1349,9 +1356,13 @@ def main(argv=None):
     links_write = links_write or (args.command == "frente" and args.acao not in {"list", "mostrar", "sem-plano", "escrever", "fila", "caixa", "planos"})
     links_write = links_write or (args.command == "agente" and args.acao in {"vincular", "frente", "concluir", "retomar"}
                                  or args.command == "agente" and args.acao == "unir" and not args.previa)
+    links_write = links_write or (args.command == "lote" and result["gravadas"] > 0)  # uma sincronização por lote
     if args.command in writes or rules_write or links_write or (args.command in previews and args.apply):
         from tasks_runtime.sync_worker import schedule
         schedule(machine_config(args.config), args.config)
+    if args.command == "lote":  # uma linha por ação
+        print("\n".join(result["linhas"]))
+        return 0 if result["ok"] else 1
     short = args.command == "show" and args.campos is not None
     print(json.dumps(result, ensure_ascii=False, indent=None if short else 2))
     return 0
