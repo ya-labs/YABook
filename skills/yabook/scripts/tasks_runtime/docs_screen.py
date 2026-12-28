@@ -310,8 +310,8 @@ def listing(store, root, restricted):
         grupos=groups,
         pendentes=[dict(item, texto=_short(item["texto"], MAX_ITEM), caminho=name) for name, data in sorted(pages.items()) for item in data["pendentes"]
                    if not restricted.match(item["secao"], item["texto"])],
-        frentes={item["id"]: fronts.face(item) for item in fronts.listing(store)
-                 if not restricted.match(item["id"], item["nome"])} if fronts else {},
+        frentes={name: fronts.face(item) for item in fronts.listing(store)
+                 if not restricted.match(item["id"], item["nome"]) for name in fronts.names(item)} if fronts else {},
     )
 
 

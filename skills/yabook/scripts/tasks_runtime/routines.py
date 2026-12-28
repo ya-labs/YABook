@@ -207,6 +207,23 @@ def _plain(text):
     return " ".join(text.split()).rstrip(" .,;:!?…")
 
 
+def _front(store, name):
+    """(chave, nome de hoje) da frente citada, pelo nome atual ou antigo; sem cadastro, o próprio nome."""
+    name = str(name).lstrip("+")
+    try:
+        from . import fronts
+    except ImportError:  # plugins separados: sem a parte de Agentes
+        fronts = None
+    if name and fronts:
+        try:
+            found = fronts.find(store, name)
+            return found["id"], found["nome"].lstrip("+")
+        except KeyError:
+            pass
+    plain = slug(name, limit=60) if name else ""
+    return plain, plain.capitalize()
+
+
 def _item(store, key, run_id, raw):
     """Item conferido, com o destino fixo do tipo dele."""
     kind = raw.get("tipo") if isinstance(raw, dict) else None
@@ -217,7 +234,7 @@ def _item(store, key, run_id, raw):
     if any(value is not None and not isinstance(value, bool if field == "risco" else str) for field, value in raw.items()):
         raise Refused("Campo com tipo errado em " + kind)
     front = _text(store, raw.get("frente"), "a frente", kind != "falha").lstrip("+")
-    front = slug(front, limit=60) if front else ""
+    front = _front(store, front)[0]
     item = dict(tipo=kind, frente=front, prova=_text(store, raw.get("prova"), "a prova", kind != "falha"))
     if kind == "decisao":
         for field, limit in DECISION.items():
@@ -333,7 +350,7 @@ def _covering(current, streak, grave):
 
 def items(store, target=None):
     """O que ainda espera: sem resposta primeiro, e depois o que ficou para depois. `target` é a frente ou "pessoa"."""
-    target = slug(str(target).lstrip("+"), limit=60) if target else None
+    target = _front(store, target)[0] if target else None
     found = [item for item in _items(_state(store)) if item["resposta"] in ("", "depois") and not item["substituido"]
              and target in (None, item["destino"])]
     return sorted(found, key=lambda item: (item["resposta"], not item["grave"]))
@@ -343,7 +360,7 @@ def lines(store, target):
     """[(grave, quantidade, linha)] para o início da conversa da frente: o aviso de risco, inteiro, e os outros itens."""
     result = []
     waiting = [item for item in items(store, target) if not item["resposta"]]
-    for grave, title in ((True, "Aviso das rotinas"), (False, "Rotinas para +" + str(target).lstrip("+").capitalize())):
+    for grave, title in ((True, "Aviso das rotinas"), (False, "Rotinas para +" + _front(store, target)[1])):
         found = [item for item in waiting if item["grave"] == grave]
         if not found:
             continue

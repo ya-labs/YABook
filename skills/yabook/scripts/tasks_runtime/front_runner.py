@@ -105,7 +105,7 @@ def settings(cfg, front):
     if type(result["entregar"]) is not bool:
         raise ValueError("tasks.desenvolvedor.entregar é true ou false")
     places = {fronts._plain(name): value for name, value in (result["frentes"] or {}).items()}
-    place = places.get(front["id"])
+    place = next((places[name] for name in fronts.names(front) if name in places), None)
     if not isinstance(place, dict) or not place.get("repositorio"):
         raise ValueError("A frente %s não está em tasks.desenvolvedor.frentes, com o repositorio" % front["nome"])
     result.update(repositorio=Path(place["repositorio"]).expanduser(), base=place.get("base") or "dev", ligadas=list(places))
@@ -528,7 +528,7 @@ class Runner:
     def pause_all(self):
         """O limite é da conta: todas as frentes ligadas nesta máquina param."""
         for item in fronts.listing(self.store):
-            if item["id"] in self.cfg["ligadas"] and item["desenvolvedor"] and not item["pausada"]:
+            if set(fronts.names(item)) & set(self.cfg["ligadas"]) and item["desenvolvedor"] and not item["pausada"]:
                 fronts.pause(self.store, item["nome"], True)
 
     def suspend(self, current):

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks as cli
-from tasks_runtime import agents, capture, fronts, subjects
+from tasks_runtime import agents, capture, fronts, routines, subjects
 from tasks_runtime.commands import Tasks
 from tasks_runtime.server import Board
 from tasks_runtime.store import TaskStore, scaffold
@@ -409,6 +409,85 @@ process.stdout.write(JSON.stringify(vm.runInContext(`
         self.assertIn("BEspera vocêCConcluídosA", found["painel"].replace("PróximosB", "B"))
         for gone in (" de 3", "entrou depois", "espera você", "%58+Tasks1"):
             self.assertNotIn(gone, found["painel"])
+
+    def test_rename_keeps_everything_and_the_old_name_still_finds_the_front(self):
+        fronts.define(self.store, "+Tasks", developer="novo", machine="casa")
+        fronts.create_plan(self.store, "+Tasks", "Telas")
+        fronts.link(self.store, "+Tasks", 2, self.numbers[3])
+        fronts.pause(self.store, "+Tasks", True)
+        before = fronts.find(self.store, "+Tasks")
+        files = sorted(path.relative_to(self.root).as_posix() for path in (self.root / "frentes").rglob("*.json"))
+        result = fronts.rename(self.store, "+Tasks", "Quadro")
+        self.assertEqual((result["de"], result["nome"], result["planos"]), ("+Tasks", "+Quadro", ["Tasks-2 -> Quadro-2"]))
+        after = fronts.find(self.store, "+Quadro")
+        self.assertEqual(after, dict(before, nome="+Quadro", nomes_antigos=["+Tasks"]))
+        self.assertEqual(fronts.find(self.store, "tasks"), after)
+        self.assertEqual([plan["plano"] for plan in fronts.plans(self.store, "+Tasks")], ["Quadro-1", "Quadro-2"])
+        self.assertEqual(sorted(path.relative_to(self.root).as_posix() for path in (self.root / "frentes").rglob("*.json")), files)
+        # o PC com a versão anterior acha nome e cards no mesmo arquivo, sem uma frente a mais
+        saved = json.loads((self.root / "frentes" / "tasks.json").read_text(encoding="utf-8"))
+        self.assertEqual((saved["nome"], len(saved["cards"])), ("+Quadro", 3))
+        fronts.define(self.store, "+Tasks", documents=["x.md"])  # o nome antigo altera a mesma frente
+        self.assertEqual([item["nome"] for item in fronts.listing(self.store)], ["+Quadro"])
+
+    def test_rename_refuses_a_taken_an_empty_and_another_fronts_old_name(self):
+        fronts.define(self.store, "+Guia")
+        fronts.define(self.store, "+Docs")
+        fronts.rename(self.store, "+Docs", "+Manual")
+        for new, reason in (("+Guia", "já é o nome"), ("docs", "nome antigo"), ("  +  ", "nome novo"), ("Segredo", "confidencial"),
+                            ("x" * 41, "entre 1 e")):
+            with self.assertRaisesRegex(ValueError, reason):
+                fronts.rename(self.store, "+Tasks", new)
+        self.assertEqual(fronts.find(self.store, "+Tasks")["nomes_antigos"], [])
+
+    def test_rename_back_to_the_original_name_and_repeating_it_change_nothing_more(self):
+        fronts.rename(self.store, "+Tasks", "+Quadro")
+        path = self.root / "frentes" / "tasks.json"
+        saved = path.read_text(encoding="utf-8")
+        self.assertEqual(fronts.rename(self.store, "+Tasks", "+Quadro")["nomes_antigos"], ["+Tasks"])
+        self.assertEqual(path.read_text(encoding="utf-8"), saved)
+        self.assertEqual(fronts.rename(self.store, "+Quadro", "+Tasks")["nomes_antigos"], ["+Quadro"])
+        self.assertEqual(fronts.find(self.store, "+Quadro")["nome"], "+Tasks")
+
+    def test_rename_that_fails_leaves_one_front_and_can_be_run_again(self):
+        with patch.object(fronts, "atomic_write", side_effect=OSError("disco")), self.assertRaises(OSError):
+            fronts.rename(self.store, "+Tasks", "+Quadro")
+        self.assertEqual([item["nome"] for item in fronts.listing(self.store)], ["+Tasks"])
+        fronts.rename(self.store, "+Tasks", "+Quadro")
+        self.assertEqual([item["nome"] for item in fronts.listing(self.store)], ["+Quadro"])
+
+    def test_define_by_an_old_name_says_which_front_changed_and_refuses_a_plan(self):
+        fronts.rename(self.store, "+Tasks", "+Quadro")
+        changed = fronts.define(self.store, "+Tasks", documents=["x.md"])
+        self.assertEqual(changed["avisos"], ["+Tasks é um nome antigo: a frente alterada é +Quadro"])
+        cards = fronts.find(self.store, "+Quadro")["cards"]
+        with self.assertRaisesRegex(ValueError, "use o nome atual"):
+            fronts.define(self.store, "+Tasks", plan=self.plan())
+        self.assertEqual(fronts.find(self.store, "+Quadro")["cards"], cards)
+        self.assertNotIn("avisos", fronts.define(self.store, "+Quadro", plan=self.plan()))
+
+    def test_rename_preview_shows_the_change_without_writing(self):
+        path = self.root / "frentes" / "tasks.json"
+        saved = path.read_text(encoding="utf-8")
+        result = self.run_cli("frente", "renomear", "+Tasks", "+Quadro", "--previa")
+        self.assertIn("+Quadro", json.dumps(result, ensure_ascii=False))
+        self.assertIn("Atualize todos os PCs", json.dumps(result, ensure_ascii=False))
+        self.assertEqual(path.read_text(encoding="utf-8"), saved)
+        self.run_cli("frente", "renomear", "+Tasks", "+Quadro")
+        self.assertEqual(fronts.find(self.store, "+Tasks")["nome"], "+Quadro")
+
+    def test_renamed_front_keeps_purpose_routines_and_restore(self):
+        fronts.rename(self.store, "+Tasks", "+Quadro")
+        docs = Path(self.tmp.name) / "docs"
+        (docs / "docs").mkdir(parents=True)
+        (docs / "docs" / "frentes.json").write_text('{"frentes": [{"frente": "+Tasks", "serve": "Cuida."}]}', encoding="utf-8")
+        self.assertEqual(fronts.cover(self.store, docs)[0]["para_que"], "Cuida.")
+        self.assertEqual(routines._front(self.store, "+Quadro"), ("tasks", "Quadro"))
+        self.assertEqual(routines._front(self.store, "tasks"), ("tasks", "Quadro"))
+        self.assertIn("tasks", fronts.names(fronts.find(self.store, "+Quadro")))
+        fronts.delete(self.store, "+Quadro")
+        self.assertEqual(fronts.restore(self.store, "+Quadro")["nome"], "+Quadro")
+        self.assertEqual(fronts.find(self.store, "+Tasks")["id"], "tasks")
 
 
 class PurposeTest(unittest.TestCase):

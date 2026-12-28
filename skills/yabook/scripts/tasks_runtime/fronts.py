@@ -1,5 +1,8 @@
 """Frentes e seus planos (#964): `frentes/<frente>.json` guarda o agente dono e os cards em ordem.
 
+O nome do arquivo é a chave fixa da frente: renomear muda `nome` e guarda o anterior em `nomes_antigos`, numa
+gravação só, sem mover plano, fila nem cópia.
+
 A etapa não é copiada: o quadro e a continuação leem cada card. Início, PR e integração já chegam ao card pelo
 fluxo da issue; aqui só fica o que o card não sabe: código que ainda não saiu do computador, gravado ao fim de
 cada resposta em `frentes/paradas/<máquina>.json`. Um arquivo por máquina não disputa o mesmo registro no Git.
@@ -58,6 +61,7 @@ def listing(store):
         items.append(dict(id=path.stem, nome=data["nome"], agente=data.get("agente"), desenvolvedor=data.get("desenvolvedor"),
                           pausada=data.get("pausada") is True, assunto=data.get("assunto"),
                           documentos=[str(item) for item in data.get("documentos") or []],
+                          nomes_antigos=[str(item) for item in data.get("nomes_antigos") or []],
                           fechado_em=data.get("fechado_em"), cor=data.get("cor") if data.get("cor") in COLORS else None, cards=cards))
     for item in items:  # frente de antes da cor: recebe uma livre, gravada na próxima alteração
         item["cor"] = item["cor"] or _free_color(items)
@@ -132,6 +136,24 @@ def _plain(name):
     return slug(str(name).lstrip("+"), limit=60)
 
 
+def names(item):
+    """Tudo por que a frente atende: o nome de hoje, a chave do arquivo e os nomes antigos, sem `+` e sem acento."""
+    return list(dict.fromkeys([_plain(item["nome"]), item["id"], *map(_plain, item["nomes_antigos"])]))
+
+
+def _match(items, name):
+    """A frente de um nome: o nome de hoje vale antes da chave e dos antigos."""
+    plain = _plain(name)
+    return next((item for item in items if _plain(item["nome"]) == plain), None) \
+        or next((item for item in items if plain in names(item)), None)
+
+
+def key(store, name):
+    """Chave fixa (o nome do arquivo) da frente desse nome; sem frente, a do próprio nome."""
+    found = _match(listing(store), name)
+    return found["id"] if found else _plain(name)
+
+
 def find(store, name):
     """Frente pelo nome (com ou sem `+`) ou pelo número de um agente dela (`$n`, `%n` ou `>n`)."""
     items, name = listing(store), str(name or "").strip()
@@ -139,7 +161,7 @@ def find(store, name):
         owner = agents.reference(agents.get(store, name))
         found = [item for item in items if owner in _crew(item)]
     else:
-        found = [item for item in items if item["id"] == _plain(name)]
+        found = list(filter(None, [_match(items, name)]))
     if not found:
         raise KeyError("Frente inexistente: %s. Cadastradas: %s" % (name, ", ".join(item["nome"] for item in items) or "nenhuma"))
     return found[0]
@@ -248,10 +270,13 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
         raise ValueError("Nome ou documento da frente com termo confidencial; reescreva")
     with store.lock():
         items = listing(store)
-        identifier = _plain(name)
-        item = next((entry for entry in items if entry["id"] == identifier), None) or dict(
-            id=identifier, nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, documentos=[],
-            fechado_em=None, cor=_free_color(items), cards=[])
+        item = _match(items, name) or dict(
+            id=_plain(name), nome=name, agente=None, desenvolvedor=None, pausada=False, assunto=None, documentos=[],
+            nomes_antigos=[], fechado_em=None, cor=_free_color(items), cards=[])
+        identifier = item["id"]
+        old = bool(item["nomes_antigos"]) and _plain(name) != _plain(item["nome"])
+        if old and plan:  # o plano trocaria os cards de uma frente que quem pediu não vê pelo nome
+            raise ValueError("%s é um nome antigo da frente %s; para aplicar um plano, use o nome atual" % (name, item["nome"]))
         if color:
             if color not in COLORS:
                 raise ValueError("Cor inválida: %s. Use %s" % (color, ", ".join(COLORS)))
@@ -282,6 +307,8 @@ def define(store, name, *, agent=None, subject=None, documents=None, plan=None, 
         if not (_folder(store) / (identifier + ".json")).exists():  # sobra de uma frente apagada pela versão antiga
             _retire(store, identifier)
         _write(store, item)
+    if old:  # só na saída: quem usou o nome antigo vê qual frente mudou
+        return dict(item, avisos=["%s é um nome antigo: a frente alterada é %s" % (name, item["nome"])])
     return item
 
 
@@ -354,6 +381,41 @@ def pause(store, name, paused):
     return item
 
 
+UPDATE_FIRST = "Atualize todos os PCs antes de renomear: numa versão anterior a frente renomeada não abre"
+
+
+def rename(store, name, new, preview=False):
+    """Troca o nome da frente e guarda o anterior, que continua achando. Repetir o comando não muda nada."""
+    new = " ".join(str(new or "").split())
+    if not new.strip("+ "):
+        raise ValueError("Informe o nome novo da frente")
+    with store.lock():
+        item = find(store, name)
+        if item["nome"].startswith("+") and not new.startswith("+"):
+            new = "+" + new
+        if len(new) > MAX_NAME:
+            raise ValueError("O nome da frente precisa ter entre 1 e %d caracteres" % MAX_NAME)
+        if find_terms(new, store.terms):
+            raise ValueError("Nome da frente com termo confidencial; reescreva")
+        plain = _plain(new)
+        if other := next((entry for entry in listing(store) if entry["id"] != item["id"] and plain in names(entry)), None):
+            raise ValueError("%s já é o nome da frente %s" % (new, other["nome"]) if plain == _plain(other["nome"])
+                             else "%s é um nome antigo da frente %s, que continua atendendo por ele" % (new, other["nome"]))
+        before = item["nome"]
+        older = [old for old in item["nomes_antigos"] + [before] if _plain(old) != plain]
+        numbers = sorted(plan["numero"] for plan in _plan_groups(store).get(item["id"], ()) if plan.get("situacao") != "descartado")
+        result = dict(de=before, nome=new, nomes_antigos=list({_plain(old): old for old in older}.values()),
+                      planos=["%s -> %s" % (_label(item, number), _label(dict(item, nome=new), number)) for number in numbers],
+                      mantem=dict(agente=item["agente"], desenvolvedor=item["desenvolvedor"], cor=item["cor"], assunto=item["assunto"],
+                                  cards=len(item["cards"]), pausada=item["pausada"]),
+                      avisos=[UPDATE_FIRST])
+        if preview:
+            return dict(result, previa=True)
+        if new != before:
+            _write(store, dict(item, nome=new, nomes_antigos=result["nomes_antigos"]))
+    return result
+
+
 DELETED = "excluidas"
 
 
@@ -382,6 +444,11 @@ def _keep(store, identifier):
         dict(frente=_read(_folder(store) / (identifier + ".json")), planos=plans), ensure_ascii=False, indent=2) + "\n")
 
 
+def _copied_names(copy):
+    front = (copy or {}).get("frente") or {}
+    return [_plain(name) for name in [front.get("nome"), *(front.get("nomes_antigos") or [])] if name]
+
+
 def _has_content(frente, plans):
     return bool(frente.get("cards")) or any(
         plan.get("situacao") != "descartado" and (plan.get("cards") or plan.get("titulo") or plan.get("descricao"))
@@ -391,7 +458,10 @@ def _has_content(frente, plans):
 def restore(store, name, copy=None, replace=False):
     """Traz de volta a frente excluída, com os planos; o card que já entrou em outra frente fica onde está."""
     with store.lock():
-        identifier = _plain(name)
+        identifier = key(store, name)
+        if not (_folder(store) / DELETED / identifier).is_dir():  # excluída depois de renomeada: a cópia sabe os nomes dela
+            identifier = next((path.parent.name for path in sorted((_folder(store) / DELETED).glob("*/*.json"), reverse=True)
+                               if identifier in _copied_names(_read(path))), identifier)
         folder = _folder(store) / DELETED / identifier
         copies = {path.stem: _read(path) for path in sorted(folder.glob("*.json"), reverse=True)} if folder.is_dir() else {}
         copies = {stamp: data for stamp, data in copies.items() if data and data.get("frente")}
@@ -642,7 +712,7 @@ def cover(store, docs=None):
     """Todas as frentes, mesmo sem plano, com o que o Mapa mostra no alto do cartão (#922)."""
     found, said = [], purposes(docs)
     for item in listing(store):
-        text = said.get(item["id"])
+        text = next((said[name] for name in names(item) if name in said), None)
         if text and find_terms(text, store.terms):
             text = None
         found.append(dict(face(item), id=item["id"], pausada=bool(item["pausada"]), **({"para_que": text} if text else {})))

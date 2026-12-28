@@ -16,7 +16,16 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | Pôr ou mover um card | `frente incluir +Tasks @n --posicao <número\|agora\|seguida\|fim>` |
 | Tirar um card | `frente retirar +Tasks @n`; ele volta ao Backlog |
 | Cards do assunto fora do plano | `frente sem-plano +Tasks` |
+| Renomear | `frente renomear +Antigo +Novo`; com `--previa`, mostra o que muda sem gravar |
 | Listar ou excluir | `frente list`; `frente excluir +Tasks`, que mantém os cards |
+
+Renomear mantém agente, cor, assunto, cards, planos, pausas e histórico; só o rótulo dos
+planos passa a usar o nome novo (`Novo-2`). O nome antigo continua achando a frente nos
+comandos, nas rotinas e em `docs/frentes.json`. O arquivo `frentes/<frente>.json` não muda
+de nome: ele é a chave fixa, e a troca grava só `nome` e `nomes_antigos`. Nome de outra
+frente, atual ou antigo, é recusado. **Atualize todos os PCs antes de renomear**: numa versão anterior a frente renomeada não
+abre, e o chat dela fica sem os avisos do Tasks. Com o nome antigo, `definir` diz qual frente
+alterou e recusa plano.
 
 Formato do arquivo: `{"frente": "+Tasks", "agente": "$58", "assunto": "tasks",
 "documentos": ["tasks/README.md"], "cards": [{"card": 679}]}`.
