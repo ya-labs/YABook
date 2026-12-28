@@ -15,8 +15,6 @@ from stdio_utf8 import utf8_stdio  # noqa: E402
 from tasks_runtime import init as task_init, working  # noqa: E402
 from tasks_runtime.store import TaskStore  # noqa: E402
 
-CONFIG = os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))
-
 
 def measure(config, started, output, **details):
     """Uso, tempo e falha no log do hook; a pergunta e a decisão estão em `references/task/metricas.md`."""
@@ -30,7 +28,7 @@ def measure(config, started, output, **details):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Retrato completo em JSON, em vez do texto")
-    parser.add_argument("--config", default=CONFIG)
+    parser.add_argument("--config", default=task_init.default_config())
     args = parser.parse_args(argv)
     utf8_stdio()
     started = time.monotonic()

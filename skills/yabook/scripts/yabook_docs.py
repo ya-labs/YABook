@@ -596,7 +596,9 @@ def check_cards(root, correct=False):
         if not Path(default_root()).samefile(git(root, "rev-parse", "--show-toplevel").strip()):
             return None
         import yabook_tasks
-        store, cfg = yabook_tasks.open_store(yabook_tasks.CONFIG)
+        from tasks_runtime import init as task_init
+        config = task_init.default_config()
+        store, cfg = yabook_tasks.open_store(config)
     except (OSError, ValueError, ImportError):
         return None
     from tasks_runtime import doc_links
@@ -604,7 +606,7 @@ def check_cards(root, correct=False):
     from tasks_runtime.sync_worker import schedule
     result = doc_links.check(Tasks(store, cfg), root, correct)
     if result["gravado"]:
-        schedule(yabook_tasks.machine_config(yabook_tasks.CONFIG), yabook_tasks.CONFIG)
+        schedule(yabook_tasks.machine_config(config), config)
     return result
 
 
