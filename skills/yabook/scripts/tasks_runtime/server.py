@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import agents, events, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
+from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
 from .commands import Tasks, today
 try:
     from . import fronts
@@ -784,6 +784,8 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
     # O quadro aberto por um chat herdaria o id dele, e o que a pessoa faz na tela sairia como do agente.
     for variable, _ in agents.OWN_CONVERSATION:
         os.environ.pop(variable, None)
+    libc = freed_memory.library()
+    freed_memory.limit(libc)
     server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT,
                          writer=writer, schedule_sync=schedule_sync)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
@@ -793,6 +795,7 @@ def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
     server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"))
     threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     threading.Thread(target=server.RequestHandlerClass.board.warm, daemon=True).start()
+    threading.Thread(target=freed_memory.run, args=(libc, server), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
