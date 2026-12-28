@@ -288,7 +288,9 @@ class ModeloSombraTest(unittest.TestCase):
                  # a primeira raiz da descrição vale, não a primeira da lista (revisão do #1073)
                  "Implementar validação do campo": "edicao", "Corrigir bug crítico no hook": "edicao",
                  "Atualizar a planilha de custos": "edicao", "Revisar o plano": "revisao",
-                 "Atualizar versão do pacote": "mecanico"}
+                 "Atualizar versão do pacote": "mecanico", "Fixing the parser": "edicao", "Fixed tests": "edicao",
+                 "Alterar o hook": "edicao", "Mudança no cadastro": "edicao",
+                 "Listar alternativas": "leitura", "Mudo de ideia": "desconhecido"}
         for descricao, tipo in casos.items():
             self.assertEqual(sombra.tipo_tarefa({"subagent_type": "general-purpose", "description": descricao})[0], tipo,
                              descricao)

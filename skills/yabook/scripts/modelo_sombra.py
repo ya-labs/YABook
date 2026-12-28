@@ -111,8 +111,8 @@ PALAVRAS = (
     ("revisao", ("revis", "review", "audit", "confer", "critic", "valid")),
     ("decisao", ("decid", "decisao", "plano", "planej", "plann", "plan ", "estrateg", "arquitet", "escolher",
                  "design")),
-    ("edicao", ("implement", "corrig", "fix ", "fixes", "edit", "criar", "adicion", "escrev", "refator", "ajust",
-                "add ", "write", "build", "construir", "migr", "atualiz", "updat", "alter", "mud")),
+    ("edicao", ("implement", "corrig", "fix ", "fixes", "fixing", "fixed", "edit", "criar", "adicion", "escrev", "refator", "ajust",
+                "add ", "write", "build", "construir", "migr", "atualiz", "updat", "alterar", "altera ", "mudar", "mudanc")),
     ("mecanico", ("renome", "rename", "format", "commit", "push", "rodar", "run ", "executar", "mover", "copiar",
                   "atualizar versao", "bump", "publicar")),
     ("leitura", ("busc", "procur", "ler ", "leia", "read", "mapear", "pesquis", "investig", "explor", "resum",
@@ -308,10 +308,11 @@ def gravar(tool_name, tool_input, sessao="", path=None, tool_use_id=None, transc
 def _anexar(path, item):
     """Uma linha inteira por vez, com a trava entre processos em volta da rotação e da escrita: no Windows, dois
     hooks ao mesmo tempo perdiam e misturavam linhas."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    if (pasta := str(Path(__file__).resolve().parent)) not in sys.path:
+        sys.path.insert(0, pasta)
     from memory_runtime.file_lock import file_lock
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_name(path.name + ".lock"), "a+b") as trava, file_lock(trava):
+    with open(path.with_name(path.name + ".lock"), "a+b") as trava, file_lock(trava, timeout=1):
         if path.exists() and path.stat().st_size > LIMITE:
             path.replace(path.with_suffix(".jsonl.1"))
         with path.open("a", encoding="utf-8") as stream:
