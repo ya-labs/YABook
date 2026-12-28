@@ -34,6 +34,8 @@ POLL_SECONDS = 2.0
 PING_SECONDS = 15.0
 WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
+SHARED_AGE = 5  # o que envelhece sozinho (há quanto tempo) e não muda a marca
+STATE_AGE = 10  # o que o estado mostra de fora dos dados (Docs, base confidencial) também não muda a marca
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
@@ -61,6 +63,7 @@ class Board:
         self.store, self.cfg = store, cfg or {}
         self.tasks = Tasks(store, self.cfg)
         self.screens = screen_cache.ScreenCache(store.root / "local" / "telas", self.stamp())
+        self._shared, self._locks, self._writes = {}, {}, 0
 
     def stamp(self):
         """Só o que muda o conteúdo: o resto da configuração não descarta o guardado."""
@@ -239,6 +242,22 @@ class Board:
             mapa_ocultos=self.map_hidden(tasks, planned),
             mapa=fronts.cover(self.store, self.docs()) if fronts else [],
         )
+
+    def shared(self, name, mark, build, age=SHARED_AGE):
+        """A resposta pronta para enviar: quem pede junto espera a mesma conta, que só se repete quando `mark` muda,
+        quando a pessoa grava ou depois de `age` segundos."""
+        with self._locks.setdefault(name, threading.Lock()):
+            key, kept = (self._writes, mark()), self._shared.get(name)
+            if kept and kept[0] == key and time.monotonic() - kept[1] < age:
+                return kept[2]
+            data = json.dumps(build(), ensure_ascii=False).encode("utf-8")
+            self._shared[name] = (key, time.monotonic(), data)
+            return data
+
+    def forget_shared(self):
+        """A pessoa gravou: o próximo pedido conta de novo, mesmo que uma conta ainda esteja em andamento."""
+        self._writes += 1
+        self._shared = {}
 
     def map_hidden(self, tasks, planned):
         """O que o Mapa não mostra, pela regra da tela Agentes."""
@@ -554,7 +573,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(HTTPStatus.NOT_FOUND, "Parte Docs não instalada")
                 return self._send(HTTPStatus.OK, docs_screen.answer(self.board.store, self.board.cfg, url.path, query))
             if url.path == "/api/estado":
-                return self._send(HTTPStatus.OK, self.board.state())
+                return self._send(HTTPStatus.OK, self.board.shared(
+                    "estado", lambda: (self.board.fingerprint(), today().isoformat()), self.board.state, STATE_AGE))
             if url.path == "/api/materiais":
                 return self._send(HTTPStatus.OK, materials.listing(self.board.store, self.board.cfg))
             if url.path == "/api/lembretes":
@@ -564,7 +584,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/anotacao/"):
                 return self._send(HTTPStatus.OK, notes.get(self.board.store, unquote(url.path[len("/api/anotacao/"):])))
             if url.path == "/api/conversas":
-                return self._send(HTTPStatus.OK, self.board.activity())
+                return self._send(HTTPStatus.OK, self.board.shared(
+                    "conversas", lambda: rounds.signature(self.board.store), self.board.activity))
             if url.path in ("/api/conversas/lista", "/api/conversas/mensagens"):  # #859: trechos das transcrições locais
                 if not self._valid_token():
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -575,8 +596,11 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/fila":
                 if not self._valid_token():
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
-                from . import work_queue
-                return self._send(HTTPStatus.OK, dict(work_queue.overview(work_queue.folder(self.board.cfg)), agora=self.board.working()))
+                from . import work_queue, working
+                folder, cfg = work_queue.folder(self.board.cfg), self.board.cfg
+                return self._send(HTTPStatus.OK, self.board.shared(
+                    "fila", lambda: (work_queue.signature(folder), working.marks(cfg)),
+                    lambda: dict(work_queue.overview(folder), agora=self.board.working())))
             if url.path == "/api/decisoes":
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -649,7 +673,9 @@ class Handler(BaseHTTPRequestHandler):
                 from . import reviews
                 return self._send(HTTPStatus.OK, reviews.detail(self.board.store, unquote(url.path[len("/api/revisao/"):])))
             if url.path == "/api/metricas":
-                return self._send(HTTPStatus.OK, self.board.metrics(query.get("dias", 7), query.get("maquina")))
+                days, machine = query.get("dias", 7), query.get("maquina")
+                return self._send(HTTPStatus.OK, self.board.shared(
+                    "metricas %s %s" % (days, machine), self.board.fingerprint, lambda: self.board.metrics(days, machine)))
             if url.path == "/api/historico":
                 return self._send(HTTPStatus.OK, self.board.history(int(query.get("limite", 200))))
             if url.path == "/api/stream":
@@ -678,7 +704,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Requisição grande demais")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
-            status, result = self.writer(self.board, urlparse(self.path).path, body)
+            try:
+                status, result = self.writer(self.board, urlparse(self.path).path, body)
+            finally:
+                self.board.forget_shared()
         except (ValueError, KeyError) as error:
             return self._error(HTTPStatus.BAD_REQUEST, str(error).strip("'\""))
         except Exception as error:  # nunca derruba a conexão sem resposta
