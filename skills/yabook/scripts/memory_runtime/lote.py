@@ -3,6 +3,7 @@ import json
 
 from .core import (COLLECTIONS, EVIDENCE_LEVELS, EVIDENCE_TYPES, MANAGED, RECORD_KINDS, STATES, evidence_problems,
                    filled, snapshot_problems, texts)
+from .dados_pessoais import problems as personal_problems
 from .padroes import ACTIONS, ID, REMINDERS
 
 VERDICTS = ("add", "update", "relate", "archive", "delete")
@@ -56,7 +57,7 @@ def assessment_problems(assessment):
     if "verdict" not in missing and assessment["verdict"] not in VERDICTS:
         problems.append("Veredito não executável em assessment.verdict: use %s; para manter ou rejeitar, não envie o lote"
                         % ", ".join(VERDICTS))
-    return problems
+    return problems + personal_problems(assessment)  # o motivo e os conflitos ficam no histórico
 
 
 def learning_problems(learning, triggers):
@@ -118,6 +119,9 @@ def plan(before, changes, skip=(), learn=False):
     if not isinstance(changes, list) or not changes:
         return proposed, previous, ["Proposta vazia: informe em changes a lista de mudanças, cada uma com collection, id e value"]
     labels = {}
+    # Juntar ou mover registros não acrescenta dado: vale o que qualquer registro do lote já tinha.
+    touched = [before[c["collection"]].get(c.get("id")) for c in changes if isinstance(c, dict)
+               and c.get("collection") in COLLECTIONS and isinstance(c.get("id"), str)]
     for index, change in enumerate(changes):
         if index in skip:
             continue
@@ -161,6 +165,7 @@ def plan(before, changes, skip=(), learn=False):
                 value = {k: v for k, v in change.items() if k not in CHANGE_FIELDS}
             found += _update_problems(change, value, old or {})
             found += evidence_problems(value)
+            found += personal_problems(value, touched)
             if collection == "records":
                 found += _moment_problems(value, old or {})
             if learn:

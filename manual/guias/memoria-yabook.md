@@ -24,6 +24,11 @@ pendentes e descrições repetidas de commits geralmente pertencem à issue ou a
 histórico do projeto. Credenciais e autorizações de sessão não pertencem à base.
 A detecção de padrões de segredo é uma ajuda, não substitui a revisão do conteúdo.
 
+CNPJ, CPF, e-mail e telefone do Brasil são recusados em qualquer gravação nova;
+descreva sem o dado, como em "um cliente de atacado". Nome de cliente não tem
+formato e não é barrado. Registro que já tinha o dado continua abrindo e pode ser
+corrigido, desde que a correção não traga outro.
+
 `add`, `edit` e `forget` passam pela curadoria do agente. Um pedido pode resultar
 em adicionar, atualizar, relacionar, arquivar, remover, manter ou rejeitar. O
 agente registra utilidade, motivo, evidência e aplicação no histórico. No fluxo
