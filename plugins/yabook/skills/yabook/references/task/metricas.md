@@ -60,6 +60,11 @@ memória:
   somado desses registros de todas as máquinas, e quantos turnos ficaram sem dado.
 - `custo_ms`: custo do próprio cálculo.
 
+Cada subagente do Claude grava uma linha em `participacoes/AAAA-MM-<máquina>.jsonl`
+quando termina: card, cargo, tipo de agente, modelo, começo, fim, tokens e
+`como_terminou`. O cargo sai da tabela fechada de `participations.py`; tipo
+genérico fica `sem cargo`. Retomado, a linha é trocada, nunca somada.
+
 O log bruto (`hook-stats.jsonl`) continua só na máquina.
 
 `yabook metricas` e a aba Métricas também mostram as issues concluídas no

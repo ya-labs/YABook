@@ -17,7 +17,8 @@ Para a conta de escolha de modelo (#1070), a abertura leva ainda `tipo_tarefa` (
 edicao ou desconhecido, por regra fixa sobre o papel e a descrição), o tamanho do pedido (`pedido_chars`,
 `pedido_tokens` = chars/4), quantos caminhos e PRs ou issues ele cita, e o card ativo da conversa com o Size. Só
 números e categorias: o texto do pedido não sai daqui. O fim do subagente (SubagentStop, `--fim`) grava em
-`modelo-sombra-fim.jsonl` os tokens e o custo, ligados à abertura pelo `tool_use_id`.
+`modelo-sombra-fim.jsonl` os tokens e o custo, ligados à abertura pelo `tool_use_id`. Com o Tasks configurado, o fim
+grava também a participação do ajudante no card (`tasks_runtime/participations.py`).
 
 Uso: python modelo_sombra.py [--dias 7] [--json]   soma o registro local por tipo
      python modelo_sombra.py --hook                 lê o evento PreToolUse da entrada (uso do hook)
@@ -31,6 +32,7 @@ import re
 import sys
 import time
 import unicodedata
+from collections import deque
 from pathlib import Path
 
 # Tipo: (modelo, esforço) com que começa. A subida de nível fica para quando a escolha for ligada.
@@ -55,6 +57,7 @@ MARCAS_LEITURA = ("so leitura", "somente leitura", "apenas leitura", "nao edite"
 MARCA = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(re.escape(marca) for marca in MARCAS_LEITURA))
 CAMPOS = ("description", "prompt", "title", "background", "brief")
 LIMITE = 2_000_000
+CARIMBO = re.compile(r'"timestamp":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
 
 
 def registro_path():
@@ -158,25 +161,25 @@ NUMERO = re.compile(r"^numero:\s*(\d+)\s*$", re.M)
 
 
 def card_ativo(sessao):
-    """(número, Size) do card escolhido nesta conversa no Tasks, ou (None, None). Lê três arquivos pequenos; a
+    """(id, número, Size) do card escolhido nesta conversa no Tasks, ou três None. Lê três arquivos pequenos; a
     sugestão da máquina não conta, porque pode ser de outra conversa (#978)."""
     try:
         import hashlib
         config = Path(os.environ.get("YABOOK_CONFIG", str(Path.home() / ".config/yabook/config.json"))).expanduser()
         raiz = Path((json.loads(config.read_text(encoding="utf-8")).get("tasks") or {}).get("root") or "")
         if not sessao or not raiz.name:
-            return None, None
+            return None, None, None
         estado = json.loads((raiz / "local/sessoes" / (hashlib.sha256(sessao.encode()).hexdigest() + ".json"))
                             .read_text(encoding="utf-8"))
         ativa = None if estado.get("sem_tarefa") else estado.get("ativa")
         if not ativa or not re.fullmatch(r"[\w.-]+", str(ativa)):
-            return None, None
+            return None, None, None
         with open(raiz / "tarefas" / (str(ativa) + ".md"), "rb") as stream:
             cabeca = stream.read(CABECA).decode("utf-8", "replace")
     except (OSError, ValueError, AttributeError, TypeError):
-        return None, None
+        return None, None, None
     numero, size = NUMERO.search(cabeca), SIZE.search(cabeca)
-    return (int(numero.group(1)) if numero else None), (int(size.group(1)) if size else None)
+    return ativa, (int(numero.group(1)) if numero else None), (int(size.group(1)) if size else None)
 
 
 def usados(forma, tool_input):
@@ -274,10 +277,10 @@ def conta(forma, tool_input, sessao, agente=None):
     if forma != "subagente":
         return {}
     tipo, origem = tipo_tarefa(tool_input)
-    card, size = card_ativo(sessao)
+    tarefa, card, size = card_ativo(sessao)
     return dict(tipo_tarefa=tipo, origem_tipo_tarefa=origem, agente_pai=agente or None,
                 modelo_pedido=tool_input.get("model") or None, esforco_pedido=tool_input.get("effort") or None,
-                **medidas(tool_input.get("prompt")), card=card, size=size)
+                **medidas(tool_input.get("prompt")), tarefa=tarefa, card=card, size=size)
 
 
 def comparar(modelo, esforco, teria):
@@ -496,60 +499,167 @@ def cobertura_do_registro(path=None, raiz=None, folga=60):
     return soma
 
 
-TRANSCRICAO_MAX = 4_000_000  # bytes; acima disso o fim fica sem tokens e a conta usa o --retroativo
+TRANSCRICAO_MAX = 100_000_000  # bytes, lidos em até 2 s; acima disso o fim fica sem tokens e a conta usa o --retroativo
 
 
 def fim_path():
     return registro_path().with_name("modelo-sombra-fim.jsonl")
 
 
-def fim(event, path=None):
-    """Linha do fim do subagente (SubagentStop): agent_id, o `tool_use_id` da abertura (do .meta.json que o Claude
-    grava ao lado da transcrição), o modelo e os tokens e o custo somados das respostas. Sem texto. O SubagentStop não
-    traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX."""
-    transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
-    item = dict(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=event.get("session_id", ""),
-                agent_id=event.get("agent_id"), agent_type=event.get("agent_type"), tool_use_id=None, modelo=None,
-                esforco=None, respostas=None, entrada=None, saida=None, cache_leitura=None, cache_escrita=None,
-                custo_usd=None, transcricao_grande=False)
-    meta = transcricao.with_name(transcricao.name[:-len(".jsonl")] + ".meta.json") if transcricao.name.endswith(".jsonl") else None
+def ficha(transcricao):
+    """O .meta.json que o Claude grava ao lado do registro do ajudante; {} sem ele."""
     try:
-        dados = json.loads(meta.read_text(encoding="utf-8")) if meta else {}
-        dados = dados if isinstance(dados, dict) else {}
-        item.update(tool_use_id=dados.get("toolUseId"), modelo=familia(dados.get("model")) if dados.get("model") else None)
+        dados = json.loads(transcricao.with_name(transcricao.name[:-len(".jsonl")] + ".meta.json")
+                           .read_text(encoding="utf-8")) if transcricao.name.endswith(".jsonl") else {}
     except (OSError, ValueError):
-        pass
+        return {}
+    return dados if isinstance(dados, dict) else {}
+
+
+def como_terminou(item, parou=False):
+    """ok, falhou ou interrompido pela última mensagem do ajudante; None quando ela não diz com certeza.
+    `parou`: o evento de fim já confirmou a parada, então a entrega (SubagentHandback) vale antes da resposta dela."""
+    mensagem = item.get("message") if isinstance(item.get("message"), dict) else {}
+    partes = mensagem.get("content")
+    partes = [parte for parte in partes if isinstance(parte, dict)] if isinstance(partes, list) else []
+    if item.get("type") == "assistant":
+        if item.get("isApiErrorMessage"):
+            return "falhou"
+        entregou = parou and any(parte.get("name") == "SubagentHandback" for parte in partes)
+        return "ok" if entregou or mensagem.get("stop_reason") == "end_turn" else None
+    if _texto_do_pedido(mensagem.get("content")).startswith("[Request interrupted"):
+        return "interrompido"
+    return "ok" if item.get("toolEndsTurn") and not any(parte.get("is_error") for parte in partes) else None
+
+
+def medir(transcricao, dados, parou=False):
+    """Modelo, esforço, tokens, custo, começo e como terminou, do registro do ajudante e da ficha dele. Sem texto."""
+    item = dict(modelo=familia(dados.get("model")) if dados.get("model") else None, modelo_completo=dados.get("model"),
+                esforco=None, respostas=None, entrada=None, saida=None, cache_leitura=None, cache_escrita=None,
+                custo_usd=None, transcricao_grande=False, comeco=None, como_terminou=None)
     try:  # caminho vazio ou que não é arquivo: a linha sai com os campos nulos
         grande = transcricao.stat().st_size > TRANSCRICAO_MAX if transcricao.is_file() else None
     except OSError:
         grande = None
     item["transcricao_grande"] = bool(grande)
-    if grande is False:
-        mensagens, esforco = {}, None
-        with transcricao.open(encoding="utf-8", errors="replace") as stream:
-            for texto in stream:
-                if '"assistant"' not in texto:
-                    continue
-                try:
-                    linha_ = json.loads(texto)
-                    mensagem = linha_["message"]
-                except (ValueError, KeyError, TypeError):
-                    continue
-                if linha_.get("type") == "assistant" and isinstance(mensagem, dict) and mensagem.get("usage"):
-                    mensagens[mensagem.get("id") or len(mensagens)] = mensagem  # a mesma resposta vem em partes
-                    esforco = linha_.get("effort") or esforco
-        from tasks_runtime import accounts, tokens  # a única tabela de preços; só aqui, fora da abertura
-        soma = dict(input_tokens=0, output_tokens=0, cache_read_input_tokens=0, cache_creation_input_tokens=0)
-        for mensagem in mensagens.values():
-            for parte in tokens.parts(mensagem["usage"]):
-                for chave in soma:
-                    soma[chave] += parte.get(chave) or 0
-        modelos = [familia(m.get("model")) for m in mensagens.values() if familia(m.get("model")) in MODELOS]
-        item.update(respostas=len(mensagens), entrada=soma["input_tokens"], saida=soma["output_tokens"],
-                    cache_leitura=soma["cache_read_input_tokens"], cache_escrita=soma["cache_creation_input_tokens"],
-                    custo_usd=round(sum(map(accounts.cost, mensagens.values())), 4), esforco=esforco,
-                    modelo=modelos[-1] if modelos else item["modelo"])
-    return _anexar(Path(path or fim_path()), item)
+    if grande is not False:
+        return item
+    mensagens, esforco, cauda = {}, None, deque(maxlen=20)
+    with transcricao.open(encoding="utf-8", errors="replace") as stream:
+        for texto in stream:
+            if not item["comeco"] and (achado := CARIMBO.search(texto)):
+                item["comeco"] = achado.group(1) + "+00:00"
+            if '"assistant"' not in texto:
+                if '"user"' in texto:
+                    cauda.append(texto)
+                continue
+            cauda.append(texto)
+            try:
+                linha_ = json.loads(texto)
+                mensagem = linha_["message"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if linha_.get("type") == "assistant" and isinstance(mensagem, dict) and mensagem.get("usage"):
+                mensagens[str(mensagem.get("id") or len(mensagens))] = mensagem  # a mesma resposta vem em partes
+                esforco = linha_.get("effort") or esforco
+    for texto in reversed(cauda):
+        try:
+            linha_ = json.loads(texto)
+        except ValueError:
+            break  # linha ainda sendo escrita: o fim não é certo
+        if isinstance(linha_, dict) and linha_.get("type") in ("user", "assistant"):
+            item["como_terminou"] = como_terminou(linha_, parou)
+            break
+    from tasks_runtime import accounts, tokens  # a única tabela de preços; só aqui, fora da abertura
+    chaves = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    soma, custo, lidas = dict.fromkeys(chaves), 0, []  # tipo que nenhuma resposta trouxe fica None, não zero
+    for mensagem in mensagens.values():
+        try:  # uso em formato inesperado: só essa resposta fica de fora
+            achados = {chave: sum(valores) for chave in chaves
+                       if (valores := [parte[chave] for parte in tokens.parts(mensagem["usage"]) if parte.get(chave) is not None])}
+            custo += accounts.cost(mensagem)
+        except (AttributeError, TypeError):
+            continue
+        lidas.append(mensagem)
+        for chave, valor in achados.items():
+            soma[chave] = (soma[chave] or 0) + valor
+    modelos = [m["model"] for m in lidas if familia(m.get("model")) in MODELOS]
+    item.update(respostas=len(lidas), entrada=soma["input_tokens"], saida=soma["output_tokens"],
+                cache_leitura=soma["cache_read_input_tokens"], cache_escrita=soma["cache_creation_input_tokens"],
+                custo_usd=round(custo, 4), esforco=esforco)
+    if modelos:
+        item.update(modelo=familia(modelos[-1]), modelo_completo=modelos[-1])
+    return item
+
+
+def fim(event, path=None):
+    """Linha do fim do subagente (SubagentStop): agent_id, o `tool_use_id` da abertura (do .meta.json que o Claude
+    grava ao lado da transcrição), o modelo e os tokens e o custo somados das respostas. Sem texto. O SubagentStop não
+    traz tokens: eles saem da transcrição do subagente, só até TRANSCRICAO_MAX. Depois, a participação no Tasks."""
+    transcricao = Path(str(event.get("agent_transcript_path") or "")).expanduser()
+    dados = ficha(transcricao)
+    medido = medir(transcricao, dados, parou=True)
+    try:
+        return _anexar(Path(path or fim_path()), dict(
+            ts=time.strftime("%Y-%m-%dT%H:%M:%S"), sessao=event.get("session_id", ""), agent_id=event.get("agent_id"),
+            agent_type=event.get("agent_type"), tool_use_id=dados.get("toolUseId"),
+            **{campo: medido[campo] for campo in ("modelo", "esforco", "respostas", "entrada", "saida", "cache_leitura",
+                                                  "cache_escrita", "custo_usd", "transcricao_grande")}))
+    finally:  # o registro local preso por outro processo não perde a participação
+        participacao(event, transcricao, dados, medido)
+
+
+def participacao(event, transcricao, dados, medido):
+    """Grava o ajudante no card. Sem o Tasks, ou sem o `tool_use_id` que o liga à abertura, não faz nada."""
+    config = registro_path().with_name("config.json")
+    if not dados.get("toolUseId") or not config.is_file():
+        return
+    cfg = json.loads(config.read_text(encoding="utf-8"))
+    tasks = cfg.get("tasks") or {}
+    if not tasks.get("root") or not Path(tasks["root"], "quadro.yml").is_file():
+        return
+    from datetime import datetime
+
+    from tasks_runtime import participations
+    from tasks_runtime.store import TaskStore
+    store = TaskStore(tasks["root"], tasks.get("terms"))
+    aberta = aberturas(dados["toolUseId"]).get(dados["toolUseId"], {})
+    participations.record(store, tasks.get("machine"), participations.build(
+        store, dados["toolUseId"], event.get("session_id"), event.get("agent_type") or dados.get("agentType"),
+        chamada_do_pai(transcricao, dados, aberta), aberta, medido,
+        end=datetime.now().astimezone().isoformat(timespec="milliseconds")))
+
+
+def aberturas(so=""):
+    """{tool_use_id: linha} dos subagentes abertos no registro desta máquina; `so` limita a um."""
+    achadas, path = {}, registro_path()
+    for arquivo in (path.with_suffix(".jsonl.1"), path):
+        # split: splitlines também quebra em U+2028 e U+0085, que a descrição pode ter
+        for texto in (arquivo.read_text(encoding="utf-8").split("\n") if arquivo.exists() else []):
+            if so not in texto:
+                continue
+            try:
+                item = json.loads(texto)
+            except ValueError:
+                continue
+            if isinstance(item, dict) and item.get("forma") == "subagente" and item.get("tool_use_id"):
+                achadas[item["tool_use_id"]] = item
+    return achadas
+
+
+def registro_do_ajudante(projetos, sessao, tool_use_id):
+    """Transcrição do ajudante aberto por essa chamada, ou None."""
+    for pasta in projetos if re.fullmatch(r"[\w-]+", str(sessao or "")) else ():
+        for arquivo in pasta.glob("*/%s/subagents/agent-*.jsonl" % sessao):
+            if ficha(arquivo).get("toolUseId") == tool_use_id:
+                return arquivo
+    return None
+
+
+def chamada_do_pai(transcricao, dados, aberta):
+    """`tool_use_id` do ajudante que abriu este; None quando foi a conversa."""
+    pai = dados.get("parentAgentId") or aberta.get("agente_pai")
+    return ficha(transcricao.with_name("agent-%s.jsonl" % pai)).get("toolUseId") if pai else None
 
 
 def hook_fim(stream):

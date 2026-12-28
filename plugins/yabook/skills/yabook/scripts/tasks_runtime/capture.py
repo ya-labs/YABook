@@ -20,7 +20,7 @@ from pathlib import Path
 
 from background import launch, run_apart
 from repo_identity import identity
-from . import agents, events, rounds, tokens
+from . import agents, events, participations, rounds, tokens
 from .sheet import LEGACY_WINDOW_MINUTES, WINDOW_MINUTES, window_records
 from .store import TaskStore, atomic_write, local_only, now
 try:
@@ -604,6 +604,7 @@ def catch_up(cfg, session, wait):
 
 def _catch_up(store, tasks_cfg, session):
     """Registra os pedidos e as rodadas adiados da conversa, em ordem e sob a trava de quem chamou."""
+    participations.drain(store, tasks_cfg.get("machine"))  # ajudante que terminou com a base ocupada
     path = _late_file(store, session)
     taken = path.with_suffix(".lendo" + path.suffix)  # outro nome: o pedido guardado durante a leitura não se perde
     with contextlib.suppress(OSError):  # arquivo preso: tenta no próximo hook; o que já foi registrado não se repete
