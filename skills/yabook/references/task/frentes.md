@@ -62,7 +62,9 @@ ou `frente continuar +X`. A ficha não dá permissão.
 A mensagem que começa por `YABook assume <cargo>` (ou `$yabook assuma`) muda o
 cargo do próprio chat e já traz a ficha: `desenhista de telas`, `desenvolvedor`
 (os dois também com `do +X`) ou `coordenador do +X`, de uma frente que já existe
-e ainda sem coordenador. O mesmo cargo de novo não grava nada. O coordenador muda o de
+e ainda sem coordenador. O nome da frente pode ter espaço (`+Fluxo Git`), hífen no lugar
+do espaço ou o nome antigo; duas frentes diferentes no pedido são recusadas. O mesmo
+cargo de novo não muda o cadastro, só apaga a ficha pendente. O coordenador muda o de
 outro chat com `agente cargo '$n' desenhista`; ele recebe a ficha na próxima
 mensagem. O número, as tarefas e a frente não mudam; o cargo fica em `equipe`
 no cadastro, cada troca em `historico_equipe`; dono de frente e Orquestrador são recusados.
