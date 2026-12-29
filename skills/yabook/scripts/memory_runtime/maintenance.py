@@ -166,10 +166,11 @@ def done_change(vault, batches, note="", cfg=None):
     antes (último clean-check desde a faxina anterior) e de depois, e as pendências mantidas."""
     batches = int(batches)
     snapshot = vault.snapshot()
+    from .so_neste_pc import private
     here = {i for c in COLLECTIONS for i in snapshot[c]}
     def visible(items):
         """O registro da faxina é enviado: não cita o que já saiu da base nem o que fica só neste PC (#1114)."""
-        return [i for i in items if not isinstance(i, str) or i in here]
+        return items if not private(vault) else [i for i in items if not isinstance(i, str) or i in here or i.startswith("P-")]
     applied = changes_since(vault, last_cleanup(snapshot))
     after = diagnose(vault, cfg or {})
     pending = sum(len(v) for v in after["mechanical"].values())

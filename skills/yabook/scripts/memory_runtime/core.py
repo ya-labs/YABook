@@ -520,14 +520,15 @@ class Vault:
     def prepare(self, changes, assessment, actor, expected_base_hash=None, dry_run=False):
         from .lote import LoteError, assessment_problems, personal_data, plan
         # dry_run valida o resultado sem trava nem gravação (sandbox somente leitura).
+        from .so_neste_pc import clashes, refuse, shared_ids
+        known = shared_ids(self)
         with (contextlib.nullcontext() if dry_run else self.lock()):
             before = self.snapshot()
             if expected_base_hash is not None and digest(before) != expected_base_hash:
                 raise ValueError("Base mudou durante a curadoria; reavaliar aprendizado")
-            from .so_neste_pc import refuse, shared_ids
-            proposed, previous, problems = plan(before, changes, known=shared_ids(self))
+            proposed, previous, problems = plan(before, changes, known=known)
             problems = assessment_problems(assessment) + problems + personal_data(before, changes, assessment, actor)
-            problems += refuse(self, before, changes)
+            problems += refuse(self, before, changes) + (clashes(changes, known) if known else [])
             if problems:
                 raise LoteError(problems)
             for change in changes:

@@ -168,7 +168,7 @@ print(_save(Vault(base), Path(config), project, "pref-automatica", value), sorte
         batch.write_text(json.dumps(dict(learning=dict(source="development", conflicts=[]), changes=list(changes), assessment=dict(
             verdict="update", reason="r", utility="u", application="a", evidence_status="e"))), encoding="utf-8")
         place = ["--workspace", str(folder or self.project)] if command == "learn" else []
-        return self.cli(command, "--input", str(batch), "--actor", "teste", *place, code=code, SEM_ENVIO="1")
+        return self.cli(command, "--input", str(batch), "--actor", "teste", *place, code=code, folder=folder if command == "prepare" else None, SEM_ENVIO="1")
 
     def entry(self, name, **fields):
         words = ["%s%s" % (name, letter) for letter in "abcde"]
@@ -271,6 +271,45 @@ print(_save(Vault(base), Path(config), project, "pref-automatica", value), sorte
         path = self.link()
         self.cli("publish")
         self.assertNotIn("kn-antes", self.sent(path))
+
+    def test_general_record_deleted_later_does_not_block_the_project(self):
+        self.save(self.entry("vizinho", scope=["Org", "Geral"]), folder=self.other)
+        self.mark()
+        self.save(self.entry("cita", relations=[dict(type="depends", target="kn-vizinho")]))
+        removal = self.save(dict(collection="records", id="kn-vizinho", delete=True), folder=self.other, command="prepare")
+        self.cli("apply", removal["id"], "--approval-hash", removal["approval_hash"])
+        self.assertEqual(self.record("novo")["status"], "memory_updated")
+        self.save(self.entry("errado", relations=[dict(type="depends", target="kn-vizinho")]), code=1)
+        self.save(dict(collection="groups", id="kn-novo", value=dict(title="Mesmo id", scope=["Org", "Geral"], members=[])),
+                  folder=self.other, command="prepare", code=1)
+
+    def test_case_of_a_private_record_is_never_sent(self):
+        path = self.link()
+        self.mark()
+        self.record("privado")
+        script = "import sys; from memory_runtime import cases; print(cases.from_retrieve(sys.argv[1], 'perguntasigilosa do projeto', dict(knowledge=[dict(id='kn-privado')]), []))"
+        candidate = subprocess.run([sys.executable, "-c", script, str(self.base)], env=dict(self.env, PYTHONPATH=str(SCRIPTS)),
+                                   capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(self.cli("casos-aprovar", candidate)["publicacao"]["status"], "local_only")
+        self.cli("publish")
+        self.assertNotIn("perguntasigilosa", self.sent(path))
+
+    def test_writing_in_both_bases_at_once_does_not_lock_up(self):
+        self.record("x")
+        self.mark()
+        code = """import sys; sys.path.insert(0, sys.argv[1])
+from memory_runtime.core import Vault
+entry = dict(title="Título", content="Conteúdo", application="Sempre", scope=["Org", sys.argv[3]], state="hypothesis", kind="knowledge", triggers=["pergunta"])
+for turn in range(25):
+    vault = Vault(sys.argv[2])
+    vault.discard(vault.prepare([dict(collection="records", id="kn-laco", value=entry)], dict(verdict="add", reason="r", utility="u", application="a", evidence_status="e"), "teste")["id"])"""
+        busy = [subprocess.Popen([sys.executable, "-c", code, str(SCRIPTS), str(base), project], env=self.env, stderr=subprocess.PIPE)
+                for base, project in ((self.base, "Geral"), (self.home / "base-so-neste-pc", "Segredo"))]
+        try:
+            self.assertEqual([(process.communicate(timeout=60)[1][-300:], process.returncode) for process in busy], [(b"", 0)] * 2)
+        finally:
+            for process in busy:
+                process.kill()
 
     def test_deleted_id_stays_deleted_and_can_be_used_again(self):
         self.record("some")

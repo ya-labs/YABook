@@ -66,6 +66,10 @@ def add_candidate(root, prompt, expected, origin):
     prompt = " ".join(str(prompt or "").split())[:MAX_PROMPT]
     if not prompt or not expected:
         return None
+    from . import so_neste_pc
+    other = so_neste_pc.private(Vault(root))
+    if other and expected in other.snapshot()["records"]:
+        root = other.root  # caso aprovado é enviado: o de registro que fica só neste PC fica com ele (#1114)
     key = _key(prompt, expected)
     rows = _read(root)
     approved = {_key(case.get("prompt", ""), ident) for case in cases(root) for ident in case.get("esperados") or []}
@@ -127,7 +131,7 @@ def _approve(vault, ids, publish):
     if not ids:
         raise ValueError("Informe os candidatos a aprovar")
     from . import so_neste_pc
-    records = so_neste_pc.records(vault)
+    records = vault.snapshot()["records"]
     if so_neste_pc.is_private(vault):
         records = so_neste_pc.records(Vault(so_neste_pc.shared_root(vault.root)))
     rows = _read(vault.root)

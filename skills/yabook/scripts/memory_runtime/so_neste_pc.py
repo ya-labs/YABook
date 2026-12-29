@@ -13,7 +13,7 @@ SUFFIX = "-so-neste-pc"
 MARK = "marca.json"
 NOTE = "so-neste-pc.json"
 GONE = ("Há projeto marcado como só neste PC, e a pasta da memória dele não está em %s. Por segurança, a memória não lê, não grava nem envia. Devolva a "
-        "pasta a esse lugar; se ela se perdeu, rode `so-neste-pc --projeto %s` para começar outra, vazia")
+        "pasta a esse lugar; se ela se perdeu, rode `so-neste-pc --projeto %s` para começar outra, com o que há na principal")
 GIT_WAIT = 600  # segundos; base grande em PC ocupado leva quase um minuto para refazer o commit
 LOCAL = "Gravada só neste PC, porque este projeto está marcado para nunca ser enviado."
 HALF = "A separação do projeto que fica só neste PC parou no meio, e nada é enviado até ela terminar. Rode `so-neste-pc --projeto %s` de novo."
@@ -101,9 +101,9 @@ def merge(vault, entries):
     return [dict(entry, so_neste_pc=True) if entry["id"] in ids else entry for entry in snapshot_entries(both)]
 
 
-def linked(snapshot, known=None):
-    """A segunda base como ela é conferida: sem as ligações ao que mora na principal. Com `known`, só as que existem lá são aceitas;
-    sem, todas, porque o conhecimento geral pode mudar depois e não pode travar a leitura do projeto."""
+def linked(snapshot, known=None, before=None):
+    """A segunda base como ela é conferida: sem as ligações ao que mora na principal. Com `known`, a ligação nova precisa existir lá;
+    a que já estava em `before` passa, porque o conhecimento geral pode ser apagado depois e não pode travar o projeto."""
     here = {i for c in COLLECTIONS for i in snapshot[c]}
     def cited(entry):
         found = [item for field in ("members", "entities", "episodes", "learnings") if isinstance(entry.get(field), list) for item in entry[field]]
@@ -114,17 +114,28 @@ def linked(snapshot, known=None):
     for collection in COLLECTIONS:
         result[collection] = {}
         for identifier, entry in snapshot[collection].items():
-            missing = cited(entry) if known is None else cited(entry) & known
+            missing = cited(entry)
+            if known is not None:
+                missing &= set(known) | cited(before[collection].get(identifier) or {})
             result[collection][identifier] = without(entry, missing) if missing else entry
     return result
 
 
 def shared_ids(vault):
-    """Ids da base principal, aceitos como ligação na segunda; None quando `vault` é a principal."""
+    """{id: coleção} da base principal, aceitos como ligação na segunda; None quando `vault` é a principal.
+
+    Lido antes da trava da segunda base: a principal, com a dela, espera pela segunda, e as duas ficariam presas."""
     if not is_private(vault):
         return None
-    snapshot = Vault(shared_root(vault.root)).snapshot()
-    return {i for c in COLLECTIONS for i in snapshot[c]}
+    snapshot, gone = Vault(shared_root(vault.root)).snapshot(), read_json(vault.root / MARK).get("apagados", [])
+    return {i: c for c in COLLECTIONS for i in snapshot[c] if i not in gone}
+
+
+def clashes(changes, known):
+    """Id único nas duas bases: em outra coleção, um item esconderia o outro na leitura."""
+    return ["changes[%d]: %s já é o id de outro item neste PC. Use outro id" % (index, change["id"]) for index, change in enumerate(changes)
+            if isinstance(change, dict) and not change.get("delete") and isinstance(change.get("id"), str)
+            and known.get(change["id"], change.get("collection")) != change.get("collection")]
 
 
 def records(vault):
@@ -228,7 +239,8 @@ def refuse(vault, before, changes):
         return ["O controle da base cita um registro que fica só neste PC, e esta base é enviada"]
     return ["changes[%d]: este projeto fica só neste PC, e esta base é enviada. Grave com `lembrar` ou `learn` na pasta do projeto." % index
             for index, change in enumerate(changes)
-            if _touches(places, change, before, own) and not (change.get("delete") and change["id"] in before[change["collection"]])]
+            if _touches(places, change, before, own) and not (change.get("delete") and change["id"] in before[change["collection"]])] + clashes(
+                changes, {i: c for c in COLLECTIONS for i in own[c]})
 
 
 def names_marked(vault, source):

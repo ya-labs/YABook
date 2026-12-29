@@ -195,7 +195,7 @@ def plan(before, changes, skip=(), learn=False, known=None):
             proposed[collection][identifier] = entry
         problems += [label + ": " + problem for problem in found]
     from .so_neste_pc import linked
-    for collection, identifier, problem in snapshot_problems(proposed if known is None else linked(proposed, known)):
+    for collection, identifier, problem in snapshot_problems(proposed if known is None else linked(proposed, known, before)):
         where = labels.get((collection, identifier)) or identifier and collection + "/" + identifier
         problems.append("%s: %s" % (where, problem) if where else problem)
     return proposed, previous, problems
