@@ -7432,7 +7432,7 @@ function showShortcuts() {
       h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última tela visível no menu"),
       h("dt", {}, h("kbd", {}, "Enter"), " / ", h("kbd", {}, "Espaço")), h("dd", {}, "Abrir o card em foco"),
       h("dt", {}, h("kbd", {}, "Esc")), h("dd", {}, "Fechar o painel e voltar ao item de origem"),
-      window.Paineis?.mesa ? [h("dt", {}, h("kbd", {}, "\\")), h("dd", {}, "Fechar os painéis abertos ou trazê-los de volta"),
+      window.Paineis?.mesa ? [h("dt", {}, h("kbd", {}, "\\")), h("dd", {}, "Ocultar os painéis abertos ou mostrá-los de novo"),
         h("dt", {}, h("kbd", {}, "F6")), h("dd", {}, "Passar o foco entre os painéis e a tela")] : null,
       h("dt", {}, h("kbd", {}, "?")), h("dd", {}, "Mostrar esta ajuda")),
     shortcutIconLegend());
@@ -7549,7 +7549,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", teamBack);
   document.addEventListener("visibilitychange", backToTab);
   document.addEventListener("visibilitychange", rereadFailed);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && decisionAlert.buttons.size) loadDecisionAlert(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && [...decisionAlert.buttons].some((button) => button.offsetParent)) loadDecisionAlert(); });
   refresh().then(openFromLink);
   listen();
   // Sem PWA: remove o service worker e o cache deixados pelas versões antigas.
