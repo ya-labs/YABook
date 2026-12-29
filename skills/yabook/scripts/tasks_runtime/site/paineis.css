@@ -110,6 +110,7 @@
 .ap .ap-cab button { cursor: inherit; }
 .ap .ap-sec { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 8px; color: var(--tema-texto-2); font-size: 13px; font-weight: 500 !important; line-height: 1.4; }
 .ap .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 9px; }
+.ap .ap-sec small { font-size: 13px; line-height: inherit; }
 .ap-sec .ap-seta { margin-left: auto; }
 .ap .ap-puxa { position: absolute; z-index: 1; top: 50%; left: -10px; display: inline-flex; align-items: center; width: 24px; height: 30px; padding-left: 1px; border-radius: 6px; color: var(--tema-texto-2); opacity: 0; transform: translateY(-50%); }
 .ap-puxa svg { width: 14px; height: 14px; }

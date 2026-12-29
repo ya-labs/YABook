@@ -288,6 +288,21 @@ class PaineisTest(unittest.TestCase):
         self.web.js("app.equipe.uso = { contas: [] }; document.dispatchEvent(new Event('visibilitychange'))")
         self.web.esperar("getComputedStyle(document.querySelector('.ap-uso')).display === 'none'", "o rodapé sumir")
 
+    def test_rodape_fechado_cabe_em_uma_linha_por_conta(self):
+        alturas = "[...document.querySelectorAll('.ap-dono')].map((item) => item.getClientRects().length && item.offsetHeight)"
+        self.web.js("app.equipe.uso.contas[0].leitura = null; app.equipe.uso.contas[0].curta = { usado: 10, renova: new Date(Date.now() + 3600000).toISOString(), lido: new Date().toISOString() }; document.dispatchEvent(new Event('visibilitychange'))")
+        self.web.esperar("[...document.querySelectorAll('.ap-janela')].some((item) => item.dataset.dica.includes('sem leitura nova'))", "a dica da leitura velha")
+        self.assertNotIn("sem leitura nova", self.web.texto(".ap-uso"))
+        self.assertLess(max(self.web.js(alturas)), 20)
+        self.web.clicar(".ap-contas")
+        self.web.ver("sem leitura nova", ".ap-uso")
+
+    def test_a_contagem_fica_na_linha_do_titulo(self):
+        self.assertEqual(self.web.js("""[...document.querySelectorAll('#pn-agentes .ap-sec small')].map((item) => {
+          const base = (no) => { const faixa = document.createRange(); faixa.selectNodeContents(no); return faixa.getBoundingClientRect().bottom; };
+          return Math.abs(base(item) - base(item.previousSibling)) < 0.3;
+        })"""), [True] * 5)
+
     def test_trocar_com_mouse_e_teclado(self):
         self.web.clicar(".ap-co button", "Obra")
         x, y = self.web._ponto(".ap-trocar", None)

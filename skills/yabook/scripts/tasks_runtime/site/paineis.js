@@ -751,9 +751,10 @@
     // Uso das contas: 5 horas e semana, sempre no rodapé. Perto do limite muda a cor e ganha o triângulo.
     function rodape(contas) {
       if (!contas.length) return null;
-      const janela = ({ nome, usado, nota }) => h("span", { class: "ap-janela " + (usado === null ? "" : grau(usado)), "data-dica": [`${nome}: ${usado === null ? "sem leitura" : Math.round(usado) + "% usado"}`, nota].filter(Boolean).join("\n") },
+      const inteiro = colunas > 1 || ui.uso;  // fechado, cada conta cabe numa linha: o aviso de leitura velha vai para a dica
+      const janela = (conta) => ({ nome, usado, nota }) => h("span", { class: "ap-janela " + (usado === null ? "" : grau(usado)), "data-dica": [`${nome}: ${usado === null ? "sem leitura" : Math.round(usado) + "% usado"}`, nota, h("i", {}, conta.antiga).textContent].filter(Boolean).join("\n") },
         h("span", {}, nome === "5 horas" ? "5 h" : nome), usado === null ? h("span", {}, "sem leitura") : [teamBar(usado), h("b", {}, grau(usado) ? perigo() : null, Math.round(usado) + "%"), nota ? h("span", { class: "ap-renova" }, nota) : null]);
-      const linhas = contas.map((conta) => h("span", { class: "ap-conta" + (conta.antiga ? " velha" : "") }, h("span", { class: "ap-dono" }, h("b", {}, curta(conta.nome)), conta.antiga ? h("small", {}, conta.antiga) : null), conta.limites.map(janela)));
+      const linhas = contas.map((conta) => h("span", { class: "ap-conta" + (conta.antiga ? " velha" : "") }, h("span", { class: "ap-dono" }, h("b", {}, curta(conta.nome)), inteiro && conta.antiga ? h("small", {}, conta.antiga) : null), conta.limites.map(janela(conta))));
       // Com largura a renovação já está escrita: não há o que abrir.
       return colunas > 1 ? h("div", { class: "ap-contas" }, linhas) : h("button", { type: "button", class: "ap-contas" + (ui.uso ? " aberto" : ""), "data-a": "uso", "data-foco": "uso", "aria-expanded": String(ui.uso) }, h("span", { class: "sr-only" }, "Uso das contas"), linhas);
     }
