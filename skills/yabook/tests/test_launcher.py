@@ -287,13 +287,13 @@ class WindowTest(Base):
     def test_resizing_redraws_once_and_keeps_the_place(self):
         window = self.open()
         self.failing(window, "memoria", "tasks", "docs")
-        window.move(60)
-        self.assertEqual(window.at, 60)
+        window.move(30)
+        self.assertEqual(window.at, 30)
         with patch.object(window, "show", side_effect=window.show) as show:
             for width in (500, 510, 520):
                 window.resized(unittest.mock.Mock(width=width, height=400))
             self.wait(window, lambda: not window.redraw)
-        self.assertEqual((show.call_count, window.size, window.at), (1, (520, 400), 60))
+        self.assertEqual((show.call_count, window.size, window.at), (1, (520, 400), 30))
         self.assertEqual(window.root.minsize(), (window.px(480), window.px(380)))
 
     def test_focus_brings_a_hidden_button_into_view(self):
