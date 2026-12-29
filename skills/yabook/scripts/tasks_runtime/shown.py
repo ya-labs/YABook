@@ -214,7 +214,7 @@ def _versioned(items):
             folders.setdefault(folder, {}).setdefault(os.path.normcase(name), []).append((key, name))
     for folder, names in folders.items():
         done = _git(folder, "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "-z", "--",
-                    *(same[0][1] for same in names.values()), timeout=3)
+                    *(same[0][1] for same in names.values()), timeout=6)
         if not done.returncode:  # fora de um repositório, o Git recusa
             found.update(key for name in done.stdout.split("\0") for key, _ in names.get(os.path.normcase(name), ()))
     return found
