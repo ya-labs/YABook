@@ -1593,7 +1593,7 @@ function docsPages(detail, editable) {
       if (result.confirmar) return result;
       app.docsAviso = { id, texto: result.aviso || "" };
       // Quem já abriu outro card não é trazido de volta.
-      if (status.isConnected) await openTask(id);
+      if (status.isConnected) await openTask(id, null, { recarga: true });
       announce(result.aviso || "Docs atualizado.");
       return result;
     } catch (error) {
@@ -1975,7 +1975,7 @@ function taskMemories(detail) {
         body: JSON.stringify({ acao: action, tarefa: detail.data.id, memoria: id, revision: detail.revision }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Não foi possível salvar o vínculo.");
-      await openTask(detail.data.id);
+      await openTask(detail.data.id, null, { recarga: true });
     } catch (error) {
       status.textContent = error.message;
     }
@@ -2020,11 +2020,17 @@ function taskMemories(detail) {
     add, picker, status);
 }
 
-async function openTask(id, detail = null) {
-  if (app.folha !== "card:" + id && !leaveCard()) return;
+// `recarga`: o próprio código relê o card aberto (salvou, descartou). Sem ela é a pessoa: o mesmo card, clicado de novo, fecha.
+async function openTask(id, detail = null, { recarga = false } = {}) {
+  if (!recarga) {
+    const open = cardOpen(id);
+    if (open && app.gestoVezes > 1) return;  // o segundo clique de um clique duplo
+    if (!leaveCard()) return;
+    if (open && !app.gesto?.closest?.("#painel, dialog")) return closePanel();
+  }
   app.painelLembretes = false;
   const panel = document.getElementById("painel");
-  const request = beginPanel("card", "card:" + id);
+  const request = beginPanel("card", "card:" + id, recarga);
   if (!detail) {
     panel.setAttribute("aria-busy", "true");
     fill(panel, panelHeader("Carregando tarefa…"), h("div", { class: "painel-corpo" }, loadingState()));
@@ -2062,14 +2068,9 @@ async function openTask(id, detail = null) {
     const goTo = (target, text) => h("button", { class: "link", type: "button", onclick: () => openTask(target.id) }, text || target.titulo);
     let editAction = null;
     if (editing) {
-      editAction = draftExitButton({ id: "painel-descartar", class: "botao pequeno", onclick: async () => {
-        if (await discardDraft() && request === app.painelRequest) await openTask(id);
-      } });
+      editAction = draftExitButton({ id: "painel-descartar", class: "botao pequeno" });
     } else if (canEdit) {
-      editAction = h("button", { class: "botao pequeno", type: "button", onclick: () => {
-        startEditing();
-        openTask(id);  // lê de novo: o card pode ter mudado desde que o painel foi aberto
-      } }, icon("editar"), "Editar");
+      editAction = h("button", { class: "botao pequeno", type: "button", onclick: startEditing }, icon("editar"), "Editar");
     }
     fill(panel,
       panelHeader([
@@ -2170,8 +2171,11 @@ async function openTask(id, detail = null) {
     focusPanel();
   } catch (error) {
     if (request !== app.painelRequest) return;
-    showPanel(h("h2", {}, "Não foi possível abrir a tarefa"), h("p", { class: "aviso erro", role: "alert" }, error.message),
-      h("button", { class: "botao", type: "button", onclick: () => openTask(id) }, "Tentar novamente"));
+    // Na mesma folha: o "Voltar" continua valendo.
+    fill(panel, panelHeader("Não foi possível abrir a tarefa"), h("div", { class: "painel-corpo" }, h("p", { class: "aviso erro", role: "alert" }, error.message),
+      h("button", { class: "botao", type: "button", onclick: () => openTask(id) }, "Tentar novamente")));
+    panel.setAttribute("aria-busy", "false");
+    focusPanel();
   }
 }
 
@@ -2330,7 +2334,7 @@ function reminderEntry(item, { compact = false } = {}) {
       announce(action === "concluir" ? "Lembrete concluído" : "Lembrete marcado como lido; continua pendente até concluir");
       await loadReminders();
       if (!compact && app.painelLembretes) openReminders(false);
-      else if (compact && app.painelTarefa) openTask(app.painelTarefa);
+      else if (compact && app.painelTarefa && !unapplied()) openTask(app.painelTarefa, null, { recarga: true });
     } catch (error) {
       announce("Falha no lembrete: " + error.message);
     }
@@ -2375,6 +2379,7 @@ function notificationControl() {
 function openReminders(fromBell) {
   const panel = document.getElementById("painel");
   if (fromBell) {
+    if (!leaveCard()) return;
     beginPanel();
     postReminder({ acao: "sino" }).catch(() => {});
   }
@@ -2397,6 +2402,7 @@ function openReminders(fromBell) {
 
 // Ficha do agente (#738): frente, tarefas recentes, chats e lembretes.
 async function openAgent(key, origin = "") {
+  if (!leaveCard()) return;
   app.painelLembretes = false;
   app.painelTarefa = null;
   const panel = document.getElementById("painel");
@@ -2739,7 +2745,7 @@ function usagePanel(data) {
 }
 
 function panelHeader(title, action = null) {
-  const close = h("button", { class: "botao-icone discreto", type: "button", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"));
+  const close = h("button", { class: "botao-icone discreto", type: "button", title: "Fechar", "aria-label": "Fechar painel", onclick: leavePanel }, icon("fechar"));
   const back = app.voltar ? h("div", { class: "painel-voltar" }, h("button", { class: "botao pequeno", type: "button", onclick: backToSheet }, "‹ Voltar")) : null;
   return h("div", { class: "painel-topo" }, back, h("h2", { id: "painel-titulo", tabindex: "-1" }, title),
     action ? h("div", { class: "painel-topo-acoes" }, action, close) : close);
@@ -2755,13 +2761,14 @@ function backToSheet() {
   if (alvo?.isConnected) alvo.focus({ preventScroll: true }); else focusPanel();
 }
 
-function beginPanel(kind = "", key = "") {
+// `same`: a mesma folha, lida de novo. A origem do foco, o lado e o "Voltar" ficam como estavam.
+function beginPanel(kind = "", key = "", same = false) {
   const panel = document.getElementById("painel");
   holdReminderToast();
   const focused = document.activeElement;
-  if (focused && focused !== document.body && !focused.closest("#painel, #painel-borda")) app.painelOrigem = focused;
+  if (!same && focused && focused !== document.body && !focused.closest("#painel, #painel-borda")) app.painelOrigem = focused;
   // Um link de dentro do card, ou de um anexo aberto por cima, não muda o painel de onde a pessoa veio.
-  const inside = app.gesto?.closest?.("#painel, dialog") && !panel.hidden;
+  const inside = same || app.gesto?.closest?.("#painel, dialog") && !panel.hidden;
   if (!inside) app.painelDe = app.gesto?.closest?.(".pn")?.id || "";
   // O card aberto de dentro dos detalhes de um agente guarda a volta: os mesmos nós, com a rolagem e o que estava aberto.
   if (!inside || kind !== "card") app.voltar = null;
@@ -2796,6 +2803,7 @@ function closePanel(restoreFocus = true) {
   panel.classList.remove("aberto");
   panel.classList.add("fechando");
   document.getElementById("painel-borda")?.remove();
+  app.cardLargura = undefined;
   markOpened();
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   app.painelFechando = setTimeout(() => {
@@ -2899,10 +2907,25 @@ function cardHandle() {
       placePanel();
     };
     const drop = () => {
-      handle.classList.remove("ativa");
-      for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.removeEventListener(name, action);
+      stop();
       save();
     };
+    const stop = () => {
+      handle.classList.remove("ativa");
+      window.removeEventListener("keydown", quit, true);
+      for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.removeEventListener(name, action);
+    };
+    // Esc no meio do arraste desiste dele: nada é guardado e o card continua aberto.
+    const quit = (now) => {
+      if (!handle.isConnected) return stop();
+      if (now.key !== "Escape") return;
+      now.preventDefault();
+      now.stopPropagation();
+      stop();
+      app.cardLargura = undefined;
+      placePanel();
+    };
+    window.addEventListener("keydown", quit, true);
     try { handle.setPointerCapture(event.pointerId); } catch (error) { /* sem captura: segue pela borda */ }
     handle.classList.add("ativa");
     for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.addEventListener(name, action);
@@ -2918,19 +2941,34 @@ function cardHandle() {
   return handle;
 }
 
-// O formulário do card guarda o que se digita no rascunho. A anotação ou o anexo ainda não aplicado se perderia ao trocar.
+const sheetOpen = () => { const panel = document.getElementById("painel"); return !panel.hidden && !panel.classList.contains("fechando"); };
+const cardOpen = (id) => app.folha === "card:" + id && sheetOpen();
+
+// O formulário do card guarda o que se digita no rascunho. A anotação, o link, o anexo ou o motivo de arquivar ainda não
+// aplicado se perderia: conta o campo em que a pessoa mexeu, que não está vazio nem voltou ao que era.
+const UNAPPLIED = "#painel :is(.material-form, .material-editar form) :is(input, textarea, select)";
+const typed = new WeakSet(), valueBefore = new WeakMap();
+document.addEventListener("focusin", ({ target }) => { if (target.matches?.(UNAPPLIED) && !valueBefore.has(target)) valueBefore.set(target, target.value); });
+document.addEventListener("input", ({ target }) => { if (target.matches?.(UNAPPLIED)) typed.add(target); });
+function unapplied() {
+  return Boolean(app.folha?.startsWith("card:")) && sheetOpen() && [...document.querySelectorAll(UNAPPLIED)].some((field) => typed.has(field)
+    && field.value.trim() && field.value !== (valueBefore.get(field) ?? field.defaultValue ?? ""));
+}
+
+// Antes de trocar ou fechar o card a pedido da pessoa; `false` quando ela prefere ficar.
 function leaveCard() {
-  const panel = document.getElementById("painel");
-  if (!app.folha?.startsWith("card:") || panel.hidden || !panel.querySelector(".material-form[data-digitado]")) return true;
+  if (!unapplied()) return true;
   if (window.confirm("Descartar o texto não aplicado deste card?")) return true;
   app.abrindoPainel = true;  // este clique não é um clique fora
   setTimeout(() => { app.abrindoPainel = false; }, 0);
   return false;
 }
-document.addEventListener("input", (event) => event.target.closest?.("#painel .material-form")?.setAttribute("data-digitado", ""));
+function leavePanel(restoreFocus) {
+  if (leaveCard()) closePanel(restoreFocus);
+}
 
 // De onde saiu o último clique ou tecla: diz de que painel o card foi aberto.
-for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => { app.gesto = event.target; }, true);
+for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => { app.gesto = event.target; app.gestoVezes = event.detail || 0; }, true);
 window.addEventListener("mesa:mudou", () => { placePanel(); markOpened(); });
 
 // Marca na lista de Agentes o coordenador ou o card aberto ao lado. A lista se refaz sozinha: enquanto há folha, a marca volta.
@@ -3509,6 +3547,7 @@ function fillPlansPanel() {
 
 // `chosen`: o plano que já abre expandido, sem filtrar o quadro.
 function openPlans(chosen) {
+  if (!leaveCard()) return;
   app.planoAberto = typeof chosen === "string" ? chosen : null;
   app.painelLembretes = false;
   beginPanel();
@@ -4101,7 +4140,10 @@ function teamLights() {
 // Ocupa o lugar do card, uma folha por vez. O mesmo nome, clicado de novo, fecha: aí, ou se a pessoa desistir, devolve 0.
 function startPanel(key) {
   const panel = document.getElementById("painel");
-  if (app.folha === key && panel.classList.contains("aberto") && !app.gesto?.closest?.("#painel")) { closePanel(); return 0; }
+  if (app.folha === key && panel.classList.contains("aberto") && !app.gesto?.closest?.("#painel")) {
+    if (!(app.gestoVezes > 1)) closePanel();
+    return 0;
+  }
   if (!leaveCard()) return 0;
   app.painelLembretes = false;
   app.painelTarefa = null;
@@ -4112,7 +4154,7 @@ function startPanel(key) {
 
 function teamPanel(mark, title, note, ...body) {
   fill(document.getElementById("painel"), h("header", { class: "agt-topo" }, mark, h("div", {}, h("h2", { id: "painel-titulo", tabindex: "-1" }, title), note ? h("p", {}, note) : null),
-    h("button", { type: "button", class: "botao-icone discreto", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"))), h("div", { class: "agt-corpo" }, body));
+    h("button", { type: "button", class: "botao-icone discreto", title: "Fechar", "aria-label": "Fechar painel", onclick: leavePanel }, icon("fechar"))), h("div", { class: "agt-corpo" }, body));
   focusPanel();
 }
 
@@ -6334,6 +6376,7 @@ function drawQueue() {
 }
 
 function openQueueChat(job) {
+  if (!leaveCard()) return;
   const view = createChatColumn(job.id);
   view.chat = { agente: job.agente || "claude", conversa: job.conversa, estado: job.situacao === "rodando" ? "trabalhando" : "terminou" };
   app.fila.chat = view;
@@ -7127,6 +7170,7 @@ function showMenuOrganizer() {
       h("button", { type: "button", class: "botao pequeno", onclick: () => save(DEFAULT_PINNED, DEFAULT_PINNED[0]) }, "Voltar ao menu inicial"));
   };
   draw();
+  if (!leaveCard()) return;
   showPanel(h("h2", {}, "Organizar menu"), h("p", { class: "vazio" }, "A escolha vale só neste computador. As teclas Alt+número seguem a ordem do menu."), list);
 }
 
@@ -7517,7 +7561,7 @@ function listen() {
 }
 
 // O botão Voltar do navegador também troca de tela: o card aberto não fica por cima dela.
-window.addEventListener("hashchange", () => { closePanel(false); render(); });
+window.addEventListener("hashchange", () => { leavePanel(false); render(); });
 
 // `?tarefa=<id>` abre o painel da tarefa na carga (link da extensão do VS Code); o hash continua das visões.
 function openFromLink() {
@@ -7567,6 +7611,7 @@ function shortcutIconLegend() {
 }
 
 function showShortcuts() {
+  if (!leaveCard()) return;
   showPanel(h("h2", {}, "Atalhos de teclado"), h("p", { class: "vazio" }, "Disponíveis quando você não estiver preenchendo um campo."),
     h("dl", { class: "atalhos" },
       h("dt", {}, h("kbd", {}, "/")), h("dd", {}, "Focar o filtro da visão"),
@@ -7587,29 +7632,48 @@ document.addEventListener("keydown", (event) => {
   // Com o visualizador aberto, o próprio <dialog> trata Esc e as setas; o painel por trás fica intacto.
   if (app.visualizador) return;
   if (event.key === "Escape" && app.menuOpen) { event.preventDefault(); setMenuOpen(false, true); return; }
-  if (event.key === "Escape" && !document.getElementById("painel").hidden) { event.preventDefault(); closePanel(); return; }
+  if (event.key === "Escape" && !document.getElementById("painel").hidden) {
+    // Uma coisa por vez: o menu e os filtros abertos fecham antes da folha.
+    if (document.querySelector(":popover-open, .barra-filtro.filtros-abertos")) return;
+    event.preventDefault();
+    if (!closeListMenu()) leavePanel();
+    return;
+  }
   const target = event.target instanceof Element ? event.target : null;
   if (target && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
   if (event.ctrlKey || event.metaKey) return;
   if (event.altKey) {
     if (!event.shiftKey && /^[0-9]$/.test(event.key)) {
-      event.preventDefault(); setMenuOpen(false); closePanel(false); location.hash = menuOrder()[(Number(event.key) + 9) % 10];
+      event.preventDefault();
+      if (!leaveCard()) return;
+      setMenuOpen(false); closePanel(false); location.hash = menuOrder()[(Number(event.key) + 9) % 10];
     }
     return;
   }
   if (event.key === "/" && !event.shiftKey) {
     const filter = document.getElementById("filtro");
-    if (!filter.closest(".filtro").hidden) { event.preventDefault(); closePanel(false); filter.focus(); filter.select(); }
+    if (!filter.closest(".filtro").hidden) { event.preventDefault(); if (!leaveCard()) return; closePanel(false); filter.focus(); filter.select(); }
   } else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
 });
-// Clique fora do painel fecha; clique que abre outra tarefa apenas troca o conteúdo.
+// O menu aberto num painel (Opções ou Trocar). Ele já fecha com o toque fora dele; aqui, com Esc e a folha aberta.
+function closeListMenu() {
+  const menu = document.querySelector(".pn:not([hidden]) :is(.pn-menu, .pn-troca):not([hidden])");
+  if (!menu) return false;
+  const opener = menu.closest(".pn").querySelector('[aria-haspopup="menu"][aria-expanded="true"]');
+  document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: -1 }));
+  opener?.focus();
+  return true;
+}
+
+// Clicar numa área vazia da tela fecha a folha. Um controle só faz o que é dele, e num painel nada a fecha.
+const KEEPS_SHEET = "#painel-borda, .pn, .pn-atalho, .card, a, button, input, select, textarea, label, summary, .quadro-ocultas, #opcoes, "
+  + "[role=button], [role=menu], [role=menuitem], [role=menuitemradio], [role=option], [role=tab], [popover]";
 document.addEventListener("click", (event) => {
   const panel = document.getElementById("painel");
   if (app.abrindoPainel) { app.abrindoPainel = false; return; }
   if (app.visualizador || event.composedPath().some(node => node instanceof Element && node.matches("dialog.visualizador, .menu-codigo-tarefa"))) return;
-  // Mover, abrir ou fechar um painel, e mudar a largura do card, não é clicar fora dele.
-  if (event.target.closest?.("#painel-borda, .pn-cab, .pn-borda, .pn-menu, .pn-atalho")) return;
-  if (!panel.hidden && !event.composedPath().includes(panel)) closePanel(false);
+  if (panel.hidden || event.composedPath().includes(panel) || event.composedPath().some((node) => node instanceof Element && node.matches(KEEPS_SHEET))) return;
+  leavePanel(false);
 });
 document.addEventListener("DOMContentLoaded", () => {
   renderTheme();
@@ -7777,7 +7841,7 @@ async function moveCard(id, columnId, cards = [], position = 0) {
   if (!moving) return;
   if (app.rascunho.tarefas[id]?.arquivar) return;
   if (roleOf(columnId) === "arquivado" && moving.papel !== "arquivado") {
-    openTask(id);
+    if (!cardOpen(id)) openTask(id);
     announce("Use Arquivar no card e informe o motivo.");
     return;
   }
@@ -7837,7 +7901,7 @@ function movedNotice(task, columnId) {
 }
 
 function renameColumn(column) {
-  if (app.salvando) return;
+  if (app.salvando || !leaveCard()) return;
   const input = h("input", { name: "nome-coluna", value: column.nome, required: true, autocomplete: "off" });
   const form = h("form", { class: "formulario", onsubmit: async (event) => {
     event.preventDefault();
@@ -7876,7 +7940,8 @@ function archiveAction(task, base) {
       const reason = input.value.trim();
       if (!reason || !app.editando || app.salvando) return;
       draftTask(task.id, {}, { arquivar: reason }, base);
-      closePanel();
+      input.value = "";
+      leavePanel();
       render();
       announce("Arquivamento no rascunho. Use Salvar para gravar.");
     } },
@@ -7948,7 +8013,7 @@ function editForm(task, originalReport, base) {
     e.preventDefault();
     if (app.salvando) return;
     stage(e.target);
-    closePanel();
+    leavePanel();
     render();
     announce("Rascunho atualizado. Use Salvar para gravar as alterações.");
   } },
@@ -8027,9 +8092,16 @@ function moveWindow(day, entry, target) {
   render();
 }
 
+// Relê o card aberto quando a tela entra na edição ou sai dela. Também lê o que mudou desde que ele foi aberto.
+function reloadCard() {
+  if (app.folha?.startsWith("card:") && sheetOpen()) return openTask(app.folha.slice("card:".length), null, { recarga: true });
+}
+
 function startEditing() {
+  if (!leaveCard()) return;
   app.editando = true;
   render();
+  reloadCard();
 }
 
 function draftExitLabel(count) {
@@ -8068,18 +8140,19 @@ function renderToolbar() {
 
 async function discardDraft() {
   if (app.salvando) return false;
-  if (draftCount() && !window.confirm("Descartar as alterações não salvas?")) return false;
+  if ((draftCount() || unapplied()) && !window.confirm("Descartar as alterações não salvas?")) return false;
   app.rascunho = emptyDraft();
   app.anexosRascunho = {};
   persistDraft();
   app.editando = false;
   app.pendente = false;
   await refresh();
+  await reloadCard();
   return true;
 }
 
 async function saveDraft() {
-  if (app.salvando || !draftCount()) return;
+  if (app.salvando || !draftCount() || !leaveCard()) return;
   app.salvando = true;
   renderToolbar();
   announce("Salvando alterações…");

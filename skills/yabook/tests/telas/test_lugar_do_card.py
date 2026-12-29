@@ -375,6 +375,150 @@ class LugarDoCardTest(unittest.TestCase):
         self.web.clicar("#pn-agentes .ap-titulo", "Obra")
         self.assertIn("Obra", self.titulo())
 
+    # Texto ainda não aplicado: pergunta antes de sair do card, e só quando há o que perder
+    ABERTA = "(() => { const no = document.getElementById('painel'); return !no.hidden && !no.classList.contains('fechando'); })()"
+
+    def editar(self, tamanho=(1920, 1080)):
+        """O card aberto pela lista, em edição, com "Nova anotação" aberta e as respostas da pergunta sob controle."""
+        self.carregar(tamanho)
+        self.da_lista()
+        self.web.clicar("#painel button", "Editar")
+        self.web.ver("Editar tarefa", "#painel")
+        self.web.js("window.perguntas = 0; window.resposta = false; window.confirm = () => { perguntas += 1; return resposta; }; "
+                    "[...document.querySelectorAll('#painel .material-form')].find((no) => no.textContent.includes('Aplicar anotação')).id = 'nota'; document.querySelector('#nota').closest('details').open = true")
+
+    def anotar(self, texto="Texto pela metade"):
+        self.web.escrever("#nota textarea", texto)
+
+    def ficou(self, perguntas, motivo):
+        self.assertEqual(self.web.js("[perguntas, %s, document.querySelector('#nota textarea')?.value]" % self.ABERTA), [perguntas, True, "Texto pela metade"], motivo)
+
+    def test_anotacao_nao_aplicada_pergunta_em_todo_jeito_de_sair(self):
+        self.editar()
+        self.anotar()
+        saidas = [("o mesmo card", lambda: self.web.clicar("#pn-agentes .ap-tarefa")), ("clique em área vazia", lambda: self.web.clicar_em(1300, 1000)),
+                  ("Esc", lambda: self.web.tecla("Escape")), ("X", lambda: self.web.clicar("#painel [aria-label='Fechar painel']")),
+                  ("outro nome", lambda: self.web.clicar("#pn-agentes .ap-titulo", "Obra")), ("Lembretes", lambda: self.web.js("openReminders(true)")),
+                  ("Atalhos", lambda: self.web.js("showShortcuts()")), ("Planos", lambda: self.web.js("openPlans()")), ("Salvar", lambda: self.web.js("draftCount = () => 1; saveDraft()"))]
+        for vez, (nome, sair) in enumerate(saidas, 1):
+            sair()
+            self.ficou(vez, nome)
+        self.web.js("resposta = true")
+        self.web.clicar("#pn-agentes .ap-tarefa")
+        self.fechada("o mesmo card fechar depois do sim")
+        self.assertEqual(self.web.js("perguntas"), len(saidas) + 1)
+
+    def test_mudar_de_tela_tambem_pergunta(self):
+        self.editar()
+        self.anotar()
+        self.web.js("location.hash = 'semana'")
+        self.web.esperar("perguntas === 1", "a pergunta")
+        self.ficou(1, "outra tela")
+
+    def test_campo_vazio_desfeito_ou_aplicado_nao_pergunta(self):
+        self.editar()
+        self.anotar()
+        self.anotar("")
+        self.web.clicar("#pn-agentes .ap-tarefa")
+        self.fechada("fechar com o campo vazio")
+        self.assertEqual(self.web.js("perguntas"), 0)
+        self.editar()
+        self.anotar()
+        self.web.escrever("#nota input", "Título")
+        self.web.clicar("#nota button")
+        self.web.ver("· Título", "#painel")
+        self.web.tecla("Escape")
+        self.fechada("fechar com a anotação aplicada")
+        self.assertEqual(self.web.js("perguntas"), 0)
+
+    def test_motivo_de_arquivar_nao_aplicado_pergunta(self):
+        self.editar()
+        self.web.js("document.querySelector('#painel .material-editar').open = true")
+        self.web.escrever("#painel textarea[name=motivo]", "Já foi feito")
+        self.web.tecla("Escape")
+        self.assertEqual(self.web.js("[perguntas, %s, document.querySelector('#painel textarea[name=motivo]').value]" % self.ABERTA), [1, True, "Já foi feito"])
+        self.web.clicar("#painel button", "Arquivar no rascunho")  # aplicado: fecha sem perguntar
+        self.fechada("fechar depois de arquivar no rascunho")
+        self.assertEqual(self.web.js("perguntas"), 1)
+
+    def test_descartar_pergunta_uma_vez_e_rele_o_card(self):
+        self.editar()
+        self.anotar()
+        self.web.js("resposta = true")
+        self.web.js("document.getElementById('descartar').click()")  # a folha cobre a barra do Quadro
+        self.web.esperar("document.querySelector('#painel .painel-topo-acoes')?.textContent.includes('Editar') && !document.querySelector('#nota')", "o card voltar da edição")
+        self.assertEqual(self.web.js("[perguntas, %s, document.getElementById('painel').dataset.lado]" % self.ABERTA), [1, True, "esq"])
+        self.web.js("document.querySelector('#edicao button').click()")  # pela barra do Quadro: o card aberto entra na edição
+        self.web.ver("Editar tarefa", "#painel")
+
+    # O fundo continua clicável
+    def test_controle_faz_o_que_faz_e_so_area_vazia_do_quadro_fecha(self):
+        self.carregar()
+        self.detalhes()
+        for seletor in ("#pn-agentes .ap-recolher", "#pn-agentes .ap-co button", "#pn-agentes [data-mais]", "#edicao button"):
+            self.web.clicar(seletor)
+            self.assertTrue(self.web.js(self.ABERTA), seletor)
+        self.web.js("window.vazio = (() => { const r = document.querySelector('#pn-agentes .ap-cab').getBoundingClientRect(); return [r.left + r.width * .7, r.top + r.height / 2]; })()")
+        self.web.clicar_em(*self.web.js("vazio"))
+        self.assertTrue(self.web.js(self.ABERTA), "área vazia do painel")
+        self.web.js("setFiltersOpen(true)")
+        self.web.clicar("#opcoes button, #opcoes select, #opcoes summary")
+        self.assertTrue(self.web.js(self.ABERTA), "filtro")
+        self.web.js("setFiltersOpen(false)")
+        self.web.clicar_em(1300, 1000)
+        self.fechada("a área vazia do Quadro fechar")
+
+    def test_o_mesmo_card_fecha(self):
+        self.carregar()
+        self.da_lista()
+        self.web.clicar("#pn-agentes .ap-tarefa")
+        self.fechada("o mesmo card fechar")
+        self.web.clicar(".card", "Revisar o cadastro")
+        self.medir()
+        self.web.js("app.gestoVezes = 2; openTask(app.folha.slice(5))")  # o segundo clique de um clique duplo
+        self.assertTrue(self.web.js(self.ABERTA))
+
+    # Esc, uma coisa por vez
+    def test_esc_no_meio_do_arraste_volta_a_largura_de_antes(self):
+        self.carregar(largura=700)
+        self.da_lista()
+        x = self.web.js("document.getElementById('painel-borda').getBoundingClientRect().left + 4")
+        self.web._mouse("mouseMoved", x, 300)
+        self.web._mouse("mousePressed", x, 300, button="left", clickCount=1)
+        self.web._mouse("mouseMoved", x + 200, 300, button="left", buttons=1)
+        self.assertEqual(self.largura(), 900)
+        self.web.tecla("Escape")
+        self.assertEqual((self.largura(), self.guardada(), self.web.js(self.ABERTA)), (700, "700", True))
+        self.web._mouse("mouseMoved", x + 250, 300, button="left", buttons=1)
+        self.web._mouse("mouseReleased", x + 250, 300, button="left", clickCount=1)
+        self.assertEqual((self.largura(), self.guardada(), self.web.js(self.ABERTA)), (700, "700", True))
+        self.web.tecla("Escape")
+        self.fechada("o Esc seguinte fechar")
+
+    def test_esc_com_o_menu_do_painel_aberto_fecha_so_o_menu(self):
+        self.carregar()
+        self.detalhes()
+        for botao, menu in (("[data-mais]", ".pn-menu"), (".ap-trocar", ".pn-troca")):
+            with self.subTest(menu):
+                self.web.clicar("#pn-agentes " + botao)
+                self.web.esperar("document.querySelector('#pn-agentes %s:not([hidden])')" % menu, "o menu abrir")
+                self.web.tecla("Escape")
+                self.assertEqual(self.web.js("[Boolean(document.querySelector('#pn-agentes %s:not([hidden])')), %s, document.activeElement.matches('%s')]" % (menu, self.ABERTA, botao)), [False, True, True])
+        self.web.tecla("Escape")
+        self.fechada("o Esc seguinte fechar a folha")
+
+    def test_voltar_continua_quando_o_card_nao_abre(self):
+        self.carregar()
+        self.detalhes()
+        self.web.js("window.pedir = api; api = (rota) => (rota.includes('/api/tarefa/') ? Promise.reject(new Error('fora do ar')) : pedir(rota));"
+                    " const no = document.createElement('button'); no.id = 'abre-card'; no.textContent = 'Card'; no.onclick = () => openTask(app.estado.tarefas[0].id); document.querySelector('#painel .agt-corpo').prepend(no)")
+        self.web.clicar("#abre-card")
+        self.web.ver("Não foi possível abrir a tarefa", "#painel")
+        self.web.clicar("#painel button", "Tentar novamente")
+        self.web.ver("Não foi possível abrir a tarefa", "#painel")
+        self.web.clicar("#painel .painel-voltar button")
+        self.assertIn("Obra", self.titulo())
+
     def test_na_tela_agentes_sem_painel(self):
         self.carregar(agentes="")
         self.web.js("location.hash = 'agentes'")
