@@ -67,7 +67,8 @@ class DataTest(Base):
         self.assertIn("Tasks sem enviar nem receber há 2 h", found["tasks"]["texto"])
         self.assertIn("Sem acesso à rede", found["tasks"]["texto"])
         self.assertEqual(found["docs"]["estado"], "em_dia")
-        self.assertIn("Baixou 2 commit(s)", found["docs"]["texto"])
+        self.assertIn("Baixou 2 commits", found["docs"]["texto"])
+        self.assertEqual(found["docs"]["resumo"], "Baixou 2 commits, sem lista de termos restritos")
         self.assertIn("lista de termos", found["docs"]["nota"])
 
     def test_short_wait_is_not_an_error(self):
@@ -125,6 +126,14 @@ class DataTest(Base):
             with patch.object(launcher.processes, "run", side_effect=failure), self.assertRaisesRegex(ValueError, text):
                 launcher.news("0.1.0")
 
+    def test_last_round_ignores_the_part_that_did_not_run(self):
+        self.assertIsNone(launcher.last_round(self.config))
+        folder = self.config.parent / "pcs-iguais"
+        folder.mkdir()
+        early, late = (self.now - timedelta(hours=3)).isoformat(), self.now.isoformat()
+        (folder / "estado.json").write_text(json.dumps(dict(partes=dict(docs=dict(em=early), tasks=dict(em=late, pulou="desligado")))), encoding="utf-8")
+        self.assertEqual(launcher.last_round(self.config), early)
+
     def test_failure_of_the_program_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))
         with self.assertRaisesRegex(ValueError, "pcs_iguais.repositorios aceita"):
@@ -144,9 +153,10 @@ class DataTest(Base):
 
 class WindowTest(Base):
     """A janela de verdade, sem rede e sem aparecer; sem Tk ou sem tela, não roda."""
-    def open(self):
+    def open(self, scale=None):
         try:
-            window = launcher.Window(self.config, check=False)
+            import yabook_janela
+            window = yabook_janela.Window(self.config, check=False, scale=scale)
         except Exception as error:
             # no CI, um passo próprio abre uma tela e exige a janela; erro de código nunca vira teste pulado
             if os.environ.get("YABOOK_TESTE_JANELA") or type(error).__name__ not in ("TclError", "ModuleNotFoundError"):
@@ -155,7 +165,7 @@ class WindowTest(Base):
         self.addCleanup(gc.collect)  # roda depois de fechar: o Tk precisa ser solto por quem o abriu
         self.addCleanup(window.close)
         window.root.withdraw()
-        self.wait(window, lambda: "Lendo…" not in self.texts(window.rows))
+        self.wait(window, lambda: window.ready)
         return window
 
     def wait(self, window, ready):
@@ -164,34 +174,42 @@ class WindowTest(Base):
             window.root.update()
         self.assertTrue(ready())
 
-    def texts(self, widget):
-        found = [str(widget["text"])] if "text" in widget.keys() else []
-        return found + [text for child in widget.winfo_children() for text in self.texts(child)]
+    def texts(self, canvas):
+        return [canvas.itemcget(item, "text") for item in canvas.find_all() if canvas.type(item) == "text"]
+
+    def labels(self, window):
+        return [label for _, label, _ in window.buttons]
+
+    def news(self, window, found):
+        window.done.put(("versao", found, None))
+        self.wait(window, lambda: window.found)
 
     def test_only_the_part_that_failed_offers_to_try_again(self):
         self.write(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
-        self.state(tasks=(["parado"], ["sem rede"]), docs=([], []))
+        self.state(tasks=(["conflito"], ["sem rede"]), docs=([], []))
         window, asked = self.open(), []
-        self.assertEqual(self.texts(window.rows).count("Tentar de novo"), 1)
+        self.assertEqual(self.labels(window), ["Tentar de novo", "Sincronizar agora"])
+        self.assertIn("O Tasks não sincronizou", self.texts(window.canvas))
         with patch.object(launcher, "sync", side_effect=lambda config, chosen: asked.append(chosen) or []):
-            button = next(child for row in window.rows.winfo_children() for child in row.winfo_children()
-                          if child.winfo_class() == "TButton")
-            button.invoke()
-            window.start()  # um segundo clique no meio não abre outra rodada
+            window.walk(1)
+            window.press()
+            self.assertEqual(self.labels(window), [])  # um segundo clique no meio não abre outra rodada
+            window.start()
             self.wait(window, lambda: not window.busy)
         self.assertEqual(asked, [["tasks"]])
 
     def test_situation_that_cannot_be_read_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))
-        self.assertIn("pcs_iguais.repositorios aceita", " ".join(self.texts(self.open().rows)))
+        self.assertIn("pcs_iguais.repositorios aceita", " ".join(self.texts(self.open().canvas)))
 
     def test_background_work_does_not_hold_the_window(self):
         window, seen = self.open(), []
-        with patch.object(launcher.threading, "Thread", side_effect=lambda target, args, daemon: seen.append((target, *args)) or unittest.mock.Mock()):
+        import yabook_janela
+        with patch.object(yabook_janela.threading, "Thread", side_effect=lambda target, args, daemon: seen.append((target, *args)) or unittest.mock.Mock()):
             window.read()
             window.start()
         for item in (value for call in seen for value in call):
-            self.assertFalse(isinstance(getattr(item, "__self__", None), launcher.Window) or getattr(item, "__closure__", None), item)
+            self.assertFalse(isinstance(getattr(item, "__self__", None), yabook_janela.Window) or getattr(item, "__closure__", None), item)
 
     def test_failure_and_round_in_progress_are_shown(self):
         window = self.open()
@@ -199,7 +217,43 @@ class WindowTest(Base):
             with patch.object(launcher, "sync", side_effect=answer):
                 window.start()
                 self.wait(window, lambda: not window.busy)
-            self.assertIn(text, window.status["text"])
+            self.assertIn(text, " ".join(self.texts(window.canvas)))
+
+    def test_list_of_changes_opens_scrolls_and_closes(self):
+        window = self.open()
+        self.news(window, [("0.%d.0" % number, ["Mudança %d" % number]) for number in range(30, 0, -1)])
+        self.assertEqual(self.labels(window), ["Ver mudanças", "Sincronizar agora"])
+        window.go("mudancas")
+        self.assertIn("São 30 versões desde a sua.", self.texts(window.canvas))
+        self.assertIn("Mudança 1", self.texts(window.list))
+        before = window.list.yview()[0]
+        window.scroll(unittest.mock.Mock(num=5, delta=0, keysym="??"))
+        self.assertGreater(window.list.yview()[0], before)
+        window.go("inicio")
+        self.assertEqual((window.list, self.labels(window)), (None, ["Ver mudanças", "Sincronizar agora"]))
+
+    def test_nothing_is_drawn_outside_the_window(self):
+        """Erro comprido em todas as partes, mais linhas do que as de hoje e tela ampliada."""
+        for scale in (1, 1.25, 1.5, 2):
+            window = self.open(scale)
+            window.items = [dict(id=key, nome=name, estado="aviso", resumo="Falhou às 22h40", texto="C:/caminho/" + "muito-longo/" * 12 + " e o motivo. " * 9)
+                            for key, name in launcher.NAMES.items()] + [dict(id="nova", nome="Parte nova", estado=state, texto="Texto " * 40) for state in ("em_dia", "espera")]
+            self.news(window, [("0.2.0", ["Título comprido " * 20])])
+            for screen in ("mudancas", "inicio"):
+                window.go(screen)
+                width, height = window.size
+                left, top, right, bottom = window.canvas.bbox("all")
+                room = 2 * scale + 1  # o Tk conta a ponta da linha do rodapé
+                self.assertTrue(left >= -room and top >= 0 and right <= width + room and bottom <= height and height <= 800 * scale, (scale, screen, window.canvas.bbox("all"), width, height))
+
+    def test_headline_puts_the_failure_before_the_new_version(self):
+        self.open()  # sem Tk, o módulo da tela não abre
+        from yabook_janela import headline
+        fine, bad, new = dict(nome="Docs", estado="em_dia"), dict(nome="Tasks", estado="aviso"), dict(estado="novidade")
+        self.assertEqual(headline(new, [fine, bad], (), True), ("O Tasks não sincronizou", "Docs está em dia."))
+        self.assertEqual(headline(new, [fine, dict(fine, nome="Memória")], (), True), ("Há uma versão nova do Plugin", "Docs e Memória estão em dia."))
+        self.assertEqual(headline(dict(estado="em_dia"), [fine], (), True)[0], "Tudo em dia")
+        self.assertEqual(headline(new, [bad, bad], (), True)[0], "2 partes precisam de atenção")
 
 
 if __name__ == "__main__":
