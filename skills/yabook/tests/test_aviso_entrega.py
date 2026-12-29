@@ -12,6 +12,25 @@ import aviso_entrega as aviso
 import yabook_hook as hook
 
 
+class PythonNameTest(unittest.TestCase):
+    def test_linux_and_mac_use_python3(self):
+        script = Path(aviso.__file__).with_name("stdio_utf8.py")
+        code = compile(script.read_text(encoding="utf-8"), str(script), "exec")
+        for system, expected in (("posix", "python3"), ("nt", "python")):
+            with patch.object(os, "name", system):
+                values = {}
+                exec(code, values)
+            self.assertEqual(values["PYTHON"], expected)
+
+    def test_no_notice_fixes_the_name(self):
+        for text in (aviso.WAIT_NOTICE, aviso.DELIVERY_NOTICE, hook.DECISION_NOTICE):
+            self.assertIn(aviso.PYTHON + ' "', text)
+        for name in ("aviso_entrega.py", "yabook_entregar.py", "yabook_hook.py"):
+            source = Path(aviso.__file__).with_name(name).read_text(encoding="utf-8")
+            self.assertNotIn('python \\"%s', source)
+            self.assertNotIn('python "%s', source)
+
+
 class DetectionTest(unittest.TestCase):
     def test_sleep_with_a_ci_command(self):
         for command in ("sleep 60; gh pr checks 12", "Start-Sleep -Seconds 30; gh run list -L 1",
