@@ -111,6 +111,7 @@ function createTasksPanel(vscode, context, start, own, patience = 4000) {
 
   async function load(place) {
     const target = panel;
+    if (!target) return;  // fechada enquanto a pergunta esperava
     alive = framed = false;
     target.webview.html = noticeHtml('Abrindo o Tasks…');
     const board = await start();
@@ -158,7 +159,7 @@ function createTasksPanel(vscode, context, start, own, patience = 4000) {
       },
     }));
   }
-  return { open, isOpen: () => Boolean(panel), reload: async () => (!panel ? open() : await mayReplace() ? load() : undefined) };
+  return { open, load, mayReplace, isOpen: () => Boolean(panel), reload: async () => (!panel ? open() : await mayReplace() ? load() : undefined) };
 }
 
 module.exports = { createTasksPanel, allowedLink, allowedPlace, frameHtml, VIEW };
