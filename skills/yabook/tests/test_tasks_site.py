@@ -1689,6 +1689,8 @@ class Element {
   addEventListener(k, v) { this.events[k] = v; }
   append(...n) { this.childNodes.push(...n); }
   replaceChildren(...n) { this.childNodes = n.flat(); }
+  get dataset() { return this.dados ||= {}; }
+  set dataset(dados) { this.dados = dados; }
   querySelector() { return null; }
   get elements() { return Object.fromEntries(flatten(this).filter(n => n.name).map(n => [n.name, n])); }
   focus() {}
@@ -1709,10 +1711,10 @@ class FormData {
 const panel = new Element("aside");
 const ctx = vm.createContext({Node: Element, FormData, Blob, URL, TextDecoder, console, setTimeout(){}, clearTimeout(){}, requestAnimationFrame(){},
   localStorage: {getItem(){return null;}, setItem(){}}, window: {addEventListener(){}},
-  document: {querySelector(){return {content: "token"};}, addEventListener(){}, createElement: t => new Element(t),
+  document: {querySelector(){return {content: "token"};}, querySelectorAll(){return [];}, addEventListener(){}, createElement: t => new Element(t),
     createTextNode: t => new Element("#text", t), getElementById: () => panel}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext("app.rascunho = emptyDraft(); app.editando = true; announce = render = renderToolbar = closePanel = () => {};", ctx);
+vm.runInContext("app.rascunho = emptyDraft(); app.editando = true; announce = render = renderToolbar = closePanel = placePanel = markOpened = () => {};", ctx);
 const submit = form => form.events.submit({preventDefault(){}, target: form});
 const inputs = (form, tag) => flatten(form).filter(n => n.tag === tag);
 """
@@ -1734,7 +1736,7 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
     ctx.antes = {...antes};
     vm.runInContext(`app.rascunho = emptyDraft(); api = async () => detail;
       app.estado = {hoje: "2026-12-23", rotulos: {}, colunas: [{id: "andamento", nome: "Em andamento", papel: "ativo"}], tarefas: [antes]};`, ctx);
-    await vm.runInContext("openTask('t1')", ctx);
+    await vm.runInContext("openTask('t1', null, {recarga: true})", ctx);
     const forms = flatten(panel).filter(n => n.tag === "form");
     const material = forms.find(n => n.textContent.includes(title) && (fill.length > 1 || n.textContent.includes("Endereço do link")));
     [...inputs(material, "input"), ...inputs(material, "textarea")].slice(0, fill.length).forEach((n, i) => { n.value = fill[i]; });
@@ -1892,7 +1894,7 @@ const addLink = async () => {
 };
 (async () => {
   ctx.state = state; ctx.served = version("r1", old);
-  vm.runInContext("app.rascunho = emptyDraft(); app.editando = false; api = async () => structuredClone(served); app.estado = state('r1'); startEditing = () => { app.editando = true; };", Object.assign(ctx, {structuredClone}));
+  vm.runInContext("app.rascunho = emptyDraft(); app.editando = false; api = async () => structuredClone(served); app.estado = state('r1'); startEditing = () => { app.editando = true; reloadCard(); };", Object.assign(ctx, {structuredClone}));
   await vm.runInContext("openTask('t1')", ctx);
   ctx.served = version("r2", fresh);
   vm.runInContext("app.estado = state('r2')", ctx);
@@ -1901,7 +1903,7 @@ const addLink = async () => {
   const reread = await addLink();
   ctx.served = version("r2", fresh);
   vm.runInContext("app.rascunho = emptyDraft()", ctx);
-  await vm.runInContext("openTask('t1')", ctx);
+  await vm.runInContext("openTask('t1', null, {recarga: true})", ctx);
   vm.runInContext("app.estado = state('r3')", ctx);
   process.stdout.write(JSON.stringify([reread, await addLink()]));
 })().catch(e => { console.error(e); process.exit(1); });
