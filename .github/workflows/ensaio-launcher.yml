@@ -15,6 +15,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "foto-${{ matrix.os }}", path: "${{ runner.temp }}/fotos"}
+  tema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-tk xvfb imagemagick libglib2.0-bin gsettings-desktop-schemas >/dev/null; bash ensaio/tema.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: foto-tema, path: "${{ runner.temp }}/fotos"}
   volta:
     runs-on: ubuntu-latest
     timeout-minutes: 9
