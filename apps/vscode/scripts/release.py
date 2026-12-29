@@ -2,7 +2,8 @@
 """Publica a versão atual da extensão como release do GitHub, com o `.vsix` anexado.
 
 Tag `vscode-v<versão>` (separada das releases do plugin), apontando para o commit integrado
-na branch principal. Recusa worktree sujo, commit fora da `main` remota e tag já publicada.
+na `dev`, de onde o plugin também sai. Recusa worktree sujo, commit fora da `dev` remota ou sem a suíte
+completa aprovada, e tag já publicada.
 
 Uso: python3 apps/vscode/scripts/release.py [--notas <arquivo.md>] [--dry-run]
 """
@@ -27,6 +28,12 @@ def run(*args, check=True):
     if check and result.returncode:
         raise SystemExit("Falhou: %s\n%s" % (" ".join(args), result.stderr.strip()))
     return result
+
+
+def suite_passed(commit):
+    """O workflow que publica o plugin roda a suíte e os testes da extensão em cada commit integrado."""
+    found = run("gh", "run", "list", "-R", "ya-labs/YABook", "--workflow", "release-plugin.yml", "--commit", commit, "--json", "conclusion").stdout
+    return any(item["conclusion"] == "success" for item in json.loads(found))
 
 
 def body(version, notes):
@@ -66,9 +73,11 @@ def main(argv=None):
     if run("git", "status", "--porcelain").stdout.strip():
         raise SystemExit("Worktree com alterações: publique a partir do commit integrado, sem mudanças locais.")
     run("git", "fetch", "-q", "origin")
-    head, main_head = run("git", "rev-parse", "HEAD").stdout.strip(), run("git", "rev-parse", "origin/main").stdout.strip()
-    if head != main_head:
-        raise SystemExit("HEAD (%s) não é o commit integrado em origin/main (%s)." % (head[:7], main_head[:7]))
+    head = run("git", "rev-parse", "HEAD").stdout.strip()
+    if run("git", "merge-base", "--is-ancestor", head, "origin/dev", check=False).returncode:
+        raise SystemExit("HEAD (%s) não está integrado em origin/dev." % head[:7])
+    if not suite_passed(head):
+        raise SystemExit("A suíte completa de %s não passou ou ainda não terminou: veja o workflow Release do plugin." % head[:7])
     if run("gh", "release", "view", tag, check=False).returncode == 0:
         raise SystemExit("A release %s já existe; suba a versão em apps/vscode/package.json." % tag)
     notes = Path(args.notas).read_text(encoding="utf-8") if args.notas else ""
