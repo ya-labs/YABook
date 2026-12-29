@@ -69,11 +69,13 @@ def off(config):
     window = (cfg.get("pcs_iguais") or {}).pop("janela", None)
     if not window:
         return "A automática já estava desligada."
-    yabook_pcs.scheduler.off(window["agendador"])  # primeiro o agendador: se ele falhar, ainda consta como ligada e dá para repetir
+    other = cfg["pcs_iguais"].get("ligado")  # ligada por uma versão antiga, que não tira esta opção: o agendamento agora é da outra rodada
+    if not other:
+        yabook_pcs.scheduler.off(window["agendador"])  # primeiro o agendador: se ele falhar, ainda consta como ligada e dá para repetir
     if not cfg["pcs_iguais"]:
         del cfg["pcs_iguais"]
     yabook_pcs.task_init.write_config(config, cfg)
-    for name in ("iniciar.py", "avisados.json"):
+    for name in ("avisados.json",) if other else ("iniciar.py", "avisados.json"):
         (yabook_pcs._folder(config) / name).unlink(missing_ok=True)
     return "Automática desligada."
 

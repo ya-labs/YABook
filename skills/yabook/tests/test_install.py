@@ -132,6 +132,11 @@ class InstallTest(Base):
             automatic.off(self.config)
         self.assertTrue(automatic.state(self.config)["ligada"])
 
+    def test_turning_off_keeps_a_round_turned_on_by_an_older_version(self):
+        self.write(**dict(self.before, pcs_iguais=dict(ligado=True, janela=dict(partes=["tasks"], agendador="systemd"))))
+        automatic.off(self.config)
+        self.assertEqual((self.settings()["pcs_iguais"], self.said()), (dict(ligado=True), []))
+
     def test_the_automatic_round_only_touches_its_parts(self):
         self.write(**dict(self.before, pcs_iguais=dict(janela=dict(partes=["memoria", "tasks"], agendador="systemd"))))
         done = []
