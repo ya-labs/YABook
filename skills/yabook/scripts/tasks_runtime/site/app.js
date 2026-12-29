@@ -79,6 +79,31 @@ function readScreen(path, entry) {
   return (entry.pending = mine);
 }
 
+// Guarda no máximo 40 leituras: a mais antiga sai.
+function keptEntry(path) {
+  let entry = screens.get(path);
+  if (!entry) {
+    if (screens.size >= 40) screens.delete(screens.keys().next().value);
+    screens.set(path, entry = {});
+  }
+  return entry;
+}
+
+// As outras abas da tela são lidas por trás, uma de cada vez, para o clique já achar o conteúdo. Ficam fora de
+// `screenReads`: falha nelas não avisa nada na tela atual, e o clique pede de novo.
+let ahead = null;
+async function readAhead(view, paths) {
+  if (ahead) return;
+  ahead = view;
+  try {
+    for (const path of paths) {
+      if (document.hidden || currentView() !== view) return;
+      const entry = keptEntry(path);
+      if (entry.data === undefined) await readScreen(path, entry);
+    }
+  } catch (error) { /* o clique na aba mostra o erro */ } finally { ahead = null; }
+}
+
 // O conteúdo guardado continua na tela, mas quem olha precisa saber que ele não pôde ser conferido.
 function warnStale() {
   const failed = [...screenReads].map((path) => screens.get(path)).find((entry) => entry?.error);
@@ -119,11 +144,7 @@ function rereadFailed() {
 
 async function api(path) {
   if (!SNAPSHOT && KEPT.test(path)) {
-    let entry = screens.get(path);
-    if (!entry) {
-      if (screens.size >= 40) screens.delete(screens.keys().next().value);
-      screens.set(path, entry = {});
-    }
+    const entry = keptEntry(path);
     screenReads.add(path);
     if (entry.data === undefined) return (await readScreen(path, entry)).data;
     if (!reading(entry) && (entry.error || entry.mark !== generation || Date.now() - entry.at > KEPT_AGE)) rereadScreen(path, entry);
@@ -5350,6 +5371,12 @@ const VIEWS = {
     titulo: "Semana",
     descricao: "Limites de uso, atividade e rotinas da semana.",
     icone: "semana",
+    parte: () => SNAPSHOT ? "" : pref("semana.aba", "limites"),
+    esperando: () => h("section", {}, SNAPSHOT ? null : weekTabs(pref("semana.aba", "limites")), loadingState()),
+    adiante(estado) {
+      const first = app.plano || estado.hoje, ref = app.semana || estado.hoje, day = app.rotinas || estado.hoje;
+      return ["/api/plano?data=" + first, "/api/semana?data=" + ref, "/api/ficha?semana=1&data=" + ref, "/api/rotinas?data=" + day];
+    },
     async render(estado) {
       const tab = SNAPSHOT ? "atividade" : pref("semana.aba", "limites");  // a cópia estática só leva a atividade
       if (tab === "rotinas") {
@@ -5564,6 +5591,7 @@ const VIEWS = {
     titulo: "Documentos",
     descricao: "Páginas do Docs deste computador, só para leitura.",
     icone: "livro",
+    parte: () => { const { type, target } = docRoute(); return [type, target].join("/"); },  // trocar de seção não é outra página
     render: () => renderDocs(),
   },
   historico: {
@@ -5654,6 +5682,7 @@ const VIEWS = {
     titulo: "Análises",
     descricao: "Métricas dos resumos diários de cada máquina e as revisões do YABook (plan retro).",
     icone: "grafico",
+    parte: () => pref("analises.aba", "metricas"),  // período, máquina e revisão ficam na tela enquanto leem
     async render() {
       if (pref("analises.aba", "metricas") === "revisoes") return renderReviews();
       const days = pref("metricas.dias", "7");
@@ -6873,7 +6902,9 @@ async function render(updating) {
     // Coluna vazia recolhida não tem área de itens: guarda só as que rolam.
     columns: [...oldBoard.querySelectorAll(".coluna")].map((n) => [n.dataset.coluna, n.querySelector(".itens")?.scrollTop || 0]) } : null;
   const opened = new Set(changedView ? [] : [...main.querySelectorAll("details[open]")].map(detailKey));
-  const quiet = !changedView && app.viewPronta === name;  // o que já está desenhado não volta para "Carregando"
+  // Outra aba ou página da mesma tela é conteúdo novo: não pode ficar parada no anterior esperando o servidor.
+  const part = [name, VIEWS[name].parte?.()].filter(Boolean).join(" ");
+  const quiet = !changedView && app.viewPronta === part;  // o que já está desenhado não volta para "Carregando"
   app.view = name;
   screenReads = new Set();
   warnStale();
@@ -6930,8 +6961,11 @@ async function render(updating) {
     const result = VIEWS[name].render(estado);
     const asynchronous = result && typeof result.then === "function";
     if (asynchronous && !quiet) loading = setTimeout(() => {
-      if (request === app.renderRequest) main.replaceChildren(loadingState());
-    }, 120);
+      if (request !== app.renderRequest) return;
+      app.viewPronta = null;
+      main.replaceChildren(VIEWS[name].esperando?.() || loadingState());
+      restoreControl(savedFocus);
+    }, changedView ? 120 : 30);  // o que já foi lido aparece antes disso, sem piscar
     let node = asynchronous ? await result : result;
     if (request !== app.renderRequest) return;
     clearTimeout(loading);
@@ -6943,7 +6977,9 @@ async function render(updating) {
       if (opened.size) for (const details of node.querySelectorAll("details:not(.agt-outros)")) if (opened.has(detailKey(details))) details.open = true;
       fill(main, node);
     }
-    app.viewPronta = name;
+    app.viewPronta = part;
+    const next = !SNAPSHOT && VIEWS[name].adiante?.(estado);
+    if (next) setTimeout(() => readAhead(name, next), 50);  // depois de a aba atual aparecer
     const board = main.querySelector(".quadro");
     if (scroll) {
       if (board) {
