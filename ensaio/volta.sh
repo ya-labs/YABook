@@ -5,7 +5,7 @@ diz(){ [ "$1" = 0 ] && echo "ok     $2" || { echo "FALHA  $2"; touch "$R/falhou"
 mkdir -p "$HOME/.local/bin" "$R/nova"; printf '#!/bin/sh\nshift\nexec "$@"\n' > "$HOME/.local/bin/rtk"; chmod +x "$HOME/.local/bin/rtk"
 codex --version; claude --version
 rmdir "$R/nova"; U=$(gh api repos/ya-labs/YABook/contents/plugins/yabook/.claude-plugin/plugin.json?ref=plugins --jq .content | base64 -d | python3 -c "import json,sys;print(json.load(sys.stdin)['version'])")
-python3 .github/scripts/publicar_plugin.py --montar "$R/nova" --versao "$U"; N=$R/nova/plugins/yabook  # o código deste ramo com o número da última publicada: a volta à mesma versão é o caso difícil
+mkdir "$R/nova"; git fetch -q --depth 1 origin plugins; git archive FETCH_HEAD plugins/yabook | tar -x -C "$R/nova"; N=$R/nova/plugins/yabook
 A=$HOME/.local/share/yabook/claude-marketplace/plugins/yabook; S=$A/skills/yabook/scripts
 v(){ python3 -c "import json;print(json.load(open('$1/.claude-plugin/plugin.json'))['version'])"; }
 NOVA=$(v "$N"); echo "mais nova: $NOVA"
