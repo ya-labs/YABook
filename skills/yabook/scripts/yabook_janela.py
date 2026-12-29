@@ -26,7 +26,7 @@ THEMES = dict(
                texto="#191a1e", texto2="#50525a", apagado="#8b8d95", acento="#525db8", acento_hover="#434da3", acento_texto="#434da3",
                sobre_acento="#ffffff", erro="#b4213e", erro_fundo="#fbebef", aviso="#7d5400", aviso_fundo="#f9f0db",
                plugin="#f6e6f1", memoria="#e2f2ea", tasks="#e4ecfb", docs="#ece7fa"))
-WIDTH, HEIGHT, MIN_WIDTH, MIN_HEIGHT, ROW, TOP, FOOT, LINE = 560, 512, 480, 380, 68, 80, 52, 19
+WIDTH, HEIGHT, MIN_WIDTH, MIN_HEIGHT, ROW, TOP, FOOT, LINE = 560, 520, 480, 380, 68, 80, 52, 19
 THE = dict(memoria="A Memória", tasks="O Tasks", docs="O Docs")
 # O que aparece à direita da linha: ícone, palavra e cor.
 MARKS = dict(em_dia=("ok", "em dia", "texto2"), espera=("relogio", "esperando", "aviso"), nunca=("traco", "nunca", "texto2"),
@@ -48,7 +48,7 @@ def joined(names):
 
 
 # "Darker" é claro com a barra escura; "Nokto" é o escuro do Adapta.
-DARK_NAME = re.compile(r"dark(?!er)|nokto|night|noir|black|dracula", re.IGNORECASE)
+DARK_NAME = re.compile(r"dark(?!er)|nokto|night|noir|black|dracula|inverse", re.IGNORECASE)
 
 
 def system_theme():
