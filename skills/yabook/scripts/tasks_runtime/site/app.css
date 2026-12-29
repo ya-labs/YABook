@@ -321,22 +321,6 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .conteudo { flex: 1; min-height: 0; overflow: auto; padding: 0 32px 32px; scrollbar-gutter: stable; }
 .conteudo.quadro-ativo { position: relative; overflow: hidden; padding-bottom: 16px; }
-/* Atalhos para colunas fora da área visível: pílulas com status, nome e contagem. */
-.quadro-atalhos { position: absolute; z-index: 2; top: 50%; transform: translateY(-50%); max-height: 70%; max-width: min(12rem, 34%);
-  overflow: auto; display: grid; gap: 6px; padding: 2px; }
-.quadro-atalhos-esquerda { left: 6px; justify-items: start; }
-.quadro-atalhos-direita { right: 6px; justify-items: end; }
-.quadro-atalho { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 32px; padding: 0 12px;
-  border: 1px solid var(--borda-suave); border-radius: 999px; background: color-mix(in srgb, var(--bg-card) 92%, transparent);
-  color: var(--texto); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
-  box-shadow: 0 4px 14px #0000002e; backdrop-filter: blur(6px); transition: background-color .15s, border-color .15s; }
-.quadro-atalho:hover { background: var(--bg-hover); border-color: var(--borda); }
-.quadro-atalho:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
-.quadro-atalho[hidden] { display: none; }
-.quadro-atalho .atalho-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quadro-atalho .atalho-contador { color: var(--texto-2); font-weight: 500; font-variant-numeric: tabular-nums; }
-.quadro-atalho .atalho-seta { flex: none; width: 13px; height: 13px; color: var(--texto-2); }
-.quadro-atalhos-esquerda .atalho-seta { transform: scaleX(-1); }
 .quadro-ocultas { position: relative; min-width: 0; }
 .quadro-ocultas summary { cursor: pointer; list-style: none; }
 .quadro-ocultas summary::-webkit-details-marker { display: none; }
@@ -1830,8 +1814,6 @@ tbody tr:hover td { background: var(--tema-sutil); }
 .progresso .barra i { background: var(--tema-acento); }
 
 /* Atalhos de colunas acompanham as superfícies novas. */
-.quadro-atalho { border-color: var(--tema-linha); background: color-mix(in oklab, var(--tema-superficie) 88%, transparent); box-shadow: var(--sombra-elevada); }
-.quadro-atalho:hover { background: var(--tema-hover); border-color: var(--tema-linha-forte); }
 
 /* Painel lateral do card. */
 .painel { background: var(--tema-superficie); border-left: 1px solid var(--tema-linha); box-shadow: var(--sombra-painel); }
@@ -1974,6 +1956,7 @@ button.metrica-nome { text-align: left; }
   background: var(--bg); color: var(--texto); box-shadow: var(--sombra-painel); font-size: 13px; }
 body:has(.mapa-aviso) .aviso-lembrete { bottom: 72px; }
 @media (max-width: 1100px) { .aviso-lembrete { right: 16px; bottom: 76px; } }  /* acima da mensagem curta do rodapé */
+body:has(.borda-aviso:not([hidden])) .aviso-lembrete { bottom: 76px; }  /* acima do trilho de colunas */
 .aviso-lembrete > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .aviso-lembrete > svg, .aviso-lembrete > .icone { flex: none; width: 16px; height: 16px; }
 .lembretes-lista { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
@@ -2799,3 +2782,40 @@ div.agt-membro { padding: 10px 14px !important; }
 @media (max-width: 1500px) { .doc-leitor { grid-template-columns: 200px minmax(0, 760px) 190px; gap: 24px; } }
 @media (max-width: 1300px) { .doc-leitor { grid-template-columns: 190px minmax(0, 760px); } .doc-secoes { display: none; } }
 @media (max-width: 860px) { .doc-leitor { grid-template-columns: minmax(0, 1fr); } .doc-lado { position: static; max-height: 40vh; } .doc-lista { grid-template-columns: minmax(0, 1fr); } .doc-filtro { width: 100%; } .doc-barra { flex-wrap: wrap; } }
+
+/* Borda do Quadro: vai até a borda, esmaece só onde há mais e troca a barra de rolagem por um trilho de colunas.
+   A folga lateral passa a ser dele, por dentro da rolagem, sem a calha de uma barra vertical que ele nunca tem. */
+.conteudo.quadro-ativo.borda { display: flex; flex-direction: column; padding: 0 0 8px; scrollbar-gutter: auto; }
+.conteudo.borda > .quadro { flex: 1 1 auto; min-height: 0; height: auto; scrollbar-width: none;
+  padding: 0 calc(28px + var(--cobre-dir, 0px)) 8px calc(28px + var(--cobre-esq, 0px));
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--esm-e, 0px), #000 calc(100% - var(--esm-d, 0px)), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 var(--esm-e, 0px), #000 calc(100% - var(--esm-d, 0px)), transparent); }
+.conteudo.borda > .quadro::-webkit-scrollbar { display: none; }
+.borda-aviso { position: relative; flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; height: 34px;
+  padding: 4px calc(8px + var(--cobre-dir, 0px)) 0 calc(8px + var(--cobre-esq, 0px)); }
+.borda-aviso[hidden] { display: none; }
+.borda-aviso button { font-family: inherit; cursor: pointer; }
+.borda-aviso button:focus-visible { outline: 2px solid var(--tema-acento); outline-offset: -2px; }
+.borda-ponto { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.borda-nome { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.borda-conta { flex: none; color: var(--tema-texto-3); font-weight: 600; font-variant-numeric: tabular-nums; }
+.borda-conta:empty { display: none; }
+.borda-ponta { flex: none; display: flex; align-items: center; gap: 4px; width: 46px; height: 30px; padding: 0 4px; border: 0;
+  border-radius: 8px; background: none; color: var(--tema-texto); font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.borda-ponta.antes { justify-content: flex-end; }
+.borda-ponta:not(:disabled):hover { background: var(--tema-hover); }
+.borda-ponta:disabled { cursor: default; }
+.borda-seta { flex: none; color: var(--tema-acento); font-size: 19px; line-height: 1; font-weight: 700; padding: 0 3px 3px; }
+.borda-faixa { flex: 1; min-width: 0; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--tema-linha); border-radius: 10px;
+  background: var(--tema-superficie); touch-action: none; }
+.borda-faixa.arrastando, .borda-faixa.arrastando .borda-seg { cursor: grabbing; }
+.borda-seg { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; height: 24px;
+  padding: 0 6px; border: 0; border-radius: 7px; background: transparent; color: var(--tema-texto-2); font-size: 11.5px; font-weight: 650; user-select: none; }
+.borda-seg .borda-ponto { opacity: .55; }
+.borda-seg:hover { background: var(--tema-hover); color: var(--tema-texto); }
+.borda-seg.vista { background: var(--tema-hover); color: var(--tema-texto); box-shadow: inset 0 -2px 0 var(--tema-acento); }
+.borda-seg.vista .borda-ponto { opacity: 1; }
+.borda-seg.vista .borda-conta { color: var(--tema-texto-2); }
+.borda-aviso.curto .borda-ponta { width: 128px; }
+.borda-aviso.curto .borda-seg { flex: 1 1 0; padding: 0; }
+.borda-aviso.curto .borda-seg .borda-nome, .borda-aviso.curto .borda-seg .borda-conta { display: none; }

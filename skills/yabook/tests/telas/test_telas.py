@@ -251,6 +251,57 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".filtro-ativo-remover")
         self.esperar_titulos(todos)
 
+    # Borda do Quadro
+    ROLAGEM = "document.querySelector('.quadro').scrollLeft"
+
+    def estreitar(self):
+        self.web.tamanho(900)
+        self.web.esperar("!document.querySelector('.borda-aviso').hidden", "o trilho das colunas")
+
+    def segurar_na_beira(self, lado):
+        """Segura o card arrastado junto da beira até o Quadro parar de rolar."""
+        x, y = self.web.js("(() => { const b = document.querySelector('.quadro').getBoundingClientRect();"
+                           " return [b.%s, b.top + b.height / 2]; })()" % ("right - 8" if lado > 0 else "left + 8"))
+        fim, anterior, igual = time.monotonic() + 10, None, 0
+        while time.monotonic() < fim and igual < 8:
+            self.web._mouse("mouseMoved", x, y + igual % 2, button="left", buttons=1)
+            time.sleep(0.05)
+            atual = self.web.js(self.ROLAGEM)
+            igual, anterior = (igual + 1, atual) if atual == anterior else (0, atual)
+        return x, y
+
+    def test_card_arrastado_ate_a_beira_rola_o_quadro_nos_dois_lados(self):
+        self.estreitar()
+        self.web.clicar("#edicao button", "Editar")
+        self.web.esperar("document.querySelector('.card[draggable]')", "o modo Editar")
+        maximo = self.web.js("(() => { const q = document.querySelector('.quadro'); return q.scrollWidth - q.clientWidth; })()")
+        self.assertGreater(maximo, 100)
+        x, y = self.web._ponto(".card .card-titulo", "Corrigir o caixa")
+        self.web._mouse("mouseMoved", x, y)
+        self.web._mouse("mousePressed", x, y, button="left", clickCount=1)
+        self.segurar_na_beira(1)
+        self.assertTrue(self.web.js("!!document.querySelector('.card.arrastando')"), "o card está sendo arrastado")
+        self.assertGreater(self.web.js(self.ROLAGEM), maximo - 2)
+        x, y = self.segurar_na_beira(-1)
+        self.assertLess(self.web.js(self.ROLAGEM), 2)
+        self.web._mouse("mouseReleased", x, y, button="left", clickCount=1)
+
+    def test_trilho_mostra_as_colunas_e_leva_ate_elas_pelo_clique_e_pelo_teclado(self):
+        self.estreitar()
+        colunas = self.web.js("document.querySelectorAll('.quadro > .coluna').length")
+        self.assertEqual(self.web.js("document.querySelectorAll('.borda-seg').length"), colunas)
+        esmaece = "['--esm-e', '--esm-d'].map((v) => document.querySelector('.quadro').style.getPropertyValue(v))"
+        self.assertEqual(self.web.js(esmaece), ["0px", "56px"])
+        self.assertTrue(self.web.js("document.querySelector('.borda-ponta.antes').disabled"))
+        self.web.clicar(".borda-ponta.depois")
+        self.web.esperar(self.ROLAGEM + " > 0", "o Quadro rolar pela ponta")
+        self.web.js("document.querySelector('.borda-seg:last-child').focus()")
+        self.web.tecla("Enter")
+        self.web.esperar("document.querySelector('.borda-seg:last-child').getAttribute('aria-current') === 'true'", "a última coluna à vista")
+        self.web.esperar("document.querySelector('.quadro').style.getPropertyValue('--esm-d') === '0px'", "o fim sem esmaecer")
+        self.ir("Semana")
+        self.assertFalse(self.web.js("!!document.querySelector('.borda-aviso') || document.getElementById('conteudo').classList.contains('borda')"))
+
     # Semana e ficha
     def test_semana_mostra_limites_atividade_e_rotinas(self):
         self.ir("Semana")

@@ -4444,46 +4444,108 @@ function boardSelect(name, label, options) {
     options.map(([value, title]) => h("option", { value, selected: selected === value }, title)));
 }
 
-let boardShortcutObserver;
+let boardEdgeHandle;
 
-function boardColumnShortcuts(board) {
-  const sides = ["esquerda", "direita"].map((side) =>
-    h("nav", { class: `quadro-atalhos quadro-atalhos-${side}`, "aria-label": `Colunas à ${side}` }));
-  board.after(...sides);
-  const columns = [...board.children].map((column) => {
-    const name = column.querySelector("header .nome").textContent;
-    const count = column.querySelector("header .contador")?.textContent || "";
-    const dot = getComputedStyle(column.querySelector("header .status"));
+// Borda do Quadro: esmaece só o lado em que há mais e, no lugar da barra de rolagem, um trilho mostra todas as
+// colunas, com as visíveis acesas. O que flutuar sobre a borda informa a largura em --cobre-esq e --cobre-dir.
+function boardEdge(board) {
+  const GAP = 28, FADE = 56, READABLE = 140, SEGMENT = 100;
+  const content = board.parentElement;
+  const covers = (side) => parseFloat(getComputedStyle(content).getPropertyValue("--cobre-" + side)) || 0;
+  // Leva a coluna para a primeira posição legível.
+  const go = (column) => {
+    const target = board.getBoundingClientRect().left + covers("esq") + GAP;
+    column.node.tabIndex = -1;
+    column.node.focus({ preventScroll: true });
+    board.scrollBy({ left: column.node.getBoundingClientRect().left - target,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  };
+  const columns = [...board.children].map((node) => {
+    const name = node.querySelector("header .nome").textContent;
+    const count = node.querySelector("header .contador")?.textContent || "";
+    const dot = getComputedStyle(node.querySelector("header .status"));
     const color = dot.backgroundColor !== "rgba(0, 0, 0, 0)" ? dot.backgroundColor : dot.borderColor;
-    const content = (index) => [index === 0 ? icon("seta", "atalho-seta") : null,
-      h("span", { class: "status", style: color ? `border-color:${color};background-color:${color}` : null }),
-      h("span", { class: "atalho-nome" }, name), count ? h("span", { class: "atalho-contador" }, count) : null,
-      index === 1 ? icon("seta", "atalho-seta") : null];
-    const buttons = sides.map((_, index) => h("button", { class: "quadro-atalho", type: "button", hidden: true,
-      title: `Ir para ${name}`, "aria-label": `Ir para ${name}${count ? ` (${count})` : ""}`,
-      onclick: () => {
-        const distance = column.getBoundingClientRect().left - board.getBoundingClientRect().left;
-        column.tabIndex = -1;
-        column.focus({ preventScroll: true });
-        board.scrollTo({ left: board.scrollLeft + distance, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-      } }, ...content(index)));
-    buttons.forEach((button, index) => sides[index].append(button));
-    return { column, buttons };
+    const column = { node, name, state: "" };
+    column.button = h("button", { class: "borda-seg", type: "button", title: `Ir para ${name}`,
+      "aria-label": `Ir para ${name}${count ? ` (${count})` : ""}`, onclick: () => go(column) },
+      h("i", { class: "borda-ponto", style: color ? `background:${color}` : null }),
+      h("span", { class: "borda-nome" }, name), count ? h("span", { class: "borda-conta" }, count) : null);
+    return column;
   });
-  const update = () => {
-    const left = board.getBoundingClientRect().left, right = left + board.clientWidth;
-    for (const { column, buttons } of columns) {
-      const bounds = column.getBoundingClientRect();
-      buttons[0].hidden = bounds.right > left + 1;
-      buttons[1].hidden = bounds.left < right - 1;
+  const next = {};  // a primeira coluna fora de cada lado
+  const ends = Object.fromEntries(["antes", "depois"].map((side) =>
+    [side, h("button", { class: "borda-ponta " + side, type: "button", onclick: () => next[side] && go(next[side]) })]));
+  const track = h("div", { class: "borda-faixa" }, columns.map((column) => column.button));
+  const nav = h("nav", { class: "borda-aviso", "aria-label": "Colunas do Quadro" }, ends.antes, track, ends.depois);
+  content.classList.add("borda");
+  board.after(nav);
+  // Arrastar o trilho rola como a barra de rolagem rolava; um clique sem arrasto vai para a coluna.
+  let from = null, dragged = false;
+  track.addEventListener("pointerdown", (e) => { if (e.button === 0) { from = e.clientX; dragged = false; } });
+  track.addEventListener("pointermove", (e) => {
+    if (from === null || !(e.buttons & 1)) { from = null; return; }
+    if (!dragged && Math.abs(e.clientX - from) < 5) return;
+    if (!dragged) { dragged = true; track.setPointerCapture(e.pointerId); track.classList.add("arrastando"); }
+    const bounds = track.getBoundingClientRect();
+    board.scrollLeft = (e.clientX - bounds.left) / bounds.width * board.scrollWidth - board.clientWidth / 2;
+  });
+  const drop = () => { from = null; track.classList.remove("arrastando"); setTimeout(() => { dragged = false; }, 0); };
+  track.addEventListener("pointerup", drop);
+  track.addEventListener("pointercancel", drop);
+  track.addEventListener("click", (e) => { if (dragged) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  track.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    const at = columns.findIndex((column) => column.button === document.activeElement);
+    if (!step || at < 0) return;
+    e.preventDefault();
+    columns[Math.min(columns.length - 1, Math.max(0, at + step))].button.focus();
+  });
+
+  const measure = () => {
+    const overflows = board.scrollWidth - covers("esq") - covers("dir") > board.clientWidth + 1;
+    nav.hidden = !overflows;
+    board.style.setProperty("--esm-e", board.scrollLeft > 2 ? FADE + "px" : "0px");
+    board.style.setProperty("--esm-d", board.scrollLeft < board.scrollWidth - board.clientWidth - 2 ? FADE + "px" : "0px");
+    const bounds = board.getBoundingClientRect();
+    const start = bounds.left + covers("esq"), end = bounds.left + board.clientWidth - covers("dir");
+    for (const column of columns) {
+      const box = column.node.getBoundingClientRect();
+      const seen = Math.min(box.right, end) - Math.max(box.left, start);
+      column.state = seen >= Math.min(box.width * .75, READABLE) ? "" : box.left + box.width / 2 < (start + end) / 2 ? "antes" : "depois";
+      column.button.classList.toggle("vista", !column.state);
+      if (column.state) column.button.removeAttribute("aria-current"); else column.button.setAttribute("aria-current", "true");
+    }
+    if (!overflows) return;
+    // Sem largura para os nomes, o trilho fica só com os pontos e as pontas dizem o nome da coluna vizinha.
+    const narrow = nav.clientWidth < columns.length * SEGMENT;
+    nav.classList.toggle("curto", narrow);
+    for (const side of ["antes", "depois"]) {
+      const hidden = columns.filter((column) => column.state === side), count = hidden.length, button = ends[side];
+      next[side] = side === "antes" ? hidden[count - 1] : hidden[0];
+      const label = !count ? "" : narrow ? next[side].name : String(count);
+      const parts = !count ? [] : [h("span", { class: "borda-nome" }, label),
+        h("span", { class: "borda-conta" }, narrow && count > 1 ? " +" + (count - 1) : "")];
+      const arrow = h("span", { class: "borda-seta", "aria-hidden": "true" }, side === "antes" ? "‹" : "›");
+      button.replaceChildren(...(!count ? [] : side === "antes" ? [arrow, ...parts] : [...parts, arrow]));
+      button.disabled = !count;
+      button.title = count ? `${count} ${count === 1 ? "coluna" : "colunas"} ${side}: ${hidden.map((column) => column.name).join(", ")}` : "";
+      button.setAttribute("aria-label", count ? `${button.title}. Ir para ${next[side].name}` : `Nada ${side}`);
     }
   };
-  board.addEventListener("scroll", update, { passive: true });
-  const observer = new ResizeObserver(update);
+  let frame = 0;
+  const ask = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; measure(); }); };
+  board.addEventListener("scroll", ask, { passive: true });
+  const observer = new ResizeObserver(ask);
   observer.observe(board);
-  for (const { column } of columns) observer.observe(column);
-  update();
-  return observer;
+  for (const column of columns) observer.observe(column.node);
+  measure();
+  return { disconnect() {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    board.removeEventListener("scroll", ask);
+    nav.remove();
+    content.classList.remove("borda");
+  } };
 }
 
 // `#n` na busca é o número inteiro da issue, em qualquer repositório.
@@ -6965,8 +7027,8 @@ async function render(updating) {
     if (request !== app.renderRequest) return;
     clearTimeout(loading);
     node = prepareTables(node, name);
-    boardShortcutObserver?.disconnect();
-    boardShortcutObserver = null;
+    boardEdgeHandle?.disconnect();
+    boardEdgeHandle = null;
     document.getElementById("menu-codigo-tarefa")?.remove();
     if (main.childNodes.length !== 1 || main.firstChild !== node) {  // mesmo nó: preserva foco e seleção
       if (opened.size) for (const details of node.querySelectorAll("details:not(.agt-outros)")) if (opened.has(detailKey(details))) details.open = true;
@@ -6987,7 +7049,7 @@ async function render(updating) {
       }
       main.scrollLeft = scroll.mainX; main.scrollTop = scroll.mainY;
     } else if (changedView) { main.scrollTop = 0; main.scrollLeft = 0; }
-    if (board) boardShortcutObserver = boardColumnShortcuts(board);
+    if (board) boardEdgeHandle = boardEdge(board);
     if (changedView) {
       main.classList.remove("entrando");
       requestAnimationFrame(() => { if (request === app.renderRequest) main.classList.add("entrando"); });
