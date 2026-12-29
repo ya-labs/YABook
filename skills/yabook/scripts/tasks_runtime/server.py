@@ -534,6 +534,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "YABookTasks/1"
     board = None
     token = ""
+    signing_key = b""  # assina só os endereços de `/api/mostras/arquivo`; sorteada a cada início, como o token
     port = DEFAULT_PORT
     writer = None  # rotas de escrita registradas pela edição do site
 
@@ -671,11 +672,13 @@ class Handler(BaseHTTPRequestHandler):
                 from . import shown_screen
                 self.board.fresh_terms()
                 return self._send(HTTPStatus.OK, self.board.shared(
-                    "mostras", lambda: shown_screen.overview(self.board.store, self.board.cfg, self.port)))
-            if url.path == "/api/mostras/arquivo":  # `<img>` e `<iframe>` não mandam o token: o id sorteado faz as vezes dele
+                    "mostras", lambda: shown_screen.overview(self.board.store, self.board.cfg, self.port, self.signing_key)))
+            if url.path == "/api/mostras/arquivo":  # `<img>` e `<iframe>` não mandam o token: vale o endereço assinado da lista
                 if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
                     return self._error(HTTPStatus.FORBIDDEN, "Origem não permitida")
                 from . import shown_screen
+                if not self._valid_token() and not shown_screen.signed(self.signing_key, query):
+                    return self._error(HTTPStatus.FORBIDDEN, "Endereço vencido ou inválido; atualize a lista")
                 self.board.fresh_terms()
                 mime, data, extra = shown_screen.content(self.board.store, self.board.cfg, query.get("id"), self.port)
                 return self._send(HTTPStatus.OK, data, mime, extra)
@@ -865,7 +868,7 @@ def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=No
     """Cria o servidor sem iniciá-lo; porta 0 escolhe uma livre (testes)."""
     cfg = cfg or {}
     board = Board(store, cfg)
-    handler = type("BoundHandler", (Handler,), dict(board=board, token=secrets.token_urlsafe(24),
+    handler = type("BoundHandler", (Handler,), dict(board=board, token=secrets.token_urlsafe(24), signing_key=secrets.token_bytes(32),
                                                     writer=staticmethod(writer) if writer else None,
                                                     schedule_sync=staticmethod(schedule_sync) if schedule_sync else None))
     server = ThreadingHTTPServer(("127.0.0.1", DEFAULT_PORT if port is None else port), handler)

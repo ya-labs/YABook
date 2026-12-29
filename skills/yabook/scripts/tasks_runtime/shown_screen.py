@@ -1,14 +1,17 @@
 """Painel Mapa (#1157): a lista do que os agentes mostraram, o conteúdo de um item e as marcas da pessoa.
 
 O conteúdo sai só por id gravado, nunca por caminho. HTML e SVG de agente não são confiáveis: vão com `sandbox`, que
-dá a eles uma origem própria, e sem rede. O id é sorteado e só aparece na lista, que exige o token da página: por isso
-`<img>` e `<iframe>`, que não mandam o token, podem usá-lo.
+dá a eles uma origem própria, e sem rede. `<img>` e `<iframe>` não mandam o token da página: a lista, que o exige, dá a
+cada item um endereço assinado, que abre só aquele arquivo e vence.
 """
 import datetime
+import hashlib
+import hmac
 import os
 import re
 import socket
 import struct
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote
@@ -20,6 +23,7 @@ from .company import Company
 
 PORT_WAIT = 0.3
 MAX_FILE = 30 * 1024 * 1024
+VALID = 3600  # o endereço assinado vale de uma a duas horas e só muda a cada hora: atualizar a lista não recarrega a obra
 MIMES = {".svg": "image/svg+xml", ".html": "text/html", ".htm": "text/html", ".png": "image/png", ".jpg": "image/jpeg",
          ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 CLOSED = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; "
@@ -28,6 +32,23 @@ POLICIES = {"tela": "sandbox allow-scripts; " + CLOSED + "script-src 'unsafe-inl
 STILL = "sandbox; " + CLOSED + END  # desenho e imagem não rodam script
 ID = re.compile(r"[0-9a-f]{32}")
 _sizes = {}  # {caminho: (data e tamanho, medidas)}
+
+
+def _signature(key, identifier, until):
+    return hmac.new(key, ("mostras|%s|%s" % (identifier, until)).encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def address(key, identifier, now=None):
+    """Endereço do conteúdo de um item, assinado com a chave deste servidor. Não leva o token nem serve a outra rota."""
+    until = (int(time.time() if now is None else now) // VALID + 2) * VALID
+    return "/api/mostras/arquivo?id=%s&ate=%d&sinal=%s" % (identifier, until, _signature(key, identifier, until))
+
+
+def signed(key, query, now=None):
+    until, sent = query.get("ate", ""), query.get("sinal", "")
+    if not re.fullmatch(r"[0-9]{1,12}", until) or int(until) <= (time.time() if now is None else now):
+        return False
+    return hmac.compare_digest(_signature(key, query.get("id", ""), until).encode(), sent.encode("utf-8", "replace"))
 
 
 # O que pode aparecer -------------------------------------------------------------------------------------------------
@@ -179,15 +200,15 @@ def _measures(path, kind):
 
 
 def _person(item, people):
-    """Quem mostrou, no formato de `frente` das Decisões. Sem frente, vale o nome do chat."""
-    face = people.get(item.get("referencia")) or {} if (item.get("agente") or {}).get("papel") != "orquestrador" else {}
-    number = re.match(r"\$(\d+)", item.get("referencia") or "")
-    base = item.get("agente") or dict(nome=plain_title(item.get("chat")) or None, cor=None, papel=None,
-                                      numero=int(number.group(1)) if number else None)
-    return dict(base, **{key: face[key] for key in ("nome", "cor") if face.get(key)}, conversa=item.get("conversa"))
+    """{nome, cor, papel} da frente de quem mostrou, com o nome e a cor de hoje; None quando o chat não tem frente."""
+    face = item.get("agente")
+    if not face:
+        return None
+    today = people.get(item.get("referencia")) if face.get("papel") != "orquestrador" else None
+    return dict(nome=(today or face).get("nome"), cor=(today or face).get("cor"), papel=face.get("papel"))
 
 
-def overview(store, cfg, port=None):
+def overview(store, cfg, port=None, key=b""):
     try:
         from . import fronts
         people = fronts.identities(store)[0]
@@ -203,7 +224,8 @@ def overview(store, cfg, port=None):
         width, height, letter = _measures(path, item["tipo"]) if path else (None, None, None)
         found.append(dict(id=item["id"], agente=item["agente"], hora=item["hora"], tipo=item["tipo"], titulo=item.get("titulo"),
                           fonte=item["fonte"], largura=width, altura=height, menorLetra=letter, miniatura=None, falha=failure,
-                          visto=bool(item.get("visto")), conteudo=bool(path) and path.suffix.lower() in MIMES))
+                          visto=bool(item.get("visto")), chat=plain_title(item.get("chat")) or None, conversa=item.get("conversa"),
+                          arquivo=address(key, item["id"]) if path and path.suffix.lower() in MIMES else None))
     return dict(entregas=found)
 
 

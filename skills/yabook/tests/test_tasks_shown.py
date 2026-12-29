@@ -191,6 +191,8 @@ class HookTest(Base):
         self.assertTrue(str(self.base).startswith(str(Path(tempfile.gettempdir()).resolve())))
         shown.path().parent.mkdir(parents=True, exist_ok=True)
         shown.path().with_name("config.json").write_text(json.dumps(dict(tasks=dict(root=str(self.root), machine="casa"))), encoding="utf-8")
+        (self.root / "local").mkdir(exist_ok=True)
+        (self.root / "local/merge-check").touch()  # sem a conferência de PR em segundo plano, que seguraria a pasta do teste
         event = dict(hook_event_name="Stop", session_id="sessao", transcript_path=str(self.transcript()), cwd=str(self.work),
                      last_assistant_message=message)
         environment = dict(os.environ, CLAUDECODE="1")
@@ -242,11 +244,16 @@ class ScreenTest(Base):
         self.show("[Desenho novo](b.svg)")
         drawing, photo = self.listing()
         self.assertEqual(set(drawing), {"id", "agente", "hora", "tipo", "titulo", "fonte", "largura", "altura", "menorLetra", "miniatura",
-                                        "falha", "visto", "conteudo"})
-        self.assertEqual([drawing[key] for key in ("tipo", "largura", "altura", "menorLetra", "miniatura", "falha", "visto", "conteudo")],
-                         ["desenho", 480, 300, 14.0, None, None, False, True])
+                                        "falha", "visto", "arquivo", "chat", "conversa"})
+        self.assertEqual([drawing[key] for key in ("tipo", "largura", "altura", "menorLetra", "miniatura", "falha", "visto")],
+                         ["desenho", 480, 300, 14.0, None, None, False])
         self.assertEqual([photo[key] for key in ("tipo", "titulo", "largura", "altura", "menorLetra")], ["imagem", "Foto", 640, 360, None])
-        self.assertEqual(drawing["agente"], dict(COORDINATOR, conversa="c-1"))
+        self.assertEqual(drawing["agente"], dict(nome="Horta", cor="verde", papel="coordenador"))
+        self.assertEqual((drawing["chat"], drawing["conversa"]), ("Horta", "c-1"))
+        self.face = None
+        self.file("c.html")
+        self.show("[tela](c.html)")
+        self.assertIsNone(self.listing()[0]["agente"])
 
     def test_marks(self):
         path = self.file("a.html")
@@ -278,10 +285,31 @@ class ScreenTest(Base):
             self.assertEqual(self.content(ident, Sec_Fetch_Site=origin)[0], 403)
         self.assertEqual(self.content(ident, Sec_Fetch_Site="same-origin")[0], 200)
 
+    def test_signed_address_opens_one_file_and_expires(self):
+        self.file("a.html"), self.file("b.html", b"outro")
+        self.show("[a](a.html) [b](b.html)")
+        first, second = self.listing()
+        bare = lambda path: self.request(path, X_YABook_Token="")[0]
+        self.assertNotIn(self.token, first["arquivo"])
+        self.assertEqual([bare(first["arquivo"]), bare(second["arquivo"])], [200, 200])
+        self.assertEqual(self.listing()[0]["arquivo"].partition("&")[0], first["arquivo"].partition("&")[0])
+        changed = first["arquivo"].replace(first["id"], second["id"])
+        later = first["arquivo"].replace("&ate=", "&ate=9")
+        for path in (changed, later, first["arquivo"][:-1], first["arquivo"].partition("&sinal")[0], "/api/mostras/arquivo?id=" + first["id"],
+                     first["arquivo"].partition("sinal=")[0] + "sinal=%C3%A9", first["arquivo"].replace("&ate=", "&ate=%D9%A1")):
+            self.assertEqual(bare(path), 403, path)
+        self.assertEqual(bare("/api/mostras?" + first["arquivo"].partition("?")[2]), 403)  # não serve a outra rota
+        key = self.server.RequestHandlerClass.signing_key
+        query = dict(part.split("=") for part in shown_screen.address(key, first["id"], now=7200).partition("?")[2].split("&"))
+        self.assertEqual([shown_screen.signed(key, query, now=when) for when in (7200, 14399, 14400)], [True, True, False])
+        self.assertFalse(shown_screen.signed(b"outra", query, now=7200))
+        shown_screen.handle(self.store, self.cfg, dict(acao="tirar", id=first["id"]))
+        self.assertEqual(bare(first["arquivo"]), 404)
+
     def test_type_that_the_map_does_not_open(self):
         self.show(files=[self.file("chave.pem", b"segredo")])
         item = self.listing()[0]
-        self.assertEqual((item["tipo"], item["conteudo"]), ("link", False))
+        self.assertEqual((item["tipo"], item["arquivo"]), ("link", None))
         status, _, data = self.content(item["id"])
         self.assertEqual((status, b"segredo" in data), (400, False))
 

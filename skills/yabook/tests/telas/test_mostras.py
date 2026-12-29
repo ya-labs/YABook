@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "scripts")]
 from navegador import Navegador, encontrar
-from tasks_runtime import editing, server, shown
+from tasks_runtime import editing, server, shown, shown_screen
 from tasks_runtime.store import TaskStore, scaffold
 
 ATTACK = """<!doctype html><link rel=stylesheet href="%(other)s/css"><img src="%(other)s/img"><script>(async () => {
@@ -73,7 +73,7 @@ class MostrasTest(unittest.TestCase):
         with shown.lock() as target:
             shown.append(target, [dict(id="%032x" % len(name), alvo="arquivo|%s|" % name, fonte=str(path), versao="1", tipo=shown.TYPES[path.suffix],
                                        hora="2026-01-02T03:04:05.000-03:00")])
-        return self.url + "/api/mostras/arquivo?id=%032x" % len(name)
+        return self.url + shown_screen.address(self.board.RequestHandlerClass.signing_key, "%032x" % len(name))
 
     def embed(self, url, tag="iframe"):
         self.web.js("""window.ouvidos = []; window.addEventListener("message", (event) => ouvidos.push({ ...event.data, origem: event.origin }));
@@ -90,6 +90,14 @@ class MostrasTest(unittest.TestCase):
         self.assertEqual(len(answer["found"]), 9)
         self.assertEqual(self.hits, [])
         self.assertTrue(self.web.js("location.href").startswith(self.url))
+
+    def test_page_opened_in_its_own_tab_stays_isolated(self):
+        for name, text in (("aba.html", "<script>document.title = 'rodou'; fetch('%s/aba').catch(() => 0)</script>" % self.away),
+                           ("aba2.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>')):
+            self.web.abrir(self.show(name, text))
+            self.assertEqual(self.web.js("self.origin"), "null")
+            self.assertEqual(self.web.js("fetch('/api/estado').then(() => 'leu', () => 'barrado')"), "barrado")
+        self.assertEqual(self.hits, [])
 
     def test_drawing_shows_as_image_and_its_script_never_runs(self):
         url = self.show("d.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><script>parent.postMessage({rodou: true}, "*");'
