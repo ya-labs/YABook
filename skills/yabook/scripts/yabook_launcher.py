@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stdio_utf8 import utf8_stdio  # noqa: E402
+from tasks_runtime import processes  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
 NAMES = dict(memoria="Memória", tasks="Tasks", docs="Docs")
@@ -58,8 +59,11 @@ def when(value, now=None):
 
 
 def _remote(root):
-    """Se a base tem para onde enviar; sem remoto, ela fica só neste PC por escolha da pessoa."""
-    result = subprocess.run(["git", "-C", str(root), "remote"], capture_output=True, text=True, creationflags=NO_WINDOW)
+    """Se a base tem para onde enviar; sem remoto, ou sem Git, ela fica só neste PC por escolha da pessoa."""
+    result = subprocess.run(["git", "-C", str(root), "remote"], capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", creationflags=NO_WINDOW)
+    if result.returncode and (Path(root) / ".git").exists():
+        raise ValueError((result.stderr.strip().splitlines() or ["sem motivo informado"])[-1])
     return bool(result.stdout.strip())
 
 
@@ -72,15 +76,25 @@ def parts(config):
     state = _read(Path(config).parent / "pcs-iguais/estado.json")
     now, found = datetime.now().astimezone(), []
     for key, name in NAMES.items():
-        item = dict(id=key, nome=name)
+        item, last = dict(id=key, nome=name), (state.get("partes") or {}).get(key)
+        remote = failure = None
+        if key in active and active[key].is_dir():
+            try:
+                remote = _remote(active[key])
+            except (OSError, ValueError) as error:
+                failure = "O Git não abriu a pasta: %s" % error
         if key not in active:
             item.update(estado="desligada", texto="Fora da sincronização neste PC" if key in known else "Não configurado neste PC")
         elif not active[key].is_dir():
             item.update(estado="aviso", texto="A pasta não existe: %s" % active[key])
-        elif not _remote(active[key]):
+        elif failure:
+            item.update(estado="aviso", texto=failure)
+        elif not remote and not (last and set(last["codigos"]) - NOTES):  # com erro na última rodada, o erro aparece
             item.update(estado="so_neste_pc", texto="Só neste PC, sem envio")
-        elif not (last := (state.get("partes") or {}).get(key)):
+        elif not last:
             item.update(estado="nunca", texto="Ainda não sincronizou por aqui")
+        elif last.get("pulou"):
+            item.update(estado="espera", texto="Não sincronizou: " + last["pulou"])
         else:
             problems = [code for code in last["codigos"] if code not in NOTES]
             since = lambda code: (state.get("desde") or {}).get(key + ":" + code, last["em"])
@@ -101,8 +115,7 @@ def _program(name, config, *args):
     if os.name == "nt":  # o `pythonw` não tem janela, mas os `git` abertos por ele teriam
         command[0] = str(Path(command[0]).with_name("python.exe"))
     try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                timeout=ROUND_LIMIT, creationflags=NO_WINDOW)
+        result = processes.run(command, timeout=ROUND_LIMIT, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise ValueError("O programa passou de %d minutos e foi encerrado" % (ROUND_LIMIT // 60)) from None
     if result.returncode:
@@ -135,8 +148,12 @@ def news(current):
     """Consulta as versões publicadas, só leitura."""
     from repo_identity import ADDRESSES
     for address in ADDRESSES:
-        result = subprocess.run(["gh", "api", "repos/%s/releases?per_page=100" % address], capture_output=True, text=True,
-                                encoding="utf-8", timeout=60, creationflags=NO_WINDOW)
+        try:
+            result = processes.run(["gh", "api", "repos/%s/releases?per_page=100" % address], timeout=60, creationflags=NO_WINDOW)
+        except FileNotFoundError:
+            raise ValueError("Para saber se há versão nova, falta instalar o programa gh, do GitHub") from None
+        except subprocess.TimeoutExpired:
+            break
         if not result.returncode:
             return changes(json.loads(result.stdout), current)
         if "404" not in result.stderr:
@@ -295,6 +312,11 @@ def main(argv=None):
         window = Window(args.config, check=not args.sem_rede)
     except ImportError:
         print("Falta o Tk do Python para abrir a janela. No Ubuntu: sudo apt install python3-tk", file=sys.stderr)
+        return 1
+    except Exception as error:
+        if type(error).__name__ != "TclError":  # o tkinter só é importado para abrir a janela
+            raise
+        print("Não há tela para abrir a janela: %s" % error, file=sys.stderr)
         return 1
     window.root.mainloop()
     return 0

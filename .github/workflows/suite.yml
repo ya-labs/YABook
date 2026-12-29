@@ -69,6 +69,14 @@ jobs:
         working-directory: skills/yabook/tests
         run: python -m unittest discover -s .
 
+      # Sem tela, a suíte acima pula os testes da janela; aqui eles são obrigatórios.
+      - name: Janela do YABook
+        if: ${{ !cancelled() && steps.novo.outputs.testar != 'false' }}
+        working-directory: skills/yabook/tests
+        env:
+          YABOOK_TESTE_JANELA: "1"
+        run: xvfb-run -a python -m unittest test_launcher
+
       - name: Testes da extensão do VS Code
         if: ${{ !cancelled() && steps.novo.outputs.testar != 'false' }}  # as duas falhas aparecem na mesma execução
         run: npm run vscode:test

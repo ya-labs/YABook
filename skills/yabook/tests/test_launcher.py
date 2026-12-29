@@ -100,6 +100,31 @@ class DataTest(Base):
         launcher.sync(self.config, ["docs"])
         self.assertEqual(self.parts()["docs"]["estado"], "em_dia")
 
+    def test_part_that_did_not_run_is_not_up_to_date(self):
+        self.write(tasks=dict(root=self.folder("tasks")))
+        launcher.sync(self.config)
+        found = self.parts()["tasks"]
+        self.assertEqual((found["estado"], found["texto"]), ("espera", "Não sincronizou: falta dizer na configuração para qual repositório enviar"))
+
+    def test_git_failure_is_not_shown_as_a_choice(self):
+        docs = Path(self.folder("docs"))
+        (docs / ".git/HEAD").unlink()
+        self.write(plano=dict(docs=str(docs)))
+        self.assertEqual(self.parts()["docs"]["estado"], "aviso")
+        self.assertIn("O Git não abriu a pasta", self.parts()["docs"]["texto"])
+        plain = self.base / "solta"
+        plain.mkdir()
+        self.write(plano=dict(docs=str(plain)))
+        self.assertEqual(self.parts()["docs"]["estado"], "so_neste_pc")
+        launcher.sync(self.config)  # a rodada falha nela, e o motivo aparece
+        self.assertNotEqual(self.parts()["docs"]["estado"], "so_neste_pc")
+
+    def test_versions_that_cannot_be_read_have_a_clear_reason(self):
+        for failure, text in ((FileNotFoundError(2, "gh"), "falta instalar o programa gh"),
+                              (subprocess.TimeoutExpired("gh", 60), "Não deu para consultar")):
+            with patch.object(launcher.processes, "run", side_effect=failure), self.assertRaisesRegex(ValueError, text):
+                launcher.news("0.1.0")
+
     def test_failure_of_the_program_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))
         with self.assertRaisesRegex(ValueError, "pcs_iguais.repositorios aceita"):
@@ -122,7 +147,10 @@ class WindowTest(Base):
     def open(self):
         try:
             window = launcher.Window(self.config, check=False)
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
+            # no CI, um passo próprio abre uma tela e exige a janela; erro de código nunca vira teste pulado
+            if os.environ.get("YABOOK_TESTE_JANELA") or type(error).__name__ not in ("TclError", "ModuleNotFoundError"):
+                raise
             self.skipTest("sem janela aqui: %s" % error)
         self.addCleanup(gc.collect)  # roda depois de fechar: o Tk precisa ser solto por quem o abriu
         self.addCleanup(window.close)
