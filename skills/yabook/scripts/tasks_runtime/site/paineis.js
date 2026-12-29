@@ -25,12 +25,12 @@
 
   // Preferência ilegível, ou de outra versão, vale como o padrão no que não serve.
   function lerMesa() {
-    const vazia = { p: {}, ordem: [], volta: [], divisao: { esq: 0.5, dir: 0.5 }, seq: 0 };
+    const vazia = { p: {}, ordem: [], oculto: false, divisao: { esq: 0.5, dir: 0.5 }, seq: 0 };
     let lido;
     try { lido = JSON.parse(pref("mesa", "{}")) || {}; } catch (error) { return vazia; }
     const textos = (valor) => (Array.isArray(valor) ? valor.filter((id) => typeof id === "string") : []);
     const parte = (valor) => (valor > 0 && valor < 1 ? valor : 0.5);
-    return { p: lido.p && typeof lido.p === "object" ? lido.p : {}, ordem: textos(lido.ordem), volta: textos(lido.volta),
+    return { p: lido.p && typeof lido.p === "object" ? lido.p : {}, ordem: textos(lido.ordem), oculto: lido.oculto === true,
       divisao: { esq: parte(lido.divisao?.esq), dir: parte(lido.divisao?.dir) }, seq: Number.isFinite(lido.seq) ? lido.seq : 0 };
   }
 
@@ -44,7 +44,7 @@
   /* const mesa = Mesa({ camada, nav, area, alto, trilho, rolagem, porCima });
      mesa.painel({ id, nome, largura, montar });
      `montar(no, avisos)` desenha dentro do nó recebido e devolve { acoes, aoEsc, aoMostrar, aoFocar, padrao }. */
-  function Mesa({ camada, nav, area, alto, trilho = () => null, rolagem = () => null, porCima = () => false, aoMudar = () => {} }) {
+  function Mesa({ camada, nav, area, alto, trilho = () => null, rolagem = () => null, porCima = () => false, aoMudar = () => {}, aoOcultar = () => {} }) {
     const doc = camada.ownerDocument, win = doc.defaultView;
     const pecas = new Map(), abriuDe = new Map(), E = lerMesa();
     let caixas = {}, colunas = [], reserva = null, relogio = 0;
@@ -78,7 +78,10 @@
 
     const P = (id) => E.p[id];
     const salvar = () => setPref("mesa", JSON.stringify(E));
-    const abertos = () => E.ordem.filter((id) => pecas.has(id) && P(id).aberto);
+    // Ocultar não fecha: `aberto` fica como estava, e `E.oculto` tira todos da vista até a pessoa pedir de volta.
+    const guardados = () => E.ordem.filter((id) => pecas.has(id) && P(id).aberto);
+    const abertos = () => (E.oculto ? [] : guardados());
+    let voltando = false;
     const paraFrente = (id) => { E.ordem = [...E.ordem.filter((outro) => outro !== id), id]; };
     // No celular a navegação fica em cima, na largura toda: não tira espaço dos lados.
     const larguraNav = () => (nav.offsetWidth < win.innerWidth / 2 ? nav.offsetWidth : 0);
@@ -146,6 +149,7 @@
     }
 
     function aplicar(gravar = true) {
+      if (E.oculto && !guardados().length) E.oculto = false;
       colunas = arrumarFixos();
       caixas = {};
       const fixos = new Map(colunas.flatMap((c) => c.ids.map((id, k) => [id, { c, k }]))), vistos = aVista();
@@ -195,7 +199,7 @@
           }
         }
         if (mudou && !some) voltarRolagem(peca);
-        if (mudou) peca.conteudo?.aoMostrar?.(!some);
+        if (mudou) peca.conteudo?.aoMostrar?.(!some, voltando);
       }
 
       // Frente e trás só se marcam quando um painel cobre outro.
@@ -208,7 +212,7 @@
       }
       if (gravar) salvar();
       const paineis = lista();
-      aoMudar(paineis);
+      aoMudar(paineis, { total: guardados().length, oculto: E.oculto });
       win.dispatchEvent(new CustomEvent("mesa:mudou", { detail: { paineis, reservado: { esq: esqL, dir: dirL } } }));
     }
 
@@ -222,6 +226,7 @@
     function abrir(id, { modo, foco, de } = {}) {
       const p = P(id);
       if (de) abriuDe.set(id, de);
+      if (E.oculto) mostrar();  // com os painéis ocultos, abrir um traz todos de volta, e o pedido fica na frente
       p.aberto = true;
       if (modo && modo !== p.modo) { p.modo = modo; p.doca = 0; }
       if (p.modo !== "livre" && !p.doca) p.doca = ++E.seq;  // a ordem das colunas só muda quando a pessoa fixa de novo
@@ -246,19 +251,23 @@
       abrir(id, { de, foco: true });  // com o foco dentro, Esc fecha também depois do mouse
     }
 
-    function tudo() {
-      const ids = abertos();
-      if (ids.length) {
-        E.volta = ids;
-        for (const id of ids) { P(id).aberto = false; pecas.get(id).fecharMenu(); }
-        aplicar();
-        return dizer("Painéis fechados. A tecla \\ traz de volta.", true);
-      }
-      const volta = E.volta.filter((id) => pecas.has(id));
-      if (!volta.length) return;
-      for (const id of volta) { P(id).aberto = true; paraFrente(id); }
+    function mostrar() {
+      E.oculto = false;
+      voltando = true;
       aplicar();
-      dizer("Painéis de volta");
+      voltando = false;
+    }
+
+    // Oculta todos ou mostra os mesmos, cada um como estava.
+    function tudo() {
+      const ids = guardados();
+      if (!ids.length) return;
+      if (E.oculto) { mostrar(); return dizer("Painéis de volta"); }
+      for (const id of ids) pecas.get(id).fecharMenu();
+      E.oculto = true;
+      aplicar();
+      aoOcultar();
+      dizer("Painéis ocultos. A tecla \\ traz de volta.", true);
     }
 
     function avisarPilha() {
@@ -277,7 +286,7 @@
 
     function padrao() {
       for (const [id, peca] of pecas) { E.p[id] = padraoDe(peca.largura); peca.conteudo?.padrao?.(); }
-      E.volta = [];
+      E.oculto = false;
       E.divisao = { esq: 0.5, dir: 0.5 };
       aplicar();
       dizer("Painéis no padrão: nenhum aberto, todos livres.", true);
@@ -481,7 +490,7 @@
       });
     }
 
-    // "\" fecha tudo ou traz de volta; F6 passa o foco entre os painéis e o Quadro.
+    // "\" oculta tudo ou traz de volta; F6 passa o foco entre os painéis e o Quadro.
     doc.addEventListener("keydown", (e) => {
       if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
       if (porCima() || e.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
@@ -1134,16 +1143,26 @@
       botao.append(h("span", {}, nome));
       return [id, botao];
     }));
+    // Fica antes dos outros: ao aparecer ou mostrar quantos são, não tira nenhum deles do lugar.
+    const olho = h("button", { type: "button", class: "botao pn-olho", hidden: true, onclick: () => mesa.tudo() });
+    const verOlho = ({ total, oculto }) => {
+      olho.hidden = !total;
+      olho.classList.toggle("marcado", oculto);
+      olho.innerHTML = svg('<rect x="1.75" y="2.25" width="8.5" height="8" rx="1.5"/><path d="M12.75 5.75a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-5.5a1.5 1.5 0 0 1-1.5-1.5"/>' + (oculto ? '<path d="M2 14 14 2"/>' : "")) + (oculto ? `<span aria-hidden="true">${total}</span>` : "");
+      olho.title = (oculto ? "Mostrar painéis" : "Ocultar painéis") + " (\\)";
+      olho.setAttribute("aria-label", oculto ? `Mostrar painéis: ${total} ${total === 1 ? "oculto" : "ocultos"}` : "Ocultar painéis");
+    };
     const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
       alto: () => Math.max(...[topo, document.querySelector(".barra-filtro")].map((barra) => barra.getBoundingClientRect().bottom)),
       trilho: () => document.querySelector(".borda-aviso:not([hidden])"),
       porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open], :popover-open")),
-      aoMudar: (paineis) => paineis.forEach(({ id, visivel }) => botoes.get(id)?.setAttribute("aria-pressed", String(visivel))) });
+      aoMudar: (paineis, todos) => { paineis.forEach(({ id, visivel }) => botoes.get(id)?.setAttribute("aria-pressed", String(visivel))); verOlho(todos); },
+      aoOcultar: () => olho.focus({ preventScroll: true }) });
     for (const { id, nome, montar } of conteudos) {
       mesa.painel({ id, nome, montar });
       botoes.get(id).addEventListener("click", () => mesa.alternar(id, botoes.get(id)));
     }
-    topo.querySelector(".projeto-acoes").prepend(...botoes.values());
+    topo.querySelector(".projeto-acoes").prepend(olho, ...botoes.values());
     mesa.aplicar(false);
     return mesa;
   }
