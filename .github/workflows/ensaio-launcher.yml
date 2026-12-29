@@ -31,6 +31,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: npm install -g @openai/codex @anthropic-ai/claude-code >/dev/null 2>&1; bash ensaio/volta.sh
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v7
+      - run: (npm install -g @openai/codex @anthropic-ai/claude-code >/dev/null 2>&1) & sudo apt-get update -qq && sudo apt-get install -y -qq python3-tk xvfb xdotool imagemagick libglib2.0-bin >/dev/null; wait; bash ensaio/atualizar.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: foto-atualizar, path: "${{ runner.temp }}/fotos"}
   windows:
     runs-on: windows-latest
     timeout-minutes: 8
