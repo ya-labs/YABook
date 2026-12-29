@@ -819,6 +819,30 @@ class SchedulerTest(unittest.TestCase):
         shown = subprocess.run([sys.executable, str(launcher)], capture_output=True, text=True, check=True)
         self.assertEqual(shown.stdout.strip(), "1.10.0")
 
+    def launch(self, missing):
+        """O que o programa gerado chama quando a pasta de onde foi ligado não existe mais."""
+        launcher = self.root / "iniciar.py"
+        launcher.write_text(pcs.LAUNCHER % ("", str(self.root / missing / "skills/yabook/scripts/yabook_pcs.py")), encoding="utf-8")
+        return subprocess.run([sys.executable, str(launcher)], capture_output=True, text=True, check=True,
+                              env=dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root))).stdout.strip()
+
+    def package(self, folder):
+        script = self.root / folder / "skills/yabook/scripts/yabook_pcs.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("print(%r)" % folder.rpartition("/")[2], encoding="utf-8")
+
+    def test_launcher_uses_the_active_package_when_its_folder_is_gone(self):
+        for name in ("ativo", "guardado"):  # o guardado é o mais recente
+            self.package(".local/share/yabook/plugins/" + name)
+        (self.root / ".agents/plugins").mkdir(parents=True)
+        (self.root / ".agents/plugins/marketplace.json").write_text(json.dumps(dict(plugins=[
+            dict(name="yabook", source=dict(source="local", path="./.local/share/yabook/plugins/ativo"))])), encoding="utf-8")
+        self.assertEqual(self.launch("sumiu"), "ativo")
+        self.package("cache/0.82.0")  # voltou da 0.83.0: vale a versão instalada ao lado
+        self.assertEqual(self.launch("cache/0.83.0"), "0.82.0")
+        self.package(".local/share/yabook/claude-marketplace/plugins/yabook")
+        self.assertEqual(self.launch("sumiu"), "yabook")
+
     def test_scheduled_call_logs_what_the_round_said(self):
         self.assertEqual(pcs.main(["--config", str(self.config), "agendado"]), 0)
         self.assertIn("Desligado neste PC.", (self.root / "pcs-iguais/registro.log").read_text(encoding="utf-8"))

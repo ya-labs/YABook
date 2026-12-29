@@ -108,7 +108,7 @@ class Window:
         self.config, self.done, self.found, self.busy, self.note = config, queue.Queue(), None, (), ""
         self.ending, self.used, self.chosen, self.faces, self.drift = False, set(), None, {}, 0
         self.items, self.last, self.ready, self.screen, self.automatic = [], None, False, "inicio", False
-        self.alone, self.turning = {}, False
+        self.alone, self.turning, self.refused, self.foot, self.next = {}, False, "", 0, ""
         self.images, self.buttons, self.focus, self.at, self.span = {}, [], None, 0, (1, 1)
         self.steps, self.began, self.ticks, self.redraw = ({}, None), None, 0, None
         self.fixed, self.theme = bool(theme), theme or (system_theme() if os.name == "nt" else "escuro")
@@ -196,7 +196,7 @@ class Window:
     def switch(self):
         """Liga ou desliga a rodada automática."""
         if not self.turning and not self.busy:
-            self.turning, self.note = True, ""
+            self.turning, self.refused = True, ""
             self.show()
             self.work("automatica", data.switch, self.config, not self.alone["ligada"])
 
@@ -206,6 +206,10 @@ class Window:
             steps = data.progress(self.config, self.began)
             if steps[1] and steps != self.steps:  # sem parte atual, a rodada ainda não começou ou acabou de terminar
                 self.steps, changed = steps, True
+        if self.ticks % 100 == 0 and self.ready and self.alone.get("ligada") and not self.busy:  # a rodada automática não passa por esta janela
+            changed = changed or self.next != data.next_round(self.alone["horas"])
+            if data.last_round(self.config) != self.last:
+                self.read()
         while not self.done.empty():
             kind, result, error = self.done.get()
             if kind == "tema":
@@ -234,7 +238,7 @@ class Window:
                 else:
                     self.plugin.update(estado="em_dia", texto="%s, a mais nova" % self.mine())
             elif kind == "automatica":
-                self.turning, self.note = False, str(error) if error else ""
+                self.turning, self.refused = False, "Não consegui %s. %s" % ("desligar" if self.alone["ligada"] else "ligar", error) if error else ""
                 self.read()
             else:
                 self.ending = True
@@ -601,28 +605,35 @@ class Window:
         if self.busy:
             note = "Sincronizando: %d de %d" % (len(set(self.steps[0]) & set(self.busy)), len(self.busy))
         else:
-            note = self.note or ("Última sincronização %s." % data.when(self.last) if self.last else "Ainda não houve sincronização." if self.ready else "")
+            self.next = data.next_round(self.alone["horas"]) if self.alone.get("ligada") else ""
+            last = "Última %s%%s." % ("" if self.next else "sincronização ") % data.when(self.last) if self.last else "Ainda não houve sincronização."
+            note = self.note or (last + (" Próxima %s." % self.next if self.next else "") if self.ready else "")
         lines = self.lines(note, room, "apoio")
         alone = self.alone.get("texto") if self.ready and not self.busy else ""
+        shown = len(lines)
         if alone:
-            lines += self.lines("Um instante." if self.turning else alone, room, "apoio")
-        action = ("Desligar" if self.alone["ligada"] else "Ligar automática") if alone and self.alone.get("pode") else ""
-        tall = len(lines) * 17 + (32 if action else 0)
+            lines += self.lines("Um instante." if self.turning else self.refused or alone, room, "apoio")
+        action = ("Tentar de novo" if self.refused else "Desligar" if self.alone["ligada"] else "Sincronizar sozinho") if alone and self.alone.get("pode") else ""
+        tall = len(lines) * 17 + (38 if action else 0)
         height = max(FOOT, tall + 24)
+        if action:
+            self.foot = height
+        elif self.busy:  # a altura não muda durante a rodada
+            height = max(height, self.foot)
         top = self.tall - height
         self.rule(self.canvas, 0, self.wide, top)
         self.button(self.canvas, self.wide - 16, top + height / 2 - 16, "sincronizar", "Sincronizar agora", self.start, kind, self.colors["fundo"])
         first = top + height / 2 - tall / 2 + 8 - (8 if self.busy else 0)
         if action:
             wide = self.button_width(action, "ligacao")
-            self.button(self.canvas, 24 + wide - 8, first + len(lines) * 17 - 3, "automatica", action, self.switch, "ligacao", self.colors["fundo"])
+            self.button(self.canvas, 24 + wide - 8, first + len(lines) * 17 - 2, "automatica", action, self.switch, "ligacao", self.colors["fundo"])
         for index, line in enumerate(lines):
-            self.text(self.canvas, 24, first + index * 17, line, "apoio", "erro" if self.note else "texto2")
+            self.text(self.canvas, 24, first + index * 17, line, "apoio", "erro" if (self.note if index < shown else self.refused) else "texto2")
         if self.busy:
             long, part = min(280, room), len(set(self.steps[0]) & set(self.busy)) / len(self.busy)
             for size, color in ((long, "linha"), (long * part, "acento")):
                 if size:
-                    self.canvas.create_rectangle(self.px(24), self.px(top + 33), self.px(24 + size), self.px(top + 37), fill=self.colors[color], width=0)
+                    self.canvas.create_rectangle(self.px(24), self.px(first + 11), self.px(24 + size), self.px(first + 15), fill=self.colors[color], width=0)
         return height
 
     def title_bar(self):
