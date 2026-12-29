@@ -266,7 +266,7 @@ class WindowTest(Base):
 
     def test_only_the_part_that_failed_offers_to_try_again(self):
         self.write(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
-        self.state(tasks=(["conflito"], ["sem rede"]), docs=([], []))
+        self.state(tasks=(["parado"], ["sem rede"]), docs=([], []))
         window, asked = self.open(), []
         self.assertEqual(self.labels(window), ["tentar:tasks", "sincronizar"])
         self.assertIn("O Tasks não sincronizou", self.texts(window))
