@@ -53,9 +53,11 @@ SHEETS = {
     ),
     "desenhista": (
         "Papel deste chat: Desenhista de telas%s.",
-        "- Faz: o visual de tela nova ou refeita, ou versões lado a lado para a pessoa escolher. Ajuste pequeno é do desenvolvedor.",
+        "- Faz: primeiro o desenho de tela nova ou refeita em arquivo separado, com dado inventado, ou versões lado a lado para a pessoa escolher; depois de aprovado, programa o visual da tela na própria branch, com testes, commit e PR.",
         "%s",  # o guia de design do plugin instalado
-        "- Não faz: mudar tela em uso, commit, instalar nem escolher a versão pela pessoa; trabalha em arquivo separado, com dado inventado.",
+        # ponto em aberto: se o desenhista também liga dados e lógica simples
+        "- Dados e lógica: são do desenvolvedor, que também faz ajuste pequeno; um de cada vez, para os dois não mexerem no mesmo arquivo.",
+        "- Não faz: publicar versão, instalar nem escolher a versão pela pessoa.",
         "- Antes de entregar: vê a tela renderizada nos tamanhos e temas de uso e diz o que ficou sem ver.",
         "- Entrega: os arquivos, os pontos fracos e uma frase que convida a pessoa a dizer do que gostou e do que não gostou.",
     ),
@@ -187,8 +189,8 @@ CHAT_ROLES = (
      "Cada frente com plano, prioridade e alguém que responde por ela."),
     ("desenvolvedor", "Desenvolvedor", "\U0001F4BB", "Faz a tarefa inteira, com testes, branch, commit e PR.",
      "Tarefa entregue pronta para revisão, sem a pessoa programar."),
-    ("desenhista", "Desenhista", "\U0001F3A8", "Desenha tela nova ou refeita, com versões para a pessoa escolher.",
-     "Telas pensadas antes do código, com opções lado a lado."),
+    ("desenhista", "Desenhista", "\U0001F3A8", "Desenha a tela e, depois de aprovada, programa o visual.",
+     "Tela aprovada antes do código e programada por quem a desenhou."),
 )
 HELPERS = {  # arquivo em agents/: (cargo, ícone, ganho)
     "pesquisador": ("Pesquisador", "\U0001F50E", "Resposta com a fonte, sem gastar a conversa principal lendo."),
