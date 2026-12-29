@@ -19,7 +19,7 @@ retrato | diff -q - "$R/antes.txt" >/dev/null; diz $? "sem o sim, nada mudou"
 printf 's\ns\n' | script -qec "$L instalar" /dev/null
 desktop-file-validate "$HOME/.local/share/applications/yabook.desktop"; diz $? "atalho válido"; cat "$HOME/.local/share/applications/yabook.desktop"
 systemctl --user is-enabled $T.timer; diz $? "agendador ligado"; systemctl --user list-timers --no-pager | head -3; cat "$C"
-chega a; systemctl --user start $T.service; diz $? "rodada do agendador"
+while [ "$(systemctl --user is-active $T.service)" = activating ]; do sleep 1; done; chega a; systemctl --user start $T.service; diz $? "rodada do agendador"
 tem memoria a; diz $? "memória chegou sozinha"; tem tasks a; diz $? "Tasks chegou sozinho"; ! tem docs a; diz $? "Docs não foi tocado pela automática"
 pgrep -af 'yabook_pcs|yabook_auto|iniciar.py'; diz $((! $?)) "nada ficou na memória"
 [ ! -e "$R/avisos.txt" ]; diz $? "sem erro, sem aviso"
