@@ -236,8 +236,11 @@ class PaineisTest(unittest.TestCase):
         self.web.tamanho(1366, 630)
         self.recarregar()
         visivel = "!document.getElementById('pn-agentes').hidden"
-        # O código fica no canto do card, onde o painel aberto pode estar por cima: o clique direito vai direto nele.
-        self.web.js("document.querySelector('.card button.card-codigo').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 }))")
+        # O código fica no canto do card: o painel sai de cima dele antes do clique.
+        self.web.js("(() => { const mesa = JSON.parse(localStorage['yabook.mesa']); Object.assign(mesa.p.agentes, { x: 260, y: 130, l: 400, a: 400 });"
+                    " localStorage['yabook.mesa'] = JSON.stringify(mesa); })()")
+        self.recarregar()
+        self.web.clicar(".card button.card-codigo", botao="right")
         self.web.esperar("document.querySelector('#menu-codigo-tarefa:popover-open')", "o menu do card")
         self.web.tecla("\\")
         self.assertTrue(self.web.js(visivel))
