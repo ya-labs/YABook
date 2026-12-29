@@ -11,6 +11,7 @@ tarefas. A etapa nunca é copiada; vem de cada card.
 | Criar ou mudar | `frente definir +Tasks [--agente '$n'] [--assunto <nome>] [--documento <página>] [--cuida "<assuntos>"]`; sem `cuida`, a saída avisa |
 | Quem cuida de um assunto | `frente quem <assunto>`: uma linha com a frente, o coordenador e como mandar mensagem; sem um claro, os mais prováveis |
 | Ver o que cada chat recebe | `frente fichas`: em Markdown, a ficha de cada dono de frente e do Orquestrador, os tokens e o que falta |
+| Dar dona aos cards antigos | `frente donas` conta quantos ficam com cada frente e por qual regra; só `--apply` grava |
 | Escolher a cor | `frente definir +Tasks --cor <nome>`: `azul`, `verde` (verde-água), `laranja` (rosa), `roxo`, `marrom` (roxo acinzentado), `amarelo` (azul-claro), `vermelho`, `preto` (cinza), `branco` (lilás-claro) ou o mesmo com `-quadrado` (linha tracejada); duas frentes não usam a mesma |
 | "Fechado": escrever o plano no Docs | `frente escrever +Tasks [--desde "21/12 21:53"]`, em segundo plano (leva minutos); confira as páginas e `avisos` e crie os cards que faltam. Sem a fala que fecha, sai como rascunho, que o `definir` recusa |
 | Conferir o Docs | `yabook_docs.py conferir [--corrigir]`: links, índice e repetidos; `ligar` corrige a cada commit |
@@ -28,6 +29,10 @@ de nome: ele é a chave fixa, e a troca grava só `nome` e `nomes_antigos`. Nome
 frente, atual ou antigo, é recusado. **Atualize todos os PCs antes de renomear**: numa versão anterior a frente renomeada não
 abre, e o chat dela fica sem os avisos do Tasks. Com o nome antigo, `definir` diz qual frente
 alterou e recusa plano.
+
+Todo card novo guarda em `frente_dona` o id fixo da frente do chat que o criou: a que ele
+coordena ou desenvolve ou, sem ela, a da equipe. O ajudante conta como o chat que o abriu;
+chat sem frente cria card sem dona. O card num plano é da frente do plano.
 
 Formato do arquivo: `{"frente": "+Tasks", "agente": "$58", "assunto": "tasks",
 "documentos": ["tasks/README.md"], "cards": [{"card": 679}]}`.

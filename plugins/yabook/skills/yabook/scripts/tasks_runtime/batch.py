@@ -324,10 +324,11 @@ class Capture:
             if approval_hash and approval_hash != plan["approval_hash"]:
                 raise Conflict("Tarefas ou lote mudaram desde o plano; gere a prévia de novo")
             created, updated, started = [], [], []
+            owner = self.tasks.front_owner()
             for op in plan["operacoes"]:
                 if op["acao"] == "criar":
                     body = _append_log("", op["registro"]) if op.get("registro") else ""
-                    self.store.save(op["dados"], body)
+                    self.store.save(dict(op["dados"], **owner), body)
                     created.append(op["id"])
                 elif op["acao"] == "atualizar":
                     task = self.store.get(op["id"])
@@ -351,7 +352,7 @@ class Capture:
                 data = dict(id=question["id"], tipo="pergunta", titulo=question["texto"], coluna=column,
                             ordem=self.tasks.next_order(column), sobre=question["sobre"])
                 data["maquina"] = events._machine(self.cfg.get("machine"))
-                self.store.save(data)
+                self.store.save(dict(data, **owner))
                 asked.append(question["id"])
             for entry in plan["horas"]:
                 self._write_hours(entry)

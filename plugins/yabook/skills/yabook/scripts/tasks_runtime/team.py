@@ -110,6 +110,13 @@ def _owned(store, data):
     return next((item for item in fronts.listing(store) if item["agente"] == ref), None)
 
 
+def own_front(data, items):
+    """Id da frente que é do chat: a do dono ou do segundo papel e, sem ela, a da equipe. A do card em que ele trabalha não conta."""
+    ref = agents.reference(data)
+    return next((item["id"] for item in items if ref in (item["agente"], item["desenvolvedor"])), None) \
+        or (data.get("equipe") or {}).get("frente")
+
+
 def _front(store, data, name=None):
     """Id fixo da frente do cargo: a dita no pedido, que precisa existir; senão a do dono ou do segundo papel, a que a
     equipe já tem e só então a do card em que o chat trabalha."""
@@ -119,11 +126,8 @@ def _front(store, data, name=None):
             return fronts.find(store, name)["id"]
         except KeyError:
             raise ValueError("A frente %s não existe; veja as cadastradas em frente list" % name) from None
-    ref = agents.reference(data)
-    if item := next((item for item in fronts.listing(store) if ref in (item["agente"], item["desenvolvedor"])), None):
-        return item["id"]
-    if (data.get("equipe") or {}).get("frente"):
-        return data["equipe"]["frente"]
+    if front := own_front(data, fronts.listing(store)):
+        return front
     item = fronts.of_chat(store, data)
     return item["id"] if item else None
 

@@ -184,7 +184,9 @@ def _merge_card(store, base, ours, theirs):
     data = {}
     for key in dict.fromkeys([*our, *their]):
         # A posição é calculada ao mudar de coluna: cada máquina chega a um número para o mesmo movimento.
-        if key == "atualizada" or (key == "ordem" and same_move):
+        # A dona sai do agente ou da prévia dos cards antigos: diferença entre as máquinas não pede escolha da pessoa.
+        if key == "atualizada" or (key == "ordem" and same_move) or (key == "frente_dona" and our.get(key) and their.get(key)
+                                                                     and old.get(key) not in (our[key], their[key])):
             data[key] = newer.get(key)
         elif key == "conversas":
             data[key] = _merge_conversations(our.get(key), their.get(key))
