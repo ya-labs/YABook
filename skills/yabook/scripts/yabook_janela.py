@@ -607,7 +607,7 @@ class Window:
         if alone:
             lines += self.lines("Um instante." if self.turning else alone, room, "apoio")
         action = ("Desligar" if self.alone["ligada"] else "Ligar automática") if alone and self.alone.get("pode") else ""
-        tall = len(lines) * 17 + (24 if action else 0)
+        tall = len(lines) * 17 + (32 if action else 0)
         height = max(FOOT, tall + 24)
         top = self.tall - height
         self.rule(self.canvas, 0, self.wide, top)
@@ -615,7 +615,7 @@ class Window:
         first = top + height / 2 - tall / 2 + 8 - (8 if self.busy else 0)
         if action:
             wide = self.button_width(action, "ligacao")
-            self.button(self.canvas, 24 + wide - 8, first + len(lines) * 17 - 8, "automatica", action, self.switch, "ligacao", self.colors["fundo"])
+            self.button(self.canvas, 24 + wide - 8, first + len(lines) * 17 - 3, "automatica", action, self.switch, "ligacao", self.colors["fundo"])
         for index, line in enumerate(lines):
             self.text(self.canvas, 24, first + index * 17, line, "apoio", "erro" if self.note else "texto2")
         if self.busy:
