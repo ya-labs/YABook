@@ -48,14 +48,15 @@ SHEETS = {
         "- Faz: a tarefa inteira, com testes, branch, commit e PR.",
         "- Não faz: decidir ou mudar o escopo, publicar versão, instalar nem apagar.",
         "- Passa adiante: dúvida de escopo, ao coordenador da frente.",
-        "- Tela nova ou mudança grande: chame o desenhista.",
+        "- Tela nova ou refeita: é do desenhista, que a programa inteira; você faz a parte pesada que ele pedir e o ajuste pequeno.",
         "- Ao terminar: avisa o coordenador e para.",
     ),
     "desenhista": (
         "Papel deste chat: Desenhista de telas%s.",
-        "- Faz: o visual de tela nova ou refeita, ou versões lado a lado para a pessoa escolher. Ajuste pequeno é do desenvolvedor.",
+        "- Faz: primeiro o desenho de tela nova ou refeita em arquivo separado, com dado inventado, ou versões lado a lado para a pessoa escolher; depois de aprovado, programa a tela inteira na própria branch, com dados e lógica simples, testes, commit e PR.",
         "%s",  # o guia de design do plugin instalado
-        "- Não faz: mudar tela em uso, commit, instalar nem escolher a versão pela pessoa; trabalha em arquivo separado, com dado inventado.",
+        "- Chama o desenvolvedor só para a parte pesada, como mudança no servidor ou no banco; ajuste pequeno continua com o desenvolvedor.",
+        "- Não faz: publicar versão, instalar nem escolher a versão pela pessoa.",
         "- Antes de entregar: vê a tela renderizada nos tamanhos e temas de uso e diz o que ficou sem ver.",
         "- Entrega: os arquivos, os pontos fracos e uma frase que convida a pessoa a dizer do que gostou e do que não gostou.",
     ),
@@ -176,9 +177,153 @@ def tokens(value):
     return len(value) // 4
 
 
-def roles_of_helpers():
-    """Cargos chamados sob demanda e as fichas deles; vazio até a leitura dos cargos existir."""
-    return []
+# Catálogo de cargos (#1156): papéis de chat, ajudantes do plugin, previstos e pausados, num formato que a tela lê.
+AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
+WHY_NAME = "cargos-porque.md"  # explicação local de cada projeto, ao lado do papeis.md
+WHY_FILE_SIZE = 256 * 1024  # só é lido quando o catálogo é pedido, não na abertura: a seção vem inteira
+CHAT_ROLES = (
+    ("orquestrador", "Orquestrador", agents.ORCHESTRATOR_MARK, "Conversa com a pessoa e distribui o trabalho entre as frentes.",
+     "Um só lugar para pedir, sem precisar saber quem cuida de cada assunto."),
+    ("coordenador", "Coordenador", "\U0001F4CB", "Planeja a frente, cria os cards e orienta quem executa.",
+     "Cada frente com plano, prioridade e alguém que responde por ela."),
+    ("desenvolvedor", "Desenvolvedor", "\U0001F4BB", "Faz a tarefa inteira, com testes, branch, commit e PR.",
+     "Tarefa entregue pronta para revisão, sem a pessoa programar."),
+    ("desenhista", "Desenhista de telas", "\U0001F3A8", "Desenha a tela e, depois de aprovada, programa a tela inteira.",
+     "Tela aprovada antes do código e programada por quem a desenhou."),
+)
+HELPERS = {  # arquivo em agents/: (cargo, ícone, ganho)
+    "pesquisador": ("Pesquisador", "\U0001F50E", "Resposta com a fonte, sem gastar a conversa principal lendo."),
+    "revisor-as-cegas": ("Revisor", "\u2705", "Uma revisão sem viés de quem fez, antes de juntar."),
+    "critico": ("Crítico", "\u2696\ufe0f", "Os furos do plano aparecem antes da decisão, não depois."),
+    "provador-real": ("Provador real", "\U0001F9EA", "Prova de que funciona na máquina de verdade, não só no teste."),
+    "conferente-de-docs": ("Conferente de documentação", "\U0001F4DA", "Recurso novo usado como a documentação oficial manda."),
+    "analista-de-gravacoes": ("Analista de gravações", "\U0001F4CA", "Números tirados do histórico em vez de impressão."),
+}
+HELPER_ICON = "\U0001F916"
+CHAT_HELPERS = {"desenhista-de-telas": "Desenhista de telas"}  # arquivo em agents/ que é o mesmo cargo do chat: marca `ajudante`
+WHY_ALIASES = {"desenhista de telas": "desenhista"}  # seção antiga do `cargos-porque.md` que ainda vale; a do nome completo ganha
+PLANNED = ()  # (arquivo em agents/, cargo, ícone, frase, ganho): vira ativo sozinho quando o arquivo existir
+PAUSED = (
+    ("Cliente YABook", "\U0001F464", "Usa o YABook como quem chega de fora e conta onde travou.",
+     "O ponto de vista de quem usa, antes de a mudança chegar a todos."),
+)
+
+
+def _fold(value):
+    import unicodedata
+    plain = unicodedata.normalize("NFKD", str(value))
+    return " ".join("".join(char for char in plain if not unicodedata.combining(char)).split()).casefold()
+
+
+def why_path():
+    """`cargos-porque.md` na mesma pasta do `papeis.md` local."""
+    return local_path().parent / WHY_NAME
+
+
+def why_sections(path=None):
+    """{cargo sem acento e minúsculo: texto inteiro} do arquivo local; ausente, grande ou ilegível dá {}."""
+    try:
+        path = Path(path or why_path())
+        if not path.is_file() or path.stat().st_size > WHY_FILE_SIZE:
+            return {}
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, ValueError):
+        return {}
+    found, key = {}, None
+    for line in text.splitlines():
+        if heading := _HEADING.match(line):
+            key = _fold(heading.group(1))
+            found.setdefault(key, [])
+        elif key is not None:
+            found[key].append(line)
+    result = {}
+    for key, lines in found.items():
+        body = "\n".join(lines).strip()
+        if body:
+            result[key] = body
+    return result
+
+
+def _unquote(value):
+    value = value.strip()
+    return value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"" else value
+
+
+def frontmatter(text):
+    """(frontmatter, corpo) de um texto; `---` sozinho na linha abre e fecha, senão é tudo corpo.
+
+    Só `chave: valor`, com aspas tiradas; `>` junta as linhas indentadas seguintes com espaço, `|` com quebra."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text.strip()
+    close = next((index for index, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+    if close is None:
+        return {}, text.strip()
+    meta, key, block, joined = {}, None, None, []
+
+    def finish():
+        if key is not None and block:
+            meta[key] = (" " if block == ">" else "\n").join(joined).strip()
+
+    for line in lines[1:close]:
+        if line[:1] in (" ", "\t"):  # continuação: nunca vira chave
+            if block:
+                joined.append(line.strip())
+            continue
+        finish()
+        name, sep, value = line.partition(":")
+        key, block, joined = None, None, []
+        if not sep or not name.strip():
+            continue
+        key, value = name.strip(), value.strip()
+        if value[:1] in (">", "|") and value[1:].strip("+-") == "":
+            block = value[0]
+        else:
+            meta[key] = _unquote(value)
+    finish()
+    return meta, "\n".join(lines[close + 1:]).strip()
+
+
+def helper_file(path):
+    """(frontmatter, corpo) de um arquivo de agents/."""
+    return frontmatter(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def _role(cargo, icone, frase, texto, ganho, chat, estado="ativo"):
+    return dict(cargo=cargo, icone=icone, frase=frase, texto=texto, ganho=ganho, categoria="fixo" if chat else "descartável",
+                chat=chat, ajudante=not chat, disponivel=estado == "ativo", estado=estado, porque=None)
+
+
+def catalogo(store=None, agents_dir=None, why=None):
+    """Lista de cargos do YABook: papéis de chat, ajudantes de `agents/*.md`, previstos e pausados.
+
+    O texto dos papéis de chat é a ficha genérica que o hook entrega, sem frente nem linhas locais. `store` fica para a
+    tela, que já tem os dados à mão; a lista não depende deles. `why` troca o `cargos-porque.md` padrão."""
+    folder = Path(agents_dir or AGENTS_DIR)
+    found = [_role(name, icon, line, render(dict(papel=key))[0], gain, True) for key, name, icon, line, gain in CHAT_ROLES]
+    files = sorted(folder.glob("*.md")) if folder.is_dir() else []
+    for path in files:
+        try:
+            meta, body = helper_file(path)
+        except (OSError, ValueError):
+            continue
+        if path.stem in CHAT_HELPERS:  # um cargo só: o chat também pode ser chamado como ajudante
+            for item in found:
+                if item["cargo"] == CHAT_HELPERS[path.stem]:
+                    item["ajudante"] = True
+            continue
+        planned = next((item for item in PLANNED if item[0] == path.stem), None)
+        name, icon, gain = HELPERS.get(path.stem) or (planned and planned[1:3] + planned[4:]) or (
+            (meta.get("name") or path.stem).replace("-", " ").capitalize(), HELPER_ICON, "")
+        found.append(_role(name, icon, meta.get("description", ""), body, gain, False))
+    present = {path.stem for path in files}
+    found += [_role(name, icon, line, "", gain, False, "previsto") for stem, name, icon, line, gain in PLANNED if stem not in present]
+    found += [_role(name, icon, line, "", gain, True, "pausado") for name, icon, line, gain in PAUSED]
+    reasons = why_sections(why)
+    for item in found:
+        key = _fold(item["cargo"])
+        item["porque"] = reasons.get(key) or reasons.get(WHY_ALIASES.get(key, key))
+    return found
 
 
 def board(store, machine=None, local=None, recent_days=7, now=None):
@@ -216,11 +361,11 @@ def board(store, machine=None, local=None, recent_days=7, now=None):
             recent = False
         if recent and data.get("estado") == "ativo" and agents.reference(data) not in people:
             loose.append(agents.reference(data))
-    helpers = roles_of_helpers()
+    roles = catalogo(store, why=Path(local).parent / WHY_NAME if local else None)
     lines += out + ["## O que falta", "",
                     "- **Frente sem cuida:** " + (", ".join(missing_cares) or "nenhuma"),
                     "- **Chat sem papel** (agentes sem frente usados em %d dias; o Orquestrador aparece aqui, porque o papel "
                     "dele vem do nome do chat): %s" % (recent_days, ", ".join(loose) or "nenhum"),
-                    "- **Cargo sem ficha:** " + (", ".join(item["nome"] for item in helpers if not item.get("ficha"))
-                                                 if helpers else "a leitura das fichas dos cargos ainda não existe")]
+                    "- **Cargo sem ficha:** " + (", ".join("%s (%s)" % (item["cargo"], item["estado"])
+                                                           for item in roles if not item["texto"]) or "nenhum")]
     return "\n".join(lines) + "\n"

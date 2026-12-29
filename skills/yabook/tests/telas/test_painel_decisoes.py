@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo
+from tasks_runtime import agents, fronts
 from navegador import Navegador, encontrar
 from tasks_runtime.decision_alert import Watch
 
@@ -35,7 +36,8 @@ DECISOES = """(() => {
   window.abertos = []; window.pedidos = []; window.copiado = null; window.chega = {}; window.falha = {};
   window.reler = (itens) => { if (itens) window.lidas = itens; app.decisoes = { itens: window.lidas, ...window.queda }; };
   window.loadDecisions = async () => { window.reler(); };
-  window.chatRequest = (caminho, corpo) => new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto, espera_desde) => sim({ chave, texto, espera_desde }); window.falha[chave] = (erro) => nao(new Error(erro)); });
+  const deVerdade = window.chatRequest;  // a chave do aviso (#1230) não é pedido de decisão
+  window.chatRequest = (caminho, corpo) => caminho.startsWith("/api/avisos/") ? deVerdade(caminho, corpo) : new Promise((sim, nao) => { window.pedidos.push([caminho, corpo ?? null]); const chave = decodeURIComponent(caminho.split("/").pop()); window.chega[chave] = (texto, espera_desde) => sim({ chave, texto, espera_desde }); window.falha[chave] = (erro) => nao(new Error(erro)); });
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (texto) => { if (window.semCopia) throw new Error("negado"); window.copiado = texto; } } });
   document.addEventListener("click", (e) => { const link = e.target.closest?.("a[href^='claude:']"); if (link) { e.preventDefault(); window.abertos.push(link.getAttribute("href")); } }, true);
   window.reler();
@@ -109,6 +111,28 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.js("Paineis.mesa.fechar('decisoes'); Paineis.mesa.abrir('decisoes')")
         self.web.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista aparecer")
 
+    def test_a_janela_nao_desliga_os_relogios_da_aba(self):
+        # Cada janela numera os relógios a partir do 1: limpar na aba o número que a janela deu derruba um relógio do Tasks.
+        self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
+        self.web.clicar("#pn-decisoes [data-mais]")
+        self.web.clicar("#pn-decisoes .pn-menu button", "Abrir em janela própria")
+        self.web.esperar("documentPictureInPicture.window?.document.getElementById('pn-decisoes')", "o painel ir para a janela")
+        janela = self.web.janela()
+        self.addCleanup(janela.fechar)
+        janela.esperar("document.querySelectorAll('.dc-item').length === 5", "a lista chegar")
+        self.web.js("""(() => { window.alheios = []; const meus = new Set();
+          for (const nome of ["setTimeout", "setInterval"]) { const antes = window[nome]; window[nome] = (...a) => { const id = antes(...a); meus.add(id); return id; }; }
+          for (const nome of ["clearTimeout", "clearInterval"]) { const antes = window[nome]; window[nome] = (id) => { if (id && !meus.has(id) && id < 50) window.alheios.push(id); antes(id); }; }
+        })()""")
+        janela.clicar(".dc-item .dc-alvo")
+        janela.esperar("document.querySelector('#pn-decisoes [data-trocar]')", "o botão Trocar da decisão")
+        for _ in range(4):
+            janela.js("""(() => { const botao = document.querySelector('#pn-decisoes [data-trocar]');
+              botao.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); botao.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })); })()""")
+        janela.clicar("#pn-decisoes [data-fechar]")
+        self.web.esperar("!documentPictureInPicture.window", "a janela fechar")
+        self.assertEqual(self.web.js("window.alheios"), [])
+
     def test_na_janela_propria_copia_la_le_a_novidade_e_abre_o_chat_pela_aba(self):
         self.addCleanup(self.web.js, "documentPictureInPicture?.window?.close()")
         self.web.clicar("#pn-decisoes [data-mais]")
@@ -134,24 +158,24 @@ class PainelDecisoesTest(unittest.TestCase):
 
     # Lista
     def test_ordem_contagem_e_uma_entrada_por_coordenador(self):
-        self.assertEqual(self.web.js(NOMES), ["Rotinas até amanhã", "Docs 3 dias", "Tasks 1 dia +1", "Design 5 h", "IA Pede permissão"])
+        self.assertEqual(self.web.js(NOMES), ["Até amanhã Rotinas", "Docs", "Tasks +1", "Design", "Pede permissão IA"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-esq small')].map((item) => item.innerText)"), ["3 h", "3 dias", "1 dia", "5 h", "1 h"])
         self.assertEqual(self.web.js("document.querySelector('#pn-decisoes .pn-nome').textContent"), "Decisões 6")
         self.assertNotIn("Sem recomendação", self.web.js("document.getElementById('pn-decisoes').textContent"))
         self.assertEqual(self.web.js("""(() => { const conta = document.querySelector('#pn-decisoes .pn-conta'), faixa = document.createRange(); faixa.selectNode(conta.previousSibling);
             return [Math.round(conta.getBoundingClientRect().left - faixa.getBoundingClientRect().right), getComputedStyle(conta).color === getComputedStyle(document.querySelector('#pn-decisoes .pn-bt')).color, getComputedStyle(conta).color !== getComputedStyle(conta.parentNode).color]; })()"""), [8, True, True])
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-quem .forte')].map((item) => item.innerText)"), ["até amanhã"])
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-item .forte')].map((item) => item.innerText)"), ["3 h"])
         self.assertEqual(self.web.js("[...document.querySelectorAll('.dc-item')].map((item) => Boolean(item.querySelector('.dc-bt')))"), [True, True, True, True, False])
         self.assertEqual(self.web.js("document.querySelectorAll('.dc-item .ap-pausa').length"), 1)
         self.assertEqual(self.web.js("[...document.querySelectorAll('#pn-decisoes .dc button')].filter((botao) => !botao.dataset.a).length"), 0)
 
     def test_altura_do_cartao_acompanha_o_texto(self):
         """Em uma coluna, cada cartão tem a altura do próprio texto; em duas, só os da mesma fileira se igualam."""
-        self.web.js("""Object.assign(window.lidas[0].campos, { recomendacao: 'r' }); window.lidas[0].recomendacao = 'Sim, no tom claro, porque a sala pega pouca luz de manhã e o escuro deixaria tudo apagado.';
-            window.lidas[3].campos.pergunta = 'Planto a rosa na frente da casa, que pega sol de manhã, ou nos fundos, perto do muro?'; window.reler()""")
+        self.web.js("""window.lidas[3].campos.pergunta = 'Planto a rosa na frente da casa, que pega sol de manhã, ou nos fundos, perto do muro?'; window.reler()""")
         altos = "Object.fromEntries([...document.querySelectorAll('.dc-item')].map((item) => [item.dataset.chave, item.offsetHeight]))"
         self.web.esperar("%s.muda > %s.piso" % (altos, altos), "o de duas linhas mais alto")
         medidas = self.web.js(altos)
-        self.assertEqual({medidas[chave] for chave in ("prazo", "piso", "cor", "luz")}, {medidas["piso"]})  # nem a resposta longa e escondida estica
+        self.assertEqual({medidas[chave] for chave in ("prazo", "piso", "cor")}, {medidas["piso"]})
         self.assertEqual(medidas["muda"] - medidas["piso"], 21)
         self.web.clicar(".dc-item[data-chave=muda] .dc-bt")
         self.web.ver("Copiada", ".dc-item[data-chave=muda]")
@@ -159,7 +183,7 @@ class PainelDecisoesTest(unittest.TestCase):
         self.largura(760)
         self.web.js("window.lidas[3].campos.pergunta = 'Planto a rosa na frente da casa, que pega sol de manhã, ou nos fundos, perto do muro?'; window.reler()")
         fileiras = "Object.values(Object.groupBy([...document.querySelectorAll('.dc-item')].map((item) => item.getBoundingClientRect()), (caixa) => caixa.top)).map((fila) => fila.map((caixa) => Math.round(caixa.height)))"
-        self.web.esperar("%s[0]?.[0] > %s[1]?.[0]" % (fileiras, fileiras), "a primeira fileira mais alta")
+        self.web.esperar("%s[0]?.[0] > %s[2]?.[0]" % (fileiras, fileiras), "a primeira fileira mais alta")
         self.assertEqual([len(set(fila)) for fila in self.web.js(fileiras)], [1, 1, 1])
 
     def test_sem_coordenador_o_alto_da_aberta_mostra_so_o_numero(self):
@@ -256,6 +280,11 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.esperar("window.copiado", "a cópia")
         self.assertEqual(self.web.js("window.copiado"), "Recomendo publicar a nova.")
 
+    def da_equipe(self, chat):
+        """O chat passa a ser de um coordenador: o avulso fica em "Outros chats"."""
+        agente = agents.create(self.base.base, "claude", "casa", CHATS[chat], self.base.id["frete"])
+        fronts.define(self.base.base, "+Loja", agent=agents.reference(agente))
+
     def falar(self, *falas):
         agora = datetime.datetime.now().astimezone()
         with (self.base.casa / ".claude/projects/exemplo" / (CHATS["duvida"] + ".jsonl")).open("a", encoding="utf-8") as saida:
@@ -268,6 +297,7 @@ class PainelDecisoesTest(unittest.TestCase):
         """O chat faz a pergunta e o painel, sem nada inventado, mostra o cartão dela."""
         dela = "app.decisoes.itens.find((item) => item.chat?.conversa === '%s')" % CHATS["duvida"]
         self.web.abrir("about:blank")
+        self.da_equipe("duvida")
         self.falar(("user", "Prepare a versão"), ("assistant", texto))
         guardadas = self.base.servidor.RequestHandlerClass.board.screens
         vigia = self.base.servidor.decisions = Watch(self.base.base, dict(self.base.cfg, avisar_decisoes=False), self.base.url, changed=lambda: guardadas.drop("decisoes"))
@@ -281,6 +311,64 @@ class PainelDecisoesTest(unittest.TestCase):
         self.web.js("Paineis.mesa.abrir('decisoes')")
         self.web.esperar("document.querySelector('.dc-item[data-chave=\"%s\"]')" % chave, "o cartão")
         return dela, chave, vigia, guardadas
+
+    # O aviso do sistema (#1230).
+    SINOS = "[...document.querySelectorAll('.aviso-decisoes')].map((sino) => sino.getAttribute('aria-pressed') + ' ' + sino.title.split(': ')[1] + ' ' + sino.getAttribute('aria-busy'))"
+    LIGADO, DESLIGADO = "true ligado false", "false desligado false"
+
+    def sinos(self, *esperados):
+        self.web.esperar("JSON.stringify(%s) === %s" % (self.SINOS, json.dumps(json.dumps(list(esperados), separators=(",", ":")))), "os sinos ficarem " + repr(esperados))
+
+    def com_servidor(self):
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url + "#perguntas")
+        self.web.js("Paineis.mesa.abrir('decisoes')")
+
+    def na_config(self):
+        return json.loads(self.base.config.read_text(encoding="utf-8"))["tasks"].get("avisar_decisoes")
+
+    def test_sino_liga_e_desliga_no_painel_e_na_tela(self):
+        self.com_servidor()
+        self.sinos(self.LIGADO, self.LIGADO)
+        desenho = "document.querySelector('#pn-decisoes .aviso-decisoes path').getAttribute('d')"
+        inteiro = self.web.js(desenho)
+        self.web.clicar("#pn-decisoes .aviso-decisoes")
+        self.sinos(self.DESLIGADO, self.DESLIGADO)
+        self.assertIs(self.na_config(), False)
+        self.assertNotEqual(self.web.js(desenho), inteiro)
+        self.web.ver("Notificações de decisões desligadas neste PC.", "#feedback")
+        self.com_servidor()  # continua depois de recarregar
+        self.sinos(self.DESLIGADO, self.DESLIGADO)
+        self.web.clicar("#edicao .aviso-decisoes")
+        self.sinos(self.LIGADO, self.LIGADO)
+        self.assertIs(self.na_config(), True)
+        self.assertEqual(self.web.js("document.querySelector('#edicao .aviso-decisoes').getAttribute('aria-label')"), "Notificar decisões novas neste PC")
+
+    def test_sino_ja_comeca_desligado_para_quem_tem_isso_gravado(self):
+        self.sinos(self.LIGADO)  # a leitura do painel terminou: nada lê o arquivo enquanto ele é trocado
+        self.web.abrir("about:blank")
+        texto = json.dumps(dict(tasks=dict(machine="casa", avisar_decisoes=False)))
+        self.base.config.write_text(texto, encoding="utf-8")
+        self.com_servidor()
+        self.sinos(self.DESLIGADO, self.DESLIGADO)
+        self.assertEqual(self.base.config.read_text(encoding="utf-8"), texto)  # abrir a tela não grava nada
+
+    def test_sino_volta_e_diz_o_motivo_se_nao_gravar(self):
+        self.com_servidor()
+        self.sinos(self.LIGADO, self.LIGADO)
+        texto = self.base.config.read_text(encoding="utf-8")
+        self.base.config.write_text("{", encoding="utf-8")
+        self.web.clicar("#pn-decisoes .aviso-decisoes")
+        self.web.ver("Não foi possível mudar as notificações: Não consegui ler a configuração deste PC", "#feedback")
+        self.sinos(self.LIGADO, self.LIGADO)
+        self.assertEqual(self.base.config.read_text(encoding="utf-8"), "{")
+        self.base.config.write_text(texto, encoding="utf-8")
+        self.web.erros.clear()  # o navegador registra a resposta 400, que é a esperada
+
+    def test_sino_cabe_no_painel_estreito(self):
+        self.largura(300)
+        self.assertTrue(self.web.js("(() => { const cab = document.querySelector('#pn-decisoes .pn-cab'); return cab.scrollWidth <= cab.clientWidth + 1 && [...cab.children].every((no) => no.getBoundingClientRect().right <= cab.getBoundingClientRect().right + 1); })()"))
+        self.assertGreater(self.web.js("document.querySelector('#pn-decisoes .pn-nome').getBoundingClientRect().width"), 50)
 
     def test_resposta_de_outra_pergunta_trava_ate_reler_a_lista(self):
         self.web.js("window.loadDecisions = () => new Promise((fim) => { window.leu = () => { window.reler(window.lidas.map((item) => item.chave === 'muda' ? { ...item, espera_desde: 'depois', recomendacao: 'Nos fundos.' } : item)); fim(); }; })")
@@ -319,6 +407,7 @@ class PainelDecisoesTest(unittest.TestCase):
     def test_pergunta_pela_ferramenta_nao_e_falha(self):
         """Com o servidor de verdade: o agente perguntou no meio da rodada, e a resposta inteira ainda não existe."""
         self.web.abrir("about:blank")
+        self.da_equipe("pedido")
         self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
         dela = "app.decisoes?.itens.find((item) => item.chat?.conversa === '%s')" % CHATS["pedido"]
@@ -611,7 +700,7 @@ class PainelDecisoesTest(unittest.TestCase):
         x, y = self.web._ponto(".dc-trocar", None)
         self.web._mouse("mouseMoved", x, y)
         self.web.esperar("!document.querySelector('#pn-decisoes .pn-troca').hidden", "abrir com o mouse")
-        self.assertEqual(self.web.js("[...document.querySelectorAll('.pn-troca button')].map((item) => item.querySelector(':scope > span:not(.dc-ag)').firstChild.data + ' ' + item.getAttribute('aria-checked'))"),
+        self.assertEqual(self.web.js("[...document.querySelectorAll('.pn-troca button')].map((item) => item.querySelector(':scope > span:not(.dc-ag)').firstChild.textContent + ' ' + item.getAttribute('aria-checked'))"),
                          ["Rotinas false", "Docs true", "Tasks false", "Design false", "IA false"])
         self.web._mouse("mouseMoved", 300, 500)
         self.web.esperar("document.querySelector('#pn-decisoes .pn-troca').hidden", "fechar sozinha")
@@ -663,10 +752,10 @@ class PainelDecisoesTest(unittest.TestCase):
     # Larguras, alturas e textos longos
     def test_cada_largura_e_altura_sem_corte_nem_vazamento(self):
         vaza = """(() => { const raiz = document.querySelector('.dc'), limite = raiz.getBoundingClientRect(); return [...raiz.querySelectorAll('.dc-uma:not([hidden]) *, .dc-lista *')].filter((no) => { const r = no.getBoundingClientRect(); return r.width && !no.closest('svg, .dc-lista[inert]') && (r.left < limite.left - 1 || r.right > limite.right + 1); }).map((no) => no.className || no.tagName); })()"""
-        for largura, altura, classe, nivel in ((340, 430, "est", "nv-uma"), (400, 640, "est", "nv-duas"), (560, 760, "med", "nv-rec"), (760, 640, "amp", "nv-rec"), (1050, 430, "amp", "nv-rec")):
+        for largura, altura, classe, resposta in ((340, 430, "est", False), (400, 640, "est", False), (560, 760, "med", True), (560, 430, "med", False), (760, 640, "amp", True), (1050, 430, "amp", True)):
             with self.subTest(largura=largura):
                 self.largura(largura, altura)
-                self.assertEqual(self.web.js("[document.querySelector('.dc').className, document.querySelector('.dc-lista').classList.contains('%s'), %s]" % (nivel, vaza)), ["dc " + classe, True, []])
+                self.assertEqual(self.web.js("[document.querySelector('.dc').className, document.querySelector('.dc-lista').classList.contains('nv-rec'), %s]" % vaza), ["dc " + classe, resposta, []])
                 self.web.js("document.querySelector('.dc-item[data-chave=piso] .dc-alvo').click()")
                 self.assentar()
                 self.web.js("window.chega.piso('Uma frase com o motivo da troca do piso e o que muda na pintura. '.repeat(30))")
@@ -694,7 +783,7 @@ class PainelDecisoesTest(unittest.TestCase):
 
     def test_pesos_de_letra_valem_sobre_a_regra_geral(self):
         self.abrir("piso")
-        pesos = {".dc-quem b": "600", ".dc-item .dc-q": "500", ".dc-bt": "500", ".dc-uma h2": "600", ".dc-cab-t b": "600", ".dc-resolve .botao.primario": "600", ".dc-trocar": "500", ".dc-bloco > span": "500", ".dc-seja b": "600", ".dc-seja span": "400", ".dc-resposta h3": "600", ".pn-conta": "500"}
+        pesos = {".dc-quem.coord b": "700", ".dc-item .dc-q": "500", ".dc-bt": "500", ".dc-uma h2": "600", ".dc-cab-t b": "600", ".dc-resolve .botao.primario": "600", ".dc-trocar": "500", ".dc-bloco > span": "500", ".dc-seja b": "600", ".dc-seja span": "400", ".dc-resposta h3": "600", ".pn-conta": "500"}
         self.assertEqual(self.web.js("Object.fromEntries(%s.map((alvo) => [alvo, getComputedStyle(document.querySelector('#pn-decisoes ' + alvo)).fontWeight]))" % json.dumps(list(pesos))), pesos)
 
     def test_fechado_nao_pede_nada(self):

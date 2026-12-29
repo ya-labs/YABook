@@ -12,11 +12,11 @@ import threading
 import time
 from pathlib import Path
 
-from . import agents, authors, conversations, decisions, rounds, tree, waiting
+from . import agents, authors, conversations, decisions, interruptions, rounds, tree, waiting
 from .company import WORK_MACHINE, Company as _Company
 
 try:
-    from . import fronts
+    from . import fronts, team
 except ImportError:  # plugins separados: sem a parte de Agentes
     fronts = None
 CLOSED = ("concluido", "arquivado")
@@ -98,7 +98,9 @@ def _read(path):
     if not cached or cached[0] != mark:
         message = None
         for limit in (128 * 1024, 2 * 1024 * 1024):
-            for row in reversed(list(rounds._lines(path, limit))):
+            rows = list(rounds._lines(path, limit))
+            interruptions.note(path, mark, rows)
+            for row in reversed(rows):
                 if '"type":"assistant"' not in row:
                     continue
                 try:
@@ -175,6 +177,7 @@ class _Board:
         self.fronts = fronts.listing(store) if fronts else []
         self.files, self.app = _listed(store.root, conversations._files), _listed(store.root, decisions.app_chats)
         self.agents = {agents.reference(data): data for data in agents.all_agents(store) if data.get("estado") != "mesclado"}
+        self.tickets = agents.tickets(store, self.agents.values(), self.index)
         self.running = rounds.running(store, self.now, self.files, self.machine)
 
     def card(self, data):
@@ -193,7 +196,7 @@ class _Board:
         card = self.card(data)
         person = self.speaking(chats, data.get("atualizado") or "", bool(card), card and card["titulo"])
         return person and dict(person, chave=data.get("_arquivo"), numero=data["numero"], referencia=ref, card=card,
-                               coordena=data.get("coordenador"))
+                               chamado=self.tickets.get(ref), coordena=data.get("coordenador"))
 
     def speaking(self, chats, last, known, *about):
         """O que os chats dizem: em turno e desde quando, o passo de agora, a última resposta e o link.
@@ -201,6 +204,7 @@ class _Board:
         None se o título é da empresa. Chat sem card, aberto fora da pasta do YABook, não dá para classificar:
         fora do PC do trabalho, saem só a situação e o tempo."""
         turn, message, title, link, ours = None, None, "", None, True
+        latest = None  # o fim da conversa usada por último: parar um chat antigo não interrompe o agente
         for conversation, stamp in chats:
             record = self.app.get(conversation) or {}
             path = self.files.get(conversation)
@@ -218,6 +222,9 @@ class _Board:
                 ours = False
             said = _read(path) if path else None
             turn = self.running.get(conversation) or turn
+            end = interruptions.ending(path) if path else self.codex_end(conversation)
+            if end and (not latest or (rounds._moment(end["em"]) or self.now) > (rounds._moment(latest["em"]) or self.now)):
+                latest = end
             if said and (not message or said["em"] > message["em"]):
                 message = said
         if self.company.text(title, *about):
@@ -232,11 +239,15 @@ class _Board:
             step = ""
         hidden = [not ours or self.company.text(item["descricao"], item.get("tipo")) for item in helpers]
         return dict(turno=bool(turn), proprio=bool(turn and turn.get("proprio", True)), desde=turn["desde"] if turn else None, passo=_sentence(step) if step else "",
-                    ultimo=last or None, frase=_sentence(message["texto"]) if message else "", titulo=title if ours else "",
+                    interrompido=None if turn else interruptions.public(latest, self.now), ultimo=last or None, frase=_sentence(message["texto"]) if message else "", titulo=title if ours else "",
                     link=link, mensagem=message,
                     abertos=["" if hide else item["descricao"] for item, hide in zip(helpers, hidden)],
                     ajudantes=[dict(tipo="", descricao="") if hide else dict(tipo=item.get("tipo") or "", descricao=item["descricao"])
                                for item, hide in zip(helpers, hidden)])
+
+    def codex_end(self, conversation):
+        path = _listed(self.store.root, interruptions.codex_files).get(conversation)
+        return interruptions.codex_ending(path) if path else None
 
     def bosses(self):
         """O Orquestrador é o chat com a bússola no nome; não precisa estar ligado a um agente."""
@@ -313,7 +324,7 @@ def _away_bosses(store, board, here):
             continue
         seen = max([data.get("atualizado") or "", *[chat.get("ultimo") or "" for chat in data.get("chats", [])]])
         found[machine] = dict(numero=data["numero"], nome="Orquestrador do trabalho" if machine == WORK_MACHINE else "Orquestrador de " + machine,
-                              referencia=agents.reference(data), ultimo=seen or None, turno=False, desde=None, passo="", frase="",
+                              referencia=agents.reference(data), ultimo=seen or None, turno=False, interrompido=None, desde=None, passo="", frase="",
                               titulo="", link=None, abertos=[], campos=[], mensagem=None, fora=True)
     return list(found.values())
 
@@ -347,7 +358,7 @@ def cards(store, cfg, now=None):
                      else (identities.get(ref) or {}).get("nome") == front["nome"] or opened.get(ref) == owner)]
         used.update([owner, *crew])
         plans = teams.get(front["id"], [])
-        developers = [dict(_public(person), area="", fila=[]) for person in map(board.person, crew) if person and person["ultimo"]]
+        developers = [dict(_public(person), area="", cargo=team.shown(board.agents[person["referencia"]], front["id"]), fila=[]) for person in map(board.person, crew) if person and person["ultimo"]]
         queue, free = _queue(board, front), []
         if any(plan["agente"] for plan in plans):
             queue, people = [], {person["referencia"]: person for person in developers}

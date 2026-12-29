@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tasks_runtime import decision_alert, screen_cache, server
+from tasks_runtime import decision_alert, screen_cache, server, steady
 from tasks_runtime.store import TaskStore, scaffold
 
 
@@ -110,6 +110,7 @@ class DecisionsMarkTest(unittest.TestCase):
             board = server.Board.__new__(server.Board)
             board.store, board.cfg, marks = SimpleNamespace(root=Path(folder)), {}, []
             board.screens = SimpleNamespace(get=lambda name, mark, build: marks.append(mark()))
+            board.steady = steady.Steady(folder)
             board.fingerprint = lambda: "quadro"
             board.screen("decisoes")
             (Path(folder) / "local").mkdir()

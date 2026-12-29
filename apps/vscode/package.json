@@ -2,7 +2,7 @@
   "name": "yabook",
   "displayName": "YABook",
   "description": "Tarefa ativa do YABook Tasks, alterações do agente por rodada com explicação por bloco, página de cada comando e atalhos para o Tasks e o mapa de memória.",
-  "version": "0.23.1",
+  "version": "0.25.0",
   "publisher": "yalabs",
   "icon": "media/icon.png",
   "license": "UNLICENSED",
@@ -17,6 +17,7 @@
   "main": "./extension.js",
   "activationEvents": [
     "onUri",
+    "onWebviewPanel:yabook.tasks.aba",
     "onStartupFinished"
   ],
   "contributes": {
@@ -101,6 +102,18 @@
         "command": "yabook.diff.abrirArquivo",
         "title": "Abrir diff do arquivo",
         "category": "YABook"
+      },
+      {
+        "command": "yabook.tasks.aba",
+        "title": "Abrir o Tasks",
+        "category": "YABook",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "yabook.tasks.recarregar",
+        "title": "Recarregar o Tasks",
+        "category": "YABook",
+        "icon": "$(refresh)"
       },
       {
         "command": "yabook.tasks.site",
@@ -248,7 +261,12 @@
           "when": "false"
         }
       ],
+      "editor/title": [
+        { "command": "yabook.tasks.recarregar", "when": "activeWebviewPanelId == 'yabook.tasks.aba'", "group": "navigation" }
+      ],
       "view/title": [
+        { "command": "yabook.tasks.aba", "when": "view == yabook.agora", "group": "navigation@-1" },
+        { "command": "yabook.tasks.aba", "when": "view == yabook.tarefa", "group": "navigation@-1" },
         { "command": "yabook.sync.executar", "when": "view == yabook.sincronizacao", "group": "navigation" },
         { "command": "yabook.agora.ocultarChamados", "when": "view == yabook.agora && !yabook.agora.ocultarChamados", "group": "navigation@1" },
         { "command": "yabook.agora.mostrarChamados", "when": "view == yabook.agora && yabook.agora.ocultarChamados", "group": "navigation@1" },

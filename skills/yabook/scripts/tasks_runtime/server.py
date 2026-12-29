@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
+from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, steady, subjects, team_screen, tree
 from .commands import Tasks, today
 try:
     from . import front_owner, fronts
@@ -32,6 +32,7 @@ except ImportError:  # plugins separados: sem a parte de Agentes
 SITE = Path(__file__).resolve().parent / "site"
 DEFAULT_PORT = 8765
 POLL_SECONDS = 2.0
+FILES = ("/api/anexo", "/api/documento", "/api/rotinas/documento", "/api/mostras/arquivo")  # não ficam guardados para a junção
 PING_SECONDS = 15.0
 WATCHED_DIRS = ("tarefas", "eventos", "horas", "fichas", "lembretes", "filtros", "anotacoes", "plano", "assuntos", "frentes", "rotinas", "revisoes")
 WATCHED_FILES = ("quadro.yml", "config.yml", "local/ativa.json")
@@ -42,7 +43,8 @@ STATE_SOURCES = (*(name + "/*" for name in WATCHED_DIRS), "frentes/planos/*", *W
 ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do quadro
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
-PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js")
+PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js",
+          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js", "vscode.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
@@ -60,13 +62,35 @@ def duel_texts(cfg):
         return {}
 
 
+# Quem testa e já deixa registro: a frente que cuida e a rotina que marca as vezes, quando há.
+TESTERS = (("metricas", "metricas", None), ("observador", "rotinas", "observador-da-semana"))
+
+
+def testers(store, cfg):
+    """Quem aparece em "Quem testa". Com rotina, só entra se ela estiver cadastrada, com a última e a próxima vez."""
+    from . import routines
+    from .store import slug
+    try:
+        from . import fronts
+        colors = {slug(front["nome"].lstrip("+")): front.get("cor") for front in fronts.listing(store)}
+    except ImportError:  # plugins separados: sem a parte de Agentes
+        colors = {}
+    known = {item["id"]: item for item in routines.listing(store, cfg)["rotinas"] if item["situacao"] in ("ativa", "desligada")}
+    return [dict(chave=key, cor=colors.get(front), **(dict(rotina=known[routine]["nome"], pausado=known[routine]["situacao"] == "desligada",
+                 ultima=(known[routine]["ultima"] or {}).get("data"), proxima=known[routine]["proxima"]) if routine else {}))
+            for key, front, routine in TESTERS if not routine or routine in known]
+
+
 class Board:
     """Leitura do repositório de dados para o site; a escrita entra pelo mesmo `Tasks` do agente."""
+
+    config = None  # o config.json deste PC; sem ele, a tela não muda a configuração
 
     def __init__(self, store, cfg=None):
         self.store, self.cfg = store, cfg or {}
         self.tasks = Tasks(store, self.cfg)
         self.screens = screen_cache.ScreenCache(store.root / "local" / "telas", self.stamp())
+        self.steady, self._terms = steady.Steady(store.root), threading.Lock()
         self._slots, self._guard, self._turns, self._writes = {}, threading.Lock(), itertools.count(), 0
 
     def stamp(self):
@@ -79,10 +103,12 @@ class Board:
         if not isinstance(path, str):
             return
         from .precommit_hook import load_terms
-        terms = load_terms(path)
-        if terms is not None and terms != self.store.terms:
-            self.store.terms = terms
-            self.screens.restamp(self.stamp())
+        with self._terms:  # quem chega junto espera o guardado sair, para não receber o que o termo novo esconde
+            terms = load_terms(path)
+            if terms is not None and terms != self.store.terms:
+                self.store.terms = terms
+                self.screens.restamp(self.stamp())
+                self.steady.forget()
 
     def reading(self, name):
         """O que lê cada tela guardada. Plugins separados: sem a parte, ImportError."""
@@ -96,7 +122,7 @@ class Board:
             def tests():
                 data = duels.overview(cfg, wait=False)
                 authors.sign(store, data["duelos"])
-                return data
+                return dict(data, quem=testers(store, cfg))
             return tests
         if name == "agentes-conversas":
             from . import agents_talks
@@ -121,7 +147,8 @@ class Board:
                 except OSError:
                     pass
             return "%s %s %s %s" % (self.fingerprint(), rounds.signature(store), duels.signature(cfg), marked)
-        return self.screens.get(name, mark, self.reading(name))
+        read = self.reading(name)  # a releitura por trás também espera a junção: senão ficaria marcada como falha
+        return self.screens.get(name, lambda: self.steady.read(mark), lambda: self.steady.read(read))
 
     def tests(self):
         """A tela Testes: o placar guardado com os textos do Docs, lidos a cada pedido."""
@@ -247,6 +274,7 @@ class Board:
             frentes=front_owner.every(self.store, planned) if front_owner else planned,
             mapa_ocultos=self.map_hidden(tasks, planned),
             mapa=fronts.cover(self.store, self.docs()) if fronts else [],
+            tela_equipe=team_screen.available(),
         )
 
     def marked(self, sources, outside=()):
@@ -301,6 +329,7 @@ class Board:
 
     def forget_shared(self):
         """A pessoa gravou: o próximo pedido conta de novo, mesmo que uma conta ainda esteja em andamento."""
+        self.steady.forget()
         with self._guard:
             self._writes += 1
             for slot in self._slots.values():
@@ -529,12 +558,17 @@ class Board:
         path.write_text(html, encoding="utf-8")
         return dict(arquivo=str(path.resolve()), tarefas=len(snapshot["estado"]["tarefas"]))
 
+# Quadro dentro da página: só do Tasks (`blob:` é o PDF do visualizador) e deste PC. Página de agente não leva o dela para a rede.
+FRAMES = "frame-src 'self' blob: http://127.0.0.1:* http://localhost:*"
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "YABookTasks/1"
     board = None
     token = ""
+    signing_key = b""  # assina só os endereços de `/api/mostras/arquivo`; sorteada a cada início, como o token
     port = DEFAULT_PORT
+    held = None  # lista que recebe a resposta em vez da rede, enquanto `do_GET` confere se ela vale
     writer = None  # rotas de escrita registradas pela edição do site
 
     def log_message(self, *args):  # sem ruído no terminal
@@ -547,6 +581,9 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, status, body, content_type="application/json; charset=utf-8", extra=None):
         data = body if isinstance(body, bytes) else (
             json.dumps(body, ensure_ascii=False).encode("utf-8") if not isinstance(body, str) else body.encode("utf-8"))
+        if self.held is not None:
+            self.held.append((status, data, content_type, extra))
+            return
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -573,6 +610,26 @@ class Handler(BaseHTTPRequestHandler):
         return self._error(status, message)
 
     def do_GET(self):
+        path = urlparse(self.path).path
+        if not path.startswith("/api/") or path == "/api/stream" or not self._allowed_host():
+            return self._answer()
+
+        def build():
+            self.held = []
+            try:
+                self._answer()
+                return self.held[0]
+            finally:
+                self.held = None
+        try:
+            self.board.fresh_terms()  # antes do guardado: na junção, a resposta sai sem passar pela rota
+        except (OSError, ValueError):  # lista ilegível: nada guardado sai, e a rota que filtra mostra o erro
+            self.board.steady.forget()
+        # o acesso entra na chave: a resposta de quem tem o token não sai para quem não tem; arquivo baixado não fica guardado
+        key = None if path in FILES else (self.path, self._valid_token())
+        self._send(*self.board.steady.read(build, key, lambda answer: answer[0] != HTTPStatus.OK))
+
+    def _answer(self):
         if not self._allowed_host():
             return self._error(HTTPStatus.FORBIDDEN, "Host não permitido")
         url = urlparse(self.path)
@@ -653,6 +710,11 @@ class Handler(BaseHTTPRequestHandler):
                 folder = work_queue.folder(self.board.cfg)
                 return self._send(HTTPStatus.OK, self.board.shared(
                     "fila", lambda: dict(work_queue.overview(folder), agora=self.board.working())))
+            if url.path == "/api/avisos/decisoes":
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import decision_alert
+                return self._send(HTTPStatus.OK, decision_alert.read(self.board.config))
             if url.path == "/api/decisoes":
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -665,6 +727,22 @@ class Handler(BaseHTTPRequestHandler):
                 read = self.board.screen("decisoes")
                 return self._send(HTTPStatus.OK, decisions.answer(self.board.store, self.board.cfg, read["decisoes"] + read["talvez_resolvidas"],
                                                                   unquote(url.path[len("/api/decisoes/"):])))
+            if url.path == "/api/mostras":  # o que os agentes mostraram, para o painel Mapa (#1157)
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                from . import shown_screen
+                self.board.fresh_terms()
+                return self._send(HTTPStatus.OK, self.board.shared(
+                    "mostras", lambda: shown_screen.overview(self.board.store, self.board.cfg, self.port, self.signing_key)))
+            if url.path == "/api/mostras/arquivo":  # `<img>` e `<iframe>` não mandam o token: vale o endereço assinado da lista
+                if self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none"):
+                    return self._error(HTTPStatus.FORBIDDEN, "Origem não permitida")
+                from . import shown_screen
+                if not self._valid_token() and not shown_screen.signed(self.signing_key, query):
+                    return self._error(HTTPStatus.FORBIDDEN, "Endereço vencido ou inválido; atualize a lista")
+                self.board.fresh_terms()
+                mime, data, extra = shown_screen.content(self.board.store, self.board.cfg, query.get("id"), self.port)
+                return self._send(HTTPStatus.OK, data, mime, extra)
             if url.path == "/api/tela-agentes" or url.path.startswith("/api/tela-agentes/"):
                 if not self._valid_token():  # traz trechos das conversas locais
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -681,6 +759,13 @@ class Handler(BaseHTTPRequestHandler):
                 if name in SCREENS:
                     return self._send(HTTPStatus.OK, self.board.screen(name))
                 return self._send(HTTPStatus.OK, agents_screen.detail(self.board.store, self.board.cfg, unquote(part)))
+            if url.path == "/api/equipe":  # nunca pelo guardado em disco: parte do que os cargos trazem só existe neste PC
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                if not fronts:
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Agents não instalada")
+                self.board.fresh_terms()
+                return self._send(HTTPStatus.OK, team_screen.reading(self.board.store, self.board.cfg))
             if url.path == "/api/testes":
                 if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
@@ -736,6 +821,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.NOT_FOUND, str(error).strip("'\""))
         except ValueError as error:
             return self._error(HTTPStatus.BAD_REQUEST, str(error))
+        except PermissionError:
+            if not url.path.startswith("/api/mostras"):
+                raise
+            return self._error(HTTPStatus.SERVICE_UNAVAILABLE, "O registro do Mapa está em uso; tente de novo")
         return self._static(url.path)
 
     def _valid_token(self):
@@ -756,6 +845,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Requisição grande demais")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
+            self.board.steady.wait()
             try:
                 status, result = self.writer(self.board, urlparse(self.path).path, body)
             finally:
@@ -764,7 +854,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.BAD_REQUEST, str(error).strip("'\""))
         except Exception as error:  # nunca derruba a conexão sem resposta
             return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "%s: %s" % (type(error).__name__, error))
-        if status == HTTPStatus.OK and self.schedule_sync:
+        if status == HTTPStatus.OK and self.schedule_sync and urlparse(self.path).path != "/api/avisos/decisoes":  # só deste PC
             self.schedule_sync()
         return self._send(status, result)
 
@@ -781,7 +871,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.schedule_sync:
                 self.schedule_sync()
             data = data.replace(b"{{TOKEN}}", self.token.encode())
-        extra = {"Service-Worker-Allowed": "/"} if name == "sw.js" else None
+        extra = {"Service-Worker-Allowed": "/"} if name == "sw.js" else {"Content-Security-Policy": FRAMES} if name == "index.html" else None
         return self._send(HTTPStatus.OK, data, content_type, extra)
 
     def _stream(self):
@@ -791,8 +881,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         from . import duels, pc_situation, work_queue, working
         from .sync_worker import status
-        last, last_ping = self.board.fingerprint(), time.monotonic()
-        last_activity = rounds.signature(self.board.store)
+        firm = self.board.steady
+        last, last_activity = firm.read(lambda: (self.board.fingerprint(), rounds.signature(self.board.store)))
+        last_ping, last_served = time.monotonic(), firm.served
+        if firm.served_lately():  # a página abriu com o guardado de antes da junção: recebe o aviso para reler
+            last_served -= 1
         last_sync, last_pcs = None, dict(linhas=[], alerta=False)  # é assim que a página começa: vazio não é novidade
         queue = work_queue.folder(self.board.cfg)
         last_queue = (work_queue.signature(queue), working.marks(self.board.cfg))
@@ -804,6 +897,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             while not getattr(self.server, "stopping", False):
                 time.sleep(getattr(self.server, "poll_seconds", POLL_SECONDS))
+                if firm.merging():  # o aviso sai quando a junção acabar: antes, a página releria o guardado e não voltaria
+                    continue
                 sync_status = status(self.board.store) if self.schedule_sync else None
                 if sync_status != last_sync:
                     last_sync = sync_status
@@ -828,9 +923,9 @@ class Handler(BaseHTTPRequestHandler):
                     last_decisions = watch.mark
                     self.wfile.write(b"event: decisoes\ndata: \n\n")
                     self.wfile.flush()
-                current = self.board.fingerprint()
-                if current != last:
-                    last = current
+                served, current = firm.served, firm.read(self.board.fingerprint)
+                if current != last or served != last_served:
+                    last, last_served = current, served
                     self.wfile.write(("event: mudou\ndata: %s\n\n" % current).encode())
                     self.wfile.flush()
                     continue
@@ -847,11 +942,12 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
-def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=None, schedule_sync=None):
+def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=None, schedule_sync=None, config=None):
     """Cria o servidor sem iniciá-lo; porta 0 escolhe uma livre (testes)."""
     cfg = cfg or {}
     board = Board(store, cfg)
-    handler = type("BoundHandler", (Handler,), dict(board=board, token=secrets.token_urlsafe(24),
+    board.config = config
+    handler = type("BoundHandler", (Handler,), dict(board=board, token=secrets.token_urlsafe(24), signing_key=secrets.token_bytes(32),
                                                     writer=staticmethod(writer) if writer else None,
                                                     schedule_sync=staticmethod(schedule_sync) if schedule_sync else None))
     server = ThreadingHTTPServer(("127.0.0.1", DEFAULT_PORT if port is None else port), handler)
@@ -861,19 +957,19 @@ def make_server(store, cfg=None, port=None, poll_seconds=POLL_SECONDS, writer=No
     return server
 
 
-def serve(store, cfg=None, port=None, writer=None, schedule_sync=None):
+def serve(store, cfg=None, port=None, writer=None, schedule_sync=None, config=None):
     # O quadro aberto por um chat herdaria o id dele, e o que a pessoa faz na tela sairia como do agente.
     for variable, _ in agents.OWN_CONVERSATION:
         os.environ.pop(variable, None)
     libc = freed_memory.library()
     freed_memory.limit(libc)
     server = make_server(store, cfg, port or (cfg or {}).get("port") or DEFAULT_PORT,
-                         writer=writer, schedule_sync=schedule_sync)
+                         writer=writer, schedule_sync=schedule_sync, config=config)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print(json.dumps(dict(url=url, pid=os.getpid()), ensure_ascii=False), flush=True)
     from . import decision_alert
     screens = server.RequestHandlerClass.board.screens
-    server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"))
+    server.decisions = decision_alert.Watch(store, cfg, url, changed=lambda: screens.drop("decisoes"), config=config)
     threading.Thread(target=server.decisions.run, args=(server,), daemon=True).start()
     threading.Thread(target=server.RequestHandlerClass.board.warm, daemon=True).start()
     threading.Thread(target=freed_memory.run, args=(libc, server), kwargs=dict(release=store.release), daemon=True).start()

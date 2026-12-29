@@ -178,6 +178,7 @@ const ICONS = {
   lista: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   fila: '<path d="M2 3.5h7M2 8h4.5M2 12.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="m9.5 7 4.5 3-4.5 3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   bandeira: '<path d="M3.5 14.5v-13M3.5 2.5h8.2l-1.8 3 1.8 3H3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>',
+  "sino-cortado": '<path d="M4 11V7a4 4 0 0 1 6.6-3M12 6.6V11l1.5 1.5H5.6M6.5 13.5a1.5 1.5 0 0 0 3 0M2.5 13.5l11-11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   sino: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 13.5a1.5 1.5 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
   busca: '<circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   ajuda: '<g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M6.3 5.7a1.8 1.8 0 0 1 3.5.6c0 1.4-1.8 1.4-1.8 2.8M8 11v1" stroke-linecap="round"/></g>',
@@ -410,9 +411,6 @@ function lastChange(task) {
 
 function refreshChangeTimes() {
   if (document.hidden) return;
-  if (app.view === "documentos" && app.docs?.dia && app.docs.dia !== docDay()) render(true);  // "hoje" virou "ontem"
-  // A página que mudou com a aba oculta só conta como vista agora, com a aba na frente.
-  if (app.view === "documentos" && app.docs?.aberta && app.docs.pagina?.caminho === app.docs.aberta) docSeen(app.docs.pagina);
   const now = Date.now();
   document.querySelectorAll("time.card-atualizada[data-updated]").forEach((node) => {
     const text = changeText(Number(node.dataset.updated), now);
@@ -423,6 +421,12 @@ function refreshChangeTimes() {
     const text = agentAgo(node.dataset.agenteTs, now);
     if (node.textContent !== text) node.textContent = text;
   });
+  document.querySelectorAll("[data-concluida]").forEach((node) => {
+    const text = doneText(Number(node.dataset.concluida), now);
+    if (node.textContent !== text) node.textContent = text;
+  });
+  // Virou o dia em São Paulo: "Hoje" muda de cards. Com um card na mão, espera a próxima passada.
+  if (app.view === "quadro" && app.quadroDia && app.quadroDia !== saoPauloDay(now) && !app.dragId) render(true);
 }
 
 // Atividade dos agentes (`rounds.by_task`): estado da conversa por tarefa, sem custo de token.
@@ -461,7 +465,7 @@ function taskChats(task) {
   return (app.conversas || {})[task.id] || [];
 }
 
-// `$n` da conversa (#737): rótulo com a máquina quando o número se repete entre máquinas.
+// `$n` da conversa (#737): rótulo com a máquina quando o número se repete entre máquinas e, no chat de um chamado, o código dele.
 function agentRef(chat) {
   return chat.agente_rotulo || (chat.agente_id ? `$${chat.agente_id}` : "");
 }
@@ -614,7 +618,7 @@ function card(task, options = {}) {
     onclick: () => openTask(task.id), onkeydown: (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(task.id); }
     } },
-    lean ? cardBody(task, tasks) : [
+    lean ? cardBody(task, tasks, options) : [
       // Card completo: identificadores no topo, depois título e rótulos.
       // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
       h("header", { class: "card-rodape card-topo" },
@@ -966,7 +970,7 @@ function sizeSeal(task) {
 }
 
 // Conteúdo do card no Quadro: de quem (alto), título, situação (só quando há) e quanto (pé).
-function cardBody(task, tasks) {
+function cardBody(task, tasks, options = {}) {
   const owner = cardOwner(task), ref = issueRef(task);
   const number = task.numero ? `@${task.numero}` : null;
   const demand = cardCode(task, tasks, "demanda");
@@ -980,7 +984,7 @@ function cardBody(task, tasks) {
   const chat = taskChats(task)[0];  // o servidor põe quem está trabalhando primeiro
   const agent = chat && ["trabalhando", "precisa de voce"].includes(chat.estado) ? agentBadge(task) : null;
   const issue = issueLine(task, ref), plan = planChip(task, owner);  // dependência fica no detalhe
-  const foot = [prioritySeal(task), dueSeal(task), demand ? codeBadge("demanda", demand, task, tasks) : null,
+  const foot = [options.conclusao ? doneSeal(task) : null, prioritySeal(task), dueSeal(task), demand ? codeBadge("demanda", demand, task, tasks) : null,
     task.size ? sizeSeal(task) : null].filter(Boolean);
   // Pé só com o tamanho e uma linha de situação: o tamanho sobe para a direita dela, sem pé vazio.
   const risen = !!issue !== !!agent && foot.length === 1 && !!task.size ? foot.pop() : null;
@@ -1116,12 +1120,17 @@ function draftField(id, name, value) {
   if (app.salvando) return;
   const original = app.estado.tarefas.find((t) => t.id === id);
   if ((original[name] || null) !== value) { draftTask(id, { [name]: value }); return; }
+  if (!app.rascunho.tarefas[id]) return;
+  delete app.rascunho.tarefas[id].campos[name];
+  dropEmptyEntry(id);
+  persistDraft();
+}
+
+function dropEmptyEntry(id) {
   const entry = app.rascunho.tarefas[id];
   if (!entry) return;
-  delete entry.campos[name];
   const extras = Object.keys(entry).some((key) => !["revision", "campos", "unset", "anotacoes"].includes(key));
   if (!Object.keys(entry.campos).length && !entry.unset?.length && !entry.anotacoes?.length && !extras) delete app.rascunho.tarefas[id];
-  persistDraft();
 }
 
 function sizeNumber(task, withIcon = false) {
@@ -1593,7 +1602,7 @@ function docsPages(detail, editable) {
       if (result.confirmar) return result;
       app.docsAviso = { id, texto: result.aviso || "" };
       // Quem já abriu outro card não é trazido de volta.
-      if (status.isConnected) await openTask(id);
+      if (status.isConnected) await openTask(id, null, { recarga: true });
       announce(result.aviso || "Docs atualizado.");
       return result;
     } catch (error) {
@@ -1975,7 +1984,7 @@ function taskMemories(detail) {
         body: JSON.stringify({ acao: action, tarefa: detail.data.id, memoria: id, revision: detail.revision }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Não foi possível salvar o vínculo.");
-      await openTask(detail.data.id);
+      await openTask(detail.data.id, null, { recarga: true });
     } catch (error) {
       status.textContent = error.message;
     }
@@ -2020,10 +2029,17 @@ function taskMemories(detail) {
     add, picker, status);
 }
 
-async function openTask(id, detail = null) {
+// `recarga`: o próprio código relê o card aberto (salvou, descartou). Sem ela é a pessoa: o mesmo card, clicado de novo, fecha.
+async function openTask(id, detail = null, { recarga = false } = {}) {
+  if (!recarga) {
+    const open = cardOpen(id);
+    if (app.gestoVezes > 1 && (open || app.folhaFechada === "card:" + id)) return;  // o segundo clique de um clique duplo
+    if (!leaveCard()) return;
+    if (open && !app.gesto?.closest?.("#painel, dialog")) return closeSame();
+  }
   app.painelLembretes = false;
   const panel = document.getElementById("painel");
-  const request = beginPanel();
+  const request = beginPanel("card", "card:" + id, recarga);
   if (!detail) {
     panel.setAttribute("aria-busy", "true");
     fill(panel, panelHeader("Carregando tarefa…"), h("div", { class: "painel-corpo" }, loadingState()));
@@ -2061,14 +2077,9 @@ async function openTask(id, detail = null) {
     const goTo = (target, text) => h("button", { class: "link", type: "button", onclick: () => openTask(target.id) }, text || target.titulo);
     let editAction = null;
     if (editing) {
-      editAction = draftExitButton({ id: "painel-descartar", class: "botao pequeno", onclick: async () => {
-        if (await discardDraft() && request === app.painelRequest) await openTask(id);
-      } });
+      editAction = draftExitButton({ id: "painel-descartar", class: "botao pequeno" });
     } else if (canEdit) {
-      editAction = h("button", { class: "botao pequeno", type: "button", onclick: () => {
-        startEditing();
-        openTask(id);  // lê de novo: o card pode ter mudado desde que o painel foi aberto
-      } }, icon("editar"), "Editar");
+      editAction = h("button", { class: "botao pequeno", type: "button", onclick: startEditing }, icon("editar"), "Editar");
     }
     fill(panel,
       panelHeader([
@@ -2131,7 +2142,7 @@ async function openTask(id, detail = null) {
           detail.confidencial === "bloqueado" && !Object.keys(detail.referencias || {}).length
             ? h("p", { class: "vazio" }, "Complemento confidencial só na máquina que possui a base.") : null,
           editing ? h("div", { class: "comentario" },
-            h("div", { class: "comentario-corpo" }, editForm(data, detail.data.relatorio_conclusao, detail.base), archiveAction(data, detail.base))) : null),
+            h("div", { class: "comentario-corpo" }, editForm(data, detail), archiveAction(data, detail))) : null),
         h("aside", { class: "painel-lateral" },
           sideSection("Campos",
             field("Status", h("span", { class: "selo neutro forte" }, h("span", { class: `status papel-${roleOf(data.coluna)}` }), columnName(data.coluna))),
@@ -2164,13 +2175,18 @@ async function openTask(id, detail = null) {
             })()),
           !SNAPSHOT && !editing && task.tipo !== "pergunta" ? taskMemories(detail) : null,
           !SNAPSHOT && task.tipo !== "pergunta" ? taskMaterials(detail, editing) : null)));
+    lockCard();
     watchChildList(panel);
     panel.setAttribute("aria-busy", "false");
     focusPanel();
+    if (editing && detail.revision && detail.revision !== revisionNow()) readOpenForm();  // o Quadro ainda mostra o de antes
   } catch (error) {
     if (request !== app.painelRequest) return;
-    showPanel(h("h2", {}, "Não foi possível abrir a tarefa"), h("p", { class: "aviso erro", role: "alert" }, error.message),
-      h("button", { class: "botao", type: "button", onclick: () => openTask(id) }, "Tentar novamente"));
+    // Na mesma folha: o "Voltar" continua valendo.
+    fill(panel, panelHeader("Não foi possível abrir a tarefa"), h("div", { class: "painel-corpo" }, h("p", { class: "aviso erro", role: "alert" }, error.message),
+      h("button", { class: "botao", type: "button", onclick: () => openTask(id) }, "Tentar novamente")));
+    panel.setAttribute("aria-busy", "false");
+    focusPanel();
   }
 }
 
@@ -2203,12 +2219,15 @@ async function postReminder(body) {
 
 async function loadReminders() {
   if (SNAPSHOT) return;
+  const turn = app.lembretesPedido = (app.lembretesPedido || 0) + 1;
   try {
     const data = await api("/api/lembretes");
+    if (turn !== app.lembretesPedido) return;  // a leitura antiga, chegando depois, apagaria a nova
+    retryLater("lembretes", false);
     app.lembretes = data.lembretes || [];
     waitReminder(data.proximo);
   } catch (error) {
-    return;
+    return retryLater("lembretes", true, loadReminders);
   }
   renderBell();
   warnNewReminders();
@@ -2273,8 +2292,9 @@ function warnNewReminders() {
   }
   if (!fresh.length || document.getElementById("painel")?.hidden === false) return;
   app.lembretesSeguros = [];
-  markRemindersSeen(fresh);
   app.avisoNaTela = { node: showReminderToast(reminderMessage(fresh), fresh.length), ids: fresh.map((item) => item.id) };
+  placeReminderToast();
+  if (!app.lembretesSeguros.length) markRemindersSeen(fresh);  // sem espaço na tela, ninguém viu ainda
 }
 
 // Aviso que já estava na tela quando o painel abriu: sai e volta quando ele fechar.
@@ -2295,6 +2315,27 @@ function showReminderToast(message, count) {
   document.body.append(toast);
   return toast;
 }
+
+// Com um painel no canto do aviso, ele fica ao lado (#1202); sem espaço ao lado, espera o painel sair, como faz com o card.
+function placeReminderToast() {
+  const toast = app.avisoNaTela?.node;
+  if (!toast?.isConnected) return;
+  toast.style.right = "";
+  const nav = document.querySelector(".navegacao").getBoundingClientRect(), start = nav.width < innerWidth / 2 ? nav.right : 0;
+  const panels = [...document.querySelectorAll(".pn:not([hidden])")].map((panel) => panel.getBoundingClientRect());
+  for (;;) {
+    const box = toast.getBoundingClientRect();
+    const under = panels.filter((panel) => panel.left < box.right && panel.right > box.left && panel.top < box.bottom && panel.bottom > box.top);
+    if (!under.length) return;
+    const right = Math.min(...under.map((panel) => panel.left)) - 16;
+    if (right - box.width < start + 8) return holdReminderToast();
+    toast.style.right = document.documentElement.clientWidth - right + "px";
+  }
+}
+for (const name of ["mesa:mudou", "resize"]) window.addEventListener(name, () => {
+  placeReminderToast();
+  if (app.lembretesSeguros?.length) warnNewReminders();
+});
 
 function reminderTarget(item) {
   const target = item.destino || {};
@@ -2329,7 +2370,7 @@ function reminderEntry(item, { compact = false } = {}) {
       announce(action === "concluir" ? "Lembrete concluído" : "Lembrete marcado como lido; continua pendente até concluir");
       await loadReminders();
       if (!compact && app.painelLembretes) openReminders(false);
-      else if (compact && app.painelTarefa) openTask(app.painelTarefa);
+      else if (compact && app.painelTarefa && !unapplied()) openTask(app.painelTarefa, null, { recarga: true });
     } catch (error) {
       announce("Falha no lembrete: " + error.message);
     }
@@ -2374,6 +2415,7 @@ function notificationControl() {
 function openReminders(fromBell) {
   const panel = document.getElementById("painel");
   if (fromBell) {
+    if (!leaveCard()) return;
     beginPanel();
     postReminder({ acao: "sino" }).catch(() => {});
   }
@@ -2396,6 +2438,7 @@ function openReminders(fromBell) {
 
 // Ficha do agente (#738): frente, tarefas recentes, chats e lembretes.
 async function openAgent(key, origin = "") {
+  if (!leaveCard()) return;
   app.painelLembretes = false;
   app.painelTarefa = null;
   const panel = document.getElementById("painel");
@@ -2416,7 +2459,7 @@ async function openAgent(key, origin = "") {
     (item.numero ? `@${item.numero} ` : "") + (item.titulo || item.id)) : "—";
   const front = data.frente;
   const reminders = (app.lembretes || []).filter((item) => item.agente && item.agente.chave === data.chave);
-  fill(panel, panelHeader([h("span", { class: "agente-numero" }, `$${agent.numero}`), " · ", front ? front.titulo : "Agente"]),
+  fill(panel, panelHeader([h("span", { class: "agente-numero" }, data.chamado || `$${agent.numero}`), " · ", front ? front.titulo : "Agente"]),
     h("div", { class: "painel-corpo ficha-agente" },
       h("section", { class: "caixa" }, h("header", {}, icon("tarefa"), h("h3", {}, "Frente")),
         h("p", {}, taskLink(front), agent.estado && agent.estado !== "ativo" ? ` · ${agent.estado}` : ""),
@@ -2698,7 +2741,12 @@ async function openChat(chat, button) {
   button.disabled = true;
   try {
     const result = await chatRequest("/api/conversas", { acao: "abrir", agente: chat.agente, conversa: chat.conversa });
-    if (result.modo === "link") location.href = result.url;
+    if (result.modo === "link") {  // clique, e não troca de endereço: é o clique que a aba do VS Code consegue repassar
+      const link = h("a", { href: result.url, hidden: true });
+      document.body.append(link);
+      link.click();
+      link.remove();
+    }
     else if (result.modo === "comando") {
       await copy(result.texto, button);
       announce("Comando copiado. Cole no terminal para continuar a conversa.");
@@ -2738,23 +2786,45 @@ function usagePanel(data) {
 }
 
 function panelHeader(title, action = null) {
-  const close = h("button", { class: "botao-icone discreto", type: "button", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"));
-  return h("div", { class: "painel-topo" }, h("h2", { id: "painel-titulo", tabindex: "-1" }, title),
+  const close = h("button", { class: "botao-icone discreto", type: "button", title: "Fechar", "aria-label": "Fechar painel", onclick: leavePanel }, icon("fechar"));
+  const back = app.voltar ? h("div", { class: "painel-voltar" }, h("button", { class: "botao pequeno", type: "button", onclick: backToSheet }, "‹ Voltar")) : null;
+  return h("div", { class: "painel-topo" }, back, h("h2", { id: "painel-titulo", tabindex: "-1" }, title),
     action ? h("div", { class: "painel-topo-acoes" }, action, close) : close);
 }
 
-function beginPanel() {
+function backToSheet() {
+  const { chave, nos, rolagem, alvo } = app.voltar, panel = document.getElementById("painel");
+  if (!leaveCard()) return;
+  beginPanel("folha", chave);
+  panel.setAttribute("aria-busy", "false");
+  panel.replaceChildren(...nos);
+  panel.scrollTop = rolagem;
+  if (alvo?.isConnected) alvo.focus({ preventScroll: true }); else focusPanel();
+}
+
+// `same`: a mesma folha, lida de novo. A origem do foco, o lado e o "Voltar" ficam como estavam.
+function beginPanel(kind = "", key = "", same = false) {
   const panel = document.getElementById("painel");
   holdReminderToast();
   const focused = document.activeElement;
-  if (focused && focused !== document.body && !panel.contains(focused)) app.painelOrigem = focused;
+  if (!same && focused && focused !== document.body && !focused.closest("#painel, #painel-borda")) app.painelOrigem = focused;
+  // Um link de dentro do card, ou de um anexo aberto por cima, não muda o painel de onde a pessoa veio.
+  const inside = same || app.gesto?.closest?.("#painel, dialog") && !panel.hidden;
+  if (!inside) app.painelDe = app.gesto?.closest?.(".pn")?.id || "";
+  // O card aberto de dentro dos detalhes de um agente guarda a volta: os mesmos nós, com a rolagem e o que estava aberto.
+  if (!inside || kind !== "card") app.voltar = null;
+  else if (panel.dataset.tipo === "folha") app.voltar = { chave: app.folha, nos: [...panel.childNodes], rolagem: panel.scrollTop, alvo: app.gesto };
+  panel.dataset.tipo = kind;
+  app.folha = key;
   app.painelRequest = (app.painelRequest || 0) + 1;
   clearTimeout(app.painelFechando);
   app.abrindoPainel = true;
   setTimeout(() => { app.abrindoPainel = false; }, 0);
   panel.hidden = false;
+  placePanel();
   panel.scrollTop = 0;
   panel.classList.remove("fechando");
+  markOpened();
   requestAnimationFrame(() => { if (!panel.hidden && !panel.classList.contains("fechando")) panel.classList.add("aberto"); });
   return app.painelRequest;
 }
@@ -2773,6 +2843,9 @@ function closePanel(restoreFocus = true) {
   panel.setAttribute("aria-busy", "false");
   panel.classList.remove("aberto");
   panel.classList.add("fechando");
+  document.getElementById("painel-borda")?.remove();
+  app.cardLargura = undefined;
+  markOpened();
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   app.painelFechando = setTimeout(() => {
     panel.hidden = true; panel.classList.remove("fechando");
@@ -2780,10 +2853,196 @@ function closePanel(restoreFocus = true) {
     if (app.rascunhoDigitado) { app.rascunhoDigitado = false; render(); }  // só agora: refazer a tela antes perderia o clique em Salvar
   }, duration);
   if (restoreFocus !== false) {
-    const target = app.painelOrigem && app.painelOrigem.isConnected ? app.painelOrigem : document.getElementById("conteudo");
+    const { foco, focus } = app.painelOrigem?.dataset || {};  // a lista refeita enquanto o card estava aberto tem o mesmo botão, em outro nó
+    const again = foco ? `[data-foco="${CSS.escape(foco)}"]` : focus ? `[data-focus="${CSS.escape(focus)}"]` : "";
+    const target = app.painelOrigem?.isConnected ? app.painelOrigem : again && document.querySelector(again) || document.getElementById("conteudo");
     target.focus({ preventScroll: true });
   }
 }
+
+// Lugar e largura do card (@1189) --------------------------------------------------
+// O card abre do lado oposto ao painel de onde veio o clique; vindo de fora dos painéis, oposto ao de Agentes. A posição
+// deles é lida na hora (`.pn`, de paineis.js). Sem CARD_MIN de espaço livre, o card cobre a borda do painel; nunca o empurra.
+const CARD_MIN = 380, CARD_MAX = 1200;
+const CARD_WIDTH = { card: 940, folha: 500 };  // `folha`: os detalhes de um agente, o uso e os recados (`teamPanel`)
+const usualWidth = () => CARD_WIDTH[document.getElementById("painel").dataset.tipo];
+
+// A largura que a pessoa escolheu neste navegador, uma para o card e outra para a folha, ou null.
+const widthPref = () => document.getElementById("painel").dataset.tipo + ".largura";
+function chosenCardWidth() {
+  const width = Number(pref(widthPref(), ""));
+  return width >= CARD_MIN && width <= CARD_MAX ? width : null;
+}
+
+// { lado, inicio, fim } do espaço do card. Sem painel à vista, o lado direito inteiro.
+function panelSpace() {
+  const total = document.documentElement.clientWidth;
+  const boards = [...document.querySelectorAll(".pn:not([hidden])")];
+  if (!boards.length) return { lado: "dir", inicio: 0, fim: total, sozinho: true };
+  const nav = document.querySelector(".navegacao")?.offsetWidth || 0, left = nav < total / 2 ? nav : 0;
+  const placed = boards.map((node) => {
+    const { left: inicio, right: fim } = node.getBoundingClientRect(), { onde, lado } = node.dataset;
+    // O solto conta pelo lado em que está a maior parte dele: o card fica com o de mais espaço.
+    return { id: node.id, inicio, fim, lado: onde !== "livre" && lado ? lado : inicio + fim < left + total ? "esq" : "dir" };
+  });
+  const same = placed.every((item) => item.lado === placed[0].lado) ? placed[0] : null;
+  const from = placed.find((item) => item.id === app.painelDe) || placed.find((item) => item.id === "pn-agentes") || same;
+  const lado = from?.lado === "dir" ? "esq" : "dir";
+  // Vai da beira da janela até os painéis do outro lado. Um painel que já esteja no lado do card fica embaixo dele.
+  const across = placed.filter((item) => item.lado !== lado);
+  if (lado === "dir") return { lado, inicio: Math.max(0, Math.min(total - CARD_MIN, Math.max(left, ...across.map((item) => item.fim)))), fim: total };
+  const start = Math.max(0, Math.min(left, total - CARD_MIN));
+  return { lado, inicio: start, fim: Math.min(total, Math.max(start + CARD_MIN, Math.min(total, ...across.map((item) => item.inicio)))) };
+}
+
+// Só estilo: o conteúdo, a rolagem e o foco ficam como estavam quando um painel muda com o card aberto.
+function placePanel() {
+  const panel = document.getElementById("painel");
+  if (panel.hidden || panel.classList.contains("fechando") && !app.abrindoPainel) return;
+  let handle = document.getElementById("painel-borda");
+  if (NARROW()) {  // no celular o card ocupa a tela toda
+    handle?.remove();
+    delete panel.dataset.lado;
+    for (const name of ["left", "right", "width", "max-width", "--painel-fora"]) panel.style.removeProperty(name);
+    return;
+  }
+  const { lado, inicio, fim, sozinho } = panelSpace(), room = Math.floor(fim - inicio), card = panel.dataset.tipo in CARD_WIDTH;
+  const width = Math.min(app.cardLargura === undefined ? chosenCardWidth() ?? usualWidth() : app.cardLargura ?? usualWidth(), room);
+  panel.dataset.lado = lado;
+  Object.assign(panel.style, { left: lado === "esq" ? inicio + "px" : "auto", right: lado === "dir" ? document.documentElement.clientWidth - fim + "px" : "auto",
+    width: card ? width + "px" : "", maxWidth: room + "px" });
+  // Encostado na janela, entra por fora dela; entre a navegação e um painel, só desliza um pouco, sem passar por cima.
+  panel.style.setProperty("--painel-fora", sozinho ? "100%" : lado === "esq" ? "-24px" : "24px");
+  if (!card) return handle?.remove();
+  if (!handle) {
+    handle = cardHandle();
+    panel.after(handle);
+  }
+  handle.style.left = (lado === "esq" ? inicio + width : fim - width) + "px";
+  for (const [name, value] of [["now", width], ["min", Math.min(CARD_MIN, room)], ["max", Math.min(CARD_MAX, room)]]) handle.setAttribute("aria-value" + name, Math.round(value));
+}
+
+// A borda do lado solto, como a dos painéis: arrastar, setas (Shift anda mais) e duplo clique para o padrão.
+function cardHandle() {
+  const handle = h("div", { id: "painel-borda", class: "painel-borda", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-controls": "painel",
+    "aria-label": "Largura do painel aberto: use as setas", title: "Arraste para mudar a largura. Duplo clique volta ao padrão." });
+  const shown = () => document.getElementById("painel").offsetWidth;
+  const sign = () => (document.getElementById("painel").dataset.lado === "esq" ? 1 : -1);
+  // Encostar no limite da janela não é escolher uma largura menor: vale a que a pessoa já tinha.
+  const wanted = (asked, before) => {
+    const { inicio, fim } = panelSpace(), width = Math.round(Math.max(CARD_MIN, Math.min(CARD_MAX, asked)));
+    return width >= Math.floor(fim - inicio) && (before ?? usualWidth()) >= width ? before : width;
+  };
+  const save = () => {
+    if (app.cardLargura !== undefined) setPref(widthPref(), app.cardLargura ?? "");
+    app.cardLargura = undefined;
+    placePanel();
+  };
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const start = shown(), before = chosenCardWidth(), x = event.clientX;
+    const move = (now) => {
+      if (now.clientX === x && app.cardLargura === undefined) return;
+      app.cardLargura = wanted(start + (now.clientX - x) * sign(), before);
+      placePanel();
+    };
+    const drop = () => {
+      stop();
+      save();
+    };
+    const stop = () => {
+      handle.classList.remove("ativa");
+      window.removeEventListener("keydown", quit, true);
+      for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.removeEventListener(name, action);
+    };
+    // Esc no meio do arraste desiste dele: nada é guardado e o card continua aberto.
+    const quit = (now) => {
+      if (!handle.isConnected) return stop();
+      if (now.key !== "Escape") return;
+      now.preventDefault();
+      now.stopPropagation();
+      stop();
+      app.cardLargura = undefined;
+      placePanel();
+    };
+    window.addEventListener("keydown", quit, true);
+    try { handle.setPointerCapture(event.pointerId); } catch (error) { /* sem captura: segue pela borda */ }
+    handle.classList.add("ativa");
+    for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.addEventListener(name, action);
+  });
+  handle.addEventListener("keydown", (event) => {
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!way) return;
+    event.preventDefault();
+    app.cardLargura = wanted(shown() + way * sign() * (event.shiftKey ? 80 : 16), chosenCardWidth());
+    save();
+  });
+  handle.addEventListener("dblclick", () => { app.cardLargura = null; save(); });
+  return handle;
+}
+
+const sheetOpen = () => { const panel = document.getElementById("painel"); return !panel.hidden && !panel.classList.contains("fechando"); };
+function sheetCovers(node) {
+  const sheet = document.getElementById("painel").getBoundingClientRect(), box = node.getBoundingClientRect();
+  return sheetOpen() && box.left < sheet.right && box.right > sheet.left && box.top < sheet.bottom && box.bottom > sheet.top;
+}
+const cardOpen = (id) => app.folha === "card:" + id && sheetOpen();
+
+// O formulário do card guarda o que se digita no rascunho. A anotação, o link, o anexo ou o motivo de arquivar ainda não
+// aplicado se perderia: conta o campo em que a pessoa mexeu, que não está vazio nem voltou ao que era.
+const UNAPPLIED = "#painel :is(.material-form, .material-editar form) :is(input, textarea, select)";
+const typed = new WeakSet(), valueBefore = new WeakMap();
+document.addEventListener("focusin", ({ target }) => { if (target.matches?.(UNAPPLIED) && !valueBefore.has(target)) valueBefore.set(target, target.value); });
+document.addEventListener("input", ({ target }) => { if (target.matches?.(UNAPPLIED)) typed.add(target); });
+function unapplied() {
+  return Boolean(app.folha?.startsWith("card:")) && sheetOpen() && [...document.querySelectorAll(UNAPPLIED)].some((field) => typed.has(field)
+    && field.value.trim() && field.value !== (valueBefore.get(field) ?? field.defaultValue ?? ""));
+}
+
+// Antes de trocar ou fechar o card a pedido da pessoa; `false` quando ela prefere ficar.
+function leaveCard() {
+  if (!unapplied()) return true;
+  if (window.confirm("Descartar o texto não aplicado deste card?")) return true;
+  app.abrindoPainel = true;  // este clique não é um clique fora
+  setTimeout(() => { app.abrindoPainel = false; }, 0);
+  return false;
+}
+function leavePanel(restoreFocus) {
+  if (leaveCard()) closePanel(restoreFocus);
+}
+
+// De onde saiu o último clique ou tecla: diz de que painel o card foi aberto.
+for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => {
+  app.gesto = event.target;
+  app.gestoVezes = event.detail || 0;
+  if (app.gestoVezes < 2) app.folhaFechada = null;
+}, true);
+
+// O mesmo card ou nome, clicado de novo, fecha. O segundo clique de um clique duplo não o abre outra vez.
+function closeSame() {
+  app.folhaFechada = app.folha;
+  closePanel();
+}
+window.addEventListener("mesa:mudou", () => { placePanel(); markOpened(); });
+
+// Marca na lista de Agentes o coordenador ou o card aberto ao lado. A lista se refaz sozinha: enquanto há folha, a marca volta.
+const MARKED = '[data-a="detalhe"], .ap-co > button, .ap-parado, .ap-espera > button';
+let listWatch;
+function markOpened() {
+  const panel = document.getElementById("painel"), list = document.getElementById("pn-agentes");
+  if (!list) return;
+  listWatch ||= new MutationObserver(() => markOpened());
+  listWatch.disconnect();
+  const open = !panel.hidden && !panel.classList.contains("fechando"), card = panel.dataset.tipo === "card";
+  const key = !open ? null : card ? app.folha.slice("card:".length) : panel.dataset.tipo === "folha" ? app.folhaDe : null;
+  for (const node of list.querySelectorAll("[data-k]")) {
+    const on = Boolean(key) && node.dataset.k === key && node.matches(card ? '[data-a="card"]' : MARKED);
+    if (on) node.setAttribute("aria-current", "true"); else node.removeAttribute("aria-current");
+  }
+  if (open) listWatch.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current", "data-k"] });
+}
+window.addEventListener("resize", placePanel);
 
 // Visões ------------------------------------------------------------------------
 // Cada visão: { titulo, render(estado) -> Node | Promise<Node> }.
@@ -2907,11 +3166,107 @@ async function estimateSection() {
       : h("p", { class: "vazio" }, "Nenhuma tarefa fora da faixa."));
 }
 
-// Colunas fechadas mostram só as 5 mais recentes até a pessoa pedir todas; a busca mostra tudo.
+// A coluna Arquivado mostra só as 5 mais recentes até a pessoa pedir todas; a busca mostra tudo.
 const CLOSED_PREVIEW = 5;
 // Data do evento de conclusão; editar um card concluído não a altera.
 function doneStamp(task) {
   return task.concluida_em || task.atualizada || "";
+}
+
+const SAO_PAULO_DAY = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" });
+const SAO_PAULO_TIME = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+
+function saoPauloDay(stamp) {
+  return SAO_PAULO_DAY.format(stamp);
+}
+
+function daysBefore(day, days) {
+  return new Date(Date.parse(day + "T12:00:00Z") - days * 86400000).toISOString().slice(0, 10);
+}
+
+// Hora em que o card entrou em Concluído; sem registro, null: nenhuma outra data serve no lugar.
+function doneAt(task) {
+  const value = Date.parse(task.concluida_em || "");
+  return Number.isFinite(value) ? value : null;
+}
+
+function doneText(stamp, now = Date.now()) {
+  const day = saoPauloDay(stamp), today = saoPauloDay(now);
+  if (day >= today) {
+    const minutes = Math.max(0, Math.floor((now - stamp) / 60000));
+    return minutes < 1 ? "agora" : minutes < 60 ? `há ${minutes} min` : `há ${Math.floor(minutes / 60)} h`;
+  }
+  return day === daysBefore(today, 1) ? `ontem às ${SAO_PAULO_TIME.format(stamp)}` : cardDate(day);
+}
+
+function doneSeal(task) {
+  const stamp = doneAt(task);
+  if (stamp === null) return null;
+  return h("time", { class: "card-concluida", datetime: new Date(stamp).toISOString(), title: "Concluída em " + CHANGE_FULL.format(stamp) },
+    icon("historico"), h("span", { "data-concluida": stamp }, doneText(stamp)));
+}
+
+// Card levado para Concluído no rascunho: ainda não tem data e fica à vista até salvar.
+function justDone(task) {
+  return doneAt(task) === null && !!task.editado && !!app.rascunho.tarefas[task.id]?.campos.coluna;
+}
+
+function byDone(a, b) {
+  const at = (task) => doneAt(task) ?? (justDone(task) ? Infinity : -Infinity);
+  const first = at(a), second = at(b);
+  return first === second ? byRecent(a, b) : second > first ? 1 : -1;
+}
+
+const DONE_PERIODS = [["hoje", "Hoje"], ["semana", "7 dias"], ["todas", "Todas"]];
+const DONE_PAGE = 30;  // cards por vez em 7 dias, Todas e busca: centenas deixariam cada atualização lenta
+
+function donePeriod() {
+  const value = pref("quadro.concluidos", "hoje");
+  return DONE_PERIODS.some(([key]) => key === value) ? value : "hoje";
+}
+
+function doneGroups(cards, now = Date.now()) {
+  const today = saoPauloDay(now), first = daysBefore(today, 6);
+  const days = new Map(cards.map((task) => {
+    const stamp = doneAt(task);
+    // Só calcula o dia de quem pode entrar nos períodos.
+    return [task.id, justDone(task) ? today : stamp === null || now - stamp > 8 * 86400000 ? "" : saoPauloDay(stamp)];
+  }));
+  return { hoje: cards.filter((task) => days.get(task.id) >= today), semana: cards.filter((task) => days.get(task.id) >= first), todas: cards };
+}
+
+// Busca ou filtro que procura cards vale para qualquer dia. Contexto e o que só oculta cards não contam.
+function boardNarrowed(estado) {
+  return !!(app.busca || "").trim() || !!selectedPlan(estado) || !!boardMachineFilter(boardMachines(estado))
+    || ["epico", "nivel", "repositorio", "pai", "prioridade", "assunto", "tipoTrabalho", "fila"].some((name) => pref("quadro." + name, ""))
+    || ["chamados", "aguardando"].some((name) => pref("quadro." + name, "0") === "1");
+}
+
+function choosePeriod(column, value) {
+  setPref("quadro.concluidos", value);
+  app.concluidosAte = 0;
+  const list = document.querySelector(`.coluna[data-coluna="${column.id}"] .itens`);
+  if (list) list.scrollTop = 0;  // outra lista começa do alto
+  render();
+}
+
+// Coluna Concluído: o período escolhido, o que mostrar dele e o que dizer quando está vazio.
+function doneColumn(column, cards, estado) {
+  const anyDay = boardNarrowed(estado), groups = doneGroups(cards), period = anyDay ? "todas" : donePeriod(), list = groups[period];
+  const limit = period === "hoje" ? Infinity : Math.max(DONE_PAGE, app.concluidosAte || 0);  // "Hoje" lista todos
+  const shown = list.filter((task, index) => index < limit || justDone(task)), left = list.length - shown.length;
+  const other = groups.semana.length ? "semana" : "todas";
+  return { shown,
+    control: anyDay ? h("p", { class: "coluna-periodo", title: "A busca e os filtros procuram em todos os concluídos" }, "De qualquer dia")
+      : h("div", { class: "coluna-periodo", role: "group", "aria-label": `Período de ${column.nome}` }, DONE_PERIODS.map(([key, name]) =>
+        h("button", { type: "button", "data-focus": "concluidos:" + key, "aria-pressed": String(key === period), onclick: () => choosePeriod(column, key) },
+          name, key === "todas" ? null : h("span", {}, String(groups[key].length))))),
+    empty: list.length ? null : h("div", { class: "coluna-nada" },
+      h("p", {}, period === "hoje" ? "Nada concluído hoje." : "Nada concluído nos últimos 7 dias."),
+      h("button", { class: "botao pequeno", type: "button", onclick: () => choosePeriod(column, other) },
+        other === "semana" ? `Ver os últimos 7 dias (${groups.semana.length})` : `Ver todas (${cards.length})`)),
+    more: left ? h("button", { class: "botao exibir-todas", type: "button", "data-focus": "concluidos:mais",
+      onclick: () => { app.concluidosAte = limit + DONE_PAGE; render(); } }, `Mostrar mais ${Math.min(DONE_PAGE, left)} de ${left}`) : null };
 }
 
 function statusAge(task) {
@@ -2920,7 +3275,7 @@ function statusAge(task) {
 }
 
 function closedPreview(column, cards) {
-  if (!["concluido", "arquivado"].includes(column.papel) || (app.busca || "").trim() || (app.colunasAbertas || {})[column.id]
+  if (column.papel !== "arquivado" || (app.busca || "").trim() || (app.colunasAbertas || {})[column.id]
       || cards.length <= CLOSED_PREVIEW) return cards;
   const recent = new Set([...cards].sort((a, b) => String(doneStamp(b)).localeCompare(String(doneStamp(a))))
     .slice(0, CLOSED_PREVIEW).map((t) => t.id));
@@ -3343,6 +3698,7 @@ function fillPlansPanel() {
 
 // `chosen`: o plano que já abre expandido, sem filtrar o quadro.
 function openPlans(chosen) {
+  if (!leaveCard()) return;
   app.planoAberto = typeof chosen === "string" ? chosen : null;
   app.painelLembretes = false;
   beginPanel();
@@ -3422,11 +3778,6 @@ async function renderReviews() {
     linkTaskMentions(h("article", { class: "metrica-cartao markdown revisao-documento" }, markdown(review.documento))));
 }
 
-// Aba Testes: os duelos deste computador, ao vivo. Só leitura; quem roda, julga e faz a conta é o programa dos duelos.
-const DUEL_STATES = { rodando: ["Rodando", "blue"], parado: ["Parado", "yellow"], interrompido: ["Parou no meio", "yellow"], pronto: ["Não começou", "gray"],
-  "inválido": ["Não vale", "red"], terminado: ["Terminado", "green"] };
-const dollars = (value) => value == null ? "—" : "US$ " + value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
 // Um pedido por vez, com espera que cresce (2, 4, 8, 16 e 30 s) enquanto o servidor ainda relê.
 const retries = {};
 function retryLater(key, pending, again) {
@@ -3443,95 +3794,6 @@ function readNote(data, kind) {
   return h("small", { class: kind, role: "status" }, data.falhou ? `Não foi possível atualizar. Lido ${when(data.lido_em)}` : `Lido ${when(data.lido_em)}; atualizando`);
 }
 
-const duelSize = (duel) => Math.max(0, ...duel.lados.map((side) => side.julgadas || 0));
-const duelName = (duel) => duel.texto?.nome || duel.nome;
-const sentence = (text) => text[0].toUpperCase() + text.slice(1) + ".";
-
-// Quem rodou, quem terminou com vencedor e o resto, que fica recolhido no fim.
-function groupDuels(duels) {
-  const running = duels.filter((duel) => duel.situacao === "rodando");
-  const done = duels.filter((duel) => duel.situacao === "terminado" && duel.ganho && duelSize(duel))
-    .sort((a, b) => String(b.concluido).localeCompare(String(a.concluido)));
-  const won = done.filter((duel) => duel.ganho.vencedor && duelSize(duel) > 1);
-  return { running, won, tied: done.filter((duel) => !duel.ganho.vencedor && duelSize(duel) > 1),
-    small: done.filter((duel) => duelSize(duel) === 1), rest: duels.filter((duel) => !running.includes(duel) && !done.includes(duel)) };
-}
-
-// O primeiro lado é o de comparação. O nome curto do arquivo é do que se testa; se venceu o outro lado, trocam de lugar.
-function duelWinner(duel) {
-  const [base, tried] = duel.lados, other = duel.texto?.contra || base.nome, name = duel.texto?.nome || tried.nome;
-  return duel.ganho.vencedor === tried.nome ? { nome: name, contra: other } : { nome: other, contra: name };
-}
-
-// O que só aparece ao abrir o cartão: placar, gasto, data e os números de cada lado.
-function duelDetails(duel) {
-  const row = (name, value) => h("tr", {}, h("th", { scope: "row" }, name), duel.lados.map((side) => h("td", {}, value(side))));
-  const measured = duel.lados.some((side) => side.custo != null);
-  return [h("p", {}, duel.pergunta),
-    h("div", { class: "teste-tabela" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, ""), duel.lados.map((side) => h("th", { scope: "col" }, side.nome)))),
-      h("tbody", {}, row("Entregas aprovadas", (side) => `${side.aprovadas} de ${side.julgadas}`),
-        measured ? row("Custo médio por entrega", (side) => dollars(side.custo)) : null,
-        measured ? row("Tempo médio do modelo", (side) => side.tempo == null ? "—" : `${Math.round(side.tempo)} s`) : null))),
-    [duel.resultado, ...duel.porque, duel.aviso].filter(Boolean).map((text) => h("p", {}, sentence(text.replace(/\.$/, "")))),
-    h("small", {}, [dollars(duel.gasto) + " gastos", duel.concluido ? `terminou em ${when(duel.concluido)}` : null,
-      duel.falta_gastar != null && duel.prontos < duel.pares ? `faltam cerca de ${dollars(duel.falta_gastar)}` : null,
-      `nome no programa: ${duel.id}`].filter(Boolean).join(" · "))];
-}
-
-// O cartão abre no lugar: a face resume.
-function duelCard(duel, kind) {
-  const opened = app.duelosAbertos = app.duelosAbertos || new Set();
-  const [label] = DUEL_STATES[duel.situacao], phrase = duel.texto?.frase;
-  const face = kind === "rodando" ? [h("span", { class: "teste-pulso" }, h("i", { "aria-hidden": "true" }), "Rodando"),
-      h("strong", {}, duelName(duel)), h("span", {}, phrase || duel.pergunta),
-      h("span", { class: "duelo-blocos", role: "img", "aria-label": `${duel.prontos} de ${duel.pares} pares` },
-        Array.from({ length: duel.pares }, (_, n) => h("i", { "data-bloco": n < duel.prontos ? "pronto" : n === duel.prontos ? "agora" : null }))),
-      h("span", {}, h("b", {}, `${duel.prontos} de ${duel.pares} pares`), duel.prontos < duel.pares ? `, fazendo o ${duel.prontos + 1}º` : ""),
-      duel.criado ? h("small", {}, "começou " + when(duel.criado)) : null]
-    : kind === "ganhou" ? [h("small", { class: "teste-selo" }, "Ganhou"), h("strong", {}, duelWinner(duel).nome),
-      h("span", { class: "duelo-ganho" }, duel.ganho.destaque), duel.ganho.tambem ? h("span", {}, duel.ganho.tambem) : null,
-      h("small", {}, "contra " + duelWinner(duel).contra)]
-    : [h("small", { class: "teste-selo" }, kind === "resto" ? label : duel.ganho?.vencedor ? "Ganhou: " + duelWinner(duel).nome : duel.ganho.destaque),
-      h("strong", {}, duelName(duel)), phrase ? h("span", {}, phrase) : null,
-      h("small", {}, kind === "resto" ? [`${duel.prontos} de ${duel.pares} pares`, duel.motivo ? sentence(duel.motivo) : null].filter(Boolean).join(" · ")
-        : duel.lados.map((side) => `${side.nome} ${side.aprovadas} de ${side.julgadas}`).join(" · "))];
-  return h("li", { class: "teste" }, h("details", { open: opened.has(duel.id),
-      ontoggle: (event) => { if (event.target.open) opened.add(duel.id); else opened.delete(duel.id); } },
-    h("summary", {}, face), h("div", { class: "teste-mais" }, duelDetails(duel))));
-}
-
-async function renderTests() {
-  if (SNAPSHOT) return emptyState("Testes indisponíveis", "Os testes aparecem só no painel local do Tasks.");
-  let data;
-  try {
-    data = await chatRequest("/api/testes");
-  } catch (error) {
-    return emptyState("Testes indisponíveis", error.message);
-  }
-  // o placar é calculado por trás; a tela busca de novo até ele chegar
-  retryLater("testes", data.calculando || data.atualizando || data.falhou, () => { if (location.hash === "#testes") render(); });
-  const next = data.a_seguir || [];
-  if (!data.duelos.length && !data.ilegiveis?.length && !next.length) return emptyState("Nenhum teste neste computador", "Quando um teste for preparado, ele aparece aqui.");
-  const { running, won, tied, small, rest } = groupDuels(data.duelos);
-  const grid = (duels, kind) => h("ul", { class: "testes-grade", "data-grade": kind }, duels.map((duel) => duelCard(duel, kind)));
-  const section = (title, content) => h("section", { "aria-label": title }, h("h2", {}, title), content);
-  const folded = [["Sem diferença clara", tied, "empate"], ["Provas pequenas", small, "empate"], ["Parados e sem resultado", rest, "resto"]]
-    .filter(([, list]) => list.length);
-  return h("div", { class: "testes" },
-    readNote(data, "testes-lido"),
-    h("p", { class: "testes-alvo" }, "Todos comparam um jeito de trabalhar contra o Claude puro, nas mesmas tarefas, com um juiz conferindo. Quando não, o cartão diz."),
-    data.ilegiveis?.length ? h("p", { class: "aviso", role: "status" }, "Não foi possível ler: " + data.ilegiveis.join(", ")) : null,
-    running.length ? section("Rodando", grid(running, "rodando")) : null,
-    next.length ? section("A seguir, na ordem", h("ol", { class: "testes-grade", "data-grade": "a-seguir" }, next.map((item, at) =>
-      h("li", { class: "teste" + (at ? "" : " proximo") }, h("div", { class: "teste-face" },
-        h("small", { class: "teste-selo" }, at ? `${at + 1}º` : "Próximo · 1º"), h("strong", {}, item.nome), h("span", {}, item.frase)))))) : null,
-    won.length ? section("Terminados · quem ganhou e por quanto", grid(won, "ganhou")) : null,
-    folded.length ? h("details", { class: "recolhivel testes-resto" },
-      h("summary", {}, folded.map(([title, list]) => `${title} (${list.length})`).join(" · ")),
-      folded.map(([title, list, kind]) => section(title, grid(list, kind)))) : null);
-}
-
 // Caixa de decisões: o que espera pela pessoa em todos os chats, nos cards e na fila. "Já resolvi" vale neste navegador.
 // `marca`: "depois", "resolvida" ou null, que traz de volta. Fica no Tasks desta máquina e vale em qualquer navegador.
 async function markDecision(item, marca) {
@@ -3546,6 +3808,58 @@ async function markDecision(item, marca) {
     render();
     announce("Não foi possível gravar: " + error.message);
   }
+}
+
+// Notificação do sistema a cada decisão nova (#1230): a mesma chave no painel e na tela; fica na configuração deste PC.
+const decisionAlert = { on: undefined, saving: false, reads: 0, buttons: new Set() };
+
+function paintDecisionAlert() {
+  const { on, saving, buttons } = decisionAlert;
+  const name = "Notificar decisões novas neste PC", text = on === undefined ? name : `${name}: ${on === null ? "não foi possível ler" : on ? "ligado" : "desligado"}`;
+  for (const button of buttons) {
+    button.replaceChildren(icon(on === false ? "sino-cortado" : "sino"));
+    button.title = text;
+    button.setAttribute("aria-label", name);
+    if (on == null) button.removeAttribute("aria-pressed"); else button.setAttribute("aria-pressed", String(on));
+    button.setAttribute("aria-busy", String(saving));
+  }
+}
+
+function decisionAlertButton(cls) {
+  const button = h("button", { type: "button", class: cls + " aviso-decisoes", onclick: toggleDecisionAlert });
+  decisionAlert.buttons.add(button);
+  paintDecisionAlert();
+  return button;
+}
+
+async function loadDecisionAlert() {
+  if (SNAPSHOT || !TOKEN || decisionAlert.saving) return;
+  const read = ++decisionAlert.reads;
+  let on = null;
+  try { on = (await chatRequest("/api/avisos/decisoes")).ligado; } catch { /* a dica do botão diz que não leu; o clique mostra o motivo */ }
+  if (read !== decisionAlert.reads) return;  // a pessoa mudou a chave, ou há leitura mais nova
+  decisionAlert.on = on;
+  paintDecisionAlert();
+}
+
+async function toggleDecisionAlert() {
+  if (decisionAlert.saving) return;
+  if (decisionAlert.on == null) await loadDecisionAlert();
+  const before = decisionAlert.on;
+  Object.assign(decisionAlert, { on: before == null ? null : !before, saving: true, reads: decisionAlert.reads + 1 });
+  paintDecisionAlert();
+  try {
+    if (before == null) await chatRequest("/api/avisos/decisoes");  // sem saber como está, só diz o motivo
+    else {
+      decisionAlert.on = (await chatRequest("/api/avisos/decisoes", { ligado: !before })).ligado;
+      announce(decisionAlert.on ? "Notificações de decisões ligadas neste PC." : "Notificações de decisões desligadas neste PC.");
+    }
+  } catch (error) {
+    decisionAlert.on = before;
+    announce("Não foi possível mudar as notificações: " + error.message);
+  }
+  decisionAlert.saving = false;
+  paintDecisionAlert();
 }
 
 async function loadDecisions() {
@@ -3652,8 +3966,11 @@ const TEAM_ICONS = {
   metricas: "M4 4v16h17M9 16v-4M13.5 16V7M18 16v-6",
   design: "M4 20l1.5-5.5L16 4l4 4L9.5 18.5zM13.5 6.5l4 4M5.5 14.5l4 4",
   desenvolvedor: "M7 7l-4 5 4 5M17 7l4 5-4 5M14 5l-4 14",
+  desenhista: "M12 3a9 9 0 1 0 0 18c1.3 0 2-.8 2-1.8 0-1-1-1.4-1-2.4s.8-1.8 1.8-1.8H17c2.2 0 4-1.7 4-4C21 6.5 17 3 12 3z",
   ia: "M6 6h12v12h-12zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3",
 };
+// As partes cheias do desenho.
+const TEAM_FILLS = { ia: "M10 10h4v4h-4z", desenhista: ["6.15 12", "8.15 7.8", "13.15 7.5"].map((ponto) => `M${ponto}a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0-2.7 0z`).join("") };
 const TEAM_ICON = "M8 4h8v7H8zM4 20l2-6h12l2 6z";  // frente sem desenho próprio e chat sem frente
 
 // `gira`: trabalhando, a luz percorre a borda; `acesa`: espera a pessoa. Só o coordenador tem a cor da frente.
@@ -3663,7 +3980,7 @@ function agentIcon(face, size, state = "") {
     // atraso pelo número, em múltiplos de 1/60 s: cada luz começa num ponto, e todas mudam no mesmo quadro
     style: `--l:${size}px;--atraso:${(-((face.numero || 0) * 50 % 192) / 60).toFixed(6)}s` },
     state === "gira" ? [h("span", { class: "halo" }, h("i")), h("span", { class: "volta" }, h("i"))] : null);
-  mark.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24"><path d="${TEAM_ICONS[name] || TEAM_ICON}"/>${name === "ia" ? '<path class="cheio" d="M10 10h4v4h-4z"/>' : ""}</svg>`);
+  mark.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24"><path d="${TEAM_ICONS[name] || TEAM_ICON}"/>${TEAM_FILLS[name] ? `<path class="cheio" d="${TEAM_FILLS[name]}"/>` : ""}</svg>`);
   return mark;
 }
 
@@ -3683,6 +4000,8 @@ function teamDoing(item) {
   return teamCard(card) || texto;
 }
 
+// Chat aberto para um chamado aparece com o código dele; os demais, com o `$n`.
+const personRef = (person) => person.chamado || "$" + person.numero;
 const personWork = (person) => ({ card: person.card, texto: person.card?.titulo || (person.fila || []).find((card) => card.fazendo)?.titulo || (person.abertos || []).find(Boolean) || "" });
 
 // Só pergunta clara (termina em "?") ou pedido de permissão põe alguém em "Precisam de você", coordenador também.
@@ -3705,7 +4024,7 @@ function teamModel(data, found, reading) {
   const people = data.coordenadores.map((item) => {
     const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, work = teamWork(item);
     const its = of((wait) => wait.frente === item.frente || item.desenvolvedores.some((person) => person.referencia === wait.agente));
-    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [person.area, person.titulo, (person.fila || []).map(teamCard)]));
+    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [person.area, otherRole(person) ? person.cargo : "", person.titulo, (person.fila || []).map(teamCard)]));
     return { key: "f" + item.numero, face, item, person: item.agente, waits: its, work, working: Boolean(working), workingSince: working?.desde, group: its.length ? "precisa" : working ? "trabalhando" : "parado",
       since: its.length ? its[0].em : working ? working.desde : item.agente?.ultimo,
       developers: item.desenvolvedores.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia) })),
@@ -3716,8 +4035,8 @@ function teamModel(data, found, reading) {
     const its = of((wait) => wait.agente === person.referencia);
     return { key: "s" + person.referencia, person, waits: its, work: personWork(person), group: "outro",
       since: person.turno ? person.desde : person.ultimo,
-      face: { nome: teamChatName(person) || person.referencia.split("@")[0], numero: person.numero, papel: "desenvolvedor", cor: "" },
-      shown: matches(person.referencia, teamCard(person.card), person.frase, person.titulo, its.map(teamAsked).join(" ")) };
+      face: { nome: teamChatName(person) || personRef(person), numero: person.numero, chamado: person.chamado, papel: "desenvolvedor", cor: "" },
+      shown: matches(person.referencia, person.chamado || "", teamCard(person.card), person.frase, person.titulo, its.map(teamAsked).join(" ")) };
   }).filter(({ person, waits, shown }) => (text ? shown : person.turno || waits.length || halted.some((wait) => wait.agente === person.referencia)));
   const group = (name) => [...people, ...loose].filter((entry) => entry.group === name);
   const talks = (reading.conversas || []).filter((talk) => matches(talk.entre.map((face) => face.nome + " " + (face.numero || "")).join(" "), talk.assunto, talk.ultimo));
@@ -3800,7 +4119,14 @@ const teamItem = (entry, ...content) => h("button", { type: "button", hidden: !e
 const teamSeen = (list) => list.filter((entry) => entry.shown).length;
 
 // O cargo: o plano "$8: telas" faz do $8 desenvolvedor de telas; "$9: especialista em testes" já diz o cargo.
-const teamRole = (person) => (/^especialista\b/i.test(person.area || "") ? person.area.replace(/^./, (letter) => letter.toUpperCase()) : ["Desenvolvedor", person.area].filter(Boolean).join(" · "));
+// Outro cargo, assumido pelo agente, vale mais que o plano; a área só aparece se o nome do cargo não a disser.
+const TEAM_ROLE = "Desenvolvedor";
+const otherRole = (person) => Boolean(person.cargo && person.cargo !== TEAM_ROLE);
+function teamRole(person) {
+  const area = person.area || "";
+  if (otherRole(person)) return [person.cargo, ` ${person.cargo}`.toLowerCase().endsWith(" " + area.toLowerCase()) ? "" : area].filter(Boolean).join(" · ");
+  return /^especialista\b/i.test(area) ? area.replace(/^./, (letter) => letter.toUpperCase()) : [TEAM_ROLE, area].filter(Boolean).join(" · ");
+}
 const PLAIN_HELPERS = ["", "general-purpose", "claude", "fork", "explore", "plan", "web-fetch"];  // sem especialidade própria
 const helperRole = (type) => (PLAIN_HELPERS.includes(type.toLowerCase()) ? "Ajudante" : "Especialista · " + type.split(":").pop().replace(/-/g, " "));
 const itself = (person) => Boolean(person?.turno && person.proprio !== false);  // o chat dele trabalha, e não só os ajudantes
@@ -3825,9 +4151,9 @@ const queueSize = (cards) => h("small", {}, cards.length ? `${cards.length} na f
 
 // Uma coluna da equipe: quem é e a situação em cima; aberta, os ajudantes e a fila.
 function teamMember(entry, person) {
-  const name = "$" + person.numero, queue = person.fila || [];
+  const name = personRef(person), queue = person.fila || [];
   return h("details", { class: "agt-membro", "data-chave": "m" + person.referencia }, h("summary", { "data-focus": `agt:m:${entry.key}:${person.referencia}` },
-    agentIcon({ nome: "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 30, itself(person) ? "gira" : ""),
+    agentIcon({ nome: /desenhista/i.test(person.cargo || "") ? "desenhista" : "desenvolvedor", numero: person.numero, papel: "desenvolvedor", cor: "" }, 30, itself(person) ? "gira" : ""),
     h("span", { class: "agt-quem-e" }, h("b", {}, name, " ", h("span", { class: "agt-cargo" }, teamRole(person))),
       h("span", { class: "agt-situacao" }, person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando ", teamAgo(person.desde)) : h("span", { class: "agt-tempo" }, "parado ", teamAgo(person.ultimo)), queueSize(queue)),
       person.turno ? h("span", { class: "agt-oque" }, queue.find((card) => card.fazendo)?.titulo || personWork(person).texto || teamChatName(person) || "Sem descrição do trabalho") : null)),
@@ -3877,7 +4203,7 @@ function teamStopped(list, others) {
 }
 
 // Cada ponta da conversa: o ícone e o nome; o desenvolvedor leva o número, porque o nome é o da frente.
-const teamSide = (face) => [agentIcon(face, 24), h("b", {}, shortFront(face.nome)), face.papel === "desenvolvedor" && face.numero ? h("span", { class: "agt-num" }, "$" + face.numero) : null];
+const teamSide = (face) => [agentIcon(face, 24), h("b", {}, shortFront(face.nome)), face.papel === "desenvolvedor" && face.numero ? h("span", { class: "agt-num" }, personRef(face)) : null];
 const teamPair = ([from, to]) => [teamSide(from), h("span", { class: "seta" }, icon("seta")), h("span", { class: "sr-only" }, "para"), teamSide(to)];
 
 function teamTalks({ text, total, talks }, reading) {
@@ -4016,15 +4342,25 @@ function teamLights() {
 }
 
 // Painel: partes definidas, o mais útil primeiro.
-function startPanel() {
+// Ocupa o lugar do card, uma folha por vez. O mesmo nome, clicado de novo, fecha: aí, ou se a pessoa desistir, devolve 0.
+function startPanel(key) {
+  const panel = document.getElementById("painel");
+  if (app.gestoVezes > 1 && app.folhaFechada === key) return 0;
+  if (app.folha === key && panel.classList.contains("aberto") && !app.gesto?.closest?.("#painel")) {
+    if (!(app.gestoVezes > 1)) closeSame();
+    return 0;
+  }
+  if (!leaveCard()) return 0;
   app.painelLembretes = false;
   app.painelTarefa = null;
-  return beginPanel();
+  const from = app.gesto?.closest?.("[data-k], [data-de], [data-chave]")?.dataset || {};
+  app.folhaDe = from.k || from.de || from.chave;
+  return beginPanel("folha", key);
 }
 
 function teamPanel(mark, title, note, ...body) {
   fill(document.getElementById("painel"), h("header", { class: "agt-topo" }, mark, h("div", {}, h("h2", { id: "painel-titulo", tabindex: "-1" }, title), note ? h("p", {}, note) : null),
-    h("button", { type: "button", class: "botao-icone discreto", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"))), h("div", { class: "agt-corpo" }, body));
+    h("button", { type: "button", class: "botao-icone discreto", title: "Fechar", "aria-label": "Fechar painel", onclick: leavePanel }, icon("fechar"))), h("div", { class: "agt-corpo" }, body));
   focusPanel();
 }
 
@@ -4033,7 +4369,7 @@ const teamTask = (card, text = teamCard(card)) => h("button", { type: "button", 
 const teamList = (items) => h("ul", { class: "agt-linhas" }, items.map((item) => h("li", {}, item)));
 
 function openUsage(usage) {
-  startPanel();
+  if (!startPanel("uso")) return;
   teamPanel(null, "Uso", "Quanto já foi usado de cada conta", teamAccounts(usage).map((account) => teamPart(account.nome, account.antiga,
     account.limites.map(({ nome, usado, nota }) => h("div", { class: "agt-janela" }, h("div", {}, h("span", {}, nome), h("span", {}, usado === null ? "sem leitura" : Math.round(usado) + "%")),
       usado === null ? null : teamBar(usado), nota ? h("small", {}, nota) : null)))));
@@ -4042,8 +4378,8 @@ function openUsage(usage) {
 function teamDevelopers(face, developers) {
   const old = developers.filter(({ person, waits }) => !person.turno && !waits.length && Date.now() - Date.parse(person.ultimo) > 86400000);
   const list = (items) => teamList(items.map(({ person, waits }) => h("button", { type: "button", class: "agt-card agt-dev",
-    onclick: () => openTeamPanel({ ...face, numero: person.numero, papel: "desenvolvedor" }, person, waits, [], person.fila || [], person.turno ? personWork(person) : null) },
-    h("span", { class: "agt-num" }, "$" + person.numero), h("span", {}, person.card?.titulo || teamChatName(person) || "Sem descrição do trabalho"),
+    onclick: () => openTeamPanel({ ...face, numero: person.numero, chamado: person.chamado, papel: "desenvolvedor" }, person, waits, [], person.fila || [], person.turno ? personWork(person) : null) },
+    h("span", { class: "agt-num" }, personRef(person)), h("span", {}, person.card?.titulo || teamChatName(person) || "Sem descrição do trabalho"),
     person.turno ? h("span", { class: "agt-selo azul" }, "trabalhando") : waits.length ? h("span", { class: "agt-selo laranja" }, "espera você") : h("span", { class: "agt-tempo" }, agentAgo(person.ultimo)))));
   return [list(developers.filter((item) => !old.includes(item))),
     old.length ? h("details", { class: "agt-outros" }, h("summary", {}, `${old.length} ${old.length > 1 ? "parados" : "parado"}`), list(old)) : null];
@@ -4051,8 +4387,19 @@ function teamDevelopers(face, developers) {
 
 const personState = (person) => (person?.turno ? "trabalhando " + agentAgo(person.desde) : person?.ultimo ? (person.fora ? "visto " : "parado ") + agentAgo(person.ultimo) : "sem chat neste PC").trim();
 
+// Com os painéis ligados, a decisão abre no painel Decisões, sem trocar de tela; sem eles, na tela.
+function showDecision(key) {
+  if (window.Paineis?.mesa && window.Paineis.conteudos.some((panel) => panel.id === "decisoes")) {
+    return window.dispatchEvent(new CustomEvent("mesa:abrir", { detail: { id: "decisoes", foco: key } }));
+  }
+  (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
+  app.decisoesAbrir = key;
+  location.hash = "perguntas";
+}
+
 function openTeamPanel(face, person, waits, developers = [], queue = [], work = null) {
-  const request = startPanel(), name = shortFront(face.nome), boss = face.papel === "orquestrador", said = h("div", {});
+  if (!startPanel(["agente", face.papel, face.numero || face.nome, person?.fora ? "fora" : ""].join(":"))) return;
+  const name = shortFront(face.nome), boss = face.papel === "orquestrador", said = h("div", {});
   const show = (data) => {
     if (!data.mensagem) return;
     const fields = (data.campos || []).filter(([label]) => ["Resultado", "Mudou", "Próxima etapa"].includes(label));
@@ -4063,12 +4410,12 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
   const asks = waits.map((wait) => h("section", { class: "agt-parte pede" }, h("p", { class: "agt-fala" }, wait.texto || teamAsked(wait)),
     wait.recomendacao ? h("p", { class: "agt-nota" }, "Recomendação: " + wait.recomendacao.replace(/^recomendo[\s:,]*/i, "").replace(/\.$/, "")) : null,
     h("div", { class: "agt-pe" }, teamChat(wait.link, name), h("button", { type: "button", class: "botao discreto",
-      onclick: () => { (app.decisoesTexto = app.decisoesTexto || new Set()).add(wait.chave); closePanel(false); location.hash = "perguntas"; } }, "Ver em Decisões"))));
+      onclick: () => { closePanel(false); showDecision(wait.chave); } }, "Ver em Decisões"))));
   const chat = person?.link && !waits.length ? h("div", { class: "agt-pe" }, teamChat(person.link, name)) : null;
-  const hands = developers.filter((item) => item.person.turno).length, helpers = (person?.abertos || []).filter((text) => text && text !== work?.texto);
+  const mixed = developers.some((item) => otherRole(item.person)), hands = developers.filter((item) => item.person.turno).length, helpers = (person?.abertos || []).filter((text) => text && text !== work?.texto);
   const doing = work ? teamPart("Fazendo agora", "", h("p", { class: "agt-fala" }, work.texto || "Sem descrição do trabalho"),
     work.card?.numero || hands ? h("p", { class: "agt-nota" }, work.card?.numero ? teamTask(work.card, "@" + work.card.numero) : null, work.card?.numero && hands ? " · " : null,
-      hands ? `${hands} ${hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
+      hands ? `${hands} ${mixed ? "da equipe" : hands > 1 ? "desenvolvedores" : "desenvolvedor"}` : null) : null,
     helpers.length ? h("p", { class: "agt-nota" }, "Ajudantes: " + helpers.join(", ")) : null, chat) : waits.length ? null : teamPart("", "", h("p", { class: "agt-nota" }, "Sem trabalho em andamento."), chat);
   const places = (app.equipe?.dados?.orquestradores || []).map((item) => h("section", { class: "agt-parte agt-lugar" + (item.fora ? "" : " aqui") },
     h("h3", {}, teamBoss(item.nome).replace("Orquestrador ", ""), item.fora ? null : h("span", { class: "agt-selo acento" }, "neste PC")), h("p", {}, personState(item)), item.fora ? null : teamChat(item.link, name)));
@@ -4078,7 +4425,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
   const talks = (app.equipe?.conversas || []).filter((talk) => talk.entre.some((side) => side.papel === face.papel && side.numero === face.numero)).slice(0, 3);
   const arrived = face.papel === "coordenador" ? (app.equipe?.entregas || []).filter((item) => item.frente?.numero === face.numero) : [];
   teamPanel(agentIcon(face, 52, boss ? "aqui" : waits.length ? "acesa" : work && itself(person) ? "gira" : ""),
-    [boss ? "Orquestrador" : name, face.numero ? h("span", { class: "agt-num" }, (face.papel === "coordenador" ? "%" : "$") + face.numero) : null],
+    [boss ? "Orquestrador" : name, face.numero && !(face.chamado && name.includes(face.chamado)) ? h("span", { class: "agt-num" }, face.papel === "coordenador" ? "%" + face.numero : personRef(face)) : null],
     boss ? "Distribui o trabalho" : waits.length ? h("span", { class: "agt-selo laranja" }, "Espera você " + agentAgo(waits[0].em))
       : work ? h("span", { class: "agt-selo azul" }, ["Trabalhando", agentAgo(person?.desde)].filter(Boolean).join(" · ")) : h("span", { class: "agt-selo" }, personState(person).replace(/^./, (letter) => letter.toUpperCase())),
     asks, boss ? h("div", { class: "agt-dois" }, places) : doing,
@@ -4087,12 +4434,11 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     } }, `Ver todas (${lined.length})`) : null) : null,
     talks.length ? teamPart("Conversas recentes", "", teamList(talks.map((talk) => h("button", { type: "button", class: "agt-card", onclick: () => openTalk(talk) },
       h("span", { class: "agt-par" }, teamPair(talk.entre), h("span", { class: "agt-tempo" }, agentAgo(talk.em))), h("span", { class: "agt-sobre" }, talk.assunto))))) : null,
-    developers.length ? teamPart("Desenvolvedores", "", teamDevelopers(face, developers)) : null,
+    developers.length ? teamPart(mixed ? "Equipe" : "Desenvolvedores", "", teamDevelopers(face, developers)) : null,
     arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
   else if (person?.referencia) chatRequest("/api/tela-agentes/" + encodeURIComponent(person.referencia)).then(
-    (data) => { if (request === app.painelRequest) show(data); },
-    () => { if (request === app.painelRequest) fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a última mensagem.")); });
+    show, () => fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a última mensagem.")));  // só no próprio nó: vale também para a folha guardada pelo "Voltar"
 }
 
 // Recado longo mostra as primeiras linhas; o resto abre no próprio lugar.
@@ -4103,10 +4449,10 @@ function talkText(text) {
 }
 
 function openTalk(talk) {
-  const request = startPanel(), said = h("div", { class: "agt-lido" }, loadingState());
-  teamPanel(null, talk.entre.map((face) => shortFront(face.nome) + (face.papel === "desenvolvedor" && face.numero ? " $" + face.numero : "")).join(" e "), "Recados das últimas 24 horas", said);
+  if (!startPanel("conversa:" + talk.chave)) return;
+  const said = h("div", { class: "agt-lido" }, loadingState());
+  teamPanel(null, talk.entre.map((face) => shortFront(face.nome) + (face.papel === "desenvolvedor" && face.numero ? " " + personRef(face) : "")).join(" e "), "Recados das últimas 24 horas", said);
   chatRequest("/api/tela-agentes/conversa/" + talk.chave).then((data) => {
-    if (request !== app.painelRequest) return;
     const all = data.assuntos.flatMap((subject) => subject.mensagens.map((message) => ({ ...message, card: subject.card })))
       .sort((a, b) => Date.parse(b.em) - Date.parse(a.em));
     const draw = (many) => {
@@ -4122,16 +4468,26 @@ function openTalk(talk) {
           `Ver anteriores (${all.length - many})`) : null);
     };
     draw(TEAM_MESSAGES);
-  }, () => { if (request === app.painelRequest) fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a conversa.")); });
+  }, () => fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a conversa.")));
 }
 
+// O que espera uma resposta: pergunta de chat ou card sem marca. Tarefa confidencial bloqueada neste computador fica de fora.
+function openDecisions() {
+  const blocked = new Set([...(app.estado?.mapa_ocultos || []), ...(app.estado?.tarefas || []).filter((card) => card.confidencial === "bloqueado").map((card) => card.id)]);
+  return (app.decisoes?.itens || []).filter((item) => ["chat", "card"].includes(item.origem) && !item.marca && !blocked.has(item.tarefa));
+}
+
+// Da equipe (coordenador, desenvolvedor de uma frente ou Orquestrador). O resto fica em "Outros chats".
+const fromTeam = (item) => item.equipe !== false;
+
+// O contador do menu e o do painel contam o mesmo: as perguntas da equipe.
 function decisionsWaiting() {
-  return app.decisoes ? app.decisoes.itens.filter((item) => ["chat", "card"].includes(item.origem) && !item.marca).length : SNAPSHOT ? app.estado.perguntas.length : 0;
+  return app.decisoes ? openDecisions().filter(fromTeam).length : SNAPSHOT ? app.estado.perguntas.length : 0;
 }
 
-// A cor é da frente; o CSS a lê pelo nome. `-quadrado`: da décima frente em diante, com traço interrompido.
+// A cor é da frente; o CSS a lê pelo nome. `-quadrado` é só a cor repetida, da décima frente em diante: o ícone e o nome dizem de quem é.
 function frontColor(front) {
-  return { "data-cor": (front.cor || "").replace("-quadrado", ""), "data-forma": front.cor?.endsWith("-quadrado") ? "quadrado" : null };
+  return { "data-cor": (front.cor || "").replace("-quadrado", "") };
 }
 
 // Card de um coordenador: linha da cor no topo.
@@ -4141,7 +4497,7 @@ function frontCard(front) {
 
 // Coordenador ou desenvolvedor de uma frente: a cor dela, sempre junto do número e do nome.
 function frontTag(front, text) {
-  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? "Desenvolvedor do " + front.nome : null, ...frontColor(front) },
+  return h("span", { class: "frente-tag", "data-papel": front.papel, title: front.papel === "desenvolvedor" ? `${front.cargo || TEAM_ROLE} do ${front.nome}` : null, ...frontColor(front) },
     h("b", {}, front.numero ? (front.papel === "coordenador" ? "%" : "$") + front.numero : front.nome.replace(/^\+/, "")[0]),
     h("span", {}, text?.replace(/^[$%]\d+[\s·]*/, "") || front.nome));
 }
@@ -4181,6 +4537,10 @@ function openLinkedDecision() {
   if (!key) return;
   if (!app.decisoes.itens.some((item) => item.chave === key)) { announce("Essa decisão já não espera por você."); return; }
   (app.decisoesTexto = app.decisoesTexto || new Set()).add(key);
+  app.decisoesAbrir = key;
+}
+
+function focusDecision(key) {
   setTimeout(() => {
     const card = document.querySelector(`[data-focus="decisao${key}"]`);
     card?.scrollIntoView({ block: "center" });
@@ -4191,11 +4551,19 @@ function openLinkedDecision() {
 async function renderDecisions() {
   if (!app.decisoes) await loadDecisions();
   openLinkedDecision();
-  const { itens, erro } = app.decisoes, text = (app.busca || "").trim().toLowerCase();
-  const items = itens.filter((item) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text));
+  const { itens, erro } = app.decisoes;
+  const found = (item, text) => !text || [item.nome, item.texto, item.recomendacao, item.tarefa_titulo, item.numero ? "@" + item.numero : ""].join(" ").toLowerCase().includes(text);
+  const wanted = itens.find((item) => item.chave === app.decisoesAbrir);
+  // A busca ligada não esconde a decisão pedida.
+  if (wanted && !found(wanted, (app.busca || "").trim().toLowerCase())) app.busca = document.getElementById("filtro").value = "";
+  const text = (app.busca || "").trim().toLowerCase(), items = itens.filter((item) => found(item, text));
+  // A que veio por "Ver em Decisões" ou pelo aviso, se for de outro chat, abre com a linha deles.
+  if (wanted && !fromTeam(wanted)) app.decisoesGrupo = "outros";
+  if (wanted) focusDecision(wanted.chave);
+  app.decisoesAbrir = null;
   const open = items.filter((item) => !item.marca), from = (origin) => open.filter((item) => item.origem === origin);
-  const now = open.filter((item) => ["chat", "card"].includes(item.origem)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
-  const groups = [["fila", "Da fila", from("fila")], ["resolvidas", "Já resolvi", items.filter((item) => item.marca === "resolvida")]].filter(([, , list]) => list.length);
+  const asked = openDecisions().filter((item) => items.includes(item)), now = asked.filter(fromTeam), others = asked.filter((item) => !fromTeam(item)), local = from("entrega"), later = items.filter((item) => item.marca === "depois");
+  const groups = [["fila", "Da fila", from("fila")], ["resolvidas", "Já resolvi", items.filter((item) => item.marca === "resolvida")], ["outros", "Outros chats", others]].filter(([, , list]) => list.length);
   const cards = (list) => h("ul", { class: "decisoes" }, list.map(decisionCard));
   const section = (title, note, list) => list.length ? h("section", { class: "decisoes-secao", "aria-label": title },
     h("header", {}, h("h2", {}, title), h("span", { class: "contador" }, list.length), note ? h("p", {}, note) : null), cards(list)) : null;
@@ -4203,7 +4571,7 @@ async function renderDecisions() {
   return h("section", { "aria-label": "Decisões" },
     erro ? h("p", { class: "aviso erro", role: "alert" }, "Não foi possível atualizar: " + erro) : null,
     readNote(app.decisoes, "decisoes-lido"),
-    now.length ? cards(now) : emptyState(text ? "Nenhuma decisão com esse filtro" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
+    now.length ? cards(now) : emptyState(text ? "Nenhuma decisão com esse filtro" : others.length ? "Nenhuma decisão esperando você" : "Nada espera por você", "Quando um chat ou card precisar de uma decisão sua, ela aparece aqui."),
     section("Deixadas para depois", null, later),
     app.decisoes.conferindo ? h("p", { class: "vazio", role: "status" }, "Conferindo entregas") : null,
     section("Trabalhos locais", "Código que um agente terminou e que ainda não entrou na branch principal.", local),
@@ -4790,243 +5158,9 @@ function progress(epic) {
     h("span", {}, `${epic.concluidas}/${epic.historias}`));
 }
 
-// Tela Documentos (#974): lê as páginas do Docs deste computador, sem editar. A lista vem sem texto; o texto, só da página aberta.
-// O que a pessoa abre e fixa fica neste navegador, só com caminho e data.
-const DOC_NAMES = { aprender: "Para aprender", desenvolvimento: "Desenvolvedor", organizacao: "Organização", "": "Mapa geral" };
-const DOC_ICONS = { agentes: "usuario", desenvolvimento: "laptop", design: "camadas", "fluxo-git": "relacoes", ia: "hoje", ideias: "bandeira",
-  memoria: "salvar", metricas: "grafico", organizacao: "lista", plugin: "corrente", produto: "alvo", tasks: "tarefa" };
-const DOC_FRESH = 30000, DAY_MS = 86400000;
-
+// Nome sem acento e endereço de uma seção, também usados por Documentos e Agentes.
 const docPlain = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const docSlug = (text) => docPlain(text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")).replace(/[^\w\s-]/g, "").trim().replace(/\s/g, "-");
-const docArea = (path) => path.includes("/") ? path.split("/")[0] : "";
-const docRecord = (path) => /\/registros\//.test(path);
-// A data no fim do título repete a data da página.
-const docShort = (title) => title.replace(/\s*[(,—]\s*(?:[^()]*?,\s*)?\d{1,2}\/\d{1,2}(?:\/\d{4})?\)?$/, "") || title;
-const docHref = (path, section) => "#documentos/pagina/" + encodeURIComponent(path) + (section ? "/" + encodeURIComponent(section) : "");
-
-function docRoute() {
-  try {
-    const [, type, target, section] = location.hash.slice(1).split("/").map(decodeURIComponent);
-    return ["pagina", "area"].includes(type) && target ? { type, target, section } : {};
-  } catch (error) { return {}; }  // endereço digitado com % solto
-}
-
-// Assunto da página, pelo nome do arquivo e pelo título: os mesmos grupos, na mesma ordem, em toda área.
-const DOC_REST = "Outros", DOC_GROUPS = ["Papéis e regras", "Trabalho e chamados", "Planos", "Estudos", "Testes e custos", "Anotações"];
-function docGroup({ caminho, titulo, grupo }) {
-  if (grupo) return grupo;  // escolhido no índice do Docs
-  const name = docPlain(caminho.slice(caminho.indexOf("/") + 1).replace(/\.md$/i, "").replace(/README$/, "")), title = docPlain(titulo);
-  if (/(^|\/)(rascunho|ideia-|registro|recado|relatorio|resumo|noite|conversa-de|caderno|feedback)|hipotese|observador|reuniao|reunioes/.test(name)) return "Anotações";
-  if (/(^|-)(trabalho|chamados?|central)(-|$)/.test(name) && !/^(plano|proposta|site|teste)/.test(name)) return "Trabalho e chamados";
-  if (/^(papel|papeis|regra|comportamento|cadastro|equipe|orquestrador|estrutura)/.test(name)) return "Papéis e regras";
-  if (/^plano\b/.test(title) || /^(plano|proposta|fila|semana|segunda|roteiro|planejamento|versao|checklist|pendencia|organizar|ajuste)/.test(name)) return "Planos";
-  if (/^(teste|prova|gasto|custo|placar|resultado|eficiencia|falha|entrega|por-que)/.test(name)) return "Testes e custos";
-  if (/estudo|pesquisa|analise|levantamento|referencia|critic|tendencia|leitura|parecer|revisao|sugest|expansao/.test(name)) return "Estudos";
-  return DOC_REST;
-}
-// Páginas de uma área só. Os grupos do índice do Docs vêm antes, na ordem dele; "Outros" fecha. Em cada um, o que mudou há menos tempo vem primeiro.
-function docGroups(pages) {
-  const names = new Set([...(app.docs.lista.grupos?.[docArea(pages[0]?.caminho || "")] || []), ...DOC_GROUPS]);
-  names.delete(DOC_REST);
-  return [...names, DOC_REST].map((group) => [group, pages.filter((page) => docGroup(page) === group).sort((a, b) => b.alterada - a.alterada)])
-    .filter(([, list]) => list.length);
-}
-
-// Frente da área: a de mesmo nome da pasta. A cor vem dela, sempre junto do nome; área sem frente fica neutra.
-function docFront(area) {
-  const fronts = app.docs.lista?.frentes || {};
-  return fronts[area] || (DOC_NAMES[area] && fronts[docSlug(DOC_NAMES[area])]) || null;
-}
-const docColor = (area) => { const front = docFront(area); return front ? frontColor(front) : {}; };
-function docAreaName(area) {
-  const name = area.replace(/-/g, " ");
-  return DOC_NAMES[area] ?? docFront(area)?.nome.replace(/^\+/, "") ?? name[0].toUpperCase() + name.slice(1);
-}
-const docAreaTag = (area, rest) => [h("b", { class: "doc-cor", ...docColor(area) }, docAreaName(area)), rest || null];
-// O título escolhido no índice do Docs vale no lugar do da página.
-const docTitle = (page) => page.nome || (/^[^/]+\/README\.md$/.test(page.caminho) ? "Início de " + docAreaName(docArea(page.caminho)) : page.titulo);
-
-// Uso neste navegador, por caminho: quando abriu, quando fixou e a data da mudança que a pessoa já viu.
-function docUse() {
-  try {
-    const saved = JSON.parse(pref("documentos.uso", "null"));
-    return { abertas: saved?.abertas || {}, fixas: saved?.fixas || {}, vistas: saved?.vistas || {} };
-  } catch (error) { return { abertas: {}, fixas: {}, vistas: {} }; }
-}
-const saveDocUse = (use) => setPref("documentos.uso", JSON.stringify(use));
-
-// Só depois de o texto aparecer a mudança conta como vista.
-function docSeen({ caminho, alterada }) {
-  const use = docUse();
-  if (use.vistas[caminho] === alterada) return;
-  use.vistas[caminho] = alterada;
-  saveDocUse(use);
-}
-
-function docOpened(path) {
-  const use = docUse();
-  use.abertas[path] = [...(use.abertas[path] || []), Date.now()].slice(-30);
-  saveDocUse(use);
-}
-
-function docPin(path) {
-  const use = docUse();
-  if (use.fixas[path]) delete use.fixas[path];
-  else use.fixas[path] = Date.now();
-  saveDocUse(use);
-  app.docs.versao += 1;
-  render();
-}
-
-const docDay = () => new Date().toDateString();
-function docWhen(ms) {
-  const date = new Date(ms), midnight = new Date();
-  midnight.setHours(0, 0, 0, 0);
-  const days = Math.ceil((midnight - ms) / DAY_MS);
-  if (days <= 0) return "hoje, " + date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  return days === 1 ? "ontem" : days < 7 ? `há ${days} dias` : date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-}
-
-// Abrir uma página encerra a busca, também quando ela é a que já estava aberta por trás dos resultados.
-function docLink(href, attrs, ...content) {
-  return h("a", { href, ...attrs, onclick: () => { if (app.busca) clearDocSearch(); if (href === location.hash) { app.docs.rota = null; render(); } } }, content);
-}
-
-function clearDocSearch() {
-  clearTimeout(app.buscaTimer);
-  app.busca = document.getElementById("filtro").value = "";
-}
-
-function docPinButton(page, text) {
-  const on = !!docUse().fixas[page.caminho];
-  return h("button", { type: "button", class: "doc-fixar" + (text ? " botao" : ""), "aria-pressed": String(on), title: on ? "Soltar" : "Fixar no topo",
-    "aria-label": (on ? "Soltar " : "Fixar ") + docTitle(page), "data-focus": "fixar:" + page.caminho, onclick: () => docPin(page.caminho) },
-    icon("fixar"), text ? (on ? "Fixado" : "Fixar") : null);
-}
-
-function docCard(page, detail, excerpt, mark) {
-  return h("article", { class: "doc-cartao" }, docLink(docHref(page.caminho, excerpt?.section), { class: "doc-abrir" }, h("strong", {}, docMarked(docShort(docTitle(page)), mark))),
-    excerpt?.node || null, h("footer", {}, h("span", {}, detail), docPinButton(page)));
-}
-
-function docBlock(title, cards, extra) {
-  return cards.length ? h("section", { class: "doc-bloco" }, h("h2", {}, title), h("div", { class: "doc-grade" }, cards), extra || null) : null;
-}
-
-function docHome(pages) {
-  const use = docUse(), byPath = new Map(pages.map((page) => [page.caminho, page]));
-  const known = (entries) => Object.keys(entries).filter((path) => byPath.has(path));
-  const last = (path) => use.abertas[path].at(-1), count = (path) => use.abertas[path].length;
-  const pinned = known(use.fixas).sort((a, b) => use.fixas[b] - use.fixas[a]), opened = known(use.abertas).filter((path) => !pinned.includes(path));
-  const often = opened.filter((path) => count(path) > 1).sort((a, b) => count(b) - count(a) || last(b) - last(a)).slice(0, 4);
-  const recent = opened.filter((path) => !often.includes(path)).sort((a, b) => last(b) - last(a)).slice(0, 4);
-  const item = (rest) => (path) => docCard(byPath.get(path), docAreaTag(docArea(path), rest?.(path)));
-  const areas = [...new Set(pages.map((page) => docArea(page.caminho)))].filter(Boolean)
-    .sort((a, b) => docAreaName(a).localeCompare(docAreaName(b), "pt-BR"));
-  return [
-    docBlock("Fixados", pinned.map(item())),
-    docBlock("Abro mais", often.map(item((path) => ` · ${count(path)} vezes`))),
-    docBlock("Abertos há pouco", recent.map(item((path) => ` · ${docWhen(last(path))}`))),
-    areas.length ? h("section", { class: "doc-bloco" }, h("h2", {}, "Áreas"), h("div", { class: "doc-grade" }, areas.map((area) => {
-      const front = docFront(area);
-      return docLink("#documentos/area/" + encodeURIComponent(area), { class: "doc-area", ...docColor(area) }, icon(DOC_ICONS[area] || "livro"),
-        h("strong", {}, front?.numero ? h("b", { class: "doc-num" }, "%" + front.numero) : null, docAreaName(area)),
-        h("span", {}, pages.filter((page) => docArea(page.caminho) === area).length + " pág."));
-    }))) : null,
-    docPending(byPath),
-    docChanged(pages, use.vistas),
-  ];
-}
-
-// Pontos em aberto dos planos e rascunhos, um cartão por página; o título e "ver os outros" levam à seção.
-function docPending(byPath) {
-  const items = (app.docs.lista.pendentes || []).filter((item) => byPath.has(item.caminho)), name = (path) => docAreaName(docArea(path));
-  const paths = [...new Set(items.map((item) => item.caminho))].sort((a, b) => name(a).localeCompare(name(b), "pt-BR"));
-  return paths.length ? h("section", { class: "doc-bloco" }, h("h2", {}, "Falta decidir"), h("div", { class: "doc-grade doc-achados" }, paths.map((path) => {
-    const own = items.filter((item) => item.caminho === path), rest = own.length - DOC_POINTS;
-    return h("article", { class: "doc-pendente" },
-      h("header", {}, h("b", { class: "doc-cor", ...docColor(docArea(path)) }, name(path)), h("span", {}, `${own.length} ${own.length === 1 ? "ponto" : "pontos"}`)),
-      docLink(docHref(path, docSlug(own[0].secao)), {}, docShort(docTitle(byPath.get(path)))),
-      h("ul", {}, own.slice(0, DOC_POINTS).map((item) => h("li", {}, docMentions(item.texto)))),
-      rest > 0 ? docLink(docHref(path, docSlug(own[DOC_POINTS].secao)), {}, rest === 1 ? "ver o outro" : `ver os outros ${rest}`) : null);
-  }))) : null;
-}
-
-// Só o que a pessoa já abriu e mudou depois; abrir de novo tira daqui.
-function docChanged(pages, seen) {
-  const changed = pages.filter((page) => page.alterada > (seen[page.caminho] ?? Infinity)).sort((a, b) => b.alterada - a.alterada);
-  const show = (page) => docCard(page, docAreaTag(docArea(page.caminho), ` · mudou ${docWhen(page.alterada * 1000)}`));
-  return docBlock("Mudou desde que você abriu", changed.slice(0, 8).map(show), changed.length > 8 ? h("details", { class: "doc-registros" },
-    h("summary", {}, docOthers(changed.length - 8)), h("div", { class: "doc-grade" }, changed.slice(8).map(show))) : null);
-}
-const DOC_POINTS = 3, DOC_OPEN = 12;
-const docOthers = (count) => count === 1 ? "Ver a outra" : `Ver as outras ${count}`;
-
-function docAreaPages(pages, area) {
-  const first = (page) => page.caminho === area + "/README.md";
-  return pages.filter((page) => docArea(page.caminho) === area).sort((a, b) => first(b) - first(a) || docTitle(a).localeCompare(docTitle(b), "pt-BR"));
-}
-
-// Início, plano e papel da área, quando existem, pelo nome do arquivo ou pelo título.
-function docStart(pages, area) {
-  const file = (page) => docPlain(page.caminho.slice(area.length + 1).replace(/\.md$/i, "")), name = docPlain(docAreaName(area));
-  const plan = (page) => new RegExp(`^plano-(d[aeo]-)?${area.replace(/[^\w-]/g, "")}$`).test(file(page)) || [`plano da ${name}`, `plano do ${name}`, `plano de ${name}`].includes(docPlain(docShort(page.titulo)));
-  const found = [["Início", (page) => page.caminho === area + "/README.md"], ["Plano", plan], ["Papel", (page) => /^(papel|papeis|comportamento)(-|$)/.test(file(page))]];
-  return found.map(([label, test]) => [label, pages.filter(test).sort((a, b) => a.caminho.length - b.caminho.length)[0]]).filter(([, page]) => page);
-}
-
-function docRow(page, label) {
-  return h("article", { class: "doc-linha" }, docLink(docHref(page.caminho), { class: "doc-abrir" }, label ? h("small", {}, label) : null, h("strong", {}, docShort(docTitle(page))),
-    page.resumo ? h("span", {}, page.resumo) : null), h("time", {}, docWhen(page.alterada * 1000)), docPinButton(page));
-}
-
-// As páginas da área: `filter` vale para o título e o resumo; sem ele, cada grupo mostra só as primeiras.
-function docAreaLists(pages, area, filter) {
-  const words = docPlain(filter).split(/\s+/).filter(Boolean);
-  const shown = pages.filter((page) => { const text = docPlain(docTitle(page) + " " + (page.resumo || "")); return words.every((word) => text.includes(word)); });
-  if (!shown.length) return [h("p", { class: "vazio" }, "Nenhuma página com essas palavras nesta área.")];
-  const start = words.length ? [] : docStart(shown, area), first = start.map(([, page]) => page);
-  const current = shown.filter((page) => !docRecord(page.caminho) && !first.includes(page)), records = shown.filter((page) => docRecord(page.caminho));
-  const grid = (list) => h("div", { class: "doc-lista" }, list.map((page) => docRow(page)));
-  const limited = (list, name) => words.length || list.length <= DOC_OPEN ? grid(list) : [grid(list.slice(0, DOC_OPEN)),
-    h("details", { class: "doc-registros" }, h("summary", { "aria-label": `${docOthers(list.length - DOC_OPEN)} de ${name}` }, docOthers(list.length - DOC_OPEN)), grid(list.slice(DOC_OPEN)))];
-  const latest = (list) => [...list].sort((a, b) => b.alterada - a.alterada);
-  return [
-    start.length ? h("section", { class: "doc-bloco doc-grupo doc-comece" }, h("h2", {}, "Comece por aqui"), h("div", { class: "doc-lista" }, start.map(([label, page]) => docRow(page, label)))) : null,
-    pref("documentos.ordem", "assunto") === "recentes" ? limited(latest(current), "Mudaram há pouco")
-      : docGroups(current).map(([group, list]) => h("section", { class: "doc-bloco doc-grupo" }, h("h2", {}, group, h("small", {}, list.length)), limited(list, group))),
-    records.length ? h("details", { class: "doc-registros", open: words.length > 0 }, h("summary", {}, `Registros com data (${records.length})`), grid(latest(records))) : null].flat().filter(Boolean);
-}
-
-function docAreaView(all, area) {
-  const recent = pref("documentos.ordem", "assunto") === "recentes", pages = docAreaPages(all, area), docs = app.docs;
-  if (docs.filtro?.area !== area) docs.filtro = { area, texto: "" };
-  const lists = h("div", {}, docAreaLists(pages, area, docs.filtro.texto)), label = `Filtrar em ${docAreaName(area)}…`;
-  const order = (text, value) => h("button", { type: "button", class: "contexto-opcao", "aria-pressed": String(recent === (value === "recentes")), "data-focus": "ordem-" + value,
-    onclick: () => { setPref("documentos.ordem", value); app.docs.versao += 1; render(); } }, text);
-  return [h("div", { class: "doc-barra" }, h("nav", { class: "doc-caminho", "aria-label": "Onde estou" }, docLink("#documentos", {}, "Documentos"), h("span", {}, "/"),
-    h("strong", { class: "doc-cor", ...docColor(area) }, docAreaName(area))),
-  h("input", { type: "text", class: "doc-filtro", placeholder: label, "aria-label": label, value: docs.filtro.texto, "data-focus": "filtro-area", autocomplete: "off",
-    oninput: (event) => { docs.filtro.texto = event.target.value; lists.replaceChildren(...docAreaLists(pages, area, event.target.value)); } }),
-  h("div", { class: "contexto", role: "group", "aria-label": "Ordem" }, order("Por assunto", "assunto"), order("Mudaram há pouco", "recentes"))), lists];
-}
-
-const docMarked = (text, mark) => mark ? text.split(mark).map((part, index) => index % 2 ? h("mark", {}, part) : part) : text;
-
-function docResults(result, pages) {
-  const byPath = new Map(pages.map((page) => [page.caminho, page]));
-  if (!result.titulo.total && !result.texto.total) return h("p", { class: "vazio" }, "Nenhuma página com essas palavras.");
-  const letters = { a: "[aáàâã]", e: "[eéê]", i: "[ií]", o: "[oóôõ]", u: "[uúü]", c: "[cç]" };
-  const words = result.palavras.map((word) => [...word].map((char) => letters[char] || char.replace(/[^\p{L}\p{N}]/gu, "\\$&")).join(""));
-  const mark = new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})`, "giu");
-  const part = (title, { total, itens }, inTitle) => total ? h("section", { class: "doc-bloco" }, h("h2", {}, `${title} (${total})`),
-    h("div", { class: "doc-grade doc-achados" }, itens.filter((item) => byPath.has(item.caminho)).map(({ caminho, trecho }) =>
-      docCard(byPath.get(caminho), docAreaTag(docArea(caminho)), trecho && { section: inTitle ? "" : docSlug(trecho.secao),
-        node: h("p", { class: "doc-trecho" }, docMarked(trecho.texto, mark)) }, mark))),
-    total > itens.length ? h("p", { class: "vazio" }, `Mostrando ${itens.length}. Escreva mais uma palavra para achar melhor.`) : null) : null;
-  return [part("No título", result.titulo, true), part("No texto", result.texto, false)];
-}
 
 // Enquanto uma página do Docs é montada, `markdownInline` entrega a ela os links e os cards citados.
 let docText = null;
@@ -5034,177 +5168,6 @@ function withDocText(value, draw) {
   const before = docText;
   docText = value;
   try { return draw(); } finally { docText = before; }
-}
-
-// `@N` com a situação de agora no Tasks; número que não é de um card continua como texto.
-function docMentions(text) {
-  return text.split(/(?<![\p{L}\p{N}_.@/])@(\d+)(?![\p{L}\p{N}_])/u).map((part, index) => {
-    if (index % 2 === 0) return part;
-    const task = app.estado.tarefas.find((item) => item.numero === Number(part));
-    return task ? docTask(task) : "@" + part;
-  });
-}
-
-function docTask(task) {
-  return h("button", { type: "button", class: "doc-card", "data-tarefa": task.id, title: task.titulo, onclick: () => openTask(task.id) }, "@" + task.numero, docTaskState(task));
-}
-const docTaskState = (task) => h("span", { class: "doc-card-situacao" }, h("span", { class: `status papel-${task.papel}` }), columnName(task.coluna));
-
-// Só abre o que existe dentro do Docs. O resto aparece como texto, com o motivo.
-function docInnerLink(content, href, from, paths) {
-  if (/^https?:\/\//i.test(href)) return h("a", { href, target: "_blank", rel: "noopener noreferrer" }, content);
-  const still = (reason) => h("span", { class: "doc-parado", title: reason }, content);
-  const local = href.match(/^(?:file:\/+)?[a-z]:[\\/].*?YABook-docs-[\w.-]+[\\/](.*)$/i);
-  if (local) href = "../".repeat(from.split("/").length - 1) + local[1].replace(/\\/g, "/");
-  if (/^[a-z][a-z0-9+.-]*:|^[/\\]/i.test(href)) return still("Fica fora do Docs");
-  let path, section;
-  try { [path, section] = href.replace(/^<|>$/g, "").split("#").map(decodeURIComponent); } catch (error) { return still("Endereço inválido"); }
-  const folders = from.split("/").slice(0, -1);
-  for (const part of path.split("/")) {
-    if (part === "..") { if (!folders.length) return still("Fica fora do Docs"); folders.pop(); } else if (part && part !== ".") folders.push(part);
-  }
-  let target = path ? folders.join("/") : from;
-  const index = (target ? target + "/" : "") + "README.md";
-  if (!paths.has(target) && paths.has(index)) target = index;
-  return paths.has(target) ? docLink(docHref(target, section && docSlug(section)), {}, content)
-    : still(/\.(?!md$)\w+$/i.test(target) ? "Este tipo de arquivo não abre nesta tela" : "Página não encontrada");
-}
-
-// Comentário sai, e a seção marcada à mão (<a id="...">) vira ponto de chegada; trecho de código fica como está. Nada é executado.
-const DOC_HTML = /(^[ \t>]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t>]*\2[^\n]*$|$(?![\s\S]))|`[^`\n]+`)|<!--[\s\S]*?-->|<a\s+(?:id|name)=["']([\w-]+)["']\s*>(?:<\/a>)?/gm;
-const docSource = (text) => text.replace(DOC_HTML, (_, code, fence, id) => code ?? (id ? `\u0001${id}\u0002` : "")).replace(/^\s*# .*(?:\n|$)/, "");
-
-function docBody(page, paths) {
-  const link = (content, href) => docInnerLink(content, href, page.caminho, paths);
-  const body = h("article", { class: "markdown doc-texto" }, withDocText({ link, cards: docMentions }, () => markdown(docSource(page.texto))));
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), marked = [];
-  while (walker.nextNode()) if (walker.currentNode.data.includes("\u0001")) marked.push(walker.currentNode);
-  for (const node of marked) node.replaceWith(...node.data.split(/\u0001([\w-]+)\u0002/).map((part, index) => index % 2 ? h("span", { id: "doc-s-" + docSlug(part) }) : part));
-  return body;
-}
-
-// Títulos da página com o endereço de cada um; a situação do card citado não entra no nome.
-function docSections(body) {
-  const seen = {};
-  return [...body.children].filter((node) => /^H[3-6]$/.test(node.tagName)).map((node) => {
-    const copy = node.cloneNode(true);
-    copy.querySelectorAll(".doc-card-situacao").forEach((state) => state.remove());
-    const text = copy.textContent, slug = docSlug(text);
-    seen[slug] = (seen[slug] ?? -1) + 1;
-    node.id = "doc-s-" + slug + (seen[slug] ? "-" + seen[slug] : "");
-    return { id: node.id.slice(6), text, main: /^H[34]$/.test(node.tagName) };
-  });
-}
-
-function docReader(page, pages) {
-  const path = page.caminho, area = docArea(path), body = docBody(page, new Set([...pages.map((item) => item.caminho), ...(page.fora_da_lista || [])]));
-  const sections = docSections(body).filter((section) => section.main), own = docAreaPages(pages, area);
-  const links = (list) => list.map((item) => docLink(docHref(item.caminho), { "aria-current": item.caminho === path ? "page" : null }, docShort(docTitle(item))));
-  const records = own.filter((item) => docRecord(item.caminho));
-  return h("div", { class: "doc-leitor" },
-    h("nav", { class: "doc-lado", "aria-label": "Páginas da área" }, h("h2", { class: "doc-cor", ...docColor(area) }, docAreaName(area)),
-      docGroups(own.filter((item) => !docRecord(item.caminho))).map(([group, list]) => h("details", { open: list.some((item) => item.caminho === path), ...docColor(area) },
-        h("summary", {}, group, h("small", {}, list.length)), links(list))),
-      records.length ? h("details", { open: docRecord(path) }, h("summary", {}, "Registros com data", h("small", {}, records.length)), links(records)) : null),
-    h("div", { class: "doc-centro" },
-      h("div", { class: "doc-barra" }, h("nav", { class: "doc-caminho", "aria-label": "Onde estou" }, docLink("#documentos", {}, "Documentos"), h("span", {}, "/"),
-        area ? docLink("#documentos/area/" + encodeURIComponent(area), { class: "doc-cor", ...docColor(area) }, docAreaName(area)) : h("strong", {}, docAreaName(area))),
-      h("button", { type: "button", class: "botao", onclick: () => history.back() }, "Voltar"), docPinButton(page, true)),
-      h("h2", { class: "doc-titulo" }, docTitle(page)), h("p", { class: "doc-data" }, "Mudou " + docWhen(page.alterada * 1000)),
-      page.grande ? h("p", { class: "vazio" }, "Esta página é grande demais para abrir aqui.") : body),
-    sections.length > 2 ? h("nav", { class: "doc-lado doc-secoes", "aria-label": "Nesta página" }, h("h2", {}, "Nesta página"),
-      sections.map((section) => docLink(docHref(path, section.id), { "data-secao": section.id }, section.text))) : null);
-}
-
-// Depois de a tela entrar na página: seção pedida, ou o começo.
-function docScroll(section) {
-  setTimeout(() => {
-    const main = document.getElementById("conteudo");
-    main.querySelector(".doc-lado [aria-current=page]")?.scrollIntoView({ block: "nearest" });
-    const node = section && document.getElementById("doc-s-" + section);
-    if (node) { node.scrollIntoView(); node.classList.add("doc-alvo"); } else main.scrollTop = 0;
-    if (!app.docs.espia) main.addEventListener("scroll", docSpy, { passive: true });
-    app.docs.espia = true;
-    docSpy();
-  });
-}
-
-// No índice da página, destaca a seção que está sendo lida: a última que já passou do alto da tela.
-function docSpy() {
-  const links = [...document.querySelectorAll(".doc-secoes a")], main = document.getElementById("conteudo");
-  if (!links.length) return;
-  const top = main.getBoundingClientRect().top, place = (link) => (document.getElementById("doc-s-" + link.dataset.secao)?.getBoundingClientRect().top ?? Infinity) - top;
-  const end = main.scrollTop + main.clientHeight >= main.scrollHeight - 2, asked = docRoute().section;
-  // No fim da página, a seção pedida pode não chegar ao alto; vale ela ou a última.
-  const current = (end && main.scrollTop > 0 && (links.find((link) => link.dataset.secao === asked && place(link) >= 0) || links.at(-1)))
-    || links.filter((link) => place(link) < 120).at(-1) || links[0];
-  for (const link of links) {
-    if (link !== current) link.removeAttribute("aria-current");
-    else if (!link.hasAttribute("aria-current")) { link.setAttribute("aria-current", "location"); link.scrollIntoView({ block: "nearest" }); }
-  }
-}
-
-// Setas percorrem os resultados da busca, e Enter abre: o escolhido ou, ainda no campo, o primeiro.
-async function docKeys(event) {
-  if (currentView() !== "documentos" || !app.busca || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
-  const field = document.getElementById("filtro"), typing = event.target === field;
-  if (!typing && (event.key === "Enter" || !event.target.closest?.(".doc-tela .doc-abrir"))) return;
-  event.preventDefault();
-  if (event.key === "Enter") { clearTimeout(app.buscaTimer); await render(); }  // o que foi digitado agora pode não ter resultado ainda
-  const results = [...document.querySelectorAll(".doc-tela .doc-abrir")], next = results.indexOf(event.target) + (event.key === "ArrowUp" ? -1 : 1);
-  if (event.key === "Enter") results[0]?.click();
-  else if (next < 0) field.focus();
-  else results[next]?.focus();
-}
-
-async function renderDocs() {
-  if (SNAPSHOT) return emptyState("Documentos indisponíveis", "Os documentos aparecem só no painel local do Tasks.");
-  const docs = app.docs ||= { versao: 0 }, hash = location.hash, route = docRoute(), moved = docs.rota !== hash;
-  // Outro endereço encerra a busca, também ao voltar no navegador. Ao entrar pelo início, a busca trazida de outra tela continua.
-  if (docs.endereco !== hash && app.busca && (docs.endereco || route.type)) clearDocSearch();
-  docs.endereco = hash;
-  // A resposta só troca o que está na tela quando o conteúdo mudou.
-  const load = async (name, path) => {
-    const data = await chatRequest(path), text = JSON.stringify(data);
-    if (docs[name + "Texto"] !== text) { docs[name + "Texto"] = text; docs[name] = data; docs.versao += 1; }
-  };
-  const query = (app.busca || "").trim(), searching = query.length > 1;
-  const stale = moved || !docs.lista || Date.now() - docs.lida > DOC_FRESH;
-  if (stale) await load("lista", "/api/docs");
-  if (!docs.lista.ligado) return h("p", { class: "vazio" }, "O Docs não está neste computador.");
-  const pages = docs.lista.paginas, page = !searching && route.type === "pagina" ? route.target : null;
-  if (page && (stale || docs.pagina?.caminho !== page)) {
-    try { await load("pagina", "/api/docs/pagina?" + new URLSearchParams({ caminho: page })); } catch (error) {
-      if (pages.some((item) => item.caminho === page)) throw error;
-      docs.pagina = docs.paginaTexto = null;
-    }
-  }
-  const exists = !!page && docs.pagina?.caminho === page;
-  if (searching) await load("achados", "/api/docs/busca?" + new URLSearchParams({ q: query }));
-  if (location.hash !== hash) return docs.node || loadingState();  // a pessoa já foi para outra página; a tela dela vem em seguida
-  if (stale) docs.lida = Date.now();
-  if (exists && docs.aberta !== page) docOpened(page);
-  docs.rota = hash;
-  docs.aberta = page;
-  app.contagem = searching ? docs.achados.titulo.total + docs.achados.texto.total : null;
-  const area = route.type === "area" && pages.some((item) => docArea(item.caminho) === route.target), day = docDay();
-  if (exists && !document.hidden) docSeen(docs.pagina);
-  docs.dia = day;
-  // Mudança só nos cards: a mesma tela continua, com rolagem e grupos abertos, e a situação é trocada no lugar.
-  const key = JSON.stringify([hash, query, docs.versao, exists, day]);
-  if (docs.node && docs.chave === key && !moved) {
-    for (const node of docs.node.querySelectorAll(".doc-card")) {
-      const task = app.estado.tarefas.find((item) => item.id === node.dataset.tarefa);
-      if (task) node.querySelector(".doc-card-situacao").replaceWith(docTaskState(task));
-    }
-    return docs.node;
-  }
-  docs.chave = key;
-  docs.node = h("section", { class: "doc-tela" }, searching ? docResults(docs.achados, pages)
-    : page ? exists ? docReader(docs.pagina, pages) : [h("p", { class: "vazio" }, "Página não encontrada."), docLink("#documentos", {}, "Voltar a Documentos")]
-      : area ? docAreaView(pages, route.target) : docHome(pages));
-  if (moved && !searching) docScroll(route.section);
-  return docs.node;
 }
 
 // Tela Materiais (#881): anexos, links e anotações de todos os cards. Só consulta; a edição fica no card.
@@ -5376,6 +5339,8 @@ const VIEWS = {
       const secondary = (t) => Boolean(subjectFilter) && !dragging && subjectFilter !== "-" && cardSubject(t, estado.tarefas)?.id !== subjectFilter;
       const bySubject = (next) => (a, b) => secondary(a) - secondary(b) || next(a, b);
       const order = bySubject(planOrder ? (a, b) => planOrder.get(a.id) - planOrder.get(b.id) : boardOrder);
+      const doneOrder = planOrder || pref("quadro.ordem", "recentes") === "manual" ? order : bySubject(byDone);
+      app.quadroDia = saoPauloDay(Date.now());
       const context = boardContext();
       const tasks = work(estado);
       const family = parent ? descendantIds(tasks, [parent]) : null;
@@ -5411,9 +5376,10 @@ const VIEWS = {
         h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, "Épicos"), h("span", { class: "contador" }, String(epics.length))),
         h("div", { class: "itens" }, epicCards()));
       return h("div", { class: "quadro", oncontextmenu: openStatusMenu, onkeydown: (e) => { if (isMenuKey(e)) openStatusMenu(e); } }, columns.map((column) => {
-        const cards = items.filter((t) => t.coluna === column.id && !inWaitingGroup(t, columns)).sort(order);
+        const cards = items.filter((t) => t.coluna === column.id && !inWaitingGroup(t, columns)).sort(column.papel === "concluido" ? doneOrder : order);
         const waiting = items.filter((t) => inWaitingGroup(t, columns) && waitingHome(t, columns) === column.id).sort(order);
-        const shown = closedPreview(column, cards);
+        const done = column.papel === "concluido" && cards.length ? doneColumn(column, cards, estado) : null;
+        const shown = done ? done.shown : closedPreview(column, cards);
         if (!cards.length && !waiting.length && !app.editando) {  // coluna vazia vira faixa estreita com nome e quantidade
           return h("div", { class: `coluna coluna-vazia papel-${column.papel}`, "data-coluna": column.id, title: `${column.nome}: nenhum item` },
             h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, "0")));
@@ -5421,13 +5387,14 @@ const VIEWS = {
         return h("div", { class: `coluna papel-${column.papel}`, "data-coluna": column.id,
           ondragover: app.editando ? indicateDrop : null,
           ondragleave: app.editando ? (e) => { if (!e.currentTarget.contains(e.relatedTarget)) clearDrop(); } : null,
-          ondrop: app.editando ? (e) => { e.currentTarget.classList.remove("alvo"); dropCard(e, column.id, cards); } : null },
+          ondrop: app.editando ? (e) => { e.currentTarget.classList.remove("alvo"); dropCard(e, column.id, done ? shown : cards); } : null },
           h("header", {}, h("span", { class: "status" }), h("span", { class: "nome" }, column.nome), h("span", { class: "contador" }, String(cards.length + waiting.length)),
             h("span", { class: "acoes" }, app.editando
               ? h("button", { class: "botao-icone discreto", type: "button", title: "Renomear coluna", "aria-label": "Renomear coluna " + column.nome, onclick: () => renameColumn(column) }, icon("editar"))
               : null)),
-          h("div", { class: "itens" }, cards.length ? shown.map((t) => card(t, { enxuto: true })) : waiting.length ? null : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
-            shown.length < cards.length ? h("button", { class: "botao exibir-todas", type: "button",
+          done?.control,
+          h("div", { class: "itens" }, done?.empty, cards.length ? shown.map((t) => card(t, { enxuto: true, conclusao: !!done })) : waiting.length ? null : h("p", { class: "vazio", style: "text-align:center;font-size:12px" }, "Nenhum item"),
+            done ? done.more : shown.length < cards.length ? h("button", { class: "botao exibir-todas", type: "button",
               onclick: () => { app.colunasAbertas = { ...(app.colunasAbertas || {}), [column.id]: true }; render(); } },
               `Exibir todas (${cards.length})`) : null,
             waitingGroup(column.id, waiting)));
@@ -5807,8 +5774,8 @@ const VIEWS = {
     titulo: "Documentos",
     descricao: "Páginas do Docs deste computador, só para leitura.",
     icone: "livro",
-    parte: () => { const { type, target } = docRoute(); return [type, target].join("/"); },  // trocar de seção não é outra página
-    render: () => renderDocs(),
+    semEstado: true,
+    render: () => Documentos.render(),
   },
   historico: {
     titulo: "Registro de alterações",
@@ -5881,6 +5848,14 @@ const VIEWS = {
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
   },
+  equipe: {  // desenho e leitura em equipe.js
+    titulo: "Equipe",
+    descricao: "Os coordenadores, quem trabalha com cada um e os cargos do YABook.",
+    icone: "relacoes",
+    semEstado: true,
+    foraDoMenu: () => !app.estado?.tela_equipe,  // a versão instalada ainda não tem a lista de cargos
+    render: () => (SNAPSHOT ? emptyState("Equipe indisponível", "A equipe aparece só no painel local do Tasks.") : window.Equipe.render()),
+  },
   mapa: {
     titulo: "Mapa",
     descricao: "Para que serve cada frente, o que faz agora e o que espera por você.",
@@ -5889,10 +5864,11 @@ const VIEWS = {
   },
   testes: {
     titulo: "Testes",
-    descricao: "Duelos entre jeitos de trabalhar: quem entrega certo gastando menos.",
+    descricao: "O que está sendo testado, o que o último teste concluiu, quem testa e o que vem depois.",
     icone: "alvo",
     semEstado: true,
-    render: () => renderTests(),
+    esperando: () => Testes.lendo(),
+    render: () => (SNAPSHOT ? emptyState("Testes indisponíveis", "Os testes aparecem só no painel local do Tasks.") : Testes.render()),
   },
   metricas: {
     titulo: "Análises",
@@ -6245,6 +6221,7 @@ function drawQueue() {
 }
 
 function openQueueChat(job) {
+  if (!leaveCard()) return;
   const view = createChatColumn(job.id);
   view.chat = { agente: job.agente || "claude", conversa: job.conversa, estado: job.situacao === "rodando" ? "trabalhando" : "terminou" };
   app.fila.chat = view;
@@ -6402,20 +6379,21 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
+const inMenu = (name) => ORDER.includes(name) && !VIEWS[name].foraDoMenu?.();
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
   try {
     const saved = JSON.parse(pref("menu.fixas", "null"));
-    if (Array.isArray(saved)) return [...new Set(saved)].filter((name) => ORDER.includes(name));
+    if (Array.isArray(saved)) return [...new Set(saved)].filter(inMenu);
   } catch (error) { /* preferência ilegível: usa o padrão */ }
   return DEFAULT_PINNED;
 }
 
 function menuOrder() {
   const pinned = pinnedViews();
-  return [...pinned, ...ORDER.filter((name) => !pinned.includes(name))];
+  return [...pinned, ...ORDER.filter((name) => inMenu(name) && !pinned.includes(name))];
 }
 
 // Alt+1 a Alt+0 seguem as dez primeiras telas do menu, na ordem que a pessoa escolheu.
@@ -6973,11 +6951,14 @@ function renderTabs() {
   if (!app.menu) buildMenu(nav);
   const { buttons, toggle, organize, sum } = app.menu;
   const pinned = pinnedViews(), order = menuOrder(), open = !!app.maisTelas;
-  if (app.menu.order !== pinned.join()) {
+  if (!order.includes(current)) order.push(current);  // aberta pelo endereço: continua no menu, para o teclado ter onde parar
+  const arranged = [pinned.length, ...order].join();
+  if (app.menu.order !== arranged) {
+    for (const name of ORDER) if (!order.includes(name)) buttons[name].hidden = true;
     // Move os mesmos botões, sem recriar: o foco volta para "Organizar menu" ao fechar o painel.
     app.menu.pinned.append(...pinned.map((name) => buttons[name]));
     app.menu.more.append(toggle, ...order.slice(pinned.length).map((name) => buttons[name]), organize);
-    app.menu.order = pinned.join();
+    app.menu.order = arranged;
   }
   app.menu.pinned.hidden = !pinned.length;
   toggle.setAttribute("aria-expanded", String(open));
@@ -7038,6 +7019,7 @@ function showMenuOrganizer() {
       h("button", { type: "button", class: "botao pequeno", onclick: () => save(DEFAULT_PINNED, DEFAULT_PINNED[0]) }, "Voltar ao menu inicial"));
   };
   draw();
+  if (!leaveCard()) return;
   showPanel(h("h2", {}, "Organizar menu"), h("p", { class: "vazio" }, "A escolha vale só neste computador. As teclas Alt+número seguem a ordem do menu."), list);
 }
 
@@ -7122,18 +7104,20 @@ async function render(updating) {
   // Outra aba ou página da mesma tela é conteúdo novo: não pode ficar parada no anterior esperando o servidor.
   const part = [name, VIEWS[name].parte?.()].filter(Boolean).join(" ");
   const quiet = !changedView && app.viewPronta === part;  // o que já está desenhado não volta para "Carregando"
+  if (changedView) app.viewAntes = app.view;
   app.view = name;
   screenReads = new Set();
   warnStale();
   document.documentElement.dataset.visao = name;
   if (changedView) renderNavigation();
-  if (changedView && app.docs) Object.assign(app.docs, { rota: null, endereco: null, aberta: null });  // vir de outra tela é entrada nova
+  if (changedView && name !== "documentos") window.Documentos?.sair();  // devolve a busca ao lugar dela
+  if (changedView && app.decisoesGrupo === "outros") app.decisoesGrupo = null;  // "Outros chats" abre sempre fechada
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa";
-  document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar documentos por título ou texto" : "Filtrar tarefas");
-  document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "Buscar por título ou texto…" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
+  document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar nos documentos" : "Filtrar tarefas");
+  document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "O que você quer achar? Escreva do seu jeito" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;
   const options = VIEWS[name].opcoes ? VIEWS[name].opcoes(estado) : [];
   fill(document.getElementById("opcoes"), options);
@@ -7219,6 +7203,7 @@ async function render(updating) {
     }
   } catch (error) {
     if (request !== app.renderRequest) return;
+    window.Documentos?.sair();
     main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Não foi possível carregar esta visão: " + error.message),
       h("button", { class: "botao", type: "button", onclick: render }, "Tentar novamente")));
   } finally {
@@ -7320,8 +7305,10 @@ async function readState() {
     if (early) await render();
     const state = await reading;
     if (request !== app.refreshRequest) return app.refreshing;
+    retryLater("estado", false);
     app.estado = state;
     app.cache = {};
+    app.formulario?.sync();
     generation += 1;
     document.getElementById("maquina").textContent = app.estado.maquina || "local";
     const open = app.estado.tarefas.filter((t) => t.tipo !== "pergunta" && !["concluido", "arquivado"].includes(t.papel)).length;
@@ -7336,9 +7323,12 @@ async function readState() {
   } catch (error) {
     if (request !== app.refreshRequest) return app.refreshing;
     const main = document.getElementById("conteudo");
+    window.Documentos?.sair();  // a busca está dentro dela
     main.setAttribute("aria-busy", "false");
     main.replaceChildren(h("div", { class: "aviso erro", role: "alert" }, h("p", {}, "Falha ao ler as tarefas: " + error.message),
       h("button", { class: "botao", type: "button", onclick: refresh }, "Tentar novamente")));
+    // com a aba escondida, a volta a ela relê
+    retryLater("estado", !SNAPSHOT, () => { if (document.hidden) app.atrasado = true; else refresh(); });
   }
 }
 
@@ -7352,7 +7342,13 @@ async function backgroundReads() {
 
 // Aba escondida só anota que mudou e relê quando voltar.
 function changedOutside() {
-  if (app.editando) { app.pendente = true; renderToolbar(); return; }
+  if (app.editando) {
+    app.pendente = true;
+    if (document.hidden) app.atrasado = true;
+    else readOpenForm();
+    renderToolbar();
+    return;
+  }
   if (document.hidden) {
     app.atrasado = true;
     loadReminders();  // o aviso não espera a aba voltar
@@ -7432,7 +7428,7 @@ function listen() {
 }
 
 // O botão Voltar do navegador também troca de tela: o card aberto não fica por cima dela.
-window.addEventListener("hashchange", () => { closePanel(false); render(); });
+window.addEventListener("hashchange", () => { leavePanel(false); render(); });
 
 // `?tarefa=<id>` abre o painel da tarefa na carga (link da extensão do VS Code); o hash continua das visões.
 function openFromLink() {
@@ -7462,7 +7458,7 @@ function shortcutIconLegend() {
   const views = menuOrder().map(name => [VIEWS[name].icone, VIEWS[name].titulo]);
   const actions = [
     ["busca", "Buscar"], ["filtro", "Filtros"], ["painel", "Abrir ou recolher a navegação"],
-    ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
+    ["ajuda", "Atalhos e legenda"], ["sino", "Lembretes ou notificação de decisões"], ["sino-cortado", "Notificação de decisões desligada"], ["lista", "Lista completa de conversas"], ["editar", "Editar"], ["salvar", "Salvar"],
     ["desfazer", "Sair da edição ou descartar"], ["copiar", "Copiar"], ["check", "Aplicar ou confirmar"],
     ["campos", "Campos e metadados"], ["camadas", "Agrupamento ou rateio"], ["fixar", "Fixar ou soltar um documento"], ["alvo", "Saldo ou calibração"],
     ["laptop", "Máquina ou horas extras"], ["mais", "Outras informações"], ["fechar", "Fechar"],
@@ -7482,6 +7478,7 @@ function shortcutIconLegend() {
 }
 
 function showShortcuts() {
+  if (!leaveCard()) return;
   showPanel(h("h2", {}, "Atalhos de teclado"), h("p", { class: "vazio" }, "Disponíveis quando você não estiver preenchendo um campo."),
     h("dl", { class: "atalhos" },
       h("dt", {}, h("kbd", {}, "/")), h("dd", {}, "Focar o filtro da visão"),
@@ -7491,7 +7488,7 @@ function showShortcuts() {
       h("dt", {}, h("kbd", {}, "Home"), " / ", h("kbd", {}, "End")), h("dd", {}, "Ir à primeira ou à última tela visível no menu"),
       h("dt", {}, h("kbd", {}, "Enter"), " / ", h("kbd", {}, "Espaço")), h("dd", {}, "Abrir o card em foco"),
       h("dt", {}, h("kbd", {}, "Esc")), h("dd", {}, "Fechar o painel e voltar ao item de origem"),
-      window.Paineis?.mesa ? [h("dt", {}, h("kbd", {}, "\\")), h("dd", {}, "Fechar os painéis abertos ou trazê-los de volta"),
+      window.Paineis?.mesa ? [h("dt", {}, h("kbd", {}, "\\")), h("dd", {}, "Ocultar os painéis abertos ou mostrá-los de novo"),
         h("dt", {}, h("kbd", {}, "F6")), h("dd", {}, "Passar o foco entre os painéis e a tela")] : null,
       h("dt", {}, h("kbd", {}, "?")), h("dd", {}, "Mostrar esta ajuda")),
     shortcutIconLegend());
@@ -7502,27 +7499,54 @@ document.addEventListener("keydown", (event) => {
   // Com o visualizador aberto, o próprio <dialog> trata Esc e as setas; o painel por trás fica intacto.
   if (app.visualizador) return;
   if (event.key === "Escape" && app.menuOpen) { event.preventDefault(); setMenuOpen(false, true); return; }
-  if (event.key === "Escape" && !document.getElementById("painel").hidden) { event.preventDefault(); closePanel(); return; }
+  if (event.key === "Escape" && !document.getElementById("painel").hidden) {
+    // Uma coisa por vez: o menu e os filtros abertos fecham antes da folha.
+    if (document.querySelector(":popover-open, .barra-filtro.filtros-abertos")) return;
+    event.preventDefault();
+    if (!closeListMenu()) leavePanel();
+    return;
+  }
   const target = event.target instanceof Element ? event.target : null;
   if (target && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
   if (event.ctrlKey || event.metaKey) return;
   if (event.altKey) {
     if (!event.shiftKey && /^[0-9]$/.test(event.key)) {
-      event.preventDefault(); setMenuOpen(false); closePanel(false); location.hash = menuOrder()[(Number(event.key) + 9) % 10];
+      event.preventDefault();
+      if (!leaveCard()) return;
+      setMenuOpen(false); closePanel(false); location.hash = menuOrder()[(Number(event.key) + 9) % 10];
     }
     return;
   }
   if (event.key === "/" && !event.shiftKey) {
     const filter = document.getElementById("filtro");
-    if (!filter.closest(".filtro").hidden) { event.preventDefault(); closePanel(false); filter.focus(); filter.select(); }
+    if (filter.closest(".filtro").hidden) return;
+    event.preventDefault();
+    if (sheetCovers(filter)) {
+      if (!leaveCard()) return;
+      closePanel(false);
+    }
+    filter.focus(); filter.select();
   } else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
 });
-// Clique fora do painel fecha; clique que abre outra tarefa apenas troca o conteúdo.
+// O menu aberto num painel (Opções ou Trocar). Ele já fecha com o toque fora dele; aqui, com Esc e a folha aberta.
+function closeListMenu() {
+  const menu = document.querySelector(".pn:not([hidden]) :is(.pn-menu, .pn-troca):not([hidden])");
+  if (!menu) return false;
+  const opener = menu.closest(".pn").querySelector('[aria-haspopup="menu"][aria-expanded="true"]');
+  document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: -1 }));
+  opener?.focus();
+  return true;
+}
+
+// Clicar numa área vazia da tela fecha a folha. Um controle só faz o que é dele, e num painel nada a fecha.
+const KEEPS_SHEET = "#painel-borda, .pn, .pn-atalho, .card, .filtro-ativo-rotulo, a, button, input, select, textarea, label, summary, .quadro-ocultas, #opcoes, "
+  + "[role=button], [role=menu], [role=menuitem], [role=menuitemradio], [role=option], [role=tab], [popover]";
 document.addEventListener("click", (event) => {
   const panel = document.getElementById("painel");
   if (app.abrindoPainel) { app.abrindoPainel = false; return; }
   if (app.visualizador || event.composedPath().some(node => node instanceof Element && node.matches("dialog.visualizador, .menu-codigo-tarefa"))) return;
-  if (!panel.hidden && !event.composedPath().includes(panel)) closePanel(false);
+  if (panel.hidden || event.composedPath().includes(panel) || event.composedPath().some((node) => node instanceof Element && node.matches(KEEPS_SHEET))) return;
+  leavePanel(false);
 });
 document.addEventListener("DOMContentLoaded", () => {
   renderTheme();
@@ -7549,6 +7573,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.documentElement.dataset.nav = next;
     renderNavigation();
   });
+  new ResizeObserver(placePanel).observe(document.querySelector(".navegacao"));
   matchMedia("(max-width: 1190px)").addEventListener("change", renderNavigation);
   matchMedia("(max-width: 760px)").addEventListener("change", renderNavigation);
   const skip = document.querySelector(".pular-conteudo");
@@ -7567,7 +7592,6 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("alternar-filtros").prepend(icon("filtro"));
   document.getElementById("limpar-filtros")?.prepend(icon("desfazer"));
   filter.addEventListener("input", () => { app.busca = filter.value; clearTimeout(app.buscaTimer); app.buscaTimer = setTimeout(render, 150); });
-  document.addEventListener("keydown", docKeys);
   app.rascunho = loadDraft();
   window.addEventListener("beforeunload", event => {
     if (!Object.keys(app.anexosRascunho).length && !noteDirty()) return;
@@ -7581,6 +7605,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", teamBack);
   document.addEventListener("visibilitychange", backToTab);
   document.addEventListener("visibilitychange", rereadFailed);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && [...decisionAlert.buttons].some((button) => button.offsetParent)) loadDecisionAlert(); });
   refresh().then(openFromLink);
   listen();
   // Sem PWA: remove o service worker e o cache deixados pelas versões antigas.
@@ -7602,6 +7627,7 @@ function loadDraft() {
 
 function persistDraft() {
   app.draftVersion = (app.draftVersion || 0) + 1;
+  app.formulario?.sync();
   try { localStorage.setItem("yabook.rascunho", JSON.stringify(app.rascunho)); } catch (error) { /* sem armazenamento: rascunho só na memória */ }
 }
 
@@ -7637,6 +7663,7 @@ function draftTask(id, campos, extra = {}, base = null) {
   if (app.salvando) return;
   const original = app.estado.tarefas.find((t) => t.id === id);
   const entry = app.rascunho.tarefas[id] || { revision: base || original.revision, campos: {}, unset: [] };
+  if (base && base !== original.revision) entry.revision = base;  // feito sobre um card já mudado por outra ponta: salvar avisa do conflito
   Object.assign(entry.campos, campos);
   Object.assign(entry, extra);
   app.rascunho.tarefas[id] = entry;
@@ -7689,7 +7716,7 @@ async function moveCard(id, columnId, cards = [], position = 0) {
   if (!moving) return;
   if (app.rascunho.tarefas[id]?.arquivar) return;
   if (roleOf(columnId) === "arquivado" && moving.papel !== "arquivado") {
-    openTask(id);
+    if (!cardOpen(id)) openTask(id);
     announce("Use Arquivar no card e informe o motivo.");
     return;
   }
@@ -7749,7 +7776,7 @@ function movedNotice(task, columnId) {
 }
 
 function renameColumn(column) {
-  if (app.salvando) return;
+  if (app.salvando || !leaveCard()) return;
   const input = h("input", { name: "nome-coluna", value: column.nome, required: true, autocomplete: "off" });
   const form = h("form", { class: "formulario", onsubmit: async (event) => {
     event.preventDefault();
@@ -7773,7 +7800,7 @@ function renameColumn(column) {
   input.select();
 }
 
-function archiveAction(task, base) {
+function archiveAction(task, detail = {}) {
   const reason = app.rascunho.tarefas[task.id]?.arquivar;
   if (reason) return h("p", { class: "aviso" }, "Arquivamento no rascunho. Use Salvar para gravar.");
   if (roleOf(task.coluna) === "arquivado" || !effectiveState().colunas.some(c => c.papel === "arquivado")) return null;
@@ -7787,80 +7814,168 @@ function archiveAction(task, base) {
       e.preventDefault();
       const reason = input.value.trim();
       if (!reason || !app.editando || app.salvando) return;
-      draftTask(task.id, {}, { arquivar: reason }, base);
-      closePanel();
+      draftTask(task.id, {}, { arquivar: reason }, detail.base);
+      input.value = "";
+      leavePanel();
       render();
       announce("Arquivamento no rascunho. Use Salvar para gravar.");
     } },
     h("label", { class: "campo" }, h("span", {}, "Motivo"), input), confirm));
 }
 
-function editForm(task, originalReport, base) {
+// Campos do formulário do card. Cada um vira um texto só, para comparar o que está na tela, no rascunho e gravado.
+const FORM_FIELDS = ["titulo", "descricao", "relatorio_conclusao", "coluna", "prazo", "prioridade", "size", "proximo_passo", "ficha", "aguardando", "projeto",
+  "demanda", "issue", "nivel", "pai", "assunto", "tipo_trabalho", "pessoal", "assuntos_secundarios", "dependencias", "registro"];
+const FORM_LISTS = ["assuntos_secundarios", "dependencias"];
+
+function fieldText(name, value) {
+  if (name === "assuntos_secundarios") value = (value || []).filter((ref) => app.estado.assuntos?.some((item) => item.id === ref));
+  if (FORM_LISTS.includes(name)) return [...(value || [])].sort().join("\n");
+  if (name === "issue") return (value || []).join(", ");
+  if (name === "pessoal") return value == null ? "auto" : value ? "sim" : "nao";
+  return String(value ?? "").replace(/\r\n?/g, "\n");
+}
+
+function fieldValue(name, text) {
+  const list = (items) => items.length ? items : null;
+  if (FORM_LISTS.includes(name)) return list(text.split("\n").filter(Boolean));
+  if (name === "issue") return list(text.split(",").map((item) => item.trim()).filter(Boolean));
+  if (name === "prioridade" || name === "size") return Number(text) || null;
+  if (name === "pessoal") return text === "auto" ? null : text === "sim";
+  return text.trim() || null;
+}
+
+// O formulário grava só o campo em que a pessoa mexeu (`stage`). Os outros seguem o rascunho e o gravado (`sync`):
+// a mudança feita no Quadro, ou a que chegou de outra ponta, aparece aqui e não é desfeita.
+function formFields(form, detail, id) {
+  const names = FORM_FIELDS.filter((name) => form.elements[name]);
+  const read = (name) => FORM_LISTS.includes(name) ? new FormData(form).getAll(name).sort().join("\n") : form.elements[name].value.replace(/\r\n?/g, "\n");
+  const saved = (name) => {
+    if (name === "relatorio_conclusao") return fieldText(name, detail.data.relatorio_conclusao);
+    return fieldText(name, app.estado.tarefas.find((t) => t.id === id)?.[name === "pessoal" ? "pessoal_marcado" : name]);
+  };
+  const wanted = (name) => {
+    const entry = app.rascunho.tarefas[id];
+    if (name === "registro") return fieldText(name, entry?.registro);
+    if (entry?.unset?.includes(name)) return fieldText(name, null);
+    return entry && name in entry.campos ? fieldText(name, entry.campos[name]) : saved(name);
+  };
+  const halfDate = (name) => name === "prazo" && form.elements.prazo.validity.badInput;
+  const focused = (name) => document.activeElement?.name === name && form.contains(document.activeElement);
+  // Tudo o que o card guarda e este formulário não refaz: anotações, links, anexos, histórico e o que vier a existir.
+  // `ordem` vem do Quadro, relido junto, e `atualizada` muda em toda gravação.
+  const redone = new Set([...names.filter((name) => name !== "registro"), "ordem", "atualizada"]);
+  const outside = ({ data, body }) => JSON.stringify([body || "", Object.entries(data).filter(([key]) => !redone.has(key)).sort(([a], [b]) => a < b ? -1 : 1)]);
+  const opened = outside(detail);
+  let next = null, stuck = false;  // a revisão nova espera todos os campos a mostrarem; `stuck`: a pessoa escreveu sobre um valor que não viu
+  const write = (name, text) => {
+    const field = form.elements[name], chosen = text.split("\n");
+    if (name === "assuntos_secundarios") {
+      for (const box of form.querySelectorAll('[name="assuntos_secundarios"]')) box.checked = chosen.includes(box.value);
+      return;
+    }
+    if (field.options) for (const value of name === "dependencias" ? chosen.filter(Boolean) : [text]) {
+      if ([...field.options].some((option) => option.value === value)) continue;
+      const state = effectiveState();  // a opção que passou a existir depois de o card abrir
+      field.append(h("option", { value }, state.tarefas.find((t) => t.id === value)?.titulo || state.colunas.find((c) => c.id === value)?.nome || value));
+    }
+    if (name === "dependencias") for (const option of field.options) option.selected = chosen.includes(option.value);
+    else field.value = text;
+  };
+  const shown = Object.fromEntries(names.map((name) => [name, read(name)]));
+  const known = Object.fromEntries(names.map((name) => [name, wanted(name)]));
+  const stageField = (name, text) => {
+    const value = fieldValue(name, text);
+    const entry = app.rascunho.tarefas[id] ||= { revision: detail.base || app.estado.tarefas.find((t) => t.id === id).revision, campos: {}, unset: [] };
+    if (name === "registro") {
+      if (value) entry.registro = value; else delete entry.registro;
+      return;
+    }
+    if (entry.unset) entry.unset = entry.unset.filter((key) => key !== name);
+    // Título vazio não vale: fica o gravado.
+    if (name === "titulo" && !value || fieldText(name, value).trim() === saved(name).trim()) { delete entry.campos[name]; return; }
+    if (name === "coluna" && value !== entry.campos.coluna) delete entry.campos.ordem;
+    entry.campos[name] = value;
+  };
+  return {
+    id, detail,
+    stage() {
+      // Data pela metade chega vazia: fica o prazo que o card tinha, para não apagar o gravado.
+      const touched = names.filter((name) => !halfDate(name) && read(name) !== shown[name]);
+      if (!touched.length) return;
+      for (const name of touched) {
+        if (wanted(name) !== known[name]) stuck = true;
+        shown[name] = read(name);
+        stageField(name, shown[name]);
+        known[name] = wanted(name);  // o texto fica como a pessoa digitou, com o espaço do fim
+      }
+      if (stuck) app.rascunho.tarefas[id].revision = detail.base;  // salvar avisa do conflito
+      dropEmptyEntry(id);
+      persistDraft();
+    },
+    // O card foi relido. A base do rascunho só avança se nada fora do formulário mudou.
+    reread(fresh) {
+      next = outside(fresh) === opened ? fresh.revision : null;
+      detail.data.relatorio_conclusao = fresh.data.relatorio_conclusao;
+      this.sync();
+    },
+    // O campo com o cursor não muda debaixo da pessoa: espera ela sair dele.
+    sync() {
+      if (app.salvando) return;
+      let waiting = false;
+      for (const name of names) {
+        const text = wanted(name);
+        if (text === known[name]) continue;
+        if (halfDate(name) || focused(name)) { waiting = true; continue; }
+        known[name] = text;
+        write(name, text);
+        shown[name] = read(name);
+      }
+      if (next && !waiting && !stuck) { detail.base = next; next = null; }
+    },
+  };
+}
+
+// Em edição o Quadro não se relê sozinho. O card aberto, sim: o campo não tocado mostra o que está gravado agora.
+function readOpenForm() {
+  if (app.formularioEspera) return;
+  app.formularioEspera = setTimeout(async () => {
+    app.formularioEspera = null;
+    const open = app.formulario, request = app.formularioLeitura = (app.formularioLeitura || 0) + 1;
+    const current = () => app.formulario === open && request === app.formularioLeitura && app.editando && !app.salvando && cardOpen(open?.id);
+    if (!current()) return;
+    app.formularioLidoEm = Date.now();
+    try {
+      const [state, fresh] = await Promise.all([api("/api/estado"), api("/api/tarefa/" + encodeURIComponent(open.id))]);
+      const task = state.tarefas.find((t) => t.id === open.id);
+      if (!task || !current()) return;
+      if (task.revision !== fresh.revision) return readOpenForm();  // gravaram entre as duas leituras
+      app.estado = { ...app.estado, tarefas: app.estado.tarefas.map((t) => t.id === open.id ? task : t) };
+      app.cache = {};
+      app.rascunhoDigitado = true;  // o Quadro acompanha ao fechar o card
+      open.reread(fresh);
+    } catch (error) { /* sem leitura, os campos ficam como estão, e salvar confere a revisão */ }
+  }, Math.max(300, (app.formularioLidoEm || 0) + REFRESH_GAP - Date.now()));
+}
+
+function editForm(task, detail) {
   const id = task.id;
   const original = app.estado.tarefas.find((t) => t.id === id);
   const parents = app.estado.tarefas.filter((t) => t.id !== id && ["epico", "historia"].includes(t.nivel));
-  const marked = "pessoal_marcado" in task ? (task.pessoal_marcado ? "sim" : "nao") : "auto";
+  const entry = app.rascunho.tarefas[id];
+  const marked = fieldText("pessoal", entry && "pessoal" in entry.campos ? entry.campos.pessoal : task.pessoal_marcado);
   const field = (name, labelText, input) => h("label", { class: "campo" }, h("span", {}, labelText), input);
-  const stage = (target) => {
-    const values = Object.fromEntries(new FormData(target).entries());
-    const campos = {};
-    const compare = (key, value, before) => { if ((value ?? "") !== (before ?? "")) campos[key] = value === "" ? null : value; };
-    compare("titulo", values.titulo.trim(), original.titulo);
-    compare("descricao", values.descricao.trim(), original.descricao);
-    compare("relatorio_conclusao", values.relatorio_conclusao.trim(), originalReport);
-    compare("coluna", values.coluna, original.coluna);
-    // Data pela metade chega vazia: vale o prazo que o card tinha ao abrir, para não apagar o gravado.
-    compare("prazo", target.elements.prazo.validity.badInput ? task.prazo : values.prazo, original.prazo);
-    if ((Number(values.prioridade) || null) !== (original.prioridade || null)) campos.prioridade = Number(values.prioridade) || null;
-    compare("size", values.size, original.size ? String(original.size) : "");
-    compare("proximo_passo", values.proximo_passo.trim(), original.proximo_passo);
-    compare("ficha", values.ficha.trim(), original.ficha);
-    compare("aguardando", values.aguardando.trim(), original.aguardando);
-    compare("projeto", values.projeto.trim(), original.projeto);
-    compare("demanda", values.demanda.trim(), original.demanda);
-    compare("nivel", values.nivel, original.nivel);
-    compare("pai", values.pai, original.pai);
-    compare("tipo_trabalho", values.tipo_trabalho, original.tipo_trabalho);
-    if ("assunto" in values) {
-      compare("assunto", values.assunto, original.assunto);
-      const others = new FormData(target).getAll("assuntos_secundarios");
-      const known = (original.assuntos_secundarios || []).filter((ref) => app.estado.assuntos.some((item) => item.id === ref));
-      if (JSON.stringify([...others].sort()) !== JSON.stringify(known.sort())) campos.assuntos_secundarios = others.length ? others : null;
-    }
-    const refs = new FormData(target).getAll("dependencias");
-    if (JSON.stringify([...refs].sort()) !== JSON.stringify([...(original.dependencias || [])].sort())) {
-      campos.dependencias = refs.length ? refs : null;
-    }
-    const draftLinks = app.rascunho.tarefas[id]?.campos.links;
-    if (draftLinks !== undefined) campos.links = draftLinks;
-    const issues = values.issue.split(",").map((i) => i.trim()).filter(Boolean);
-    if (issues.join(",") !== (original.issue || []).join(",")) campos.issue = issues.length ? issues : null;
-    const before = "pessoal_marcado" in original ? (original.pessoal_marcado ? "sim" : "nao") : "auto";
-    if (values.pessoal !== before) campos.pessoal = values.pessoal === "auto" ? null : values.pessoal === "sim";
-    if (!campos.titulo && campos.titulo === null) delete campos.titulo;
-    const entry = app.rascunho.tarefas[id];
-    const registro = values.registro.trim();
-    const anotacoes = entry?.anotacoes || [];
-    const arquivar = entry?.arquivar;
-    if (!Object.keys(campos).length && !registro && !anotacoes.length && !arquivar) {
-      if (entry) { delete app.rascunho.tarefas[id]; persistDraft(); }
-    } else {
-      const keep = entry && entry.campos.ordem !== undefined && !("coluna" in campos && campos.coluna !== entry.campos.coluna) ? { ordem: entry.campos.ordem } : {};
-      app.rascunho.tarefas[id] = { revision: entry?.revision || base || original.revision, campos: { ...keep, ...campos }, unset: [], anotacoes, ...(registro ? { registro } : {}), ...(arquivar ? { arquivar } : {}) };
-      persistDraft();
-    }
-  };
   const form = h("form", { class: "formulario", oninput: (e) => {
     // O que a pessoa digita já fica no rascunho: Esc, clique fora ou outra tela não apagam o texto.
     if (app.salvando) return;
-    stage(e.currentTarget);
+    app.formulario.stage();
     app.rascunhoDigitado = true;
     renderToolbar();
-  }, onsubmit: (e) => {
+  }, onfocusout: () => app.formulario.sync(), onsubmit: (e) => {
     e.preventDefault();
     if (app.salvando) return;
-    stage(e.target);
-    closePanel();
+    app.formulario.stage();
+    leavePanel();
     render();
     announce("Rascunho atualizado. Use Salvar para gravar as alterações.");
   } },
@@ -7913,6 +8028,7 @@ function editForm(task, originalReport, base) {
       }))),
     field("registro", "Acrescentar ao registro", h("textarea", { name: "registro", rows: 2 }, (app.rascunho.tarefas[id] || {}).registro || "")),
     h("div", { class: "filtros" }, h("button", { class: "botao primario", type: "submit" }, "Aplicar ao rascunho")));
+  app.formulario = formFields(form, detail, id);
   return form;
 }
 
@@ -7939,9 +8055,16 @@ function moveWindow(day, entry, target) {
   render();
 }
 
+// Relê o card aberto quando a tela entra na edição ou sai dela. Também lê o que mudou desde que ele foi aberto.
+function reloadCard() {
+  if (app.folha?.startsWith("card:") && sheetOpen()) return openTask(app.folha.slice("card:".length), null, { recarga: true });
+}
+
 function startEditing() {
+  if (!leaveCard()) return;
   app.editando = true;
   render();
+  reloadCard();
 }
 
 function draftExitLabel(count) {
@@ -7969,30 +8092,58 @@ function renderToolbar() {
     panelExit.disabled = !!app.salvando;
     panelExit.lastElementChild.textContent = draftExitLabel(count);
   }
+  lockCard();
   const items = app.editando ? [
     app.pendente ? h("span", { class: "selo cor-orange", title: "Salve ou descarte para ver as mudanças" }, "repositório mudou") : null,
     h("span", { class: "selo cor-orange" }, count ? `${count} ${count === 1 ? "alteração" : "alterações"} no rascunho` : "Modo Editar"),
     draftExitButton({ id: "descartar" }, count),
     h("button", { id: "salvar", class: "botao primario", type: "button", disabled: !count || !!app.salvando, onclick: saveDraft }, icon("salvar"), app.salvando ? "Salvando…" : "Salvar"),
-  ] : ["anotacoes", "agentes", "documentos", "mapa"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  ] : ["anotacoes", "agentes", "documentos", "mapa", "testes"].includes(currentView()) ? [] : [h("button", { class: "botao", type: "button", onclick: startEditing }, icon("editar"), "Editar")];
+  if (!app.editando && currentView() === "perguntas") {
+    if (!app.avisoDecisoes) app.avisoDecisoes = decisionAlertButton("botao-icone");
+    if (!bar.contains(app.avisoDecisoes)) loadDecisionAlert();
+    items.unshift(app.avisoDecisoes);
+  }
   bar.replaceChildren(...items.filter(Boolean));
+}
+
+// Durante a gravação o card não recebe texto: ele não iria junto e se perderia.
+function lockCard() {
+  const body = document.querySelector("#painel .painel-colunas");
+  if (!body) return;
+  if (app.salvando && body.contains(document.activeElement)) document.activeElement.blur();  // o navegador só tiraria o foco depois
+  body.inert = !!app.salvando;
+}
+
+// A falha ao salvar aparece no próprio card, que continua aberto com o texto.
+function saveFailed(...children) {
+  const body = app.folha?.startsWith("card:") && sheetOpen() && document.querySelector("#painel .painel-colunas");
+  if (!body) return showPanel(...children);
+  const notice = h("div", { class: "card-falha", role: "alert" }, children);
+  document.querySelector("#painel .card-falha")?.remove();
+  body.before(notice);
+  notice.scrollIntoView({ block: "nearest" });
+  app.formulario?.sync();
+  if (app.pendente) readOpenForm();  // o que chegou durante a gravação
 }
 
 async function discardDraft() {
   if (app.salvando) return false;
-  if (draftCount() && !window.confirm("Descartar as alterações não salvas?")) return false;
+  if ((draftCount() || unapplied()) && !window.confirm("Descartar as alterações não salvas?")) return false;
   app.rascunho = emptyDraft();
   app.anexosRascunho = {};
   persistDraft();
   app.editando = false;
   app.pendente = false;
   await refresh();
+  await reloadCard();
   return true;
 }
 
 async function saveDraft() {
-  if (app.salvando || !draftCount()) return;
+  if (app.salvando || !draftCount() || !leaveCard()) return;
   app.salvando = true;
+  document.querySelector("#painel .card-falha")?.remove();
   renderToolbar();
   announce("Salvando alterações…");
   const d = app.rascunho;
@@ -8008,7 +8159,7 @@ async function saveDraft() {
     if (new TextEncoder().encode(payload).length > 2000000) {
       app.salvando = false;
       renderToolbar();
-      return showPanel(h("p", { class: "aviso erro" }, "O rascunho passa de 2 MB. Remova anexos do rascunho e salve em etapas."));
+      return saveFailed(h("p", { class: "aviso erro" }, "O rascunho passa de 2 MB. Remova anexos do rascunho e salve em etapas."));
     }
     response = await sendWrite("/api/salvar", { method: "POST", headers: { "Content-Type": "application/json", "X-YABook-Token": TOKEN }, body: payload });
     result = await response.json();
@@ -8016,17 +8167,19 @@ async function saveDraft() {
     app.salvando = false;
     renderToolbar();
     announce("Falha ao salvar. O rascunho continua guardado.");
-    return showPanel(h("p", { class: "aviso erro" }, "Servidor indisponível; o rascunho continua guardado. " + error.message));
+    return saveFailed(h("p", { class: "aviso erro" }, "Servidor indisponível; o rascunho continua guardado. " + error.message));
   }
-  app.salvando = false;
-  renderToolbar();
+  // Gravou, ou o card mudou em outro lugar: os campos seguem bloqueados até a tela ser relida.
+  const reread = async () => {
+    try { await refresh(); } finally { app.salvando = false; renderToolbar(); }
+  };
   if (response.ok) {
     app.rascunho = emptyDraft();
     app.anexosRascunho = {};
     persistDraft();
     app.editando = false;
     app.pendente = false;
-    await refresh();
+    await reread();
     announce("Alterações salvas.");
     return showPanel(
       h("h2", {}, "Salvo"),
@@ -8040,7 +8193,7 @@ async function saveDraft() {
     const materials = lost.some(([id, e]) => e?.anotacoes?.length || e?.campos?.links !== undefined || e?.arquivar || app.anexosRascunho[id]);
     if (materials) {
       app.pendente = false;
-      await refresh();
+      await reread();
       return showPanel(h("h2", {}, "Tarefa alterada em outro lugar"),
         h("p", { class: "aviso erro" }, result.error),
         h("p", {}, "O rascunho foi mantido. Confira as alterações no card antes de descartar e refazer sobre a versão atual."));
@@ -8048,15 +8201,17 @@ async function saveDraft() {
     for (const [id] of lost) delete d.tarefas[id];
     persistDraft();
     app.pendente = false;
-    await refresh();
+    await reread();
     return showPanel(h("h2", {}, "Tarefas alteradas em outro lugar"),
       h("p", { class: "aviso erro" }, result.error),
       h("p", {}, "Nada foi gravado. A tela foi recarregada; refaça estas alterações sobre a versão atual:"),
       h("pre", { class: "registro" }, lost.map(([id, e]) => `${id}: ${JSON.stringify(e && e.campos)}${e && e.registro ? " + registro: " + e.registro : ""}`).join("\n")));
   }
+  app.salvando = false;
+  renderToolbar();
   if (response.status === 422) {
     announce("Nada foi gravado. Revise o termo confidencial indicado.");
-    return showPanel(h("h2", {}, "Termo confidencial"),
+    return saveFailed(h("h2", {}, "Termo confidencial"),
       h("p", { class: "aviso erro" }, result.error + ". Nada foi gravado."),
       h("ul", { class: "perguntas" }, (result.termos || []).map((hit) => h("li", {},
         h("strong", {}, `${hit.id} · ${hit.campo}: `), hit.termos.join(", "), h("div", { class: "passo" }, hit.texto),
@@ -8064,10 +8219,11 @@ async function saveDraft() {
           ? h("button", { class: "botao", type: "button", onclick: () => moveToComplement(hit) }, "Mover para o complemento confidencial")
           : h("div", { class: "passo" }, "Reescreva este texto sem o termo.")))));
   }
-  return showPanel(h("p", { class: "aviso erro" }, result.error || "Falha ao salvar"));
+  return saveFailed(h("p", { class: "aviso erro" }, result.error || "Falha ao salvar"));
 }
 
 function moveToComplement(hit) {
+  if (!leaveCard()) return;
   const entry = app.rascunho.tarefas[hit.id];
   if (entry) {
     if (hit.campo === "registro") delete entry.registro;

@@ -13,6 +13,7 @@ const agoraHours = require('./lib/agora-hours');
 const reviewLib = require('./lib/review');
 const syncLib = require('./lib/sync');
 const { SyncTree, LABELS: syncLabels, STATUS: syncStatuses } = require('./lib/sync-tree');
+const { createTasksPanel } = require('./lib/tasks-panel');
 const { createMemoryPanel } = require('./lib/memory-panel');
 const { createMemoryService, MemoryTree } = require('./lib/memory-view');
 const { createTasksService, CREATE_TYPES } = require('./lib/tasks-service');
@@ -70,13 +71,14 @@ function configFile() {
 }
 
 // Servidor local em terminal próprio: fica visível e fecha com o terminal. Reaproveita o que já responde.
-async function openServer(name, port, args, suffix = '', restartScripts = null) {
-  const url = `http://127.0.0.1:${port}/${suffix}`;
+async function startServer(name, port, args, restartScripts = null) {
+  let started = false;
   if (restartScripts || !(await yabook.serving(port))) {
     const scripts = restartScripts || scriptsDir();
     if (!scripts) return;
     let terminal = vscode.window.terminals.find((t) => t.name === name);
     if (terminal) terminal.dispose();
+    started = true;
     terminal = vscode.window.createTerminal(yabook.serverTerminal(name, settings().get('python') || 'python3', args(scripts)));
     const ready = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `YABook: iniciando ${name}…` },
@@ -88,7 +90,11 @@ async function openServer(name, port, args, suffix = '', restartScripts = null) 
       return;
     }
   }
-  await vscode.env.openExternal(vscode.Uri.parse(url));
+  return { port, started };
+}
+
+async function openServer(name, port, args, suffix = '') {
+  if (await startServer(name, port, args)) await vscode.env.openExternal(vscode.Uri.parse(`http://127.0.0.1:${port}/${suffix}`));
 }
 
 async function openMemoryMap() {
@@ -112,12 +118,23 @@ function boardArgs(port) {
 }
 
 let restartingBoard;
+let tasksPanel;
 
-async function openTasks(suffix = '') {
-  if (!(await ensureInitialSync('tasks'))) return;
+async function startTasks() {
+  if (!(await ensureInitialSync('tasks'))) return undefined;
   await restartingBoard;
   const port = tasksPort();
-  return openServer('YABook Tasks', port, boardArgs(port), typeof suffix === 'string' ? suffix : '');
+  return startServer('YABook Tasks', port, boardArgs(port));
+}
+
+async function openTasksInBrowser(suffix = '') {
+  const board = await startTasks();
+  if (board) await vscode.env.openExternal(vscode.Uri.parse(`http://127.0.0.1:${board.port}/${typeof suffix === 'string' ? suffix : ''}`));
+}
+
+// Com a aba do Tasks aberta, os atalhos de card vão para ela; sem ela, para o navegador.
+function openTasks(suffix = '') {
+  return tasksPanel?.isOpen() ? tasksPanel.open(typeof suffix === 'string' ? suffix : '') : openTasksInBrowser(suffix);
 }
 
 function restartTasks() {
@@ -128,8 +145,11 @@ function restartTasks() {
     const configured = settings().get('scriptsDir');
     const scripts = configured ? scriptsDir() : yabook.findSyncScripts() || scriptsDir();
     if (!scripts) return;
+    if (tasksPanel && !(await tasksPanel.mayReplace())) return;  // antes de parar: a página perde a permissão de salvar
     await boardServer.stopBoard(port);
-    await openServer('YABook Tasks', port, boardArgs(port), '', scripts);
+    if (!(await startServer('YABook Tasks', port, boardArgs(port), scripts))) return;
+    if (tasksPanel?.isOpen()) setImmediate(() => tasksPanel.load());  // depois de liberar `restartingBoard`, que ela espera
+    else await vscode.env.openExternal(vscode.Uri.parse(`http://127.0.0.1:${port}/`));
   })().catch((error) => {
     vscode.window.showErrorMessage(`YABook: não foi possível reiniciar o quadro. ${error.message}`);
   }).finally(() => { restartingBoard = undefined; });
@@ -432,7 +452,8 @@ class HelpTree {
     return [
       this.action('Ver alterações da última rodada', 'debug-step-over', 'yabook.diff.abrirRodada', 'O que o agente mudou desde a sua última mensagem'),
       this.action('Ver alterações da última sessão', 'diff-multiple', 'yabook.diff.abrir', 'Tudo o que o agente mudou na sessão'),
-      this.action('Abrir YABook Tasks no navegador', 'checklist', 'yabook.tasks.site', 'Inicia o site do Tasks, se preciso'),
+      this.action('Abrir o Tasks', 'checklist', 'yabook.tasks.aba', 'Abre o Tasks numa aba do VS Code'),
+      this.action('Abrir YABook Tasks no navegador', 'globe', 'yabook.tasks.site', 'Inicia o site do Tasks, se preciso'),
       this.action('Reiniciar o quadro do Tasks', 'refresh', 'yabook.tasks.reiniciar', 'Reinicia o servidor do quadro com o plugin instalado'),
       this.action('Abrir mapa de memória no navegador', 'type-hierarchy', 'yabook.memoria.mapa', 'Inicia o mapa de memória, se preciso'),
       this.action('Abrir ajuda completa', 'book', 'yabook.ajuda.abrir', 'help.md da versão instalada'),
@@ -683,6 +704,8 @@ function activate(context) {
   const memoryTree = new MemoryTree(vscode, memory);
   const taskService = createTasksService({ python: settings().get('python') || 'python3',
     scriptsDir: syncScripts, configFile: configFile() });
+  let uriHandler;
+  tasksPanel = createTasksPanel(vscode, context, startTasks, (uri) => uriHandler.handleUri(uri));
   const renderMemory = createMemoryPanel(vscode, context, (id) => openTasks('?tarefa=' + encodeURIComponent(id)));
   const showMemory = async (title, action, includeOrigins = false) => {
     try {
@@ -1021,7 +1044,9 @@ function activate(context) {
     vscode.commands.registerCommand('yabook.comandos.escolher', pickCommand),
     vscode.commands.registerCommand('yabook.ajuda.atualizar', () => commandsTree.refresh()),
     vscode.commands.registerCommand('yabook.memoria.mapa', openMemoryMap),
-    vscode.commands.registerCommand('yabook.tasks.site', openTasks),
+    vscode.commands.registerCommand('yabook.tasks.site', () => openTasksInBrowser()),
+    vscode.commands.registerCommand('yabook.tasks.aba', () => tasksPanel.open()),
+    vscode.commands.registerCommand('yabook.tasks.recarregar', () => tasksPanel.reload()),
     vscode.commands.registerCommand('yabook.tasks.reiniciar', restartTasks),
     vscode.commands.registerCommand('yabook.tasks.calibracao', () => openTasks('?calibracao=1#ficha')),
     comments,
@@ -1060,7 +1085,7 @@ function activate(context) {
     vscode.commands.registerCommand('yabook.diff.atualizar', refresh),
     vscode.commands.registerCommand('yabook.diff.abrirSessao', (node) => node && openSession(node.session, 'sessao')),
     vscode.commands.registerCommand('yabook.diff.abrirArquivo', openFile),
-    vscode.window.registerUriHandler({
+    vscode.window.registerUriHandler(uriHandler = {
       async handleUri(uri) {
         const params = new URLSearchParams(uri.query);
         if (uri.path === '/diff' && params.get('manifest')) {
@@ -1071,6 +1096,8 @@ function activate(context) {
           }
           refresh();
           await openSession(session, sessions.viewArg(params.get('visao') || 'sessao'));
+        } else if (uri.path === '/conversa') {
+          await agoraLib.openConversation(vscode, { agente: 'claude', conversa: params.get('id') });
         }
       },
     })

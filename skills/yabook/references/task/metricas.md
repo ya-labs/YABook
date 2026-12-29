@@ -84,15 +84,16 @@ cards com `aguardando` Você e as perguntas da fila. A recomendação é lida da
 `Recomendo …` junto da pergunta. Dá para deixar uma decisão para depois; a
 escolha vale nesta máquina. Trabalhos locais, em seção própria, são as branches prontas
 que nenhum remoto tem. Com o quadro ligado, cada decisão nova dá um aviso do sistema, uma vez só;
-`tasks.avisar_decisoes: false` desliga o aviso e mantém o número no menu. O agente também pode
+o sino no topo da tela e do painel Decisões liga e desliga esse aviso neste PC, sem reiniciar o quadro
+(`tasks.avisar_decisoes` na configuração), e o número no menu continua. O agente também pode
 [gravar a decisão](decisoes.md) em campos curtos.
 
 A tela Análises tem as abas Métricas e Revisões. Revisões mostra a última
 `plan retro`, como foi feita, o histórico, as entregas avaliadas e as propostas,
 lidas de `revisoes/` no Tasks. Toda tarefa citada no painel abre o card.
-A tela Testes mostra os duelos entre jeitos de trabalhar, ao vivo e só para leitura: pares
-prontos, a frente do chat que começou cada um, entregas aprovadas, gasto e resultado. Lê `~/.local/share/yabook/duelo`, ou a
-pasta em `tasks.duelos`. `titulo` e `pergunta` no `duelo.json` trocam o texto padrão.
+A tela Testes mostra os duelos entre jeitos de trabalhar, ao vivo e só para leitura: o que roda,
+o último resultado, os anteriores, quem testa e o que vem depois. Lê `~/.local/share/yabook/duelo`, ou a
+pasta em `tasks.duelos`. No `duelo.json`, `titulo` e `pergunta` trocam o texto padrão, e `efeito` diz o que mudou no YABook.
 
 A aderência ao fluxo conta os PRs integrados no período nos repositórios das
 issues dos cards: fluxo completo quando o PR fecha issue com Size e card, sai de

@@ -1,0 +1,99 @@
+/* Painel Mapa do Tasks (@1059). As cores, os botões e o Trocar são os do Decisões (`.dc`); a folha e a moldura, do paineis.css.
+   `largo`, `lado` e `baixo` seguem o tamanho do painel, nunca o da janela. */
+.mp { padding: 0; }
+.mp-corpo { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.mp .botao, .mp-grande .botao { gap: 7px; }
+.mp .botao.primario { width: auto; min-height: 34px; border-radius: 9px; font-size: 13px; }
+.mp-ponto { width: 9px; height: 9px; border-radius: 50%; background: var(--tema-acento); box-shadow: 0 0 0 2.5px var(--em, var(--chao)); }
+
+/* O plano: quem mostrou, a obra e as ações */
+.mp-foco { --em: var(--tema-plano); position: relative; display: flex; flex: none; flex-direction: column; min-width: 0; margin: 0 10px; overflow: clip; border-radius: 14px; background: var(--tema-plano); }
+.mp-foco::after { content: ""; position: absolute; z-index: 2; inset: 0; border: 1px solid var(--tema-plano-fio); border-radius: inherit; pointer-events: none; }
+.mp-quem { display: grid; flex: none; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 12px; align-items: center; min-height: 58px; padding: 11px 12px 10px 14px; }
+.mp-quem .dc-ag { grid-row: 1 / span 2; }
+.mp-quem .dc-trocar { grid-row: 1 / span 2; grid-column: 3; } .dc-trocar .mp-ponto { position: absolute; top: -3px; right: -3px; }
+.mp-quem h3 { display: -webkit-box; grid-column: 2; overflow: hidden; font-size: 16px; font-weight: 600 !important; letter-spacing: -.012em; line-height: 21px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-wrap: pretty; }
+.mp-quem > p { grid-row: 2; grid-column: 2; margin-top: 2px; } .mp-quem > p, .mp-topo p { overflow: hidden; color: var(--t2); font-size: 12.5px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
+.mp-quando b { font-weight: 500 !important; } .mp-quem > p.duas { white-space: normal; overflow-wrap: anywhere; }
+.mp-faixa { flex: none; margin: 0 14px 10px !important; padding: 7px 11px; border-radius: 8px; background: var(--bloco); color: var(--t2); font-size: 12.5px; line-height: 18px; }
+/* As teclas aparecem no lugar da hora, só para quem chega ao desenho pelo teclado. */
+.mp-dica { visibility: hidden; } .mp-quem > .mp-dica, .mp-topo .mp-dica { color: var(--texto); }
+:is(.mp-foco, .mp-grande):has(.mp-palco:focus-visible) .mp-dica { visibility: visible; } :is(.mp-foco, .mp-grande):has(.mp-palco:focus-visible) .mp-quando { visibility: hidden; }
+
+.mp-figura { display: flex; flex: none; flex-direction: column; min-height: 0; }
+.mp-cena { position: relative; flex: none; overflow: hidden; background: var(--tema-nav); }
+.mp-palco { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; cursor: zoom-in; }
+.mp-palco.corta { cursor: grab; } .mp-palco.corta:active { cursor: grabbing; }
+.mp-palco:focus-visible { outline: none; } .mp-palco:focus-visible::after { content: ""; position: absolute; inset: 4px; border: 2px solid var(--tema-acento); border-radius: 7px; pointer-events: none; }
+.mp-obra { position: absolute; top: 0; left: 0; overflow: hidden; } .mp-obra > * { display: block; border: 0; pointer-events: none; } .mp-obra > img { width: 100%; height: 100%; }
+.mp-obra > iframe { background: Canvas; color-scheme: light; transform-origin: 0 0; }
+.mp-espera { position: absolute; z-index: 1; display: grid; inset: 0; place-content: center; justify-items: center; gap: 14px; background: var(--tema-nav); color: var(--t2); font-size: 13px; }
+.mp-osso { display: block; border-radius: 6px; background: color-mix(in oklab, var(--tema-texto) 15%, transparent); animation: dc-respira 1.3s ease-in-out infinite alternate; } .mp-espera .mp-osso { width: 180px; aspect-ratio: 1.3; }
+.mp-linha b > .mp-osso { margin-bottom: 5px; } .mp-linha small > .mp-osso { margin-top: 5px; }
+
+/* Tem mais para lá: uma aba fina na borda, sempre à vista. O alvo do clique é maior que ela. */
+.dc .mp-aba { position: absolute; z-index: 1; display: grid; width: 32px; height: 60px; color: var(--texto); } .dc .mp-aba[hidden] { display: none; }
+.mp-aba > span { display: grid; place-items: center; width: 18px; height: 44px; background: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-texto) 25%, var(--tema-pagina))); box-shadow: 0 0 0 1px var(--fio-f), var(--sombra-elevada); transition: width .12s, height .12s, background-color .12s; } .mp-aba svg { width: 14px; height: 14px; stroke-width: 2; }
+.mp-aba:is(.e, .d) { top: calc(50% - 30px); align-items: center; } .mp-aba.d { right: 0; justify-items: end; } .mp-aba.d > span { border-radius: 9px 0 0 9px; } .mp-aba.e { left: 0; } .mp-aba.e > span { border-radius: 0 9px 9px 0; }
+.dc .mp-aba:is(.c, .b) { left: calc(50% - 30px); justify-items: center; width: 60px; height: 32px; } .mp-aba:is(.c, .b) > span { width: 44px; height: 18px; } .mp-aba:is(.c, .b) svg { rotate: 90deg; } .mp-aba.b { bottom: 0; align-items: end; } .mp-aba.b > span { border-radius: 9px 9px 0 0; } .mp-aba.c { top: 0; } .mp-aba.c > span { border-radius: 0 0 9px 9px; }
+.mp-aba:is(:hover, :focus-visible) > span { background: var(--tema-plano-acao); color: var(--tema-plano-acao-texto); } .mp-aba:is(.e, .d):is(:hover, :focus-visible) > span { width: 26px; } .mp-aba:is(.c, .b):is(:hover, :focus-visible) > span { height: 26px; }
+.mp-aba:focus-visible { outline: none; } .mp-aba:focus-visible > span { outline: 2px solid var(--tema-acento); outline-offset: 2px; }
+
+.mp-acoes { display: flex; flex: none; align-items: center; gap: 2px; height: 46px; padding: 0 6px 0 12px; } .mp-acoes .botao { padding-inline: 9px; font-size: 12.5px; }
+.mp-mapa { position: relative; display: block; flex: none; margin-right: 6px; overflow: hidden; border-radius: 4px; background: var(--tema-nav); box-shadow: 0 0 0 1px var(--fio-f); touch-action: none; cursor: pointer; } .mp-mapa img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.mp-mapa i { position: absolute; border: 1.5px solid oklch(1 0 0); border-radius: 2px; box-shadow: 0 0 0 99px oklch(.12 .01 275 / .56); }
+
+/* PR, prévia e o que não abriu: o número faz o papel da figura */
+.mp-ligacao { padding: 6px 16px 18px; } .mp-onde { display: flex; align-items: center; gap: 8px; color: var(--t2); font-size: 12.5px; }
+.mp .mp-numero { margin-top: 12px; font-size: 56px; font-weight: 600 !important; letter-spacing: -.04em; line-height: 1; overflow-wrap: anywhere; } .fora .mp-numero { color: color-mix(in oklab, var(--tema-texto) 66%, var(--tema-plano)); }
+.mp .mp-ruim { display: flex; align-items: center; gap: 5px; margin-top: 14px; color: var(--pede); font-size: 13px; }
+.mp-botoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; } .mp .mp-endereco { margin-top: 12px; color: var(--t2); font-size: 12.5px; overflow-wrap: anywhere; }
+.mp-falha { display: grid; justify-items: start; gap: 8px; padding: 8px 16px 18px; } .mp-falha > .dc-i { color: var(--pede); } .mp-falha > .dc-i svg { width: 26px; height: 26px; }
+.mp-falha h4 { margin: 0; font-size: 16px; font-weight: 600 !important; line-height: 21px; } .mp-falha p { color: var(--t2); font-size: 13px; overflow-wrap: anywhere; } .mp-falha .mp-botoes { margin-top: 6px; }
+.mp-vazio { display: grid; flex: 1; place-content: center; justify-items: center; gap: 8px; margin: 0 10px 10px; padding: 32px; border: 1px solid var(--tema-plano-fio); border-radius: 14px; background: var(--tema-plano); text-align: center; }
+.mp-vazio .dc-i { color: var(--t2); } .mp-vazio .dc-i svg { width: 34px; height: 34px; } .mp-vazio h3 { font-size: 18px; font-weight: 600 !important; letter-spacing: -.012em; } .mp-vazio p { max-width: 30ch; color: var(--t2); text-wrap: balance; }
+/* Por cima, e não no começo: a leitura que falha não empurra o desenho nem a lista. */
+.mp .dc-velha { position: absolute; z-index: 6; right: 10px; bottom: 10px; left: 10px; margin: 0; background: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-texto) 10%, var(--tema-pagina))); box-shadow: 0 0 0 1px var(--fio-f), var(--sombra-elevada); }
+.mp.avisada .mp-outros { padding-bottom: 58px; } .mp.lado .dc-velha { left: auto; width: 320px; } .mp:has(.dc-velha:not([hidden])) .sem-figura ~ .mp-chegou { bottom: 56px; }
+.dc .mp-vaga, .mp-faixa.vaga { visibility: hidden; }
+
+/* As outras: um cartão por agente */
+.mp-outros { flex: 1; min-height: 0; padding: 0 10px 12px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
+.mp-grupo { display: flex; align-items: baseline; gap: 7px; padding: 11px 4px 7px; } .mp-grupo h3 { font-size: 13px; font-weight: 600 !important; line-height: 20px; } .mp-grupo span { color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.mp-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 6px; }
+.dc .mp-linha { display: grid; grid-template: "ag titulo mini" "ag quando mini" / auto minmax(0, 1fr) auto; gap: 0 11px; align-items: center; min-height: 50px; padding: 5px 7px 5px 11px; border-radius: 12px; background: var(--peca); box-shadow: var(--peca-fio); }
+.dc button.mp-linha:hover { background: var(--peca-h); } .mp-linha:focus-visible { outline-offset: -2px; } .mp-linha .dc-ag { grid-area: ag; }
+.dc button.mp-linha { transition: background .3s; } .dc button.mp-linha.chegada { background: color-mix(in oklab, var(--tema-acento) 30%, var(--peca)); }
+.mp-linha b { grid-area: titulo; align-self: end; overflow: hidden; font-size: 13.5px; font-weight: 500 !important; letter-spacing: -.01em; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; } .mp-linha.visto b { color: var(--t2); font-weight: 400 !important; }
+.mp-linha small { grid-area: quando; align-self: start; overflow: hidden; color: var(--t3); font-size: 12px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; } .mp-linha:hover small { color: var(--t2); } .mp-linha em { color: var(--pede); font-style: normal; }
+.mp-mini { --em: var(--peca); position: relative; display: grid; grid-area: mini; place-items: center; width: 58px; height: 40px; border-radius: 7px; background: var(--tema-pagina); box-shadow: 0 0 0 1px var(--fio-f); font-size: 12.5px; font-weight: 500 !important; font-variant-numeric: tabular-nums; }
+.mp-mini img { display: block; width: 100%; height: 100%; min-height: 0; border-radius: inherit; object-fit: cover; object-position: 0 0; } .mp-mini .dc-i svg { width: 20px; height: 20px; } .visto .mp-mini { color: var(--t2); } .mp-mini .mp-ponto { position: absolute; top: -3px; right: -3px; }
+
+/* Por cima */
+.sem-figura ~ .mp-chegou { bottom: 10px; }
+.mp-marca { position: relative; display: grid; place-items: center; height: 36px; } .mp-marca .mp-ponto { --em: var(--tema-superficie); position: absolute; top: 0; right: -4px; }
+.mp-chegou { position: absolute; z-index: 7; display: flex; right: 10px; left: 10px; height: fit-content; align-items: center; gap: 10px; padding: 9px 8px 9px 11px; border-radius: 12px; background: light-dark(var(--tema-card), color-mix(in oklab, var(--tema-texto) 10%, var(--tema-pagina))); box-shadow: 0 0 0 1px var(--tema-acento), var(--sombra-elevada); }
+.mp-chegou > div { flex: 1; min-width: 0; } .mp-chegou :is(b, small) { display: block; overflow: hidden; font-size: 13px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; } .mp-chegou b { font-weight: 600 !important; } .mp-chegou small { color: var(--t2); }
+
+/* Menos de 520 px de altura: o corpo inteiro rola. */
+.mp.baixo .mp-corpo { overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; } .mp.baixo:not(.lado) .mp-outros { flex: none; overflow: visible; }
+@container painel (max-width: 379px) { .mp-ampliar .rot { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .mp-acoes { padding-left: 10px; } .mp-acoes .botao { gap: 5px; padding-inline: 5px; } .mp-acoes .mp-ampliar { min-width: 32px; } .mp-mapa { margin-right: 3px; } .mp-quem { column-gap: 9px; padding-inline: 12px 10px; } .mp-quem .pn-forma { --l: 38px !important; } .dc .mp-quem .dc-trocar { gap: 6px; padding-inline: 9px; } }
+
+/* 700 ou mais: PR e prévia deitam. */
+.largo .mp-quem { padding-inline: 18px 14px; } .largo .mp-quem h3 { font-size: 17px; }
+.mp.largo .pn-troca { right: 10px; left: auto !important; width: min(100% - 20px, var(--quantos) * 104px + 18px) !important; } .largo .mp-chegou { left: auto; width: 440px; }
+.largo .mp-ligacao { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 56px; align-items: center; padding: 14px 32px 28px; } .mp.largo .mp-numero { font-size: 72px; } .largo .mp-ruim { margin-top: 0; }
+.largo .mp-falha { padding: 14px 18px 24px; }
+/* 960 ou mais: a lista vai para o lado da obra e já mostra todos. */
+.lado .mp-corpo:not(.sem-figura) { flex-direction: row; } .lado .mp-corpo:not(.sem-figura) .mp-foco { flex: 1; margin: 0 0 10px 10px; } .lado .mp-corpo:not(.sem-figura) :is(.mp-figura, .mp-cena) { flex: 1; } .lado .mp-corpo:not(.sem-figura) .dc-trocar { display: none; }
+.lado .mp-corpo:not(.sem-figura) .mp-outros { flex: none; width: 340px; } .lado .mp-corpo:not(.sem-figura) section:first-child .mp-grupo { padding-top: 2px; }
+.lado .mp-corpo:not(.sem-figura) .mp-linha b { display: -webkit-box; line-height: 18px; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-wrap: pretty; }
+
+/* Ampliar */
+.mp-grande { flex-direction: column; width: calc(100vw - 48px); max-width: none; height: calc(100vh - 48px); max-height: none; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--tema-plano-fio); border-radius: 16px; background: var(--tema-plano); color: var(--texto); box-shadow: var(--sombra-elevada); }
+.mp-grande::backdrop { background: light-dark(oklch(.22 .03 275 / .6), oklch(.12 .01 275 / .8)); } .mp-grande .mp-cena { flex: 1; }
+.mp-topo { display: flex; flex: none; align-items: center; gap: 12px; min-height: 60px; padding: 8px 12px 8px 14px; } .mp-topo > div:not(.mp-fim) { flex: 1; min-width: 0; } .mp-topo h2 { overflow: hidden; font-size: 15px; font-weight: 600 !important; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.dc .mp-topo .mp-dica { margin-top: -17px; } .mp-fim { display: flex; flex: none; gap: 8px; } .mp-esc { color: var(--t2); }
+
+@media (pointer: coarse) { .mp-acoes { height: 52px; } }
+@media (prefers-reduced-motion: reduce) { .mp-osso { animation: none; } .mp-aba > span { transition: none; } }

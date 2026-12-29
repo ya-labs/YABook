@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_hook as hook
 import yabook_tasks
-from tasks_runtime import agents, capture, events, rounds
+from tasks_runtime import agents, capture, events, fronts, rounds
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 from test_tasks_store import GIT_ENV
@@ -608,6 +608,30 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "$1")
         self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
 
+    def test_ticket_chat_shows_the_ticket_code_and_a_role_keeps_the_number(self):
+        ticket = self.tasks.add("demanda", "Comissão por produto", coluna="pronto", demanda="101")["id"]
+        capture.set_active(self.store, "nova", ticket)
+        agents.create(self.store, "claude", "casa", "chat-nova", ticket, WHEN)
+        self.assertEqual(capture.app_number(self.cfg, "nova", "claude", "chat-nova"), "")
+        path = capture._session_file(self.store, "nova")
+        old, expected = "$1 101 Comissão por produto", "101 Comissão por produto"
+        capture._write_session(path, dict(capture._read(path, {}), titulo_aplicado=old))  # nome posto antes da #1219
+        for entry in ("claude-vscode", "claude-desktop"):
+            capture._write_session(path, {key: value for key, value in capture._read(path, {}).items() if key != "titulo_pedido"})
+            title, notice = self.app_prompt("nova", "siga", old, entry=entry)
+            self.assertEqual(title, expected)
+        self.assertIn("esta conversa é de um chamado.", notice)
+        self.assertEqual(self.app_prompt("nova", "siga", "Meu nome", entry="claude-vscode")[0], None)
+        self.assertEqual(agents.sheet(self.store, "$1")["chamado"], "101")
+        self.assertEqual(agents.get(self.store, "$1")["numero"], 1)  # citar o número continua valendo
+        data = agents.get(self.store, 1)
+        agents.save(self.store, dict(data, equipe=dict(cargo="desenvolvedor")))
+        self.assertEqual(agents.tickets(self.store, agents.all_agents(self.store)), {})
+        agents.save(self.store, data)
+        fronts.define(self.store, "+Loja", agent="$1")
+        self.assertEqual(agents.tickets(self.store, agents.all_agents(self.store)), {})
+        self.assertEqual(self.app_prompt("nova", "siga", expected, entry="claude-vscode")[0], old)
+
     def test_vscode_and_terminal_titles_get_the_number_of_an_agent_that_already_exists(self):
         self.assertEqual(self.app_prompt("claude-s", "Desenvolva o @2", entry="claude-vscode"), (None, "antes"))
         self.assertEqual(agents.all_agents(self.store), [])
@@ -623,13 +647,13 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(self.app_prompt("sem-agente", "Desenvolva o @2", "Outro", entry="cli"), (None, "antes"))
         self.assertEqual(len(agents.all_agents(self.store)), 1)
 
-    def test_terminal_chat_with_a_ticket_keeps_the_name_of_the_person_with_the_number(self):
+    def test_terminal_chat_with_a_ticket_keeps_the_name_of_the_person_without_the_number(self):
         self.tasks.edit(self.fix, dict(demanda="4321"))
         capture.set_active(self.store, "claude-s", self.fix)
         capture.record_round(self.cfg, "claude-s", "claude", "chat-claude-s", "", ANSWER, WHEN)
         title, _ = self.app_prompt("claude-s", "siga", entry="cli")
-        self.assertTrue(title.startswith("$1 4321 "), title)
-        self.assertEqual(self.app_prompt("claude-s", "siga", "Meu nome", entry="cli")[0], "$1 Meu nome")
+        self.assertTrue(title.startswith("4321 "), title)
+        self.assertIsNone(self.app_prompt("claude-s", "siga", "Meu nome", entry="cli")[0])
 
     def test_reminder_to_an_agent_follows_it_across_providers_and_skips_other_agents(self):
         capture.set_active(self.store, "outro-s", self.fix)

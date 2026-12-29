@@ -6,7 +6,9 @@ Fica fora da suíte comum, que não entra nesta pasta. Precisa do Chrome, do Edg
 
 `YABOOK_TELAS_IMAGENS=<pasta>` guarda a imagem do fim de cada teste; sem ela, só a falha deixa imagem.
 """
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
@@ -15,11 +17,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exemplo import CHATS, Exemplo, dia
-from tasks_runtime import routines
+import yabook_tasks as cli
+from tasks_runtime import agents, fronts, routines, team, tree
 from navegador import Navegador, encontrar
+from test_paineis import AGENTES
 
 ABERTO = "!document.getElementById('painel').hidden && !document.querySelector('#painel.fechando')"
 FECHADO = "document.getElementById('painel').hidden"
@@ -98,7 +103,8 @@ class TelasTest(unittest.TestCase):
         self.web.ver("8 abertas · 1 épico")
         self.web.clicar(".grupo-espera-titulo", "Em espera")
         self.web.ver("Aguardando: Resposta da transportadora", "[data-coluna=backlog]")
-        self.web.clicar(".exibir-todas")
+        self.web.ver("Nada concluído hoje.", "[data-coluna=concluido]")  # os de exemplo não têm data de conclusão
+        self.web.clicar(".coluna-nada button", "Ver todas (7)")
         self.web.esperar("document.querySelectorAll('[data-coluna=concluido] .card').length === 7", "todas as concluídas")
         self.abrir_card("Trocar a vitrine")
         for texto in ("Mostrar os produtos novos", "Escolher as fotos", "exemplo/loja#11", "1h 30min", "Qual cor usar na vitrine?"):
@@ -107,6 +113,17 @@ class TelasTest(unittest.TestCase):
         self.web.ver("Histórias (2)", "#painel")
         self.web.tecla("Escape")
         self.web.esperar(FECHADO, "o card fechar")
+
+    def test_frente_com_cor_repetida_fica_igual_a_uma_comum_no_card(self):
+        desenho = """(() => { const no = document.querySelector('.card-frente'), itens = [no, ...no.querySelectorAll('*')], props = [...getComputedStyle(no)];
+          return itens.map((item) => { const estilo = getComputedStyle(item); return [...item.attributes].map((campo) => campo.name + '=' + campo.value).join() + props.map((nome) => estilo.getPropertyValue(nome)).join('|'); }); })()"""
+        self.dar_dono_e_issue()
+        vistos = [self.web.js(desenho)]
+        self.web.js("app.estado = { ...app.estado, frentes: app.estado.frentes.map((frente) => ({ ...frente, cor: 'azul-quadrado' })) }; document.querySelector('.card-frente').remove(); render()")
+        self.web.ver("Tasks", ".card-frente")
+        vistos.append(self.web.js(desenho))
+        self.assertIn("data-cor=azul", vistos[0][0])
+        self.assertEqual(*vistos)
 
     def test_teclado_abre_o_card_e_devolve_o_foco(self):
         foco = "document.activeElement.dataset.id"
@@ -394,6 +411,30 @@ class TelasTest(unittest.TestCase):
         self.assertTrue(self.web.js("""(() => { const c = document.querySelector('.card[data-id=%s]');
             const nome = c.querySelector('.frente-nome'), plano = c.querySelector('.plano-nome');
             return nome.scrollWidth <= nome.clientWidth && plano.scrollWidth > plano.clientWidth; })()""" % self.base.id["caixa"]))
+
+    def test_prioridade_herdada_nao_tem_tracejado_e_alinha_com_a_normal(self):
+        """Cada prioridade nos dois cards, normal e herdada, com o desenho de verdade da página."""
+        medidas = self.web.js("""(() => { const base = app.estado.tarefas.find((t) => t.id === %r), vistos = {};
+            for (const enxuto of [true, false]) for (const n of [1, 2, 3, 4, 5]) vistos[(enxuto ? "enxuto" : "completo") + n] = [false, true].map((herdada) => {
+              const no = card({ ...base, prioridade: herdada ? null : n, prioridade_regra: herdada ? { valor: n, motivo: "herdada do épico" } : null }, { enxuto });
+              document.querySelector(".coluna .itens").append(no);
+              const selo = no.querySelector(".card-prioridade"), e = getComputedStyle(selo);
+              const visto = { alto: selo.offsetHeight, largo: selo.getBoundingClientRect().width, borda: e.borderTopWidth === "0px" ? "none" : e.borderTopStyle, contorno: e.outlineStyle, fundo: e.backgroundColor, sombra: e.boxShadow, cor: e.color, espaco: e.paddingLeft, dica: selo.title };
+              no.remove(); return visto; });
+            return vistos; })()""" % self.base.id["caixa"])
+        self.assertEqual(len(medidas), 10)
+        for caso, (normal, herdada) in medidas.items():
+            with self.subTest(caso):
+                self.assertIn("pela regra: herdada do épico", herdada.pop("dica"))
+                normal.pop("dica")
+                self.assertEqual((normal["alto"], normal["largo"]), (herdada["alto"], herdada["largo"]))
+                self.assertNotIn("dashed", (herdada["borda"], herdada["contorno"]))
+                if caso[-1] in "12":
+                    self.assertTrue(herdada["contorno"] == "solid" or herdada["sombra"].endswith("0px 0px 0px 1px inset"), herdada)
+                    self.assertEqual(herdada["fundo"], "rgba(0, 0, 0, 0)")
+                    self.assertNotEqual(normal["fundo"], herdada["fundo"])
+                else:
+                    self.assertEqual(normal, herdada)
 
     def test_card_confidencial_bloqueado_nao_mostra_o_nome_do_plano(self):
         self.dar_dono_e_issue()
@@ -745,6 +786,15 @@ class TelasTest(unittest.TestCase):
 
     # Decisões
     def test_decisao_abre_o_card_e_sai_da_lista_quando_resolvida(self):
+        # As duas perguntas vêm do coordenador de uma frente; a vitrine sai do plano, que neste PC a esconderia.
+        base, chat = self.base.base, CHATS["pedido"]
+        coordenador = agents.reference(agents.create(base, "claude", "casa", chat, None))
+        fronts.define(base, "+Obra", agent=coordenador)
+        fronts.define(base, "Loja", plan=dict(frente="Loja", assunto="loja", documentos=[], cards=[dict(card=self.base.card("teste")["numero"], titulo="x")]))
+        pergunta = next(card["id"] for card in tree.index_of(base.view()).values() if card.get("tipo") == "pergunta")
+        self.base.tarefas().edit(pergunta, dict(perguntado_por=dict(provedor="claude", conversa=chat)))
+        self.web.abrir(self.base.url)  # a página já estava aberta: abre de novo com a frente e a pergunta criadas
+        self.web.ver("Trocar a vitrine")
         self.web.clicar(".nav-mais")
         self.ir("Decisões")
         self.web.ver("Qual cor usar na vitrine?", ".decisoes")
@@ -779,25 +829,6 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".decisoes-secao button", "Trazer de volta")
         self.web.esperar(espera % 2, "a decisão voltar de depois")
 
-    # Duelos
-    def test_duelo_mostra_os_pares_e_se_atualiza_sozinho(self):
-        raiz = self.base.casa / ".local/share/yabook/duelo"
-        duelo = raiz / "duelos/um"
-        (duelo / "resultados").mkdir(parents=True)
-        (raiz / "duelo.py").write_text("print('{}')", encoding="utf-8")
-        (duelo / "duelo.json").write_text(json.dumps(dict(titulo="Curto contra longo", criado="2026-12-01T10:00:00-03:00", jeitos=["A", "B"], rodadas=1,
-            tarefas=["p/1", "p/2"], contrato={}, grupos=[dict(tarefa="p/%d" % n, rodada=1, ordem=["A", "B"]) for n in (1, 2)])), encoding="utf-8")
-        self.web.js("location.hash = '#testes'")
-        self.web.clicar(".testes-resto > summary")
-        self.web.ver("0 de 2 pares", ".testes-resto")
-        for jeito in "AB":
-            (duelo / ("resultados/p_1-%s-r1.json" % jeito)).write_text(json.dumps(dict(equivalente_usd=0.5, julgado="x", passou=True)), encoding="utf-8")
-        self.web.ver("1 de 2 pares", ".testes-resto")
-        self.web.clicar(".teste summary", "Curto contra longo")
-        self.web.ver("faltam cerca de US$ 1,00", ".teste-mais")
-        self.web.tamanho(390, 800)
-        self.assertTrue(self.web.js("[...document.querySelectorAll('.teste')].every((node) => node.scrollWidth <= node.clientWidth)"))
-
     def test_situacao_dos_pcs_aparece_no_rodape_com_destaque_quando_ha_aviso(self):
         self.assertTrue(self.web.js("document.getElementById('pcs-texto').hidden"))
         agora = datetime.datetime.now().astimezone().isoformat()
@@ -809,56 +840,6 @@ class TelasTest(unittest.TestCase):
             self.web.ver(texto, "#pcs-texto")
             self.assertEqual(self.web.js("document.getElementById('pcs-texto').classList.contains('alerta')"), bool(avisos))
         self.assertTrue(self.web.js("document.getElementById('pcs-texto').getBoundingClientRect().height > 0"))
-
-    # Documentos
-    def test_documentos_abre_a_pagina_com_o_card_de_agora_e_nao_executa_html(self):
-        self.web.clicar(".nav-item", "Documentos")
-        self.web.ver("O Docs não está neste computador.", "#conteudo")
-        numero, docs = self.base.card("vitrine")["numero"], self.base.casa / "docs"
-        secoes = "\n\n".join("## Parte %d\n\nTexto de exemplo.%s" % (n, "\n\nLinha." * 30) for n in range(1, 4))
-        for nome, texto in {"loja/README.md": "# Loja", "loja/cores.md": "# Cores\n\nTons de verão.",
-                            "loja/plano-da-vitrine.md": "# Plano da vitrine\n\nVer @%d e as [cores](cores.md).\n\n<img src=x onerror=\"window.invadiu=1\">\n\n%s"
-                                                        "\n\n## Em aberto\n\n- Qual cor usar? @%d" % (numero, secoes, numero)}.items():
-            (docs / nome).parent.mkdir(parents=True, exist_ok=True)
-            (docs / nome).write_text(texto, encoding="utf-8")
-        self.base.cfg["plano"] = dict(docs=str(docs))
-        self.web.js("app.docs = null; render()")
-        self.web.ver("Falta decidir", "#conteudo")
-        self.assertNotIn("Mudou desde", self.web.texto("#conteudo"))
-        self.assertEqual(self.web.js("document.querySelector('.doc-area').dataset.cor"), self.web.js("app.docs.lista.frentes.loja.cor"))
-        self.web.clicar(".doc-pendente a", "Plano da vitrine")
-        self.web.esperar("document.querySelector('.doc-alvo')?.textContent === 'Em aberto'", "a seção pedida")
-        self.assertGreater(self.web.js("document.getElementById('conteudo').scrollTop"), 100)
-        self.assertEqual(self.web.js("[document.querySelectorAll('.doc-texto img').length, window.invadiu ?? 0]"), [0, 0])
-        self.web.ver("Em andamento", ".doc-card")
-        rolagem = self.web.js("document.getElementById('conteudo').scrollTop")
-        self.base.tarefas().edit(self.base.id["vitrine"], dict(coluna="testes"))
-        self.web.esperar("[...document.querySelectorAll('.doc-card')].every((node) => !node.innerText.includes('Em andamento'))", "a situação nova do card")
-        self.assertEqual(self.web.js("document.getElementById('conteudo').scrollTop"), rolagem)
-        self.web.clicar(".doc-card")
-        self.web.ver("Trocar a vitrine", "#painel")
-        self.web.tecla("Escape")
-        self.web.esperar(FECHADO, "o painel fechado")
-        self.web.escrever("#filtro", "verao")
-        self.web.ver("No texto (1)", "#conteudo")
-        self.web.js("document.getElementById('filtro').focus()")
-        self.web.tecla("ArrowDown")
-        self.web.esperar("document.activeElement.matches('.doc-abrir')", "o resultado escolhido pela seta")
-        self.web.tecla("ArrowUp")
-        self.web.tecla("Enter")
-        self.web.ver("Tons de verão.", ".doc-texto")
-        self.assertEqual(self.web.js("document.getElementById('filtro').value"), "")
-        plano = docs / "loja/plano-da-vitrine.md"
-        plano.write_text(plano.read_text(encoding="utf-8") + "\nMais uma linha.\n", encoding="utf-8")
-        os.utime(plano, (time.time() + 60,) * 2)
-        self.web.js("location.hash = 'documentos'")
-        self.web.ver("Mudou desde que você abriu", "#conteudo")
-        self.web.clicar(".doc-area", "Loja")
-        self.web.ver("Comece por aqui", "#conteudo")
-        self.web.escrever(".doc-filtro", "verao")
-        self.web.esperar("document.querySelectorAll('.doc-linha').length === 1", "a lista filtrada")
-        self.web.clicar(".doc-abrir", "Cores")
-        self.web.ver("Tons de verão.", ".doc-texto")
 
     def test_agentes_troca_a_pergunta_e_rele_sem_mover_a_tela_nem_reiniciar_a_luz(self):
         self.web.js("""(() => {
@@ -896,6 +877,66 @@ class TelasTest(unittest.TestCase):
         self.assertEqual(self.web.js("[icone.isConnected, document.activeElement.innerText.includes('Loja')]"), [True, True])
         self.web.clicar(".agt-quatro button", "Curso")
         self.web.ver("Fazendo agora", "#painel")
+
+    def test_agentes_mostra_o_cargo_assumido_na_tela_ja_aberta(self):
+        base, casa = self.base.base, self.base.casa
+        (casa / "config.json").write_text(json.dumps(dict(tasks=dict(root=str(base.root), machine="casa"))), encoding="utf-8")
+        dono, gente = agents.create(base, "claude", "casa", "c-dono", None), agents.create(base, "claude", "casa", CHATS["antiga"], self.base.id["pessoal"])
+        conversa = casa / ".claude/projects/exemplo" / (CHATS["antiga"] + ".jsonl")  # em turno: a equipe só aparece com alguém trabalhando
+        conversa.write_text(json.dumps(dict(type="user", timestamp=datetime.datetime.now().astimezone().isoformat(), message=dict(role="user", content="Comece")),
+                                       separators=(",", ":")) + "\n", encoding="utf-8")
+        fronts.define(base, "Loja", agent=agents.reference(dono))
+        fronts.create_plan(base, "Loja", "$%d: telas" % gente["numero"])
+        fronts.link(base, "Loja", 2, self.base.id["pessoal"])
+
+        def cargo(*nome):
+            with patch("tasks_runtime.sync_worker.schedule"), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["--config", str(casa / "config.json"), "agente", "cargo", "$%d" % gente["numero"], *nome]), 0)
+
+        def reler(texto):
+            # com uma leitura em andamento, pedir outra não faz nada; com o computador ocupado, cada uma demora
+            self.web.esperar("!app.equipe.andando", "a leitura em andamento terminar", 60)
+            self.web.js("app.equipe.em = 0; teamAgain()")
+            self.web.esperar("document.querySelector('.agt-membro .agt-cargo')?.innerText.toLowerCase().includes(%s)" % json.dumps(texto.lower()), "o cargo " + texto, 60)
+
+        self.web.js("location.hash = 'agentes'")
+        self.web.esperar("document.querySelector('.agt-equipe > summary')", "a equipe", 60)
+        self.web.clicar(".agt-equipe > summary")
+        self.web.ver("Desenvolvedor · telas", ".agt-membro .agt-cargo")
+        desenho = "document.querySelector('.agt-membro .agt-icone svg').innerHTML"
+        antes = self.web.js(desenho)
+        cargo("desenhista", "de", "telas")
+        reler(team.NAMES["desenhista"])
+        self.assertEqual(self.web.js("document.querySelector('.agt-membro .agt-cargo').innerText"), team.NAMES["desenhista"])  # sem repetir "telas"
+        self.assertNotEqual(self.web.js(desenho), antes)
+        self.assertTrue(self.web.js("document.querySelector('.agt-equipe').open"))
+        self.assertIn("1 na fila", self.web.texto(".agt-membro"))
+        self.assertEqual(self.web.js("(() => { const face = app.equipeTela.model.everyone.find((item) => item.item).item.desenvolvedores[0];"
+                                     " return frontTag({ papel: 'desenvolvedor', nome: '+Loja', numero: 1, cor: 'azul', cargo: face.cargo }).title; })()"), team.NAMES["desenhista"] + " do +Loja")
+        self.web.clicar(".agt-frente > button, .agt-vagas button", "Loja")
+        self.web.ver("Equipe", "#painel")
+        self.assertNotIn("Desenvolvedores", self.web.texto("#painel"))
+        self.web.tecla("Escape")
+        cargo("desenvolvedor")
+        reler("Desenvolvedor · telas")
+        self.assertEqual(self.web.js(desenho), antes)
+
+    def test_agentes_cabe_na_janela_e_abrir_o_chat_usa_o_botao_do_tema(self):
+        self.web.js("location.hash = 'agentes'")
+        self.web.esperar("document.querySelector('.agt-tela')", "a tela Agentes")
+        for contas in (1, 2, 3):
+            for nome in ("Casa", "Claude da empresa de exemplo com nome bem comprido"):
+                self.web.js(AGENTES + "; app.equipe.uso.contas = Array.from({ length: %d }, (_, n) => ({ ...app.equipe.uso.contas[1], conta: 'c' + n, nome: %s + ' ' + n,"
+                                      " leitura: { lido: new Date(Date.now() - 9e6).toISOString() } })); render()" % (contas, json.dumps(nome)))
+                self.web.esperar("document.querySelectorAll('.agt-uso').length === %d && document.querySelector('.agt-uso').innerText.includes(%s)" % (contas, json.dumps(nome)), "as contas")
+                for largura in (1024, 1280, 1366, 1440, 1536, 1600, 1700, 1920):
+                    self.web.tamanho(largura, 900)
+                    sobra = self.web.js("(() => { const tela = document.getElementById('conteudo'), direita = tela.getBoundingClientRect().left + tela.clientWidth;"
+                                        " return [tela.scrollWidth - tela.clientWidth, [...document.querySelectorAll('.agt-uso, .agt-orq')].filter((item) => item.getBoundingClientRect().right > direita).length]; })()")
+                    self.assertEqual(sobra, [0, 0], (contas, nome, largura))
+        cores = """((no) => { const prova = document.createElement('i'); prova.style.cssText = 'background: var(--tema-plano-acao); color: var(--tema-plano-acao-texto)'; no.after(prova);
+          const [a, b] = [no, prova].map((item) => [getComputedStyle(item).backgroundColor, getComputedStyle(item).color].join()); prova.remove(); return [no.innerText.startsWith('Abrir o chat'), a === b]; })(document.querySelector('%s'))"""
+        self.assertEqual(self.web.js(cores % ".agt-ficha .botao.primario"), [True, True])
 
     def test_agentes_abre_a_equipe_a_fila_e_o_card_e_continua_aberto_na_releitura(self):
         self.web.js("""(() => {
@@ -972,6 +1013,23 @@ class TelasTest(unittest.TestCase):
         self.web.js("document.querySelectorAll('.agt-equipe').forEach((item) => { item.open = false; }); 0")
         self.web.esperar("new Set([...document.querySelectorAll('.agt-frente')].map((item) => item.getBoundingClientRect().top)).size === 1", "todas fechadas, na mesma linha")
 
+    def test_agentes_mostra_o_codigo_do_chamado_no_lugar_do_numero(self):
+        self.web.js("""(() => {
+          const agora = new Date(Date.now() - 60000).toISOString();
+          const pessoa = (numero, chamado) => ({ numero, chamado, turno: true, proprio: true, referencia: "$" + numero + "@casa", desde: agora, ultimo: agora, abertos: [], ajudantes: [], card: null, titulo: "" });
+          const dados = { orquestradores: [], coordenadores: [], lido_em: agora, outros: [pessoa(41, "111222"), pessoa(42)] };
+          const respostas = { "/api/tela-agentes": dados, "/api/tela-agentes/conversas": { conversas: [] }, "/api/tela-agentes/entregas": { entregas: null }, "/api/tela-agentes/esperas": { esperas: [] } };
+          const pedir = chatRequest;
+          chatRequest = (rota, ...resto) => respostas[rota] ? Promise.resolve(structuredClone(respostas[rota])) : pedir(rota, ...resto);
+          app.equipe = null;
+          location.hash = "agentes";
+        })()""")
+        self.web.clicar(".agt-outros > summary", "Outros agentes (2)")
+        nomes = self.web.js("[...document.querySelectorAll('.agt-outros b')].map((item) => item.textContent).sort()")
+        self.assertEqual(nomes, ["$42", "111222"])
+        self.web.js("[...document.querySelectorAll('.agt-outros button')].find((item) => item.textContent.includes('111222')).click()")
+        self.web.esperar("document.querySelector('.agt-topo h2')?.textContent === '111222'", "o painel só com o código")
+
     def test_aviso_de_lembrete_espera_o_painel_fechar_e_nao_se_repete(self):
         self.web.js("""(() => { window.avisados = []; postReminder = async (corpo) => { avisados.push(...(corpo.ids || [])); return {}; };
           const pedir = api; window.lista = [];
@@ -1001,6 +1059,72 @@ class TelasTest(unittest.TestCase):
         self.web.tecla("Escape")
         self.web.esperar(FECHADO, "o painel fechado")
         self.assertEqual(self.web.js(aviso), 0)
+
+    def test_aviso_de_lembrete_nao_cobre_painel(self):
+        self.web.tamanho(1440)
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api, lista = [{ id: 'a', texto: 'Regar as plantas', destino: { tipo: 'maquina', valor: 'qualquer' } }];
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: lista }) : pedir(rota, ...resto); loadReminders(); })()""")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        lugar = """(() => { const no = document.querySelector('.aviso-lembrete'), r = no.getBoundingClientRect(), p = [...document.querySelectorAll('.pn:not([hidden])')].map((pn) => pn.getBoundingClientRect());
+          return [no.checkVisibility(), Math.round(innerWidth - r.right), p.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top)]; })()"""
+        canto = self.web.js(lugar)
+        self.assertEqual([canto[0], canto[2]], [True, False])
+        por = "(() => { const mesa = Paineis.mesa; mesa.fechar('agentes'); mesa.fechar('decisoes'); %s })()"
+        for modo in ("livre", "dir"):
+            with self.subTest(modo=modo):
+                self.web.js(por % "mesa.abrir('agentes')")
+                self.web.clicar("#pn-agentes .pn-onde button[data-modo=%s]" % modo)
+                self.web.js("""(() => { const pn = document.getElementById('pn-agentes'); if ('%s' !== 'livre') return;
+                  Object.assign(pn.style, { left: innerWidth - pn.offsetWidth - 8 + 'px', top: innerHeight - pn.offsetHeight - 8 + 'px' }); window.dispatchEvent(new Event('mesa:mudou')); })()""" % modo)
+                visivel, direita, cobre = self.web.js(lugar)
+                self.assertEqual([visivel, cobre], [True, False])
+                self.assertGreater(direita, canto[1] + 300)
+        self.web.tamanho(700)  # sem espaço ao lado do painel, espera
+        self.web.esperar("!document.querySelector('.aviso-lembrete')?.checkVisibility()", "o aviso esperar o painel sair")
+        self.web.js("Paineis.mesa.fechar('agentes')")
+        self.assertEqual(self.web.js(lugar)[::2], [True, False])
+        self.web.tamanho(1440)
+        self.web.esperar("%s[1] === %d" % (lugar, canto[1]), "o aviso voltar ao canto")
+
+    def sem_espaco_para_o_aviso(self, *lembretes):
+        """Janela de 700 px com o painel Agentes aberto e os lembretes pendentes no servidor."""
+        self.web.tamanho(700)
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api; window.lista = %s;
+          api = (rota, ...resto) => rota === "/api/lembretes" ? Promise.resolve({ lembretes: structuredClone(lista) }) : pedir(rota, ...resto); })()""" % json.dumps(
+            [dict(id=texto, texto=texto, destino=dict(tipo="maquina", valor="qualquer")) for texto in lembretes]))
+        self.web.js("Paineis.mesa.abrir('agentes'); loadReminders()")
+        self.web.esperar("document.getElementById('sino-contador').textContent === '%d'" % len(lembretes), "o sino contar")
+        self.assertFalse(self.web.js("!!document.querySelector('.aviso-lembrete')?.checkVisibility()"))
+
+    def test_aviso_sem_espaco_nao_se_perde_ao_recarregar(self):
+        self.sem_espaco_para_o_aviso("Regar as plantas")
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+        self.sem_espaco_para_o_aviso("Regar as plantas")
+        self.web.js("Paineis.mesa.fechar('agentes')")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+
+    def test_aviso_sem_espaco_conta_tambem_o_lembrete_que_chega_depois(self):
+        self.sem_espaco_para_o_aviso("Regar as plantas")
+        self.web.js("lista.push({ ...lista[0], id: 'b', texto: 'Lavar o carro' }); loadReminders()")
+        self.web.esperar("document.getElementById('sino-contador').textContent === '2'", "o sino contar os dois")
+        self.web.js("Paineis.mesa.fechar('agentes')")
+        self.web.ver("2 lembretes novos", ".aviso-lembrete")
+        self.web.clicar(".aviso-lembrete button[aria-label='Dispensar aviso']")
+        self.web.js("Paineis.mesa.abrir('agentes'); Paineis.mesa.fechar('agentes'); loadReminders()")
+        self.assertEqual(self.web.js("document.querySelectorAll('.aviso-lembrete').length"), 0)
+
+    def test_leitura_antiga_de_lembretes_nao_apaga_a_nova(self):
+        self.web.js("""(() => { postReminder = async () => ({}); const pedir = api, espera = []; window.soltar = (n, lista) => espera[n]({ lembretes: lista });
+          api = (rota, ...resto) => rota === "/api/lembretes" ? new Promise((ok) => espera.push(ok)) : pedir(rota, ...resto); loadReminders(); loadReminders(); })()""")
+        self.web.js("soltar(1, [{ id: 'a', texto: 'Regar as plantas', destino: { tipo: 'maquina', valor: 'qualquer' } }])")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
+        self.web.js("soltar(0, [])")
+        self.assertEqual(self.web.js("new Promise((fim) => setTimeout(() => fim(document.getElementById('sino-contador').textContent), 100))"), "1")
+        self.abrir_card("Trocar a vitrine")
+        self.web.tecla("Escape")
+        self.web.ver("Regar as plantas", ".aviso-lembrete")
 
     # Conteúdo guardado
     def esconder(self, escondida):

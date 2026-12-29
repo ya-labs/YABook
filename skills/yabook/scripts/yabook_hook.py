@@ -1580,7 +1580,7 @@ def claude_numbered(agent):
     return agent == "claude" and os.environ.get("CLAUDE_CODE_ENTRYPOINT") in ("claude-vscode", "cli")
 
 
-RENAME_CHAT = ("YABook Tasks: esta conversa é do agente %s. Antes de responder, %s, com a ferramenta set_session_title "
+RENAME_CHAT = ("YABook Tasks: esta conversa é %s. Antes de responder, %s, com a ferramenta set_session_title "
                "(ccd_session_mgmt) e session_id self. Se ela faltar ou for recusada, siga sem insistir.")
 
 
@@ -1602,7 +1602,9 @@ def apply_chat_title(event, session, result):
         output = result.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
         output["sessionTitle"] = title
         if app and current:  # o aplicativo ignora o `sessionTitle` em nome dado por outro agente ou pela pessoa (#919)
-            line = RENAME_CHAT % (re.search(r"[$%>]\d+", title).group(), "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
+            number = re.match(r"\W*?([$%>]\d+)", title)  # no chat de um chamado o nome não traz o número (#1219)
+            line = RENAME_CHAT % ("do agente " + number.group(1) if number else "de um chamado",
+                                  "renomeie a conversa para " + json.dumps(title, ensure_ascii=False))
             output["additionalContext"] = "\n".join(filter(None, (output.get("additionalContext"), line)))
         return
     try:  # Subir o app-server leva cerca de 1 s: roda separado, sem atrasar o prompt.
@@ -2355,6 +2357,10 @@ def tasks_record(event, prompt):
 def respond(event, age):
     """Saída do evento e o que fazer depois de entregá-la."""
     name = event.get("hook_event_name")
+    if name == "Stop" and not by_subagent(event):  # o que a resposta mostrou: ler o Git não atrasa nem perde a saída
+        return run(event), [lambda: tasks_capture("shown", state_path(event).stem, host(event), event.get("session_id", ""),
+                                                  event.get("transcript_path", ""), event.get("last_assistant_message", ""),
+                                                  event.get("cwd", ""), event.get("session_title") or "", lock_wait())]
     if name not in ("SessionStart", "UserPromptSubmit"):
         return run(event), []
     left = -age() if age else 0
@@ -2574,7 +2580,7 @@ def run(event, ready=None):
         issue_notice = tasks_issue_flow(event, path.stem, same_branch(event, command, state, session))
         if (activated or issue_notice) and not subagent and claude_app(host(event)):  # tarefa assumida no meio da resposta (#919)
             if number := tasks_capture("app_number", path.stem, host(event), event.get("session_id", ""), lock_wait()):
-                line = RENAME_CHAT % (number, "coloque %s na frente do nome atual dela (get_session mostra o nome), salvo se o nome já trouxer "
+                line = RENAME_CHAT % ("do agente " + number, "coloque %s na frente do nome atual dela (get_session mostra o nome), salvo se o nome já trouxer "
                                    "esse número com $, %% ou >" % number)
                 issue_notice = "\n".join(filter(None, (issue_notice, line.replace("Antes de responder", "Agora"))))
         tasks_return_to_epic(state, session)  # a volta ao épico é registro; o agente não é avisado

@@ -8,7 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tasks_runtime import fronts
 
-CSS = (Path(__file__).resolve().parents[1] / "scripts/tasks_runtime/site/app.css").read_text(encoding="utf-8")
+SITE = Path(__file__).resolve().parents[1] / "scripts/tasks_runtime/site"
+CSS = (SITE / "app.css").read_text(encoding="utf-8")
 CHROMA = {"light": ("claro", "--tcc", .009), "dark": ("escuro", "--tce", .022)}
 
 
@@ -91,12 +92,12 @@ class CardNumberContrastTest(unittest.TestCase):
             self.assertNotEqual(luminance("--tema-card", theme, yabook), luminance("--tema-card", theme, {}))
 
     def test_docs_text_is_easy_to_read(self):
-        self.assertIn("var(--tema-leitura)", declarations("doc-texto", "color"))
+        docs = (SITE / "documentos.css").read_text(encoding="utf-8")
+        self.assertRegex(docs, r"(?m)^\.doc-texto \{[^}]*color: var\(--texto\)")
         for name, palette in palettes().items():
             for theme in CHROMA:
                 with self.subTest(paleta=name, tema=theme):
-                    self.assertGreaterEqual(contrast("--tema-leitura", "--tema-pagina", theme, palette), 7)
-                    self.assertGreater(contrast("--tema-texto", "--tema-pagina", theme, palette), contrast("--tema-leitura", "--tema-pagina", theme, palette))
+                    self.assertGreaterEqual(contrast("--tema-texto", "--tema-pagina", theme, palette), 7)
 
     def test_number_is_readable_and_stays_below_the_title(self):
         self.assertEqual(declarations("card-numero", "opacity"), [])
@@ -134,6 +135,13 @@ class FrontColourTest(unittest.TestCase):
         self.assertEqual(tones, list(fronts.COLORS[:len(tones)]))
         self.assertEqual(len(tones) * 2, len(fronts.COLORS))
         self.assertEqual(re.findall(r"[^-\w]color:\s*var\(--frente", CSS), [])
+
+    def test_the_front_icon_has_one_color_rule_behind_a_support_check(self):
+        """Uma regra só para todas as telas, e o navegador que não faz as contas fica com as cores de antes."""
+        self.assertEqual((CSS.count("color: var(--traco)"), CSS.count("background: var(--pastilha)")), (1, 1))
+        guarded = CSS.split("@supports (color: light-dark(red, red)) and (color: oklch(from red l c h)) {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("color: var(--traco); background: var(--pastilha);", guarded)
+        self.assertNotIn("--traco", CSS.replace(guarded, ""))
 
 
 if __name__ == "__main__":

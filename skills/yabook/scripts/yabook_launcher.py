@@ -88,7 +88,7 @@ def _advice(code, late, automatic, reason, since, now):
     soon = "Tento de novo sozinho." if automatic else "Use Sincronizar agora."
     if code == "ocupado" and not late:
         return dict(estado="espera", texto="A pasta está em uso. " + soon)
-    if code == "sem_commit" and not late:
+    if code == "sem_commit" and automatic and not late:  # sem a rodada automática, esperar não resolve: ninguém volta a olhar
         return dict(estado="espera", texto="Há uma alteração ainda sendo gravada. " + soon)
     if code == "parado" and automatic and not late:
         return dict(estado="espera", texto="Não consegui sincronizar. " + soon)
@@ -164,13 +164,14 @@ def parts(config):
     """[{id, nome, estado, texto, ...}] do que sincroniza. Estados: em_dia, espera, aviso, erro, nunca, so_neste_pc e desligada."""
     import yabook_pcs
     cfg = _read(config)
+    alone = automatic_parts(cfg)
     active, known = yabook_pcs.folders(cfg), yabook_pcs.folders(dict(cfg, pcs_iguais={}))
     state, now, found = _read(Path(config).parent / "pcs-iguais/estado.json"), datetime.now().astimezone(), []
     for key, name in NAMES.items():
         if key in active:
-            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, key in automatic_parts(cfg), now), pasta=str(active[key]), roda=True)
+            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, key in alone, now), pasta=str(active[key]), roda=True, sozinha=key in alone)
         else:
-            item = dict(estado="desligada", texto="Não sincroniza neste PC" if key in known else "Não configurad%s neste PC" % ("a" if key == "memoria" else "o"))
+            item = dict(estado="desligada", fora=key in known, texto="Fora da sincronização desta janela" if key in known else "Não configurad%s neste PC" % ("a" if key == "memoria" else "o"))
         found.append(dict(id=key, nome=name, **item))
     return found
 
@@ -199,7 +200,7 @@ def last_round(config):
 
 def _program(name, config, *args):
     """Roda um programa do YABook em outro processo e devolve o que ele escreveu; falha vira ValueError."""
-    command = [sys.executable, "-X", "utf8", str(SCRIPTS / name), "--config", str(config), *args]
+    command = [sys.executable, "-X", "utf8", str(SCRIPTS / name), *(["--config", str(config)] if config else []), *args]
     if os.name == "nt":  # o `pythonw` não tem janela, mas os `git` abertos por ele teriam
         command[0] = str(Path(command[0]).with_name("python.exe"))
     try:
@@ -221,8 +222,33 @@ def switch(config, wanted):
     return _program("yabook_automatic.py", config, "ligar" if wanted else "desligar").strip()
 
 
+def choose(config, part, wanted):
+    """Põe ou tira uma parte da sincronização da janela, a pedido da pessoa."""
+    return _program("yabook_automatic.py", config, "ligar" if wanted else "desligar", "--parte", part).strip()
+
+
+def update(config):
+    """Instala a versão publicada, como o Sincronizar do VS Code. Devolve o comando que abre a janela nela."""
+    import yabook_pcs  # antes da troca: depois dela, a pasta deste programa pode não existir mais
+    again = [sys.executable, "-c", yabook_pcs.LAUNCHER % ("", str(SCRIPTS / "yabook_launcher.py")), "--config", str(config), "janela"]
+    reports = json.loads(_program("yabook_remote_update.py", None, "--apply")).get("components", {})
+    for host, report in reports.items():
+        pending = str(report.get("registration") or "")
+        if report.get("status") not in ("updated", "synchronized") or pending.startswith("pending"):
+            raise ValueError("Falta o %s: %s" % (host.capitalize(), report.get("reason") or pending.partition(": ")[2] or "a instalação não terminou"))
+    if not reports:
+        raise ValueError("Nada foi instalado")
+    return again
+
+
+def reopen(command, version):
+    """Abre a janela da versão nova, que confere se é mesmo a `version`. O aviso vai pelo ambiente: outra versão do programa o ignora, em vez de não abrir."""
+    subprocess.Popen(command, cwd=str(Path.home()), env=dict(os.environ, YABOOK_ATUALIZADA=version), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, start_new_session=os.name != "nt")
+
+
 def situation(config):
-    """{partes, ultima, automatico, sozinha}, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
+    """{partes, ultima, sozinha}, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
     return json.loads(_program("yabook_launcher.py", config, "situacao"))
 
 
@@ -299,13 +325,15 @@ def main(argv=None):
     if args.acao == "situacao":
         try:
             import yabook_automatic
-            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config), automatico=automatic_round(_read(args.config)),
+            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config),
                          sozinha=yabook_automatic.state(args.config))
         except (OSError, ValueError) as error:  # a janela mostra este texto à pessoa
             print("Não deu para ler a situação: %s" % error, file=sys.stderr)
             return 1
         print(json.dumps(found, ensure_ascii=False, indent=2))
         return 0
+    args.config = args.config.expanduser().resolve()
+    os.chdir(Path.home())  # no Windows, ficar na pasta do plugin impediria a janela de atualizá-lo
     try:
         from yabook_janela import Window  # só aqui: a situação é lida sem o Tk
         window = Window(args.config, check=not args.sem_rede)
