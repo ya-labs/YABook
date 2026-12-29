@@ -1,6 +1,6 @@
 // Painéis do Tasks (@1137): a moldura, igual para todos, e a lista do painel Agentes, o primeiro conteúdo.
-// Carrega depois do app.js e usa as funções dele. Desligado, não cria nó, tecla nem pedido: abra `?paineis=sim` para ligar
-// neste navegador e `?paineis=nao` para desligar.
+// Carrega depois do app.js e usa as funções dele. Ligado por padrão, com os painéis fechados: abra `?paineis=nao` para desligar
+// neste navegador, sem criar nó, tecla nem pedido, e `?paineis=sim` para ligar de novo.
 "use strict";
 
 (() => {
@@ -1103,10 +1103,10 @@
   document.addEventListener("DOMContentLoaded", () => {
     const pedido = new URL(location.href), escolha = pedido.searchParams.get("paineis");
     if (escolha !== null) {
-      setPref("paineis", escolha === "sim" ? "sim" : "nao");
+      setPref("paineis", escolha === "nao" ? "nao" : "sim");
       pedido.searchParams.delete("paineis");
       history.replaceState(null, "", pedido);
     }
-    if (pref("paineis", "nao") === "sim") window.Paineis.mesa = ligar();
+    if (pref("paineis", "sim") !== "nao") window.Paineis.mesa = ligar();
   });
 })();

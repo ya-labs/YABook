@@ -58,8 +58,7 @@ class PaineisTest(unittest.TestCase):
         self.web.tamanho(1440)
         self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
-        if self._testMethodName != "test_desligado_a_pagina_fica_como_era":
-            self.web.js("setPref('paineis', 'sim')")
+        if self._testMethodName not in ("test_desligado_a_pagina_fica_como_era", "test_aparece_por_padrao_com_o_painel_fechado"):
             self.recarregar()
             self.web.clicar(".pn-atalho")
             self.web.ver("Obra", "#pn-agentes")
@@ -72,10 +71,12 @@ class PaineisTest(unittest.TestCase):
         else:
             self.assertEqual(self.web.erros, [], "o navegador registrou erros")
 
-    def recarregar(self):
+    def recarregar(self, agentes=True):
         self.web.abrir("about:blank")
         self.web.abrir(self.base.url)
         self.web.ver("Trocar a vitrine")
+        if not agentes:
+            return
         self.web.js(AGENTES)
         self.web.js("Paineis.mesa.lista().forEach(({ id, visivel }) => { if (visivel) { Paineis.mesa.fechar(id); Paineis.mesa.abrir(id); } })")
 
@@ -102,7 +103,15 @@ class PaineisTest(unittest.TestCase):
         self.web.js("""Paineis.mesa.painel({ id: "outro", nome: "Outro", montar(no) { no.append(no.ownerDocument.createElement("textarea")); } })""")
 
     # Moldura
+    def test_aparece_por_padrao_com_o_painel_fechado(self):
+        self.assertEqual(self.web.js("[localStorage['yabook.paineis'] ?? null, document.querySelectorAll('.pn-atalho').length, Paineis.mesa.lista().filter((item) => item.visivel).length]"), [None, 1, 0])
+        self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
+        self.web.clicar(".pn-atalho")
+        self.assertEqual(self.web.js("document.getElementById('pn-agentes').dataset.onde"), "livre")
+
     def test_desligado_a_pagina_fica_como_era(self):
+        self.web.js("setPref('paineis', 'nao')")
+        self.recarregar(agentes=False)
         self.assertEqual(self.web.js("[document.querySelectorAll('[class^=\"pn\"], [class*=\" pn-\"]').length, localStorage['yabook.mesa'] ?? null, document.documentElement.style.length]"), [0, None, 0])
         self.web.tecla("\\")
         self.assertEqual(self.web.js("performance.getEntriesByType('resource').filter((item) => item.name.includes('tela-agentes')).length"), 0)
