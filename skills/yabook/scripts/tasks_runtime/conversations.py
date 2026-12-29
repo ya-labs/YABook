@@ -223,6 +223,7 @@ def listing(store, machine=None, now=None):
     index, files = tree.index_of(store.view()), _files()
     owners = {(chat.get("provedor"), chat.get("conversa")): agent for agent in agents.all_agents(store)
               if agent.get("estado") != "mesclado" for chat in agent.get("chats", [])}
+    codes = agents.tickets(store, owners.values(), index)
     result, seen = [], set()
     for chat in rounds.chats(store, now, HOURS, machine=machine):
         conversation = chat.get("conversa") or ""
@@ -249,7 +250,7 @@ def listing(store, machine=None, now=None):
         done, step = rounds.summarize(detail["turnos"][-1]["resposta"])
         working = not detail["encerrado"] and now - moment <= datetime.timedelta(minutes=WORKING_MINUTES)
         result.append(dict(agente="claude", conversa=conversation, maquina=machine or "", agente_id=owner.get("numero"),
-                           agente_chave=owner.get("_arquivo"), agente_rotulo=None, ts=moment.astimezone().isoformat(timespec="seconds"),
+                           agente_chave=owner.get("_arquivo"), agente_rotulo=codes.get(agents.reference(owner)) if owner else None, ts=moment.astimezone().isoformat(timespec="seconds"),
                            estado="precisa de voce" if detail["pergunta"] else "trabalhando" if working else "terminou",
                            aguardando=None, tarefa=task.get("id"), numero=task.get("numero"),
                            demanda=tree.inherited(task, index, "demanda") if task else None, titulo=task.get("titulo"),

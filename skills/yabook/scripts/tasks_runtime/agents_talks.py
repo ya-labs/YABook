@@ -103,7 +103,8 @@ def _face(board, identities, conversation, owners, crews):
     face = decisions.authors.identity(identities, data, record)
     if not face:
         face = dict(nome=re.sub(r"^(?:[^\w$%@]|[$%]\d+)+", "", title) or "Chat sem nome", cor=None,
-                    numero=data["numero"] if data else None, papel="desenvolvedor")
+                    numero=data["numero"] if data else None, papel="desenvolvedor",
+                    chamado=board.tickets.get(ref))
     if face.get("papel") == "desenvolvedor" and ref in crews:  # o nome na tela é o da frente, não o do chat
         face = dict(face, nome=crews[ref])
     return face
