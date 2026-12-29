@@ -168,7 +168,7 @@
 .ap-um[hidden] { display: none; }
 .ap-linha-parados.todos .ap-um { flex: 1 0 240px; min-width: 0; }
 .ap .ap-linha-parados.todos .ap-um > .ap-parado { flex: 1; justify-content: flex-start; gap: 10px; width: auto; height: auto; min-height: 40px; padding: 4px; text-align: left; }
-.ap .ap-linha-parados .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; width: auto; height: auto; justify-content: flex-start; padding: 0; }
+.ap .ap-linha-parados .ap-sec > button { display: flex; flex: 1; align-items: center; gap: 9px; width: auto; height: auto; min-height: 30px; justify-content: flex-start; padding: 0 8px; }
 .ap-quantos { color: var(--texto); }
 .ap .agt-icone:not(.neutro, [data-cor="preto"], .gira) { background: color-mix(in oklab, var(--tinta) 24%, var(--tema-card)); }
 .ap-cargo { --cor: var(--tema-texto-2); --base: light-dark(oklch(from var(--cor) min(l, .52) c h), var(--cor)); --tom: color-mix(in oklab, var(--base) 84%, var(--tema-texto)); position: relative; display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in oklab, var(--cor) 17%, var(--tema-superficie)); color: var(--tom); }
@@ -240,7 +240,7 @@
 .ap-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; min-height: 40px; padding: 0 6px 6px; }
 .ap-sf { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; border-radius: 8px; }
 .ap-sf .ap-quem { flex: none; }
-.ap-sf .ap-linha { display: inline; margin-left: 6px; }
+.ap-sf .ap-linha { display: block; }
 .ap .ap-semdono { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px; border-radius: 8px; }
 .ap .ap-semdono:hover { background: var(--tema-hover); }
 .ap-soltos { display: grid; gap: 4px; padding: 0 6px 8px; }
