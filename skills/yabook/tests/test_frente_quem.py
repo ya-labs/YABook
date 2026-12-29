@@ -107,6 +107,7 @@ class FrenteQuemTest(unittest.TestCase):
         missing = board.split("## O que falta", 1)[1]
         self.assertIn("**Frente sem cuida:** +Vendas", missing)
         self.assertIn("Cargo sem ficha", missing)
+        self.assertNotIn("Desenhista de telas (previsto)", missing)
         self.assertNotIn("@1126", board)
         (Path(self.tmp.name) / role_sheet.LOCAL_NAME).write_text("## Coordenador\n- Linha local.\n", encoding="utf-8")
         self.assertIn("- Linha local.", self.run_cli("frente", "fichas"))  # o papeis.md segue o --config

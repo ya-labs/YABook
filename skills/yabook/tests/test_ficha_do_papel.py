@@ -121,9 +121,11 @@ class FichaTest(unittest.TestCase):
     def test_designer_draws_first_and_codes_the_look_after_approval(self):
         sheet, _ = role_sheet.render(dict(papel="desenhista"))
         does = next(line for line in sheet.splitlines() if line.startswith("- Faz:"))
-        steps = [does.index(word) for word in ("desenho", "aprovado", "commit", "PR")]
+        steps = [does.index(word) for word in ("desenho", "aprovado", "tela inteira", "dados e lógica simples", "commit", "PR")]
         self.assertEqual(steps, sorted(steps))
-        self.assertIn("- Dados e lógica: são do desenvolvedor", sheet)
+        self.assertIn("- Chama o desenvolvedor só para a parte pesada", sheet)
+        developer, _ = role_sheet.render(dict(papel="desenvolvedor"))
+        self.assertIn("é do desenhista, que a programa inteira", developer)
         self.assertNotIn("commit", next(line for line in sheet.splitlines() if line.startswith("- Não faz:")))
 
 

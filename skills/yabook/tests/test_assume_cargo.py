@@ -101,7 +101,7 @@ class AssumeTest(Base):
         data = self.saved(self.worker)
         self.assertEqual([line["cargo"] for line in data["historico_equipe"]], ["desenhista", "desenvolvedor"])
         self.assertTrue(data["historico_equipe"][0]["ate"])
-        self.assertIn("- Tela nova ou mudança grande: chame o desenhista.",
+        self.assertIn("- Tela nova ou refeita: é do desenhista, que a programa inteira; você faz a parte pesada que ele pedir e o ajuste pequeno.",
                       self.hook_text("SessionStart", "c-dev", source="compact"))
 
     def test_unknown_role_lists_the_ones_that_exist(self):
