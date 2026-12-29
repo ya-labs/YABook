@@ -3935,7 +3935,8 @@ function teamModel(data, found, reading) {
       since: person.turno ? person.desde : person.ultimo,
       face: { nome: teamChatName(person) || personRef(person), numero: person.numero, chamado: person.chamado, papel: "desenvolvedor", cor: "" },
       shown: matches(person.referencia, person.chamado || "", teamCard(person.card), person.frase, person.titulo, its.map(teamAsked).join(" ")) };
-  }).filter(({ person, waits, shown }) => (text ? shown : person.turno || waits.length || halted.some((wait) => wait.agente === person.referencia)));
+  }).filter(({ person, waits, shown }) => (text ? shown : person.turno || waits.length || halted.some((wait) => wait.agente === person.referencia)
+    || Date.now() - Date.parse(person.interrompido?.em) <= 86400000));
   const group = (name) => [...people, ...loose].filter((entry) => entry.group === name);
   const talks = (reading.conversas || []).filter((talk) => matches(talk.entre.map((face) => face.nome + " " + (face.numero || "")).join(" "), talk.assunto, talk.ultimo));
   const usual = talks.filter((talk) => !talk.entre.some((face) => face.nome.startsWith("Recados")));
