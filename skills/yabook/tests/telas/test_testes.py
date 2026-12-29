@@ -195,6 +195,7 @@ class TestesTest(unittest.TestCase):
                  ((0.2, -0.1, 9), "10% mais rápido, com os mesmos acertos, mas saiu 20% mais caro", "Com os mesmos acertos, mas saiu 20% mais caro."),
                  ((-0.3, 0.1, 6), "30% mais barato, mas foi 10% mais lento", "Mas foi 10% mais lento."),
                  ((0, 0, 9), "diferença abaixo de 1%, com os mesmos acertos", "Com os mesmos acertos."),
+                 ((0, 0.1, 9), "diferença abaixo de 1%, com os mesmos acertos, mas foi 10% mais lento", "Com os mesmos acertos, mas foi 10% mais lento."),
                  ((-0.3, 0, 6), "30% mais barato", None))
         for (custo, tempo, outro), linha, complemento in casos:
             for nome, horas in (("um", 2), ("dois", 9)):

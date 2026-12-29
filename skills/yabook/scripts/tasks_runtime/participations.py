@@ -5,6 +5,7 @@ e termina de novo. O mês é o do começo. Card, frente, cargo e tipo são os da
 
 Com a base ocupada, a linha espera em `local/participacoes/` e entra no próximo fim de ajudante ou hook da conversa.
 """
+import collections
 import contextlib
 import datetime
 import hashlib
@@ -161,6 +162,12 @@ def _recorded(store, machine):
                 merged = dict(joined(old, row), **{field: old.get(field) for field in OPENING}) if old else row
                 found[key] = dict(merged, maquina=origin)
     return found
+
+
+def uses(store, machine=None):
+    """{cargo: quantos ajudantes terminaram}. None enquanto nada foi gravado: a conta ainda não começou."""
+    found = collections.Counter(row.get("cargo") or NO_ROLE for row in _recorded(store, machine).values())
+    return dict(found) or None
 
 
 def of_task(store, task, machine=None):

@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, tree
+from . import agents, events, freed_memory, materials, notes, rounds, saved_filters, screen_cache, sheet, subjects, team_screen, tree
 from .commands import Tasks, today
 try:
     from . import front_owner, fronts
@@ -43,7 +43,7 @@ ACTIVITY_HOURS = 12  # conversas sem rodada nem turno nesse período saem do qua
 MAX_REF_BYTES = 20000
 MAX_BODY = 2_000_000
 PANELS = ("paineis.css", "paineis.js", "painel-decisoes.css", "painel-decisoes.js", "painel-mapa.css", "painel-mapa.js",
-          "documentos.css", "documentos.js", "testes.css", "testes.js")
+          "documentos.css", "documentos.js", "testes.css", "testes.js", "equipe.css", "equipe.js")
 SHELL = ("index.html", "app.css", "app.js", *PANELS, "sw.js", "icon.svg")  # sw.js só desinstala o service worker antigo
 
 
@@ -267,6 +267,7 @@ class Board:
             frentes=front_owner.every(self.store, planned) if front_owner else planned,
             mapa_ocultos=self.map_hidden(tasks, planned),
             mapa=fronts.cover(self.store, self.docs()) if fronts else [],
+            tela_equipe=team_screen.available(),
         )
 
     def marked(self, sources, outside=()):
@@ -701,6 +702,13 @@ class Handler(BaseHTTPRequestHandler):
                 if name in SCREENS:
                     return self._send(HTTPStatus.OK, self.board.screen(name))
                 return self._send(HTTPStatus.OK, agents_screen.detail(self.board.store, self.board.cfg, unquote(part)))
+            if url.path == "/api/equipe":  # nunca pelo guardado em disco: parte do que os cargos trazem só existe neste PC
+                if not self._valid_token():
+                    return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")
+                if not fronts:
+                    return self._error(HTTPStatus.NOT_FOUND, "Parte Agents não instalada")
+                self.board.fresh_terms()
+                return self._send(HTTPStatus.OK, team_screen.reading(self.board.store, self.board.cfg))
             if url.path == "/api/testes":
                 if not self._valid_token():  # o resultado cita projetos deste computador
                     return self._error(HTTPStatus.FORBIDDEN, "Token da página ausente ou inválido; recarregue")

@@ -884,10 +884,13 @@ class TelasTest(unittest.TestCase):
                 self.assertEqual(cli.main(["--config", str(casa / "config.json"), "agente", "cargo", "$%d" % gente["numero"], *nome]), 0)
 
         def reler(texto):
+            # com uma leitura em andamento, pedir outra não faz nada; com o computador ocupado, cada uma demora
+            self.web.esperar("!app.equipe.andando", "a leitura em andamento terminar", 60)
             self.web.js("app.equipe.em = 0; teamAgain()")
-            self.web.ver(texto, ".agt-membro .agt-cargo")
+            self.web.esperar("document.querySelector('.agt-membro .agt-cargo')?.innerText.toLowerCase().includes(%s)" % json.dumps(texto.lower()), "o cargo " + texto, 60)
 
         self.web.js("location.hash = 'agentes'")
+        self.web.esperar("document.querySelector('.agt-equipe > summary')", "a equipe", 60)
         self.web.clicar(".agt-equipe > summary")
         self.web.ver("Desenvolvedor · telas", ".agt-membro .agt-cargo")
         desenho = "document.querySelector('.agt-membro .agt-icone svg').innerHTML"

@@ -3611,7 +3611,7 @@ function teamModel(data, found, reading) {
   const people = data.coordenadores.map((item) => {
     const face = { nome: item.frente, cor: item.cor, numero: item.numero, papel: "coordenador" }, work = teamWork(item);
     const its = of((wait) => wait.frente === item.frente || item.desenvolvedores.some((person) => person.referencia === wait.agente));
-    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [teamRole(person), person.titulo, (person.fila || []).map(teamCard)]));
+    const working = [item.agente, ...item.desenvolvedores].find((person) => person?.turno), text = JSON.stringify(item.desenvolvedores.map((person) => [person.area, otherRole(person) ? person.cargo : "", person.titulo, (person.fila || []).map(teamCard)]));
     return { key: "f" + item.numero, face, item, person: item.agente, waits: its, work, working: Boolean(working), workingSince: working?.desde, group: its.length ? "precisa" : working ? "trabalhando" : "parado",
       since: its.length ? its[0].em : working ? working.desde : item.agente?.ultimo,
       developers: item.desenvolvedores.map((person) => ({ person, waits: of((wait) => wait.agente === person.referencia) })),
@@ -5389,6 +5389,14 @@ const VIEWS = {
         data.total > limit ? h("p", {}, h("button", { class: "botao", type: "button", onclick: () => { app.historicoLimite = limit + 200; render(); } }, "Carregar mais")) : null);
     },
   },
+  equipe: {  // desenho e leitura em equipe.js
+    titulo: "Equipe",
+    descricao: "Os coordenadores, quem trabalha com cada um e os cargos do YABook.",
+    icone: "relacoes",
+    semEstado: true,
+    foraDoMenu: () => !app.estado?.tela_equipe,  // a versão instalada ainda não tem a lista de cargos
+    render: () => (SNAPSHOT ? emptyState("Equipe indisponível", "A equipe aparece só no painel local do Tasks.") : window.Equipe.render()),
+  },
   mapa: {
     titulo: "Mapa",
     descricao: "Para que serve cada frente, o que faz agora e o que espera por você.",
@@ -5911,20 +5919,21 @@ async function removeNote() {
 
 // Ordem inicial do menu: as fixas primeiro, depois o que fica em "Mais telas" (#930).
 const DEFAULT_PINNED = ["quadro", "semana", "conversas", "ficha", "documentos"];
-const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"];
+const ORDER = [...DEFAULT_PINNED, "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"];
+const inMenu = (name) => ORDER.includes(name) && !VIEWS[name].foraDoMenu?.();
 
 // As fixas ficam no navegador, por computador. Valor ilegível ou tela que não existe mais volta ao padrão ou é ignorada.
 function pinnedViews() {
   try {
     const saved = JSON.parse(pref("menu.fixas", "null"));
-    if (Array.isArray(saved)) return [...new Set(saved)].filter((name) => ORDER.includes(name));
+    if (Array.isArray(saved)) return [...new Set(saved)].filter(inMenu);
   } catch (error) { /* preferência ilegível: usa o padrão */ }
   return DEFAULT_PINNED;
 }
 
 function menuOrder() {
   const pinned = pinnedViews();
-  return [...pinned, ...ORDER.filter((name) => !pinned.includes(name))];
+  return [...pinned, ...ORDER.filter((name) => inMenu(name) && !pinned.includes(name))];
 }
 
 // Alt+1 a Alt+0 seguem as dez primeiras telas do menu, na ordem que a pessoa escolheu.
@@ -6482,11 +6491,14 @@ function renderTabs() {
   if (!app.menu) buildMenu(nav);
   const { buttons, toggle, organize, sum } = app.menu;
   const pinned = pinnedViews(), order = menuOrder(), open = !!app.maisTelas;
-  if (app.menu.order !== pinned.join()) {
+  if (!order.includes(current)) order.push(current);  // aberta pelo endereço: continua no menu, para o teclado ter onde parar
+  const arranged = [pinned.length, ...order].join();
+  if (app.menu.order !== arranged) {
+    for (const name of ORDER) if (!order.includes(name)) buttons[name].hidden = true;
     // Move os mesmos botões, sem recriar: o foco volta para "Organizar menu" ao fechar o painel.
     app.menu.pinned.append(...pinned.map((name) => buttons[name]));
     app.menu.more.append(toggle, ...order.slice(pinned.length).map((name) => buttons[name]), organize);
-    app.menu.order = pinned.join();
+    app.menu.order = arranged;
   }
   app.menu.pinned.hidden = !pinned.length;
   toggle.setAttribute("aria-expanded", String(open));
@@ -6641,7 +6653,7 @@ async function render(updating) {
   main.classList.toggle("quadro-ativo", name === "quadro");
   main.setAttribute("aria-busy", "true");
   const filter = document.querySelector(".filtro");
-  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa";
+  filter.hidden = name === "semana" || name === "ficha" || name === "metricas" || name === "testes" || name === "fila" || name === "mapa" || name === "equipe";
   document.getElementById("filtro").setAttribute("aria-label", name === "historico" ? "Filtrar histórico" : name === "materiais" ? "Filtrar materiais" : name === "documentos" ? "Buscar nos documentos" : "Filtrar tarefas");
   document.getElementById("filtro").placeholder = name === "historico" ? "Buscar nas ações carregadas…" : name === "documentos" ? "O que você quer achar? Escreva do seu jeito" : `Buscar em ${VIEWS[name].titulo.toLocaleLowerCase("pt-BR")}…`;
   const estado = app.estado ? effectiveState() : null;

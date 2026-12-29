@@ -639,8 +639,9 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
 
     def test_navigation_keeps_every_view_legacy_routes_and_shortcuts(self):
         self.assertEqual(self.evaluate("[ORDER, Object.keys(VIEWS).filter(name => !ORDER.includes(name))]", []),
-                         [["quadro", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "mapa"], []])
-        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 5)
+                         [["quadro", "semana", "conversas", "ficha", "documentos", "agentes", "anotacoes", "prazos", "perguntas", "historico", "metricas", "testes", "materiais", "fila", "equipe", "mapa"], []])
+        self.assertEqual(self.evaluate("ORDER.map((_, i) => viewShortcut(i))", []), ["Alt+%d" % (n % 10) for n in range(1, 11)] + [None] * 6)
+        self.assertEqual(self.evaluate("[menuOrder().includes('equipe'), (app.estado.tela_equipe = true, menuOrder().includes('equipe'))]", []), [False, True])
         for route, title in [("documentos", "Documentos"), ("documentos/pagina/tasks%2Fplano.md/em-aberto", "Documentos"), ("ficha", "Ficha de horas"), ("historico", "Registro de alterações"), ("metricas", "Análises"), ("testes", "Testes"),
                              ("prazos", "Calendário"), ("hoje", "Quadro de tarefas"), ("epicos", "Quadro de tarefas"), ("rota-antiga-invalida", "Quadro de tarefas")]:
             with self.subTest(route=route):
@@ -1670,6 +1671,17 @@ ctx.detail = {revision: "r2", body: "", resumo: {...card, descricao: "Texto do a
             ["Desenhista", "telas"], ["Desenvolvedor", "telas"], ["Desenvolvedor", "especialista em testes"], [null, "telas"]].map(([cargo, area]) => teamRole({ cargo, area }))""", []),
             ["Desenhista de telas", "Desenhista de telas", "Desenhista de telas · vitrine", "Desenhista de telas", "Desenhista · telas",
              "Desenvolvedor · telas", "Especialista em testes", "Desenvolvedor · telas"])
+
+    def test_the_agents_search_uses_the_area_and_only_a_different_role(self):
+        found = self.evaluate("""
+            const person = (numero, extra) => ({ numero, referencia: "$" + numero, abertos: [], fila: [], ...extra });
+            const front = (frente, numero, crew) => ({ frente, numero, cor: "azul", fila: [], agente: person(numero), desenvolvedores: crew });
+            const data = { orquestradores: [], outros: [], coordenadores: [front("+Loja", 1, [person(2, { area: "telas", cargo: "Desenhista de telas" })]),
+              front("+Jardim", 3, [person(4, { area: "vitrine", cargo: "Desenvolvedor" }), person(5, { area: "", cargo: null })])] };
+            ["desenvolvedor", "desenhista", "vitrine", "telas", ""].map((text) => { app.busca = text;
+              const model = teamModel(data, [], {}); return model.parado.filter((entry) => entry.shown).map((entry) => entry.face.nome); });
+        """, [])
+        self.assertEqual(found, [[], ["+Loja"], ["+Jardim"], ["+Loja"], ["+Loja", "+Jardim"]])
 
     def test_the_working_card_names_the_card_or_the_helper_and_never_a_message(self):
         shown = self.evaluate("""
