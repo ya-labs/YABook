@@ -9,7 +9,7 @@ C="python3 $L/yabook/skills/yabook/scripts/yabook_launcher.py janela"; echo "com
 /usr/bin/$C & J=$!; sleep 8
 import -window root "$R/fotos/uso-1.png"
 W=$(xdotool search --name '^YABook$' | tail -1); echo "janela: $W"; xdotool windowfocus "$W"; sleep 1
-xdotool key shift+Tab shift+Tab; sleep 1; import -window root "$R/fotos/uso-2.png"; xdotool key Return; sleep 1; import -window root "$R/fotos/uso-3.png"; sleep 12
+xdotool key shift+Tab; sleep 1; import -window root "$R/fotos/uso-2.png"; xdotool key Return; sleep 1; import -window root "$R/fotos/uso-3.png"; sleep 12
 import -window root "$R/fotos/uso-4.png"
 kill -0 $J && echo "ok     a janela continua aberta" || echo "FALHA  a janela fechou"
 cat "$HOME/.config/yabook/pcs-iguais/estado.json"; ls -a "$HOME/.config/yabook" "$HOME/.config/yabook/pcs-iguais"; md5sum "$HOME/.config/yabook/config.json"; crontab -l 2>&1 | head -2; ls "$HOME/.config/systemd" "$HOME/.config/autostart" 2>&1

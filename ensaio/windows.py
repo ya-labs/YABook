@@ -8,9 +8,11 @@ from PIL import ImageGrab
 out = Path("fotos"); out.mkdir(exist_ok=True); cfg = Path(tempfile.mkdtemp()) / "config.json"; cfg.write_text("{}")
 P = lambda k, t, **x: dict(dict(id=k, nome=d.NAMES[k], estado="em_dia", texto=t, pasta="/x", roda=True), **x)
 ITEMS = [P("memoria", "Atualizada"), P("tasks", "Atualizado"), P("docs", "Fora da sincronização desta janela", estado="desligada", roda=False, fora=True)]
-ALONE = dict(ligada=True, pode=True, manual=False, horas=2, texto="Memória e Tasks, a cada 2 horas e quando o PC liga. O Docs só sincroniza quando você pedir.")
+import json, yabook_automatic
+real = Path(tempfile.mkdtemp()) / "config.json"; real.write_text(json.dumps(dict(memory_root=str(out), tasks=dict(root=str(out)))))
+ALONE = yabook_automatic.state(real); print(ALONE)  # o que o programa responde no Windows
 runs = [(t, s, n, "") for t in ("escuro", "claro") for s in (1, 1.5) for n in ("inicio", "partes", "sincronizacao", "atualizacao", "cargos")]
-runs += [("escuro", 1, "partes", "falhou"), ("escuro", 1, "sincronizacao", "falhou"), ("escuro", 1, "partes", "minimo"), ("escuro", 1, "cargos", "minimo")]
+runs += [("escuro", 1, "partes", "falhou"), ("escuro", 1, "partes", "minimo"), ("escuro", 1, "cargos", "minimo")]
 for theme, scale, tab, case in runs:
     w = j.Window(cfg, check=False, scale=scale, theme=theme)
     for _ in range(40): w.root.update(); w.root.after(10)
@@ -19,7 +21,7 @@ for theme, scale, tab, case in runs:
     w.items, w.ready, w.last, w.version, w.alone = ITEMS, True, datetime.now().astimezone().replace(hour=0, minute=1).isoformat(), "0.89.0", ALONE
     w.plugin.update(estado="em_dia", texto="Versão 0.89.0, a mais nova"); w.screen = tab
     if case == "falhou":
-        w.unsaved, w.refused, w.alone = ("tasks", "O disco está cheio."), "Não consegui ligar. O agendador recusou o pedido.", dict(ALONE, ligada=False, manual=True)
+        w.unsaved, w.refused, w.alone = ("tasks", "O disco está cheio."), "Não consegui ligar. O agendador recusou o pedido.", dict(ALONE, pode=True)
     w.root.geometry("+20+20"); w.root.attributes("-topmost", True)
     for _ in range(20): w.root.update(); w.root.after(10)
     w.show()
