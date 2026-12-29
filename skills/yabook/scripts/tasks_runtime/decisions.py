@@ -44,8 +44,10 @@ YOU = ("você", "voce", "ok da pessoa", "a pessoa")
 MERGED = re.compile(r"^- (\d{4}-\d\d-\d\d \d\d:\d\d) (.*Integrado no PR.*)$", re.M)  # linha do histórico do card
 BRANCH = re.compile(r"\bbranch\s+`?([\w./-]*[-/][\w./-]*\w)")  # só nomes com `-` ou `/`: "branch main" não conta
 DRAFT = {"prototipo", "rascunho"}
+STAMP = re.compile(r'"timestamp":"([^"]+)"')
 AUTOMATIC = re.compile(r'"entrypoint":"([^"]*)"')
 _found = {}  # {arquivo: (marca, decisão ou None)}
+_speeches = {}  # {arquivo: horas em que a pessoa falou, gravadas junto com `_found`}
 _kinds = {}  # {arquivo: de onde foi aberto}; o começo do arquivo não muda
 
 
@@ -167,8 +169,11 @@ def _chat(path):
     if known and known[0] == mark:
         return known[1]
     found, asking, stopped, first = None, None, None, None  # first: a pergunta com "?" ainda sem resposta
+    speeches = []
     turn = None  # começo da rodada: a fala da pessoa, o recado ou o aviso que a abriu
     rows = list(rounds._lines(path, TAIL))
+    if stat.st_size > TAIL:  # o que veio antes do trecho lido pode ter uma fala: o começo dele conta como uma
+        speeches += [stamp.group(1) for stamp in map(STAMP.search, rows) if stamp][:1]
     marked = any('"origin":{' in row for row in rows)  # o histórico antigo não diz quem falou
     for row in rows:
         if '"type":"user"' not in row and '"type":"assistant"' not in row and '"queued_command"' not in row:
@@ -201,14 +206,26 @@ def _chat(path):
                         first = None
         elif conversations._person(item) and (not marked or _typed(item)) or any(asking and block.get("tool_use_id") == asking for block in blocks):
             found = asking = first = None
+            speeches.append(item.get("timestamp"))
         if found and "?" in found["texto"]:
             first = first or dict(texto=found["texto"], ts=found["ts"])
         elif found and first:  # o agente só lembrou: a tela pode mostrar o que foi perguntado
             found["original"] = first
     if stopped:
         found = dict(texto=STOPPED_CHAT, recomendacao="", ts=stopped, espera="interrompido")
-    _found[path] = mark, found
+    _found[path], _speeches[path] = (mark, found), speeches
     return found
+
+
+def _spoke(paths, after, before):
+    """A pessoa falou no chat entre os dois horários. Recado de outra sessão, aviso automático e retorno de ferramenta não contam;
+    a resposta dela a uma pergunta de escolha conta. Na dúvida, sim: a pergunta aparece."""
+    after, before = rounds._moment(after), rounds._moment(before)
+    for path in paths:
+        _chat(path)
+        if any(moment and after < moment <= before for moment in map(rounds._moment, _speeches.get(path, ()))):
+            return True
+    return False
 
 
 def _entry(path):
@@ -445,18 +462,31 @@ def save_state(store, data):
     atomic_write(path, json.dumps(dict(list(data.items())[-KEPT:]), ensure_ascii=False))
 
 
-def discarded(store):
-    """{decisão: hora em que foi descartada}, de todas as máquinas: vale a linha mais nova de cada uma."""
+def _latest(store):
+    """{decisão: a linha mais nova dela}, de todas as máquinas, também a de quem voltou."""
     rows = [(rounds._moment(item["ts"]), str(item.get("marca") or ""), item) for path in (store.root / DISCARDS).glob("*.jsonl")
-            for item in rounds._records(path, None)]
-    latest = {item.get("chave"): item for _, _, item in sorted((row for row in rows if row[0]), key=lambda row: row[:2])}
-    return {key: item["ts"] for key, item in latest.items() if item.get("marca") == DISCARDED}
+            for item in rounds._records(path, None) if isinstance(item.get("chave"), str)]
+    return {item["chave"]: item for _, _, item in sorted((row for row in rows if row[0]), key=lambda row: row[:2])}
 
 
-def _discard(store, machine, key, mark):
-    """Cada máquina só acrescenta no próprio arquivo: as duas marcam ao mesmo tempo sem conflito."""
-    _append(store.root / DISCARDS / (_machine(machine) + ".jsonl"),
-            dict(ts=datetime.datetime.now().astimezone().isoformat(timespec="microseconds"), chave=key, marca=mark))
+def discarded(store, latest=None):
+    """{decisão: hora em que foi descartada}, de todas as máquinas."""
+    return {key: item["em"] if rounds._moment(item.get("em")) else item["ts"]
+            for key, item in (_latest(store) if latest is None else latest).items() if item.get("marca") == DISCARDED}
+
+
+def _discard(store, machine, keys, mark):
+    """Cada máquina só acrescenta no próprio arquivo: as duas marcam ao mesmo tempo sem conflito.
+
+    `ts` põe as linhas em ordem e passa sempre da última, mesmo que o relógio de quem a gravou esteja adiantado; nesse caso,
+    `em` guarda a hora daqui."""
+    now, latest, rows = datetime.datetime.now().astimezone(), _latest(store), []
+    for key in keys:
+        last = rounds._moment(latest[key]["ts"]) if key in latest else None
+        late = last is not None and last >= now
+        when = last + datetime.timedelta(microseconds=1) if late else now
+        rows.append(dict(ts=when.isoformat(timespec="microseconds"), chave=key, marca=mark, **(dict(em=now.isoformat(timespec="microseconds")) if late else {})))
+    _append(store.root / DISCARDS / (_machine(machine) + ".jsonl"), *rows)
 
 
 def handle(store, body, by="tela", machine=None):
@@ -483,9 +513,8 @@ def handle(store, body, by="tela", machine=None):
             data[key] = entry
             marks[key] = mark or entry.get("marca")
         save_state(store, data)
-        for key in marks:
-            if (key in gone) != (mark == DISCARDED):
-                _discard(store, machine, key, DISCARDED if mark == DISCARDED else None)
+        if changed := [key for key in marks if (key in gone) != (mark == DISCARDED)]:
+            _discard(store, machine, changed, DISCARDED if mark == DISCARDED else None)
     return dict(chave=keys[0], marca=marks[keys[0]], marcas=marks)
 
 
@@ -507,15 +536,16 @@ def _forget(store, key):
             save_state(store, data)
 
 
-def _reopen(store, machine, key):
-    """A espera recomeçou depois do descarte: a decisão volta, e o aviso a trata como nova."""
-    _forget(store, key)
+def _reopen(store, machine, key, dropped):
+    """A espera recomeçou depois do descarte: a decisão volta, e o aviso a trata como nova, uma vez só."""
     try:
         with store.lock():
-            if key in discarded(store):
-                _discard(store, machine, key, None)
+            if discarded(store).get(key) != dropped:  # outra leitura já a trouxe, ou a pessoa descartou de novo
+                return
+            _discard(store, machine, [key], None)
     except OSError:  # a tela já a mostra; a próxima leitura tenta de novo
-        pass
+        return
+    _forget(store, key)
 
 
 def _newer(asked, marked):
@@ -633,21 +663,29 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
     # O agente perguntou de novo no chat, sem regravar: vale a da fila.
     shown = [item for item in shown if "mensagem_em" not in item or not any(
         chat["chat"]["conversa"].lower() == item["chat"]["conversa"].lower() and recorded.same(item["texto"], chat["antes"]) for chat in chats)]
-    for item in chats:  # só serviam para comparar
-        del item["rodada"], item["antes"]
+    latest = _latest(store)
+
+    def earlier(conversation):  # os ids que o mesmo chat já usou
+        if not texts:
+            texts.append(conversations.agents._app_texts())  # os registros do aplicativo, lidos uma vez só
+        return conversations.agents._earlier_conversations(conversation, texts[0])
+
+    for item in chats:
+        if latest and item["chave"] not in latest and not item.get("espera"):  # descartada antes de o aplicativo trocar o id: segue com a chave de lá
+            keys = (_key("chat", old.lower(), item["antes"]) for old in earlier(item["chat"]["conversa"]))
+            item["chave"] = next((key for key in keys if key in latest), item["chave"])
+        del item["rodada"], item["antes"]  # só serviam para comparar
     coordinator = waiting.coordinators(store, owners, cards)
     pending = []
     ready = list(_ready(app, since, index, store.root, pending, wait)) if entregas else []  # sem elas, o Git não é lido
-    known, gone = _marks(store), discarded(store)
+    known, gone = _marks(store), discarded(store, latest)
     for item in [*shown, *chats, *_waiting(store, index, app, files, since, owners), *_cards(index, app), *ready, *_queue(cfg, index)]:
         same = item["tarefa"], item.get("repositorio"), re.sub(r"\W+", " ", item["texto"]).lower()
         conversation = (item["chat"] or {}).get("conversa")
         task = index.get(item["tarefa"]) or {}
         agent = owners.get((item["chat"]["agente"], item["chat"]["conversa"])) if item["chat"] else None
         if item["chat"] and not agent and item["chat"]["agente"] == "claude":  # id novo que ainda não foi ligado ao agente
-            texts = texts or [conversations.agents._app_texts()]  # os registros do aplicativo, lidos uma vez só
-            earlier = conversations.agents._earlier_conversations(conversation, texts[0])
-            agent = next(filter(None, (owners.get(("claude", old)) for old in earlier)), None)
+            agent = next(filter(None, (owners.get(("claude", old)) for old in earlier(conversation))), None)
         # Sem agente, o título do chat ainda diz se é o Orquestrador; chat com agente não herda a frente do card.
         # `nome` ainda é o título inteiro, do aplicativo ou do histórico (terminal e VS Code não têm registro no aplicativo).
         who = authors.identity(people, agent, dict(titulo=item["nome"])) if item["chat"] else None
@@ -674,10 +712,13 @@ def overview(store, cfg, now=None, wait=True, entregas=True):
             _forget(store, item["chave"])  # sem o registro, o aviso também a trata como nova
             entry = {}
         dropped = gone.get(item["chave"])
-        # A mesma pergunta do chat continua descartada; o card que voltou a esperar e a branch com commit novo reaparecem.
-        if dropped and item["origem"] != "chat" and _newer(asked_at, dropped):
-            _reopen(store, cfg.get("machine"), item["chave"])
-            dropped = None
+        # O card que voltou a esperar e a branch com commit novo reaparecem. A pergunta do chat, só se a pessoa falou lá depois
+        # do descarte e antes de ela vir: o chat que apenas repetiu a pergunta não a traz de volta.
+        asked = item["espera_desde"] if item["origem"] == "chat" else asked_at
+        if dropped and _newer(asked, dropped) and (item["origem"] != "chat" or _spoke(
+                [files[old.lower()] for old in (conversation, *earlier(conversation)) if old.lower() in files], dropped, asked)):
+            _reopen(store, cfg.get("machine"), item["chave"], dropped)
+            dropped, entry = None, {}
         # O horário do card muda a cada edição: vale a primeira vez em que a decisão foi vista.
         item["em"] = min(filter(None, (item["em"], entry.get("visto"))), key=lambda ts: rounds._moment(ts) or now, default=None)
         kept[same] = dict(item, prazo=item.get("prazo") or task.get("prazo"), marca=DISCARDED if dropped else entry.get("marca"), frente=front, equipe=team, resumo=item.get("resumo") or _short(item["texto"]), numero=task.get("numero"), tarefa_titulo=task.get("titulo"))

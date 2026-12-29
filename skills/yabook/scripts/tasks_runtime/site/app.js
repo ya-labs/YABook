@@ -3703,16 +3703,24 @@ async function markDecisions(keys, marca, { keyboard = false, back = () => {} } 
     if (currentView() === "perguntas") render(); else if (app.estado) renderTabs();
     window.dispatchEvent(new Event("decisoes:marcadas"));
   };
+  app.decisoesMarcando = (app.decisoesMarcando || 0) + 1;
+  // A leitura pedida antes de a marca estar gravada foi ignorada, ou ainda será: lê de novo depois da última marca.
+  const done = () => {
+    app.decisoesMarcadas = (app.decisoesMarcadas || 0) + 1;
+    if (--app.decisoesMarcando || !(app.decisoesCarregando || app.decisoesIgnorada)) return;
+    app.decisoesIgnorada = false;
+    Promise.resolve(app.decisoesCarregando).then(loadDecisions).then(() => { if (currentView() === "perguntas") render(); });
+  };
   put(Object.fromEntries(keys.map((key) => [key, marca])));
   try {
     put((await chatRequest("/api/decisoes", { chaves: keys, marca })).marcas);
   } catch (error) {
     put(before);
+    done();
     announce("Não foi possível gravar: " + error.message);
     return;
   }
-  // A leitura que já estava no ar é de antes da marca.
-  app.decisoesCarregando?.then(loadDecisions).then(() => { if (currentView() === "perguntas") render(); });
+  done();
   const texts = { depois: ["Deixada para depois.", "deixadas para depois."], resolvida: ["Marcada como resolvida.", "marcadas como resolvidas."], descartada: ["Descartada.", "descartadas."] };
   const [one, all] = texts[marca] || ["Trazida de volta.", "trazidas de volta."];
   announce(many ? `${keys.length} ${all}` : one, ["depois", "descartada"].includes(marca) && ((typed) => { markDecisions(keys, null); if (typed) back(); }), keyboard);
@@ -3772,7 +3780,10 @@ async function toggleDecisionAlert() {
 
 async function loadDecisions() {
   if (SNAPSHOT || app.decisoesCarregando) return app.decisoesCarregando;
+  const marked = app.decisoesMarcadas;
   app.decisoesCarregando = chatRequest("/api/decisoes").then((data) => {
+    if (app.decisoesMarcando || app.decisoesMarcadas !== marked) { app.decisoesIgnorada = true; return; }  // a lista é de antes da marca
+    app.decisoesIgnorada = false;
     app.decisoes = { itens: data.decisoes, conferindo: data.conferindo, lido_em: data.lido_em, atualizando: data.atualizando, falhou: data.falhou };
     // as entregas chegam depois, e o guardado é relido por trás
     retryLater("decisoes", data.conferindo || data.atualizando || data.falhou, () => loadDecisions().then(() => { if (currentView() === "perguntas") render(); }));
@@ -4418,7 +4429,10 @@ function decisionCard(item) {
   const opened = app.decisoesTexto = app.decisoesTexto || new Set(), open = opened.has(item.chave), name = item.nome;
   const toggle = () => { if (open) opened.delete(item.chave); else opened.add(item.chave); render(); };
   const late = item.prazo && item.prazo < app.estado?.hoje, action = (label, marca) => h("button", { class: "botao pequeno", type: "button",
-    onclick: (event) => markDecisions([item.chave], marca, { keyboard: event.detail === 0, back: () => focusDecision(item.chave) }) }, label);
+    onclick: (event) => {
+      if (marca === null && event.detail === 0) focusAfter(event.currentTarget, item.chave);
+      markDecisions([item.chave], marca, { keyboard: event.detail === 0, back: () => focusDecision(item.chave) });
+    } }, label);
   const chosen = app.decisoesEscolha, marked = item.marca && !waitingDelivery(item);
   const local = item.origem === "entrega", card = local && item.tarefa_titulo ? `@${item.numero} ${item.tarefa_titulo}` : name;
   return h("li", { class: "caixa decisao" + (marked ? " marcada" : "") + (open ? " aberta" : ""), ...frontCard(item.frente) },
@@ -4478,6 +4492,17 @@ function focusDecision(key) {
   }, 100);
 }
 
+// "Trazer de volta" pelo teclado não tem Desfazer para receber o foco: ele vai ao próximo item, ao título da lista ou, se ela acabou, à que voltou.
+function focusAfter(button, key) {
+  const card = button.closest("li"), next = card.nextElementSibling?.querySelector(".decisao-corpo");
+  const title = card.closest("details")?.querySelector("summary") || card.closest(".decisoes-secao")?.querySelector("h2") || document.querySelector('.decisoes-outras [aria-expanded="true"]');
+  const names = [next?.dataset.focus, title?.dataset.focus];
+  setTimeout(() => {
+    const node = names.map((name) => name && document.querySelector(`[data-focus="${name}"]`)).find(Boolean);
+    if (node) node.focus(); else focusDecision(key);
+  }, 100);
+}
+
 async function renderDecisions() {
   if (!app.decisoes) await loadDecisions();
   openLinkedDecision();
@@ -4502,7 +4527,7 @@ async function renderDecisions() {
       onclick: () => { keys.forEach((key) => app.decisoesEscolha.add(key)); render(); } }, `Selecionar todas (${keys.length})`) : null;
   };
   const section = (title, note, list) => list.length ? h("section", { class: "decisoes-secao", "aria-label": title },
-    h("header", {}, h("h2", {}, title), h("span", { class: "contador" }, list.length), note ? h("p", {}, note) : null), all(title, list), cards(list)) : null;
+    h("header", {}, h("h2", { tabindex: "-1", "data-focus": "secao" + title }, title), h("span", { class: "contador" }, list.length), note ? h("p", {}, note) : null), all(title, list), cards(list)) : null;
   // No fim e fechadas; a que a pessoa abriu continua aberta quando a tela se redesenha.
   const folded = (key, title, note, list) => list.length ? h("details", { class: "recolhivel decisoes-fim", open: Boolean(app.decisoesFim?.has(key)),
     ontoggle: (event) => { const opened = app.decisoesFim ||= new Set(), open = event.target.open; if (open === opened.has(key)) return; opened[open ? "add" : "delete"](key); if (app.decisoesEscolha) render(); } },
@@ -6989,7 +7014,7 @@ function loadingState() {
     h("div", { class: "esqueleto-pilha", "aria-hidden": "true" }, Array.from({ length: 3 }, () => h("div", { class: "esqueleto" }))));
 }
 
-const CONTROLS = "button, input, select, a, .card, .card-issue-linha";
+const CONTROLS = "button, input, select, a, .card, .card-issue-linha, [data-focus]";
 
 function rememberControl() {
   const focused = document.activeElement;

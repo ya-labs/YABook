@@ -107,6 +107,50 @@ class DescartarDecisaoTest(unittest.TestCase):
         self.web.esperar(NA_TELA % 4, "a decisão voltar")
         self.web.esperar("document.activeElement?.dataset.focus === 'decisao%s'" % ("1" * 16), "o foco na decisão que voltou")
 
+    def test_trazer_de_volta_pelo_teclado_leva_o_foco_ao_proximo_e_depois_ao_titulo(self):
+        self.preparar()
+        for n in (3, 2, 1):
+            self.web.clicar(".decisao button", "Descartar")
+            self.web.esperar(NA_TELA % n, "a decisão sair")
+        self.web.clicar("summary", "Descartadas: 3")
+        self.web.esperar("document.querySelectorAll('.decisao.marcada').length === 3", "a lista abrir")
+        voltar = "(() => { const lista = [...document.querySelectorAll('.decisao.marcada')], li = lista.at(%d); window.vizinha = li.nextElementSibling?.querySelector('.decisao-corpo').dataset.focus; [...li.querySelectorAll('button')].find((no) => no.textContent === 'Trazer de volta').focus(); })()"
+        gravado = "!app.decisoesMarcando && !app.decisoesCarregando"
+        self.web.js(voltar % 0)
+        self.web.tecla("Enter")
+        self.web.esperar(NA_TELA % 2, "a decisão voltar")
+        self.web.esperar("document.activeElement?.dataset.focus === window.vizinha && " + gravado, "o foco na próxima")
+        self.web.js(voltar % -1)
+        self.web.tecla("Enter")
+        self.web.esperar(NA_TELA % 3, "a decisão voltar")
+        self.web.esperar("document.activeElement?.dataset.focus === 'fimdescartadas' && " + gravado, "o foco no título")
+        self.web.js("render().then(() => 0)")
+        self.assertEqual(self.web.js("document.activeElement?.dataset.focus"), "fimdescartadas")
+
+    def test_leitura_pedida_antes_da_marca_nao_faz_a_decisao_piscar(self):
+        self.preparar()
+        self.web.esperar(NA_TELA % 4, "as perguntas")
+        for gravando in (True, False):  # a leitura antiga chega antes e depois de a marca ser gravada
+            self.web.js("""(() => {
+              window.antes ||= window.chatRequest;
+              window.vistos = []; window.leituras = 0;
+              let valor = app.decisoes;
+              Object.defineProperty(app, "decisoes", { configurable: true, get: () => valor, set: (novo) => { valor = novo; window.vistos.push(openDecisions().length); } });
+              const leitura = new Promise((fim) => { window.soltarLeitura = fim; }), gravacao = new Promise((fim) => { window.soltarGravacao = fim; });
+              window.chatRequest = async (caminho, corpo) => {
+                const lido = await window.antes(caminho, corpo);
+                if (caminho === "/api/decisoes") { if (corpo) await gravacao; else if (!window.leituras++) await leitura; }
+                return lido;
+              };
+              loadDecisions();
+            })()""")
+            self.web.esperar("window.leituras === 1", "a leitura antiga estar no ar")
+            self.web.clicar(".decisao button", "Descartar")
+            for nome in ("Leitura", "Gravacao") if gravando else ("Gravacao", "Leitura"):
+                self.web.js("window.soltar%s(); new Promise((fim) => setTimeout(fim, 150))" % nome)
+            self.web.esperar("window.leituras === 2 && !app.decisoesCarregando && !app.decisoesMarcando", "a leitura nova")
+            self.assertEqual(set(self.web.js("window.vistos")), {3 if gravando else 2})
+
     def test_selecionar_varias_e_descartar_de_uma_vez(self):
         self.preparar()
         self.web.clicar("button", "Selecionar várias")

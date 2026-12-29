@@ -84,6 +84,7 @@ cards com `aguardando` Você e as perguntas da fila. A recomendação é lida da
 `Recomendo …` junto da pergunta. Dá para deixar uma decisão para depois; a
 escolha vale nesta máquina. Descartar tira a decisão da lista, do número e do aviso, sem responder ao chat nem mexer no card;
 vale em todas as máquinas (`decisoes/<máquina>.jsonl` no Tasks, só com a chave e a hora) e tem volta em "Descartadas".
+A mesma pergunta repetida pelo chat continua descartada, até a pessoa falar nele e a pergunta vir de novo.
 "Entregas sem PR", no fim e fora do número, são as branches prontas que nenhum remoto tem. Com o quadro ligado, cada decisão nova dá um aviso do sistema, uma vez só;
 o sino no topo da tela e do painel Decisões liga e desliga esse aviso neste PC, sem reiniciar o quadro
 (`tasks.avisar_decisoes` na configuração), e o número no menu continua. O agente também pode

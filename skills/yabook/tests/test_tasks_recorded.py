@@ -200,6 +200,16 @@ class RecordedTest(unittest.TestCase):
         self.say("pode", conversation=new)
         self.assertEqual((self.found(), [item["chave"] for item in self.maybe()]), ([], [other]))
 
+    def test_recording_again_a_discarded_question_opens_it_only_after_the_person_speaks(self):
+        key = self.record()
+        decisions.handle(self.store, dict(chave=key, marca="descartada"), machine="casa")
+        self.say("Terminei minha parte.", kind="peer")
+        self.assertEqual(self.record(), key)
+        self.assertEqual([item["marca"] for item in self.found()], ["descartada"])
+        self.say("faça o próximo")
+        self.assertEqual(self.record(), key)
+        self.assertEqual([(item["chave"], item["marca"]) for item in self.found()], [(key, None)])
+
     def test_an_answer_given_before_the_id_changed_still_counts(self):
         key = self.record()
         self.say("pode")

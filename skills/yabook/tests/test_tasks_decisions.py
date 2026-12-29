@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import yabook_tasks as cli
-from tasks_runtime import agents as cli_agents, capture, decisions, fronts
+from tasks_runtime import agents as cli_agents, capture, decisions, events, fronts
 from tasks_runtime.commands import Tasks
 from tasks_runtime.store import TaskStore, scaffold
 
@@ -566,22 +566,138 @@ class DecisionsTest(unittest.TestCase):
     def marks(self):
         return {item["texto"]: item["marca"] for item in self.found()}
 
+    def line(self, key, minutes, marca="descartada", machine="casa"):
+        """Uma linha gravada `minutes` depois de agora (negativo: antes)."""
+        when = (NOW + datetime.timedelta(minutes=minutes)).isoformat(timespec="microseconds")
+        events._append(self.store.root / decisions.DISCARDS / (machine + ".jsonl"), dict(ts=when, chave=key, marca=marca))
+
+    def lines(self, machine="casa"):
+        return (self.store.root / decisions.DISCARDS / (machine + ".jsonl")).read_text(encoding="utf-8").splitlines()
+
     def test_the_discarded_question_does_not_return_and_a_new_one_of_the_same_chat_does(self):
         self.app(1)
-        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", days=1)
+        ask = "Pronto.\n\nPosso juntar?"
+        self.chat(1, "P: arrume", ask)
         watch, shown = self.watch()
         watch.tick()
         old, = self.found()
-        self.mark("descartada", old["chave"])
-        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "P: espere", "Certo.\n\nPosso publicar?")
-        same, = self.found()
-        self.assertEqual((same["chave"], same["marca"]), (old["chave"], "descartada"))
+        self.line(old["chave"], -2.5)  # entre a segunda e a terceira das quatro falas
+        # O chat só repetiu: recado de outra sessão, aviso automático e retorno de ferramenta não são a pessoa.
+        path = self.home / ".claude/projects/p" / (CHAT % 1 + ".jsonl")
+        notice = dict(type="user", origin=dict(kind="task-notification"), message=dict(role="user", content="<task-notification>fim</task-notification>"))
+        tool = dict(type="user", message=dict(role="user", content=[dict(type="tool_result", tool_use_id="t1", content="ok")]))
+        for between in (None, notice, tool):
+            self.chat(1, "P: arrume", ask, "O: terminei a parte 20", ask)
+            if between:
+                rows = path.read_text(encoding="utf-8").splitlines()
+                rows[2] = json.dumps(dict(between, timestamp=json.loads(rows[2])["timestamp"]), separators=(",", ":"))
+                path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            decisions._found.clear()
+            same, = self.found()
+            self.assertEqual((same["chave"], same["marca"]), (old["chave"], "descartada"), between)
         watch.tick(), watch.tick()
-        self.assertEqual(shown, [])
-        self.chat(1, "P: arrume", "Pronto.\n\nPosso publicar?", "P: espere", "Certo.\n\nPosso apagar o antigo?")
+        self.assertEqual((shown, len(self.lines())), ([], 1))
+        # A pessoa falou depois do descarte e a pergunta veio depois: é outra, mesmo com o texto igual.
+        self.chat(1, "P: arrume", ask, "P: faça o PR 20", ask)
+        decisions._found.clear()
+        same, = self.found()
+        self.assertEqual((same["chave"], same["marca"]), (old["chave"], None))
+        watch.tick(), watch.tick(), watch.tick()
+        self.assertEqual((len(shown), len(self.lines())), (1, 2))
+        self.chat(1, "P: arrume", ask, "P: espere", "Certo.\n\nPosso apagar o antigo?")
+        decisions._found.clear()
         new, = self.found()
         self.assertNotEqual(new["chave"], old["chave"])
         self.assertIsNone(new["marca"])
+
+    def test_what_the_person_said_before_discarding_does_not_bring_it_back(self):
+        ask = "Pronto.\n\nPosso juntar?"
+        self.app(1)
+        self.chat(1, "P: arrume", ask, "P: e agora", ask, "O: lembrete", ask)
+        self.line(self.found()[0]["chave"], -2.5)
+        self.assertEqual(self.marks(), {"Posso juntar?": "descartada"})
+
+    def test_when_the_history_read_begins_after_the_discard_the_question_appears(self):
+        ask = "Pronto.\n\nPosso juntar?"
+        self.app(1)
+        self.chat(1, "P: arrume", ask, "O: " + "x" * 3000, "O: lembrete", ask)
+        self.line(self.found()[0]["chave"], -3.5)
+        self.assertEqual(self.marks(), {"Posso juntar?": "descartada"})
+        decisions._found.clear()
+        with patch.object(decisions, "TAIL", 1500):
+            self.assertEqual(self.marks(), {"Posso juntar?": None})
+
+    def test_a_clock_ahead_in_the_other_computer_does_not_swallow_the_mark(self):
+        key = (self.ask("Vitrine", "Qual cor usar?"), self.found()[0]["chave"])[1]
+        self.line(key, 60, machine="trabalho")
+        self.mark(None, key)
+        self.assertEqual(self.marks(), {"Qual cor usar?": None})
+        self.mark("descartada", key)
+        self.assertEqual(self.marks(), {"Qual cor usar?": "descartada"})
+        # A hora do descarte é a daqui, não a adiantada: a pergunta feita daqui a pouco não fica escondida.
+        self.assertLess(decisions.rounds._moment(decisions.discarded(self.store)[key]), NOW + datetime.timedelta(minutes=30))
+
+    def test_a_return_after_a_discard_with_the_clock_ahead_is_written_once(self):
+        item = dict(repositorio="loja", nomes=["vitrine"], assunto="feat: trocar a vitrine", em=int(NOW.timestamp()) + 7200)
+        with patch.object(decisions.unpublished, "overview", return_value=[item]), patch.object(decisions.authors, "find", return_value=None):
+            self.line(self.found()[0]["chave"], 60, machine="trabalho")
+            for _ in range(3):
+                self.assertIsNone(self.found()[0]["marca"])
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_the_app_changing_the_conversation_id_keeps_it_discarded(self):
+        ask = "Pronto.\n\nPosso juntar?"
+        self.app(1)
+        self.chat(1, "P: arrume", ask, "O: lembrete", ask)
+        watch, shown = self.watch()
+        watch.tick()
+        key = self.found()[0]["chave"]
+        self.line(key, -2.5)
+        self.app(1, sessionId="local_1", cliSessionId=CHAT % 2, priorCliSessionIds=[CHAT % 1])
+        self.chat(2, "P: arrume", ask, "O: lembrete", ask)
+        self.assertEqual(self.marks(), {"Posso juntar?": "descartada"})
+        watch.tick(), watch.tick()
+        self.assertEqual(shown, [])
+        self.mark(None, self.found()[0]["chave"])
+        self.assertEqual(self.marks(), {"Posso juntar?": None})
+        watch.tick(), watch.tick()
+        self.assertEqual(shown, [])  # trazer de volta não avisa
+        self.mark("descartada", self.found()[0]["chave"])
+        self.assertEqual(self.marks(), {"Posso juntar?": "descartada"})
+
+    def test_a_cut_line_does_not_swallow_the_next_discard(self):
+        self.ask("Vitrine", "Qual cor usar?")
+        path = self.store.root / decisions.DISCARDS / "casa.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'{"ts":"2026-12-01T10:00:00-03:00","cha')
+        self.mark("descartada", self.found()[0]["chave"])
+        self.assertEqual(self.marks(), {"Qual cor usar?": "descartada"})
+
+    def test_a_line_whose_key_is_not_text_is_ignored(self):
+        self.ask("Vitrine", "Qual cor usar?")
+        for key in (["a"], dict(a=1), None, 7):
+            self.line(key, 0)
+        self.mark("descartada", self.found()[0]["chave"])
+        self.assertEqual(self.marks(), {"Qual cor usar?": "descartada"})
+
+    def test_a_failure_while_discarding_many_leaves_none(self):
+        for title in ("A", "B", "C"):
+            self.ask(title, "Cor de %s?" % title)
+        first, *others = [item["chave"] for item in self.found()]
+        self.mark("descartada", first)
+        path, calls = self.store.root / decisions.DISCARDS / "casa.jsonl", []
+        before = path.read_bytes()
+
+        def fail(_):
+            calls.append(1)
+            raise OSError("sem disco")
+        with patch.object(decisions, "save_state"), patch.object(events.os, "fsync", fail), self.assertRaises(OSError):
+            self.mark("descartada", *others)
+        self.assertEqual((path.read_bytes(), len(calls)), (before, 1))
+        self.assertEqual(set(decisions.discarded(self.store)), {first})
+        with patch.object(decisions, "save_state"), patch.object(events.os, "fsync") as disk:
+            self.mark("descartada", *others)
+        self.assertEqual(disk.call_count, 1)  # uma escrita só
 
     def test_discard_reaches_the_other_computer_without_alert_text_or_conflict(self):
         card = self.ask("Vitrine secreta", "Qual cor usar?")
@@ -589,7 +705,7 @@ class DecisionsTest(unittest.TestCase):
         self.mark("descartada", key, machine="trabalho")
         (self.store.root / decisions.STATE).unlink()  # aqui é o outro PC: só chegou o que sincroniza
         self.mark("descartada", key)  # os dois marcam: cada um só escreve no próprio arquivo
-        decisions._discard(self.store, "casa", key, "descartada")
+        decisions._discard(self.store, "casa", [key], "descartada")
         files = sorted((self.store.root / decisions.DISCARDS).iterdir())
         self.assertEqual([path.name for path in files], ["casa.jsonl", "trabalho.jsonl"])
         for path in files:
@@ -604,7 +720,7 @@ class DecisionsTest(unittest.TestCase):
         watch, shown = self.watch()
         watch.tick()
         self.ask("Vitrine", "Qual cor usar?")
-        decisions._discard(self.store, "trabalho", self.found()[0]["chave"], "descartada")
+        decisions._discard(self.store, "trabalho", [self.found()[0]["chave"]], "descartada")
         watch.tick(), watch.tick()
         self.assertEqual(shown, [])
 
