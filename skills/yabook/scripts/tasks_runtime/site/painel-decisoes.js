@@ -519,7 +519,7 @@
         if (!sim) { troca.fechar(); pedida = ""; return parar(); }
         if (!voltou) outros = false;  // sempre fechada ao abrir; de volta de oculta, fica como estava
         grupos = agrupar();
-        if (aberta && !achar(aberta.item.chave)) aberta = null;  // saiu da lista com o painel fechado: não há o que avisar
+        if (!voltou && aberta && !achar(aberta.item.chave)) aberta = null;  // saiu da lista com o painel fechado: não há o que avisar; oculto, avisa
         vigia = setInterval(conferir, 1000);
         desenhar();
         ler();

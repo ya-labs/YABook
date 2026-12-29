@@ -164,6 +164,154 @@ class OcultarPaineisTest(unittest.TestCase):
         self.web.tecla("\\")
         self.assertEqual(self.olho(), OCULTAR)
 
+    def ir(self, tela):
+        self.web.js("location.hash = %s" % json.dumps(tela))
+        self.web.esperar("app.view === %s && document.getElementById('conteudo').getAttribute('aria-busy') === 'false'" % json.dumps(tela), "a tela " + tela)
+        self.web.js("new Promise((fim) => setTimeout(fim, 300))")
+
+    def do_servidor(self):
+        """Recarrega sem as respostas inventadas, que seguram a leitura das telas Conversas e Testes."""
+        self.web.abrir("about:blank")
+        self.web.abrir(self.base.url)
+        self.web.ver("Trocar a vitrine")
+
+    def clique_duplo(self):
+        x, y = self.web._ponto(".pn-olho", None)
+        self.web._mouse("mouseMoved", x, y)
+        for vez in (1, 2):
+            for tipo in ("mousePressed", "mouseReleased"):
+                self.web._mouse(tipo, x, y, button="left", clickCount=vez)
+
+    def test_em_todas_as_telas_do_menu_o_botao_fica_a_vista_e_clicavel(self):
+        self.do_servidor()
+        self.abrir(decisoes="dir", agentes="livre")
+        telas = self.web.js("menuOrder()")
+        self.assertIn("conversas", telas)
+        for tela in telas:
+            with self.subTest(tela=tela):
+                self.web.tamanho(1366)
+                self.ir(tela)
+                caixas = self.web.js(CAIXAS)
+                self.assertEqual(len(caixas), 2)
+                self.web.clicar(".pn-olho")  # falha se o botão não aparece ou se algo o cobre
+                self.assertEqual((self.web.js(CAIXAS), self.olho()), ({}, mostrar(2)))
+                self.web.clicar(".pn-olho")
+                self.assertEqual((self.web.js(CAIXAS), self.olho()), (caixas, OCULTAR))
+
+    def test_na_tela_agentes_a_busca_nao_cobre_os_botoes(self):
+        self.ir("agentes")
+        for largura in (1110, 1366, 1920):
+            for modo in ("livre", "dir"):
+                with self.subTest(largura=largura, modo=modo):
+                    self.web.tamanho(largura)
+                    self.web.js("Paineis.mesa.padrao()")
+                    self.abrir(decisoes=modo)
+                    juntos = self.web.js("(() => { const busca = document.querySelector('.barra-filtro .filtro').getBoundingClientRect(); return [...document.querySelectorAll('.projeto h1, .projeto-acoes > :not([hidden])')].filter((no) => { const r = no.getBoundingClientRect(); return r.left < busca.right && busca.left < r.right && r.top < busca.bottom && busca.top < r.bottom; }).map((no) => no.className || no.id || no.tagName); })()")
+                    self.assertEqual(juntos, [])
+
+    def test_em_conversas_fica_no_fim_da_barra_e_nao_muda_o_resto(self):
+        self.web.tamanho(1366)
+        self.do_servidor()
+        medidas = "['.chats-recortes', '.chats-barra', '.chats-area'].map((nome) => { const r = document.querySelector(nome).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); })"
+        self.web.js("setPref('conversas.recorte', 'tudo')")
+        self.ir("conversas")
+        self.web.ver("Medidas da vitrine", ".chats-barra")
+        antes = self.web.js(medidas)
+        self.assertIsNone(self.olho())
+        self.web.js("location.reload()")
+        self.web.esperar("window.Paineis?.mesa && document.querySelector('.chats-topo > .pn-olho')", "a tela Conversas recarregar com o botão")
+        self.web.ver("Medidas da vitrine", ".chats-barra")
+        self.web.js("new Promise((fim) => setTimeout(fim, 600))")  # a entrada da tela desloca tudo por um instante
+        self.assertEqual(self.web.js(medidas), antes)  # sem painel aberto, a tela é a mesma de antes
+        self.abrir(agentes="livre")
+        depois = self.web.js(medidas)
+        self.assertEqual((depois[0], depois[2]), (antes[0], antes[2]))
+        self.assertEqual(depois[1][:2] + depois[1][3:], antes[1][:2] + antes[1][3:])  # só a faixa das abas cede largura
+        olho = self.web.js("(() => { const r = document.querySelector('.pn-olho').getBoundingClientRect(); return [r.left, r.right]; })()")
+        self.assertGreaterEqual(olho[0], depois[1][2])
+        self.assertLessEqual(abs(olho[1] - antes[1][2]), 1)
+        self.web.js("document.querySelector('.pn-olho').focus()")
+        self.ir("quadro")
+        self.assertTrue(self.web.js("document.querySelector('.pn-olho').matches('.projeto-acoes > :first-child')"))
+
+    def test_em_conversas_estreita_o_botao_traz_de_volta(self):
+        self.abrir(agentes="livre")
+        self.web.clicar(".pn-olho")
+        self.web.tamanho(480, 800)
+        self.ir("conversas")
+        self.assertEqual(self.olho(), mostrar(1))
+        linhas = self.web.js("['.chats-recortes', '.pn-olho', '.chats-barra'].map((nome) => Math.round(document.querySelector(nome).getBoundingClientRect().top))")
+        self.assertLess(abs(linhas[0] - linhas[1]), 20)
+        self.assertGreater(linhas[2], linhas[1])
+        self.web.clicar(".pn-olho")
+        self.assertEqual(list(self.web.js(CAIXAS)), ["pn-agentes"])
+
+    def test_clique_duplo_termina_como_comecou(self):
+        self.web.tamanho(1366)
+        self.abrir(decisoes="dir", agentes="livre")
+        caixas = self.web.js(CAIXAS)
+        self.web.js("window.vezes = 0; addEventListener('mesa:mudou', () => { window.vezes++; })")
+        self.clique_duplo()
+        self.assertEqual((self.web.js(CAIXAS), self.olho()), (caixas, OCULTAR))
+        self.assertGreaterEqual(self.web.js("window.vezes"), 2)  # ocultou e mostrou; não ignorou os dois
+        self.web.js("new Promise((fim) => setTimeout(fim, 700))")
+        self.web.clicar(".pn-olho")
+        self.web.js("new Promise((fim) => setTimeout(fim, 700))")
+        self.clique_duplo()  # ao mostrar, o painel aparece onde estava o mouse: o segundo clique não é dele
+        self.assertEqual((self.web.js(CAIXAS), self.olho()), ({}, mostrar(2)))
+        self.web.js("new Promise((fim) => setTimeout(fim, 700))")
+        self.web.clicar(".pn-olho")
+        self.assertEqual(self.web.js(CAIXAS), caixas)
+
+    def test_clique_em_outro_lugar_logo_depois_vale(self):
+        self.abrir(decisoes="dir")
+        self.web.clicar(".pn-olho")
+        self.web.clicar(".pn-atalho", "Agentes")
+        self.assertEqual(sorted(self.web.js(CAIXAS)), ["pn-agentes", "pn-decisoes"])
+
+    def test_tecla_devolve_o_foco_a_quem_estava(self):
+        self.abrir(agentes="livre", decisoes="dir")
+        for alvo in ("#pn-agentes [data-fechar]", "#pn-agentes [data-foco]", ".dc-item .dc-alvo"):
+            with self.subTest(alvo=alvo):
+                self.web.js("window.alvo = document.querySelector(%s); window.alvo.focus()" % json.dumps(alvo))
+                self.assertTrue(self.web.js("document.activeElement === window.alvo"))
+                self.web.tecla("\\")
+                self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
+                self.web.tecla("\\")
+                self.assertTrue(self.web.js("document.activeElement === window.alvo"))
+        self.web.js("window.alvo = document.getElementById('abrir-planos'); window.alvo.focus()")  # fora dos painéis, nem sai
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js("document.activeElement === window.alvo"))
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js("document.activeElement === window.alvo"))
+        self.web.js("window.alvo = document.querySelector('#pn-agentes [data-fechar]'); window.alvo.focus()")
+        self.web.tecla("\\")
+        self.web.js("window.alvo.remove()")
+        self.web.tecla("\\")
+        self.assertTrue(self.web.js("document.activeElement.matches('.pn-olho')"))
+
+    def test_decisao_aberta_que_sai_enquanto_oculta_avisa_ao_mostrar(self):
+        self.abrir(decisoes="livre")
+        self.web.clicar(".dc-item[data-chave=muda] .dc-alvo")
+        self.web.ver("Planto a rosa", ".dc-uma")
+        self.web.clicar(".pn-olho")
+        self.web.js("window.reler(window.lidas.filter((item) => item.chave !== 'muda'))")
+        self.web.clicar(".pn-olho")
+        self.web.ver("Já não espera por você.", ".dc-resolve")
+        self.web.ver("Planto a rosa", ".dc-uma")
+        self.web.js("Paineis.mesa.fechar('decisoes'); Paineis.mesa.abrir('decisoes')")  # fechar de verdade continua sem aviso
+        self.assertTrue(self.web.js("document.querySelector('.dc-uma').hidden"))
+
+    def test_mostrar_tira_o_aviso_de_ocultos(self):
+        self.abrir(agentes="livre")
+        aviso = "(() => { const no = document.querySelector('.pn-recado'); return no.classList.contains('visivel') && no.textContent; })()"
+        for trazer in ("document.querySelector('.pn-olho').click()", "Paineis.mesa.abrir('agentes')"):
+            with self.subTest(trazer=trazer):
+                self.web.js("document.querySelector('.pn-olho').click()")
+                self.assertIn("Painéis ocultos", self.web.js(aviso))
+                self.web.js(trazer)
+                self.assertFalse(self.web.js(aviso))
+
     def test_card_aberto_no_quadro_continua_aberto(self):
         self.abrir(agentes="livre")
         self.web.js("openTask(%s)" % json.dumps(self.base.id["vitrine"]))

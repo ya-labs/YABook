@@ -81,7 +81,7 @@
     // Ocultar não fecha: `aberto` fica como estava, e `E.oculto` tira todos da vista até a pessoa pedir de volta.
     const guardados = () => E.ordem.filter((id) => pecas.has(id) && P(id).aberto);
     const abertos = () => (E.oculto ? [] : guardados());
-    let voltando = false;
+    let voltando = false, antes = null;
     const paraFrente = (id) => { E.ordem = [...E.ordem.filter((outro) => outro !== id), id]; };
     // No celular a navegação fica em cima, na largura toda: não tira espaço dos lados.
     const larguraNav = () => (nav.offsetWidth < win.innerWidth / 2 ? nav.offsetWidth : 0);
@@ -256,17 +256,26 @@
       voltando = true;
       aplicar();
       voltando = false;
+      recado.classList.remove("visivel");  // o aviso de que estão ocultos já não vale
+      dizer("Painéis de volta");
     }
 
-    // Oculta todos ou mostra os mesmos, cada um como estava.
-    function tudo() {
+    // Oculta todos ou mostra os mesmos, cada um como estava. Pela tecla, o foco só sai de onde estava se o lugar sumir, e volta.
+    function tudo(tecla) {
       const ids = guardados();
       if (!ids.length) return;
-      if (E.oculto) { mostrar(); return dizer("Painéis de volta"); }
+      if (E.oculto) {
+        mostrar();
+        if (tecla && antes?.de.isConnected && [antes.para, doc.body].includes(doc.activeElement)) antes.de.focus({ preventScroll: true });
+        antes = null;
+        return;
+      }
+      const de = doc.activeElement, fica = tecla && de && de !== doc.body && !andar.contains(de);
       for (const id of ids) pecas.get(id).fecharMenu();
       E.oculto = true;
       aplicar();
-      aoOcultar();
+      if (!fica) aoOcultar();
+      antes = tecla && de && de !== doc.body ? { de, para: doc.activeElement } : null;
       dizer("Painéis ocultos. A tecla \\ traz de volta.", true);
     }
 
@@ -494,7 +503,7 @@
     doc.addEventListener("keydown", (e) => {
       if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
       if (porCima() || e.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
-      if (e.key === "\\") { e.preventDefault(); return tudo(); }
+      if (e.key === "\\") { e.preventDefault(); return tudo(true); }
       const ids = [...pecas.keys()].filter((id) => aVista().includes(id));
       if (e.key !== "F6" || !ids.length) return;
       e.preventDefault();
@@ -1144,7 +1153,18 @@
       return [id, botao];
     }));
     // Fica antes dos outros: ao aparecer ou mostrar quantos são, não tira nenhum deles do lugar.
-    const olho = h("button", { type: "button", class: "botao pn-olho", hidden: true, onclick: () => mesa.tudo() });
+    const olho = h("button", { type: "button", class: "botao pn-olho", hidden: true, onclick: (e) => { clique = e.detail ? e : null; mesa.tudo(); } });
+    // Ocultar um painel encaixado tira o botão de baixo do mouse. O segundo clique do duplo, no mesmo ponto, ainda é dele.
+    let clique = null, segundo = false;
+    const doOlho = (e) => {
+      if (e.type === "pointerdown") segundo = Boolean(clique) && e.button === 0 && e.timeStamp - clique.timeStamp < 500 && Math.hypot(e.clientX - clique.clientX, e.clientY - clique.clientY) < 5 && !olho.contains(e.target);
+      if (!segundo || e.type === "click" && !e.detail) return;
+      e.stopImmediatePropagation();
+      if (e.type === "pointerdown") return;
+      e.preventDefault();
+      if (e.type === "click") { segundo = false; clique = e; mesa.tudo(); }
+    };
+    for (const tipo of ["pointerdown", "mousedown", "click"]) window.addEventListener(tipo, doOlho, true);
     const verOlho = ({ total, oculto }) => {
       olho.hidden = !total;
       olho.classList.toggle("marcado", oculto);
@@ -1153,7 +1173,7 @@
       olho.setAttribute("aria-label", oculto ? `Mostrar painéis: ${total} ${total === 1 ? "oculto" : "ocultos"}` : "Ocultar painéis");
     };
     const mesa = Mesa({ camada: document.body, nav: document.querySelector(".navegacao"), area: document.querySelector(".area-trabalho"), rolagem: () => document.querySelector(".quadro"),
-      alto: () => Math.max(...[topo, document.querySelector(".barra-filtro")].map((barra) => barra.getBoundingClientRect().bottom)),
+      alto: () => Math.max(...[topo, document.querySelector(".barra-filtro"), olho.parentElement].filter(Boolean).map((barra) => barra.getBoundingClientRect().bottom)),
       trilho: () => document.querySelector(".borda-aviso:not([hidden])"),
       porCima: () => !document.getElementById("painel").hidden || Boolean(app.visualizador || document.querySelector("dialog[open], :popover-open")),
       aoMudar: (paineis, todos) => { paineis.forEach(({ id, visivel }) => botoes.get(id)?.setAttribute("aria-pressed", String(visivel))); verOlho(todos); },
@@ -1163,6 +1183,16 @@
       botoes.get(id).addEventListener("click", () => mesa.alternar(id, botoes.get(id)));
     }
     topo.querySelector(".projeto-acoes").prepend(olho, ...botoes.values());
+    // A tela Conversas esconde o topo das outras: lá o botão fica no fim da barra dela.
+    const porOlho = () => {
+      const barra = document.documentElement.dataset.visao === "conversas" && app.chats?.node.querySelector(".chats-topo"), lugar = barra || topo.querySelector(".projeto-acoes");
+      if (olho.parentElement === lugar) return;
+      const foco = document.activeElement === olho;
+      if (barra) barra.append(olho); else lugar.prepend(olho);
+      if (foco) olho.focus({ preventScroll: true });
+    };
+    new MutationObserver(porOlho).observe(document.documentElement, { attributeFilter: ["data-visao"] });
+    porOlho();
     mesa.aplicar(false);
     return mesa;
   }
