@@ -235,7 +235,7 @@ print(_save(Vault(base), Path(config), project, "pref-automatica", value), sorte
         self.cli("learn-triggers", "--id", "kn-geral", "--phrase", "perguntareservada do projeto", "--actor", "teste", "--workspace", str(self.other))
         candidate = self.cli("casos")["candidatos"][0]["id"]
         self.mark()
-        self.assertEqual(self.cli("casos")["candidatos"], [])
+        self.assertTrue(self.cli("casos")["candidatos"][0]["so_neste_pc"])
         self.record("fulano")
         self.cli("retorno", "kn-fulano", "--marca", "errado")
         path = self.link()
@@ -244,7 +244,9 @@ print(_save(Vault(base), Path(config), project, "pref-automatica", value), sorte
         self.assertEqual(done.returncode, 0, done.stderr)
         self.cli("publish")
         self.assertNotIn("fulano", self.sent(path))
-        self.cli("casos-aprovar", candidate, code=1)
+        self.assertEqual(self.cli("casos-aprovar", candidate)["publicacao"]["status"], "local_only")
+        self.assertEqual(self.cli("casos")["casos"], 1)
+        self.assertFalse((self.base / "avaliacao").exists())
         self.save(self.entry("misturado"), self.entry("livre", scope=["Org", "Geral"]), folder=self.other, code=1)
         (self.home / "base-so-neste-pc").rename(self.home / "sumiu")
         self.record("depois", code=1)
@@ -252,6 +254,43 @@ print(_save(Vault(base), Path(config), project, "pref-automatica", value), sorte
         (self.home / "sumiu").rename(self.home / "base-so-neste-pc")
         self.assertEqual(self.record("depois")["status"], "memory_updated")
         self.assertNotIn("depois", self.sent(path))
+
+    def test_links_with_general_knowledge_stay(self):
+        self.save(self.entry("vizinho", scope=["Org", "Geral"]), folder=self.other)
+        link = [dict(type="depends", target="kn-vizinho")]
+        self.save(self.entry("antes", relations=link))
+        self.save(dict(collection="groups", id="top-geral", value=dict(title="Assunto geral", scope=["Org"], members=["kn-vizinho", "kn-antes"])), command="prepare")
+        pending = self.cli("pending")
+        self.cli("apply", pending["id"], "--approval-hash", pending["approval_hash"])
+        self.assertEqual(self.mark()["ligacoes_cortadas"], 1)
+        self.save(self.entry("depois", relations=link))
+        for name in ("antes", "depois"):
+            self.assertEqual(self.cli("show", "kn-" + name)["relations"], link)
+        self.save(self.entry("errado", relations=[dict(type="depends", target="kn-inexistente")]), code=1)
+        self.assertEqual(self.cli("show", "top-geral")["members"], ["kn-vizinho"])
+        path = self.link()
+        self.cli("publish")
+        self.assertNotIn("kn-antes", self.sent(path))
+
+    def test_deleted_id_stays_deleted_and_can_be_used_again(self):
+        self.record("some")
+        path = self.link()
+        self.cli("publish")
+        self.mark()
+        self.record("nunca")
+        self.cli("retorno", "kn-nunca", "--marca", "errado")
+        removal = self.save(*(dict(collection="records", id="kn-" + name, delete=True) for name in ("some", "nunca")), command="prepare")
+        self.cli("apply", removal["id"], "--approval-hash", removal["approval_hash"])
+        self.mark("--desfazer", "--confirmado")
+        self.mark()
+        self.cli("show", "kn-some", code=1)
+        done = subprocess.run([sys.executable, str(SCRIPTS / "yabook_memory.py"), "--root", str(self.base), "clean-done", "--batches", "1", "--actor", "teste"],
+                              env=self.env, capture_output=True, text=True, encoding="utf-8", cwd=self.other)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.cli("publish")
+        self.assertNotIn("nunca", self.sent(path))
+        self.save(self.entry("nunca", scope=["Org", "Geral"], content="Outro assunto"), folder=self.other)
+        self.assertEqual(self.cli("show", "kn-nunca")["content"], "Outro assunto")
 
     def test_undo_needs_confirmation_and_keeps_what_was_private(self):
         self.mark()

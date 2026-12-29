@@ -370,12 +370,15 @@ def main():
         result = harvested.listing(vault.root)
     elif args.command == "casos-aprovar":
         from memory_runtime import cases as harvested
-        if so_neste_pc.is_open(vault, _config(), Path.cwd()):
+        parts = harvested.split(vault, args.ids)
+        if parts[0][0] is vault and so_neste_pc.is_open(vault, _config(), Path.cwd()):
             raise ValueError("Caso aprovado vai para o repositório da memória, e este projeto fica só neste PC: rode de outra pasta")
-        result = harvested.approve(vault, args.ids)
+        results = [harvested.approve(base, ids) for base, ids in parts]
+        result = results[0] if len(results) == 1 else dict(partes=results)
     elif args.command == "casos-descartar":
         from memory_runtime import cases as harvested
-        result = harvested.discard(vault.root, args.ids)
+        results = [harvested.discard(base.root, ids) for base, ids in harvested.split(vault, args.ids)]
+        result = dict(descartados=[i for part in results for i in part["descartados"]])
     elif args.command == "importancia":
         from memory_runtime import importance
         result = dict(registros=importance.table(vault, _stats_path(), args.ids, args.limite))

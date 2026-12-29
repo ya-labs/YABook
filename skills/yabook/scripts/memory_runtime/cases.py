@@ -15,6 +15,8 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .core import Vault
+
 CANDIDATES = Path(".yabook-local") / "avaliacao" / "candidatos.jsonl"
 CASES = Path("avaliacao") / "casos.json"
 MAX_PROMPT = 600
@@ -76,7 +78,19 @@ def add_candidate(root, prompt, expected, origin):
 
 
 def listing(root):
-    return dict(candidatos=_read(root), casos=len(cases(root)), arquivo=str(CASES).replace("\\", "/"))
+    from .so_neste_pc import SUFFIX
+    root = Path(root).expanduser()
+    kept = [dict(row, so_neste_pc=True) for row in _read(root.with_name(root.name + SUFFIX))]
+    return dict(candidatos=_read(root) + kept, casos=len(cases(root)), arquivo=str(CASES).replace("\\", "/"))
+
+
+def split(vault, ids):
+    """[(base, ids)]: candidato guardado só neste PC é aprovado ou descartado lá, sem envio (#1114)."""
+    from .so_neste_pc import private
+    other = private(vault)
+    kept = {row["id"] for row in _read(other.root)} & set(ids) if other else set()
+    parts = [(vault, [i for i in ids if i not in kept]), (other, [i for i in ids if i in kept])]
+    return [part for part in parts if part[1]] or [(vault, ids)]
 
 
 def _editable(root):
@@ -112,7 +126,10 @@ def approve(vault, ids, publish=None):
 def _approve(vault, ids, publish):
     if not ids:
         raise ValueError("Informe os candidatos a aprovar")
-    records = vault.snapshot()["records"]
+    from . import so_neste_pc
+    records = so_neste_pc.records(vault)
+    if so_neste_pc.is_private(vault):
+        records = so_neste_pc.records(Vault(so_neste_pc.shared_root(vault.root)))
     rows = _read(vault.root)
     missing = [row["esperados"][0] for row in rows if row["id"] in set(ids) and row["esperados"][0] not in records]
     if missing:

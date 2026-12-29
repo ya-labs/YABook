@@ -189,6 +189,9 @@ def learn(vault, payload, actor, config_path, workspace, queue=True, publish=Tru
             return _learn(vault, payload, actor, config_path, workspace, queue, publish)
         with vault.writing():
             result = _learn(vault, routed, actor, config_path, workspace, queue, publish, base, payload)
+            cut = sorted({old["group"] for old, new in zip(payload["changes"], routed["changes"]) if isinstance(old, dict) and "group" in old and "group" not in new})
+            if cut:
+                result = dict(result, aviso_assunto="O registro não entrou em %s: esse assunto é enviado e não pode citar um projeto só neste PC" % ", ".join(cut))
             return dict(result, so_neste_pc=True, base=str(vault.root))
 
 
@@ -210,7 +213,7 @@ def _learn(vault, payload, actor, config_path, workspace, queue, publish, base=N
     repeated = {index for index, change in enumerate(requested) if unchanged(snapshot, change)} if isinstance(requested, list) else set()
     if not isinstance(requested, list) or len(repeated) < len(requested):
         problems += assessment_problems(payload.get("assessment"))
-        problems += plan(snapshot, requested, repeated, learn=True)[2]
+        problems += plan(snapshot, requested, repeated, learn=True, known=so_neste_pc.shared_ids(vault))[2]
         problems += personal_data(snapshot, requested, [payload.get("assessment"), learning], actor)
     if problems:
         raise LoteError(problems)

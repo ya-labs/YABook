@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .core import read_json, snapshot_entries, stale_groups, write_json
+from .core import COLLECTIONS, read_json, snapshot_entries, stale_groups, write_json
 
 DEFAULTS = dict(days=14, changes=10, problems=10, max_days=30, proposal_days=14, hypothesis_days=60,
                 retention_floor=0.15)
@@ -166,10 +166,10 @@ def done_change(vault, batches, note="", cfg=None):
     antes (último clean-check desde a faxina anterior) e de depois, e as pendências mantidas."""
     batches = int(batches)
     snapshot = vault.snapshot()
-    from .so_neste_pc import private
-    hidden = {i for i in private(vault).snapshot()["records"]} if private(vault) else set()  # este registro é enviado: não cita os outros
+    here = {i for c in COLLECTIONS for i in snapshot[c]}
     def visible(items):
-        return [i for i in items if (i.get("id") if isinstance(i, dict) else i) not in hidden] if isinstance(items, list) else items
+        """O registro da faxina é enviado: não cita o que já saiu da base nem o que fica só neste PC (#1114)."""
+        return [i for i in items if not isinstance(i, str) or i in here]
     applied = changes_since(vault, last_cleanup(snapshot))
     after = diagnose(vault, cfg or {})
     pending = sum(len(v) for v in after["mechanical"].values())

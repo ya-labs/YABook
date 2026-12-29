@@ -508,8 +508,13 @@ class Vault:
                 _VALIDATED[key] = current[0]
         return data
 
+    def linked(self, snapshot):
+        """Na base que fica só neste PC (#1114), as ligações ao conhecimento geral apontam para a outra base."""
+        from . import so_neste_pc
+        return so_neste_pc.linked(snapshot) if so_neste_pc.is_private(self) else snapshot
+
     def validate(self, snapshot):
-        for collection, identifier, problem in snapshot_problems(snapshot):
+        for collection, identifier, problem in snapshot_problems(self.linked(snapshot)):
             raise ValueError("%s/%s: %s" % (collection, identifier, problem) if identifier else problem)
 
     def prepare(self, changes, assessment, actor, expected_base_hash=None, dry_run=False):
@@ -519,9 +524,9 @@ class Vault:
             before = self.snapshot()
             if expected_base_hash is not None and digest(before) != expected_base_hash:
                 raise ValueError("Base mudou durante a curadoria; reavaliar aprendizado")
-            proposed, previous, problems = plan(before, changes)
+            from .so_neste_pc import refuse, shared_ids
+            proposed, previous, problems = plan(before, changes, known=shared_ids(self))
             problems = assessment_problems(assessment) + problems + personal_data(before, changes, assessment, actor)
-            from .so_neste_pc import refuse
             problems += refuse(self, before, changes)
             if problems:
                 raise LoteError(problems)
@@ -534,7 +539,7 @@ class Vault:
                 proposed["metadata"]["schema_version"] = SCHEMA_VERSION
             stale = sorted(stale_groups(proposed) - stale_groups(before))
             from .views import render_views
-            derived = render_views(proposed)
+            derived = render_views(self.linked(proposed))
             affected_views = [p for p, content in derived.items() if not (self.root / p).exists() or
                               (self.root / p).read_text(encoding="utf-8") != content]
             affected_views += [p.relative_to(self.root).as_posix() for p in (self.root / "views/topics").glob("*.md")
@@ -636,7 +641,7 @@ class Vault:
         write_json(history, receipt)
         paths.append(history.relative_to(self.root).as_posix())
         from .views import write_views
-        paths.extend(write_views(self, proposal["result"]))
+        paths.extend(write_views(self, self.linked(proposal["result"])))
         # No recover, o que a tentativa interrompida já gravou não difere mais, mas também precisa ser publicado.
         paths.extend(proposal.get("derived_views", []))
         if "previous_metadata" in proposal:
@@ -648,8 +653,7 @@ class Vault:
             automatic = proposal["assessment"].get("learning", {}).get("execution") == "automatic"
             publication_intent(self, paths, "docs: aplica memória " + proposal["id"], automatic)
         from . import so_neste_pc
-        if so_neste_pc.is_private(self):
-            so_neste_pc.deleted(self, proposal["changes"])
+        so_neste_pc.deleted(self, proposal["changes"])
         pending = self.local / "proposals" / (proposal["id"] + ".json")
         pending.unlink(missing_ok=True)
         (self.local / "transaction.json").unlink(missing_ok=True)

@@ -922,10 +922,12 @@ envio. As consultas juntam as duas.
 - **Já enviado:** continua no repositório, com o conteúdo da época, e a resposta avisa
   quantos registros são. O que mudar depois fica só no computador. Se a base for ligada a
   outro repositório, o que já tinha sido enviado vai para ele também.
-- **Casos do avaliador:** os que ainda não foram enviados ficam só no computador, porque a
-  pergunta não diz de que projeto veio. O avaliador continua lendo todos.
-- **Pasta perdida:** se a segunda base sumir do lugar, nada é gravado nem enviado até ela
-  voltar ou o comando ser repetido, o que começa outra, vazia.
+- **Ligações:** o projeto continua citando o conhecimento geral. O contrário não vale: o
+  que é enviado perde a citação ao projeto, e a resposta diz quantos itens mudaram.
+- **Casos do avaliador:** os casos e candidatos que ainda não foram enviados ficam só no
+  computador, porque a pergunta não diz de que projeto veio. Os comandos mostram e usam todos.
+- **Pasta perdida:** se a segunda base sumir do lugar, a memória não lê, não grava nem envia
+  até ela voltar ou o comando ser repetido, o que começa outra só com o que há na principal.
 - **Se parar no meio:** nenhum envio sai até o comando ser repetido.
 - **Desfazer:** `--desfazer --confirmado`, só depois de a pessoa confirmar. Vale para as
   próximas gravações; as que já estavam só no computador continuam lá.

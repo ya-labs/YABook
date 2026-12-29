@@ -12,7 +12,7 @@ from .file_lock import file_lock
 SUFFIX = "-so-neste-pc"
 MARK = "marca.json"
 NOTE = "so-neste-pc.json"
-GONE = ("Há projeto marcado como só neste PC, e a pasta da memória dele não está em %s. Por segurança, nada é gravado nem enviado. Devolva a "
+GONE = ("Há projeto marcado como só neste PC, e a pasta da memória dele não está em %s. Por segurança, a memória não lê, não grava nem envia. Devolva a "
         "pasta a esse lugar; se ela se perdeu, rode `so-neste-pc --projeto %s` para começar outra, vazia")
 GIT_WAIT = 600  # segundos; base grande em PC ocupado leva quase um minuto para refazer o commit
 LOCAL = "Gravada só neste PC, porque este projeto está marcado para nunca ser enviado."
@@ -93,9 +93,38 @@ def merge(vault, entries):
     other = private(vault)
     if not other:
         return entries
-    mine = [dict(entry, so_neste_pc=True) for entry in snapshot_entries(_entries(other))]
-    ids = {entry["id"] for entry in mine} | set(_mark(vault).get("apagados", []))
-    return [entry for entry in entries if entry["id"] not in ids] + mine
+    own, shared = _entries(other), vault.snapshot()
+    ids = {i for c in COLLECTIONS for i in own[c]}
+    hidden = ids | set(_mark(vault).get("apagados", []))
+    # Uma leitura só das duas: um assunto do projeto pode ter membros na parte geral.
+    both = {c: {**{i: entry for i, entry in shared[c].items() if i not in hidden}, **own[c]} for c in COLLECTIONS}
+    return [dict(entry, so_neste_pc=True) if entry["id"] in ids else entry for entry in snapshot_entries(both)]
+
+
+def linked(snapshot, known=None):
+    """A segunda base como ela é conferida: sem as ligações ao que mora na principal. Com `known`, só as que existem lá são aceitas;
+    sem, todas, porque o conhecimento geral pode mudar depois e não pode travar a leitura do projeto."""
+    here = {i for c in COLLECTIONS for i in snapshot[c]}
+    def cited(entry):
+        found = [item for field in ("members", "entities", "episodes", "learnings") if isinstance(entry.get(field), list) for item in entry[field]]
+        found += [item.get("target") for item in entry.get("relations") or [] if isinstance(item, dict)] if isinstance(entry.get("relations"), list) else []
+        found += [entry.get("parent"), entry.get("project_id"), *(entry["summary_sources"] if isinstance(entry.get("summary_sources"), dict) else [])]
+        return {item for item in found if isinstance(item, str)} - here
+    result = dict(snapshot)
+    for collection in COLLECTIONS:
+        result[collection] = {}
+        for identifier, entry in snapshot[collection].items():
+            missing = cited(entry) if known is None else cited(entry) & known
+            result[collection][identifier] = without(entry, missing) if missing else entry
+    return result
+
+
+def shared_ids(vault):
+    """Ids da base principal, aceitos como ligação na segunda; None quando `vault` é a principal."""
+    if not is_private(vault):
+        return None
+    snapshot = Vault(shared_root(vault.root)).snapshot()
+    return {i for c in COLLECTIONS for i in snapshot[c]}
 
 
 def records(vault):
@@ -106,13 +135,19 @@ def records(vault):
     return {identifier: entry for identifier, entry in shared.items() if identifier not in gone} | _entries(other)["records"]
 
 
-def deleted(other, changes):
-    """Registro apagado na segunda base não volta pela versão que a principal ainda guarda."""
-    mark = read_json(other.root / MARK)
+def deleted(vault, changes):
+    """Registro apagado na segunda base não volta pela versão que a principal ainda guarda. Gravar o mesmo id de novo, em qualquer
+    das duas, tira o nome da lista."""
+    path = (vault.root if is_private(vault) else _home(vault)) / MARK
+    if not path.exists():
+        return
+    mark = read_json(path)
     before = set(mark.get("apagados", []))
-    after = before - {c["id"] for c in changes if not c.get("delete")} | {c["id"] for c in changes if c.get("delete")}
+    after = before - {c["id"] for c in changes if not c.get("delete")}
+    if is_private(vault):
+        after |= {c["id"] for c in changes if c.get("delete")}
     if after != before:
-        write_json(other.root / MARK, dict(mark, apagados=sorted(after)))
+        write_json(path, dict(mark, apagados=sorted(after)))
 
 
 def holder(vault, proposal):
@@ -157,10 +192,9 @@ def route(vault, cfg, workspace, payload):
             raise ValueError(("%s já foi apagado neste PC" if change["id"] in _mark(vault).get("apagados", []) else
                               "%s é da parte que é enviada: para apagá-lo, rode de outra pasta. Nada foi gravado") % change["id"])
         if isinstance(change.get("value"), dict):
-            change["value"] = without(change["value"], outside)
             change["value"].pop("so_neste_pc", None)  # veio do `show`
         if isinstance(change.get("group"), str) and change["group"] in outside:
-            del change["group"]
+            del change["group"]  # quem grava é avisado: o assunto geral é enviado e não pode citar o registro
     return other, payload
 
 
@@ -189,7 +223,7 @@ def refuse(vault, before, changes):
     if stopped := unfinished(vault):
         return [stopped]
     places, own = _mark(vault).get("projetos", []), _entries(other)
-    pattern = _pattern({i for c in COLLECTIONS for i in own[c]} - {i for c in COLLECTIONS for i in before[c]})
+    pattern = _pattern({i for c in COLLECTIONS for i in own[c]} | set(_mark(vault).get("apagados", [])) - {i for c in COLLECTIONS for i in before[c]})
     if any(isinstance(c, dict) and c.get("collection") == "metadata" and pattern.search(json.dumps(c, ensure_ascii=False)) for c in changes):
         return ["O controle da base cita um registro que fica só neste PC, e esta base é enviada"]
     return ["changes[%d]: este projeto fica só neste PC, e esta base é enviada. Grave com `lembrar` ou `learn` na pasta do projeto." % index
@@ -258,7 +292,7 @@ def turn_on(vault, scope):
             clean(vault)
         with (vault.local / "push.lock").open("a", encoding="utf-8") as stream, file_lock(stream, timeout=PUSH_WAIT):
             # Tudo é montado e conferido antes de qualquer arquivo mudar: uma recusa aqui não deixa nada pela metade.
-            plan = _plan(vault, other, scope, set(mark.get("ids", [])), base, bool(resuming))
+            plan = _plan(vault, other, scope, mark, base)
             if not (other.root / "memory.json").exists():
                 other.bootstrap(plan["metadata"]["owner"])
             mark = dict(mark, projetos=[place for place in mark["projetos"] if place != scope] + [scope], separando=scope, ids=sorted(plan["ids"]))
@@ -267,6 +301,10 @@ def turn_on(vault, scope):
             _separate(vault, other, plan, branch, base, mark)
         _save(vault, {key: value for key, value in mark.items() if key not in ("separando", "ids", "guardado")})
     result = dict(status="marked", projeto="/".join(scope), pasta=str(other.root), movidos=plan["moved"], aviso=WARNING)
+    if plan["cut"]:
+        result["ligacoes_cortadas"] = plan["cut"]
+        result["aviso_ligacoes"] = ("%d item(ns) do conhecimento geral citavam registros deste projeto. A citação saiu deles, porque eles são "
+                                    "enviados; assunto que perdeu membro precisa de resumo novo." % plan["cut"])
     if plan["sent"]:
         result["ja_enviados"] = plan["sent"]
         result["aviso_envio"] = ("%d registro(s) deste projeto já tinham sido enviados antes da marca e continuam no repositório, com o "
@@ -277,14 +315,17 @@ def turn_on(vault, scope):
     return result
 
 
-def _plan(vault, other, scope, ids, base, resuming):
+def _plan(vault, other, scope, mark, base):
     """O conteúdo final das duas bases, sem gravar nada."""
     from .gitstore import git
     def tree(*args):
         return git(vault.root, "-c", "core.quotepath=off", *args).stdout
     sent = set(tree("ls-tree", "-r", "--name-only", base).splitlines()) if base else set()
     changed = set(tree("diff", "--name-only", base).splitlines()) if base else set()
-    snapshot, places, metadata = vault.snapshot(), [scope], vault.snapshot()["metadata"]
+    ids, gone = set(mark.get("ids", [])), set(mark.get("apagados", []))
+    # Todos os marcados: se a segunda base se perdeu, ela recomeça com cada um deles.
+    snapshot, places = vault.snapshot(), [place for place in mark["projetos"] if place != scope] + [scope]
+    metadata = snapshot["metadata"]
     own = other.snapshot() if (other.root / "memory.json").exists() else {c: {} for c in COLLECTIONS}
     paths = [path for path in sorted((vault.root / "history").glob("*.json")) if "history/" + path.name not in sent]
     receipts = dict(zip(paths, _each(read_json, paths)))
@@ -295,16 +336,15 @@ def _plan(vault, other, scope, ids, base, resuming):
             if not covered(places, entry.get("scope")):
                 continue
             path = "%s/%s.json" % (collection, identifier)
-            already += collection == "records" and path in sent
+            already += collection == "records" and path in sent and covered([scope], entry["scope"])
             if path not in sent:
                 removed.append((collection, identifier))
                 moved += collection == "records"
             elif path in changed:
                 restored.append((collection, identifier, json.loads(tree("show", base + ":" + path))))
                 moved += collection == "records"
-            elif identifier in own[collection]:
-                continue  # a versão da segunda base é a mais nova
-            copies[collection][identifier] = entry
+            if identifier not in own[collection] and identifier not in gone:  # o que a segunda base já tem, ou apagou, é mais novo
+                copies[collection][identifier] = entry
     def of_project(change):
         return any(covered(places, (change.get(side) or {}).get("scope")) for side in ("before", "after"))
     ids = ids | {identifier for _, identifier in removed}
@@ -318,19 +358,17 @@ def _plan(vault, other, scope, ids, base, resuming):
         return bool(pattern.search(json.dumps(value, ensure_ascii=False)))
     hidden = {path: receipt for path, receipt in receipts.items() if any(map(of_project, receipt["changes"])) or mentions(receipt)}
 
-    inside = {i for c in COLLECTIONS for i in (*copies[c], *own[c])}
-    outside = {i for c in COLLECTIONS for i in snapshot[c]} - inside
-    copies = {c: {i: without(entry, outside) for i, entry in values.items()} for c, values in copies.items()}
     ledger = metadata.get("source_sync", {}).get("entries", {})
     private_metadata = {key: value for key, value in metadata.items() if key != "maintenance"}  # a origem dos registros continua a mesma
     final = dict(metadata=private_metadata, **{c: {**own[c], **copies[c]} for c in COLLECTIONS})
-    vault.validate(final)
+    vault.validate(linked(final))
 
     shared = {c: dict(snapshot[c]) for c in COLLECTIONS}
     for collection, identifier in removed:
         del shared[collection][identifier]
     for collection, identifier, entry in restored:
         shared[collection][identifier] = entry
+    cut = sum(without(entry, ids) != entry for c in COLLECTIONS for entry in shared[c].values())
     shared = {c: {i: _erased(without(entry, ids), pattern) for i, entry in values.items()} for c, values in shared.items()}
     if ledger:
         kept = {key: value for key, value in ledger.items() if value.get("target") not in ids}
@@ -346,7 +384,7 @@ def _plan(vault, other, scope, ids, base, resuming):
     from .cases import CASES
     cases = read_json(vault.root / CASES) if (vault.root / CASES).exists() else []
     old = json.loads(tree("show", base + ":" + CASES.as_posix())) if CASES.as_posix() in sent else []
-    return dict(ids=ids, moved=moved, sent=already, copies=copies, hidden=hidden, private_metadata=private_metadata, metadata=metadata,
+    return dict(ids=ids, cut=cut, moved=moved, sent=already, copies=copies, hidden=hidden, private_metadata=private_metadata, metadata=metadata,
                 removed=removed, writes=writes, cases=(old, [row for row in cases if row not in old]))
 
 
@@ -358,7 +396,7 @@ def _separate(vault, other, plan, branch, base, mark):
     _each(lambda item: write_json(other.path(item[0], item[1]["id"]), item[1]), [(c, entry) for c in COLLECTIONS for entry in plan["copies"][c].values()])
     _each(lambda item: write_json(other.root / "history" / item[0].name, item[1]), list(plan["hidden"].items()))
     write_json(other.root / "memory.json", plan["private_metadata"])
-    write_views(other, other.snapshot())
+    write_views(other, linked(other.snapshot()))
     old, cases = plan["cases"]
     if cases:
         before = read_json(other.root / CASES) if (other.root / CASES).exists() else []
