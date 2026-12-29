@@ -65,49 +65,108 @@ def _remote(root):
     return bool(result.stdout.strip())
 
 
+OFFLINE = re.compile(r"could not resolve|unable to access|timed? ?out|connection|failed to connect|authentication failed|could not read|"
+                     r"permission denied|repository not found|sem acesso ao repositório", re.IGNORECASE)
+
+
+def _since(value, now):
+    return re.sub("^(às|em) ", "", when(value, now))
+
+
+def _advice(key, code, late, automatic, reason, since, last, now):
+    """O que a janela diz de um problema: `espera` cabe na linha; `aviso` e `erro` têm rótulo e botão."""
+    soon = "Tento de novo sozinho." if automatic else "Use Sincronizar agora daqui a pouco."
+    if code == "ocupado":
+        return dict(estado="aviso", rotulo="Pasta em uso", botao="tentar", texto="Os arquivos desta pasta estão sendo alterados desde %s. "
+                    "Feche o que estiver aberto e tente de novo." % _since(since, now)) if late else dict(estado="espera", texto="A pasta está em uso. " + soon)
+    if code == "sem_commit":
+        return dict(estado="aviso", rotulo="Falta gravar", botao="pasta", texto="Uma alteração sem commit impede de baixar as novidades. "
+                    "Abra a pasta e grave, ou peça ao agente.") if late else dict(estado="espera", texto="Há uma alteração ainda sendo gravada. " + soon)
+    if code == "parado":
+        text = "O GitHub não respondeu. Veja a internet e a conta do GitHub, e tente de novo." if OFFLINE.search(reason) else reason or "Peça ao agente para conferir esta parte."
+        if automatic and not late:
+            return dict(estado="espera", texto="Não consegui sincronizar. " + soon)
+        return dict(estado="erro", rotulo="Falhou " + when(last, now), botao="tentar", texto=text)
+    state, label, button, text = dict(
+        manual=("aviso", "Falta enviar", "pasta", "Há uma mudança gravada que não foi enviada. Abra a pasta e envie, ou peça ao agente."),
+        retido=("aviso", "Esperando revisão", "pasta", "Há uma possível senha, chave ou termo restrito que não foi enviado. Revise antes de enviar."),
+        falta_termos=("aviso", "Envio parado", "tentar", "Falta a lista de termos restritos neste PC, e sem ela nada é enviado. Peça ao agente para configurar."),
+        destino=("aviso", "Envio parado", "tentar", "Não deu para confirmar que o repositório é privado, e por isso nada foi enviado. Veja a internet e a conta do GitHub."),
+        conflito=("erro", "Conflito desde " + _since(since, now), "tentar", "A mesma coisa mudou aqui e em outro PC. Peça ao agente para resolver. Nada se perde."),
+        divergiu=("erro", "Falta juntar", "tentar", "Este PC e o outro têm mudanças que falta juntar. Peça ao agente. Nada se perde."),
+        interrompido=("erro", "Precisa de conferência", "pasta", "Uma operação do Git ficou pela metade nesta pasta. Peça ao agente para resolver."),
+        ignorado=("erro", "Precisa de conferência", "pasta", "Baixar trocaria um arquivo que só existe neste PC. Peça ao agente para resolver."),
+        revisao=("erro", "Precisa de conferência", "tentar", reason) if reason else
+                ("erro", "Repositório mal configurado", "tentar", "Peça ao agente para arrumar o repositório desta parte."),
+    ).get(code, ("erro", "Precisa de conferência", "tentar", "Peça ao agente para conferir esta parte."))
+    return dict(estado=state, rotulo=label, botao=button, texto=text)
+
+
+def _part(key, root, last, state, automatic, now):
+    """O que dizer de uma parte ligada."""
+    import yabook_pcs
+    if not root.is_dir():
+        return dict(estado="erro", rotulo="Pasta não encontrada", botao="tentar", texto="Não achei %s. Confira o caminho e tente de novo." % root)
+    try:
+        remote = _remote(root)
+    except (OSError, ValueError) as error:
+        return dict(estado="erro", rotulo="Repositório mal configurado", botao="tentar", texto="O Git não abriu a pasta: %s" % error)
+    problems = [code for code in last["codigos"] if code not in NOTES] if last else []
+    skipped = last.get("pulou") if last else None
+    if skipped == yabook_pcs.ONLY_HERE or not remote and not problems:  # com erro na última rodada, o erro aparece
+        return dict(estado="so_neste_pc", texto="Nada é enviado ao GitHub")
+    if not last:
+        return dict(estado="nunca", texto="Ainda não foi sincronizad" + ("a" if key == "memoria" else "o"))
+    if skipped == yabook_pcs.TURNED_OFF:
+        return dict(estado="desligada", texto="O envio automático está desligado")
+    if skipped:
+        text = skipped[:1].upper() + skipped[1:] + "."
+        return dict(estado="espera", texto=text) if skipped in (yabook_pcs.SENDING, yabook_pcs.FIRST_SEND) else dict(
+            estado="aviso", rotulo="Não sincronizou", botao="tentar", texto=text)
+    lines = [re.sub(r"\b1 commit\(s\)", "1 commit", line[:1].upper() + line[1:]).replace("commit(s)", "commits") for line in last["linhas"]]
+    if problems:
+        code = problems[0]
+        since = (state.get("desde") or {}).get(key + ":" + code, last["em"])
+        late = now - datetime.fromisoformat(since) >= yabook_pcs.WAIT.get(code, timedelta())
+        return _advice(key, code, late, automatic, ". ".join(lines), since, last["em"], now)
+    return dict(estado="em_dia", texto=". ".join(lines) or "Nada novo", dica="Nomes de empresa ou cliente não são conferidos: falta a lista de termos."
+                if "sem_termos" in last["codigos"] else "")
+
+
+def automatic_round(cfg):
+    mine = cfg.get("pcs_iguais") or {}
+    return mine.get("ligado") is True and not mine.get("olhar")
+
+
 def parts(config):
-    """[{id, nome, estado, texto}] do que sincroniza. Estados: em_dia, espera, aviso, nunca, so_neste_pc e desligada."""
-    from tasks_runtime.pc_situation import describe
+    """[{id, nome, estado, texto, ...}] do que sincroniza. Estados: em_dia, espera, aviso, erro, nunca, so_neste_pc e desligada."""
     import yabook_pcs
     cfg = _read(config)
     active, known = yabook_pcs.folders(cfg), yabook_pcs.folders(dict(cfg, pcs_iguais={}))
-    state = _read(Path(config).parent / "pcs-iguais/estado.json")
-    now, found = datetime.now().astimezone(), []
+    state, now, found = _read(Path(config).parent / "pcs-iguais/estado.json"), datetime.now().astimezone(), []
     for key, name in NAMES.items():
-        item, last = dict(id=key, nome=name), (state.get("partes") or {}).get(key)
-        remote = failure = None
-        if key in active and active[key].is_dir():
-            try:
-                remote = _remote(active[key])
-            except (OSError, ValueError) as error:
-                failure = "O Git não abriu a pasta: %s" % error
-        if key not in active:
-            item.update(estado="desligada", texto="Fora da sincronização neste PC" if key in known else "Não configurado neste PC")
-        elif not active[key].is_dir():
-            item.update(estado="aviso", texto="A pasta não existe: %s" % active[key])
-        elif failure:
-            item.update(estado="aviso", texto=failure)
-        elif not remote and not (last and set(last["codigos"]) - NOTES):  # com erro na última rodada, o erro aparece
-            item.update(estado="so_neste_pc", texto="Só neste PC, sem envio")
-        elif not last:
-            item.update(estado="nunca", texto="Ainda não sincronizou por aqui")
-        elif last.get("pulou"):
-            item.update(estado="espera", texto="Não sincronizou: " + last["pulou"])
+        if key in active:
+            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, automatic_round(cfg), now), pasta=str(active[key]))
         else:
-            problems = [code for code in last["codigos"] if code not in NOTES]
-            since = lambda code: (state.get("desde") or {}).get(key + ":" + code, last["em"])
-            late = [code for code in problems if now - datetime.fromisoformat(since(code)) >= yabook_pcs.WAIT.get(code, timedelta())]
-            lines = [re.sub(r"\b1 commit\(s\)", "1 commit", line[:1].upper() + line[1:]).replace("commit(s)", "commits") for line in last["linhas"]]
-            texts = [describe(dict(repositorio=key, codigo=code, desde=since(code)), now) for code in last["codigos"]]
-            if problems:
-                item.update(estado="aviso" if late else "espera", texto=". ".join([*texts, *lines]),
-                            resumo="Falhou " + when(last["em"], now) if late else texts[0])
-            else:
-                item.update(estado="em_dia", texto=". ".join(["Em dia, " + when(last["em"], now), *lines]), nota=". ".join(texts),
-                            resumo=(". ".join(lines) or "Nada novo")
-                            + (", sem lista de termos restritos" if "sem_termos" in last["codigos"] else ""))
-        found.append(item)
+            item = dict(estado="desligada", texto="Não sincroniza neste PC" if key in known else "Não configurad%s neste PC" % ("a" if key == "memoria" else "o"))
+        found.append(dict(id=key, nome=name, **item))
     return found
+
+
+def progress(config, since):
+    """(o que já terminou, a parte de agora) da rodada em andamento; o que sobrou de uma rodada antiga não conta."""
+    data = _read(Path(config).parent / "pcs-iguais/andamento.json")
+    try:
+        return (data["feitas"], data["agora"]) if datetime.fromisoformat(data["em"]) >= since else ({}, None)
+    except (KeyError, TypeError, ValueError):
+        return {}, None
+
+
+def open_folder(path):
+    if os.name == "nt":
+        os.startfile(path)
+    else:
+        subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def last_round(config):
@@ -136,7 +195,7 @@ def sync(config, chosen=()):
 
 
 def situation(config):
-    """{partes, ultima}, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
+    """{partes, ultima, automatico}, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
     return json.loads(_program("yabook_launcher.py", config, "situacao"))
 
 
@@ -179,7 +238,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.acao == "situacao":
         try:
-            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config))
+            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config), automatico=automatic_round(_read(args.config)))
         except (OSError, ValueError) as error:  # a janela mostra este texto à pessoa
             print("Não deu para ler a situação: %s" % error, file=sys.stderr)
             return 1

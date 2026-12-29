@@ -55,33 +55,65 @@ class Base(unittest.TestCase):
 
 class DataTest(Base):
     def test_without_configuration_every_part_says_so(self):
-        self.assertEqual({item["texto"] for item in self.parts().values()}, {"Não configurado neste PC"})
+        self.assertEqual({item["texto"] for item in self.parts().values()}, {"Não configurada neste PC", "Não configurado neste PC"})
 
     def test_each_situation(self):
         self.write(memory_root=self.folder("memoria", remote=False), tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
         self.assertEqual([item["estado"] for item in self.parts().values()], ["so_neste_pc", "nunca", "nunca"])
-        self.state(tasks=(["parado"], ["sem acesso à rede"]), docs=(["sem_termos"], ["baixou 2 commit(s)"]),
-                   since={"tasks:parado": (self.now - timedelta(hours=2)).isoformat()})
+        self.state(tasks=(["conflito"], []), docs=(["sem_termos"], ["baixou 2 commit(s)"]))
         found = self.parts()
-        self.assertEqual(found["tasks"]["estado"], "aviso")
-        self.assertIn("Tasks sem enviar nem receber há 2 h", found["tasks"]["texto"])
-        self.assertIn("Sem acesso à rede", found["tasks"]["texto"])
-        self.assertEqual(found["docs"]["estado"], "em_dia")
-        self.assertIn("Baixou 2 commits", found["docs"]["texto"])
-        self.assertEqual(found["docs"]["resumo"], "Baixou 2 commits, sem lista de termos restritos")
-        self.assertIn("lista de termos", found["docs"]["nota"])
+        self.assertEqual((found["tasks"]["estado"], found["tasks"]["botao"]), ("erro", "tentar"))
+        self.assertRegex(found["tasks"]["rotulo"], r"^Conflito desde \d\dh\d\d$")
+        self.assertEqual((found["docs"]["estado"], found["docs"]["texto"]), ("em_dia", "Baixou 2 commits"))
+        self.assertIn("lista de termos", found["docs"]["dica"])
 
     def test_short_wait_is_not_an_error(self):
         self.write(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
         self.state(docs=(["ocupado"], []), tasks=(["conflito"], []))
         found = self.parts()
-        self.assertEqual((found["docs"]["estado"], found["tasks"]["estado"]), ("espera", "aviso"))
+        self.assertEqual((found["docs"]["estado"], found["tasks"]["estado"]), ("espera", "erro"))
+        self.assertIn("Use Sincronizar agora", found["docs"]["texto"])  # sem a rodada automática, ninguém tenta sozinho
+        self.state(docs=(["ocupado"], []), since={"docs:ocupado": (self.now - timedelta(hours=2)).isoformat()})
+        self.assertEqual(self.parts()["docs"]["rotulo"], "Pasta em uso")
+
+    def test_failure_tells_the_real_reason(self):
+        folders = dict(tasks=dict(root=self.folder("tasks")), plano=dict(docs=self.folder("docs")))
+        self.write(**folders)
+        self.state(tasks=(["parado"], ["fatal: unable to access 'https://x/'"]), docs=(["parado"], ["o disco está cheio"]))
+        found = self.parts()
+        self.assertTrue(found["tasks"]["texto"].startswith("O GitHub não respondeu"))
+        self.assertEqual((found["docs"]["texto"], found["docs"]["estado"]), ("O disco está cheio", "erro"))
+        self.assertIn("Falhou às ", found["docs"]["rotulo"])
+        self.write(**folders, pcs_iguais=dict(ligado=True))  # a rodada automática tenta de novo antes de incomodar
+        self.assertEqual((self.parts()["docs"]["estado"], self.parts()["docs"]["texto"]), ("espera", "Não consegui sincronizar. Tento de novo sozinho."))
+
+    def test_every_problem_of_the_round_has_its_own_advice(self):
+        from tasks_runtime.pc_situation import describe
+        old = (self.now - timedelta(days=1)).isoformat()
+        for code in ("conflito", "divergiu", "interrompido", "sem_commit", "falta_termos", "ocupado", "retido", "destino", "manual", "ignorado"):
+            self.assertNotIn("precisa de conferência", describe(dict(repositorio="docs", codigo=code, desde=old), self.now), code)
+            found = launcher._advice("docs", code, True, True, "", old, old, self.now)
+            self.assertIn(found["estado"], ("aviso", "erro"), code)
+            self.assertNotEqual(found["texto"], launcher._advice("docs", "codigo novo", True, True, "", old, old, self.now)["texto"], code)
+
+    def test_progress_ignores_what_an_old_round_left(self):
+        folder = self.config.parent / "pcs-iguais"
+        folder.mkdir()
+        self.assertEqual(launcher.progress(self.config, self.now), ({}, None))
+        for moment, expected in ((self.now - timedelta(minutes=5), ({}, None)), (self.now, (dict(memoria=[]), "docs"))):
+            (folder / "andamento.json").write_text(json.dumps(dict(em=moment.isoformat(), feitas=dict(memoria=[]), agora="docs")), encoding="utf-8")
+            self.assertEqual(launcher.progress(self.config, self.now), expected)
+
+    def test_folder_opens_with_the_program_of_the_system(self):
+        with patch.object(launcher.os, "startfile", create=True) as windows, patch.object(launcher.subprocess, "Popen") as linux:
+            launcher.open_folder("pasta")
+        self.assertEqual((windows.call_count, linux.call_count), (1, 0) if os.name == "nt" else (0, 1))
 
     def test_part_left_out_and_missing_folder(self):
         self.write(memory_root=str(self.base / "sumiu"), tasks=dict(root=self.folder("tasks")), pcs_iguais=dict(repositorios=["memoria"]))
         found = self.parts()
-        self.assertEqual((found["tasks"]["estado"], found["tasks"]["texto"]), ("desligada", "Fora da sincronização neste PC"))
-        self.assertEqual(found["memoria"]["estado"], "aviso")
+        self.assertEqual((found["tasks"]["estado"], found["tasks"]["texto"]), ("desligada", "Não sincroniza neste PC"))
+        self.assertEqual(found["memoria"]["rotulo"], "Pasta não encontrada")
 
     def test_state_from_an_older_program_counts_as_never(self):
         self.write(tasks=dict(root=self.folder("tasks")))
@@ -100,18 +132,19 @@ class DataTest(Base):
         self.write(plano=dict(docs=str(docs)))
         launcher.sync(self.config, ["docs"])
         self.assertEqual(self.parts()["docs"]["estado"], "em_dia")
+        self.assertFalse((self.config.parent / "pcs-iguais/andamento.json").exists())
 
     def test_part_that_did_not_run_is_not_up_to_date(self):
         self.write(tasks=dict(root=self.folder("tasks")))
         launcher.sync(self.config)
         found = self.parts()["tasks"]
-        self.assertEqual((found["estado"], found["texto"]), ("espera", "Não sincronizou: falta dizer na configuração para qual repositório enviar"))
+        self.assertEqual((found["estado"], found["texto"]), ("aviso", "Falta dizer na configuração para qual repositório enviar."))
 
     def test_git_failure_is_not_shown_as_a_choice(self):
         docs = Path(self.folder("docs"))
         (docs / ".git/HEAD").unlink()
         self.write(plano=dict(docs=str(docs)))
-        self.assertEqual(self.parts()["docs"]["estado"], "aviso")
+        self.assertEqual(self.parts()["docs"]["rotulo"], "Repositório mal configurado")
         self.assertIn("O Git não abriu a pasta", self.parts()["docs"]["texto"])
         plain = self.base / "solta"
         plain.mkdir()
@@ -156,7 +189,7 @@ class WindowTest(Base):
     """A janela de verdade, sem rede. Nunca roda sozinha no PC de alguém: apareceria na frente do que a pessoa faz."""
     def open(self, scale=None):
         import yabook_janela
-        window = yabook_janela.Window(self.config, check=False, scale=scale)
+        window = yabook_janela.Window(self.config, check=False, scale=scale, theme="escuro")
         self.addCleanup(gc.collect)  # roda depois de fechar: o Tk precisa ser solto por quem o abriu
         self.addCleanup(window.close)
         window.root.withdraw()
@@ -169,11 +202,11 @@ class WindowTest(Base):
             window.root.update()
         self.assertTrue(ready())
 
-    def texts(self, canvas):
-        return [canvas.itemcget(item, "text") for item in canvas.find_all() if canvas.type(item) == "text"]
+    def texts(self, window):
+        return [canvas.itemcget(item, "text") for canvas in (window.canvas, window.body) for item in canvas.find_all() if canvas.type(item) == "text"]
 
     def labels(self, window):
-        return [key for _, key, _ in window.buttons]
+        return [key for _, key, *_ in window.buttons]
 
     def news(self, window, found):
         window.done.put(("versao", found, None))
@@ -184,7 +217,7 @@ class WindowTest(Base):
         self.state(tasks=(["conflito"], ["sem rede"]), docs=([], []))
         window, asked = self.open(), []
         self.assertEqual(self.labels(window), ["tentar:tasks", "sincronizar"])
-        self.assertIn("O Tasks não sincronizou", self.texts(window.canvas))
+        self.assertIn("O Tasks não sincronizou", self.texts(window))
         with patch.object(launcher, "sync", side_effect=lambda config, chosen: asked.append(chosen) or []):
             window.walk(1)
             window.press()
@@ -195,7 +228,7 @@ class WindowTest(Base):
 
     def test_situation_that_cannot_be_read_is_told(self):
         self.write(pcs_iguais=dict(repositorios=["outra"]))
-        text = " ".join(self.texts(self.open().canvas))
+        text = " ".join(self.texts(self.open()))
         self.assertIn("Não deu para ler a situação: pcs_iguais.repositorios", text)
         self.assertNotIn("line ", text)  # o motivo, sem o caminho do código
 
@@ -214,41 +247,100 @@ class WindowTest(Base):
             with patch.object(launcher, "sync", side_effect=answer):
                 window.start()
                 self.wait(window, lambda: not window.busy)
-            self.assertIn(text, " ".join(self.texts(window.canvas)))
+            self.assertIn(text, " ".join(self.texts(window)))
 
     def test_list_of_changes_opens_scrolls_and_closes(self):
         window = self.open()
         self.news(window, [("0.%d.0" % number, ["Mudança %d" % number]) for number in range(30, 0, -1)])
         self.assertEqual(self.labels(window), ["mudancas", "sincronizar"])
         window.go("mudancas")
-        self.assertIn("São 30 versões desde a sua.", self.texts(window.canvas))
-        self.assertIn("Mudança 1", self.texts(window.list))
-        before = window.list.yview()[0]
+        self.assertIn("São 30 versões desde a sua.", self.texts(window))
+        self.assertIn("Mudança 1", self.texts(window))
         window.scroll(unittest.mock.Mock(num=5, delta=0, keysym="??"))
-        self.assertGreater(window.list.yview()[0], before)
+        self.assertGreater(window.at, 0)
         window.go("inicio")
-        self.assertEqual((window.list, self.labels(window)), (None, ["mudancas", "sincronizar"]))
+        self.assertEqual((window.at, self.labels(window)), (0, ["mudancas", "sincronizar"]))
 
     def test_nothing_is_drawn_outside_the_window(self):
-        """Erro comprido em todas as partes, mais linhas do que as de hoje e tela ampliada."""
+        """Texto comprido em todas as partes, janela no mínimo e tela ampliada: o meio rola, o topo e o rodapé cabem."""
+        long = "C:/caminho/" + "muito-longo/" * 12 + " e o motivo. " * 9
         for scale in (1, 1.25, 1.5, 2):
             window = self.open(scale)
-            window.items = [dict(id=key, nome=name, estado="aviso", resumo="Falhou às 22h40", texto="C:/caminho/" + "muito-longo/" * 12 + " e o motivo. " * 9)
-                            for key, name in launcher.NAMES.items()] + [dict(id="nova", nome="Parte nova", estado=state, texto="Texto " * 40) for state in ("em_dia", "espera")]
-            screen_height = patch.object(window.root, "winfo_screenheight", return_value=int(860 * scale))
-            screen_height.start()
-            self.addCleanup(screen_height.stop)
+            window.items = [dict(id=key, nome=name, estado=state, rotulo="Falhou às 22h40 " * 6, botao="pasta", pasta="x", texto=long)
+                            for (key, name), state in zip(launcher.NAMES.items(), ("erro", "aviso", "erro"))]
+            window.items += [dict(id="nova", nome="Parte nova", estado=state, texto=long, dica=long) for state in ("em_dia", "espera", "desligada")]
             self.news(window, [("0.2.0", ["Título comprido " * 20])])
-            for screen in ("mudancas", "inicio"):
-                window.go(screen)
-                width, height = window.size
-                left, top, right, bottom = window.canvas.bbox("all")
-                room = 2 * scale + 1  # o Tk conta a ponta da linha do rodapé
-                self.assertTrue(left >= -room and top >= 0 and right <= width + room and bottom <= height and height <= 750 * scale, (scale, screen, window.canvas.bbox("all"), width, height))
+            for size in ((560, 464), (480, 380), (1100, 900)):
+                window.size = width, height = tuple(int(value * scale) for value in size)
+                for note in ("", "Não deu certo porque " + "o motivo é comprido " * 6):
+                    window.note = note
+                    for screen in ("mudancas", "inicio"):
+                        window.go(screen)
+                        window.show()
+                        room, where = 2 * scale + 1, (scale, size, screen)  # o Tk conta a ponta das linhas
+                        left, top, right, bottom = window.canvas.bbox("all")
+                        self.assertTrue(left >= -room and top >= 0 and right <= width + room and bottom <= height + room, (where, window.canvas.bbox("all")))
+                        left, top, right, bottom = window.body.bbox("all")
+                        self.assertTrue(left >= 0 and top >= -room and right <= width and bottom <= window.span[1] + room, (where, window.body.bbox("all"), window.span))
+                        self.assertGreater(window.span[0], 150 * scale, where)
+
+    def test_resizing_redraws_once_and_keeps_the_place(self):
+        window = self.open()
+        self.failing(window, "memoria", "tasks", "docs")
+        window.move(60)
+        self.assertEqual(window.at, 60)
+        with patch.object(window, "show", side_effect=window.show) as show:
+            for width in (500, 510, 520):
+                window.resized(unittest.mock.Mock(width=width, height=400))
+            self.wait(window, lambda: not window.redraw)
+        self.assertEqual((show.call_count, window.size, window.at), (1, (520, 400), 60))
+        self.assertEqual(window.root.minsize(), (window.px(480), window.px(380)))
+
+    def test_focus_brings_a_hidden_button_into_view(self):
+        window = self.open()
+        window.size = window.px(480), window.px(380)
+        self.failing(window, "memoria", "tasks", "docs")
+        for _ in range(3):
+            window.walk(1)
+        self.assertEqual(window.chosen, "tentar:docs")
+        y = window.buttons[window.focus][4]
+        self.assertTrue(window.at <= window.px(y) and window.px(y + 32) <= window.at + window.span[0], (window.at, y, window.span))
+        window.walk(-1), window.walk(-1)
+        self.assertLessEqual(window.at, window.px(window.buttons[window.focus][4]))
+
+    def test_theme_of_the_system_changes_the_open_window(self):
+        window = self.open()
+        self.assertEqual(window.canvas.cget("bg"), "#131520")
+        window.done.put(("tema", "claro", None))
+        self.wait(window, lambda: window.theme == "claro")
+        self.assertEqual((window.canvas.cget("bg"), window.body.cget("bg")), ("#f2f4fb", "#f2f4fb"))
+        self.assertTrue(all(key.endswith("-claro") for key in window.images if isinstance(key, str)))
+
+    def test_round_shows_each_part_as_it_goes(self):
+        window = self.open()
+        self.failing(window, "tasks")
+        with patch.object(window, "work"), patch.object(launcher, "progress", return_value=(dict(memoria=["parado"], docs=["sem_termos"]), "tasks")):
+            window.start()
+            self.assertIn("Sincronizando: 0 de 3", self.texts(window))
+            self.wait(window, lambda: window.steps[1])
+        text = self.texts(window)
+        for piece in ("Sincronizando: 2 de 3", "Já terminaram: Memória e Docs.", "Terminou com aviso", "Já terminou", "sincronizando"):
+            self.assertIn(piece, text)
+        self.assertEqual(self.labels(window), [])
+
+    def test_folder_that_does_not_open_is_told(self):
+        window = self.open()
+        window.items = [dict(id="docs", nome="Docs", estado="aviso", rotulo="Falta enviar", botao="pasta", pasta="p", texto="Abra a pasta.")]
+        window.show()
+        with patch.object(launcher, "open_folder", side_effect=OSError("sumiu")) as opened:
+            window.walk(1)
+            window.press()
+        opened.assert_called_once_with("p")
+        self.assertIn("Não deu para abrir a pasta: sumiu", " ".join(self.texts(window)))
 
     def failing(self, window, *names):
         """A mesma situação chegando de novo, como depois de uma leitura."""
-        parts = [dict(id=key, nome=name, estado="aviso" if key in names else "em_dia", resumo="Nada novo", texto="sem rede") for key, name in launcher.NAMES.items()]
+        parts = [dict(id=key, nome=name, estado="erro" if key in names else "em_dia", rotulo="Falhou às 22h40", botao="tentar", texto="sem rede") for key, name in launcher.NAMES.items()]
         window.items = []
         window.done.put(("situacao", dict(partes=parts, ultima=None), None))
         self.wait(window, lambda: window.items)
@@ -274,34 +366,35 @@ class WindowTest(Base):
         fine = dict(partes=[dict(item, estado="em_dia") for item in window.items], ultima=None)
         show = window.show
         with patch.object(launcher, "sync", return_value=[]), patch.object(launcher, "situation", return_value=fine), \
-                patch.object(window, "show", side_effect=lambda: (show(), seen.append(self.texts(window.canvas)[0]))):
+                patch.object(window, "show", side_effect=lambda: (show(), seen.append(self.texts(window)[0]))):
             window.start()
             self.wait(window, lambda: not window.busy)
         self.assertEqual((set(seen[:-1]), seen[-1]), ({"Sincronizando"}, "Tudo em dia"))
 
     def test_reason_of_the_wait_is_read_in_full(self):
-        window, reason = self.open(), "Não sincronizou: falta dizer na configuração para qual repositório enviar"
-        window.items = [dict(id="tasks", nome="Tasks", estado="espera", texto=reason)]
+        window, reason = self.open(), "Falta o primeiro envio, que é feito pela própria memória, e só depois dele a janela sincroniza."
+        window.items = [dict(id="memoria", nome="Memória", estado="espera", texto=reason)]
         window.show()
-        self.assertIn(reason, " ".join(self.texts(window.canvas)))
-        for item in (dict(resumo="em uso", texto=""), dict(texto="")):  # sem texto, a linha não encolhe
-            self.assertEqual(window.plan([dict(id="tasks", nome="Tasks", estado="espera", **item)], 6)[0][1], 68)
+        self.assertIn(reason, " ".join(self.texts(window)))
+        self.assertEqual(window.part(dict(window.items[0], texto=""), 0, "", draw=False), 68)  # sem texto, a linha não encolhe
 
     def test_list_keeps_its_place_and_shows_the_bar_at_once(self):
         window = self.open()
         self.news(window, [("0.%d.0" % number, ["Mudança"]) for number in range(30, 0, -1)])
-        window.glide(unittest.mock.Mock(delta=(-600 & 0xFFFF)))  # deslizar fora da lista não a faz saltar depois
+        window.glide(unittest.mock.Mock(delta=(-600 & 0xFFFF)))
         window.go("mudancas")
-        self.assertEqual((window.drift, window.list.yview()[0]), (0, 0))
-        _, top, _, bottom = window.list.coords("barra")
+        self.assertEqual(window.at, 0)
+        _, top, _, bottom = window.body.coords("barra")
         self.assertGreater(bottom - top, 10)
         for _ in range(5):
             window.scroll(unittest.mock.Mock(num=5, delta=0, keysym="??"))
-        before = window.list.yview()[0]
+        before = window.at
         window.show()
-        self.assertAlmostEqual(window.list.yview()[0], before, places=3)
+        self.assertEqual(window.at, before)
         window.glide(unittest.mock.Mock(delta=(-60 & 0xFFFF)))
-        self.assertGreater(window.list.yview()[0], before)
+        self.assertEqual(window.at, before + 60)
+        window.move(10 ** 6)
+        self.assertAlmostEqual(window.body.coords("barra")[3], window.span[1], delta=2)
 
     def test_images_of_other_screens_are_released(self):
         window = self.open()
@@ -320,19 +413,29 @@ class WindowTest(Base):
         window = self.open()
         tag = window.buttons[-1][0]
         left, top, right, bottom = window.canvas.bbox(tag)
-        self.assertTrue(window.inside(tag, unittest.mock.Mock(x=left + 5, y=top + 5)))
-        self.assertFalse(window.inside(tag, unittest.mock.Mock(x=left - 40, y=top + 5)))
+        self.assertTrue(window.inside(window.canvas, tag, unittest.mock.Mock(x=left + 5, y=top + 5)))
+        self.assertFalse(window.inside(window.canvas, tag, unittest.mock.Mock(x=left - 40, y=top + 5)))
 
-    def test_headline_puts_the_failure_before_the_new_version(self):
+    def test_headline_puts_what_needs_the_person_first(self):
         self.open()  # sem Tk, o módulo da tela não abre
         from yabook_janela import headline
-        fine, bad, new = dict(nome="Docs", estado="em_dia"), dict(nome="Tasks", estado="aviso"), dict(estado="novidade")
-        self.assertEqual(headline(new, [fine, bad], (), True), ("O Tasks não sincronizou", "Docs está em dia."))
-        self.assertEqual(headline(new, [fine, dict(fine, nome="Memória")], (), True), ("Há uma versão nova do Plugin", "Docs e Memória estão em dia."))
-        self.assertEqual(headline(dict(estado="em_dia"), [fine], (), True)[0], "Tudo em dia")
-        self.assertEqual(headline(new, [bad, bad], (), True)[0], "2 partes precisam de atenção")
-        for state, text in (("so_neste_pc", "Nada para sincronizar neste PC."), ("espera", "Nenhuma parte está em dia agora."), ("nunca", "Nenhuma parte sincronizou ainda.")):
-            self.assertEqual(headline(dict(estado="em_dia"), [dict(nome="Docs", estado=state)], (), True)[1], text)
+        part = lambda key, state: dict(id=key, nome=launcher.NAMES[key], estado=state)
+        same, new = dict(estado="em_dia"), dict(estado="novidade")
+        for plugin, states, automatic, expected in (
+                (same, ("em_dia", "erro", "em_dia"), False, ("O Tasks não sincronizou", "O resto segue: Plugin, Memória e Docs.")),
+                (new, ("erro", "erro", "aviso"), False, ("Duas partes não sincronizaram", "O motivo está abaixo.")),
+                (same, ("aviso", "em_dia", "em_dia"), False, ("A Memória precisa de você", "O resto está em dia.")),
+                (same, ("aviso", "em_dia", "nunca"), False, ("A Memória precisa de você", "O que fazer está abaixo.")),
+                (same, ("em_dia", "em_dia", "espera"), True, ("O Docs vai tentar de novo", "Você não precisa fazer nada.")),
+                (same, ("em_dia", "em_dia", "espera"), False, ("O Docs ainda não sincronizou", "Use Sincronizar agora daqui a pouco.")),
+                (same, ("nunca", "nunca", "nunca"), False, ("Ainda não sincronizou", "Use Sincronizar agora para começar.")),
+                (same, ("em_dia", "nunca", "nunca"), False, ("Duas partes ainda não sincronizaram", "Use Sincronizar agora para começar.")),
+                (new, ("em_dia", "em_dia", "em_dia"), False, ("Há uma versão nova do Plugin", "Memória, Tasks e Docs estão em dia.")),
+                (same, ("so_neste_pc", "em_dia", "desligada"), False, ("Tudo em dia", "O que está ligado está sincronizado.")),
+                (same, ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Nada para fazer por aqui.")),
+                (dict(estado="sem_consulta"), ("em_dia", "em_dia", "em_dia"), False, ("Tudo em dia", "Só não deu para ver se há versão nova do Plugin.")),
+                (same, ("desligada", "desligada", "so_neste_pc"), False, ("YABook neste PC", "Nada para sincronizar neste PC."))):
+            self.assertEqual(headline(plugin, [part(key, state) for key, state in zip(launcher.NAMES, states)], (), [], automatic, True), expected)
 
 
 if __name__ == "__main__":
