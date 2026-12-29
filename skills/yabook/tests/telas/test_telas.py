@@ -58,7 +58,7 @@ class TelasTest(unittest.TestCase):
     def titulos(self, coluna=None):
         """Cards à vista, na ordem da tela; os épicos têm coluna própria e ficam de fora."""
         onde = "[data-coluna=%s]" % coluna if coluna else ".coluna:not(.coluna-epicos)"
-        return self.web.js("[...document.querySelectorAll('%s .card .card-titulo')].map((node) => node.innerText.trim())" % onde)
+        return self.web.js("[...document.querySelectorAll('%s .card .card-titulo')].map((node) => [...node.childNodes].filter((n) => n.className !== 'card-chave').map((n) => n.textContent).join('').trim())" % onde)
 
     def esperar_titulos(self, esperados, coluna=None):
         fim = time.monotonic() + 8
@@ -250,6 +250,33 @@ class TelasTest(unittest.TestCase):
         self.assertNotIn("Corrigir o caixa", self.titulos())
         self.web.clicar(".filtro-ativo-remover")
         self.esperar_titulos(todos)
+
+    # Card do Quadro
+    def dar_dono_e_issue(self):
+        """O dono vem do servidor em `task.dono`; aqui ele é posto na página, com a frente e um plano de exemplo."""
+        self.web.js("""(() => { const task = app.estado.tarefas.find((t) => t.id === %r);
+            task.dono = "f1"; task.issue = ["exemplo/loja#7"];
+            app.estado = { ...app.estado, frentes: [{ id: "f1", nome: "Tasks", cor: "azul", papel: "coordenador", rotulo: "Tasks-1",
+              titulo: "Um plano com um título bem comprido para cortar com reticências", cards: [{ id: task.id }] }] };
+            render(); })()""" % self.base.id["caixa"])
+        self.web.ver("Tasks", ".card-frente")
+
+    def test_card_mostra_dono_plano_e_issue_e_o_teclado_chega_neles(self):
+        self.dar_dono_e_issue()
+        card = ".card[data-id=%s]" % self.base.id["caixa"]
+        linhas = "[...document.querySelector(%r).children].map((n) => n.className.split(' ').pop())" % card
+        self.assertEqual(self.web.js(linhas)[:3], ["card-topo", "card-titulo", "card-situacao"])
+        self.assertEqual(self.web.js("document.querySelector('%s .card-issue-linha').innerText.trim()" % card), "loja #7")
+        self.web.js("document.querySelector('%s .card-plano-nome').focus()" % card)
+        self.web.tecla("Enter")
+        self.web.ver("Tasks", "#filtros-ativos")
+        self.assertTrue(self.web.js(FECHADO), "o plano filtra sem abrir o card")
+        self.web.js("document.querySelector('%s .card-issue-linha').focus()" % card)
+        self.web.tecla("F10", shift=True)
+        self.web.ver("Filtrar este repositório", "#menu-codigo-tarefa")
+        self.web.clicar("#menu-codigo-tarefa button", "Ocultar")
+        self.esperar_titulos([t for t in ["Trocar a vitrine", "Ajustar o relatório", "Revisar o estoque"] if t in self.titulos()])
+        self.assertNotIn("Corrigir o caixa", self.titulos())
 
     # Borda do Quadro
     ROLAGEM = "document.querySelector('.quadro').scrollLeft"

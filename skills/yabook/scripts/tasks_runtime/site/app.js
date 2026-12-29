@@ -167,6 +167,7 @@ function snapshotTask(id) {
 
 // Componentes compartilhados --------------------------------------------------
 const ICONS = {
+  github: '<path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/>',
   pausa: '<path d="M5.5 3.5v9M10.5 3.5v9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   conversa: '<path d="M2 3h12v8H7l-3 2.5V11H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
   lista: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
@@ -599,8 +600,8 @@ function card(task, options = {}) {
   const demand = cardCode(task, tasks, "demanda");
   const deadline = CLOSED.includes(task.papel) ? null : task.prazo;
   const remaining = deadline ? daysUntil(deadline) : null;
-  const lean = Boolean(options.enxuto);  // no Quadro: número, frente, prioridade, dependência, prazo e tamanho (#1022); no épico, também o progresso
-  return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : ""), role: "button", tabindex: "0", "data-id": task.id,
+  const lean = Boolean(options.enxuto);  // no Quadro e no épico: o conteúdo é o de cardBody
+  return h("div", { class: `card papel-${task.papel}` + (task.nivel === "epico" ? " card-epico" : "") + (deadline && remaining < 0 ? " prazo-vencido" : "") + (task.editado ? " editado" : "") + (lean ? " card-enxuto" : ""), role: "button", tabindex: "0", "data-id": task.id,
     title: [task.titulo, task.descricao, changeText(changeStamp(task))].filter(Boolean).join("\n\n"),
     draggable: editable ? "true" : null,
     ondragstart: editable ? (e) => { app.dragId = task.id; e.dataTransfer.setData("text/plain", task.id); e.dataTransfer.effectAllowed = "move"; e.currentTarget.classList.add("arrastando"); } : null,
@@ -608,21 +609,22 @@ function card(task, options = {}) {
     onclick: () => openTask(task.id), onkeydown: (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(task.id); }
     } },
-    // Card compacto: identificadores no topo, depois título e rótulos.
-    // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
-    h("header", { class: "card-rodape card-topo" },
-      h("span", { class: "card-identificadores" },
-        h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand)), lean ? null : inheritedRepository(task, tasks)),
-      lean ? null : h("span", { class: "card-sinais" },
-        task.pessoal ? signal("usuario", "Pessoal") : null,
-        task.confidencial ? signal("cadeado", task.confidencial === "disponivel" ? "Referência confidencial disponível nesta máquina" : "Base confidencial ausente nesta máquina") : null,
-        task.perguntas_abertas ? signal("pergunta", `${task.perguntas_abertas} perguntas abertas`, String(task.perguntas_abertas)) : null),
-      deadline ? h("time", { class: "card-prazo" + (remaining < 0 ? " vencida" : remaining <= 2 ? " proxima" : ""),
-        datetime: deadline, title: "Prazo: " + fullDate(deadline) },
-        icon("ficha"), `${deadline.slice(8, 10)}/${deadline.slice(5, 7)}`) : null),
-    h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
-    lean ? leanMeta(task, tasks) : cardMeta(task, parent, options, demand, tasks),
-    lean && task.nivel !== "epico" ? null : epicProgress(task));
+    lean ? cardBody(task, tasks) : [
+      // Card completo: identificadores no topo, depois título e rótulos.
+      // Próximo passo, descrição e última alteração ficam no painel (e no título ao passar o mouse).
+      h("header", { class: "card-rodape card-topo" },
+        h("span", { class: "card-identificadores" },
+          h("span", { class: "card-chave" }, stateIcon(task), cardKey(task, issue, demand)), inheritedRepository(task, tasks)),
+        h("span", { class: "card-sinais" },
+          task.pessoal ? signal("usuario", "Pessoal") : null,
+          task.confidencial ? signal("cadeado", task.confidencial === "disponivel" ? "Referência confidencial disponível nesta máquina" : "Base confidencial ausente nesta máquina") : null,
+          task.perguntas_abertas ? signal("pergunta", `${task.perguntas_abertas} perguntas abertas`, String(task.perguntas_abertas)) : null),
+        deadline ? h("time", { class: "card-prazo" + (remaining < 0 ? " vencida" : remaining <= 2 ? " proxima" : ""),
+          datetime: deadline, title: "Prazo: " + fullDate(deadline) },
+          icon("ficha"), `${deadline.slice(8, 10)}/${deadline.slice(5, 7)}`) : null),
+      h("div", { class: "card-titulo" }, completedTitleIcon(task), task.titulo),
+      cardMeta(task, parent, options, demand, tasks),
+      epicProgress(task)]);
 }
 
 const CARD_DATE = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: "UTC" });
@@ -866,9 +868,118 @@ function prioritySeal(task) {
   return app.editando && task.tipo !== "pergunta" && !CLOSED.includes(task.papel) ? prioritySelect(task) : priorityBadge(task);
 }
 
-function leanMeta(task, tasks) {
-  const seals = [...planBadges(task), prioritySeal(task), task.size ? sizeNumber(task, true) : null, dependencyBadge(task, tasks)].filter(Boolean);
-  return seals.length ? h("div", { class: "card-meta" }, h("div", { class: "card-selos" }, seals)) : null;
+// Coordenador dono do card: o servidor manda o id em `task.dono`; nome, cor e ícone vêm da frente. Sem dono, ou com
+// um id que nenhuma frente tem, o card fica sem a linha do alto.
+const frontId = (entry) => entry.id.split(":")[0];  // os planos extras de uma frente saem como `frente:plano`
+
+function cardOwner(task) {
+  return (task.dono && (effectiveState().frentes || []).find((front) => frontId(front) === task.dono)) || null;
+}
+
+function ownerSeal(front) {
+  const name = shortFront(front.nome);
+  return h("span", { class: "card-frente", role: "img", title: `Coordenador ${name}`, "aria-label": `Coordenador ${name}`, ...frontColor(front) },
+    agentIcon({ ...front, papel: "coordenador" }, 20), h("span", { class: "frente-nome" }, name));
+}
+
+// Ícone de plano: um alvo, aonde o trabalho quer chegar. Grade 24, traço 1,75, como os ícones dos coordenadores.
+function planIcon() {
+  const box = h("span", { class: "plano-icone", "aria-hidden": "true" });
+  box.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12h.01" stroke-width="2.5"/></svg>';
+  return box;
+}
+
+// Plano com rótulo, do dono do card, logo depois do coordenador. O clique filtra.
+function planChip(task, owner) {
+  const plan = owner && boardPlans(effectiveState()).find((item) => item.rotulo && frontId(item) === task.dono
+    && item.itens.some((entry) => entry.id === task.id));
+  if (!plan) return null;
+  const number = /-(\d+)$/.exec(plan.rotulo)?.[1], name = plan.titulo || plan.rotulo;
+  const title = `${shortFront(plan.nome)} · plano ${number}: ${name}`;
+  return boardCardAction("card-plano-nome", title, () => filterByPlan(plan.id), planIcon(), h("span", { class: "plano-nome" }, name));
+}
+
+// Repositório (sem o dono) e número. O clique abre a issue; o clique direito e Shift+F10 filtram ou ocultam o repositório.
+function issueLine(ref) {
+  if (!ref) return null;
+  const github = !ref.repository.startsWith("http") || ref.repository.includes("//github.com/");
+  const content = [icon(github ? "github" : "repo"), h("span", { class: "card-agente-texto" }, `${ref.repo} #${ref.number}`)];
+  const line = ref.url ? h("a", { class: "card-issue-linha", href: ref.url, target: "_blank", rel: "noopener noreferrer", title: ref.full,
+      "aria-label": `Abrir ${ref.full}`, onclick: (e) => e.stopPropagation() }, content)
+    : h("span", { class: "card-issue-linha", title: ref.full, tabindex: "0", onclick: (e) => e.stopPropagation() }, content);
+  const repo = ref.repository.toLowerCase();
+  const openMenu = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const active = pref("quadro.repositorio", "") === repo;
+    const option = (text, action) => h("button", { type: "button", class: "botao", onclick: () => { menu.remove(); action(); } }, text);
+    const menu = openCardMenu(line, event, "",
+      option(active ? "Remover filtro do repositório" : "Filtrar este repositório", () => applyBoardFilter("repositorio", active ? "" : repo)),
+      option("Ocultar", () => {
+        const hidden = hiddenBoardValues("repositoriosOcultos");
+        hidden.add(repo);
+        applyBoardFilter("repositoriosOcultos", JSON.stringify([...hidden]));
+        document.querySelector(".quadro-ocultas summary")?.focus();
+      }));
+  };
+  line.addEventListener("contextmenu", openMenu);
+  line.addEventListener("keydown", (event) => {
+    event.stopPropagation();  // Enter no link não abre o card junto
+    if (isMenuKey(event)) openMenu(event);
+  });
+  return line;
+}
+
+// Prazo só entra quando pesa: vencido ou a até 7 dias.
+const DUE_DAYS = 7;
+function dueSeal(task) {
+  if (!task.prazo || CLOSED.includes(task.papel)) return null;
+  const days = daysUntil(task.prazo);
+  if (days > DUE_DAYS) return null;
+  const date = `${task.prazo.slice(8, 10)}/${task.prazo.slice(5, 7)}`;
+  return h("time", { class: "card-prazo" + (days < 0 ? " vencida" : days <= 2 ? " proxima" : ""), datetime: task.prazo,
+    title: "Prazo: " + fullDate(task.prazo) }, icon("ficha"), days < 0 ? `venceu ${date}` : days === 0 ? "vence hoje" : `vence ${date}`);
+}
+
+// Escada de cinco degraus no lugar das três barras.
+function sizeSteps(size) {
+  const box = document.createElement("span");
+  box.innerHTML = `<svg class="escada" viewBox="0 0 18 12" aria-hidden="true">${[4, 6, 8, 10, 12].map((alt, i) =>
+    `<rect x="${i * 3.8}" y="${12 - alt}" width="2.8" height="${alt}" rx=".8"${i < size ? "" : ' class="vazio"'}/>`).join("")}</svg>`;
+  return box.firstChild;
+}
+
+// Tamanho no Quadro: o número de sempre com a escada na frente.
+function sizeSeal(task) {
+  const node = sizeNumber(task);
+  node.prepend(sizeSteps(task.size));
+  return node;
+}
+
+// Conteúdo do card no Quadro: de quem (alto), título, situação (só quando há) e quanto (pé).
+function cardBody(task, tasks) {
+  const owner = cardOwner(task), ref = issueRef(task);
+  const number = task.numero ? `@${task.numero}` : null;
+  const demand = cardCode(task, tasks, "demanda");
+  const code = !ref && task.codigo && ![String(number), String(demand)].includes(String(task.codigo)) ? task.codigo : null;
+  const level = task.tipo === "pergunta" || task.nivel === "epico" || task.nivel === "historia" ? stateIcon(task) : null;
+  const key = h("span", { class: "card-chave" }, level,
+    code ? boardCodeAction(task, "card-codigo", code, code) : null,
+    number ? boardCodeAction(task, "card-numero", number, number) : null,
+    number || code ? null : h("span", { class: "card-codigo" }, label(task.tipo)));
+  const chat = taskChats(task)[0];  // o servidor põe quem está trabalhando primeiro
+  const agent = chat && ["trabalhando", "precisa de voce"].includes(chat.estado) ? agentBadge(task) : null;
+  const issue = issueLine(ref), plan = planChip(task, owner);  // dependência fica no detalhe
+  const foot = [prioritySeal(task), dueSeal(task), demand ? codeBadge("demanda", demand, task, tasks) : null,
+    task.size ? sizeSeal(task) : null].filter(Boolean);
+  // Sem coordenador não há linha do alto: nível, código e número vão para o canto do título, no mesmo lugar dos outros cards.
+  return [
+    owner ? h("header", { class: "card-rodape card-topo" }, ownerSeal(owner), plan, key) : null,
+    h("div", { class: "card-titulo" }, owner ? null : key, completedTitleIcon(task), task.titulo),
+    issue || agent ? h("div", { class: "card-situacao" }, issue, agent) : null,
+    foot.length ? h("div", { class: "card-pe" + (!task.prioridade && [1, 2].includes(task.prioridade_regra?.valor) ? " alta-herdada" : "") }, foot) : null,
+    task.nivel === "epico" ? epicProgress(task) : null,
+  ].filter(Boolean);
 }
 
 function cardMeta(task, parent, options, demand = null, tasks = []) {
@@ -3516,6 +3627,7 @@ function teamName_(name, number, face) {
 
 // Ícone do agente: o símbolo do que ele cuida, em traço de 24 por 24.
 const TEAM_ICONS = {
+  comite: "M12 3.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 1 0 0-5zM4.500 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM19.500 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM3 13h18v3.500H3zM6 16.500V21M18 16.500V21",
   orquestrador: "M9 3h6v5h-6zM12 8v4M5 16v-4h14v4M12 12v4M3 16h4v4h-4zM10 16h4v4h-4zM17 16h4v4h-4z",
   memoria: "M3 4h18v5H3zM5 9v11h14V9M9 13h6",
   agentes: "M6 4h6v6H6zM3 20l2-6h8l2 6zM15 5h4v5h-4M17 14h2.5l1.5 6h-3",
@@ -7279,7 +7391,7 @@ function shortcutIconLegend() {
     ["usuario", "Pessoal"], ["bandeira", "Prioridade, P1 é a mais urgente"], ["escala", "Tamanho"], ["etiqueta", "Código do chamado"], ["camadas", "Código do projeto"],
     ["clipe", "Documentos ou anexos"], ["corrente", "Links"], [LEVEL.epico[2], "Épico"],
     [LEVEL.historia[2], "História, descrição ou anotação"], [LEVEL.tarefa[2], "Tarefa"],
-    ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"],
+    ["relacoes", "Pai ou tarefa relacionada"], ["repo", "Código ou repositório"], ["github", "Issue no GitHub"],
     ["cadeado", "Informação confidencial"], ["pergunta", "Pergunta ou pendência"],
     ["seta", "Próximo passo"], ["seta", "Rodada de ajustes", "legenda-retorno"],
     ["descer", "Ir para as filhas no card aberto"],

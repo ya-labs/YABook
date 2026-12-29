@@ -896,22 +896,53 @@ Promise.resolve(vm.runInContext(expression, context)).then((value) => process.st
         """, [])
         self.assertEqual(waits, [2000, 4000, 8000, 16000, 30000, 30000, 2000])
 
+    CARD = """
+        h = (tag, attrs, ...children) => ({ tag, attrs, children, prepend() {} });
+        icon = () => null; stateIcon = () => null; completedTitleIcon = () => null; agentIcon = () => null; planIcon = () => null;
+        sizeSteps = () => null; boardCodeAction = (task, cls) => h("button", { class: cls });
+        const all = (node, out = []) => { [node].flat(9).forEach((n) => { if (n && typeof n === "object") { out.push(n.attrs?.class || ""); all(n.children, out); } }); return out; };
+        app.view = "quadro";
+    """
+
     def test_board_card_shows_only_the_approved_fields(self):
         tasks = [self.task("a", numero=7, size=2, prioridade=1, prazo="2026-12-30", dependencias=["b"], pessoal=True,
                            documentos_total=2, rodada=3, aguardando="cliente", tipo_trabalho="bug"),
                  self.task("b", numero=8)]
-        found = self.evaluate("""
-            h = (tag, attrs, ...children) => ({ tag, attrs, children });
-            icon = () => null; stateIcon = () => null; completedTitleIcon = () => null; boardCodeAction = (task, cls) => h("button", { class: cls });
-            const all = (node, out = []) => { [node].flat(9).forEach((n) => { if (n && typeof n === "object") { out.push(n.attrs?.class || ""); all(n.children, out); } }); return out; };
-            app.view = "quadro";
+        found = self.evaluate(self.CARD + """
             app.estado = { hoje: "2026-12-27", colunas: [], tarefas: tasks };
-            all(card(tasks[0], { enxuto: true })).join(" ")
+            all(card(tasks[0], { enxuto: true }))
         """, tasks)
-        for kept in ("card-codigo", "card-prazo", "card-dependencia", "size"):
-            self.assertIn(kept, found)
-        for gone in ("card-sinais", "card-documentos", "card-rodada", "card-espera", "card-idade", "card-pai "):
-            self.assertNotIn(gone, found)
+        classes = " ".join(found)
+        for kept in ("card-enxuto", "card-titulo", "card-numero", "card-prazo", "card-prioridade", "size"):
+            self.assertIn(kept, classes)
+        for gone in ("card-topo", "card-dependencia", "card-sinais", "card-documentos", "card-rodada", "card-espera", "card-idade", "card-pai "):
+            self.assertNotIn(gone, classes)
+
+    def test_board_card_owner_line_exists_only_for_a_known_front(self):
+        tasks = [self.task("a", numero=1, dono="f1"), self.task("b", numero=2, dono="sumida"), self.task("c", numero=3)]
+        found = self.evaluate(self.CARD + """
+            app.estado = { hoje: "2026-12-27", colunas: [], tarefas: tasks,
+              frentes: [{ id: "f1", nome: "Tasks", cor: "azul", papel: "coordenador", cards: [{ id: "a" }] },
+                        { id: "f1:p2", nome: "Tasks", cor: "azul", papel: "coordenador", rotulo: "Tasks-2", titulo: "Gasto", cards: [{ id: "a" }] }] };
+            tasks.map((task) => all(card(task, { enxuto: true })).filter((c) => /card-topo|card-frente|card-plano-nome/.test(c)))
+        """, tasks)
+        self.assertEqual(found, [["card-rodape card-topo", "card-frente", "card-plano-nome"], [], []])
+
+    def test_board_card_due_date_only_when_it_weighs(self):
+        days = ["2027-01-05", "2027-01-03", "2026-12-28", "2026-12-27", "2026-12-26"]
+        tasks = [self.task(str(n), prazo=day) for n, day in enumerate(days)]
+        tasks.append(dict(self.task("fim", prazo="2026-12-01"), papel="concluido"))
+        tasks.append(dict(self.task("herdada", prazo="2026-12-01"), prioridade_regra={"valor": 2}))
+        found = self.evaluate(self.CARD + """
+            app.estado = { hoje: "2026-12-27", colunas: [], tarefas: tasks };
+            const due = (node) => [node].flat(9).flatMap((n) => !n || typeof n !== "object" ? []
+              : (n.attrs?.class || "").startsWith("card-prazo") ? [[n.attrs.class, n.children.flat().filter(Boolean).join("")]] : due(n.children));
+            [tasks.map((task) => due(card(task, { enxuto: true }))[0] || null),
+             all(card(tasks[6], { enxuto: true })).filter((c) => c.startsWith("card-pe"))]
+        """, tasks)
+        self.assertEqual(found[0][:6], [None, ["card-prazo", "vence 03/01"], ["card-prazo proxima", "vence 28/12"],
+                                        ["card-prazo proxima", "vence hoje"], ["card-prazo vencida", "venceu 26/12"], None])
+        self.assertEqual(found[1], ["card-pe alta-herdada"])
 
     def test_board_card_keeps_the_progress_only_on_epics_with_stories(self):
         tasks = [self.task("e", nivel="epico"), self.task("vazio", nivel="epico"), self.task("h", nivel="historia", pai="e"),

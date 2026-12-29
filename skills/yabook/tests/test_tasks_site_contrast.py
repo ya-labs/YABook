@@ -59,7 +59,7 @@ class CardNumberContrastTest(unittest.TestCase):
     def test_number_is_readable_and_stays_below_the_title(self):
         self.assertEqual(declarations("card-numero", "opacity"), [])
         color = declarations("card-numero", "color")[-1]
-        self.assertEqual(color, declarations("card-issue", "color")[-1])
+        self.assertEqual(color, declarations("card-situacao", "color")[0])  # o mesmo tom da linha da issue
         token = re.fullmatch(r"var\((--[\w-]+)\)", color).group(1)
         found = palettes()
         self.assertIn("ya-labs", found)

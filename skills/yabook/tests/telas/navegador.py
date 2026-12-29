@@ -16,7 +16,7 @@ from pathlib import Path
 
 ESPERA = 8.0
 TECLAS = {"Escape": 27, "Enter": 13, "Tab": 9, "ArrowDown": 40, "ArrowUp": 38, "ArrowLeft": 37, "ArrowRight": 39,
-          "Home": 36, "End": 35, "Backspace": 8}
+          "Home": 36, "End": 35, "Backspace": 8, "F10": 121}
 # Elemento visível que casa com o seletor e, se pedido, com o texto; o texto exato vem antes do parcial.
 ACHAR = """(seletor, texto) => {
   const limpo = (valor) => (valor || "").replace(/\\s+/g, " ").trim();
@@ -250,10 +250,10 @@ class Navegador:
         else:
             self.tecla("Backspace")
 
-    def tecla(self, nome, alt=False):
+    def tecla(self, nome, alt=False, shift=False):
         codigo = TECLAS.get(nome) or ord(nome.upper())
         texto = {"Enter": "\r"}.get(nome, nome if len(nome) == 1 and not alt else "")
-        comum = dict(key=nome, windowsVirtualKeyCode=codigo, modifiers=1 if alt else 0)
+        comum = dict(key=nome, windowsVirtualKeyCode=codigo, modifiers=(1 if alt else 0) | (8 if shift else 0))
         self.chamar("Input.dispatchKeyEvent", type="keyDown", **comum, **({"text": texto} if texto else {}))
         self.chamar("Input.dispatchKeyEvent", type="keyUp", **comum)
 
