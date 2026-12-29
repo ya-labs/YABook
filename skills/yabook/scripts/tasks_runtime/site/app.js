@@ -2021,9 +2021,10 @@ function taskMemories(detail) {
 }
 
 async function openTask(id, detail = null) {
+  if (app.folha !== "card:" + id && !leaveCard()) return;
   app.painelLembretes = false;
   const panel = document.getElementById("painel");
-  const request = beginPanel();
+  const request = beginPanel("card", "card:" + id);
   if (!detail) {
     panel.setAttribute("aria-busy", "true");
     fill(panel, panelHeader("Carregando tarefa…"), h("div", { class: "painel-corpo" }, loadingState()));
@@ -2739,20 +2740,40 @@ function usagePanel(data) {
 
 function panelHeader(title, action = null) {
   const close = h("button", { class: "botao-icone discreto", type: "button", title: "Fechar", "aria-label": "Fechar painel", onclick: closePanel }, icon("fechar"));
-  return h("div", { class: "painel-topo" }, h("h2", { id: "painel-titulo", tabindex: "-1" }, title),
+  const back = app.voltar ? h("div", { class: "painel-voltar" }, h("button", { class: "botao pequeno", type: "button", onclick: backToSheet }, "‹ Voltar")) : null;
+  return h("div", { class: "painel-topo" }, back, h("h2", { id: "painel-titulo", tabindex: "-1" }, title),
     action ? h("div", { class: "painel-topo-acoes" }, action, close) : close);
 }
 
-function beginPanel() {
+function backToSheet() {
+  const { chave, nos, rolagem, alvo } = app.voltar, panel = document.getElementById("painel");
+  if (!leaveCard()) return;
+  beginPanel("folha", chave);
+  panel.setAttribute("aria-busy", "false");
+  panel.replaceChildren(...nos);
+  panel.scrollTop = rolagem;
+  if (alvo?.isConnected) alvo.focus({ preventScroll: true }); else focusPanel();
+}
+
+function beginPanel(kind = "", key = "") {
   const panel = document.getElementById("painel");
   holdReminderToast();
   const focused = document.activeElement;
-  if (focused && focused !== document.body && !panel.contains(focused)) app.painelOrigem = focused;
+  if (focused && focused !== document.body && !focused.closest("#painel, #painel-borda")) app.painelOrigem = focused;
+  // Um link de dentro do card, ou de um anexo aberto por cima, não muda o painel de onde a pessoa veio.
+  const inside = app.gesto?.closest?.("#painel, dialog") && !panel.hidden;
+  if (!inside) app.painelDe = app.gesto?.closest?.(".pn")?.id || "";
+  // O card aberto de dentro dos detalhes de um agente guarda a volta: os mesmos nós, com a rolagem e o que estava aberto.
+  if (!inside || kind !== "card") app.voltar = null;
+  else if (panel.dataset.tipo === "folha") app.voltar = { chave: app.folha, nos: [...panel.childNodes], rolagem: panel.scrollTop, alvo: app.gesto };
+  panel.dataset.tipo = kind;
+  app.folha = key;
   app.painelRequest = (app.painelRequest || 0) + 1;
   clearTimeout(app.painelFechando);
   app.abrindoPainel = true;
   setTimeout(() => { app.abrindoPainel = false; }, 0);
   panel.hidden = false;
+  placePanel();
   panel.scrollTop = 0;
   panel.classList.remove("fechando");
   requestAnimationFrame(() => { if (!panel.hidden && !panel.classList.contains("fechando")) panel.classList.add("aberto"); });
@@ -2773,6 +2794,7 @@ function closePanel(restoreFocus = true) {
   panel.setAttribute("aria-busy", "false");
   panel.classList.remove("aberto");
   panel.classList.add("fechando");
+  document.getElementById("painel-borda")?.remove();
   const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
   app.painelFechando = setTimeout(() => {
     panel.hidden = true; panel.classList.remove("fechando");
@@ -2780,10 +2802,134 @@ function closePanel(restoreFocus = true) {
     if (app.rascunhoDigitado) { app.rascunhoDigitado = false; render(); }  // só agora: refazer a tela antes perderia o clique em Salvar
   }, duration);
   if (restoreFocus !== false) {
-    const target = app.painelOrigem && app.painelOrigem.isConnected ? app.painelOrigem : document.getElementById("conteudo");
+    const { foco, focus } = app.painelOrigem?.dataset || {};  // a lista refeita enquanto o card estava aberto tem o mesmo botão, em outro nó
+    const again = foco ? `[data-foco="${CSS.escape(foco)}"]` : focus ? `[data-focus="${CSS.escape(focus)}"]` : "";
+    const target = app.painelOrigem?.isConnected ? app.painelOrigem : again && document.querySelector(again) || document.getElementById("conteudo");
     target.focus({ preventScroll: true });
   }
 }
+
+// Lugar e largura do card (@1189) --------------------------------------------------
+// O card abre do lado oposto ao painel de onde veio o clique; vindo de fora dos painéis, oposto ao de Agentes. A posição
+// deles é lida na hora (`.pn`, de paineis.js). Sem CARD_MIN de espaço livre, o card cobre a borda do painel; nunca o empurra.
+const CARD_MIN = 380, CARD_MAX = 1200;
+const CARD_WIDTH = { card: 940, folha: 500 };  // `folha`: os detalhes de um agente, o uso e os recados (`teamPanel`)
+const usualWidth = () => CARD_WIDTH[document.getElementById("painel").dataset.tipo];
+
+// A largura que a pessoa escolheu neste navegador, ou null.
+function chosenCardWidth() {
+  const width = Number(pref("card.largura", ""));
+  return width >= CARD_MIN && width <= CARD_MAX ? width : null;
+}
+
+// { lado, inicio, fim } do espaço do card. Sem painel à vista, o lado direito inteiro.
+function panelSpace() {
+  const total = document.documentElement.clientWidth;
+  const boards = [...document.querySelectorAll(".pn:not([hidden])")];
+  if (!boards.length) return { lado: "dir", inicio: 0, fim: total, sozinho: true };
+  const nav = document.querySelector(".navegacao")?.offsetWidth || 0, left = nav < total / 2 ? nav : 0;
+  const placed = boards.map((node) => {
+    const { left: inicio, right: fim } = node.getBoundingClientRect(), { onde, lado } = node.dataset;
+    // O solto conta pelo lado em que está a maior parte dele: o card fica com o de mais espaço.
+    return { id: node.id, inicio, fim, lado: onde !== "livre" && lado ? lado : inicio + fim < left + total ? "esq" : "dir" };
+  });
+  const same = placed.every((item) => item.lado === placed[0].lado) ? placed[0] : null;
+  const from = placed.find((item) => item.id === app.painelDe) || placed.find((item) => item.id === "pn-agentes") || same;
+  const lado = from?.lado === "dir" ? "esq" : "dir";
+  // Vai da beira da janela até os painéis do outro lado. Um painel que já esteja no lado do card fica embaixo dele.
+  const across = placed.filter((item) => item.lado !== lado);
+  if (lado === "dir") return { lado, inicio: Math.max(0, Math.min(total - CARD_MIN, Math.max(left, ...across.map((item) => item.fim)))), fim: total };
+  const start = Math.max(0, Math.min(left, total - CARD_MIN));
+  return { lado, inicio: start, fim: Math.min(total, Math.max(start + CARD_MIN, Math.min(total, ...across.map((item) => item.inicio)))) };
+}
+
+// Só estilo: o conteúdo, a rolagem e o foco ficam como estavam quando um painel muda com o card aberto.
+function placePanel() {
+  const panel = document.getElementById("painel");
+  if (panel.hidden || panel.classList.contains("fechando") && !app.abrindoPainel) return;
+  let handle = document.getElementById("painel-borda");
+  if (NARROW()) {  // no celular o card ocupa a tela toda
+    handle?.remove();
+    delete panel.dataset.lado;
+    for (const name of ["left", "right", "width", "max-width", "--painel-fora"]) panel.style.removeProperty(name);
+    return;
+  }
+  const { lado, inicio, fim, sozinho } = panelSpace(), room = Math.floor(fim - inicio), card = panel.dataset.tipo in CARD_WIDTH;
+  const width = Math.min(app.cardLargura === undefined ? chosenCardWidth() ?? usualWidth() : app.cardLargura ?? usualWidth(), room);
+  panel.dataset.lado = lado;
+  Object.assign(panel.style, { left: lado === "esq" ? inicio + "px" : "auto", right: lado === "dir" ? document.documentElement.clientWidth - fim + "px" : "auto",
+    width: card ? width + "px" : "", maxWidth: room + "px" });
+  // Encostado na janela, entra por fora dela; entre a navegação e um painel, só desliza um pouco, sem passar por cima.
+  panel.style.setProperty("--painel-fora", sozinho ? "100%" : lado === "esq" ? "-24px" : "24px");
+  if (!card) return handle?.remove();
+  if (!handle) {
+    handle = cardHandle();
+    panel.after(handle);
+  }
+  handle.style.left = (lado === "esq" ? inicio + width : fim - width) + "px";
+  for (const [name, value] of [["now", width], ["min", Math.min(CARD_MIN, room)], ["max", Math.min(CARD_MAX, room)]]) handle.setAttribute("aria-value" + name, Math.round(value));
+}
+
+// A borda do lado solto, como a dos painéis: arrastar, setas (Shift anda mais) e duplo clique para o padrão.
+function cardHandle() {
+  const handle = h("div", { id: "painel-borda", class: "painel-borda", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-controls": "painel",
+    "aria-label": "Largura do card: use as setas", title: "Arraste para mudar a largura. Duplo clique volta ao padrão." });
+  const shown = () => document.getElementById("painel").offsetWidth;
+  const sign = () => (document.getElementById("painel").dataset.lado === "esq" ? 1 : -1);
+  // Encostar no limite da janela não é escolher uma largura menor: vale a que a pessoa já tinha.
+  const wanted = (asked, before) => {
+    const { inicio, fim } = panelSpace(), width = Math.round(Math.max(CARD_MIN, Math.min(CARD_MAX, asked)));
+    return width >= Math.floor(fim - inicio) && (before ?? usualWidth()) >= width ? before : width;
+  };
+  const save = () => {
+    if (app.cardLargura !== undefined) setPref("card.largura", app.cardLargura ?? "");
+    app.cardLargura = undefined;
+    placePanel();
+  };
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const start = shown(), before = chosenCardWidth(), x = event.clientX;
+    const move = (now) => {
+      if (now.clientX === x && app.cardLargura === undefined) return;
+      app.cardLargura = wanted(start + (now.clientX - x) * sign(), before);
+      placePanel();
+    };
+    const drop = () => {
+      handle.classList.remove("ativa");
+      for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.removeEventListener(name, action);
+      save();
+    };
+    try { handle.setPointerCapture(event.pointerId); } catch (error) { /* sem captura: segue pela borda */ }
+    handle.classList.add("ativa");
+    for (const [name, action] of [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]]) handle.addEventListener(name, action);
+  });
+  handle.addEventListener("keydown", (event) => {
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!way) return;
+    event.preventDefault();
+    app.cardLargura = wanted(shown() + way * sign() * (event.shiftKey ? 80 : 16), chosenCardWidth());
+    save();
+  });
+  handle.addEventListener("dblclick", () => { app.cardLargura = null; save(); });
+  return handle;
+}
+
+// O formulário do card guarda o que se digita no rascunho. A anotação ou o anexo ainda não aplicado se perderia ao trocar.
+function leaveCard() {
+  const panel = document.getElementById("painel");
+  if (!app.folha?.startsWith("card:") || panel.hidden || !panel.querySelector(".material-form[data-digitado]")) return true;
+  if (window.confirm("Descartar o texto não aplicado deste card?")) return true;
+  app.abrindoPainel = true;  // este clique não é um clique fora
+  setTimeout(() => { app.abrindoPainel = false; }, 0);
+  return false;
+}
+document.addEventListener("input", (event) => event.target.closest?.("#painel .material-form")?.setAttribute("data-digitado", ""));
+
+// De onde saiu o último clique ou tecla: diz de que painel o card foi aberto.
+for (const name of ["click", "keydown"]) document.addEventListener(name, (event) => { app.gesto = event.target; }, true);
+window.addEventListener("mesa:mudou", placePanel);
+window.addEventListener("resize", placePanel);
 
 // Visões ------------------------------------------------------------------------
 // Cada visão: { titulo, render(estado) -> Node | Promise<Node> }.
@@ -4016,10 +4162,14 @@ function teamLights() {
 }
 
 // Painel: partes definidas, o mais útil primeiro.
-function startPanel() {
+// Ocupa o lugar do card, uma folha por vez. O mesmo nome, clicado de novo, fecha: aí, ou se a pessoa desistir, devolve 0.
+function startPanel(key) {
+  const panel = document.getElementById("painel");
+  if (app.folha === key && panel.classList.contains("aberto") && !app.gesto?.closest?.("#painel")) { closePanel(); return 0; }
+  if (!leaveCard()) return 0;
   app.painelLembretes = false;
   app.painelTarefa = null;
-  return beginPanel();
+  return beginPanel("folha", key);
 }
 
 function teamPanel(mark, title, note, ...body) {
@@ -4033,7 +4183,7 @@ const teamTask = (card, text = teamCard(card)) => h("button", { type: "button", 
 const teamList = (items) => h("ul", { class: "agt-linhas" }, items.map((item) => h("li", {}, item)));
 
 function openUsage(usage) {
-  startPanel();
+  if (!startPanel("uso")) return;
   teamPanel(null, "Uso", "Quanto já foi usado de cada conta", teamAccounts(usage).map((account) => teamPart(account.nome, account.antiga,
     account.limites.map(({ nome, usado, nota }) => h("div", { class: "agt-janela" }, h("div", {}, h("span", {}, nome), h("span", {}, usado === null ? "sem leitura" : Math.round(usado) + "%")),
       usado === null ? null : teamBar(usado), nota ? h("small", {}, nota) : null)))));
@@ -4052,7 +4202,8 @@ function teamDevelopers(face, developers) {
 const personState = (person) => (person?.turno ? "trabalhando " + agentAgo(person.desde) : person?.ultimo ? (person.fora ? "visto " : "parado ") + agentAgo(person.ultimo) : "sem chat neste PC").trim();
 
 function openTeamPanel(face, person, waits, developers = [], queue = [], work = null) {
-  const request = startPanel(), name = shortFront(face.nome), boss = face.papel === "orquestrador", said = h("div", {});
+  if (!startPanel(["agente", face.papel, face.numero || face.nome, person?.fora ? "fora" : ""].join(":"))) return;
+  const name = shortFront(face.nome), boss = face.papel === "orquestrador", said = h("div", {});
   const show = (data) => {
     if (!data.mensagem) return;
     const fields = (data.campos || []).filter(([label]) => ["Resultado", "Mudou", "Próxima etapa"].includes(label));
@@ -4091,8 +4242,7 @@ function openTeamPanel(face, person, waits, developers = [], queue = [], work = 
     arrived.length ? teamPart("Pronto, chega na próxima sincronização", "", teamList(arrived.map((item) => (item.card ? teamTask(item.card, item.titulo) : item.titulo)))) : null, said);
   if (person?.mensagem) show({ mensagem: person.mensagem, campos: person.campos });
   else if (person?.referencia) chatRequest("/api/tela-agentes/" + encodeURIComponent(person.referencia)).then(
-    (data) => { if (request === app.painelRequest) show(data); },
-    () => { if (request === app.painelRequest) fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a última mensagem.")); });
+    show, () => fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a última mensagem.")));  // só no próprio nó: vale também para a folha guardada pelo "Voltar"
 }
 
 // Recado longo mostra as primeiras linhas; o resto abre no próprio lugar.
@@ -4103,10 +4253,10 @@ function talkText(text) {
 }
 
 function openTalk(talk) {
-  const request = startPanel(), said = h("div", { class: "agt-lido" }, loadingState());
+  if (!startPanel("conversa:" + talk.chave)) return;
+  const said = h("div", { class: "agt-lido" }, loadingState());
   teamPanel(null, talk.entre.map((face) => shortFront(face.nome) + (face.papel === "desenvolvedor" && face.numero ? " $" + face.numero : "")).join(" e "), "Recados das últimas 24 horas", said);
   chatRequest("/api/tela-agentes/conversa/" + talk.chave).then((data) => {
-    if (request !== app.painelRequest) return;
     const all = data.assuntos.flatMap((subject) => subject.mensagens.map((message) => ({ ...message, card: subject.card })))
       .sort((a, b) => Date.parse(b.em) - Date.parse(a.em));
     const draw = (many) => {
@@ -4122,7 +4272,7 @@ function openTalk(talk) {
           `Ver anteriores (${all.length - many})`) : null);
     };
     draw(TEAM_MESSAGES);
-  }, () => { if (request === app.painelRequest) fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a conversa.")); });
+  }, () => fill(said, h("p", { class: "agt-nota" }, "Não consegui ler a conversa.")));
 }
 
 function decisionsWaiting() {
@@ -7518,6 +7668,8 @@ document.addEventListener("click", (event) => {
   const panel = document.getElementById("painel");
   if (app.abrindoPainel) { app.abrindoPainel = false; return; }
   if (app.visualizador || event.composedPath().some(node => node instanceof Element && node.matches("dialog.visualizador, .menu-codigo-tarefa"))) return;
+  // Mover, abrir ou fechar um painel, e mudar a largura do card, não é clicar fora dele.
+  if (event.target.closest?.("#painel-borda, .pn-cab, .pn-borda, .pn-menu, .pn-atalho")) return;
   if (!panel.hidden && !event.composedPath().includes(panel)) closePanel(false);
 });
 document.addEventListener("DOMContentLoaded", () => {
@@ -7545,6 +7697,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.documentElement.dataset.nav = next;
     renderNavigation();
   });
+  new ResizeObserver(placePanel).observe(document.querySelector(".navegacao"));
   matchMedia("(max-width: 1190px)").addEventListener("change", renderNavigation);
   matchMedia("(max-width: 760px)").addEventListener("change", renderNavigation);
   const skip = document.querySelector(".pular-conteudo");

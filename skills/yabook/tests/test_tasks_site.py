@@ -1698,6 +1698,8 @@ class Element {
   addEventListener(k, v) { this.events[k] = v; }
   append(...n) { this.childNodes.push(...n); }
   replaceChildren(...n) { this.childNodes = n.flat(); }
+  get dataset() { return this.dados ||= {}; }
+  set dataset(dados) { this.dados = dados; }
   querySelector() { return null; }
   get elements() { return Object.fromEntries(flatten(this).filter(n => n.name).map(n => [n.name, n])); }
   focus() {}
@@ -1721,7 +1723,7 @@ const ctx = vm.createContext({Node: Element, FormData, Blob, URL, TextDecoder, c
   document: {querySelector(){return {content: "token"};}, addEventListener(){}, createElement: t => new Element(t),
     createTextNode: t => new Element("#text", t), getElementById: () => panel}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
-vm.runInContext("app.rascunho = emptyDraft(); app.editando = true; announce = render = renderToolbar = closePanel = () => {};", ctx);
+vm.runInContext("app.rascunho = emptyDraft(); app.editando = true; announce = render = renderToolbar = closePanel = placePanel = () => {};", ctx);
 const submit = form => form.events.submit({preventDefault(){}, target: form});
 const inputs = (form, tag) => flatten(form).filter(n => n.tag === tag);
 """
