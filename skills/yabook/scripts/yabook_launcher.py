@@ -88,7 +88,7 @@ def _advice(code, late, automatic, reason, since, now):
     soon = "Tento de novo sozinho." if automatic else "Use Sincronizar agora."
     if code == "ocupado" and not late:
         return dict(estado="espera", texto="A pasta está em uso. " + soon)
-    if code == "sem_commit" and not late:
+    if code == "sem_commit" and automatic and not late:  # sem a rodada automática, esperar não resolve: ninguém volta a olhar
         return dict(estado="espera", texto="Há uma alteração ainda sendo gravada. " + soon)
     if code == "parado" and automatic and not late:
         return dict(estado="espera", texto="Não consegui sincronizar. " + soon)
@@ -164,11 +164,12 @@ def parts(config):
     """[{id, nome, estado, texto, ...}] do que sincroniza. Estados: em_dia, espera, aviso, erro, nunca, so_neste_pc e desligada."""
     import yabook_pcs
     cfg = _read(config)
+    alone = automatic_parts(cfg)
     active, known = yabook_pcs.folders(cfg), yabook_pcs.folders(dict(cfg, pcs_iguais={}))
     state, now, found = _read(Path(config).parent / "pcs-iguais/estado.json"), datetime.now().astimezone(), []
     for key, name in NAMES.items():
         if key in active:
-            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, key in automatic_parts(cfg), now), pasta=str(active[key]), roda=True)
+            item = dict(_part(key, active[key], (state.get("partes") or {}).get(key), state, key in alone, now), pasta=str(active[key]), roda=True, sozinha=key in alone)
         else:
             item = dict(estado="desligada", texto="Não sincroniza neste PC" if key in known else "Não configurad%s neste PC" % ("a" if key == "memoria" else "o"))
         found.append(dict(id=key, nome=name, **item))
@@ -222,7 +223,7 @@ def switch(config, wanted):
 
 
 def situation(config):
-    """{partes, ultima, automatico, sozinha}, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
+    """{partes, ultima, sozinha}, lidas em outro processo: carregar aqui o que as lê aumentaria a memória da janela enquanto ela existir."""
     return json.loads(_program("yabook_launcher.py", config, "situacao"))
 
 
@@ -299,7 +300,7 @@ def main(argv=None):
     if args.acao == "situacao":
         try:
             import yabook_automatic
-            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config), automatico=automatic_round(_read(args.config)),
+            found = dict(versao=installed_version(), partes=parts(args.config), ultima=last_round(args.config),
                          sozinha=yabook_automatic.state(args.config))
         except (OSError, ValueError) as error:  # a janela mostra este texto à pessoa
             print("Não deu para ler a situação: %s" % error, file=sys.stderr)
