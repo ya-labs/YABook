@@ -82,15 +82,22 @@ class CatalogoTest(unittest.TestCase):
         other.write_text("## Orquestrador\nOutro motivo.\n", encoding="utf-8")
         self.assertEqual(self.by_name(why=other)["Orquestrador"]["porque"], "Outro motivo.")
 
-    def test_size_limits(self):
+    def test_long_section_comes_whole_with_its_subheadings(self):
         why = self.root / "porque.md"
-        why.write_text("## Pesquisador\n" + "x" * (role_sheet.WHY_SIZE * 2), encoding="utf-8")
+        body = "Começo.\n\n### Decisões\n" + "x" * 3000 + "\nFim."
+        why.write_text("## Pesquisador\n" + body + "\n\n## Crítico\nOutro.\n", encoding="utf-8")
         self.helper("pesquisador", "Acha.", "Corpo.")
-        text = self.by_name(why=why)["Pesquisador"]["porque"]
-        self.assertEqual(len(text), role_sheet.WHY_SIZE)
-        self.assertTrue(text.endswith("…"))
+        found = self.by_name(why=why)
+        self.assertEqual(found["Pesquisador"]["porque"], body)
+        self.assertNotIn("decisoes", role_sheet.why_sections(why))  # ### não abre cargo novo
+
+    def test_file_over_the_limit_is_not_read(self):
+        why = self.root / "porque.md"
+        self.helper("pesquisador", "Acha.", "Corpo.")
         why.write_text("## Pesquisador\nCurto.\n" + "y" * role_sheet.LOCAL_SIZE, encoding="utf-8")
-        self.assertIsNone(self.by_name(why=why)["Pesquisador"]["porque"])  # arquivo grande não é lido
+        self.assertTrue(self.by_name(why=why)["Pesquisador"]["porque"].startswith("Curto."))  # o limite do papeis.md não vale aqui
+        why.write_text("## Pesquisador\nCurto.\n" + "y" * role_sheet.WHY_FILE_SIZE, encoding="utf-8")
+        self.assertIsNone(self.by_name(why=why)["Pesquisador"]["porque"])
 
     def test_frontmatter_strips_quotes_and_joins_blocks(self):
         meta, body = role_sheet.frontmatter(

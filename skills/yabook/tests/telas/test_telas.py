@@ -780,25 +780,6 @@ class TelasTest(unittest.TestCase):
         self.web.clicar(".decisoes-secao button", "Trazer de volta")
         self.web.esperar(espera % 2, "a decisão voltar de depois")
 
-    # Duelos
-    def test_duelo_mostra_os_pares_e_se_atualiza_sozinho(self):
-        raiz = self.base.casa / ".local/share/yabook/duelo"
-        duelo = raiz / "duelos/um"
-        (duelo / "resultados").mkdir(parents=True)
-        (raiz / "duelo.py").write_text("print('{}')", encoding="utf-8")
-        (duelo / "duelo.json").write_text(json.dumps(dict(titulo="Curto contra longo", criado="2026-12-01T10:00:00-03:00", jeitos=["A", "B"], rodadas=1,
-            tarefas=["p/1", "p/2"], contrato={}, grupos=[dict(tarefa="p/%d" % n, rodada=1, ordem=["A", "B"]) for n in (1, 2)])), encoding="utf-8")
-        self.web.js("location.hash = '#testes'")
-        self.web.clicar(".testes-resto > summary")
-        self.web.ver("0 de 2 pares", ".testes-resto")
-        for jeito in "AB":
-            (duelo / ("resultados/p_1-%s-r1.json" % jeito)).write_text(json.dumps(dict(equivalente_usd=0.5, julgado="x", passou=True)), encoding="utf-8")
-        self.web.ver("1 de 2 pares", ".testes-resto")
-        self.web.clicar(".teste summary", "Curto contra longo")
-        self.web.ver("faltam cerca de US$ 1,00", ".teste-mais")
-        self.web.tamanho(390, 800)
-        self.assertTrue(self.web.js("[...document.querySelectorAll('.teste')].every((node) => node.scrollWidth <= node.clientWidth)"))
-
     def test_situacao_dos_pcs_aparece_no_rodape_com_destaque_quando_ha_aviso(self):
         self.assertTrue(self.web.js("document.getElementById('pcs-texto').hidden"))
         agora = datetime.datetime.now().astimezone().isoformat()

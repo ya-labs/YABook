@@ -180,7 +180,7 @@ def tokens(value):
 # Catálogo de cargos (#1156): papéis de chat, ajudantes do plugin, previstos e pausados, num formato que a tela lê.
 AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
 WHY_NAME = "cargos-porque.md"  # explicação local de cada projeto, ao lado do papeis.md
-WHY_SIZE = 1200  # caracteres por seção: o resto vira "…"
+WHY_FILE_SIZE = 256 * 1024  # só é lido quando o catálogo é pedido, não na abertura: a seção vem inteira
 CHAT_ROLES = (
     ("orquestrador", "Orquestrador", agents.ORCHESTRATOR_MARK, "Conversa com a pessoa e distribui o trabalho entre as frentes.",
      "Um só lugar para pedir, sem precisar saber quem cuida de cada assunto."),
@@ -220,10 +220,10 @@ def why_path():
 
 
 def why_sections(path=None):
-    """{cargo sem acento e minúsculo: texto} do arquivo local; ausente, grande ou ilegível dá {}."""
+    """{cargo sem acento e minúsculo: texto inteiro} do arquivo local; ausente, grande ou ilegível dá {}."""
     try:
         path = Path(path or why_path())
-        if not path.is_file() or path.stat().st_size > LOCAL_SIZE:
+        if not path.is_file() or path.stat().st_size > WHY_FILE_SIZE:
             return {}
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, ValueError):
@@ -239,7 +239,7 @@ def why_sections(path=None):
     for key, lines in found.items():
         body = "\n".join(lines).strip()
         if body:
-            result[key] = body if len(body) <= WHY_SIZE else body[:WHY_SIZE - 1].rstrip() + "…"
+            result[key] = body
     return result
 
 
